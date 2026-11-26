@@ -1,6 +1,6 @@
 # Gooey parity audit and task list
 
-Status: SOURCE AUDIT COMPLETE; first hub UI slice implemented locally; integrated runtime acceptance outstanding.
+Status: SOURCE AUDIT COMPLETE; H09/C01/E01 cosmetic changes implemented in separate local commits; integrated runtime acceptance outstanding.
 Audited: 2026-11-26. Priorities and sequencing below are proposed.
 
 The task list separates cosmetic changes, bounded UI/template integration and
@@ -83,7 +83,7 @@ The user requested each of H09, C01 and E01 as its own commit on this worktree.
 
 - **H09:** `db3e9d022`, hub wording/action styling plus the earlier H02/H08 local
   interactions. Validation is recorded above.
-- **C01:** implemented the Gooey `564250d` default stylesheet: grayscale light/dark
+- **C01:** `40f6ed0f0`, implemented the Gooey `564250d` default stylesheet: grayscale light/dark
   tokens, Gestalte headings, Charter prose, system UI text, square controls and
   native scrollbars. The existing per-space synthetic base now carries a styling
   marker. The runtime adds the theme only to those frames, before authored
@@ -99,12 +99,27 @@ The user requested each of H09, C01 and E01 as its own commit on this worktree.
   were reviewed. The Wasm/data bridge remains a stand-in in the browser fixture.
   Run them from `tests/e2e/hosted-agent` with
   `TONK_E2E_CHANNEL=chrome npm run test:space-theme`.
+- **E01:** the activation email has its own 480px table-based task card, 12px
+  corners, a ruled heading, normal body face, an inline 44px action and matching
+  plain text. No remote logo, decorative disc or duplicate/raw URL in HTML.
+  Fonts have inline fallbacks and Outlook conditional rules; the layout remains
+  usable when head styles are removed. The button names the actual destination
+  host (including staging); it still opens the existing explicit activation and
+  terms page. Sender, URL generation and invitation-email presentation are
+  unchanged. E02's personalized address and configured TTL are intentionally
+  absent rather than copied from prototype sample values.
+  Six focused email Rust tests passed (escaping, long links, one action, plain
+  text and invitation regressions). The access service and portal both passed
+  a Wasm build check. Local Chrome previews at 800/375/320px passed overflow,
+  intact URL and action-height checks with fonts present and with head styles
+  stripped; phone captures were reviewed. No real mail was sent, and Gmail/
+  Outlook client acceptance remains V04.
 
 C01's loading boundary is now implemented with a small addition to the existing
 injection path; no guest pipeline rewrite was needed. S01 remains open for full
 packaged nested-view acceptance and removal of unnecessary legacy chrome CSS.
-Next bounded work is H01 (persistent agent setup), E01/E02 (email), and I08
-(timeout reconciliation). Significant rewrite tasks stay separate.
+Next bounded work is H01 (persistent agent setup), E02 (email address/TTL
+bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay separate.
 
 ## Coverage
 
@@ -159,11 +174,11 @@ broad CSS changes are risk-free.
   aubergine surfaces and condensed headings in the default theme. The cosmetic
   slice is grayscale tokens, straight edges, Gestalte headings, Charter prose,
   system UI text and scoped selectors. Accept native elements, Web Awesome,
-  prose and reskins in both themes. Prepare these stylesheet changes separately;
-  shipping them depends on S01 proving the correct scope/loading boundary so
-  account pages and authored skins are not accidentally restyled.
+  prose and reskins in both themes. Implemented with an explicit per-space
+  loading marker and author styles kept after defaults; checks are recorded
+  above. S01 retains full packaged nested-view acceptance and legacy CSS cleanup.
 
-- [ ] **E01 — Port the activation email presentation. P2, M, Mismatch.**
+- [x] **E01 — Port the activation email presentation. P2, M, Mismatch.**
   Gooey: [email README](https://github.com/tonk-labs/gooey/blob/564250d/email/README.md)
   and `screens/activate.html`/`.txt`. Main:
   [email.rs](../rust/tonk-access-service/src/email.rs) still builds a 360px design

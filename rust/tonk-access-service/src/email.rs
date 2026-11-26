@@ -175,16 +175,37 @@ fn branded_email_html(email: BrandedEmail<'_>) -> String {
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
+const ACTIVATION_SUBJECT: &str = "Activate your Tonk account";
+#[cfg(any(target_arch = "wasm32", test))]
+const ACTIVATION_BODY: &str = "Confirm your email address to finish signing up. Until then, your spaces stay on one device and you can’t share them.";
+#[cfg(any(target_arch = "wasm32", test))]
+const ACTIVATION_NOTE: &str =
+    "If you didn’t sign up for Tonk, ignore this email and nothing changes.";
+
+/// The link opens the activation page; that page asks for confirmation and
+/// terms acceptance. Name its actual host, including on staging/custom hosts.
+#[cfg(any(target_arch = "wasm32", test))]
+fn activation_action(link: &str) -> String {
+    url::Url::parse(link)
+        .ok()
+        .and_then(|url| url.host_str().map(|host| format!("activate on {host}")))
+        .unwrap_or_else(|| "open activation page".to_owned())
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
 fn activation_email_html(link: &str) -> String {
-    branded_email_html(BrandedEmail {
-        title: "Activate your tonk account",
-        preheader: "Confirm your email address to activate your account.",
-        heading: "activate your account",
-        action: "verify email",
-        link,
-        body: "Confirm your email address to activate your account. This allows Tonk to sync your data across browsers and devices, meaning other people and tools can connect to it.",
-        footnote: "If you did not request this, you can safely ignore this email.",
-    })
+    include_str!("email/activation.html")
+        .replace("{{body}}", ACTIVATION_BODY)
+        .replace("{{note}}", ACTIVATION_NOTE)
+        .replace("{{action}}", &escape_html(&activation_action(link)))
+        // Last: URL contents cannot be interpreted as another template slot.
+        .replace("{{link}}", &escape_html(link))
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn activation_email_text(link: &str) -> String {
+    let action = activation_action(link);
+    format!("{ACTIVATION_SUBJECT}\n\n{ACTIVATION_BODY}\n\n{action}:\n{link}\n\n{ACTIVATION_NOTE}")
 }
 
 /// Subject line of the space invitation email.
@@ -226,10 +247,8 @@ impl EmailSender for Resend {
         self.0
             .send_html(
                 email,
-                "Activate your tonk account",
-                &format!(
-                    "Confirm your email address to activate your account. This allows Tonk to sync your data across browsers and devices, meaning other people and tools can connect to it.\n\n{link}\n\nIf you did not request this, ignore this message."
-                ),
+                ACTIVATION_SUBJECT,
+                &activation_email_text(link),
                 &activation_email_html(link),
             )
             .await
@@ -280,21 +299,48 @@ impl crate::invitation::InvitationEmailSender for CapturedEmail {
 
 #[cfg(test)]
 mod tests {
-    use super::{activation_email_html, invitation_email_html, invitation_email_text};
+    use super::{
+        ACTIVATION_BODY, ACTIVATION_NOTE, activation_email_html, activation_email_text,
+        invitation_email_html, invitation_email_text,
+    };
 
     #[test]
-    fn activation_email_uses_a_styled_verification_button() {
+    fn activation_email_uses_one_task_card_without_remote_images() {
         let html = activation_email_html("https://tonk.network/activate?token=abc");
-
-        assert!(html.contains("background:#e8e6e4"));
-        assert!(html.contains("background:#38182a"));
-        assert!(html.contains(
-            r#"<img src="https://tonk.network/images/tonk-wordmark.svg" width="132" height="44" alt="tonk""#
-        ));
+        assert!(html.contains("max-width:480px"));
+        assert!(html.contains("border-radius:12px"));
+        assert!(html.contains("mso-padding-alt:12px 16px"));
+        assert!(html.contains("<!--[if !mso]><!-->"));
+        assert!(html.contains(r#"content="light only""#));
+        assert!(html.contains(">activate on tonk.network</a>"));
+        assert_eq!(html.matches("<a ").count(), 1);
+        assert!(!html.contains("<img"));
+        assert!(!html.contains("alex@example.com"));
         assert!(
-            html.contains(r#"href="https://tonk.network/activate?token=abc" style="display:block"#)
+            !html.contains("24 hours"),
+            "TTL copy needs the actual configured value"
         );
-        assert!(html.contains(">verify email</a>"));
+    }
+
+    #[test]
+    fn activation_email_preserves_long_links_and_matches_its_plain_text() {
+        let link = format!(
+            "https://staging.tonk.xyz/activate?ucan={}&x=1",
+            "a".repeat(1900)
+        );
+        let html = activation_email_html(&link);
+        let text = activation_email_text(&link);
+        assert_eq!(html.matches("<a ").count(), 1);
+        assert!(html.contains(&super::escape_html(&link)));
+        assert!(text.contains(&format!("\n{link}\n")));
+        for copy in [
+            ACTIVATION_BODY,
+            ACTIVATION_NOTE,
+            "activate on staging.tonk.xyz",
+        ] {
+            assert!(html.contains(copy));
+            assert!(text.contains(copy));
+        }
     }
 
     #[test]
