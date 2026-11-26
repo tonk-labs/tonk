@@ -278,7 +278,7 @@ fn base_tag(base: &str) -> String {
     } else {
         // `base` is a same-origin literal we built (`https://{label}.tonk.network/`),
         // so there is nothing to escape, but keep it minimal and attribute-safe.
-        format!("<base href=\"{base}\">")
+        format!("<base href=\"{base}\" data-tonk-space>")
     }
 }
 
@@ -443,6 +443,15 @@ async fn build_inject_payload() -> Result<(JsValue, JsValue), String> {
     let _ = Reflect::set(&payload, &"table".into(), &table);
     let _ = Reflect::set(&payload, &"wasm".into(), &wasm);
     let _ = Reflect::set(&payload, &"css".into(), &JsValue::from_str(&css));
+    // Kept separate from app CSS so a nested guest does not inherit a space's
+    // theme as chrome. The bootstrap applies it only to a per-space frame.
+    let _ = Reflect::set(
+        &payload,
+        &"spaceCss".into(),
+        &JsValue::from_str(include_str!(
+            "../../tonk-core/assets/library/gooey/default/default.css"
+        )),
+    );
     let _ = Reflect::set(&payload, &"wa".into(), &wa);
     let _ = Reflect::set(&payload, &"fabb".into(), &JsValue::from_str(&fabb));
     // Mirror the outer document's root classes (the WA theme/palette/dark

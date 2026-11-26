@@ -77,9 +77,34 @@ Validation:
 
 No deployed application or email was changed.
 
-Next bounded work is H01 (persistent agent setup) and E01/E02 (email presentation
-and existing value bindings). C01 remains gated by the S01 styling boundary;
-I08 still needs timeout reconciliation. Significant rewrite tasks stay separate.
+## Cosmetic commits — 2026-11-26
+
+The user requested each of H09, C01 and E01 as its own commit on this worktree.
+
+- **H09:** `db3e9d022`, hub wording/action styling plus the earlier H02/H08 local
+  interactions. Validation is recorded above.
+- **C01:** implemented the Gooey `564250d` default stylesheet: grayscale light/dark
+  tokens, Gestalte headings, Charter prose, system UI text, square controls and
+  native scrollbars. The existing per-space synthetic base now carries a styling
+  marker. The runtime adds the theme only to those frames, before authored
+  styles. Profile/Hub injection is unchanged; a nested guest receives the base
+  app CSS separately, avoiding propagation of the parent's space theme or skin.
+  Local CSS adaptations undo the legacy page/card defaults and apply prose
+  hooks directly to the editor host, whose shadow defaults otherwise win.
+  `cargo check -p tonk-portal --target wasm32-unknown-unknown --no-default-features`
+  passed in Nix; five existing style-boundary Node tests and two new headless
+  Chrome checks passed. Those browser checks use the actual injection script,
+  Web Awesome controls and prose editor, test both modes and a 375px viewport,
+  verify an author skin wins, and simulate nested CSS reinjection. Phone captures
+  were reviewed. The Wasm/data bridge remains a stand-in in the browser fixture.
+  Run them from `tests/e2e/hosted-agent` with
+  `TONK_E2E_CHANNEL=chrome npm run test:space-theme`.
+
+C01's loading boundary is now implemented with a small addition to the existing
+injection path; no guest pipeline rewrite was needed. S01 remains open for full
+packaged nested-view acceptance and removal of unnecessary legacy chrome CSS.
+Next bounded work is H01 (persistent agent setup), E01/E02 (email), and I08
+(timeout reconciliation). Significant rewrite tasks stay separate.
 
 ## Coverage
 
@@ -128,7 +153,7 @@ broad CSS changes are risk-free.
   and link changes belong to D05 and H06. Keep useful backend error information
   accessible. Test that names retain their case. Depends on D05 for semantic labels.
 
-- [ ] **C01 — Port the default theme's visual values. P1, M, Mismatch.**
+- [x] **C01 — Port the default theme's visual values. P1, M, Mismatch.**
   Gooey: [default README](https://github.com/tonk-labs/gooey/blob/564250d/default/README.md)
   and `default.css`. Main: [styles.css](../rust/tonk-ui/styles.css) still carries
   aubergine surfaces and condensed headings in the default theme. The cosmetic
