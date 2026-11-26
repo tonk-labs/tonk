@@ -15,7 +15,7 @@ test('every element method in the profile library compiles', () => {
   let methods = 0;
   for (const name of names) {
     const section = library.split(`element!: &${name}\n`)[1].split(/\n(?=[a-z][a-z/-]*!:)/)[0];
-    for (const [, method, source] of section.matchAll(/\n    ([a-z-]+): \|\n((?:      .*\n|[ \t]*\n)+)/g)) {
+    for (const [, method, source] of section.matchAll(/^    ([a-z-]+): \|\n((?:      .*\n|[ \t]*\n)+)/gm)) {
       methods++;
       try { Function(`return (${source})`); } catch (error) { broken.push(`${name}.${method}: ${error.message}`); }
     }

@@ -1,5 +1,7 @@
 # Implementation plans
 
+- [Gooey parity audit and task list](2026-11-26-gooey-main-audit.md): source audit complete; first cosmetic and local hub behavior slice implemented on `feat/gooey-ui-parity`; integrated acceptance and larger work remain.
+
 - [Email invitation through account creation](2026-10-21-email-invite-onboarding.md): missing-account Add Contact action, durable delivery, confirmed-recipient claim and signup return.
 
 - [Desktop Add Contact email lookup](2026-10-21-desktop-contact-email-lookup.md): native directory lookup on the desktop redesign, retaining the existing local address book.
