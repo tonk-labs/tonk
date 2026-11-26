@@ -1,6 +1,6 @@
 # Implementation plans
 
-- [Gooey parity audit and task list](2026-11-26-gooey-main-audit.md): source audit complete; first cosmetic and local hub behavior slice implemented on `feat/gooey-ui-parity`; integrated acceptance and larger work remain.
+- [Gooey parity audit and task list](2026-11-26-gooey-main-audit.md): H09, C01 and E01 cosmetic changes implemented as three commits on `feat/gooey-ui-parity`, plus the earlier small hub interactions; integrated acceptance and larger work remain.
 
 - [Email invitation through account creation](2026-10-21-email-invite-onboarding.md): missing-account Add Contact action, durable delivery, confirmed-recipient claim and signup return.
 
