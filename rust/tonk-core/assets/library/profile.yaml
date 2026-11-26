@@ -359,7 +359,7 @@ command!: &tonk/load
 view!:
   this: space
   style:
-    # Tonk's look and the hub, vendored unchanged from gooey (see the
+    # Tonk's look and the hub, vendored from gooey (see the
     # header of each file for the revision). `ui` below draws what the
     # mocks have not reached yet.
     look: !include/text ./gooey/tonk-look.css
@@ -775,20 +775,16 @@ view!:
       space-actions > :is(space-create, space-remove) { display:contents; }
       space-actions hub-row-task:not([hidden]) { display:block; flex:1 1 100%; }
       space-actions hub-row-task[hidden],
-      space-actions:has(hub-row-task:not([hidden])) :is([data-space-pin],[data-space-copy-link],[data-space-rename-open],[data-space-duplicate-open],[data-space-remove-open]) { display:none; }
+      space-actions:has(hub-row-task:not([hidden])) :is(.hub-launch,[data-space-pin],[data-space-copy-link],[data-space-rename-open],[data-space-duplicate-open],[data-space-remove-open]) { display:none; }
       space-actions hub-row-task { text-align:right; }
       space-actions hub-row-task :is(form,[role=alert]) { text-align:left; }
       space-actions hub-row-task .space-create-field { display:grid; gap:6px; }
-      space-actions [data-space-duplicate]:not([busy]) [data-duplicating-label],
-      space-actions [data-space-duplicate][busy] [data-duplicate-label] { display:none; }
       space-actions [data-copy-label] { display:none; }
       space-actions [data-space-copy-link]:not([data-copy]) [data-copy-label="idle"],
       space-actions [data-space-copy-link][data-copy="copied"] [data-copy-label="copied"],
       space-actions [data-space-copy-link][data-copy="failed"] [data-copy-label="failed"] { display:inline; }
       /* creation is the action in Tonk's line */
       space-create { display:block; }
-      [data-space-duplicate]:not([busy]) [data-duplicating-label],
-      [data-space-duplicate][busy] [data-duplicate-label] { display:none; }
       .snew { display:flex; align-items:center; justify-content:center; gap:8px;
         width:100%; height:100%; padding:20px; background:var(--ink);
         color:var(--on-ink); box-shadow:0 0 0 1px var(--ink); cursor:pointer; }
@@ -1002,42 +998,32 @@ view!:
           <link rel="stylesheet" with:src="ui">
           <!-- A row each, in a sheet whose line carries the count and
                `new space`. `data-id={this}` designates the repeat row — the
-               WRAPPER, not the link, so the verbs travel with the row while
-               staying outside it: reaching for the action never opens the
-               space. Each per-space consumer carries its OWN subject; the
+               WRAPPER, so the disclosure and its actions travel together. Each per-space consumer carries its OWN subject; the
                routing helpers read an element's own attribute and never walk
                ancestors. -->
           <div class="hub-row space-card" html:data-pinned={pinned} html:data-opened={opened} data-presence={presence} data-space-subject={subject} data-id={this}>
             <h3 data-space-group hidden></h3>
-            <div class="hub-row-line">
-              <!-- The sync disc, then the name. The disc arrives as a case;
-                   `hub-collection` says it in hub.css's words (`data-sync`).
-                   The meta slot (people, role) is left out until the
-                   profile branch records them. -->
-              <a class="hub-open" href="/space/{subject}"><span class="hub-disc" role="img" data-sync-case={sync}></span><span class="hub-name" title="{name}">{name}</span><time class="hub-meta" data-space-opened></time></a>
-              <!-- The chevron: a button of its own, the height of the row,
-                   that unfolds the space's details in place. Pressing the
-                   row itself opens the space. -->
-              <button type="button" class="hub-toggle" aria-expanded="false" aria-controls="body-{subject}"
-                aria-label="links and details of {name}"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-            </div>
-            <!-- What unfolds: the space's details (its links). Not its
-                 address: the row is its link, and `copy link` is in the
-                 menu. The mock's line about the space ("you have admin")
-                 waits for a recorded role. Closed, it stays in the page,
-                 hidden and inert. -->
+            <!-- The complete row is one disclosure button. Opening a space
+                 is a separate link inside its panel, so the hub stays put. -->
+            <button type="button" class="hub-row-line hub-toggle" aria-expanded="false" aria-controls="body-{subject}">
+              <span class="hub-row-main"><span class="hub-disc" role="img" data-sync-case={sync}></span><span class="hub-name" title="{name}">{name}</span><span class="hub-meta" data-space-opened></span></span>
+              <span class="hub-sr">links and settings</span>
+              <span class="hub-chevron"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            </button>
+            <!-- Closed panels retain their content but stay out of the tab order. -->
             <div class="hub-fold"><div class="hub-fold-in"><div class="hub-body" id="body-{subject}" inert>
               <space-links data-space={subject} data-name={name}></space-links>
               <space-actions class="hub-own">
+                  <a class="hub-btn hub-launch" href="/space/{subject}" target="_blank" rel="noopener" aria-label="open {name} in a new tab">open<svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5h6v6M5 11l6-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
                   <button class="hub-btn" type="button" data-space-pin>pin space</button>
-                  <button class="hub-btn" type="button" data-space-copy-link data-space={subject}><span data-copy-label="idle">copy link</span><span data-copy-label="copied">copied</span><span data-copy-label="failed">couldn't copy</span></button>
+                  <button class="hub-btn" type="button" data-space-copy-link data-space={subject}><span data-copy-label="idle">copy address</span><span data-copy-label="copied">copied</span><span data-copy-label="failed">couldn't copy</span></button>
                   <button class="hub-btn" type="button" data-space-rename-open>rename</button>
                   <button class="hub-btn" type="button" data-space-duplicate-open>duplicate</button>
                   <space-remove data-space-subject={subject} data-space-name={name}
                     data-space-provider={provider} data-space-founded={founded-at}
                     data-space-owner={owner}>
                     <button class="hub-btn" type="button"
-                      data-space-remove-open disabled>checking&hellip;</button>
+                      data-space-remove-open disabled>checking</button>
                     <hub-row-task hidden role="group" class="hub-ask" data-space-remove-dialog aria-label="confirm leaving space">
                       <form id="remove-{subject}" class="remove-form" data-remove={subject}>
                         Leave {name}? This removes the space and its local data from this
@@ -1046,7 +1032,7 @@ view!:
                       </form>
                       <p class="space-create-error" data-space-remove-error role="alert"></p>
                       <button class="hub-btn" type="button" data-row-cancel>not now</button>
-                      <button class="hub-btn hub-btn--main" type="submit" html:form="remove-{subject}" data-space-remove-submit aria-live="polite">leave space</button>
+                      <button class="hub-btn hub-btn--ring" type="submit" html:form="remove-{subject}" data-space-remove-submit aria-live="polite">leave space</button>
                     </hub-row-task>
                   </space-remove>
                 <space-create data-space-duplicate>
@@ -1055,12 +1041,12 @@ view!:
                       <p class="space-create-help">Copy the data and app into a new space. Members and shared access won't carry over.</p>
                       <label class="space-create-field"><span>space name</span><input name="name" type="text" html:value="Copy of {name}" required maxlength="100" autocomplete="off"></label>
                       <input name="description" type="hidden" value="">
-                      <input name="open" type="hidden" value="true">
+                      <input name="open" type="hidden" value="false">
                       <input name="copyFrom" type="hidden" value={subject}>
                       <p class="space-create-error" data-space-create-error role="alert"></p>
                     </form>
                     <button class="hub-btn" type="button" data-row-cancel>not now</button>
-                    <button class="hub-btn hub-btn--main" type="submit" html:form="duplicate-{subject}" data-space-create-submit><span data-duplicate-label>make copy</span><span data-duplicating-label>duplicating…</span></button>
+                    <button class="hub-btn hub-btn--main" type="submit" html:form="duplicate-{subject}" data-space-create-submit>make copy</button>
                   </hub-row-task>
                 </space-create>
                 <hub-row-task hidden role="group" class="hub-linkform" data-space-rename-dialog aria-label="rename space">
@@ -2659,7 +2645,7 @@ element!: &hub-collection
           }
         }
       }
-    # A row unfolds in place, one at a time: the chevron opens it and a
+    # A row unfolds in place, one at a time: its button opens it and a
     # second press, or Escape, folds it back. Which row is open is kept
     # here, so a re-render that rebuilds the rows keeps it open.
     unfold: |
@@ -2780,6 +2766,7 @@ element!: &hub-collection
           });
           self.addEventListener('keydown', (event) => {
             if (event.key !== 'Escape' || event.defaultPrevented) return;
+            if (event.repeat) { event.preventDefault(); return; }
             const row = self.querySelector('.hub-row[data-open]');
             if (!row || event.target?.closest?.('hub-menu, tonk-dialog, hub-row-task')) return;
             event.preventDefault();
@@ -2993,9 +2980,9 @@ element!: &hub-discover
         self.querySelector('[data-spaces-line]')?.focus();
       }
     # A receipt in the spaces line, in place of its name: `words` alternate
-    # plain and bold (`['renamed', 'Old', 'to', 'New']`), and ` · by you`
-    # follows. A new receipt replaces the last. `undo`, when a change
-    # gives one, is an async function; no hub change gives one yet.
+    # plain and bold (`['renamed', 'Old', 'to', 'New']`). Only you act here.
+    # A new receipt replaces the last. `undo`, when a change gives one, is
+    # an async function; no hub change gives one yet.
     receipt: |
       (self, words, undo) => {
         const sheet = self.querySelector('[data-spaces-sheet]');
@@ -3007,7 +2994,7 @@ element!: &hub-discover
           bold.textContent = word;
           return bold;
         });
-        slot.replaceChildren(...parts, document.createTextNode(' · by you'));
+        slot.replaceChildren(...parts);
         slot.hidden = false;
         sheet.querySelector('[data-spaces-line]')?.classList.add('hub-sr');
         const button = sheet.querySelector('[data-hub-undo]');
@@ -3246,13 +3233,30 @@ element!: &space-create
           return;
         }
         form?.reset();
+        if (self.hasAttribute('data-space-duplicate') && form?.elements?.name) {
+          const source = self.closest('.hub-row')?.querySelector('.hub-name')?.textContent?.trim() || 'space';
+          const names = new Set([...(self.closest('[data-spaces-sheet]')?.querySelectorAll('.hub-row .hub-name') ?? [])]
+            .map(node => node.textContent.trim().toLowerCase()));
+          const limit = form.elements.name.maxLength > 0 ? form.elements.name.maxLength : 100;
+          const base = `Copy of ${source}`.slice(0, limit);
+          let name = base, suffix = 2;
+          while (names.has(name.toLowerCase())) {
+            const ending = ` ${suffix++}`;
+            name = base.slice(0, limit - ending.length) + ending;
+          }
+          form.elements.name.value = name;
+          form.elements.name.removeAttribute('aria-invalid');
+        }
         if (error) error.textContent = '';
         self.removeAttribute('busy');
         for (const control of self.querySelectorAll('[data-space-create-submit]')) {
           control.disabled = false;
         }
         self.querySelector('[data-space-create-dialog]')?.show?.();
-        requestAnimationFrame(() => form?.elements?.name?.focus());
+        requestAnimationFrame(() => {
+          const input = form?.elements?.name;
+          input?.focus(); input?.select();
+        });
       }
     # `not now`: the row closes and focus goes back to `new space`.
     fold: |
@@ -3276,7 +3280,7 @@ element!: &space-create
         const name = form.elements.name;
         const description = form.elements.description;
         const error = self.querySelector('[data-space-create-error]');
-        const inline = self.hasAttribute('data-inline');
+        const inline = self.hasAttribute('data-inline') || self.hasAttribute('data-space-duplicate');
         name.value = name.value.trim();
         if (description) description.value = description.value.trim();
         // A name you already have, in the row's words: the sheet lists them.
@@ -3305,7 +3309,7 @@ element!: &space-create
           // `making` only past 400ms.
           const hub = self.closest('hub-discover');
           self.__waits = [...self.querySelectorAll('[data-space-create-submit]')]
-            .map((control) => hub?.waiting?.(control, 'making') ?? (() => {}));
+            .map((control) => hub?.waiting?.(control, self.hasAttribute('data-space-duplicate') ? 'duplicating' : 'making') ?? (() => {}));
         } else {
           for (const control of self.querySelectorAll('[data-space-create-submit]')) control.disabled = true;
         }
@@ -3372,10 +3376,11 @@ element!: &space-create
               return;
             }
             if (result?.status === 'created') {
-              if (self.hasAttribute('data-inline')) {
+              if (self.hasAttribute('data-inline') || self.hasAttribute('data-space-duplicate')) {
                 // The hub stays: the new space's row opens, with its
                 // default link made and its copy in focus.
-                form.hidden = true;
+                if (self.hasAttribute('data-inline')) form.hidden = true;
+                else self.querySelector('[data-space-create-dialog]')?.close?.();
                 self.closest('hub-discover')?.receipt?.(['made', parameters.name]);
                 self.made(result.detail);
                 return;
@@ -3398,7 +3403,7 @@ element!: &space-create
           for (const control of self.querySelectorAll('[data-space-create-submit]')) control.disabled = false;
         }
       }
-    # After an inline create: wait for the new row, open it, and make its
+    # After a hub create or duplicate: wait for the new row and make its
     # default link. Focus lands on the link's copy, or on `new link` when
     # no link could be made (a space with no account or no remote yet).
     made: |
@@ -5974,7 +5979,7 @@ element!: &hub-row-task
         self.addEventListener('keydown', event => {
           if (event.key !== 'Escape') return;
           event.preventDefault();
-          if (!self.closest('[busy]')) self.close();
+          if (!event.repeat && !self.closest('[busy]')) self.close();
         });
       }
 
@@ -6311,7 +6316,7 @@ element!: &space-links
     copy-view: |
       async (self, button) => {
         await self.act(button, 'copying', async () => {
-          const url = self.closest('.hub-row')?.querySelector('.hub-open')?.getAttribute('href');
+          const url = self.closest('.hub-row')?.querySelector('.hub-launch')?.getAttribute('href');
           const view = self._views?.find(item => item.path === self._linkView);
           if (!url || !view) return;
           const address = new URL(url.replace(/\/$/, '') + (view.path === '/' ? '' : view.path), window.tonk?.context?.origin ?? window.location.origin).href;
@@ -6350,13 +6355,13 @@ element!: &space-links
           return `<li class="hub-link"><div>
               <p class="hub-link-what">${what}</p>
               ${address}
-              <p class="hub-link-meta">${[gives, until, used].filter(Boolean).join(' · ')}</p></div>
+              <p class="hub-link-meta">${[gives, until, used].filter(Boolean).join(', ')}</p></div>
             <div class="hub-link-acts">${acts}</div>${asking}</li>`;
         }).join('');
         const rows = self._rows ?? [];
         const note = self._failed ? 'This space’s links didn’t load. Close and open it to try again.'
           : !self._rows ? ''
-          : !rows.length ? 'No links yet. Make one to bring someone in.'
+          : !rows.length ? ''
           : !rows.some((row) => made.has(row.target)) ? 'Only a link made in this tab can be copied. Reset the default passlink, or make a new link, to get one to copy.'
           : '';
         self.innerHTML = `${items ? `<ul class="hub-links">${items}</ul>` : ''}`
@@ -6654,7 +6659,7 @@ element!: &space-remove
         }
         const opener = self.querySelector('[data-space-remove-open]');
         if (!opener) return;
-        opener.textContent = action === 'leave' ? 'leave' : 'delete';
+        opener.textContent = action === 'leave' ? 'leave space' : 'delete space';
         opener.removeAttribute('disabled');
       }
     prepare: |
@@ -6681,9 +6686,11 @@ element!: &space-remove
         self.querySelector('[data-space-remove-dialog]')?.setAttribute('aria-label', heading);
         const form = self.querySelector('form[data-remove]');
         if (form) form.textContent = copy;
+        const safe = self.querySelector('[data-row-cancel]');
+        if (safe) safe.textContent = action === 'leave' ? 'stay in space' : 'keep space';
         const button = self.querySelector('[data-space-remove-submit]');
         if (button) button.textContent = self.hasAttribute('busy')
-          ? (action === 'leave' ? 'leaving…' : 'deleting…') : submit;
+          ? (action === 'leave' ? 'leaving' : 'deleting') : submit;
       }
     submit: |
       async (self, form) => {
@@ -6696,7 +6703,7 @@ element!: &space-remove
         if (error) error.textContent = '';
         if (button) {
           button.disabled = true;
-          button.textContent = action === 'leave' ? 'leaving…' : 'deleting…';
+          button.textContent = action === 'leave' ? 'leaving' : 'deleting';
         }
         try {
           await window.tonk.ready;

@@ -149,3 +149,79 @@ for (const kind of ['create', 'rename']) {
     });
   }
 }
+
+function duplicateFixture(names = ['Original', 'copy of Original', 'Copy of Original 2']) {
+  const f = fixture('create');
+  f.self.setAttribute('data-space-duplicate', '');
+  f.form.elements.open.value = 'false';
+  f.form.elements.copyFrom = { value: 'did:key:source' };
+  f.name.maxLength = 100;
+  f.name.select = () => {};
+  f.form.reset = () => { f.name.value = f.name.defaultValue; };
+  f.events = [];
+  const sheet = { querySelectorAll: () => names.map(textContent => ({ textContent })) };
+  const row = { querySelector: () => ({ textContent: 'Original' }) };
+  const hub = {
+    receipt: words => f.events.push(['receipt', words]),
+    waiting: (_button, word) => { f.events.push(['waiting', word]); return () => f.events.push(['ready']); },
+  };
+  f.self.closest = selector => selector === '[data-spaces-sheet]' ? sheet : selector === '.hub-row' ? row : hub;
+  f.dialog = { show() {}, close: () => f.events.push(['closed']) };
+  f.self.querySelector = selector => selector.includes('error') ? f.error : selector.includes('dialog') ? f.dialog : f.form;
+  f.self.made = detail => f.events.push(['made', detail]);
+  return f;
+}
+
+test('duplicate suggests an unused numbered name and clears old validation', () => {
+  const f = duplicateFixture();
+  f.name.setAttribute('aria-invalid', 'true');
+  globalThis.requestAnimationFrame = callback => callback();
+  method('space-create', 'open')(f.self);
+  assert.equal(f.name.value, 'Copy of Original 3');
+  assert.equal(f.name.hasAttribute('aria-invalid'), false);
+  const long = duplicateFixture(['Copy of Or', 'Copy of  2']);
+  long.name.maxLength = 10;
+  method('space-create', 'open')(long.self);
+  assert.equal(long.name.value, 'Copy of  3');
+  assert.equal(long.name.value.length, 10);
+});
+
+test('duplicate rejects empty and existing names before dispatch', () => {
+  const f = duplicateFixture();
+  for (const name of ['   ', ' COPY OF ORIGINAL 2 ']) {
+    f.name.value = name;
+    f.run();
+    assert.equal(f.pending(), undefined);
+    assert.equal(f.name.getAttribute('aria-invalid'), 'true');
+    assert.ok(f.error.textContent);
+  }
+});
+
+test('duplicate preserves a failed name, retries once, and opens the new row without navigation', async () => {
+  const f = duplicateFixture();
+  f.name.value = ' My copy ';
+  const failed = bridge({ status: 'failed', detail: 'Source is still downloading.' });
+  f.run();
+  f.run();
+  await f.pending();
+  assert.equal(failed.calls(), 1);
+  assert.equal(f.name.value, 'My copy');
+  assert.equal(f.error.textContent, 'Source is still downloading.');
+  assert.equal(f.self.hasAttribute('busy'), false);
+  assert.ok(!f.events.some(event => event[0] === 'closed'));
+  const success = bridge({ status: 'created', detail: '/space/did:key:copy' });
+  window.tonk.navigate = () => assert.fail('duplicating must keep the hub open');
+  f.run();
+  f.run();
+  await f.pending();
+  assert.equal(success.calls(), 1);
+  assert.equal(success.sent().open, 'false');
+  assert.equal(success.sent().copyFrom, 'did:key:source');
+  assert.equal(success.sent().name, 'My copy');
+  assert.equal(success.cancelled(), 1);
+  assert.equal(f.error.textContent, '');
+  assert.deepEqual(f.events.slice(-5), [
+    ['waiting', 'duplicating'], ['closed'], ['receipt', ['made', 'My copy']],
+    ['made', '/space/did:key:copy'], ['ready'],
+  ]);
+});
