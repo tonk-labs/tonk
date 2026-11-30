@@ -281,6 +281,9 @@ fn category(yaml: &str, notation: &str) -> &'static str {
     if text(&a).matches("case:none").count() != text(&b).matches("case:none").count() {
         return "a case:none the chain already implies";
     }
+    if text(&a).contains("\"float:64\"") && text(&b).contains("\"float:\"") {
+        return "a sized type the notation leaves unsized";
+    }
     "something else"
 }
 
@@ -317,16 +320,15 @@ fn set(items: &[&str]) -> BTreeSet<String> {
 /// installs it, and what a migration from the YAML would have to rewrite.
 ///
 /// Names (`db.name/referent`): every concept the notebook declares
-/// without pinning it to an entity keeps its entity. The two route
-/// concepts the YAML pins (`this: tonk:notebook/route`, gaps row 6) move
-/// to the entity their attributes give. The element moves from its body's
-/// hash to the entity the notation names it by. The YAML's names for
-/// attributes, its four events and its session concept
-/// `notebook/retitled` have no notation counterpart.
+/// without pinning it to an entity keeps its entity. The three concepts
+/// the YAML pins (`this: tonk:notebook/route`, gaps row 6), the two
+/// routes and the session concept `notebook/retitled`, move to the entity
+/// their attributes give. The element moves from its body's hash to the
+/// entity the notation names it by. The YAML's names for attributes and
+/// its four events have no notation counterpart.
 ///
-/// Attributes: every relation the notation declares keeps its entity.
-/// `xyz.tonk.invocation/output`, which only the YAML's session rule
-/// writes, is the YAML's alone. Five keep their entity and differ in
+/// Attributes: every relation keeps its entity, the session rule's
+/// `xyz.tonk.invocation/output` (`in: :session`) among them. Five differ in
 /// what is said of them: three descriptions reworded in the sketch, and
 /// the intent role (`role:`) the YAML gives the retitle command's
 /// fields, which the notation has no spelling for.
@@ -338,29 +340,26 @@ fn set(items: &[&str]) -> BTreeSet<String> {
 /// same; otherwise a space that holds the YAML's and installs the
 /// notation's holds both, and both fire, until the old one is taken out.
 /// Dialog-DB blanks a variable used once, so a `_` and a named variable
-/// used once are the same rule. Five of seventeen are one rule, compared
-/// by entity. What is left between the other twelve:
+/// used once are the same rule, and a keyed head binds its key directly,
+/// with no `==` of its own. The notation writes a retract of a removed
+/// block's own facts naming its fields, so it is one rule over the
+/// concept, as the YAML's is. Seventeen rules on each side; fourteen are
+/// one rule, compared by entity, and each of the other three pairs with
+/// the other side's rule for its head:
 ///
-/// - one where the notation names a variable the YAML leaves blank, and
-///   nothing else once names are left out. It is not used once: the
-///   notation's rule positioning a block before its successor reads
-///   `block/insert ... next: ?x` with the `?x` of its `block/chain`
-///   premise, so it joins the two on `next`, where the YAML's leaves the
-///   insert's `next` blank;
-/// - seven where the notation binds a collection's key with `==` as a
-///   premise of its own, or the YAML does where the notation binds it in
-///   the pattern;
-/// - one where the notation's command reads its concept as a symbol and
-///   its subject under a cardinality where the YAML gives a type;
-/// - one where the notation's tail rule for `xyz.tonk.notebook.block/at`
-///   also requires `insert/next` to be `case:none`, which its
-///   `block/chain ... next: case:none` premise already implies, since the
-///   chain's `next` is the insert's;
-/// - one YAML rule, retracting a removed block's notebook and source
-///   together, is two in the notation, one per field (a retract by
-///   entity alone retracts each field's claims);
-/// - one YAML rule writes the retitle's output to the session layer
-///   (`in: "session:"`, gaps row 16) and has no counterpart.
+/// - one where the YAML binds a collection's key with `==` as a premise
+///   of its own, a placed block's position, where the notation binds it
+///   in the pattern;
+/// - one where the notation's command reads its concept as a symbol, and
+///   concludes its subject as a relation of cardinality many where the
+///   YAML concludes the named attribute `as: entity`;
+/// - one where a followed retitle produces the notebook it renamed, into
+///   the session layer: the notation reads `command/invoked`'s
+///   `xyz.tonk.command/invoked-at` as `float:`, where the YAML reads it
+///   as `float:64`. The notation's types are unsized. Nothing else parts
+///   them: the rule names its premise by its attributes, so neither
+///   concept's pinned entity (`tonk:command/invoked`,
+///   `tonk:notebook/retitled`) enters it.
 #[dialog_common::test]
 async fn the_notebook_keeps_its_unpinned_concepts_and_moves_most_rules() {
     let yaml = yaml_claims("notebook.yaml", NOTEBOOK_YAML).await;
@@ -386,11 +385,15 @@ async fn the_notebook_keeps_its_unpinned_concepts_and_moves_most_rules() {
                 "notebook/named",
                 "notebook/retitle",
             ]),
-            moved: set(&["notebook-save", "notebook/index-route", "notebook/route"]),
+            moved: set(&[
+                "notebook-save",
+                "notebook/index-route",
+                "notebook/retitled",
+                "notebook/route",
+            ]),
             yaml_only: set(&[
                 "block/source",
                 "notebook/retitle-subject",
-                "notebook/retitled",
                 "notebook/title",
                 "on/block-edit",
                 "on/block-place",
@@ -404,7 +407,7 @@ async fn the_notebook_keeps_its_unpinned_concepts_and_moves_most_rules() {
     let (ours, theirs) = (attributes(&yaml), attributes(&notation));
     let fated = fate(&ours, &theirs);
     assert_eq!(fated.moved, BTreeSet::new());
-    assert_eq!(fated.yaml_only, set(&["xyz.tonk.invocation/output"]));
+    assert_eq!(fated.yaml_only, BTreeSet::new());
     assert_eq!(fated.notation_only, BTreeSet::new());
     let restated: BTreeSet<String> = fated
         .kept
@@ -429,7 +432,7 @@ async fn the_notebook_keeps_its_unpinned_concepts_and_moves_most_rules() {
         .keys()
         .filter(|rule| theirs.contains_key(*rule))
         .collect();
-    assert_eq!(one.len(), 5, "rules stored as one: {one:?}");
+    assert_eq!(one.len(), 14, "rules stored as one: {one:?}");
     for rule in &one {
         assert_eq!(ours[*rule], theirs[*rule], "one entity, one stored source");
     }
@@ -498,15 +501,13 @@ async fn the_notebook_keeps_its_unpinned_concepts_and_moves_most_rules() {
     assert_eq!(
         categories,
         BTreeMap::from([
-            ("a blank the notation names", 1),
-            ("a key bound with ==", 7),
+            ("a key bound with ==", 1),
+            ("a sized type the notation leaves unsized", 1),
             ("a concept named as a symbol, a cardinality for a type", 1),
-            ("a case:none the chain already implies", 1),
         ])
     );
-    // The YAML's session rule, and its two-field retract, which the
-    // notation writes as two rules of other heads.
-    assert_eq!((unpaired_yaml, unpaired_notation), (2, 2));
+    // Every rule pairs with one of the other notation's for its head.
+    assert_eq!((unpaired_yaml, unpaired_notation), (0, 0));
 }
 
 const CORE_CLJ: &str = include_str!("../../tonk-core/assets/library/core.clj");

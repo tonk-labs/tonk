@@ -735,14 +735,25 @@ async fn it_measures_the_notebook_in_two_notations() -> anyhow::Result<()> {
     // (dialog-db#893), so the rules persisting an inserted block and
     // recording its successor are one rule on both sides, and their 13
     // claims are identical.
+    // Moved at dialog 95191371 from 224 identical and 142 only in the
+    // notation. A keyed head binds its key directly, with no `==`
+    // premise, so six rules are one rule on both sides (37 claims). The
+    // fixture's two position rules leave the insert's `next` blank, and
+    // its retract of a removed block's facts names the fields, so it is
+    // one rule over the concept, not one per field; those three are one
+    // rule on both sides too (25 claims). The fixture declares the
+    // session concept `notebook/retitled` and the followed-retitle rule:
+    // `xyz.tonk.invocation/output`'s 4 claims are identical, and the
+    // concept and the rule are stored under other entities, the
+    // concept's because the YAML pins it.
     assert_eq!(
         as_it_is,
         Headline {
             yaml: 390,
-            identical: 224,
-            differently: 101,
-            not_at_all: 65,
-            only_notation: 142,
+            identical: 290,
+            differently: 51,
+            not_at_all: 49,
+            only_notation: 83,
         }
     );
     // At b423dd78 and since the adjustment changes nothing: what it adjusted is how
@@ -751,10 +762,10 @@ async fn it_measures_the_notebook_in_two_notations() -> anyhow::Result<()> {
         read_one,
         Headline {
             yaml: 390,
-            identical: 224,
-            differently: 101,
-            not_at_all: 65,
-            only_notation: 142,
+            identical: 290,
+            differently: 51,
+            not_at_all: 49,
+            only_notation: 83,
         }
     );
     Ok(())
