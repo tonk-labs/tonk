@@ -55,6 +55,9 @@ use client::{ClientError, ClientKey, Documents};
 
 /// The resource this server issues tokens for, under the origin.
 pub const RESOURCE_PATH: &str = "/mcp";
+/// Guest MCP connections have their own OAuth audience.
+pub const GUEST_RESOURCE_PATH: &str = "/mcp/guest";
+const GUEST_TTL: u64 = 24 * 60 * 60;
 
 /// Protected resource metadata for [`RESOURCE_PATH`].
 pub const PROTECTED_RESOURCE_PATH: &str = "/.well-known/oauth-protected-resource/mcp";
@@ -107,6 +110,10 @@ const SEAL_CONTEXT: &[u8] = b"tonk/oauth/code/v1";
 pub enum Endpoint {
     /// Protected resource metadata.
     ProtectedResource,
+    /// Resource metadata for account-free guest connections.
+    GuestResource,
+    /// Check a guest bearer before routing its calls.
+    GuestIntrospect,
     /// Authorization server metadata.
     AuthorizationServer,
     /// Dynamic client registration.
@@ -123,6 +130,8 @@ impl Endpoint {
     /// The endpoint at `path`, if it is one of these.
     pub fn of(path: &str) -> Option<Self> {
         match path {
+            "/.well-known/oauth-protected-resource/mcp/guest" => Some(Self::GuestResource),
+            "/oauth/guest/introspect" => Some(Self::GuestIntrospect),
             PROTECTED_RESOURCE_PATH => Some(Self::ProtectedResource),
             AUTHORIZATION_SERVER_PATH => Some(Self::AuthorizationServer),
             REGISTER_PATH => Some(Self::Register),
@@ -143,7 +152,11 @@ impl Endpoint {
     fn cross_origin(&self) -> bool {
         matches!(
             self,
-            Self::ProtectedResource | Self::AuthorizationServer | Self::Register | Self::Token
+            Self::ProtectedResource
+                | Self::GuestResource
+                | Self::AuthorizationServer
+                | Self::Register
+                | Self::Token
         )
     }
 }
@@ -267,7 +280,9 @@ where
                 headers: vec![("Access-Control-Max-Age", crate::PREFLIGHT_MAX_AGE.into())],
                 body: Vec::new(),
             },
-            ("GET", Endpoint::ProtectedResource) => self.protected_resource(),
+            ("GET", Endpoint::ProtectedResource) => self.protected_resource(&self.resource()),
+            ("GET", Endpoint::GuestResource) => self.protected_resource(&self.guest_resource()),
+            ("POST", Endpoint::GuestIntrospect) => self.guest_introspect(request),
             ("GET", Endpoint::AuthorizationServer) => self.authorization_server(),
             ("POST", Endpoint::Register) => self.register(request),
             ("GET", Endpoint::Authorize) => self.authorize(request).await,
@@ -280,11 +295,11 @@ where
     }
 
     /// RFC 9728: the resource, and that this origin authorizes it.
-    fn protected_resource(&self) -> Answer {
+    fn protected_resource(&self, resource: &str) -> Answer {
         Answer::json(
             200,
             json!({
-                "resource": self.resource(),
+                "resource": resource,
                 "authorization_servers": [self.origin],
                 "bearer_methods_supported": ["header"],
                 "resource_name": "Tonk",
@@ -340,6 +355,18 @@ where
         }
     }
 
+    fn guest_resource(&self) -> String {
+        format!("{}{GUEST_RESOURCE_PATH}", self.origin)
+    }
+
+    fn guest_introspect(&self, request: &Request<'_>) -> Answer {
+        let token = std::str::from_utf8(request.body).unwrap_or_default();
+        Answer::json(
+            200,
+            json!({"active": self.key.guest_active(token, &self.guest_resource(), self.now)}),
+        )
+    }
+
     /// Validate an authorization request and hand it to the page.
     ///
     /// Until the client and its callback check out, a failure is shown
@@ -391,7 +418,12 @@ where
                 "code_challenge must be an S256 challenge",
             );
         };
-        let resource = self.resource();
+        let guest = params.get("resource") == Some(self.guest_resource().as_str());
+        let resource = if guest {
+            self.guest_resource()
+        } else {
+            self.resource()
+        };
         if params.get("resource") != Some(resource.as_str()) {
             return refuse("invalid_target", "resource must be this server's /mcp");
         }
@@ -422,6 +454,34 @@ where
                 503,
                 format!("authorization storage is unavailable: {error}"),
             );
+        }
+        if guest {
+            // No account or space authority is issued. PKCE binds the random
+            // connection credential to the client that began this request.
+            let code = random_bytes();
+            let token = self.key.guest_token(&row.resource, self.now + GUEST_TTL);
+            let sealed = seal(&code, token.as_bytes());
+            return match self
+                .store
+                .approve_authorization(
+                    &row.request,
+                    &row.browser,
+                    &digest(&code),
+                    &sealed,
+                    self.now,
+                    self.now + CODE_TTL,
+                )
+                .await
+            {
+                Ok(true) => Answer::redirect(callback(
+                    &row.redirect_uri,
+                    self.origin,
+                    state.into(),
+                    &[("code", &URL_SAFE_NO_PAD.encode(code))],
+                )),
+                Ok(false) => gone(),
+                Err(error) => Answer::error(503, "temporarily_unavailable", error.to_string()),
+            };
         }
         Answer::redirect(format!("{}{APPROVAL_PAGE}?request={handle}", self.origin)).with(
             "Set-Cookie",
@@ -618,7 +678,11 @@ where
                 "code, client_id, redirect_uri and code_verifier are required",
             );
         };
-        let resource = self.resource();
+        let resource = if params.get("resource") == Some(self.guest_resource().as_str()) {
+            self.guest_resource()
+        } else {
+            self.resource()
+        };
         match params.get("resource") {
             None => return Answer::error(400, "invalid_request", "resource is required"),
             Some(asked) if asked != resource => {
@@ -663,6 +727,14 @@ where
         let Some(token) = open(&code, &sealed) else {
             return Answer::error(500, "server_error", "the stored token could not be opened");
         };
+        if resource == self.guest_resource() {
+            let until = token
+                .split('.')
+                .nth(2)
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or_default();
+            return Answer::json(200, json!({"access_token": token, "token_type": "Bearer", "expires_in": until.saturating_sub(self.now)})).with("Pragma", "no-cache".into());
+        }
         // No `expires_in`, no `refresh_token`: see the module docs.
         Answer::json(
             200,

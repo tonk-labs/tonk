@@ -798,3 +798,42 @@ async fn it_answers_preflights_and_refuses_other_methods() {
         .await;
     assert_eq!(get.status, 405);
 }
+
+#[dialog_common::test]
+async fn guest_oauth_issues_an_isolated_connection_without_an_account() {
+    let fixture = Fixture::new();
+    let client = fixture.register().await;
+    let resource = "https://tonk.example/mcp/guest";
+    let mut tokens = Vec::new();
+    for _ in 0..2 {
+        let answer = fixture
+            .authorize(&with(request(&client), "resource", resource))
+            .await;
+        let location = Url::parse(header(&answer, "Location").unwrap()).unwrap();
+        assert!(location.as_str().starts_with(CALLBACK));
+        let code = location
+            .query_pairs()
+            .find(|(k, _)| k == "code")
+            .unwrap()
+            .1
+            .into_owned();
+        let form = redemption(&client, &code);
+        assert_eq!(fixture.exchange(fixture.now, &form).await.status, 400);
+        let form = with(form, "resource", resource);
+        let exchange = fixture.exchange(fixture.now, &form).await;
+        assert_eq!(exchange.status, 200);
+        let body: serde_json::Value = serde_json::from_slice(&exchange.body).unwrap();
+        assert_eq!(body["expires_in"], GUEST_TTL);
+        let token = body["access_token"].as_str().unwrap().to_owned();
+        assert!(fixture.key.guest_active(&token, resource, fixture.now));
+        assert!(!fixture.key.guest_active(&token, ORIGIN, fixture.now));
+        assert!(
+            !fixture
+                .key
+                .guest_active(&token, resource, fixture.now + GUEST_TTL)
+        );
+        assert_eq!(fixture.exchange(fixture.now, &form).await.status, 400);
+        tokens.push(token);
+    }
+    assert!(tokens[0] != tokens[1]);
+}
