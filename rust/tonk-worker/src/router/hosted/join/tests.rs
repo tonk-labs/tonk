@@ -255,7 +255,10 @@ fn direct_join_records_access_and_the_receipt_offers_leave() {
     assert_eq!(accept["annotations"]["destructiveHint"], false);
     let card = read_resource(CARD_URI, "https://tonk.example").unwrap();
     let text = card["contents"][0]["text"].as_str().unwrap();
-    assert!(text.contains("tonk_leave_space"), "the receipt offers Leave");
+    assert!(
+        text.contains("tonk_leave_space"),
+        "the receipt offers Leave"
+    );
     assert!(read_resource("ui://tonk/other", "https://tonk.example").is_none());
 }
 

@@ -219,6 +219,15 @@ impl SessionKey {
         Self(blake3::derive_key(SESSION_MAC_CONTEXT, secret.as_bytes()))
     }
 
+    /// Private object name for a verified guest connection and one chat.
+    pub fn guest_chat(&self, bearer: &str, chat: &str) -> String {
+        let mut hasher = blake3::Hasher::new_keyed(&self.0);
+        hasher.update(b"guest chat v1\0");
+        hasher.update(blake3::hash(bearer.as_bytes()).as_bytes());
+        hasher.update(chat.as_bytes());
+        hasher.finalize().to_hex().to_string()
+    }
+
     fn mac(&self, token_hash: &[u8; 32], nonce: &[u8]) -> [u8; MAC_BYTES] {
         let mut hasher = blake3::Hasher::new_keyed(&self.0);
         hasher.update(token_hash);

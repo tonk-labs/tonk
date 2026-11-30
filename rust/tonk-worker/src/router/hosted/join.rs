@@ -147,14 +147,116 @@ impl Offer {
 
 /// The authority retained for one anonymous join. Each redemption generates
 /// a fresh principal, even when two guests present the same passlink.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct GuestGrant {
-    seed: zeroize::Zeroizing<[u8; 32]>,
+    seed: [u8; 32],
+    write: bool,
     chains: Vec<DelegationChain>,
     space: Did,
     remote: url::Url,
 }
 
+impl Drop for GuestGrant {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.seed);
+    }
+}
+
 impl GuestGrant {
+    /// Redeem a link on this service. Check its origin before any ticket fetch.
+    pub async fn from_link(link: &str, remote: &url::Url) -> Result<(Self, Value), String> {
+        let parsed = url::Url::parse(link.trim()).map_err(|_| "Paste the full passlink.")?;
+        let allowed = |url: &url::Url| {
+            url.origin() == remote.origin() && url.username().is_empty() && url.password().is_none()
+        };
+        if link.len() > MAX_LINK || !allowed(&parsed) {
+            return Err("Use a passlink from this access service.".into());
+        }
+        let expanded = if parsed.path().starts_with("/@/") {
+            let expanded = expand(link).await?;
+            let url = url::Url::parse(&expanded).map_err(|_| "Invalid shortened link.")?;
+            if !allowed(&url) {
+                return Err("The shortened link leads to another access service.".into());
+            }
+            expanded
+        } else {
+            parsed.to_string()
+        };
+        let invite = super::super::join::parse_invite(&expanded)
+            .await
+            .map_err(|failure| failure.kind().message().to_owned())?;
+        let offer = Offer::of(invite)?;
+        let grant = Self::redeem(&offer, remote).await?;
+        // Check the complete chain against the live service before claiming a join.
+        grant.execute(None).await?;
+        let receipt = json!({"guest":true,"space":offer.subject,"name":offer.name,"access":if offer.write {"write"} else {"read"}});
+        Ok((grant, receipt))
+    }
+
+    /// Execute on the invited space's main branch, after a fresh pull. The
+    /// caller serializes operations for this guest. Each operation has a fresh
+    /// peer so a refused write cannot be published by a subsequent request.
+    pub async fn run(&self, write: bool, document: &str) -> Result<Value, String> {
+        if document.trim().is_empty() {
+            return Err("Supply a Tonk document.".into());
+        }
+        if write && !self.write {
+            return Err("This passlink only grants read access.".into());
+        }
+        self.execute(Some((write, document))).await
+    }
+
+    async fn execute(&self, operation: Option<(bool, &str)>) -> Result<Value, String> {
+        let path = format!("tonk-guest-{}", rand::random::<u128>());
+        #[cfg(not(target_arch = "wasm32"))]
+        let path = std::env::temp_dir()
+            .join(path)
+            .to_string_lossy()
+            .into_owned();
+        let peer = self
+            .open(dialog_effects::storage::Directory::At(path))
+            .await
+            .map_err(|_| "Could not mount the invited space.")?;
+        let call = |route: &str, document: &str| {
+            Request::post(format!(
+                "/api/repository/{}/branch/main/{route}",
+                self.space
+            ))
+            .header(header::CONTENT_TYPE, "text/plain")
+            .body(Body::from(document.to_owned()))
+            .expect("static guest route")
+        };
+        let answer = async {
+            if !peer.call(call("sync/pull", "")).await.status().is_success() {
+                return Err("The space refused the pull.".into());
+            }
+            let Some((write, document)) = operation else {
+                return Ok(Value::Null);
+            };
+            let route = if write {
+                "evaluate?transact=true&refuse_key_commands=true"
+            } else {
+                "query"
+            };
+            let response = peer.call(call(route, document)).await;
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .map_err(|_| "The answer is too large. Narrow the document.")?;
+            if !status.is_success() {
+                return Err(format!("The space refused the document ({status})."));
+            }
+            if write && !peer.call(call("sync/push", "")).await.status().is_success() {
+                return Err("The push was not confirmed. Query before retrying.".into());
+            }
+            Ok(serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned())))
+        }
+        .await;
+        peer.close().await;
+        answer
+    }
+
     /// Attenuate the passlink to a fresh guest. The caller supplies the
     /// configured service endpoint so an invitation cannot select an upstream.
     pub async fn redeem(offer: &Offer, remote: &url::Url) -> Result<Self, String> {
@@ -172,7 +274,8 @@ impl GuestGrant {
         };
         let chains = offer.grant(&signer.did(), access, Timestamp::now()).await?;
         Ok(Self {
-            seed,
+            seed: *seed,
+            write: offer.write,
             chains,
             space: offer.subject.clone(),
             remote: remote.clone(),

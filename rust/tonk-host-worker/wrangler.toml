@@ -17,6 +17,14 @@ class_name = "SpaceWriterObject"
 tag = "v1-space-writer"
 new_sqlite_classes = ["SpaceWriterObject"]
 
+[[durable_objects.bindings]]
+name = "GUEST_CHAT"
+class_name = "GuestChat"
+
+[[migrations]]
+tag = "v2-guest-chat"
+new_sqlite_classes = ["GuestChat"]
+
 [vars]
 # The access service the writers sync with (`tonk-access-local` locally);
 # the peer syncs at /ucan/.

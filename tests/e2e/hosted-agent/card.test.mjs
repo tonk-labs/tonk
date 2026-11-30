@@ -427,3 +427,20 @@ test('direct join receipt leaves the named space and confirms the result', async
     await shown.close();
   }
 });
+
+test('guest receipt leaves this chat with one tool call', async () => {
+  const shown = await showCard({
+    template: 'join',
+    result: { structuredContent: { guest: true, space: SPACE, name: 'Family trip', access: 'write' } },
+    answers: { tonk_leave_space: { structuredContent: { space: SPACE, left: true } } },
+  });
+  try {
+    const frame = shown.card();
+    await frame.getByText('joined Family trip with write access', { exact: true }).waitFor();
+    await frame.getByRole('button', { name: 'leave', exact: true }).click();
+    await frame.getByText('left Family trip', { exact: true }).waitFor();
+    assert.deepEqual(shown.calls, [{ name: 'tonk_leave_space', arguments: { space: SPACE } }]);
+  } finally {
+    await shown.close();
+  }
+});

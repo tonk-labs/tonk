@@ -113,13 +113,18 @@
             const request = await rpc('tools/call', {
               name: 'tonk_leave_space', arguments: { space: offer.space },
             });
-            const action = request?.structuredContent?.card?.answers?.find(
-              (answer) => answer.tool === 'tonk_proposal_apply' && answer.arguments.leave === offer.space,
-            );
-            if (!action) throw Error(request?.content?.[0]?.text || 'Could not prepare to leave.');
-            const result = await rpc('tools/call', { name: action.tool, arguments: action.arguments });
-            if (result?.isError || !result?.structuredContent?.card)
-              throw Error(result?.content?.[0]?.text || 'Leaving was not confirmed.');
+            if (offer.guest) {
+              if (request?.isError || request?.structuredContent?.left !== true)
+                throw Error(request?.content?.[0]?.text || 'Leaving was not confirmed.');
+            } else {
+              const action = request?.structuredContent?.card?.answers?.find(
+                (answer) => answer.tool === 'tonk_proposal_apply' && answer.arguments.leave === offer.space,
+              );
+              if (!action) throw Error(request?.content?.[0]?.text || 'Could not prepare to leave.');
+              const result = await rpc('tools/call', { name: action.tool, arguments: action.arguments });
+              if (result?.isError || !result?.structuredContent?.card)
+                throw Error(result?.content?.[0]?.text || 'Leaving was not confirmed.');
+            }
             button.hidden = true;
             const receipt = 'left ' + (offer.name || 'this space');
             strip([receipt], 'hollow');
