@@ -294,13 +294,17 @@ export async function syncedSpaces(page, names, timeout = 120_000) {
  *
  * Locators are by role and accessible name, agreed with the approval page.
  */
-export async function approve(page, { authorizationUrl, agent, grants, signIn }) {
+export async function approve(page, { authorizationUrl, agent, grants, signIn, expectEmpty }) {
   const opening = traffic(page.context());
   await page.goto(authorizationUrl.toString());
   const root = await approvalRoot(page, signIn);
   const name = root.getByRole('textbox', { name: /agent name/i });
   if (await name.count()) await name.fill(agent);
   await root.getByRole('button', { name: /^(choose spaces|continue)$/ }).click();
+  if (expectEmpty) {
+    await root.getByText('You have no spaces to share yet.', { exact: true }).waitFor({ timeout: 5000 });
+    await root.getByRole('button', { name: 'connect to its own space' }).waitFor();
+  }
   const shown = Date.now();
   try {
     for (const [space, access] of Object.entries(grants)) {
