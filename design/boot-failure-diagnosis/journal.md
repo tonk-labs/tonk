@@ -163,7 +163,8 @@ to staging; `main` is the same as stable or a little ahead; they are sure the
 fix has been out for some time.
 
 **Learned.** The check was redone against the tags. `v0.9.4` (the newest
-release) is `main`'s head, `d84507d`, and pins dialog `875cc7f` (v0.5.0). So
+release) is `d84507d`, one CLI commit behind `main`, and both pin dialog
+`875cc7f` (v0.5.0). So
 #861 is in no production build: that part holds. But the agent matched the
 maintainer's description to #861 by guessing, and the match is poor. #861 is
 about the first commit after a pull waiting on the remote. "A pull adopted
