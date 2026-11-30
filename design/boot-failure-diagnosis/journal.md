@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Nobody used `/doctor`; using it means navigating away. The first things wanted from a report are the git commit and the active service worker; the commit is not recorded anywhere. Loading screens have several known causes in the tracker, one of them still open (BUG-215). People describe failures as a transition ("it worked, then it stopped"). | Diagnosing: from the requested features to the problem. |
-| **Agenda** | What state reproducing a failure actually needs: content-free identifiers, or the person's data? Eileen's reports (not found in the replica this session reads). Whether a timeline of transitions explains cases a snapshot cannot. | Test the reproduction hypothesis against the pull case; then draft the problem statement. |
+| **Agenda** | Whether the draft problem statement below says what to solve without naming what to build. Whether production deploys from tonk `main` (if so, nobody has the #861 fix). Eileen's reports. | Delimit: agree the problem statement, then direction. |
 
 ## 2026-11-30, Describing: from "we need diagnostics" to what is there
 
@@ -105,3 +105,53 @@ could be watched, with a report button offered when one takes too long. What
 **Decided.** Not decided. Backtracked nothing; moved from Describing to
 Diagnosing because the requested features are now being traced to the need
 under them.
+
+## 2026-11-30, Diagnosing: what makes a report reproducible
+
+**Asked.** Could the pull-adopted-root failure be rebuilt from content-free
+identifiers? Answer: the report is for an agent to turn into a test case and
+then fix, so it should hold whatever that takes.
+
+**Learned.**
+
+- That answer gives a success criterion: a report is good enough when an
+  agent can write a failing test from it. It does not say what the contents
+  are, so the agent worked that out from the one fixed case, dialog-db#861.
+  Its test needed the operation sequence, the download mode, whether one leaf
+  was held locally, that a commit then waited on the remote, and the history
+  length. It recreates the layout from a seed, without any of the person's
+  data. So for this case a reproducible report holds identifiers, the
+  sequence of operations and their timings, not content. One case is not a
+  rule; the general claim stays a hypothesis.
+- A report built from that case would have to record, as they happen and
+  outside memory that a reload clears: the tonk and dialog commits; each
+  service-worker install, activation and update; each pull with its mode and
+  the heads before and after; each remote block fetch with what it was for,
+  how long it took and how it ended; and whether a read was answered locally
+  or went to the remote. Today none of those are recorded in a form that
+  survives the reload (the worker's log ring has some of it, in memory, as
+  free text).
+- A contradiction with the maintainer's hypothesis about Eileen: the #861
+  fix landed in dialog on 2026-11-24, but tonk `main` still pins dialog
+  `875cc7f` (v0.5.0, 2026-11-19). If production deploys from `main`, no one
+  has the fix yet, so "her build predated it" would be true of everyone,
+  and does not single her out.
+- Combined with BUG-215 (remote block fetches have no timeout), #861 alone
+  gives a path to a loader that never clears: the first commit after a pull
+  waits on the remote, and a stalled connection never answers. Hypothesis,
+  not tested.
+
+Draft problem statement, for the maintainer to cut:
+
+> When the app stops working for someone (a loader that never clears, a
+> black screen), nobody can find out why. Failures follow a change of state
+> (a deploy, a service-worker update, a pull), and what happened during that
+> change is either not recorded, recorded only in memory that the reload or
+> worker restart which follows discards, or recorded without the identifiers
+> that tie it to the source that ran. What does survive reaches us only if
+> the person knows a hidden route and copies it to us by hand, which nobody
+> has done. So these failures cannot be turned into a failing test, and stay
+> unfixed.
+
+**Decided.** Not decided. The draft goes to the maintainer before it goes
+into the top story.
