@@ -6243,8 +6243,7 @@ element!: &space-links
       }
     # Desktop's rules (`SpaceAccess.links`): an active open invite is a
     # passlink; a scoped one names its person; a live agent grant on this
-    # space is an agent link. The worker lists invites oldest first, so the
-    # first open one is the default, whatever this tab made since.
+    # space is an agent link. Only the worker’s designated passlink is default.
     rows: |
       (self, subject, invites, members, connections) => {
         const roster = (members ?? []).map((row) => row.fields ?? {});
@@ -6258,11 +6257,9 @@ element!: &space-links
             const used = usedBy(invite);
             rows.push({ kind: 'scoped', target: invite.targetCid, who: named || (used?.length === 1 ? used[0] : 'one person'), used });
           } else {
-            rows.push({ kind: 'open', target: invite.targetCid, role: invite.role ?? 'write', until: invite.expiresAt, used: usedBy(invite) });
+            rows.push({ kind: 'open', default: invite.isDefault === true, target: invite.targetCid, role: invite.role ?? 'write', until: invite.expiresAt, used: usedBy(invite) });
           }
         }
-        const first = rows.find((row) => row.kind === 'open');
-        if (first) first.default = true;
         rows.sort((a, b) => (b.default ? 1 : 0) - (a.default ? 1 : 0));
         for (const agent of connections) {
           if (agent.subject !== subject || !['active', 'partial'].includes(agent.status)) continue;
@@ -6467,7 +6464,7 @@ element!: &space-links
       async (self) => {
         for (let tries = 0; tries < 10; tries++) {
           try {
-            await self.mint();
+            await self.mint(null, { isDefault: true });
             // Opening the row started a read; wait for it, then read again.
             while (self._loading) await new Promise((resolve) => setTimeout(resolve, 100));
             await self.load();
