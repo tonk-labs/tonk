@@ -440,7 +440,7 @@ route!:
 
 # Enumerate concrete {entity} destinations for the hub. Each subject with a
 # text title supplies one document link under the route's literal prefix.
-xyz.tonk.route-directory!:
+route/directory!:
   this: tonk:notebook/route
   title-relation: "xyz.tonk.notebook/title"
 
