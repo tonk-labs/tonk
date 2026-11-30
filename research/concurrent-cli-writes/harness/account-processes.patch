@@ -1,0 +1,138 @@
+diff --git a/rust/tonk-cli/tests/cli/account_processes.rs b/rust/tonk-cli/tests/cli/account_processes.rs
+new file mode 100644
+index 000000000..31c8d145a
+--- /dev/null
++++ b/rust/tonk-cli/tests/cli/account_processes.rs
+@@ -0,0 +1,66 @@
++//! Real `tonk` processes against one linked account at once.
++
++use std::path::{Path, PathBuf};
++use std::process::{Command, Output};
++
++use anyhow::Result;
++
++use crate::common;
++
++fn tonk_bin() -> PathBuf {
++    std::env::var_os("NEXTEST_BIN_EXE_tonk")
++        .map(Into::into)
++        .unwrap_or_else(|| env!("CARGO_BIN_EXE_tonk").into())
++}
++
++fn tonk(home: &Path, state: &Path, args: &[&str]) -> Command {
++    let mut command = Command::new(tonk_bin());
++    command
++        .args(args)
++        .env("HOME", home)
++        .env_remove("XDG_DATA_HOME")
++        .env("TONK_SPACES_STATE", state)
++        .env("TONK_TELEMETRY_STATE", state)
++        .env("TONK_UPDATE_STATE", state)
++        .env("DO_NOT_TRACK", "1")
++        .env_remove("TONK_TELEMETRY")
++        .env("TONK_NO_UPDATE_CHECK", "1")
++        .env("TONK_NO_SYNC", "1")
++        .env_remove("TONK_SPACE");
++    command
++}
++
++fn show(label: &str, output: &Output) {
++    eprintln!(
++        "--- {label}: {}\nstdout: {}\nstderr: {}",
++        output.status,
++        String::from_utf8_lossy(&output.stdout),
++        String::from_utf8_lossy(&output.stderr)
++    );
++}
++
++#[tokio::test]
++#[ignore = "exploration"]
++async fn explore_concurrent_space_new() -> Result<()> {
++    let n: usize = std::env::var("WRITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
++    let fixture = common::AccountFixture::for_cli_processes("http://127.0.0.1:9/ucan/").await?;
++    let home = fixture.tmp.path().canonicalize()?;
++    let state = fixture.store.root().to_path_buf();
++    let before = fixture.account_branch().await?.revision();
++    let children: Vec<_> = (0..n)
++        .map(|i| {
++            let site = home.join(format!("spaces-{i}"));
++            tonk(&home, &state, &["space", "new", &format!("s{i}"), "--site", site.to_str().unwrap()])
++                .stdout(std::process::Stdio::piped())
++                .stderr(std::process::Stdio::piped())
++                .spawn()
++                .unwrap()
++        })
++        .collect();
++    for (i, child) in children.into_iter().enumerate() {
++        show(&format!("space new s{i}"), &child.wait_with_output()?);
++    }
++    let after = fixture.account_branch().await?.revision();
++    eprintln!("account head before {:?}\nafter {:?}", before.map(|r| r.version()), after.map(|r| r.version()));
++    Ok(())
++}
+diff --git a/rust/tonk-cli/tests/cli/common.rs b/rust/tonk-cli/tests/cli/common.rs
+index a3ebe8182..6b18c2743 100644
+--- a/rust/tonk-cli/tests/cli/common.rs
++++ b/rust/tonk-cli/tests/cli/common.rs
+@@ -25,6 +25,12 @@ impl TestSite {
+         let tmp = tempfile::tempdir()?;
+         let parent = tmp.path().canonicalize()?;
+         let config = isolated_config(&parent)?;
++        Self::with_config(tmp, parent, config).await
++    }
++
++    /// A site in `parent` opened with `config`, for fixtures that place the
++    /// profile where another process will look for it.
++    pub async fn with_config(tmp: TempDir, parent: PathBuf, config: SiteConfig) -> Result<Self> {
+         let site = TonkSite::init_with(&parent, config.clone()).await?;
+         Ok(Self {
+             site,
+@@ -119,8 +125,35 @@ impl AccountFixture {
+         Self::build(remote, false).await
+     }
+ 
++    /// A hydrated fixture laid out where the `tonk` binary finds it when it
++    /// runs with `HOME` set to the returned fixture's `tmp` and
++    /// `TONK_SPACES_STATE` set to its store: the profile named `tonk` under
++    /// `$HOME/.local/share/dialog`, the account state in the store. Lets a
++    /// test run real `tonk` processes against a linked account.
++    pub async fn for_cli_processes(remote: &str) -> Result<Self> {
++        let tmp = tempfile::tempdir()?;
++        let home = tmp.path().canonicalize()?;
++        let profile_dir = home.join(".local/share/dialog");
++        std::fs::create_dir_all(&profile_dir)?;
++        let parent = home.join("site");
++        std::fs::create_dir_all(&parent)?;
++        let config = SiteConfig {
++            profile_name: tonk_cli::site::PROFILE_NAME.to_owned(),
++            profile_directory: Directory::At(profile_dir.to_string_lossy().into_owned()),
++            require_account: false,
++            provision_account_spaces: false,
++            account_store: tonk_cli::space::SpaceStore::at(home.join("state")),
++        };
++        let test = TestSite::with_config(tmp, parent, config).await?;
++        Self::build_on(test, remote, true).await
++    }
++
+     async fn build(remote: &str, hydrated: bool) -> Result<Self> {
+         let test = TestSite::new().await?;
++        Self::build_on(test, remote, hydrated).await
++    }
++
++    async fn build_on(test: TestSite, remote: &str, hydrated: bool) -> Result<Self> {
+         let profile = test.site.profile.clone();
+         // One installation, one store: session state, the account repository,
+         // and the space registry all live in the same place the site config
+diff --git a/rust/tonk-cli/tests/cli/main.rs b/rust/tonk-cli/tests/cli/main.rs
+index 03c419f07..09804833f 100644
+--- a/rust/tonk-cli/tests/cli/main.rs
++++ b/rust/tonk-cli/tests/cli/main.rs
+@@ -23,6 +23,8 @@ mod account_authority;
+ #[cfg(feature = "integration-tests")]
+ mod account_queue;
+ #[cfg(feature = "integration-tests")]
++mod account_processes;
++#[cfg(feature = "integration-tests")]
+ mod account_spaces;
+ mod agents;
+ mod authoring;
