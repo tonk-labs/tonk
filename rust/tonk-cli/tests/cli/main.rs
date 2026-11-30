@@ -26,6 +26,7 @@ mod agents;
 mod authoring;
 mod blob;
 mod cli_space;
+mod concurrent_writers;
 mod connection_commands;
 mod connection_compatibility;
 mod connections;

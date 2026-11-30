@@ -274,6 +274,10 @@ pub async fn add(
     // a nameless blob would never render. A path with no file name
     // (`.`/`..`) falls back to the content-addressed entity string.
     let name = name.unwrap_or_else(|| entity.to_string());
+    let _turn = site
+        .turn(session.handle().name())
+        .await
+        .map_err(|e| BlobError::Site(format!("wait for the branch: {e}")))?;
     session
         .handle()
         .transact(|transaction| {

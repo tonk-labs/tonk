@@ -1132,6 +1132,10 @@ pub async fn create(
     // Adoption preserves the existing repository's name instead of treating
     // the local registry alias as a rename request.
     if !adopted {
+        let _turn = site
+            .active_turn()
+            .await
+            .map_err(|e| SpaceError::Init(format!("{e:#}")))?;
         site.branch()
             .await
             .map_err(|e| SpaceError::Init(format!("failed to open main branch: {e}")))?

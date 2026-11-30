@@ -261,11 +261,23 @@ pub async fn push(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
 
 /// Pull from the site's upstream into the active branch.
 pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
+    // A pull moves the local head, so it waits for the branch's turn like
+    // any local writer, and reads the head the last of them left. It holds
+    // the turn across the fetch: the daemon is where fetching outside it
+    // and holding it only to move the head will live.
+    let turn = site
+        .active_turn()
+        .await
+        .map_err(|e| SyncError::Io(format!("{e:#}")))?;
     let session = site
         .branch()
         .await
         .map_err(|e| SyncError::Io(format!("acquire branch: {e}")))?;
     let branch = session.handle();
+    branch
+        .refresh(&site.operator)
+        .await
+        .map_err(|e| SyncError::Io(format!("refresh branch: {e}")))?;
     let before = branch.revision();
     let merged = run_remote(
         "pull active branch",
@@ -276,6 +288,11 @@ pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
         map_pull_error,
     )
     .await?;
+    drop(turn);
+    let _meta_turn = site
+        .turn(crate::remote::META_BRANCH)
+        .await
+        .map_err(|e| SyncError::Io(format!("failed to wait for the meta branch: {e}")))?;
     let meta = site
         .repository
         .branch(crate::remote::META_BRANCH)
