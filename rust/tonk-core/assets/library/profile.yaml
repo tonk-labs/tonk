@@ -869,6 +869,15 @@ view!:
       /* The links sit on the name column, as the row's details do; the
          open row has no address or note above them, so the first link
          takes no rule under the row line. */
+      .hub-directory { margin:0 0 16px; padding-bottom:12px; border-bottom:1px solid var(--tonk-rule-soft); }
+      .hub-directory h4 { margin:0 0 6px; font:inherit; font-weight:600; }
+      .hub-directory .hub-launch { margin-inline-start:-10px; }
+      .hub-directory ul { list-style:none; padding:0; margin:0; }
+      .hub-directory ul ul { border-inline-start:1px solid var(--tonk-rule-soft); margin:2px 0 6px 5px; padding-inline-start:14px; }
+      .hub-directory li, .hub-directory summary { margin:0; padding-block:2px; }
+      .hub-directory a { color:inherit; overflow-wrap:anywhere; }
+      .hub-directory summary { cursor:pointer; }
+      .hub-directory [role=status] { margin:4px 0; }
       space-links { display:block; }
       /* While a question about a link is open, `new space` steps back to a
          plain button, so the question's answer is the one solid button. */
@@ -1008,14 +1017,18 @@ view!:
                  is a separate link inside its panel, so the hub stays put. -->
             <button type="button" class="hub-row-line hub-toggle" aria-expanded="false" aria-controls="body-{subject}">
               <span class="hub-row-main"><span class="hub-disc" role="img" data-sync-case={sync}></span><span class="hub-name" title="{name}">{name}</span><span class="hub-meta" data-space-opened></span></span>
-              <span class="hub-sr">links and settings</span>
+              <span class="hub-sr">directory, links and settings</span>
               <span class="hub-chevron"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             </button>
             <!-- Closed panels retain their content but stay out of the tab order. -->
             <div class="hub-fold"><div class="hub-fold-in"><div class="hub-body" id="body-{subject}" inert>
+              <nav class="hub-directory" aria-label="Directory of {name}">
+                <h4>Space directory</h4>
+                <a class="hub-btn hub-launch" href="/space/{subject}" target="_blank" rel="noopener" aria-label="open {name} in a new tab">Space home<svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5h6v6M5 11l6-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                <div data-directory-items></div>
+              </nav>
               <space-links data-space={subject} data-name={name}></space-links>
               <space-actions class="hub-own">
-                  <a class="hub-btn hub-launch" href="/space/{subject}" target="_blank" rel="noopener" aria-label="open {name} in a new tab">open<svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5h6v6M5 11l6-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
                   <button class="hub-btn" type="button" data-space-pin>pin space</button>
                   <button class="hub-btn" type="button" data-space-copy-link data-space={subject}><span data-copy-label="idle">copy address</span><span data-copy-label="copied">copied</span><span data-copy-label="failed">couldn't copy</span></button>
                   <button class="hub-btn" type="button" data-space-rename-open>rename</button>
@@ -6208,6 +6221,86 @@ element!: &space-links
         }
         return [...paths].map(([path, name]) => ({ path, name }));
       }
+    query-fields: |
+      (self, fields) => self.api(`/api/repository/${encodeURIComponent(self.dataset.space)}/branch/main/query`, {
+        predicate: { with: fields },
+        terms: Object.fromEntries(['this', ...Object.keys(fields)].map(name => [name, { '?': { name } }]))
+      })
+    # Share the in-flight route read between the directory and link form.
+    directory-data: |
+      (self) => {
+        const field = (the, as, optional) => ({ the, as, cardinality:'one', ...(optional ? { optional:true } : {}) });
+        return self._directoryData ??= Promise.all([
+          self.queryFields({ path:field('xyz.tonk.route/path', 'Text'), concept:field('xyz.tonk.route/concept', 'Entity') }),
+          self.queryFields({ directory:field('xyz.tonk.view/directory', 'Text'), name:field('dialog.meta/name', 'Text', true) })
+        ]).finally(() => { self._directoryData = null; });
+      }
+    directory-html: |
+      (self, routes, views, documents) => {
+        const esc = value => self.esc(value);
+        const base = '/space/' + encodeURIComponent(self.dataset.space);
+        const link = (path, label) => `<a href="${esc(base + path)}" target="_blank" rel="noopener">${esc(label)}</a>`;
+        const sections = new Map();
+        const section = path => {
+          if (!sections.has(path)) sections.set(path, { children:new Map() });
+          return sections.get(path);
+        };
+        const literal = path => path.startsWith('/') && path.slice(1).split('/').every(part =>
+          part && part !== '.' && part !== '..' && !/[{}?#%\\\x00-\x1f]/.test(part));
+        const encoded = path => path.split('/').map(encodeURIComponent).join('/');
+        for (const { fields:{ path, concept } } of routes) {
+          if (literal(path)) section(path).landing = true;
+          const match = path.match(/^(.*)\/\{\*?entity\}$/);
+          if (!match || !literal(match[1]) || !documents.has(concept)) continue;
+          const group = section(match[1]);
+          for (const row of documents.get(concept)) {
+            if (!row.this || row.this === '.' || row.this === '..') continue;
+            group.children.set(encoded(match[1]) + '/' + encodeURIComponent(row.this), row.fields.title || row.this);
+          }
+        }
+        const byName = ([a], [b]) => a.localeCompare(b);
+        const list = items => items.length ? '<ul>' + items.map(item => '<li>' + item + '</li>').join('') + '</ul>' : '';
+        const groups = [...sections].sort(byName).map(([path, group]) => {
+          const name = path.slice(1);
+          const children = [...group.children].sort((a,b) => a[1].localeCompare(b[1]) || byName(a,b));
+          return (group.landing ? link(encoded(path), name) : esc(name)) + list(children.map(([url,title]) => link(url,title)));
+        });
+        const models = routes.some(row => row.fields.path === '/{*model}' && row.fields.concept === 'tonk:directory/route')
+          ? views.filter(row => row.this && row.this !== 'tonk:_' && row.this !== '.' && row.this !== '..')
+            .map(row => [row.fields.name || row.this, row.this]).sort(byName) : [];
+        return list(groups) + (models.length ? '<details><summary>More views</summary>' +
+          list(models.map(([name,model]) => link('/' + encodeURIComponent(model),name))) + '</details>' : '');
+      }
+    load-directory: |
+      async (self) => {
+        const panel = self.closest('.hub-row')?.querySelector('[data-directory-items]');
+        if (!panel) return;
+        const generation = self._directoryGeneration = (self._directoryGeneration || 0) + 1;
+        panel.setAttribute('aria-busy','true');
+        try {
+          const [routes, views] = await self.directoryData();
+          const dynamic = new Set(routes.filter(row => /\/\{\*?entity\}$/.test(row.fields.path)).map(row => row.fields.concept));
+          const documents = new Map();
+          let partial = false;
+          if (dynamic.size) {
+            const sources = await self.queryFields({ relation:{ the:'xyz.tonk.route-directory/title-relation', as:'Text', cardinality:'one' } });
+            const relations = new Map(sources.map(row => [row.this,row.fields.relation]));
+            // Notebooks installed before the directory declaration.
+            if (!relations.has('tonk:notebook/route')) relations.set('tonk:notebook/route','xyz.tonk.notebook/title');
+            await Promise.all([...dynamic].filter(model => relations.has(model)).map(async model => {
+              try {
+                documents.set(model, await self.queryFields({ title:{ the:relations.get(model), as:'Text', cardinality:'one' } }));
+              } catch (_) { partial = true; }
+            }));
+          }
+          if (generation === self._directoryGeneration) panel.innerHTML = self.directoryHtml(routes,views,documents) +
+            (partial ? '<p role="status">Some documents could not be loaded. Reopen the directory to retry.</p>' : '');
+        } catch (_) {
+          if (generation === self._directoryGeneration) panel.innerHTML = '<p role="status">Directory unavailable. Reopen to retry.</p>';
+        } finally {
+          if (generation === self._directoryGeneration) panel.removeAttribute('aria-busy');
+        }
+      }
     # Read everything the rows say, then draw them. A failed read says so;
     # it never reads as a space with no links.
     load: |
@@ -6218,11 +6311,8 @@ element!: &space-links
         const base = `/api/repository/${encodeURIComponent(subject)}`;
         const field = (the, as, optional) => ({ the, as, cardinality: 'one', ...(optional ? { optional: true } : {}) });
         try {
-          const query = (fields) => self.api(`${base}/branch/main/query`, { predicate: { with: fields },
-          terms: Object.fromEntries(['this', ...Object.keys(fields)].map(name => [name, { '?': { name } }])) });
         const [role, views] = await Promise.all([self.api(`${base}/invite`).catch(() => undefined),
-          Promise.all([query({ path: field('xyz.tonk.route/path', 'Text'), concept: field('xyz.tonk.route/concept', 'Entity') }),
-            query({ directory: field('xyz.tonk.view/directory', 'Text') })]).then(([routes, dirs]) => self.views(routes, dirs)).catch(() => null)]);
+          self.directoryData().then(([routes, dirs]) => self.views(routes, dirs)).catch(() => null)]);
         self._shareRole = role;
         self._views = views;
         if (self._linkKind === 'pass' && !role) self._linkKind = 'view';
@@ -6572,6 +6662,7 @@ element!: &space-links
     # closed row keeps what it read.
     opened: |
       (self) => {
+        self.loadDirectory();
         if (self._rows || self._loading) return;
         self.load();
       }

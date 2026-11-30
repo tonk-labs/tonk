@@ -361,3 +361,24 @@ test('renaming rejects an empty or already used name and keeps focus in the form
   assert.equal(message.textContent, 'You already have a space called second SPACE.');
   assert.equal(focused, true);
 });
+
+test('the hub indexes literal routes, titled documents and agent-authored directory views', () => {
+  const route = (path, concept) => ({ fields: { path, concept } });
+  const routes = [
+    route('/notes', 'example:index'), route('/notes/{*entity}', 'example:document'),
+    route('/unpublished/{id}', 'example:unknown'), route('/{*model}', 'tonk:directory/route'),
+    route('/../escape', 'example:bad'),
+  ];
+  const docs = new Map([['example:document', [
+    { this: 'id:notes/one', fields: { title: 'Z draft' } },
+    { this: 'id:notes/two', fields: { title: 'A <draft>' } },
+  ]]]);
+  const views = [{ this: 'did:key:zModel', fields: { name: 'Agent board' } }];
+  const self = { dataset: { space: 'space-key' }, esc: value => method('space-links', 'esc')(null, value) };
+  const html = method('space-links', 'directory-html')(self, routes, views, docs);
+  assert.match(html, /href="\/space\/space-key\/notes"/);
+  assert.match(html, /href="\/space\/space-key\/notes\/id%3Anotes%2Ftwo" target="_blank" rel="noopener">A &lt;draft&gt;/);
+  assert.ok(html.indexOf('A &lt;draft&gt;') < html.indexOf('Z draft'));
+  assert.match(html, /href="\/space\/space-key\/did%3Akey%3AzModel"[^>]*>Agent board/);
+  assert.doesNotMatch(html, /unpublished|escape|\{\*?entity\}/);
+});

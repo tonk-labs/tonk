@@ -3324,13 +3324,25 @@ pub(crate) mod tests {
         let driver = driver_with_prf(&env).await?;
         goto(&driver, env.tonk_web.as_str()).await?;
         let key = create_space(&driver, "Tab destination").await?;
+        driver.enter_default_frame().await?;
+        let evaluate = format!("/api/repository/{key}/branch/main/evaluate");
+        let installed = post_yaml(
+            &driver,
+            &evaluate,
+            "library/install!:\n  component: tonk:library/notebook\n  time: 1.0\n",
+        )
+        .await?;
+        assert_eq!(installed["status"], 200, "{installed}");
         goto(&driver, env.tonk_web.as_str()).await?;
         let hub = driver.window().await?;
         enter_hub(&driver).await?;
         let row = format!(".space-card[data-space-subject='{key}']");
         click(&driver, &format!("{row} .hub-toggle")).await?;
         let open = format!("{row} .hub-launch");
-        click(&driver, &open).await?;
+        let document = format!("{row} .hub-directory a[href$='/notebook/id%3Anotebook%2Fscratch']");
+        let scratch = wait_for_displayed(&driver, &document).await?;
+        assert_eq!(scratch.text().await?, "Scratch");
+        scratch.click().await?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
         let tab = loop {
             if let Some(tab) = driver.windows().await?.into_iter().find(|tab| *tab != hub) {
@@ -3351,6 +3363,7 @@ pub(crate) mod tests {
                 .json(),
             true
         );
+        wait_for_space_view_displayed(&driver, "tonk-notebook[title='Scratch']").await?;
         driver.close_window().await?;
         driver.switch_to_window(hub).await?;
         assert_eq!(driver.current_url().await?.path(), "/");
