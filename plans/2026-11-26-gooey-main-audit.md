@@ -121,6 +121,11 @@ packaged nested-view acceptance and removal of unnecessary legacy chrome CSS.
 Next bounded work is H01 (persistent agent setup), E02 (email address/TTL
 bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay separate.
 
+## Follow-up decisions — 2026-11-30
+
+- Use read, write and share as the access roles. Use share for the existing sharing capability. The mechanics of reducing or revoking access remain open.
+- Agent edits take effect immediately on main. Defer per-chat drafts and save-on-main until branch support is ready.
+
 ## Coverage
 
 | Surface | Gooey source | Main implementation inspected | Result |

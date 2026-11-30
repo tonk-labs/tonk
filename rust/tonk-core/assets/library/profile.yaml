@@ -891,13 +891,14 @@ view!:
       [data-spaces-sheet]:not([data-list]) [data-space-count]::before { content:"loading"; }
       [data-spaces-sheet][data-list="failed"] [data-space-count] { display:none; }
       [data-start-sheet] { display:none; }
+      [data-start-toggle][aria-expanded="true"] + [data-start-sheet] { display:block; }
       /* The starter and the spaces sheet are alternate views in the same slot. */
       [data-start-sheet] + [data-spaces-sheet] { margin-top:0; }
       [data-start-feedback]:empty { display:none; }
       .hub-page:has([data-account-link][data-state="empty"]):has([data-spaces-sheet][data-list="ready"][data-empty]):not(:has([data-inline] form:not([hidden]))) {
         --hub-width:480px;
         [data-start-sheet] { display:block; }
-        [data-spaces-sheet], .hub-me .hub-ic, .mobile-nav { display:none; }
+        [data-start-toggle], [data-spaces-sheet], .hub-me .hub-ic, .mobile-nav { display:none; }
       }
       /* an empty list is one quiet line in the sheet */
       .hub-empty:not(.hub-failed) p { color:var(--tonk-text-soft); }
@@ -3112,6 +3113,13 @@ element!: &hub-discover
           await reader?.cancel().catch(() => {});
         }
       }
+    start-setup: |
+      (self, open) => {
+        const toggle = self.querySelector('[data-start-toggle]');
+        toggle.setAttribute('aria-expanded', String(open));
+        if (open) self.querySelector('#start-title').focus();
+        else toggle.focus();
+      }
     start-help: |
       (self, toggle, open) => {
         const fold = toggle.closest('[data-fold]');
@@ -3182,11 +3190,18 @@ element!: &hub-discover
         window.addEventListener('focus', () => { if (self.isConnected) self.agents(); });
         self.addEventListener('keydown', event => {
           if (event.key !== 'Escape' || !event.target.closest('[data-start-sheet]')) return;
+          if (event.repeat) { event.stopPropagation(); return; }
           const fold = event.target.closest('[data-fold][data-open]');
           const toggle = fold?.querySelector(':scope > .hub-help-h > button');
           if (toggle) { event.stopPropagation(); self.startHelp(toggle, false); toggle.focus(); }
+          else if (self.querySelector('[data-start-toggle]').getClientRects().length) {
+            event.stopPropagation();
+            self.startSetup(false);
+          }
         });
         self.addEventListener('click', event => {
+          const setup = event.target.closest?.('[data-start-toggle]');
+          if (setup) { self.startSetup(setup.getAttribute('aria-expanded') !== 'true'); return; }
           const starter = event.target?.closest?.('[data-start-sheet]');
           if (starter) {
             const toggle = event.target.closest('.hub-help-toggle');
@@ -3630,7 +3645,8 @@ view!:
                re-renders nothing here: the bar and the panel follow the
                host's context on their own, and the rows keep their hover
                and their focus across the move. -->
-          <section class="hub-sheet" data-start-sheet aria-labelledby="start-title">
+          <button type="button" class="hub-btn" data-start-toggle aria-expanded="false" aria-controls="agent-setup">connect an agent app</button>
+          <section class="hub-sheet" id="agent-setup" data-start-sheet aria-labelledby="start-title">
               <div class="hub-line"><div class="hub-line-l" id="start-line"><h1 class="hub-line-name" id="start-title" tabindex="-1">connect an agent app</h1></div></div>
               <div class="hub-start">
                 <div class="hub-start-read">
