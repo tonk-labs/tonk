@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Local failures have four causes (eval's one try, the fs lock refusing, starvation under retry, cold starts), reproduced from two writers up. Of seven options measured, a queue per branch reaches zero failures fastest. A commit in a process that stays open is ~8 ms against ~36 ms. Writer branches lose read-modify-write updates. | Building the queue; designing the daemon. Approach decided: a queue per branch (an `flock` the daemon and the CLI share), a daemon a command starts, that stays up for warm caches and syncs in the background; the lock alone is the fallback. |
-| **Agenda** | Building: the per-branch queue for every local writer, then a rerun of `run.sh` and `starve.sh` against it. Then: the daemon's lifecycle (sapling's modules or tonk-agent-peer's owner); how the CLI finds and talks to it; the idle period; the bound for interleaving sync; whether the agent harnesses tonk targets let a daemon outlive a command. | Building the queue in its own pull request; one design matrix per daemon decision after. |
+| **Agenda** | The queue for a space's branches landed (#1382), measured at zero failures; the account repository's writers follow (#1386). Open in the queue: pushes, a pull's fetch held under the lock, and writes to a second branch while a first is held (they need a lock order). Then: the daemon's lifecycle (sapling's modules or tonk-agent-peer's owner); how the CLI finds and talks to it; the idle period; the bound for interleaving sync; whether the agent harnesses tonk targets let a daemon outlive a command. | Building the queue in its own pull request; one design matrix per daemon decision after. |
 
 ## 2026-11-24, Describing: what is reported and what the code does
 
@@ -442,3 +442,28 @@ unqueued, so "reads are not queued" and "a queue per branch" both stand.
 Building starts with the per-branch queue, in a pull request of its own
 from `origin/main`; this topic's phase is Building for the queue,
 Designing for the daemon.
+
+## 2026-11-30, Building: the queue landed, and the account repository
+
+**Asked.** Irakli, relayed: open the queue's pull request now, and queue
+the account-level writes too, in a pull request of their own.
+
+**Learned.** The queue as built (#1382, merged) met the bars: 0 of 90
+evals failed at 2-16 writers, against 67 of 90 on `main`, none lost; the
+500-note eval landed first time in 3 of 3 runs
+([research journal](../../research/concurrent-cli-writes/journal.md),
+"the queue, built"). The account repository is not in any site: it lives
+in the profile, so a site's lock does not reach it, and every command with
+a linked account mounts it, which writes its branch (migration, upstream,
+the replica stamp). Its lock is keyed by the repository's DID and the
+branch, under the profile's state directory. Within one process a turn is
+shared by every task that takes it, so the account test stands in for a
+second process with a second open file description on the lock file.
+
+**Decided.** The account repository's writers take a turn per branch
+(#1386): mounting, the account sync through its pull or hydration and the
+authority it retains, a device's revocation and custody rotation. Pushes
+stay unqueued, as on a space. Writes to a second branch while the first is
+held (the account-access branch during the sync, onboarding custody's
+`main`) stay unqueued until a lock order is decided; that is an open
+question for the queue, not for the daemon.
