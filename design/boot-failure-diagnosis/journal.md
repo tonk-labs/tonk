@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Nobody used `/doctor`; using it means navigating away. The first things wanted from a report are the git commit and the active service worker; the commit is not recorded anywhere. Loading screens have several known causes in the tracker, one of them still open (BUG-215). People describe failures as a transition ("it worked, then it stopped"). | Diagnosing: from the requested features to the problem. |
-| **Agenda** | Whether the draft problem statement below says what to solve without naming what to build. Whether production deploys from tonk `main` (if so, nobody has the #861 fix). Eileen's reports. | Delimit: agree the problem statement, then direction. |
+| **Agenda** | Whether the draft problem statement below says what to solve without naming what to build. Which dialog PR the maintainer means by the pull fix. Eileen's reports. | Delimit: agree the problem statement, then direction. |
 
 ## 2026-11-30, Describing: from "we need diagnostics" to what is there
 
@@ -155,3 +155,26 @@ Draft problem statement, for the maintainer to cut:
 
 **Decided.** Not decided. The draft goes to the maintainer before it goes
 into the top story.
+
+## 2026-11-30, Diagnosing: correction on which fix is deployed
+
+**Asked.** The maintainer: production deploys from tags, release candidates
+to staging; `main` is the same as stable or a little ahead; they are sure the
+fix has been out for some time.
+
+**Learned.** The check was redone against the tags. `v0.9.4` (the newest
+release) is `main`'s head, `d84507d`, and pins dialog `875cc7f` (v0.5.0). So
+#861 is in no production build: that part holds. But the agent matched the
+maintainer's description to #861 by guessing, and the match is poor. #861 is
+about the first commit after a pull waiting on the remote. "A pull adopted
+a new root without replicating anything" sounds like an earlier fix, and
+0.4.0 has two candidates (see the ledger). Both claims can be true: the fix
+they mean is out, and #861 is not.
+
+Answering "did this person's build have that fix?" took reading tags, pins
+and changelogs across two repositories, and still needed the maintainer to
+say which fix was meant. A report that names the tonk and dialog commits
+would make it one lookup. That is evidence for the problem statement, not
+just for the feature.
+
+**Decided.** Not decided.
