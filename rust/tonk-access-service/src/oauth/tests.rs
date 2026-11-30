@@ -328,6 +328,21 @@ async fn it_hands_the_finished_token_to_the_client_once() {
     assert_eq!(described["redirect_uri"], CALLBACK);
     assert_eq!(described["redirect_host"], "localhost");
 
+    assert_eq!(described["can_answer"], false);
+    let same_browser = fixture
+        .call(
+            fixture.now,
+            Endpoint::Request(started.handle.clone()),
+            Request {
+                method: "GET",
+                cookie: Some(&started.cookie),
+                ..Default::default()
+            },
+        )
+        .await;
+    let same_browser: serde_json::Value = serde_json::from_slice(&same_browser.body).unwrap();
+    assert_eq!(same_browser["can_answer"], true);
+
     let code = fixture.approve(&started).await;
     let answer = fixture
         .exchange(fixture.now, &redemption(&client_id, &code))
