@@ -615,3 +615,21 @@ test('inline, a view drops the heading it marks; full screen it keeps it', async
     await browser.close();
   }
 });
+
+test('a confirmed view write announces one receipt and updates agent context', async () => {
+  const receipt = { revision_before: { tree: 'a' }, revision_after: { tree: 'b' }, commits: { claims: 2 } };
+  const page = await shown({
+    peer: { ...PEER, '/transact': { body: receipt } },
+    guest: [...SPEAKS, { port: { v: 1, type: 'transact', id: 'one', request: { claims: [] } } }],
+  });
+  try {
+    await page.view.waitForRequest('ui/update-model-context');
+    const frame = await page.relay();
+    assert.equal(await frame.locator('#line .tonk-receipt').textContent(), 'you edited Packing list');
+    const updates = (await page.view.asked()).filter(request => request.method === 'ui/update-model-context');
+    assert.equal(updates.length, 1);
+    assert.ok(updates[0].params.content[0].text.includes(SPACE));
+  } finally {
+    await page.close();
+  }
+});

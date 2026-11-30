@@ -251,6 +251,25 @@
         element.setAttribute('aria-label', DISC[state]);
         element.title = DISC[state];
       }
+      function showChange(count) {
+        if (!Number.isSafeInteger(count) || count < 1 || !route?.edit) return;
+        if (framed) {
+          parent.postMessage({ tonkFrame: 'change', count }, '*');
+          return;
+        }
+        const where = viewName() || route.name || 'this space';
+        const text = 'you edited ' + where;
+        line.querySelector('.tonk-receipt').textContent = text;
+        rpc('ui/update-model-context', { content: [{
+          type: 'text', text: 'The person edited the view of space ' + route.subject +
+            '. The change was committed on this device.',
+        }] }).catch(() => {});
+      }
+      function committed(value) {
+        const tree = value?.revision_after?.tree;
+        if (tree && JSON.stringify(tree) !== JSON.stringify(value.revision_before?.tree))
+          showChange(value.commits?.claims);
+      }
       // Whether the peer reaches the space now: asked after each write, on
       // `online`, and every minute. A status that cannot be read for some
       // other reason leaves the disc as it was.
@@ -1264,6 +1283,8 @@
             headers: message.headers,
             body: message.body,
           });
+          if (writes && response.ok && response.headers.get('content-type')?.includes('application/json'))
+            committed(await response.clone().json().catch(() => null));
           const result = {
             v: 1,
             type: 'fetch-result',
@@ -1288,11 +1309,13 @@
             base() + '/evaluate?transact=' + (message.transact !== false),
             { method: 'POST', headers: { 'content-type': 'text/plain' }, body: message.document },
           );
+          const value = await response.json();
+          if (writes && response.ok) committed(value);
           current.postMessage({
             v: 1,
             type: 'evaluate-result',
             id: message.id,
-            result: await response.json(),
+            result: value,
           });
           return;
         }
@@ -1304,6 +1327,7 @@
             body: JSON.stringify(message.request ?? message.body),
           });
           const value = await response.json();
+          if (writes && response.ok) committed(value);
           current.postMessage({
             v: 1,
             type: action + '-result',
@@ -1451,6 +1475,7 @@
             viewFrame.hello();
           } else if (m?.tonkFrame === 'renew') offer().catch((e) => fail(e.message));
           else if (m?.tonkFrame === 'sync') disc(m.state);
+          else if (m?.tonkFrame === 'change') showChange(m.count);
           else if (m?.tonkFrame === 'open' && typeof m.url === 'string') openLink(m.url);
           else if (m?.tonkFrame === 'error') fail(String(m.message).slice(0, 300));
           return;
