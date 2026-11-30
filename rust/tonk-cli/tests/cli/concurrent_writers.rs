@@ -80,8 +80,11 @@ impl Space {
     }
 
     fn titles(&self) -> String {
-        String::from_utf8(self.ok(&["eval", "-c", "note:\n  this: ?n\n  title: ?title"]).stdout)
-            .unwrap()
+        String::from_utf8(
+            self.ok(&["eval", "-c", "note:\n  this: ?n\n  title: ?title"])
+                .stdout,
+        )
+        .unwrap()
     }
 
     /// Every revision `tonk log` lists, as `<edition>@<origin>`.
@@ -96,7 +99,10 @@ impl Space {
 
     /// The revisions retained for checkout, by version.
     fn retained(&self) -> Vec<String> {
-        let index = self.dir.path().join("site/main/memory/tonk/revisions/version");
+        let index = self
+            .dir
+            .path()
+            .join("site/main/memory/tonk/revisions/version");
         list(&index)
     }
 }

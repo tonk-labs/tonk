@@ -52,7 +52,8 @@ fn held() -> &'static Mutex<HashMap<PathBuf, std::sync::Weak<File>>> {
 
 /// The lock file for `branch` of the replica rooted at `root`.
 pub fn lock_path(root: &Path, branch: &str) -> PathBuf {
-    root.join(QUEUE_DIR).join(format!("{}.lock", file_name(branch)))
+    root.join(QUEUE_DIR)
+        .join(format!("{}.lock", file_name(branch)))
 }
 
 /// A branch name as one file name: `/` and `%` are escaped, so two names
@@ -146,8 +147,14 @@ mod tests {
         let root = Path::new("/r");
         assert_eq!(lock_path(root, "main"), Path::new("/r/queue/main.lock"));
         assert_ne!(lock_path(root, "a/b"), lock_path(root, "a%2Fb"));
-        assert_eq!(lock_path(root, "../x").parent(), Some(Path::new("/r/queue")));
-        assert_eq!(lock_path(root, "tonk/meta").parent(), Some(Path::new("/r/queue")));
+        assert_eq!(
+            lock_path(root, "../x").parent(),
+            Some(Path::new("/r/queue"))
+        );
+        assert_eq!(
+            lock_path(root, "tonk/meta").parent(),
+            Some(Path::new("/r/queue"))
+        );
     }
 
     #[dialog_common::test]
