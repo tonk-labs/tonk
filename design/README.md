@@ -13,4 +13,4 @@ glossary, matrices) sits beside it in `<topic>/`.
 ## Topics
 
 - [People see a loader or a black screen and nobody can tell why](boot-failure-diagnosis.md):
-  **Describing.**
+  **Diagnosing.**

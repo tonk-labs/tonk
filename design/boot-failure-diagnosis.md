@@ -1,6 +1,6 @@
 # People see a loader or a black screen and nobody can tell why
 
-**Phase:** Describing
+**Phase:** Diagnosing
 
 This is a working title. It names the symptom, not the problem.
 
@@ -30,6 +30,8 @@ What the code already has (facts, see `boot-failure-diagnosis/claims.md`):
 - A Wasm panic in the UI sends PostHog a `panic` event that carries only the
   source location. `docs/telemetry.md` promises that raw error messages are
   never sent.
+
+The tracker in tonk-team already lists several separate loading-screen causes, fixed and open (BUG-210, 211, 212, 213, 215, 216). Nobody who reported a failure used `/doctor`. The maintainer says people describe failures as "it worked, then it stopped".
 
 Not known yet: how many reports there were, from which builds and surfaces,
 whether they were the loader, the black screen or both, and whether anyone who
