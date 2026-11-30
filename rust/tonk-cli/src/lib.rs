@@ -70,6 +70,7 @@ pub mod remote;
 pub mod remote_deadline;
 pub mod render;
 pub mod restore;
+pub mod queue;
 pub mod revisions;
 pub mod schema;
 pub mod site;

@@ -181,6 +181,21 @@ pub struct TonkSite {
 }
 
 impl TonkSite {
+    /// Wait for `branch`'s turn to write on this replica (see
+    /// [`crate::queue`]). Take it before reading the head a write builds
+    /// on, and keep it until the write has published.
+    pub async fn turn(&self, branch: &str) -> std::io::Result<crate::queue::Turn> {
+        crate::queue::take(&self.root, branch).await
+    }
+
+    /// Wait for the active branch's turn to write (see [`Self::turn`]).
+    pub async fn active_turn(&self) -> Result<crate::queue::Turn> {
+        let name = crate::branches::active_name(self).await?;
+        self.turn(&name)
+            .await
+            .with_context(|| format!("failed to wait for branch '{name}' to be free"))
+    }
+
     /// Whether this site uses isolated invitation authority instead of an account.
     pub fn is_scoped(&self) -> bool {
         self.operator.is_scoped()
@@ -599,6 +614,7 @@ pub async fn record_founder_membership_for(site: &TonkSite, member: Did) -> Resu
     use tonk_schema::{MemberRole, Membership};
 
     let membership = Membership::new(member, site.repository.did());
+    let _turn = site.active_turn().await?;
     let session = site
         .branch()
         .await
@@ -1514,6 +1530,7 @@ pub async fn transplant_at_with(
     minted?;
 
     let site = TonkSite::open_with(&root, config).await?;
+    let _turn = site.active_turn().await?;
     let session = site
         .branch()
         .await
