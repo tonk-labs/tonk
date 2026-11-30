@@ -1,6 +1,6 @@
 # Gooey parity audit and task list
 
-Status: SOURCE AUDIT COMPLETE; H09/C01/E01 cosmetic changes implemented in separate local commits; integrated runtime acceptance outstanding.
+Status: Partial implementation on stacked PR #1379 over #1378. The tested changes table records runtime evidence and the remaining acceptance for each implemented slice.
 Audited: 2026-11-26. Priorities and sequencing below are proposed.
 
 The task list separates cosmetic changes, bounded UI/template integration and
@@ -146,6 +146,7 @@ bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay sepa
 | H08 | Duplicate names are numbered. Rename rejects empty and locally colliding names and retains the input for correction. | Read-only duplication, full copy contents, membership and link handling, and undo. |
 | I04 | A Chrome relay test verified one receipt and one host context update from a confirmed content-tree change. | Real external host and end-to-end command/inverse cases. |
 | I01 | A real native access service accepted an authenticated agent's passlink, permitted a write, applied Leave and refused the next write. A separate Chrome card test clicked Leave and verified the receipt and control state. | Signed-out guest isolation (I02), actual ChatGPT card, expired and revoked links across hosts. |
+| I02 | The native access service accepted a write from an account-free guest and refused a read-only guest's push. Two redemptions generated distinct guest keys. The 23-test OAuth suite checked the guest connection's resource, expiry, code reuse and separation from the signed-in MCP resource. Chrome exercised the guest's join receipt and single-call Leave. | Actual ChatGPT tool calls from two chats, host rendering and browser fallback. See the guest endpoint below. |
 | S01 | Two Chrome theme tests covered native controls, Web Awesome, prose, both schemes and author skins. Packaged Chrome then verified the hub excludes the space stylesheet and the actual nested space frame installs it and renders Gestalte headings. | Wider platform matrix in V01–V03. |
 | A05 | Four packaged Chrome tests covered activation styling, declining activation, single submission while pending, and retrying a cancelled passkey on the committed address. | Activation personalization and complete expired/resend acceptance. |
 | D05 | Passlink creation exposes read, write and share, explains member/link management and preserves the existing wire role. | Reduction and revocation across all grant sources. |
@@ -153,6 +154,30 @@ bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay sepa
 | E02, V04 | Seven native email tests, Wasm compilation and three Chrome image comparisons. | Mail clients and the external website. |
 
 The full 242-test UI JavaScript run passed. The subsequently added hub rename regression also passed in the focused 23-test library suite. These checks do not provide an app-wide screenshot comparison. Unchecked requirements below remain open unless a specific tested portion is identified above.
+
+## I02 guest endpoint and acceptance
+
+The guest connector uses `/mcp/guest` on the access-service origin. Its OAuth
+authorization-code flow uses PKCE and dynamic client registration. Connecting
+creates an empty credential without a Tonk account or passkey. ChatGPT holds
+that credential. The regular `/mcp` endpoint continues to serve account agents.
+
+Every guest tool call requires a valid connection credential and a nonempty
+`_meta["openai/session"]`. The Worker derives a private Durable Object name
+from both. The same connector can serve two chats, and another installation
+can supply the same chat identifier without reaching the first one's grants.
+A join exchanges a passlink for fresh read or read/write delegation chains,
+checks a pull against the space, then stores the guest key and chains in that
+chat's object. Leave deletes that entry. Reads pull before answering and
+writes report success after the remote push. A reconnect with a fresh
+credential needs a fresh join. The initial guest connection lifetime is
+24 hours. No new Cloudflare subscription or certificate management is involved.
+
+The full-stack regression is `tests/e2e/hosted-agent/guest.test.mjs`.
+It signs up an isolated test owner in the built app, sets up two guest OAuth
+connections, submits separate chat identifiers, and exercises read, write
+and Leave. This harness supplies the chat metadata itself. Real ChatGPT
+acceptance requires the host to supply it on both model and card calls.
 
 ## H01 persistent setup verification — 2026-11-30
 
@@ -164,7 +189,7 @@ Both first send and resend pass the token lifetime into the renderer. The prehea
 
 Chrome rendered the verified markup and the pinned mock with each one's own font files, at device scale 1 and a height of 650px. The pixel comparison found zero differing RGB pixels at widths of 320, 375 and 800px. This covers the sample activation message in that renderer. Gmail and Outlook rendering remain open under V04.
 
-## Coverage
+## Coverage at the original audit baseline
 
 | Surface | Gooey source | Main implementation inspected | Result |
 | --- | --- | --- | --- |

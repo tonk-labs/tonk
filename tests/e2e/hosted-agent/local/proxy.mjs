@@ -12,7 +12,7 @@ import net from 'node:net';
 const access = new URL(process.argv[2]);
 const [port = 8081, app = 8080, host = 8790] = process.argv.slice(3).map(Number);
 const SERVICE =
-  /^\/(authorize|token|register|\.well-known\/(oauth-|tonk|did\.json)|@|ucan|customer|object|connection)/;
+  /^\/(authorize|token|register|oauth\/guest\/introspect|\.well-known\/(oauth-|tonk|did\.json)|@|ucan|customer|object|connection)/;
 
 function target(url) {
   if (/^\/mcp(\/|\?|$)/.test(url)) return { host: '127.0.0.1', port: host, keepHost: true };

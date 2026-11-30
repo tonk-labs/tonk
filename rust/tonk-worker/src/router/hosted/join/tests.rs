@@ -339,7 +339,9 @@ async fn a_guest_redeems_a_passlink_without_an_account() {
 
     for (command, writable) in [(&[][..], true), (&["use", "get"][..], false)] {
         let invite = invite_at(&space, command, None, &remote).await;
-        let link = invite.to_url("https://tonk.example").unwrap();
+        let link = invite
+            .to_url(&remote.origin().ascii_serialization())
+            .unwrap();
         let offer = read_link(&link, None).await.unwrap();
         assert!(
             GuestGrant::redeem(
@@ -349,7 +351,23 @@ async fn a_guest_redeems_a_passlink_without_an_account() {
             .await
             .is_err()
         );
-        let guest = GuestGrant::redeem(&offer, &remote).await.unwrap();
+        let (guest, receipt) = GuestGrant::from_link(&link, &remote).await.unwrap();
+        assert_eq!(receipt["guest"], true);
+        assert_eq!(receipt["access"], if writable { "write" } else { "read" });
+        let stored = serde_json::to_vec(&guest).unwrap();
+        let guest: GuestGrant = serde_json::from_slice(&stored).unwrap();
+        let note = "guest-note!:\n  this: urn:guest:shared\n  title: \"shared note\"\n";
+        if writable {
+            guest.run(true, "attribute!: &guest-title\n  description: Title\n  the: \"guest.test/title\"\n  as: text\nconcept!: &guest-note\n  description: Note\n  with:\n    title: guest-title\n").await.unwrap();
+            guest.run(true, note).await.unwrap();
+        } else {
+            assert!(guest.run(true, note).await.is_err());
+        }
+        let found = guest
+            .run(false, "guest-note:\n  title: ?title\n")
+            .await
+            .unwrap();
+        assert!(found["matches_after"].to_string().contains("shared note"));
         let other = GuestGrant::redeem(&offer, &remote).await.unwrap();
         assert_ne!(guest.chains[0].audience(), other.chains[0].audience());
         let peer = guest.open(directory()).await.unwrap();

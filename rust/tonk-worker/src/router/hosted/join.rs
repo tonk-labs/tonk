@@ -236,7 +236,7 @@ impl GuestGrant {
             let route = if write {
                 "evaluate?transact=true&refuse_key_commands=true"
             } else {
-                "query"
+                "evaluate?transact=false"
             };
             let response = peer.call(call(route, document)).await;
             let status = response.status();
