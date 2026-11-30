@@ -1756,6 +1756,17 @@ concept!: &site/request
       as: float
 
 # The route table concept. Mirrors core.yaml's `&route`.
+# An entity route can publish the text relation that identifies and labels
+# its destinations in the hub. Assert this on the route model.
+concept!: &route/directory
+  this: tonk:route/directory
+  description: Enumerate documents for a route ending in an entity capture.
+  with:
+    title-relation:
+      description: The text relation whose subjects are destination entities.
+      the: xyz.tonk.route-directory/title-relation
+      as: text
+
 concept!: &route
   this: tonk:route
   description: A route — maps a path pattern to the model the SW mounts.
