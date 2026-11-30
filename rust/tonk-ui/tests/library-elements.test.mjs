@@ -340,3 +340,24 @@ test('passlink sharing shows its full authority and preserves the legacy wire ro
   self._shareRole = 'write';
   assert.doesNotMatch(method('space-links', 'link-form')(self), /value="admin"/);
 });
+
+test('renaming rejects an empty or already used name and keeps focus in the form', () => {
+  const ownRow = {};
+  const other = { querySelector: () => ({ textContent: 'Second space' }) };
+  const message = {};
+  let focused = false;
+  const input = { value: '', setAttribute() {}, focus() { focused = true; } };
+  const form = { matches: () => true, elements: { name: input } };
+  const self = {
+    querySelector: () => message,
+    closest: selector => selector === '.hub-row' ? ownRow : { querySelectorAll: () => [ownRow, other] },
+  };
+  const event = { target: form, preventDefault() {}, stopImmediatePropagation() {} };
+  const validate = method('space-actions', 'validate');
+  validate(self, event);
+  assert.equal(message.textContent, 'Give the space a name.');
+  input.value = ' second SPACE ';
+  validate(self, event);
+  assert.equal(message.textContent, 'You already have a space called second SPACE.');
+  assert.equal(focused, true);
+});

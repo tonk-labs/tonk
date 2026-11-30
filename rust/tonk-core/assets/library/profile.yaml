@@ -1039,7 +1039,7 @@ view!:
                 <space-create data-space-duplicate>
                   <hub-row-task hidden role="group" class="hub-linkform" data-space-create-dialog aria-label="duplicate space">
                     <form id="duplicate-{subject}" class="space-create-form" data-space-create-form>
-                      <p class="space-create-help">Copy the data and app into a new space. Members and shared access won't carry over.</p>
+                      <p class="space-create-help">A copy brings the data, views and instructions. People and links stay behind, so only you are in it.</p>
                       <label class="space-create-field"><span>space name</span><input name="name" type="text" html:value="Copy of {name}" required maxlength="100" autocomplete="off"></label>
                       <input name="description" type="hidden" value="">
                       <input name="open" type="hidden" value="false">
@@ -6019,13 +6019,20 @@ element!: &space-actions
         const input = form.elements.name;
         const error = self.querySelector('[data-space-rename-error]');
         input.value = input.value.trim();
-        if (!input.value) {
+        const ownRow = self.closest('.hub-row');
+        const rows = self.closest('[data-spaces-sheet]')?.querySelectorAll('.hub-row') ?? [];
+        const taken = [...rows].some(row => row !== ownRow &&
+          row.querySelector('.hub-name')?.textContent.trim().toLowerCase() === input.value.toLowerCase());
+        if (!input.value || taken) {
           event.preventDefault();
           event.stopImmediatePropagation();
-          if (error) error.textContent = 'Enter a name for this space.';
+          if (error) error.textContent = taken
+            ? `You already have a space called ${input.value}.` : 'Give the space a name.';
+          input.setAttribute('aria-invalid', 'true');
           input.focus();
           return;
         }
+        input.removeAttribute('aria-invalid');
         if (self.hasAttribute('busy')) {
           event.preventDefault();
           event.stopImmediatePropagation();
