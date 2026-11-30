@@ -869,6 +869,7 @@ view!:
       /* The links sit on the name column, as the row's details do; the
          open row has no address or note above them, so the first link
          takes no rule under the row line. */
+      [data-start-feedback]:empty { display:none; }
       space-links { display:block; }
       /* While a question about a link is open, `new space` steps back to a
          plain button, so the question's answer is the one solid button. */
@@ -3134,13 +3135,17 @@ element!: &hub-discover
         try {
           await navigator.clipboard.writeText(prompt.textContent);
           button.setAttribute('data-copied', '');
-          feedback.textContent = 'Prompt copied.';
+          feedback.textContent = '';
+          button.setAttribute('aria-label', 'copied');
           clearTimeout(self._copyPromptTimer);
           self._copyPromptTimer = setTimeout(() => {
             button.removeAttribute('data-copied');
-            feedback.textContent = '';
+            button.removeAttribute('aria-label');
           }, 1500);
         } catch (_) {
+          clearTimeout(self._copyPromptTimer);
+          button.removeAttribute('data-copied');
+          button.removeAttribute('aria-label');
           const range = document.createRange();
           range.selectNodeContents(prompt);
           const selection = window.getSelection();
