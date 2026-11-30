@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, header};
 use dialog_ucan_core::time::Timestamp;
 use dialog_ucan_core::{Container, DelegationChain, Tag};
-use dialog_varsig::Did;
+use dialog_varsig::{Did, Principal as _};
 use http_body_util::BodyExt as _;
 use serde_json::{Value, json};
 use tonk_invite::connection::{AgentAccess as Level, DEFAULT_GRANT_TTL_SECONDS};
@@ -142,6 +142,61 @@ impl Offer {
         .await
         .map_err(|error| format!("The invitation could not be passed on: {error}"))?;
         Ok(bundle.chains().to_vec())
+    }
+}
+
+/// The authority retained for one anonymous join. Each redemption generates
+/// a fresh principal, even when two guests present the same passlink.
+pub struct GuestGrant {
+    seed: zeroize::Zeroizing<[u8; 32]>,
+    chains: Vec<DelegationChain>,
+    space: Did,
+    remote: url::Url,
+}
+
+impl GuestGrant {
+    /// Attenuate the passlink to a fresh guest. The caller supplies the
+    /// configured service endpoint so an invitation cannot select an upstream.
+    pub async fn redeem(offer: &Offer, remote: &url::Url) -> Result<Self, String> {
+        if &offer.remote != remote {
+            return Err("This passlink belongs to another access service.".into());
+        }
+        let seed = zeroize::Zeroizing::new(rand::random());
+        let signer = dialog_credentials::Ed25519Signer::import(&*seed)
+            .await
+            .map_err(|error| error.to_string())?;
+        let access = if offer.write {
+            Level::ReadWrite
+        } else {
+            Level::Read
+        };
+        let chains = offer.grant(&signer.did(), access, Timestamp::now()).await?;
+        Ok(Self {
+            seed,
+            chains,
+            space: offer.subject.clone(),
+            remote: remote.clone(),
+        })
+    }
+
+    /// Mount only the invited space using the guest's own chains. This
+    /// does not require an account, an agent space, or the passlink seed.
+    pub async fn open(
+        &self,
+        directory: dialog_effects::storage::Directory,
+    ) -> Result<super::HostedPeer, crate::TonkWorkerError> {
+        let peer = super::HostedPeer::open_for_agent_in(
+            directory,
+            &self.seed,
+            &self.chains,
+            dialog_repository::HeldCaches::with_budget(super::NODE_CACHE_BUDGET),
+        )
+        .await?;
+        if let Err(error) = peer.mount(&self.space, &self.remote).await {
+            peer.close().await;
+            return Err(error);
+        }
+        Ok(peer)
     }
 }
 
