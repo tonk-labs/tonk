@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Local failures have four causes (eval's one try, the fs lock refusing, starvation under retry, cold starts), reproduced from two writers up. Of seven options measured, a queue per branch reaches zero failures fastest. A commit in a process that stays open is ~8 ms against ~36 ms. Writer branches lose read-modify-write updates. | Building the queue; designing the daemon. Approach decided: a queue per branch (an `flock` the daemon and the CLI share), a daemon a command starts, that stays up for warm caches and syncs in the background; the lock alone is the fallback. |
-| **Agenda** | Building: the per-branch queue for every local writer, then a rerun of `run.sh` and `starve.sh` against it. Then: the daemon's lifecycle (sapling's modules or tonk-agent-peer's owner); how the CLI finds and talks to it; the idle period; the bound for interleaving sync; whether the agent harnesses tonk targets let a daemon outlive a command. | Building the queue in its own pull request; one design matrix per daemon decision after. |
+| **Agenda** | Building: the per-branch queue for every local writer, then a rerun of `run.sh` and `starve.sh` against it. Then: the daemon's lifecycle (sapling's modules or tonk-agent-peer's owner); how the CLI finds and talks to it; the idle period; the bound for interleaving sync; whether the agent harnesses tonk targets let a daemon outlive a command. | Building the daemon (BUG-371) on the decided matrices; asking Irakli the idle period. |
 
 ## 2026-11-24, Describing: what is reported and what the code does
 
@@ -442,3 +442,31 @@ unqueued, so "reads are not queued" and "a queue per branch" both stand.
 Building starts with the per-branch queue, in a pull request of its own
 from `origin/main`; this topic's phase is Building for the queue,
 Designing for the daemon.
+
+## 2026-11-30, Designing: the daemon's implementation decisions
+
+**Asked.** Irakli, relayed: go ahead with the daemon (BUG-371); decide what
+the evidence settles, bring him only what needs him.
+
+**Learned.** Sapling's repository cannot be attached to this session, so its
+modules cannot be cited. tonk-agent-peer's owner has the lock, socket and
+build-stamp handover the daemon needs, but serves an MCP peer directory and
+neither starts a process nor exits when idle. In this harness a process
+detached with `setsid` outlives the tool call that started it.
+
+**Decided.** One matrix each:
+[lifecycle](design-daemon-lifecycle.md) (a small module in tonk-cli on the
+owner's pattern), [discovery](design-daemon-discovery.md) (a Unix socket in
+the space's directory, named by build and environment),
+[idle](design-daemon-idle.md) (a fixed period, overridable; the period is
+asked of Irakli, 300 s until then) and
+[harness](design-daemon-harness.md) (never required: in-process with the
+lock when it cannot start or answer). Scope for the first build: the daemon
+serves `tonk eval` when auto-sync is off for that command (`--no-sync`,
+`TONK_NO_SYNC`), the way the measured agent swarms ran. With auto-sync on,
+a command runs in-process as before: sync's network round trips and their
+warnings belong to background sync (BUG-372), which will move them into the
+daemon. Inside the daemon, writes to one branch take turns on an async
+mutex per branch: the per-branch `flock` is shared by every task in one
+process, so it orders the daemon against other processes but not its own
+requests against each other.
