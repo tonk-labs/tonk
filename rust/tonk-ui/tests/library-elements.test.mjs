@@ -382,3 +382,43 @@ test('the hub indexes literal routes, titled documents and agent-authored direct
   assert.match(html, /href="\/space\/space-key\/did%3Akey%3AzModel"[^>]*>Agent board/);
   assert.doesNotMatch(html, /unpublished|escape|\{\*?entity\}/);
 });
+
+test('copying the setup prompt confirms only in the button and keeps manual fallback feedback', async () => {
+  const attributes = new Map();
+  const button = {
+    setAttribute: (key, value) => attributes.set(key, value),
+    removeAttribute: key => attributes.delete(key),
+  };
+  const prompt = { textContent: 'Connect to Tonk', setAttribute() {} };
+  const feedback = { textContent: '' };
+  const self = { querySelector: selector => selector === '[data-start-prompt]' ? prompt : feedback };
+  let denied = true;
+  let restore;
+  const copy = method('hub-discover', 'copy-start-prompt', {
+    navigator: { clipboard: { async writeText(value) {
+      assert.equal(value, prompt.textContent);
+      if (denied) throw Error('Clipboard unavailable');
+    } } },
+    document: { createRange: () => ({ selectNodeContents() {} }) },
+    window: { getSelection: () => ({ removeAllRanges() {}, addRange() {} }) },
+    clearTimeout() {}, setTimeout(callback) { restore = callback; },
+  });
+  await copy(self, button);
+  assert.match(feedback.textContent, /Copy the selected prompt/);
+  denied = false;
+  await copy(self, button);
+  assert.equal(feedback.textContent, '');
+  assert.ok(attributes.has('data-copied'));
+  assert.equal(attributes.get('aria-label'), 'copied');
+  restore();
+  assert.equal(attributes.size, 0);
+});
+
+test('preview setup and troubleshooting show the OAuth server on the current deployment', () => {
+  const origin = 'https://tonk-access-service-pr-1380.tonk.workers.dev';
+  const endpoints = [{}, {}];
+  method('hub-discover', 'setup-endpoint', { window: { tonk: { context: { origin } } } })({
+    querySelectorAll: () => endpoints,
+  });
+  assert.deepEqual(endpoints.map(node => node.textContent), [origin + '/mcp', origin + '/mcp']);
+});
