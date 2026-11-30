@@ -467,3 +467,30 @@ stay unqueued, as on a space. Writes to a second branch while the first is
 held (the account-access branch during the sync, onboarding custody's
 `main`) stay unqueued until a lock order is decided; that is an open
 question for the queue, not for the daemon.
+
+## 2026-11-30, Building: does the account queue fix a collision today
+
+**Asked.** Irakli: is there a test that shows #1386 fixes a concurrent
+writer problem? There was not; `account_queue` shows the lock is taken and
+that mounting waits, not that two processes collide without it.
+
+**Learned.** The `tonk` binary has no account commands. A CLI process
+writes the account repository only through `tonk space new` with a linked
+account, which mounts the account and retains the new space's delegation
+into it (`site.rs:746`), 6 commits per space; browser space-linking also
+reaches it (`space_link.rs:1268`). N real `tonk space new` processes against
+one hydrated account fixture, 3 rounds at N = 2, 4, 8: 0 failures, 0
+warnings and every expected commit on the account branch, on `main`
+(`f1762a0`) and on #1386 alike
+([harness and runs](https://github.com/tonk-labs/tonk/tree/ed61b84/research/concurrent-cli-writes),
+`harness/account-processes.patch`, `runs/2026-11-30-account-space-new.txt`).
+`main` holds because `space::create` takes `creation_guard`, a blocking
+`flock` on the store's creation lock, for the whole creation, account
+writes included. Account sync, revocation and custody rotation have no CLI
+command; their callers are library and worker paths.
+
+**Decided.** Irakli: keep #1386 and land it once green. It orders nothing
+the CLI reaches today; it orders the account repository's writes once the
+CLI changes, which the daemon (BUG-371) will do, for example by running the
+account sync in the background beside commands that create spaces. The
+regression test for it comes with that change.
