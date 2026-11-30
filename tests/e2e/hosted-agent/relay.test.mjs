@@ -249,6 +249,20 @@ test('a slow page that speaks is never marked failed', async () => {
   }
 });
 
+test('a guest that speaks but never sizes offers retry and recovers on a late size', async () => {
+  const card = await shown({ guest: [{ hello: true }] });
+  try {
+    const frame = await card.relay();
+    await until(frame, () => document.querySelector('.tonk-failed .tonk-link'), null, 22_000);
+    const guest = frame.childFrames()[0];
+    await guest.evaluate(() => parent.postMessage({ type: 'tonk-view-size', height: 160 }, '*'));
+    await until(frame, () => !document.querySelector('.tonk-failed'));
+    assert.equal(await frame.evaluate(() => document.querySelector('.tonk-view').offsetHeight), 160);
+  } finally {
+    await card.close();
+  }
+});
+
 test('access the space refuses fails the view with its reason', async () => {
   const card = await shown({
     access: { isError: true, content: [{ type: 'text', text: 'This connection does not reach that space.' }] },
@@ -308,7 +322,7 @@ test('the full-screen button asks the agent app, and full screen fills the card 
       'open in tonk ↗',
     );
     await frame.click('#out');
-    await until(frame, () => true);
+    await card.view.waitForRequest('ui/open-link');
     const opened = (await card.view.asked()).filter((ask) => ask.method === 'ui/open-link');
     assert.deepEqual(opened, [
       { method: 'ui/open-link', url: `${card.provider.origin}/space/${SPACE}` },
@@ -498,7 +512,7 @@ test('the whole space is a card that opens it in Tonk, with no view and no peer'
       arrow: 'open in tonk ↗',
     });
     await frame.click('#handoff .tonk-btn');
-    await until(frame, () => true);
+    await card.view.waitForRequest('ui/open-link');
     const opened = (await card.view.asked()).filter((ask) => ask.method === 'ui/open-link');
     assert.deepEqual(opened, [{ method: 'ui/open-link', url: link }]);
     assert.ok(!card.provider.served.some((path) => path.startsWith('/view-peer/')), 'no peer starts');
@@ -521,7 +535,7 @@ test('a strip is one line with a link that opens the view in the browser', async
       'img',
     );
     await frame.click('#strip .tonk-link');
-    await until(frame, () => true);
+    await card.view.waitForRequest('ui/open-link');
     const opened = (await card.view.asked()).filter((ask) => ask.method === 'ui/open-link');
     assert.deepEqual(opened, [{ method: 'ui/open-link', url: link }]);
     assert.ok(!card.provider.served.some((path) => path.startsWith('/view-peer/')), 'no peer starts');
