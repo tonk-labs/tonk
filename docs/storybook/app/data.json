@@ -2462,6 +2462,14 @@
       "result": "Automated coverage: history_checkout_persists_selection_and_keeps_main_intact and restore integration tests. Process termination during create/switch and storage faults remain unverified."
     },
     {
+      "claim": "Writers on one replica each land instead of failing one another: every local writer waits for its branch's turn (Interactions with other systems).",
+      "device": "two-process",
+      "file": "verification/cli-spaces-ui.md",
+      "id": "DATA-14",
+      "priority": "P1",
+      "result": "Automated coverage: concurrent_writers::it_lands_every_concurrent_eval and concurrent_writers::it_lands_a_long_eval_against_back_to_back_short_ones (real binary, separate processes). Account-level writers, push, and writers outside the queue remain unverified."
+    },
+    {
       "claim": "Carry/account migrations are idempotent and crash-recoverable (Inventory).",
       "device": "restart",
       "file": "verification/cli-spaces-ui.md",
@@ -2585,7 +2593,7 @@
   "verificationResults": {
     "blocked": 0,
     "fail": 0,
-    "other": 18,
+    "other": 19,
     "pass": 3,
     "unrun": 107
   },

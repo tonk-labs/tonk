@@ -1,4 +1,4 @@
-//! Several `tonk` processes writing to one replica at once: each eval waits
+//! DATA-14: several `tonk` processes writing to one replica at once: each eval waits
 //! for its branch's turn instead of failing when another moved the head, a
 //! long eval lands against back-to-back short ones, and every committed
 //! revision stays a checkout target. Spawns the real binary, since the queue
