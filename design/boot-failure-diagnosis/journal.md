@@ -179,3 +179,37 @@ would make it one lookup. That is evidence for the problem statement, not
 just for the feature.
 
 **Decided.** Not decided.
+
+## 2026-11-30, Diagnosing: the case that was diagnosed
+
+**Asked.** Which fix did you mean? Answer: the pull that says how much to
+download. A passive observer's tonk adopted a new root while its tab was
+closed; loading it then sat on the loader, because answering the query
+meant downloading every block. Fixed by a coordinated dialog and tonk
+change: the pull now brings the ranges held locally before it adopts the
+head, so the same view renders even offline.
+
+**Learned.**
+
+- This is the one loading-screen case with a known cause, and it fits the
+  shape the topic has been circling: a change of state (a pull adopting a
+  head) leaves the replica in a state the next boot cannot serve quickly.
+  "It worked, then it stopped" is literal here.
+- The change happened with no tab open. No page could have seen it; only the
+  service worker was there, and its log is in memory and gone when the worker
+  stops. So a report taken when the person next opens the app, even an
+  automatic one, would have found the symptom and none of the cause. What
+  made this case diagnosable was knowing the design, not any evidence.
+- The fix is in the worker's background sync (`pull_through_moved_head`
+  takes `QueriedRanges`). Other worker paths still pull with
+  `MinimalRanges`: the `/sync/pull` route the account flows call, the content
+  pull on mount, join, publication. Whether any of them hits a space the
+  device has read is not checked. If one does, the original failure can still
+  happen, and nothing would record that it did. Hypothesis in the ledger,
+  with the locations; not this topic's to fix, but it is the kind of case a
+  report must be able to show.
+- The earlier contradiction resolves: the fix meant is in dialog 0.4.0 and
+  deployed; #861, the follow-up gap in the same mode, is not.
+
+**Decided.** Not decided. The draft problem statement is still waiting on
+the maintainer.
