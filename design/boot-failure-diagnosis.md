@@ -1,8 +1,6 @@
-# People see a loader or a black screen and nobody can tell why
+# When the app stops working, the cause is neither recorded nor reported
 
-**Phase:** Diagnosing
-
-This is a working title. It names the symptom, not the problem.
+**Phase:** Directing
 
 ## Description
 
@@ -39,7 +37,21 @@ reported one opened `/doctor`.
 
 ## Problem
 
-Not yet stated.
+When the app stops working for someone (a loader that never clears, a
+black screen), nobody can find out why, so the failure cannot be turned into
+a failing test and stays unfixed. Two things cause this, and both hold:
+
+1. **What is collected does not identify the cause.** Failures follow a
+   change of state (a deploy, a service-worker update, a pull), sometimes
+   while no page is open. What happened during that change is either not
+   recorded, kept only in memory that the reload or worker restart which
+   follows discards, or recorded without the identifiers (the commits that
+   ran, the heads before and after, the blocks fetched and how long they
+   took) that tie it to the source and let it be reproduced.
+2. **What is collected does not reach us.** Getting it to us takes the
+   person knowing a hidden route, leaving the failing page for it, copying
+   text and sending it through a channel of their own. Nobody has done it.
+
 
 ## Approach
 

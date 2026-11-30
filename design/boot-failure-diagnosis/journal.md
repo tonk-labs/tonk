@@ -4,8 +4,8 @@
 
 |  | Understanding | Activity |
 |---|---|---|
-| **Status** | Nobody used `/doctor`; using it means navigating away. The first things wanted from a report are the git commit and the active service worker; the commit is not recorded anywhere. Loading screens have several known causes in the tracker, one of them still open (BUG-215). People describe failures as a transition ("it worked, then it stopped"). | Diagnosing: from the requested features to the problem. |
-| **Agenda** | Whether the draft problem statement below says what to solve without naming what to build. Which dialog PR the maintainer means by the pull fix. Eileen's reports. | Delimit: agree the problem statement, then direction. |
+| **Status** | Problem stated, two causes: what is collected does not identify the cause, and what is collected does not reach us. One diagnosed case (passive pull, no tab open). The leftover `MinimalRanges` paths filed as BUG-375. One approach on the table: a separate collector component. | Directing. |
+| **Agenda** | Where a collector lives so that it sees changes made while no page is open. A second approach, then a third, before the matrix. Use cases for both causes. | Write use cases and the strategy matrix. |
 
 ## 2026-11-30, Describing: from "we need diagnostics" to what is there
 
@@ -213,3 +213,34 @@ head, so the same view renders even offline.
 
 **Decided.** Not decided. The draft problem statement is still waiting on
 the maintainer.
+
+## 2026-11-30, Delimiting to Directing: the problem, and a first approach
+
+**Asked.** Does the draft problem statement hold? Answer: both things are
+true. We do not collect what would make the issue simple to identify, and we
+do not offer a simple way to report and share what is collected. The
+maintainer also asked for the `MinimalRanges` paths to be filed (done:
+BUG-375), and proposed an approach: a diagnostics collector as a separate
+component. The service worker dispatches events, perhaps over a
+`BroadcastChannel` the collector listens on, or some other mechanism. The
+collector persists a window of the log, so it can detect problems and report
+them across reloads.
+
+**Learned.**
+
+- The problem has two causes that can be solved separately: content (what is
+  recorded) and delivery (how it reaches us). An approach can be strong on
+  one and do nothing for the other, so the matrix needs a row for each.
+- The proposal's transport clashes with the one diagnosed case. A
+  `BroadcastChannel` delivers only to contexts open at that moment. The
+  passive pull ran with no tab open, so a collector that lives in a page and
+  listens on a channel would have missed it, exactly as today's tools did.
+  The collector being a separate *component* (one role: record and keep)
+  does not clash with anything; the collector being a separate *listener in
+  a page* does. These are two different claims folded into one idea.
+- So the open question for this approach is where the collector runs and
+  where it writes, such that it sees what the service worker does with no
+  page open and keeps it past the worker's restart.
+
+**Decided.** The problem statement, as written in the top story. Phase moves
+to Directing.

@@ -12,5 +12,5 @@ glossary, matrices) sits beside it in `<topic>/`.
 
 ## Topics
 
-- [People see a loader or a black screen and nobody can tell why](boot-failure-diagnosis.md):
-  **Diagnosing.**
+- [When the app stops working, the cause is neither recorded nor reported](boot-failure-diagnosis.md):
+  **Directing.**
