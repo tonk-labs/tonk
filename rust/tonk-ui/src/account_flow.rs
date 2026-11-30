@@ -8811,6 +8811,40 @@ pub(crate) mod tests {
     }
 
     #[cfg(feature = "connection-invites")]
+    async fn exercise_hub_agent_setup(browser: &WebDriver) -> Result<()> {
+        enter_hub(browser).await?;
+        wait_for_displayed(browser, "[data-start-toggle]")
+            .await?
+            .click()
+            .await?;
+        let prompt = wait_for_displayed(browser, "[data-start-prompt]").await?;
+        assert!(prompt.text().await?.contains("https://tonk.network/mcp"));
+        click(browser, "[aria-controls=help-body]").await?;
+        click(browser, "[aria-controls=help-connect]").await?;
+        wait_for_displayed(browser, "#help-connect p").await?;
+        for control in ["help-connect", "help-body"] {
+            browser
+                .active_element()
+                .await?
+                .send_keys(Key::Escape)
+                .await?;
+            wait_for_displayed(
+                browser,
+                &format!("[aria-controls='{control}'][aria-expanded=false]:focus"),
+            )
+            .await?;
+        }
+        browser
+            .active_element()
+            .await?
+            .send_keys(Key::Escape)
+            .await?;
+        wait_for_displayed(browser, "[data-start-toggle][aria-expanded=false]:focus").await?;
+        browser.enter_default_frame().await?;
+        Ok(())
+    }
+
+    #[cfg(feature = "connection-invites")]
     #[dialog_common::test]
     async fn it_connects_with_an_ordinary_bearer_after_the_issuer_closes(
         env: TestEnvironment,
@@ -8932,13 +8966,28 @@ pub(crate) mod tests {
             groups[0]["installations"][0]["name"],
             "Codex on work laptop"
         );
-        let revoked = post_json(
+        goto(&browser, env.tonk_web.as_str()).await?;
+        exercise_hub_agent_setup(&browser).await?;
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
+
+        open_hub_settings(&browser, &env).await?;
+        wait_for_displayed(&browser, &format!("[data-connection-ask='{group_id}']"))
+            .await?
+            .click()
+            .await?;
+        click(&browser, &format!("[data-connection-revoke='{group_id}']")).await?;
+        wait_for_text_containing(
             &browser,
-            &format!("/api/account/connections/{group_id}/revoke"),
-            serde_json::json!({}),
+            "[data-connections-note]",
+            "No agent apps are connected",
         )
         .await?;
-        let revoked = successful_body("revoke issued invitation", &revoked);
+        browser.enter_default_frame().await?;
+        let groups = get_json(&browser, "/api/account/connections").await?;
+        let revoked = &successful_body("read removed connection", &groups)[0];
+        assert_eq!(revoked["id"], group_id);
+        assert_eq!(revoked["status"], "revoked");
         assert!(
             revoked["targets"]
                 .as_array()
@@ -8946,6 +8995,11 @@ pub(crate) mod tests {
                 .iter()
                 .all(|target| target["acknowledged"] == true)
         );
+        goto(&browser, env.tonk_web.as_str()).await?;
+        exercise_hub_agent_setup(&browser).await?;
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
+
         browser.quit().await?;
         let denied = run_cli(
             &env,

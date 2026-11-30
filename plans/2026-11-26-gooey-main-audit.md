@@ -126,6 +126,10 @@ bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay sepa
 - Use read, write and share as the access roles. Use share for the existing sharing capability. The mechanics of reducing or revoking access remain open.
 - Agent edits take effect immediately on main. Defer per-chat drafts and save-on-main until branch support is ready.
 
+## H01 persistent setup verification — 2026-11-30
+
+The hub keeps its setup prompt and troubleshooting available after onboarding. Two account-flow tests passed in isolated Chrome against the packaged web app (build `495965b85d4ddcd5`) with the local access service. The first-use test covered the starter on desktop and mobile. The connection test confirmed one CLI connection, opened setup before and after reload, removed the last connection through Settings, then reopened setup before and after another reload. It also checked Escape focus restoration, backend revocation acknowledgements, and refusal of the removed CLI connection. Multiple simultaneous connections and an external MCP host were outside this run.
+
 ## Coverage
 
 | Surface | Gooey source | Main implementation inspected | Result |
