@@ -69,3 +69,40 @@ and discarded: a build ran during it.
 
 **Decision.** Queue and hybrid pass the bars; retry and backoff fail on
 the long eval; once fails everywhere.
+
+## 2026-11-30 — does the checkout index lose entries
+
+**Question.** Under concurrent evals, is any committed revision missing
+from the checkout index (`tonk/revisions`), or does the "could not retain
+revision for checkout" warning only mean another process was writing the
+same entry at that moment?
+
+**Method.** `run.sh` from the artifacts branch (`9e36f0e`), changed only to
+keep its work directory; tonk `origin/main` at `d84507d`, dev profile, 4
+cores; N = 2, 4, 8, 16, three rounds. After each run, the index's
+`version/` entries are listed *before* anything else reads the head, then
+compared with every revision `tonk log` lists. The final head is always
+indexed by the harness's own closing query (a read remembers the head it
+resolves), so only intermediate revisions can show as missing.
+
+**Results.**
+
+| N | runs | revisions on the branch | missing from the index | retain warnings | on an eval that succeeded |
+|---|---|---|---|---|---|
+| 2 | 3 | 12 | 0 | 0 | 0 |
+| 4 | 3 | 12 | 0 | 0 | 0 |
+| 8 | 3 | 18 | 0 | 2 | 0 |
+| 16 | 3 | 17 | 0 | 13 | 1 |
+
+All 15 warnings were the same refusal: `Lock error: Concurrent write in
+progress (lock …/tonk/revisions/{version,tree}/<key>.lock held)`. The
+entries are content-addressed, so the other process was writing the same
+bytes under the same key, and every such entry was present afterwards.
+
+**Decision.** Nothing was lost in these runs: the warning is the file
+store refusing a second writer of an identical entry, not a missing
+entry. The earlier "6 successful commits not retained" (2026-11-24) was
+counted from warnings, not from the index, so it overstated a loss that
+did not happen. The index needs no lock of its own; a writer that finds
+an entry's lock held can wait briefly and try again, since what it would
+write is already being written. Reads can keep writing it unqueued.

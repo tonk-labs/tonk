@@ -4,8 +4,8 @@
 
 |  | Understanding | Activity |
 |---|---|---|
-| **Status** | Local failures have four causes (eval's one try, the fs lock refusing, starvation under retry, cold starts), reproduced from two writers up. Of seven options measured, a queue per branch reaches zero failures fastest. A commit in a process that stays open is ~8 ms against ~36 ms. Writer branches lose read-modify-write updates. | Designing. Approach decided: a queue per branch (an `flock` the daemon and the CLI share), a daemon a command starts, that stays up for warm caches and syncs in the background; the lock alone is the fallback. |
-| **Agenda** | Open question: what remembering a head on *read* is for (a read writes the checkout index, which no per-branch queue orders). Then: the daemon's lifecycle (sapling's modules or tonk-agent-peer's owner); how the CLI finds and talks to it; the idle period; the bound for interleaving sync; whether the agent harnesses tonk targets let a daemon outlive a command. | One design matrix per implementation decision, the checkout index first, since it decides the first build's scope; confirm the build order (the per-branch lock first, then the daemon). |
+| **Status** | Local failures have four causes (eval's one try, the fs lock refusing, starvation under retry, cold starts), reproduced from two writers up. Of seven options measured, a queue per branch reaches zero failures fastest. A commit in a process that stays open is ~8 ms against ~36 ms. Writer branches lose read-modify-write updates. | Building the queue; designing the daemon. Approach decided: a queue per branch (an `flock` the daemon and the CLI share), a daemon a command starts, that stays up for warm caches and syncs in the background; the lock alone is the fallback. |
+| **Agenda** | Building: the per-branch queue for every local writer, then a rerun of `run.sh` and `starve.sh` against it. Then: the daemon's lifecycle (sapling's modules or tonk-agent-peer's owner); how the CLI finds and talks to it; the idle period; the bound for interleaving sync; whether the agent harnesses tonk targets let a daemon outlive a command. | Building the queue in its own pull request; one design matrix per daemon decision after. |
 
 ## 2026-11-24, Describing: what is reported and what the code does
 
@@ -419,3 +419,26 @@ the ledger's row on them stays a hypothesis.
 **Decided.** Not decided. Open, asked of Irakli: what is remembering a
 head on read for? The answer decides whether reads stop writing the index
 or the index gets an order of its own.
+
+## 2026-11-30, Building: the checkout index, measured, and the go-ahead
+
+**Asked.** The question left open (what is remembering a head on read
+for?) was not answered directly. Irakli, relayed by the session that
+started this one: pass whatever needs to be passed and work on the fix for
+concurrency. The relay pointed at the comment above the `Resolve`
+provider: remembering on read is deliberate, so every head the replica
+observes stays a checkout target. It proposed checking whether entries go
+missing before deciding the index needs a lock.
+
+**Learned.** Measured on `main`: no committed revision was missing from
+the index in 12 runs at 2-16 writers. All 15 warnings were the file store
+refusing a second writer of the same content-addressed entry. H5 is
+refuted: the warning came from reads as often as from publishes, and
+nothing was lost.
+
+**Decided.** The index gets no lock of its own; a writer that finds an
+entry's lock held waits briefly and tries again. Reads keep writing it
+unqueued, so "reads are not queued" and "a queue per branch" both stand.
+Building starts with the per-branch queue, in a pull request of its own
+from `origin/main`; this topic's phase is Building for the queue,
+Designing for the daemon.
