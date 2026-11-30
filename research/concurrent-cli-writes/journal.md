@@ -106,3 +106,41 @@ counted from warnings, not from the index, so it overstated a loss that
 did not happen. The index needs no lock of its own; a writer that finds
 an entry's lock held can wait briefly and try again, since what it would
 write is already being written. Reads can keep writing it unqueued.
+
+## 2026-11-30 — the queue, built
+
+**Question.** Does the per-branch queue as built (not the prototype) meet
+the bars set on 2026-11-25: zero failed evals at 2-16 writers in three
+rounds, the 500-note eval landing against 8 back-to-back writers, zero
+lost writes?
+
+**Method.** Branch `fix/concurrent-cli-writers` from `origin/main`
+(`d84507d`): `tonk eval` with a claim waits for the active branch's
+`flock` (`<replica>/queue/<branch>.lock`) before reading the head,
+refreshes the head, and holds the lock until it has published; queries
+and dry runs take none. Sync's pull, and the CLI's `Branch::transact`
+writers on the site's branches, take the same lock. `run.sh` (kept work
+directory, then the index check above) at N = 2, 4, 8, 16, three rounds;
+`starve.sh native 500 8`, three rounds; dev profile, 4 cores. Same
+machine and sitting as the `main` runs above.
+
+**Results.**
+
+| N | evals | failed | lost | retain warnings | revisions missing from the index | ms per eval, p50 / p95 (main) |
+|---|---|---|---|---|---|---|
+| 2 | 6 | 0 | 0 | 0 | 0 | 35 / 45 (30 / 32) |
+| 4 | 12 | 0 | 0 | 0 | 0 | 38 / 62 (36 / 41) |
+| 8 | 24 | 0 | 0 | 0 | 0 | 71 / 146 (54 / 64) |
+| 16 | 48 | 0 | 0 | 0 | 0 | 148 / 227 (107 / 118) |
+
+`main` in the same sitting failed 67 of 90 (its times are lower because a
+failing eval stops at its first lost race). The 500-note eval landed on
+its first try in 3 of 3 runs, in 251, 287 and 292 ms, while 169 short
+writes landed around it and none failed.
+
+**Decision.** The built queue meets the bars: zero failures, zero lost
+writes, and the long eval lands first time, as the prototype did
+(queue 151-194 / 233-293 ms at 16 on 2026-11-25). The retain retry
+removed the warnings. Left for the daemon: warm caches (each eval still
+pays a cold start, which is most of the time above) and fetching outside
+the lock.
