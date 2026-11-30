@@ -65,6 +65,8 @@ fn file_name(branch: &str) -> String {
             '%' => name.push_str("%25"),
             '/' => name.push_str("%2F"),
             '\\' => name.push_str("%5C"),
+            // A DID's `:` is not allowed in a file name on every platform.
+            ':' => name.push_str("%3A"),
             // A leading dot would hide the file, or name `.` or `..`.
             '.' if i == 0 => name.push_str("%2E"),
             c => name.push(c),
@@ -73,9 +75,27 @@ fn file_name(branch: &str) -> String {
     name
 }
 
+/// The lock file for `branch` of a repository that lives outside any one
+/// replica (the account repository in the profile), keyed by the
+/// repository's DID under `root`, the profile's state directory.
+pub fn repository_lock_path(root: &Path, repository: &str, branch: &str) -> PathBuf {
+    root.join(QUEUE_DIR)
+        .join(file_name(repository))
+        .join(format!("{}.lock", file_name(branch)))
+}
+
 /// Wait for `branch`'s turn on the replica at `root`.
 pub async fn take(root: &Path, branch: &str) -> io::Result<Turn> {
-    let path = lock_path(root, branch);
+    take_at(lock_path(root, branch)).await
+}
+
+/// Wait for `branch`'s turn on the repository `repository`, whose lock
+/// files live under `root` (see [`repository_lock_path`]).
+pub async fn take_in(root: &Path, repository: &str, branch: &str) -> io::Result<Turn> {
+    take_at(repository_lock_path(root, repository, branch)).await
+}
+
+async fn take_at(path: PathBuf) -> io::Result<Turn> {
     if let Some(file) = held()
         .lock()
         .expect("queue registry poisoned")
@@ -154,6 +174,10 @@ mod tests {
         assert_eq!(
             lock_path(root, "tonk/meta").parent(),
             Some(Path::new("/r/queue"))
+        );
+        assert_eq!(
+            repository_lock_path(root, "did:key:z6Mk", "account-1"),
+            Path::new("/r/queue/did%3Akey%3Az6Mk/account-1.lock")
         );
     }
 

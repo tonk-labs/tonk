@@ -21,6 +21,8 @@ mod common;
 #[cfg(feature = "integration-tests")]
 mod account_authority;
 #[cfg(feature = "integration-tests")]
+mod account_queue;
+#[cfg(feature = "integration-tests")]
 mod account_spaces;
 mod agents;
 mod authoring;
