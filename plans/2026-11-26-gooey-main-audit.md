@@ -137,7 +137,7 @@ bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay sepa
 
 | Audit item | Evidence | Remaining acceptance |
 |---|---|---|
-| H01 | Packaged Chrome exercised setup, reload, removal of the last real connection and a second reload (details below). | Account and connections overview cards, multiple simultaneous connections. |
+| H01 | Packaged Chrome exercised setup, reload, two simultaneous connections, removal of one, and removal of the last connection followed by another reload. | Account and connections overview cards. |
 | H02 | Packaged Chrome opened a space in a new tab, verified a null opener and preserved the expanded hub row. It also tested cancellation when a popup is blocked. | The broader input, screen reader and viewport matrix is tracked by V01. |
 | A02 | Packaged Chrome set up a recovery phrase and recovered the account in a fresh browser. | The chosen email-free, 12-word behavior differs from Gooey. |
 | A03 | The real approval handler now opens the passkey from the space selector. An executable handler test covers duplicate submission while pending and retry after cancellation. | Independent browser evidence for all access tiers and delayed server responses. |
@@ -188,11 +188,13 @@ reusing the first chat identifier all failed to read or write. An independent
 read-only join could query after the first chat left and could never write.
 The native join suite passed all 14 cases, including reading a committed
 note with a separately redeemed read-only grant. The card, relay and
-space-theme browser suites passed all 39 tests.
+space-theme browser suites passed all 39 tests. The complete hosted-agent suite
+then passed all 18 tests against the PR preview, including signed-in approval,
+concurrent writes, view rendering, revocation, and another guest isolation run.
 
 ## H01 persistent setup verification — 2026-11-30
 
-The hub keeps its setup prompt and troubleshooting available after onboarding. Two account-flow tests passed in isolated Chrome against the packaged web app (build `495965b85d4ddcd5`) with the local access service. The first-use test covered the starter on desktop and mobile. The connection test confirmed one CLI connection, opened setup before and after reload, removed the last connection through Settings, then reopened setup before and after another reload. It also checked Escape focus restoration, backend revocation acknowledgements, and refusal of the removed CLI connection. Multiple simultaneous connections and an external MCP host were outside this run.
+The hub keeps its setup prompt and troubleshooting available after onboarding. Two account-flow tests passed in isolated Chrome against the packaged web app (build `495965b85d4ddcd5`) with the local access service. The first-use test covered the starter on desktop and mobile. The connection test confirmed one CLI connection, opened setup before and after reload, removed the last connection through Settings, then reopened setup before and after another reload. It also checked Escape focus restoration, backend revocation acknowledgements, and refusal of the removed CLI connection. A subsequent packaged run with Chrome and ChromeDriver 153 and the localhost fixture passed both connection tests in 24 seconds. It opened setup with two confirmed connection groups, reloaded and reopened setup, removed one group, and reloaded and reopened setup again. The other test repeated the last-connection case. Actual ChatGPT remains a separate acceptance check under I02.
 
 ## Activation email comparison — 2026-11-30
 

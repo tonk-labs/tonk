@@ -9696,6 +9696,11 @@ pub(crate) mod tests {
             shared["installations"][0]["id"],
             shared["installations"][1]["id"]
         );
+        assert_eq!(confirmed.as_array().unwrap().len(), 2);
+        goto(&browser, env.tonk_web.as_str()).await?;
+        exercise_hub_agent_setup(&browser).await?;
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
         let revoked = post_json(
             &browser,
             &format!("/api/account/connections/{first_id}/revoke"),
@@ -9724,6 +9729,8 @@ pub(crate) mod tests {
                 .iter()
                 .all(|target| target["acknowledged"] == false)
         );
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
         browser.quit().await?;
         for holder in [&empty, &retained_profile] {
             let denied = run_cli(
