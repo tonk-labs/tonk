@@ -126,6 +126,26 @@ bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay sepa
 - Use read, write and share as the access roles. Use share for the existing sharing capability. The mechanics of reducing or revoking access remain open.
 - Agent edits take effect immediately on main. Defer per-chat drafts and save-on-main until branch support is ready.
 
+- Preserve 12-word recovery without an email address. A packaged Chrome test created a recovery phrase and used it to sign in from a fresh browser.
+- New remotely shared spaces should automatically receive a non-expiring write passlink. Local-only creation is outside that requirement.
+- Each minted view URL must have its own revocation identity. Removing one must leave separately minted URLs for the same view usable. Opening a view link alone grants no write access.
+- Giving an agent a passlink should join it directly within the authority conveyed by the link and show a receipt with Leave. Signed-out access must be scoped to the chat.
+- Defer choosing a desktop destination for saved chats and address-book entries. The desktop migration that would displace those records remains open.
+
+## Tested changes on the stacked PR
+
+| Audit item | Evidence | Remaining acceptance |
+|---|---|---|
+| H01 | Packaged Chrome exercised setup, reload, removal of the last real connection and a second reload (details below). | Account and connections overview cards, multiple simultaneous connections. |
+| H02 | Packaged Chrome opened a space in a new tab, verified a null opener and preserved the expanded hub row. It also tested cancellation when a popup is blocked. | The broader input, screen reader and viewport matrix is tracked by V01. |
+| A02 | Packaged Chrome set up a recovery phrase and recovered the account in a fresh browser. | The chosen email-free, 12-word behavior differs from Gooey. |
+| A03 | The real approval handler now opens the passkey from the space selector. An executable handler test covers duplicate submission while pending and retry after cancellation. | Independent browser evidence for all access tiers and delayed server responses. |
+| I08 | All 23 hosted relay browser tests passed, including explicit failure, silence, retry, late size, fullscreen, docked and fallback. The 15-second limit starts when the guest runtime is mounted. | External MCP hosts and assistive technology. |
+| D01 | The repository design guide routes each surface to its pinned Gooey source and records product exceptions. | Gooey's separate handoff manifest remains D03. |
+| E02, V04 | Seven native email tests, Wasm compilation and three Chrome image comparisons. | Mail clients and the external website. |
+
+The 241 UI JavaScript tests passed. These checks do not provide an app-wide screenshot comparison. Unchecked requirements below remain open unless a specific tested portion is identified above.
+
 ## H01 persistent setup verification — 2026-11-30
 
 The hub keeps its setup prompt and troubleshooting available after onboarding. Two account-flow tests passed in isolated Chrome against the packaged web app (build `495965b85d4ddcd5`) with the local access service. The first-use test covered the starter on desktop and mobile. The connection test confirmed one CLI connection, opened setup before and after reload, removed the last connection through Settings, then reopened setup before and after another reload. It also checked Escape focus restoration, backend revocation acknowledgements, and refusal of the removed CLI connection. Multiple simultaneous connections and an external MCP host were outside this run.
@@ -516,7 +536,7 @@ themselves. Their outcomes constrain the cosmetic and functional work above.
   repos; do not revert this while importing CSS. Accept matching docs, tokens and
   tests for registration, confirmation, activation and recovery in both schemes.
 
-- [ ] **D01 — Replace stale implementation guidance. P1, S, Mismatch.**
+- [x] **D01 — Replace stale implementation guidance. P1, S, Mismatch.**
   [DESIGN.md](../DESIGN.md) still prescribes square chrome, 13px labels, fused
   FABB bars, overlays, disabled opacity and old colors, contradicting Gooey's
   current sheets/14px labels/scoped tokens. Update the guide and mark obsolete
