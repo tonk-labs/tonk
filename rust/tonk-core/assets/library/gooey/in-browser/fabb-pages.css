@@ -283,6 +283,7 @@
   row-gap: 4px;
   padding: 4px 0;
 }
+.fabb-reach li.fabb-reach-message { display: block; min-height: 0; }
 /* a role is 44px on touch, which fills the 48px row */
 @media (pointer: coarse) { .fabb-reach li { padding: 0; } }
 .fabb-reach .fabb-roles { justify-self: start; }
