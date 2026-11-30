@@ -3947,8 +3947,8 @@ view!:
                     </div>
                     <div class="fabb-actions" data-agent-panel="agent"><button type="button" data-agent-deny>don’t allow</button><button type="button" data-agent-next disabled>choose spaces</button></div>
                     <div class="fabb-request" data-agent-panel="spaces" hidden>
-                      <ul class="fabb-reach" data-agent-spaces aria-label="your spaces"><li>loading your spaces…</li></ul>
-                      <p class="fabb-note">Share lets the agent make passlinks. The agent can read and write in its own space. Access lasts 90 days.</p>
+                      <ul class="fabb-reach" data-agent-spaces aria-label="your spaces"><li class="fabb-reach-message">loading your spaces…</li></ul>
+                      <p class="fabb-note"><span data-agent-share-help hidden>Share lets the agent make passlinks. </span>The agent can read and write in its own space. Access lasts 90 days.</p>
                       <tonk-message kind="error" heading="passkey cancelled" data-agent-cancelled hidden>You can try again or go back.</tonk-message>
                     </div>
                     <div class="fabb-actions" data-agent-panel="spaces" hidden><button type="button" data-agent-back>back</button><button type="button" data-agent-approve>connect agent</button></div>
@@ -7695,28 +7695,33 @@ element!: &account-settings
     # row; a space recorded local-only shows but cannot be chosen, since a
     # hosted agent reaches a space through its sync remote. Right after
     # signing in the account's directory is still arriving, so an empty
-    # list is read again for a while before it is shown as empty.
+    # list is shown immediately and refreshed while the request is pending.
     agent-spaces: |
       async (self, listed, attempt = 0) => {
-        const list = self.querySelector('[data-agent-spaces]');
+        const list = self.querySelector('ul[data-agent-spaces]');
         const request = self.agentRequest();
         if (!list || !request) return;
         if (!listed) {
           try { listed = (await self.api(`/api/agent/request/${encodeURIComponent(request)}`))?.spaces; } catch { listed = null; }
         }
-        const rows = (listed ?? []).map(({ key, name, synced }) => ({ key, label: name || key, synced: !!synced }));
-        if (!self.isConnected) return;
-        if (!rows.length && attempt < 60) {
-          setTimeout(() => self.agentSpaces(null, attempt + 1), 2000);
-          return;
+        if (!self.isConnected || self.agentRequest() !== request || self._agentAsked === request) return;
+        if (!listed?.length && attempt < 60) {
+          setTimeout(() => {
+            if (self.isConnected && self.agentRequest() === request && self._agentAsked !== request) {
+              self.agentSpaces(null, attempt + 1);
+            }
+          }, 2000);
         }
+        const rows = (listed ?? []).map(({ key, name, synced }) => ({ key, label: name || key, synced: !!synced }));
+        const shareHelp = self.querySelector('[data-agent-share-help]');
+        if (shareHelp) shareHelp.hidden = !rows.some(row => row.synced);
         rows.sort((a, b) => a.label.localeCompare(b.label));
         const chosen = new Map([...list.querySelectorAll('[data-key]')].map((row) => [row.dataset.key, row.querySelector('input:checked')?.dataset.access]));
         list.replaceChildren();
         if (!rows.length) {
           const empty = document.createElement('li');
-          empty.className = 'fabb-note';
-          empty.textContent = 'You have no spaces to share yet. The agent still gets its own.';
+          empty.className = 'fabb-note fabb-reach-message';
+          empty.textContent = Array.isArray(listed) ? 'You have no spaces to share yet.' : 'Your spaces could not be loaded.';
           list.append(empty);
         }
         for (const row of rows) {
