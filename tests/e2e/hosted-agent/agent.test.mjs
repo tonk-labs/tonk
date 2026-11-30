@@ -173,7 +173,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
     await step('OAuth runs to a token, approved on /settings/agent', async () => {
       token = await authorize(person, {
         name: agent,
-        grants: { [writableName]: 'full access & sharing', [readableName]: 'read' },
+        grants: { [writableName]: 'share', [readableName]: 'read' },
       });
     });
 

@@ -906,7 +906,7 @@ impl<W: Writers> McpEndpoint<'_, W> {
                 json!(if reached.context.home {
                     "The agent's private space cannot be shared."
                 } else {
-                    "Reconnect the agent and choose full access & sharing for this space."
+                    "Reconnect the agent and choose share for this space."
                 }),
                 true,
             );

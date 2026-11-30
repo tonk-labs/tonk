@@ -37,7 +37,7 @@ When someone asks for a share link that lets other people join, call
 `tonk_create_share_link` with the space's subject. Look for `canShare: true` in
 `tonk_list_spaces`. The person approves in chat and copies the passlink from the
 receipt. Anyone with it can join, write and share. If sharing is missing,
-the person can reconnect the agent and choose full access & sharing for that
+the person can reconnect the agent and choose share for that
 space. A view URL gives no access by itself.
 
 When the person asks you to leave a space granted to you, call

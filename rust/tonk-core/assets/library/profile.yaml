@@ -2849,7 +2849,7 @@ element!: &hub-discover
             const row = el('li', 'contact-space', '', spaces);
             const link = el('a', '', space.name || space.subject, row);
             link.href = `/space/${space.subject}`;
-            const access = space.access === 'share' ? 'full access & sharing' : space.access === 'write' ? 'write' : 'read';
+            const access = space.access === 'share' ? 'share' : space.access === 'write' ? 'write' : 'read';
             const via = space.viaLink ? ' · from a passlink' : '';
             el('span', 'contact-access', (space.expiresAt ? `${access} · until ${date(space.expiresAt)}` : access) + via, row);
             // A removal under way or failed, as the worker reports it: the
@@ -3916,20 +3916,15 @@ view!:
                       </fieldset>
                       <label class="fabb-field" data-agent-name-field><span class="k">agent name</span>
                         <input type="text" data-agent-name maxlength="80" autocomplete="off" aria-label="Agent name"></label>
-                      <p class="fabb-note" data-agent-intro>The agent can read and write in its own space.</p>
+                      <p class="fabb-note" data-agent-intro hidden>Connecting again keeps what this agent can already reach.</p>
                     </div>
                     <div class="fabb-actions" data-agent-panel="agent"><button type="button" data-agent-deny>don’t allow</button><button type="button" data-agent-next disabled>choose spaces</button></div>
                     <div class="fabb-request" data-agent-panel="spaces" hidden>
                       <ul class="fabb-reach" data-agent-spaces aria-label="your spaces"><li>loading your spaces…</li></ul>
-                      <p class="fabb-note">The agent also has a space of its own, where it can always read and write. Access lasts 90 days.</p>
+                      <p class="fabb-note">Share lets the agent make passlinks. The agent can read and write in its own space. Access lasts 90 days.</p>
                       <tonk-message kind="error" heading="passkey cancelled" data-agent-cancelled hidden>You can try again or go back.</tonk-message>
                     </div>
                     <div class="fabb-actions" data-agent-panel="spaces" hidden><button type="button" data-agent-back>back</button><button type="button" data-agent-approve>connect agent</button></div>
-                    <div class="fabb-request" data-agent-panel="passkey" hidden>
-                      <dl class="fabb-ledger" data-agent-summary></dl>
-                      <p class="fabb-note"><strong>Use your passkey to approve.</strong> Your browser will ask for it now.</p>
-                    </div>
-                    <div class="fabb-actions" data-agent-panel="passkey" hidden><button type="button" data-agent-deny>cancel</button></div>
                     <div class="fabb-request" data-agent-panel="working" hidden>
                       <ol class="fabb-steps" aria-label="connection progress">
                         <li data-agent-phase="passkey">checking your passkey</li>
@@ -7431,7 +7426,6 @@ element!: &account-settings
         const title = {
           agent: `connect ${client}`,
           spaces: `what ${client} can reach`,
-          passkey: `approving ${client}`,
           working: `connecting ${client}`,
           done: `${client} connected`,
           error: `connect ${client}`,
@@ -7570,9 +7564,7 @@ element!: &account-settings
         const fresh = !self.agentChosen();
         const field = self.querySelector('[data-agent-name-field]');
         if (field) field.hidden = !fresh;
-        self.text('[data-agent-intro]', fresh
-          ? 'The agent can read and write in its own space.'
-          : 'Connecting again keeps what this agent can already reach.');
+        self.querySelector('[data-agent-intro]').hidden = fresh;
       }
     agent-chosen: |
       (self) => {
@@ -7633,14 +7625,14 @@ element!: &account-settings
             group.setAttribute('role', 'radiogroup');
             group.setAttribute('aria-label', row.label);
             const current = chosen.get(row.key) ?? 'none';
-            for (const [access, text] of [['none', 'none'], ['read', 'read'], ['write', 'write'], ['share', 'full access & sharing']]) {
+            for (const access of ['none', 'read', 'write', 'share']) {
               const label = document.createElement('label');
               const radio = document.createElement('input');
               radio.type = 'radio';
               radio.name = `space-access-${row.key}`;
               radio.dataset.access = access;
               radio.checked = access === current;
-              label.append(radio, text);
+              label.append(radio, access);
               group.append(label);
             }
             line.append(group);
@@ -7667,30 +7659,18 @@ element!: &account-settings
     agent-approve: |
       (self) => {
         const request = self.agentRequest();
-        if (!request) return;
+        if (!request || self._agentAsked === request) return;
         const name = (self.querySelector('[data-agent-name]')?.value ?? '').trim();
         const agent = self.agentChosen();
         const spaces = [...self.querySelectorAll('[data-agent-spaces] [data-key]')]
           .map((row) => ({ key: row.dataset.key, access: row.querySelector('input:checked')?.dataset.access }))
           .filter((space) => ['read', 'write', 'share'].includes(space.access));
         self.querySelector('[data-agent-cancelled]').hidden = true;
-        const summary = self.querySelector('[data-agent-summary]');
-        summary.replaceChildren();
-        const rows = spaces.length ? spaces : [{ none: true }];
-        for (const space of rows) {
-          const k = document.createElement('dt');
-          const v = document.createElement('dd');
-          if (space.none) { k.textContent = 'can reach'; v.textContent = agent ? 'its existing spaces' : 'its own space'; }
-          else {
-            k.textContent = self.querySelector(`[data-agent-spaces] [data-key="${CSS.escape(space.key)}"] .fabb-reach-name`)?.textContent ?? space.key;
-            v.textContent = space.access === 'share' ? 'full space access, including making passlinks' : space.access === 'write' ? 'read & write' : 'read';
-          }
-          summary.append(k, v);
-        }
-        self.agentStep('passkey');
         self._agentAsked = request;
         self._agentReusing = Boolean(agent);
         self._agentSpaces = spaces.length;
+        self.agentStep('working');
+        self.agentPhase('passkey', spaces.length);
         // The worker asks this page's top document for the passkey; the
         // ceremony row reports how it goes, and the top page goes on to
         // the app's callback when it is done.
@@ -7728,6 +7708,7 @@ element!: &account-settings
         // handoff with the app's callback, and this page goes with it.
         else if (state === 'done') self.agentStep('done');
         else if (state === 'refused') {
+          self._agentAsked = null;
           self.agentStep('spaces');
           self.querySelector('[data-agent-cancelled]').hidden = false;
         }
