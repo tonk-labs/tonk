@@ -3324,6 +3324,12 @@ pub(crate) mod tests {
         let driver = driver_with_prf(&env).await?;
         goto(&driver, env.tonk_web.as_str()).await?;
         let key = create_space(&driver, "Tab destination").await?;
+        goto(
+            &driver,
+            env.tonk_web.join(&format!("space/{key}"))?.as_str(),
+        )
+        .await?;
+        wait_for_space_view_displayed(&driver, ".workspace-shell").await?;
         driver.enter_default_frame().await?;
         let evaluate = format!("/api/repository/{key}/branch/main/evaluate");
         let installed = post_yaml(
@@ -3342,6 +3348,11 @@ pub(crate) mod tests {
         let document = format!("{row} .hub-directory a[href$='/notebook/id%3Anotebook%2Fscratch']");
         let scratch = wait_for_displayed(&driver, &document).await?;
         assert_eq!(scratch.text().await?, "Scratch");
+        let href = scratch
+            .attr("href")
+            .await?
+            .context("notebook link has no href")?;
+        let destination = env.tonk_web.join(&href)?;
         scratch.click().await?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
         let tab = loop {
@@ -3355,7 +3366,8 @@ pub(crate) mod tests {
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
         driver.switch_to_window(tab).await?;
-        await_url_containing(&driver, &format!("/space/{key}")).await?;
+        await_url_containing(&driver, destination.path()).await?;
+        assert_eq!(driver.current_url().await?, destination);
         assert_eq!(
             driver
                 .execute("return window.opener === null", vec![])
