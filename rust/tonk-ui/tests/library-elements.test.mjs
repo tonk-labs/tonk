@@ -324,3 +324,34 @@ test('New link submits the chosen role and expiry, preserving the unbounded opti
   await make(self, null);
   assert.deepEqual(calls, [{ role: 'read', expiresAt: now / 1000 + 7 * 86400 }, { role: 'admin' }]);
 });
+
+test('copying the setup prompt confirms only in the button and keeps manual fallback feedback', async () => {
+  const attributes = new Map();
+  const button = {
+    setAttribute: (key, value) => attributes.set(key, value),
+    removeAttribute: key => attributes.delete(key),
+  };
+  const prompt = { textContent: 'Connect to Tonk', setAttribute() {} };
+  const feedback = { textContent: '' };
+  const self = { querySelector: selector => selector === '[data-start-prompt]' ? prompt : feedback };
+  let denied = true;
+  let restore;
+  const copy = method('hub-discover', 'copy-start-prompt', {
+    navigator: { clipboard: { async writeText(value) {
+      assert.equal(value, prompt.textContent);
+      if (denied) throw Error('Clipboard unavailable');
+    } } },
+    document: { createRange: () => ({ selectNodeContents() {} }) },
+    window: { getSelection: () => ({ removeAllRanges() {}, addRange() {} }) },
+    clearTimeout() {}, setTimeout(callback) { restore = callback; },
+  });
+  await copy(self, button);
+  assert.match(feedback.textContent, /Copy the selected prompt/);
+  denied = false;
+  await copy(self, button);
+  assert.equal(feedback.textContent, '');
+  assert.ok(attributes.has('data-copied'));
+  assert.equal(attributes.get('aria-label'), 'copied');
+  restore();
+  assert.equal(attributes.size, 0);
+});
