@@ -145,8 +145,8 @@ bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay sepa
 | H05 | A Wasm browser test minted a designated default and ordinary link, reset the default and found exactly one designated replacement. Packaged Chrome then created a remotely shared space from the hub, observed its automatic default, made and removed an ordinary link, and reset the default. | All remote creation entry points, durable bearer custody and concurrent mint/retry acceptance. |
 | H08 | Duplicate names are numbered. Rename rejects empty and locally colliding names and retains the input for correction. | Read-only duplication, full copy contents, membership and link handling, and undo. |
 | I04 | A Chrome relay test verified one receipt and one host context update from a confirmed content-tree change. | Real external host and end-to-end command/inverse cases. |
-| I01 | A real native access service accepted an authenticated agent's passlink, permitted a write, applied Leave and refused the next write. A separate Chrome card test clicked Leave and verified the receipt and control state. | Signed-out guest isolation (I02), actual ChatGPT card, expired and revoked links across hosts. |
-| I02 | The native access service accepted a write from an account-free guest and refused a read-only guest's push. Two redemptions generated distinct guest keys. The 23-test OAuth suite checked the guest connection's resource, expiry, code reuse and separation from the signed-in MCP resource. Chrome exercised the guest's join receipt and single-call Leave. | Actual ChatGPT tool calls from two chats, host rendering and browser fallback. See the guest endpoint below. |
+| I01 | A real native access service accepted an authenticated agent's passlink, permitted a write, applied Leave and refused the next write. A separate Chrome card test clicked Leave and verified the receipt and control state. | Actual ChatGPT guest isolation (I02), actual ChatGPT card, expired and revoked links across hosts. |
+| I02 | The native access service accepted a write from an account-free guest and refused a read-only guest's push. Two redemptions generated distinct guest keys. The 23-test OAuth suite checked the guest connection's resource, expiry, code reuse and separation from the signed-in MCP resource. Chrome exercised the guest's join receipt and single-call Leave. The deployed PR preview passed the two-connection, two-chat MCP regression. | Actual ChatGPT tool calls from two chats, host rendering and browser fallback. See the guest endpoint below. |
 | S01 | Two Chrome theme tests covered native controls, Web Awesome, prose, both schemes and author skins. Packaged Chrome then verified the hub excludes the space stylesheet and the actual nested space frame installs it and renders Gestalte headings. | Wider platform matrix in V01–V03. |
 | A05 | Four packaged Chrome tests covered activation styling, declining activation, single submission while pending, and retrying a cancelled passkey on the committed address. | Activation personalization and complete expired/resend acceptance. |
 | D05 | Passlink creation exposes read, write and share, explains member/link management and preserves the existing wire role. | Reduction and revocation across all grant sources. |
@@ -178,6 +178,17 @@ It signs up an isolated test owner in the built app, sets up two guest OAuth
 connections, submits separate chat identifiers, and exercises read, write
 and Leave. This harness supplies the chat metadata itself. Real ChatGPT
 acceptance requires the host to supply it on both model and card calls.
+
+On November 30 the deployed preview passed this regression after enabling
+public fetch routing on the MCP Worker. Before the fix the access service
+recognized the issued guest token, but the host returned 401. After the fix
+the same scenario joined, queried and wrote successfully. Calls from a
+second chat, calls without chat metadata, and a separate OAuth connection
+reusing the first chat identifier all failed to read or write. An independent
+read-only join could query after the first chat left and could never write.
+The native join suite passed all 14 cases, including reading a committed
+note with a separately redeemed read-only grant. The card, relay and
+space-theme browser suites passed all 39 tests.
 
 ## H01 persistent setup verification — 2026-11-30
 
