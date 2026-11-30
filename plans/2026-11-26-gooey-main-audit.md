@@ -130,6 +130,7 @@ bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay sepa
 - New remotely shared spaces should automatically receive a non-expiring write passlink. Local-only creation is outside that requirement.
 - Each minted view URL must have its own revocation identity. Removing one must leave separately minted URLs for the same view usable. Opening a view link alone grants no write access.
 - Giving an agent a passlink should join it directly within the authority conveyed by the link and show a receipt with Leave. Signed-out access must be scoped to the chat.
+- ChatGPT is the first acceptance host for signed-out guest joins. Its tool calls can carry an anonymized conversation identifier in `_meta["openai/session"]`. The MCP transport session is distinct. End-to-end acceptance requires granting a space in one real chat, proving a second chat cannot read or write it, and showing Leave drops the first chat's access. Host authentication and chat correlation are separate requirements. See the [ChatGPT tool metadata reference](https://developers.openai.com/plugins/reference) and [MCP client authentication guidance](https://developers.openai.com/plugins/build/auth).
 - Defer choosing a desktop destination for saved chats and address-book entries. The desktop migration that would displace those records remains open.
 
 ## Tested changes on the stacked PR
@@ -141,10 +142,17 @@ bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay sepa
 | A02 | Packaged Chrome set up a recovery phrase and recovered the account in a fresh browser. | The chosen email-free, 12-word behavior differs from Gooey. |
 | A03 | The real approval handler now opens the passkey from the space selector. An executable handler test covers duplicate submission while pending and retry after cancellation. | Independent browser evidence for all access tiers and delayed server responses. |
 | I08 | All 23 hosted relay browser tests passed, including explicit failure, silence, retry, late size, fullscreen, docked and fallback. The 15-second limit starts when the guest runtime is mounted. | External MCP hosts and assistive technology. |
+| H05 | A Wasm browser test minted a designated default and ordinary link, reset the default and found exactly one designated replacement. Packaged Chrome then created a remotely shared space from the hub, observed its automatic default, made and removed an ordinary link, and reset the default. | All remote creation entry points, durable bearer custody and concurrent mint/retry acceptance. |
+| H08 | Duplicate names are numbered. Rename rejects empty and locally colliding names and retains the input for correction. | Read-only duplication, full copy contents, membership and link handling, and undo. |
+| I04 | A Chrome relay test verified one receipt and one host context update from a confirmed content-tree change. | Real external host and end-to-end command/inverse cases. |
+| I01 | A real native access service accepted an authenticated agent's passlink, permitted a write, applied Leave and refused the next write. A separate Chrome card test clicked Leave and verified the receipt and control state. | Signed-out guest isolation (I02), actual ChatGPT card, expired and revoked links across hosts. |
+| S01 | Two Chrome theme tests covered native controls, Web Awesome, prose, both schemes and author skins. Packaged Chrome then verified the hub excludes the space stylesheet and the actual nested space frame installs it and renders Gestalte headings. | Wider platform matrix in V01–V03. |
+| A05 | Four packaged Chrome tests covered activation styling, declining activation, single submission while pending, and retrying a cancelled passkey on the committed address. | Activation personalization and complete expired/resend acceptance. |
+| D05 | Passlink creation exposes read, write and share, explains member/link management and preserves the existing wire role. | Reduction and revocation across all grant sources. |
 | D01 | The repository design guide routes each surface to its pinned Gooey source and records product exceptions. | Gooey's separate handoff manifest remains D03. |
 | E02, V04 | Seven native email tests, Wasm compilation and three Chrome image comparisons. | Mail clients and the external website. |
 
-The 241 UI JavaScript tests passed. These checks do not provide an app-wide screenshot comparison. Unchecked requirements below remain open unless a specific tested portion is identified above.
+The full 242-test UI JavaScript run passed. The subsequently added hub rename regression also passed in the focused 23-test library suite. These checks do not provide an app-wide screenshot comparison. Unchecked requirements below remain open unless a specific tested portion is identified above.
 
 ## H01 persistent setup verification — 2026-11-30
 
@@ -510,7 +518,7 @@ stay as it is; a significant rewrite is not presumed necessary in that case.
 
 ### Stylesheet delivery and isolation
 
-- [ ] **S01 — Isolate the default space theme from Tonk chrome. P1, L, Mismatch.**
+- [x] **S01 — Isolate the default space theme from Tonk chrome. P1, L, Mismatch.**
   Gooey: [default README](https://github.com/tonk-labs/gooey/blob/564250d/default/README.md)
   and root rule 1: grayscale spaces, Gestalte headings, Charter prose, system
   UI text; no Tonk aubergine/condensed chrome. Main:
