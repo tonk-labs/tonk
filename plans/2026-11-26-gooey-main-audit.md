@@ -600,7 +600,7 @@ themselves. Their outcomes constrain the cosmetic and functional work above.
   shipping and which remain experiments. Specify host capabilities required for
   chat identity/fork notifications. Acceptance is a concise authoritative decision
   with examples of two chats, two agents and two people; prerequisite to I07 and
-  the chat-only guest lifetime in I02.
+  the chat-only guest lifetime in I02. [Tonk’s design guide](../DESIGN.md#edits-and-access-across-chats) now records the shipping behavior for all three examples and the host identity requirement. Reconciliation in Gooey remains open.
 
 - [ ] **D05 — Reconcile roles, links and access reduction with real authority. P1, M, Reconcile.**
   Gooey names read/write/admin, has no agent links, and expects reductions in

@@ -15,6 +15,14 @@ For browser chrome, use the scoped values in [tonk-look.css](rust/tonk-core/asse
 
 Product decisions for this handoff use the roles **read, write and share**. Agent edits take effect immediately on main while per-chat branches remain deferred. The hub currently supports pins and saved sort preferences, task pages follow the system appearance, and existing accounts support email-free 12-word recovery. Check the audit before changing these behaviors.
 
+### Edits and access across chats
+
+- **Two chats on one guest connection.** Joining a space in the first chat gives that chat access. A second chat needs its own passlink redemption. Leaving in the first chat removes its grant and preserves the second chat’s independently obtained grant.
+- **Two agents on one space.** Each agent acts with its own grants. A successful write updates main immediately. An agent with read access can query the result. A failed or unconfirmed push must be reported to the person.
+- **Two people on one space.** After syncing, each sees committed edits on main, including edits made by an authorized agent. Leaving a chat does not roll back edits already published to the space.
+
+Chat branches and a separate save-to-main action are deferred. For guest access the host must provide a conversation identifier on every tool call, including calls from the receipt. A fork with a new identifier starts without the parent chat’s grant. A host that cannot distinguish forks cannot promise isolation between them.
+
 ## Historical implementation notes
 
 The following sections describe earlier shipped chrome, including the in-space FABB. They are retained for maintaining those implementations. For new work and parity reviews, use the surface references above.
