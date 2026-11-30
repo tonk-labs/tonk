@@ -3282,6 +3282,58 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    #[dialog_common::test]
+    async fn it_opens_a_hub_space_in_an_isolated_tab_and_preserves_the_row(
+        env: TestEnvironment,
+    ) -> Result<()> {
+        let driver = driver_with_prf(&env).await?;
+        goto(&driver, env.tonk_web.as_str()).await?;
+        let key = create_space(&driver, "Tab destination").await?;
+        goto(&driver, env.tonk_web.as_str()).await?;
+        let hub = driver.window().await?;
+        enter_hub(&driver).await?;
+        let row = format!(".space-card[data-space-subject='{key}']");
+        click(&driver, &format!("{row} .hub-toggle")).await?;
+        let open = format!("{row} .hub-launch");
+        click(&driver, &open).await?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        let tab = loop {
+            if let Some(tab) = driver.windows().await?.into_iter().find(|tab| *tab != hub) {
+                break tab;
+            }
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                "no space tab opened"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        driver.switch_to_window(tab).await?;
+        await_url_containing(&driver, &format!("/space/{key}")).await?;
+        assert_eq!(
+            driver
+                .execute("return window.opener === null", vec![])
+                .await?
+                .json(),
+            true
+        );
+        driver.close_window().await?;
+        driver.switch_to_window(hub).await?;
+        assert_eq!(driver.current_url().await?.path(), "/");
+        driver.execute("window.open = () => null", vec![]).await?;
+        enter_hub(&driver).await?;
+        click(&driver, &open).await?;
+        driver.enter_default_frame().await?;
+        wait_for_displayed(&driver, "dialog.tonk-open[open] .tonk-open__cancel")
+            .await?
+            .click()
+            .await?;
+        assert_eq!(driver.current_url().await?.path(), "/");
+        enter_hub(&driver).await?;
+        wait_for_displayed(&driver, &format!("{row} .hub-toggle[aria-expanded=true]")).await?;
+        driver.quit().await?;
+        Ok(())
+    }
+
     /// A bare `/join` stays put and takes a pasted link from any host. The
     /// paste joins in place: a link that is not one is refused on the
     /// page, and one that does not redeem shows the join's failure, with
