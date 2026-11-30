@@ -1,27 +1,25 @@
-# Tonk design system
+# Tonk product design
 
-This is the default visual language for Tonk product UI. Read it before changing
-web layouts, components, CSS, or product chrome.
+Use the decided surface for the UI you are changing. The pinned handoff is [Gooey 564250d](https://github.com/tonk-labs/gooey/tree/564250d). Its root README describes shared rules and identifies explorations. The [implementation audit](plans/2026-11-26-gooey-main-audit.md) records shipped differences, product decisions and verification.
 
-Tonk uses warm stone surfaces, aubergine ink, compact rectangular controls, and
-careful typography. The product is compact and deliberate. Decoration is sparse;
-hierarchy comes from value, type, geometry, and spacing.
+| Surface | Guidance |
+| --- | --- |
+| Browser hub | The [hub spec](https://github.com/tonk-labs/gooey/blob/564250d/in-browser/HUB.md) and [interactive hub](https://github.com/tonk-labs/gooey/blob/564250d/in-browser/screens/hub.html) cover account and connection cards, expandable space rows, links and inline actions. |
+| Browser task pages | The [task-page spec](https://github.com/tonk-labs/gooey/blob/564250d/in-browser/PAGES.md) covers registration, agent and device approval, activation and errors. |
+| Agent apps | The [in-agent spec](https://github.com/tonk-labs/gooey/blob/564250d/in-agent/README.md) covers views, confirmations, receipts, loading and hosts. |
+| macOS | The [desktop spec](https://github.com/tonk-labs/gooey/blob/564250d/desktop/README.md) covers the spaces window, view windows, sync and keyboard behavior. |
+| Authored spaces | The [default theme](https://github.com/tonk-labs/gooey/blob/564250d/default/README.md) uses grayscale surfaces, Gestalte headings, Charter prose and system controls. Authored styles take precedence. |
+| Email and brand | The [activation email](https://github.com/tonk-labs/gooey/blob/564250d/email/README.md) specifies HTML and plain text. The [brand reference](https://github.com/tonk-labs/gooey/blob/564250d/brand/README.md) covers the website and welcome surfaces. |
 
-## Sources and scope
+For browser chrome, use the scoped values in [tonk-look.css](rust/tonk-core/assets/library/gooey/tonk-look.css) and the appropriate surface stylesheet. Hub sheets use 12px corners and 14px action labels. Keep Tonk chrome styles scoped to their owner so nested views and authored space skins retain their own appearance.
 
-This guide captures the current product direction shown in the Tonk account UI
-and the latest FABB, Hub, onboarding, and edge studies in the adjacent
-`tonk-labs/gooey` repository. When an existing surface already has tokens or
-components, reuse them rather than creating a parallel system. The current
-account implementation is a useful reference:
-[`rust/tonk-ui/src/account.css`](rust/tonk-ui/src/account.css).
+Product decisions for this handoff use the roles **read, write and share**. Agent edits take effect immediately on main while per-chat branches remain deferred. The hub currently supports pins and saved sort preferences, task pages follow the system appearance, and existing accounts support email-free 12-word recovery. Check the audit before changing these behaviors.
 
-Gooey also contains older lime-and-magenta explorations, generic presets, and TUI
-studies. They are not the default product style. Use them only when a task names
-them explicitly. This guide covers product web UI and embedded chrome; CLI output
-should follow the CLI's existing output patterns.
+## Historical implementation notes
 
-## The visual language
+The following sections describe earlier shipped chrome, including the in-space FABB. They are retained for maintaining those implementations. For new work and parity reviews, use the surface references above.
+
+### Earlier visual language
 
 | Property | Tonk treatment |
 | --- | --- |
@@ -34,13 +32,13 @@ should follow the CLI's existing output patterns.
 | Emphasis | Solid ink for the primary action; near-ink for the current location |
 | Motion | Short, interruptible transitions with no bounce or glow |
 
-## Color
+### Color
 
 Tonk is a one-ink system. Do not add a second brand color or a semantic red,
 green, blue, or yellow palette to product chrome. Status must also be expressed
 through words, geometry, or motion so color is never the only signal.
 
-### Core palette
+#### Core palette
 
 | Role | Light | Dark | Use |
 | --- | --- | --- | --- |
@@ -62,7 +60,7 @@ For hover on a solid-ink action, wash it with `on-ink`, not more ink:
 `rgb(247 246 245 / 16%)` in light mode and `rgb(34 28 29 / 14%)` in dark
 mode. An ink wash over an ink surface produces no visible state change.
 
-### Frost
+#### Frost
 
 Floating chrome may use translucent frost over content:
 
@@ -81,7 +79,7 @@ App-owned pages may follow the system light or dark scheme. Embedded chrome
 owns its own scoped colors and must never recolor the host view. Do not add a
 manual theme switch unless the product behavior calls for one.
 
-## Typography
+### Typography
 
 Load the fonts at the host page. Shadow-root CSS may declare the stacks but
 cannot supply the font files.
@@ -107,7 +105,7 @@ Apply font smoothing once at the page root. Balance short headings, use pretty
 wrapping for short-to-medium prose, and leave long text and code to normal
 wrapping. Use tabular numerals for values that update in place.
 
-## Geometry and spacing
+### Geometry and spacing
 
 The compact chrome block is the main unit:
 
@@ -157,7 +155,7 @@ whole regions instead of squeezing every cell around its text. A cell may
 follow its column — a split choice rung is two half cells of the column, and a
 remaining cell may absorb a departed neighbor's room — but never its content.
 
-## Edges, shape, and depth
+### Edges, shape, and depth
 
 - Draw a surface edge with `box-shadow: 0 0 0 1px var(--ring)` so the ring does
   not consume the 36px block. Use a real border where an input, separator, or
@@ -172,9 +170,9 @@ remaining cell may absorb a departed neighbor's room — but never its content.
 - When imagery appears, add an inset one-pixel neutral outline: pure black at
   10% in light mode and pure white at 10% in dark mode.
 
-## Component treatments
+### Component treatments
 
-### In-space FABB
+#### In-space FABB
 
 The in-space FABB v0.17 surface is a deliberate exception to the 36px compact
 grid used by the Hub and older chrome. Its rail is 360px wide with 48px header
@@ -202,7 +200,7 @@ Names, roles, and the current profile are available today. Relationship type,
 parentage, and last activity are not, so do not draw a people-agent graph or
 invent activity timestamps until an authoritative schema supplies them.
 
-### Actions
+#### Actions
 
 | Role | Treatment |
 | --- | --- |
@@ -221,7 +219,7 @@ Near-ink current marks a place, never a fact. A cell that only states a fact,
 such as `no spaces available`, stays soft on its resting surface rather than
 wearing the current fill.
 
-### Rows, fields, and menus
+#### Rows, fields, and menus
 
 - Compact action rows use the block geometry. Reading rows use normal Plex Sans
   with `1.45–1.55` leading and may align on the baseline instead of using the
@@ -236,7 +234,7 @@ wearing the current fill.
 - State the absence of a capability in plain text instead of leaving a dead or
   unexplained control.
 
-### Tabs and pages
+#### Tabs and pages
 
 - A tab is a place, not a popover. Selecting a tab replaces the page below it;
   there is no overlay, no outside-click dismissal, and no open state to manage.
@@ -255,7 +253,7 @@ wearing the current fill.
   above its body at every width. The current tab shares the body's surface and
   fuses with it; cover the joining seam explicitly.
 
-### Dialogs
+#### Dialogs
 
 Use native `<dialog>` behavior where possible. A Tonk dialog is a small cluster
 of independently edged blocks: header, body, optional explanatory or arming
@@ -266,7 +264,7 @@ rounded exposed end.
 Dialogs must remain usable in short viewports. Constrain and scroll the dialog
 body so the title, close control, and actions remain reachable.
 
-### Gates, ceremonies, and reminders
+#### Gates, ceremonies, and reminders
 
 - When someone opens a shared space, ask the account question first. A
   doorstep cluster stands over the dimmed space: the space's name as a header
@@ -287,7 +285,7 @@ body so the title, close control, and actions remain reachable.
   Opening any account door cancels the pending reminder. Never re-ask at the
   moment of decline.
 
-### Glyphs and branding
+#### Glyphs and branding
 
 Product chrome uses simple geometry: discs, blocks, triangles, hairlines, and a
 small set of bespoke SVG marks. Prefer `currentColor` and square line caps. Do
@@ -308,7 +306,7 @@ The sync disc communicates state through fill: filled for online/syncing,
 hollow for offline, and diagonally divided for deliberately paused. Every glyph
 still needs an accessible name.
 
-## Interaction and motion
+### Interaction and motion
 
 Motion explains state or preserves spatial context. It is never decorative.
 
@@ -330,7 +328,7 @@ product pages. Only add `will-change` after observing a real first-frame issue.
 Honor `prefers-reduced-motion`. Remove decorative transitions, waiting pulses,
 and flashes while preserving immediate state changes and gesture thresholds.
 
-## Responsive and accessible behavior
+### Responsive and accessible behavior
 
 - Adapt when content stops fitting, not from a guessed device name. Preserve an
   existing component's tested breakpoints when editing it.
@@ -347,7 +345,7 @@ and flashes while preserving immediate state changes and gesture thresholds.
 - Do not rely on hue, hover, motion, or an icon alone to communicate meaning.
 - Preserve DOM, reading, and focus order when a component changes visual order.
 
-## Voice
+### Voice
 
 Product-owned labels are short, direct, and lowercase. Prefer capability or
 state language such as `copy link`, `create account`, `continue without
@@ -358,7 +356,7 @@ Errors should say what happened and what the person can do next. Success,
 warning, and destructive actions use the same ink palette; wording and layout
 carry their meaning.
 
-## Before shipping a UI change
+### Before shipping a UI change
 
 - Reuse the surface's existing tokens and components.
 - Check the light and dark schemes that the surface actually supports.
