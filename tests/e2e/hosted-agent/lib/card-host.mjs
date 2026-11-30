@@ -84,12 +84,12 @@ function policy(csp) {
 // The card's resource as `card::read_resource` serves it for `origin`.
 // (`in_agent::splice` also adds font preloads; they change nothing a
 // test reads.)
-async function cardResource(origin) {
+async function cardResource(origin, template) {
   const css = (await readFile(`${HOSTED}in-agent/in-agent.css`, 'utf8')).replaceAll(
     '__TONK_IN_AGENT_FONTS__',
     `${origin}/in-agent/fonts`,
   );
-  const html = (await readFile(`${HOSTED}card/card.html`, 'utf8')).replace(
+  const html = (await readFile(`${HOSTED}${template}/card.html`, 'utf8')).replace(
     '<!-- tonk:in-agent -->',
     () => `<style>\n${css}</style>`,
   );
@@ -105,6 +105,7 @@ async function cardResource(origin) {
 export async function showCard({
   result,
   resource: deployedResource,
+  template = 'card',
   answers = {},
   context = { theme: 'light' },
   width = 520,
@@ -127,7 +128,7 @@ export async function showCard({
   });
   await new Promise((resolve) => fonts.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${fonts.address().port}`;
-  const resource = deployedResource ?? await cardResource(origin);
+  const resource = deployedResource ?? await cardResource(origin, template);
   const server = createServer((request, response) => {
     const { pathname } = new URL(request.url, 'http://host');
     if (pathname === '/sandbox') {

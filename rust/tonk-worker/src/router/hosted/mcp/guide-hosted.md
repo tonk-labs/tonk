@@ -25,12 +25,10 @@ Call `tonk_create_space` with the requested name. The person confirms in the cha
 ## Joining a space from a link
 
 When the person gives you a Tonk invite link (`/space/...#...`, `/@/...`, or
-one with `access=`), call `tonk_join_space` with the whole link. It joins
-nothing: it shows a card where the person chooses your access, read or write,
-and lets you join. You join as yourself, this connection's agent, not as the
-person; say so when you ask. Do not call it again or claim you joined until the
-card tells you; then the space is in `tonk_list_spaces`. If the host shows no
-card, ask the person to grant you the space in Tonk at {origin}. A link is a
+one with `access=`), call `tonk_join_space` with the whole link. The call joins as this connection's agent
+with the access the link grants. Report the confirmed space and access from
+the result. The receipt has a Leave action. In a text-only host the person can
+ask you to call `tonk_leave_space`. A link is a
 key to the space: never repeat it back or write it into a space.
 
 When someone asks for a share link that lets other people join, call

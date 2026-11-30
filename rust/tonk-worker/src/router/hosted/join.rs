@@ -1,20 +1,7 @@
-//! Joining a space from the chat: the agent reads an invite link the
-//! person pasted, and the person lets it join, with the access they
-//! choose, in a card the host shows inline (MCP Apps).
-//!
-//! - `tonk_join_space` (the model's) reads the link and changes nothing.
-//!   Its result renders the join card.
-//! - `tonk_join_accept` (the card's, app-only) joins: the link's key
-//!   delegates to the agent space only the scopes of the chosen access,
-//!   and the agent space's writer retains the chains and a directory
-//!   entry for the space, as the approval page does.
-//!
-//! The access holds because access is what the retained chains prove: a
-//! read-only join holds only `/use/get/...` leaves, so the access service
-//! refuses a write whatever the model asks for. The model cannot choose
-//! the access itself, since the host does not offer it an app-only tool.
-//! A host that ignored that could still never exceed what the link
-//! allows, which is what any holder of the link may do.
+//! A passlink presented to the join tool grants the connected agent the
+//! read or write access carried by that link. The writer verifies the link
+//! and retains only chains attenuated to the agent. Older clients may
+//! explicitly request less access through the app-only accept tool.
 
 use axum::body::Body;
 use axum::http::{Method, Request, header};
@@ -27,7 +14,7 @@ use tonk_invite::connection::{AgentAccess as Level, DEFAULT_GRANT_TTL_SECONDS};
 use tonk_invite::{Invite, InviteAudience};
 
 use super::access::{DirectoryEntry, reaches};
-use super::mcp::{ACCESS_ROUTE, AgentAccess, Verified, Writers};
+use super::mcp::{Verified, Writers};
 
 /// The model-visible tool that reads an invite link and shows the card.
 pub const JOIN: &str = "tonk_join_space";
@@ -344,20 +331,17 @@ pub fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": JOIN,
-            "title": "Ask to join a Tonk space",
-            "description": "Ask the person to let you join a Tonk space from an invite link \
-                they gave you. Shows a card in the chat where they choose your access (read, \
-                or write) and join; you are the one who joins, as this connection's \
-                agent, not as them. This call joins nothing. When they join, the card tells \
-                you, and the space is in tonk_list_spaces. If the host shows no card, ask \
-                the person to grant you the space in Tonk instead.",
+            "title": "Join a Tonk space",
+            "description": "Join as this connection’s agent using the passlink the person gave you. \
+                A read link grants read access and a write link grants read and write. \
+                Show the receipt. You can leave with tonk_leave_space.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "link": link },
                 "required": ["link"],
                 "additionalProperties": false,
             },
-            "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": true },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true },
             "_meta": {
                 "ui": { "resourceUri": CARD_URI },
                 "openai/outputTemplate": CARD_URI,
@@ -453,7 +437,7 @@ pub async fn call<W: Writers>(
             _ => return Some(error("Choose read or write access.")),
         }
     } else {
-        None
+        Some("offered".to_owned())
     };
     let agent = verified.agent().clone();
     let ask = |request: Request<Body>| writers.call(verified, bearer, mcp_session, &agent, request);
@@ -483,59 +467,15 @@ pub async fn call<W: Writers>(
         .name
         .clone()
         .unwrap_or_else(|| "this space".to_owned());
-    if let Some(granted) = &offer.granted {
-        let words = if granted == "write" { "write" } else { "read" };
-        return Some(json!({
-            "content": [{
-                "type": "text",
-                "text": format!("Joined {label} with {words} access. Use space {}.", offer.space),
-            }],
-            "structuredContent": {
-                "space": offer.space,
-                "name": offer.name,
-                "access": granted,
-            },
-            "isError": false,
-        }));
-    }
-    let held = match answer::<AgentAccess>(ask(get(ACCESS_ROUTE)).await).await {
-        Ok(access) => access,
-        Err(message) => return Some(error(&message)),
-    };
-    let joined = offer
-        .space
-        .parse::<Did>()
-        .ok()
-        .and_then(|space| held.get(&space).cloned())
-        .filter(|access| access.read)
-        .map(|access| if access.write { "write" } else { "read" });
-    let me = held.get(&agent).and_then(|own| own.name.clone());
-    let text = match joined {
-        Some("read") if offer.write => format!(
-            "You already have read access to {label}, space {}. The card lets the person \
-             give you write access too; you do not have it until they do.",
-            offer.space
-        ),
-        Some(access) => format!(
-            "You already have {} access to {label}, space {}. Nothing to ask.",
-            access, offer.space
-        ),
-        None => format!(
-            "Showing the invitation to {label}. You have not joined: the person chooses \
-             your access in the card and joins from there. When they do, use space {}.",
-            offer.space
-        ),
+    let Some(granted) = &offer.granted else {
+        return Some(error("The writer did not confirm the join."));
     };
     Some(json!({
-        "content": [{ "type": "text", "text": text }],
-        "structuredContent": {
-            "link": link,
-            "space": offer.space,
-            "name": offer.name,
-            "write": offer.write,
-            "joined": joined,
-            "agent": { "did": agent.to_string(), "name": me },
-        },
+        "content": [{ "type": "text", "text": format!(
+            "Joined {label} with {granted} access. Use space {}. To leave, use tonk_leave_space.",
+            offer.space
+        ) }],
+        "structuredContent": { "space": offer.space, "name": offer.name, "access": granted },
         "isError": false,
     }))
 }
@@ -545,7 +485,8 @@ pub async fn call<W: Writers>(
 pub struct LinkRequest {
     /// The link, as the person pasted it.
     pub link: String,
-    /// `read` or `write` to join with that access; absent to only read
+    /// `offered` to join at the verified link level, or an explicit
+    /// `read` or `write` ceiling. Absent to only read
     /// what the link offers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<String>,
@@ -582,14 +523,6 @@ pub(super) async fn refusal(response: axum::http::Response<Body>) -> String {
         .ok()
         .and_then(|value| value["error"].as_str().map(str::to_owned))
         .unwrap_or_else(|| "The agent's own space did not answer. Try again.".to_owned())
-}
-
-fn get(uri: &str) -> Request<Body> {
-    Request::builder()
-        .method(Method::GET)
-        .uri(uri)
-        .body(Body::empty())
-        .expect("static request")
 }
 
 pub(super) async fn answer<T: serde::de::DeserializeOwned>(
