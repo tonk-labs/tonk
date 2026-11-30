@@ -355,3 +355,12 @@ test('copying the setup prompt confirms only in the button and keeps manual fall
   restore();
   assert.equal(attributes.size, 0);
 });
+
+test('preview setup and troubleshooting show the OAuth server on the current deployment', () => {
+  const origin = 'https://tonk-access-service-pr-1380.tonk.workers.dev';
+  const endpoints = [{}, {}];
+  method('hub-discover', 'setup-endpoint', { window: { tonk: { context: { origin } } } })({
+    querySelectorAll: () => endpoints,
+  });
+  assert.deepEqual(endpoints.map(node => node.textContent), [origin + '/mcp', origin + '/mcp']);
+});
