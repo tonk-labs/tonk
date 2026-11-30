@@ -2107,10 +2107,15 @@ pub(crate) mod tests {
                 Vec::new(),
             )
             .await?;
-        assert_eq!(
-            copied.json().as_str(),
-            Some(words.join(" ").as_str()),
-            "copy puts the twelve words on the clipboard"
+        let copied = copied.json().as_str().context("clipboard omitted text")?;
+        let expected: Vec<_> = words
+            .iter()
+            .enumerate()
+            .map(|(index, word)| format!("{}. {word}", index + 1))
+            .collect();
+        assert!(
+            copied.lines().eq(expected.iter().map(String::as_str)),
+            "clipboard should contain twelve numbered words in display order"
         );
         click(&first, "#tonk-phrase-written").await?;
         wait_for_displayed(&first, "#tonk-phrase-check-0").await?;
@@ -2169,7 +2174,7 @@ pub(crate) mod tests {
             "the phrase field has room for twelve words: {size}"
         );
         wait_for_text_containing(&second, "#tonk-register-word-count", "0 of 12").await?;
-        field.send_keys(words.join(" ")).await?;
+        field.send_keys(copied).await?;
         wait_for_text_containing(&second, "#tonk-register-word-count", "12 of 12").await?;
         click(&second, "#tonk-register-phrase-login").await?;
 
