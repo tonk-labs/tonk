@@ -186,6 +186,7 @@ test('the copy note shows only while no listed link can be copied', () => {
     const self = linksSelf({ made: () => made, _rows: [{ kind: 'open', target: 'bafy-a', default: true, used: [] }, { kind: 'open', target: 'bafy-b', used: [] }] });
     self.esc = (text) => method('space-links', 'esc')(self, text);
     self.names = (list) => method('space-links', 'names')(self, list);
+    self.roleLabel = (role) => method('space-links', 'role-label')(self, role);
     self.shown = (url) => method('space-links', 'shown')(self, url);
     self.askHtml = () => '';
     self.querySelector = () => null;
@@ -323,4 +324,18 @@ test('New link submits the chosen role and expiry, preserving the unbounded opti
   self._linkDays = 0;
   await make(self, null);
   assert.deepEqual(calls, [{ role: 'read', expiresAt: now / 1000 + 7 * 86400 }, { role: 'admin' }]);
+});
+
+test('passlink sharing shows its full authority and preserves the legacy wire role', () => {
+  const self = {
+    _linkRole: 'admin', _linkKind: 'pass', _shareRole: 'admin',
+    dataset: { space: 'test' }, esc: String,
+    roleLabel: role => method('space-links', 'role-label')(null, role),
+  };
+  const form = method('space-links', 'link-form')(self);
+  assert.match(form, /value="admin" checked><span>share<\/span>/);
+  assert.match(form, /full space access, including managing members and links/);
+  assert.match(form, /make passlink with share/);
+  self._shareRole = 'write';
+  assert.doesNotMatch(method('space-links', 'link-form')(self), /value="admin"/);
 });

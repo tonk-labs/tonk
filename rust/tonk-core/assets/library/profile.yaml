@@ -6293,6 +6293,9 @@ element!: &space-links
         const cut = url.length - 12;
         return `<p class="hub-link-url" data-whole="${self.esc(url)}"><span>${self.esc(url.slice(0, cut))}</span><span>${self.esc(url.slice(cut))}</span></p>`;
       }
+    # The legacy wire role "admin" grants full control over space access.
+    role-label: |
+      (self, role) => role === 'admin' ? 'share' : role
     link-form: |
       (self) => {
         const view = self._linkKind === 'view';
@@ -6307,14 +6310,14 @@ element!: &space-links
           <div class="hub-lf-row"><span class="hub-lf-label">type</span><div class="hub-opts" role="radiogroup" aria-label="link type">
             ${self._shareRole ? radio('kind', 'pass', 'passlink', 'gives access', !view) : ''}${radio('kind', 'view', 'view', 'shows one view', view)}</div></div>
           ${view ? `<div class="hub-lf-row"><label class="hub-lf-label" for="${id}-view">shows</label><select id="${id}-view" name="view">${(self._views ?? []).map(item => option(item.path, item.name, item.path === self._linkView)).join('')}</select></div>`
-          : `<div class="hub-lf-row"><span class="hub-lf-label">role</span><div class="hub-opts" role="radiogroup" aria-label="role">${roles.map(r => radio('role', r, r, '', role === r)).join('')}</div></div>
+          : `<div class="hub-lf-row"><span class="hub-lf-label">role</span><div class="hub-opts" role="radiogroup" aria-label="role">${roles.map(r => radio('role', r, self.roleLabel(r), r === 'admin' ? 'full space access, including managing members and links' : '', role === r)).join('')}</div></div>
           <div class="hub-lf-row"><label class="hub-lf-label" for="${id}-exp">expires</label><select id="${id}-exp" name="expires">${dates.join('')}</select></div>`}
           ${self._shareRole === null ? '<p class="hub-lf-note">You have read access, so you can only make links to views.</p>' : ''}
           ${self._shareRole === 'write' && !view ? '<p class="hub-lf-note">You can share read or write access.</p>' : ''}
           ${(view && !current || self._shareRole === undefined) ? '<p class="hub-lf-note">Link options are loading or unavailable. <button type="button" class="hub-btn" data-link-retry>try again</button></p>' : ''}
           ${view && self._manualView ? self.whole(self._manualView) : ''}
           <div class="hub-lf-acts"><button type="button" class="hub-btn" data-link-cancel>not now</button>
-            <button type="submit" class="hub-btn hub-btn--main" data-link-submit ${(view ? !current : !self._shareRole) ? 'disabled' : ''}>${view ? 'make link to ' + self.esc(current?.name ?? 'view') : 'make passlink with ' + role}</button></div></form>`;
+            <button type="submit" class="hub-btn hub-btn--main" data-link-submit ${(view ? !current : !self._shareRole) ? 'disabled' : ''}>${view ? 'make link to ' + self.esc(current?.name ?? 'view') : 'make passlink with ' + self.roleLabel(role)}</button></div></form>`;
       }
     choose-link: |
       (self, kind, focus) => {
@@ -6350,7 +6353,7 @@ element!: &space-links
           const url = made.get(row.target);
           const what = row.kind === 'agent' ? `agent link <span class="hub-bot">bot</span>`
             : row.kind === 'scoped' ? `passlink for ${esc(row.who)}`
-            : `passlink <span class="hub-link-role">${esc(row.role ?? 'write')}</span>${row.default ? ' <span class="hub-tag">default</span>' : ''}`;
+            : `passlink <span class="hub-link-role">${esc(self.roleLabel(row.role ?? 'write'))}</span>${row.default ? ' <span class="hub-tag">default</span>' : ''}`;
           const gives = row.kind === 'agent' ? `${esc(row.who)} can reach this space`
             : row.kind === 'scoped' ? `only ${esc(row.who)} can join with it` : 'anyone with it can join';
           const until = row.until ? `until ${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(row.until * 1000))}` : '';
