@@ -513,7 +513,7 @@ impl<S: Store, E: EmailSender, R: RevocationChecker + ConditionalSync, V: Vault>
         };
         let link = self.activation_link(account).await?;
         self.email
-            .send_activation(&customer.email, &link)
+            .send_activation(&customer.email, &link, self.activation_ttl)
             .await
             .map_err(|err| RegistrationError::Internal {
                 message: format!("activation email failed: {err:?}"),
@@ -735,7 +735,7 @@ impl<S: Store, E: EmailSender, R: RevocationChecker + ConditionalSync, V: Vault>
             .map_err(internal)?
         {
             self.email
-                .send_activation(&address, &link)
+                .send_activation(&address, &link, self.activation_ttl)
                 .await
                 .map_err(|err| RegistrationError::Internal {
                     message: format!("activation email failed: {err:?}"),

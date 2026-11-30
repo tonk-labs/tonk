@@ -130,6 +130,12 @@ bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay sepa
 
 The hub keeps its setup prompt and troubleshooting available after onboarding. Two account-flow tests passed in isolated Chrome against the packaged web app (build `495965b85d4ddcd5`) with the local access service. The first-use test covered the starter on desktop and mobile. The connection test confirmed one CLI connection, opened setup before and after reload, removed the last connection through Settings, then reopened setup before and after another reload. It also checked Escape focus restoration, backend revocation acknowledgements, and refusal of the removed CLI connection. Multiple simultaneous connections and an external MCP host were outside this run.
 
+## Activation email comparison — 2026-11-30
+
+Both first send and resend pass the token lifetime into the renderer. The preheader, HTML and plain text use the recipient address. Seven native email tests passed and the access service compiled for Wasm. The sample recipient and 24-hour configuration matched Gooey's HTML from the html element onward after substituting the actual activation and deployed font URLs. Plain text matched with the activation URL substituted and the fixture's final newline omitted. The regression test records both SHA-256 digests.
+
+Chrome rendered the verified markup and the pinned mock with each one's own font files, at device scale 1 and a height of 650px. The pixel comparison found zero differing RGB pixels at widths of 320, 375 and 800px. This covers the sample activation message in that renderer. Gmail and Outlook rendering remain open under V04.
+
 ## Coverage
 
 | Surface | Gooey source | Main implementation inspected | Result |
@@ -250,7 +256,7 @@ requirements, move that part into the section below before expanding the task.
   link fallback. A new snapshot capture/storage system, if chosen, belongs in
   significant noncosmetic work and needs a separate implementation task.
 
-- [ ] **E02 — Supply the email template with address and expiry values. P2, S, Gap.**
+- [x] **E02 — Supply the email template with address and expiry values. P2, S, Gap.**
   Gooey: email README's address-specific preview and expiry note. Main:
   [email.rs](../rust/tonk-access-service/src/email.rs), `send_activation` and
   `activation_email_html`. Pass the recipient address and authoritative token TTL
