@@ -14,4 +14,7 @@
 | the boot watchdog reloads once after 30 s with no sign of life, then shows a failure line | fact | `rust/tonk-ui/index.html:1041-1160` | holds |
 | the watchdog's silent reload erases the page console of the failed boot, so whoever looks afterwards sees a fresh boot | hypothesis | confirmed if a forced stall (block the Wasm fetch) leaves no trace of the first attempt after reload; refuted if the first attempt's evidence survives | open |
 | a "black screen" is the app having mounted `<tonk-site>` (which hides the boot shell) and then rendering nothing, unlike the loader, which is the shell still waiting | hypothesis | confirmed if a black-screen case has `<tonk-site>` in the DOM; refuted if it has `#tonk-boot` visible | open |
-| the people who reported these cases did not know about `/doctor` | hypothesis | confirmed or refuted by asking them | open |
+| nobody who reported these cases used `/doctor` | fact | maintainer, 2026-11-30 | holds |
+| opening `/doctor` is a new navigation, so the failing page and its in-page state are gone by the time it runs | fact | `/doctor` is a separate top-level route (`rust/tonk-ui/index.html:30`); a navigation discards the previous document | holds |
+| a diagnostic the person has to know about and go looking for will not be used | opinion | maintainer, 2026-11-30; consistent with no report ever using `/doctor` | - |
+| what `/doctor` captures would not explain these failures even if it were used | opinion | maintainer, 2026-11-30. Untested: no failure has been looked at through it. Becomes a hypothesis once we name what a report must contain and check the bundle against it | - |
