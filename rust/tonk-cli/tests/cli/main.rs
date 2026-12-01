@@ -35,6 +35,7 @@ mod connections;
 mod context;
 mod data_verbs;
 mod document;
+mod document_workload;
 mod eval_documents;
 mod handoff;
 mod include;

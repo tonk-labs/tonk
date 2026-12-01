@@ -23,7 +23,7 @@
 //!    and the next write drops it.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD as BASE64};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dialog_capability::Subject;
 use dialog_corpus::{Entity, Pick, Relation, Selector, Statement, Update, Value};
@@ -493,15 +493,12 @@ pub(crate) async fn scoped<Env: SelectProvider>(
     Ok(text(branch, TRANSPORT, entity, env).await?.as_deref() == Some(BRANCH_CHANGES))
 }
 
-async fn change_facts<Env: DocumentEnv>(
-    branch: &Branch,
+fn change_facts(
+    doc: &mut Document,
     entity: &Entity,
     heads: &[String],
     previous: &[String],
-    env: &Env,
 ) -> Result<Vec<Fact>, SessionError> {
-    let local = LocalCell::new(&branch.subject(), entity, env);
-    let (mut doc, _) = cell::load(&local).await?.ok_or(CellError::Contended)?;
     let mut facts = Vec::new();
     for change in doc.archive_changes(heads, previous)? {
         let id = change_entity(entity, &change.hash().to_string())?;
@@ -526,7 +523,31 @@ pub(crate) async fn hydrate<Env: DocumentEnv>(
         None => (Document::genesis(format)?, None),
     };
     let heads = claimed_heads(branch, entity, env).await?;
-    let mut pending = heads.clone();
+    // A document's branch assets share an entity prefix. Fetch their values
+    // in one ordered scan, then validate only the ancestry of the claimed heads.
+    let prefix = format!("change:{}/", cell::cell_id(entity));
+    let selector = Selector::new()
+        .the(attribute(CHANGE_BYTES)?)
+        .of_starting_with(&prefix);
+    let stream = branch
+        .claims()
+        .select(selector)
+        .perform(env)
+        .await
+        .map_err(branch_error)?;
+    futures_util::pin_mut!(stream);
+    let mut assets = BTreeMap::new();
+    while let Some(row) = stream.next().await {
+        let fact = row
+            .map_err(branch_error)?
+            .to_owned()
+            .map_err(branch_error)?;
+        assets.entry(fact.of).or_insert(fact.is);
+    }
+    // A locally applied head implies all its dependencies were applied.
+    // The branch still has to supply and authenticate every reachable asset.
+    let needs_changes = !document.missing(&heads)?.is_empty();
+    let mut pending = heads;
     let mut seen = BTreeSet::new();
     let mut changes = Vec::new();
     let genesis = Document::genesis_heads(format)?;
@@ -534,9 +555,8 @@ pub(crate) async fn hydrate<Env: DocumentEnv>(
         if genesis.contains(&hash) || !seen.insert(hash.clone()) {
             continue;
         }
-        let id = change_entity(entity, &hash)?;
-        let rows = select(branch, CHANGE_BYTES, Some(&id), None, env).await?;
-        let Some((_, Value::String(encoded))) = rows.into_iter().next() else {
+        let id: Entity = format!("{prefix}{hash}").parse().map_err(branch_error)?;
+        let Some(Value::String(encoded)) = assets.remove(&id) else {
             return Err(SessionError::Branch(format!(
                 "missing branch change {hash}"
             )));
@@ -549,7 +569,7 @@ pub(crate) async fn hydrate<Env: DocumentEnv>(
             )));
         }
         pending.extend(change.deps().iter().map(ToString::to_string));
-        if !document.missing(&[hash])?.is_empty() {
+        if needs_changes && !document.missing(&[hash])?.is_empty() {
             changes.push(change);
         }
     }
@@ -759,7 +779,9 @@ async fn declare<Env: DocumentEnv>(
         if heads.iter().any(|head| !claimed.contains(head))
             && (claimed.is_empty() || scoped(branch, entity, env).await?)
         {
-            for fact in change_facts(branch, entity, heads, &[], env).await? {
+            let cell = LocalCell::new(&branch.subject(), entity, env);
+            let (mut doc, _) = cell::load(&cell).await?.ok_or(CellError::Contended)?;
+            for fact in change_facts(&mut doc, entity, heads, &[])? {
                 transaction = transaction.assert(fact);
             }
         }
@@ -969,7 +991,7 @@ async fn write_pointer<Env: DocumentEnv>(
         let mut union = effective.clone();
         union.extend(line.iter().cloned());
         let next = document.normalize(&union)?;
-        if advance(branch, entity, &claimed, &next, env).await? {
+        if advance(branch, entity, &mut document, &claimed, &next, env).await? {
             let content = document.content(&next)?;
             let size = document.save().len();
             return Ok(Written {
@@ -993,6 +1015,7 @@ async fn write_pointer<Env: DocumentEnv>(
 async fn advance<Env: DocumentEnv>(
     branch: &Branch,
     entity: &Entity,
+    document: &mut Document,
     claimed: &[String],
     next: &[String],
     env: &Env,
@@ -1018,7 +1041,7 @@ async fn advance<Env: DocumentEnv>(
                 transaction.assert(Fact::one(TRANSPORT, entity, BRANCH_CHANGES.to_owned())?);
         }
         let previous = if scoped { claimed } else { &[] };
-        for fact in change_facts(branch, entity, next, previous, env).await? {
+        for fact in change_facts(document, entity, next, previous)? {
             transaction = transaction.assert(fact);
         }
     }
@@ -1108,12 +1131,20 @@ async fn write_within<Env: DocumentEnv>(
             Some(applied) => applied.clone(),
             None => {
                 let at = base.map_or_else(|| effective.clone(), <[String]>::to_vec);
-                let mut visible = document.at_heads(&effective)?;
-                let line = match request {
-                    Some(request) => visible.edit_request(&at, stamp, edits, request)?,
-                    None => visible.edit_all(&at, stamp, edits)?,
+                let apply = |visible: &mut Document| match request {
+                    Some(request) => visible.edit_request(&at, stamp, edits, request),
+                    None => visible.edit_all(&at, stamp, edits),
                 };
-                document.merge(&visible.save())?;
+                // Equal frontiers mean every change in the local cell belongs
+                // to this branch. A shared or unpublished frontier needs isolation.
+                let line = if document.store_heads() == effective {
+                    apply(&mut document)?
+                } else {
+                    let mut visible = document.at_heads(&effective)?;
+                    let line = apply(&mut visible)?;
+                    document.merge(&visible.save())?;
+                    line
+                };
                 let size = document.save().len();
                 if size > limit {
                     return Err(SessionError::TooLarge { size });
@@ -1128,7 +1159,7 @@ async fn write_within<Env: DocumentEnv>(
         union.extend(line.iter().cloned());
         let next = document.normalize(&union)?;
 
-        if !advance(branch, entity, &claimed, &next, env).await? {
+        if !advance(branch, entity, &mut document, &claimed, &next, env).await? {
             continue;
         }
         let content = document.content(&next)?;
@@ -1525,6 +1556,61 @@ mod tests {
             text.contains("more ") && text.contains(" + remote"),
             "{text:?}"
         );
+        Ok(())
+    }
+
+    #[dialog_common::test]
+    async fn hydration_only_requires_reachable_branch_assets_even_with_a_warm_cell()
+    -> anyhow::Result<()> {
+        let (operator, profile) = test_session_with_peer().await;
+        let repo = test_repo(&operator, &profile).await;
+        let branch = repo.branch("main").open().perform(&operator).await?;
+        let doc = entity("id:prose/doc");
+        let first = write(
+            &branch,
+            &doc,
+            Some(Format::Text),
+            None,
+            &set("draft"),
+            &stamp(),
+            &operator,
+        )
+        .await?;
+        write(
+            &branch,
+            &doc,
+            None,
+            None,
+            &set("edited"),
+            &stamp(),
+            &operator,
+        )
+        .await?;
+        let unreachable = change_entity(&doc, &"a".repeat(64))?;
+        branch
+            .transaction()
+            .assert(Fact::one(CHANGE_BYTES, &unreachable, "invalid".to_owned())?)
+            .commit()
+            .publish()
+            .perform(&operator)
+            .await?;
+        assert_eq!(
+            text_of(&read(&branch, &doc, None, &operator).await?),
+            "edited"
+        );
+
+        let ancestor = &first.local[0];
+        let id = change_entity(&doc, ancestor)?;
+        let encoded = text(&branch, CHANGE_BYTES, &id, &operator).await?.unwrap();
+        branch
+            .transaction()
+            .retract(Fact::one(CHANGE_BYTES, &id, encoded)?)
+            .commit()
+            .publish()
+            .perform(&operator)
+            .await?;
+        assert!(matches!(read(&branch, &doc, None, &operator).await,
+            Err(SessionError::Branch(message)) if message == format!("missing branch change {ancestor}")));
         Ok(())
     }
 

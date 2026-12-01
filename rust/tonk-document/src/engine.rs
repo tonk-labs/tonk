@@ -12,7 +12,7 @@
 //! so every document is created and loaded with
 //! [`TextEncoding::Utf16CodeUnit`] to agree with the elements.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use automerge::transaction::{CommitOptions, Transactable};
 use automerge::{
@@ -477,6 +477,10 @@ impl Document {
         heads: &[String],
         previous: &[String],
     ) -> Result<Vec<automerge::Change>, DocumentError> {
+        if self.store_heads() == heads {
+            let before = self.resolve(previous)?;
+            return Ok(self.doc.get_changes(&before));
+        }
         let mut visible = self.at_heads(heads)?;
         let before = visible.resolve(previous)?;
         Ok(visible.doc.get_changes(&before))
@@ -503,7 +507,7 @@ impl Document {
         let parsed = parse_heads(heads)?;
         let mut missing = Vec::new();
         for (head, text) in parsed.iter().zip(heads) {
-            if self.doc.get_change_by_hash(head).is_none() {
+            if self.doc.get_change_meta_by_hash(head).is_none() {
                 missing.push(text.clone());
             }
         }
@@ -524,8 +528,33 @@ impl Document {
         if parsed.len() < 2 {
             return Ok(format_heads(&parsed));
         }
-        let mut fork = self.doc.fork_at(&parsed)?;
-        Ok(format_heads(&fork.get_heads()))
+        let mut candidates: BTreeSet<_> = parsed.into_iter().collect();
+        let current: BTreeSet<_> = self.doc.get_heads().into_iter().collect();
+        if current.is_subset(&candidates) {
+            candidates = current;
+        } else if !candidates.is_subset(&current) {
+            // A candidate is redundant exactly when it appears in the
+            // ancestry of another candidate. Only dependency edges matter.
+            let mut pending: Vec<_> = candidates.iter().copied().collect();
+            let mut visited = HashSet::new();
+            while let Some(hash) = pending.pop() {
+                if !visited.insert(hash) {
+                    continue;
+                }
+                let change = self
+                    .doc
+                    .get_change_meta_by_hash(&hash)
+                    .ok_or_else(|| DocumentError::MissingChanges(vec![hash.to_string()]))?;
+                for dep in change.deps {
+                    candidates.remove(&dep);
+                    pending.push(dep);
+                }
+            }
+        }
+        Ok(candidates
+            .into_iter()
+            .map(|hash| hash.to_string())
+            .collect())
     }
 
     /// The content at `heads`.
@@ -691,12 +720,23 @@ impl Document {
             edits,
         ))
         .expect("document edits and stamps serialize");
+        let actor = ActorId::from(blake3::hash(&identity).as_bytes().as_slice());
+        if self.store_heads() == base {
+            // The operation counter and visible history already match a fork
+            // at the base. Restore the ordinary author even if the edit fails.
+            let previous = self.doc.get_actor().clone();
+            self.doc.set_actor(actor);
+            let result = self.edit_all(&base, &stamp, edits);
+            self.doc.set_actor(previous);
+            return result;
+        }
+        // A stale request needs its original base's operation counter to
+        // produce the same change hash on every replica and on replay.
         let mut fork = Self {
             doc: self.doc.fork_at(&parse_heads(&base)?)?,
             format: self.format,
         };
-        fork.doc
-            .set_actor(ActorId::from(blake3::hash(&identity).as_bytes().as_slice()));
+        fork.doc.set_actor(actor);
         let line = fork.edit_all(&base, &stamp, edits)?;
         self.doc.merge(&mut fork.doc)?;
         Ok(line)
@@ -1113,6 +1153,78 @@ fn diff_numbers(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[dialog_common::test]
+    fn optimized_frontiers_and_request_hashes_match_historical_forks() {
+        let mut doc = Document::from_text("base").unwrap();
+        let root = doc.store_heads();
+        let mut versions = root.clone();
+        for suffix in ["one", "two", "three"] {
+            let request = EditRequest {
+                id: suffix.into(),
+                time: 7,
+            };
+            let edits = [Edit::SetText {
+                text: suffix.into(),
+            }];
+            // A stale replica and a replica still at the base must emit the
+            // same identified change. Check against a physically isolated base.
+            let mut at_base = doc.at_heads(&root).unwrap();
+            let hash = at_base
+                .edit_request(&root, &Stamp::default(), &edits, &request)
+                .unwrap();
+            let saved = doc
+                .edit_request(&root, &Stamp::default(), &edits, &request)
+                .unwrap();
+            assert_eq!(saved, hash);
+            assert_eq!(
+                doc.edit_request(&root, &Stamp::default(), &edits, &request)
+                    .unwrap(),
+                hash
+            );
+            versions.extend(hash);
+        }
+        let tips = doc.store_heads();
+        versions.extend(
+            doc.edit_all(
+                &tips,
+                &Stamp::default(),
+                &[Edit::SetText {
+                    text: "merged".into(),
+                }],
+            )
+            .unwrap(),
+        );
+        for mask in 1..(1 << versions.len()) {
+            let mut subset: Vec<_> = versions
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, h)| h.clone())
+                .collect();
+            subset.reverse();
+            subset.push(subset[0].clone());
+            let expected = doc.at_heads(&subset).unwrap().store_heads();
+            assert_eq!(doc.normalize(&subset).unwrap(), expected);
+        }
+        let actor = doc.doc.get_actor().clone();
+        let heads = doc.store_heads();
+        let invalid = Edit::Splice {
+            at: 1000,
+            delete: 0,
+            text: "x".into(),
+        };
+        let request = EditRequest {
+            id: "invalid".into(),
+            time: 7,
+        };
+        assert!(
+            doc.edit_request(&heads, &Stamp::default(), &[invalid], &request)
+                .is_err()
+        );
+        assert_eq!(doc.doc.get_actor(), &actor);
+        assert_eq!(doc.store_heads(), heads);
+    }
 
     #[dialog_common::test]
     fn it_replays_identified_edits_and_diffs_in_original_coordinates() {
