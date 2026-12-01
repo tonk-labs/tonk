@@ -36,6 +36,22 @@ pub struct Membership {
     pub member: Member,
 }
 
+/// Identity classification on a roster row. Older rows have no classification.
+#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RosterAccount {
+    pub this: Entity,
+    pub account: crate::domain::membership::Account,
+}
+
+impl RosterAccount {
+    pub fn new(row: &Membership, signed_in: bool) -> Self {
+        Self {
+            this: row.this.clone(),
+            account: crate::domain::membership::Account(signed_in),
+        }
+    }
+}
+
 /// Hash input for [`Membership::this`]. Single-variant enum tags the
 /// CBOR encoding with the concept name so equal field data under a
 /// different concept hashes differently.

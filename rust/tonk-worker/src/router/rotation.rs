@@ -791,6 +791,8 @@ async fn migrate_membership_rows(
         .repository(repo)
         .branch(tonk_account::MAIN_BRANCH)
         .transaction()
+        .retract(tonk_schema::RosterAccount::new(&previous, false))
+        .assert(tonk_schema::RosterAccount::new(&replacement, true))
         .assert(replacement);
     for row in previous_rows {
         transaction = transaction.retract(row);

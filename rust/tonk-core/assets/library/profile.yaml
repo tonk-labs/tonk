@@ -1024,7 +1024,7 @@ view!:
             <!-- The complete row is one disclosure button. Opening a space
                  is a separate link inside its panel, so the hub stays put. -->
             <button type="button" class="hub-row-line hub-toggle" aria-expanded="false" aria-controls="body-{subject}">
-              <span class="hub-row-main"><span class="hub-disc" role="img" data-sync-case={sync}></span><span class="hub-name" title="{name}">{name}</span><span class="hub-meta" data-space-role></span><span class="hub-meta" data-space-opened></span></span>
+              <span class="hub-row-main"><span class="hub-disc" role="img" data-sync-case={sync}></span><span class="hub-name" title="{name}">{name}</span><span class="hub-meta" data-roster-count title="Signed-in accounts recorded on this space’s roster"></span><span class="hub-meta" data-space-role></span><span class="hub-meta" data-space-opened></span></span>
               <span class="hub-sr">directory, links and settings</span>
               <span class="hub-chevron"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             </button>
@@ -2712,6 +2712,48 @@ element!: &hub-collection
           if (open !== row.hasAttribute('data-open')) self.fold(row, open);
         }
       }
+    show-roster-count: |
+      async (self, row, refresh = false) => {
+        const slot = row.querySelector('[data-roster-count]');
+        const links = row.querySelector('space-links');
+        const subject = row.dataset.spaceSubject;
+        if (!slot || !links?.queryFields || !subject) return;
+        const presence = row.dataset.presence;
+        // Querying a remote space mounts it. Reading the hub must stay local.
+        if (presence !== 'case:replicated' && presence !== 'case:seeding') {
+          delete slot.dataset.subject;
+          slot._rosterRequest = null;
+          if (slot.textContent) slot.textContent = '';
+          return;
+        }
+        if (!refresh && slot.dataset.subject === subject && slot.dataset.presence === presence) return;
+        slot.dataset.presence = presence;
+        const request = {};
+        slot._rosterRequest = request;
+        slot.dataset.subject = subject;
+        slot.textContent = '';
+        try {
+          const rows = await links.queryFields({
+            subject: { the:'xyz.tonk.membership/subject', as:'Entity', cardinality:'one' },
+            member: { the:'xyz.tonk.membership/member', as:'Entity', cardinality:'one' },
+            account: { the:'xyz.tonk.membership/account', as:'Boolean', cardinality:'one', optional:true }
+          });
+          if (slot._rosterRequest !== request || row.dataset.spaceSubject !== subject) return;
+          const activeAccount = self.closest('.hub-page')?.querySelector('[data-account-linked][data-account-did]')?.dataset.accountDid;
+          const identities = new Map();
+          for (const { fields } of rows) {
+            if (fields.subject !== subject || !fields.member) continue;
+            const account = fields.member === activeAccount || fields.account === true ? true : fields.account;
+            if (!identities.has(fields.member) || account === true) identities.set(fields.member, account);
+          }
+          if (!identities.size) return;
+          const values = [...identities.values()];
+          const count = values.filter(value => value === true).length;
+          const partial = values.some(value => typeof value !== 'boolean');
+          if (!count && partial) return;
+          slot.textContent = count + (partial ? '+' : '') + (count === 1 && !partial ? ' rostered account' : ' rostered accounts');
+        } catch (_) {}
+      }
     show-space-role: |
       async (self, row, refresh = false) => {
         const slot = row.querySelector('[data-space-role]');
@@ -2756,6 +2798,7 @@ element!: &hub-collection
           }
           next = row;
           self.showSpaceRole(row);
+          self.showRosterCount(row);
           const group = row.querySelector('[data-space-group]');
           const heading = firstPin && (row === firstPin ? 'pinned' : row === firstOther ? 'other spaces' : '');
           group.hidden = !heading;
@@ -2791,7 +2834,10 @@ element!: &hub-collection
     connected: |
       (self) => {
         self._refreshRoles ??= () => {
-          for (const row of self.querySelectorAll(':scope > .space-card')) self.showSpaceRole(row, true);
+          for (const row of self.querySelectorAll(':scope > .space-card')) {
+            self.showSpaceRole(row, true);
+            self.showRosterCount(row, true);
+          }
         };
         window.addEventListener('focus', self._refreshRoles);
         self.deal();
@@ -2833,7 +2879,7 @@ element!: &hub-collection
         self._observer?.disconnect();
         const observer = new MutationObserver(() => { self.deal(); self.previews(); self.count(); self.words(); self.details(); });
         observer.observe(self, { childList: true, subtree: true, attributes: true,
-          characterData: true, attributeFilter: ['data-space-subject', 'data-space-thumbnail', 'data-sync-case', 'data-pinned', 'data-opened'] });
+          characterData: true, attributeFilter: ['data-space-subject', 'data-presence', 'data-space-thumbnail', 'data-sync-case', 'data-pinned', 'data-opened'] });
         self._observer = observer;
       }
     disconnected: |
@@ -5042,7 +5088,7 @@ view!:
   this: account/link
   show:
     label: |
-      <span data-account-link-row data-of={this}><span data-account-linked hidden></span><tonk-display model="tonk:account/name" entity={account} view="directory"><span slot="no-entity"></span></tonk-display></span>
+      <span data-account-link-row data-of={this}><span data-account-linked data-account-did={account} hidden></span><tonk-display model="tonk:account/name" entity={account} view="directory"><span slot="no-entity"></span></tonk-display></span>
 
 concept!: &account/active
   this: tonk:account/active

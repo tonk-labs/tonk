@@ -450,3 +450,32 @@ test('hub rows show the proved role and discard a response for a replaced space'
     assert.equal(slot.textContent, label);
   }
 });
+
+test('hub counts distinct signed-in roster accounts and preserves unknown legacy rows', async () => {
+  const show = Function(`return (${methodSource('hub-collection', 'show-roster-count')})`)();
+  const subject = 'did:key:space';
+  const fields = (member, account, space = subject) => ({ fields: { member, account, subject: space } });
+  const slot = { dataset: {}, textContent: '' };
+  let roster = [];
+  const links = { queryFields: async () => roster };
+  const row = { dataset: { spaceSubject: subject, presence: 'case:replicated' }, querySelector: key => key === 'space-links' ? links : slot };
+  row.dataset.presence = 'case:remote';
+  let queried = false;
+  links.queryFields = async () => { queried = true; return []; };
+  await show({}, row);
+  assert.equal(queried, false);
+  row.dataset.presence = 'case:replicated';
+  links.queryFields = async () => roster;
+  for (const [rows, text] of [
+    [[fields('guest', false)], '0 rostered accounts'],
+    [[fields('alice', true), fields('alice', true), fields('guest', false), fields('bob', true, 'other')], '1 rostered account'],
+    [[fields('alice', true), fields('legacy')], '1+ rostered accounts'],
+    [[fields('legacy')], ''],
+    [[fields('current')], '1 rostered account'],
+    [[], ''],
+  ]) {
+    roster = rows;
+    await show({ closest: () => ({ querySelector: () => ({ dataset: { accountDid: 'current' } }) }) }, row, true);
+    assert.equal(slot.textContent, text);
+  }
+});

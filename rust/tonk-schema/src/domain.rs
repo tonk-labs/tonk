@@ -2415,6 +2415,12 @@ pub mod membership {
     #[domain("xyz.tonk.membership")]
     pub struct Member(pub Entity);
 
+    /// Whether the roster row represents a signed-in account.
+    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[domain("xyz.tonk.membership")]
+    #[pick(last)]
+    pub struct Account(pub bool);
+
     /// The invitation a membership was claimed through — the
     /// [`InvitedVia`] stamp's payload.
     ///

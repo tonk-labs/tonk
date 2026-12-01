@@ -7004,13 +7004,19 @@ where
     // a later pull compares against a stale base version and the CAS fails
     // forever (`VersionMismatch`), wedging all `main` sync. Going through
     // the reactor advances the cached handle and re-polls its subscriptions.
-    tonk.reactor
+    let classification = super::account::roster_account(tonk, &membership).await;
+    let mut transaction = tonk
+        .reactor
         .repository(key)
         .branch(CONTENT_BRANCH)
         .transaction()
         .assert(membership)
         .assert(role)
-        .assert(member_name)
+        .assert(member_name);
+    if let Some(classification) = classification {
+        transaction = transaction.assert(classification);
+    }
+    transaction
         .commit()
         .perform(&tonk.operator)
         .await
@@ -13570,6 +13576,33 @@ block/insert!:
             memberships[0].member.0, device_entity,
             "no device-keyed row was written",
         );
+
+        {
+            use dialog_query::{Output as _, Query, Term};
+            let guard = state.read().await;
+            let session = guard
+                .reactor
+                .repository(&key)
+                .branch("main")
+                .acquire(&guard.operator)
+                .await
+                .expect("roster opens");
+            let rows = session
+                .handle()
+                .query()
+                .select(Query::<tonk_schema::RosterAccount> {
+                    this: Term::from(memberships[0].this().clone()),
+                    account: Term::var("account"),
+                })
+                .perform(&guard.operator)
+                .try_vec()
+                .await
+                .expect("roster account classification");
+            assert_eq!(
+                rows,
+                vec![tonk_schema::RosterAccount::new(&memberships[0], true)]
+            );
+        }
 
         // The creator's membership is stamped `founder`.
         let roles = crate::router::tests::content_member_roles(&state, &key).await;
