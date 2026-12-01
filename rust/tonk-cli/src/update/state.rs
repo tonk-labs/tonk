@@ -71,7 +71,7 @@ impl State {
 /// Path to `update.json`. [`crate::update::STATE_ENV`] overrides the
 /// directory so tests isolate state.
 pub fn path() -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var(crate::update::STATE_ENV) {
+    if let Ok(dir) = crate::invocation::var(crate::update::STATE_ENV) {
         return Some(PathBuf::from(dir).join("update.json"));
     }
     Some(dirs::data_dir()?.join("tonk").join("update.json"))

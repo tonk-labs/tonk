@@ -191,6 +191,10 @@ async fn record_metadata(
     // Meta-branch side: assert Replica + Remote so tonk-ui's
     // GET /api/repository/{name} surfaces this remote without
     // additional configuration.
+    let _turn = site
+        .turn(META_BRANCH)
+        .await
+        .map_err(|e| RemoteError::Io(format!("failed to wait for the meta branch: {e}")))?;
     let meta = open_meta(site).await?;
     let replica = local_replica(site);
     let remote_concept = replica.remote(name, subject, address);
@@ -314,6 +318,10 @@ pub async fn set_upstream(
         .perform(&site.operator)
         .await
         .map_err(|e| RemoteError::Io(format!("failed to open remote meta branch: {e}")))?;
+    let _turn = site
+        .turn(META_BRANCH)
+        .await
+        .map_err(|e| RemoteError::Io(format!("failed to wait for the meta branch: {e}")))?;
     let local_meta = open_meta(site).await?;
     tonk_account::peer::repoint_upstream(&local_meta, &remote_meta, &site.operator)
         .await

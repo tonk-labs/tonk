@@ -5146,6 +5146,7 @@ dependencies = [
  "futures-util",
  "hex",
  "ipld-core",
+ "libc",
  "lsp-types",
  "os_info",
  "rand 0.9.5",
