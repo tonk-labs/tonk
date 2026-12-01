@@ -59,6 +59,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0009_created_space.sql",
         include_str!("../../migrations/0009_created_space.sql"),
     ),
+    (
+        "0010_membership_grant.sql",
+        include_str!("../../migrations/0010_membership_grant.sql"),
+    ),
 ];
 
 /// The schema every migration adds up to, as `table -> columns`.
@@ -219,4 +223,46 @@ fn it_applies_every_migration_on_disk() {
         "MIGRATIONS is out of step with rust/tonk-access-service/migrations; \
          add the new file to the list in this test"
     );
+}
+
+#[test]
+fn membership_evidence_follows_verified_grants_and_keeps_the_original_beneficiary() {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.pragma_update(None, "foreign_keys", "ON").unwrap();
+    for (_, migration) in MIGRATIONS {
+        db.execute_batch(migration).unwrap();
+    }
+    db.execute_batch(
+        "INSERT INTO customer(account,email,status,plan,cycle_anchor_at)
+         VALUES ('owner','a@example.org','Active','trial@2026-08',0),
+                ('reader','b@example.org','Active','trial@2026-08',0);
+         INSERT INTO subscription(consumer,provider,registered_at,creation_grant)
+         VALUES ('space','owner',1,'verified-handoff');
+         UPDATE subscription SET provider='reader' WHERE consumer='space';
+         INSERT INTO email_invitation(id,sender,email,space,created_at,expires_at)
+         VALUES ('first','owner','b@example.org','space',1,100),
+                ('second','owner','b@example.org','space',1,100);",
+    )
+    .unwrap();
+    let counts = || {
+        db.query_row(
+            "SELECT COUNT(DISTINCT account), COUNT(*) FROM membership_grant WHERE space='space'",
+            [],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(counts(), (1, 1));
+    db.execute_batch(
+        "UPDATE email_invitation SET recipient='reader',completed=id;
+         UPDATE email_invitation SET completed=completed;",
+    )
+    .unwrap();
+    assert_eq!(counts(), (2, 3));
+    db.execute("DELETE FROM customer WHERE account='owner'", [])
+        .unwrap();
+    assert_eq!(counts(), (1, 2));
+    db.execute("DELETE FROM subscription WHERE consumer='space'", [])
+        .unwrap();
+    assert_eq!(counts(), (0, 0));
 }

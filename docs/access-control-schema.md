@@ -63,6 +63,14 @@ erDiagram
         INTEGER deleted_at "when deletion began; the row goes when it finishes"
     }
 
+    customer ||--o{ membership_grant : receives
+    membership_grant {
+        TEXT space PK
+        TEXT account PK,FK
+        TEXT source PK "creation or completed email claim"
+        TEXT reference PK "creation space or email invitation id"
+    }
+
     email_invitation {
         TEXT id PK "not a DID: 32 random bytes, hex"
         TEXT sender "DID (did:key) of the sending account"

@@ -141,6 +141,12 @@ impl SqliteStore {
             conn.pragma_update(None, "user_version", 9)
                 .map_err(map_err)?;
         }
+        if version < 10 {
+            conn.execute_batch(include_str!("../../migrations/0010_membership_grant.sql"))
+                .map_err(map_err)?;
+            conn.pragma_update(None, "user_version", 10)
+                .map_err(map_err)?;
+        }
         Ok(Self(Mutex::new(conn)))
     }
 }
