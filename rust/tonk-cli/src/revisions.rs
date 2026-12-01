@@ -29,17 +29,41 @@ pub(crate) async fn remember(
         format!("version/{}", revision.version()),
         format!("tree/{}", revision.tree.to_string().trim_start_matches('#')),
     ] {
-        subject
-            .clone()
-            .writer()
-            .memory()
-            .space(SPACE)
-            .cell(key)
-            .publish(bytes.to_vec(), None)
-            .perform(env)
-            .await?;
+        let mut attempt = 1;
+        loop {
+            let published = subject
+                .clone()
+                .writer()
+                .memory()
+                .space(SPACE)
+                .cell(key.clone())
+                .publish(bytes.to_vec(), None)
+                .perform(env)
+                .await;
+            match published {
+                Ok(_) => break,
+                // Processes that observe the same head retain it under the
+                // same key with the same bytes, and the file store refuses
+                // the second while the first holds the entry's lock. Wait
+                // for it and write again rather than warn: nothing is lost.
+                Err(error) if attempt < RETAIN_ATTEMPTS && held(&error) => {
+                    tokio::time::sleep(crate::queue::backoff(attempt)).await;
+                    attempt += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
     Ok(())
+}
+
+/// How often retaining one entry is tried while another process writes it.
+const RETAIN_ATTEMPTS: u32 = 8;
+
+/// Whether the file store refused a write because another process holds
+/// the entry's lock.
+fn held(error: &MemoryError) -> bool {
+    matches!(error, MemoryError::Storage(message) if message.contains("Lock error") || message.contains(".lock held"))
 }
 
 /// Validate a log version or a tree hash and return its receipt key.

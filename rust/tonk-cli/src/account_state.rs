@@ -263,7 +263,7 @@ pub async fn open_account_branch_in(
         return Ok(None);
     }
     trace("open: marker matches, mounting");
-    let (_, branch, _) = mount(profile, operator, store, &subject, &remote).await?;
+    let (_, branch, _, _turn) = mount(profile, operator, store, &subject, &remote).await?;
     trace("open: done");
     Ok(Some(branch))
 }
@@ -415,7 +415,8 @@ pub async fn migrate_delegations(
     let remote = active
         .remote
         .context("the linked account names no remote")?;
-    let (_, branch, _) = mount(profile, operator, store, &subject, &remote).await?;
+    // Held while the delegations below are retained into the branch.
+    let (_, branch, _, _turn) = mount(profile, operator, store, &subject, &remote).await?;
 
     for entry in store.load()?.spaces.values() {
         let Ok(site) = crate::site::TonkSite::open(&entry.site).await else {
@@ -502,9 +503,27 @@ fn tracks(branch: &dialog_repository::Branch, remote: &ConnectedReplica, name: &
     })
 }
 
+/// Wait for `branch`'s turn on this profile's account repository, so
+/// commands writing it from other processes take turns instead of failing
+/// one another (see [`crate::queue`]). Its lock files live in `store`, the
+/// profile's state directory, keyed by the repository's DID.
+pub(crate) async fn account_turn(
+    profile: &Peer<NativeSpace>,
+    store: &crate::space::SpaceStore,
+    branch: &str,
+) -> Result<crate::queue::Turn> {
+    crate::queue::take_in(store.root(), profile.did().as_ref(), branch)
+        .await
+        .with_context(|| format!("failed to wait for account branch '{branch}' to be free"))
+}
+
 /// Mount the selected account in its own local branch and remote record.
 /// The original account retains profile main; replacements cannot inherit
 /// its hydrated facts or repoint a handle retained by an earlier operation.
+///
+/// Mounting writes the branch (migration, upstream, the replica stamp), so
+/// it waits for the branch's turn first and hands the turn back: a caller
+/// that writes after mounting keeps it until it is done.
 async fn mount(
     profile: &Peer<NativeSpace>,
     operator: &Peer<NativeSpace, Session>,
@@ -515,6 +534,7 @@ async fn mount(
     Repository<dialog_credentials::SignerCredential>,
     dialog_repository::Branch,
     ConnectedReplica,
+    crate::queue::Turn,
 )> {
     let state = crate::account_session::snapshot(profile, operator, store).await?;
     let legacy = state
@@ -531,6 +551,7 @@ async fn mount(
     };
     let subject = subject.clone();
     let repository = Repository::from(profile.credential().clone());
+    let turn = account_turn(profile, store, &local_branch).await?;
 
     trace("mount: loading remote record");
     let address = SiteAddress::from(UcanAddress::new(remote));
@@ -599,7 +620,7 @@ async fn mount(
         .context("failed to stamp account replica kind")?;
     trace("mount: done");
 
-    Ok((repository, branch, remote))
+    Ok((repository, branch, remote, turn))
 }
 
 async fn hydrate(
@@ -819,7 +840,9 @@ pub async fn ensure_with_operator_and_store(
         .context("the linked account names no remote")?;
     progress(format_args!("Account {subject} syncs with {remote}"));
     progress(format_args!("Connecting to the remote…"));
-    let (_, branch, remote) = mount(profile, &operator, &store, &subject, &remote).await?;
+    // Held across the pull or hydration and the authority it retains, and
+    // released before the push, which does not move the local head.
+    let (_, branch, remote, turn) = mount(profile, &operator, &store, &subject, &remote).await?;
     trace("ensure: mounted");
     let operator =
         crate::account_authority::wrap(operator, profile.clone(), store.clone(), true).await?;
@@ -888,6 +911,7 @@ pub async fn ensure_with_operator_and_store(
         warnings.push(format!("account authority convergence failed: {error:#}"));
     }
 
+    drop(turn);
     if may_push {
         trace("ensure: final push starting");
         progress(format_args!("Pushing local changes…"));
