@@ -2713,10 +2713,12 @@ element!: &hub-collection
         }
       }
     show-space-role: |
-      async (self, row) => {
+      async (self, row, refresh = false) => {
         const slot = row.querySelector('[data-space-role]');
         const subject = row.dataset.spaceSubject;
-        if (!slot || !subject || slot.dataset.subject === subject) return;
+        if (!slot || !subject || (!refresh && slot.dataset.subject === subject)) return;
+        const request = {};
+        slot._roleRequest = request;
         slot.dataset.subject = subject;
         slot.textContent = '';
         try {
@@ -2724,7 +2726,7 @@ element!: &hub-collection
           const response = await fetch(origin + '/api/repository/' + encodeURIComponent(subject) + '/effective-role');
           if (!response.ok) return;
           const role = await response.json();
-          if (row.dataset.spaceSubject !== subject || slot.dataset.subject !== subject) return;
+          if (row.dataset.spaceSubject !== subject || slot._roleRequest !== request) return;
           slot.textContent = role === 'admin' ? 'share' : role === 'write' || role === 'read' ? role : '';
         } catch (_) {}
       }
@@ -2788,6 +2790,10 @@ element!: &hub-collection
       }
     connected: |
       (self) => {
+        self._refreshRoles ??= () => {
+          for (const row of self.querySelectorAll(':scope > .space-card')) self.showSpaceRole(row, true);
+        };
+        window.addEventListener('focus', self._refreshRoles);
         self.deal();
         self.previews();
         self.count();
@@ -2831,7 +2837,10 @@ element!: &hub-collection
         self._observer = observer;
       }
     disconnected: |
-      (self) => self._observer?.disconnect()
+      (self) => {
+        self._observer?.disconnect();
+        window.removeEventListener('focus', self._refreshRoles);
+      }
 
 element!: &hub-discover
   description: Holds the user's spaces sheet and keeps an agent's own space out of it.
