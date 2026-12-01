@@ -8880,8 +8880,18 @@ pub(crate) mod tests {
     }
 
     #[cfg(feature = "connection-invites")]
-    async fn exercise_hub_agent_setup(browser: &WebDriver) -> Result<()> {
+    async fn exercise_hub_agent_setup(browser: &WebDriver, connections: usize) -> Result<()> {
         enter_hub(browser).await?;
+        wait_for_displayed(browser, ".hub-account-summary a").await?;
+        wait_for_text_containing(browser, "[data-overview-count]", &connections.to_string())
+            .await?;
+        assert_eq!(
+            browser
+                .find_all(By::Css("[data-overview-list] .hub-connection"))
+                .await?
+                .len(),
+            connections
+        );
         wait_for_displayed(browser, "[data-start-toggle]")
             .await?
             .click()
@@ -9036,9 +9046,9 @@ pub(crate) mod tests {
             "Codex on work laptop"
         );
         goto(&browser, env.tonk_web.as_str()).await?;
-        exercise_hub_agent_setup(&browser).await?;
+        exercise_hub_agent_setup(&browser, 1).await?;
         browser.refresh().await?;
-        exercise_hub_agent_setup(&browser).await?;
+        exercise_hub_agent_setup(&browser, 1).await?;
 
         open_hub_settings(&browser, &env).await?;
         wait_for_displayed(&browser, &format!("[data-connection-ask='{group_id}']"))
@@ -9065,9 +9075,9 @@ pub(crate) mod tests {
                 .all(|target| target["acknowledged"] == true)
         );
         goto(&browser, env.tonk_web.as_str()).await?;
-        exercise_hub_agent_setup(&browser).await?;
+        exercise_hub_agent_setup(&browser, 0).await?;
         browser.refresh().await?;
-        exercise_hub_agent_setup(&browser).await?;
+        exercise_hub_agent_setup(&browser, 0).await?;
 
         browser.quit().await?;
         let denied = run_cli(
@@ -9723,9 +9733,9 @@ pub(crate) mod tests {
         );
         assert_eq!(confirmed.as_array().unwrap().len(), 2);
         goto(&browser, env.tonk_web.as_str()).await?;
-        exercise_hub_agent_setup(&browser).await?;
+        exercise_hub_agent_setup(&browser, 2).await?;
         browser.refresh().await?;
-        exercise_hub_agent_setup(&browser).await?;
+        exercise_hub_agent_setup(&browser, 2).await?;
         let revoked = post_json(
             &browser,
             &format!("/api/account/connections/{first_id}/revoke"),
@@ -9755,7 +9765,7 @@ pub(crate) mod tests {
                 .all(|target| target["acknowledged"] == false)
         );
         browser.refresh().await?;
-        exercise_hub_agent_setup(&browser).await?;
+        exercise_hub_agent_setup(&browser, 1).await?;
         browser.quit().await?;
         for holder in [&empty, &retained_profile] {
             let denied = run_cli(

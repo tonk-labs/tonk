@@ -900,6 +900,10 @@ view!:
       [data-spaces-sheet]:not([data-list="ready"]) .hub-line [data-new-space] { display:none; }
       [data-spaces-sheet]:not([data-list]) [data-space-count]::before { content:"loading"; }
       [data-spaces-sheet][data-list="failed"] [data-space-count] { display:none; }
+      .hub-page:not(:has(account-settings[data-linked="true"])) .hub-overview,
+      .hub-page:not(:has(account-settings[data-linked="true"])) .hub-connections { display:contents; }
+      .hub-page:not(:has(account-settings[data-linked="true"])) :is(.hub-account-summary,[data-connections-heading],[data-overview-list],[data-overview-status]),
+      hub-discover[collection="contacts"] .hub-overview, [data-overview-status]:empty { display:none; }
       [data-start-sheet] { display:none; }
       [data-start-toggle][aria-expanded="true"] + [data-start-sheet] { display:block; }
       /* The starter and the spaces sheet are alternate views in the same slot. */
@@ -2825,11 +2829,15 @@ element!: &hub-discover
           if (!self.isConnected || !Array.isArray(agents)) return;
           self.agentsRender(agents);
         } catch (error) {
+          self._overviewAgents = null;
+          self.closest('.hub-page')?.querySelector('account-settings')?.overviewConnections?.();
           if (status && self.getAttribute('collection') === 'contacts') status.textContent = 'Couldn’t load your agents. Switch tabs to try again.';
         } finally { self.__agentsLoading = false; }
       }
     agents-render: |
       (self, agents) => {
+        self._overviewAgents = agents;
+        self.closest('.hub-page')?.querySelector('account-settings')?.overviewConnections?.();
         const tab = self.querySelector('[data-contacts-tab]');
         const list = self.querySelector('[data-contacts-list]');
         const status = self.querySelector('[data-contacts-status]');
@@ -2841,7 +2849,7 @@ element!: &hub-discover
         if (tab) tab.hidden = agents.length === 0;
         self.querySelector('[data-spaces-sheet] hub-collection')?.count?.();
         if (!agents.length && self.getAttribute('collection') === 'contacts') {
-          self.querySelector('[data-collection="spaces"]')?.click();
+          self.setAttribute('collection', 'spaces');
         }
         if (status) status.textContent = '';
         if (!list) return;
@@ -3238,6 +3246,18 @@ element!: &hub-discover
           }
         });
         self.addEventListener('click', event => {
+          const manage = event.target.closest?.('[data-manage-agent]');
+          if (manage) {
+            self.setAttribute('collection', 'contacts');
+            const card = [...self.querySelectorAll('[data-agent]')].find(row => row.dataset.agent === manage.dataset.manageAgent);
+            card?.querySelector('a')?.focus();
+            return;
+          }
+          if (event.target.closest?.('[data-contacts-back]')) {
+            self.setAttribute('collection', 'spaces');
+            self.querySelector('[data-manage-agent]')?.focus();
+            return;
+          }
           const setup = event.target.closest?.('[data-start-toggle]');
           if (setup) { self.startSetup(setup.getAttribute('aria-expanded') !== 'true'); return; }
           const starter = event.target?.closest?.('[data-start-sheet]');
@@ -3683,6 +3703,18 @@ view!:
                re-renders nothing here: the bar and the panel follow the
                host's context on their own, and the rows keep their hover
                and their focus across the move. -->
+          <div class="hub-overview">
+            <section class="hub-sheet hub-account-summary" aria-label="account overview">
+              <div class="hub-line"><h2 class="hub-line-name">account</h2></div>
+              <div class="hub-account-summary-body">
+                <p class="hub-account-name"><tonk-display model="state:account-link" view="label"></tonk-display></p>
+                <a class="hub-btn" href="/settings">account settings</a>
+              </div>
+            </section>
+            <section class="hub-sheet hub-connections" aria-label="agent connections">
+              <div class="hub-line" data-connections-heading><h2 class="hub-line-name">agent connections <span class="hub-count" data-overview-count></span></h2></div>
+              <ul class="hub-connections-list" data-overview-list></ul>
+              <p class="hub-note" data-overview-status role="status"></p>
           <button type="button" class="hub-btn" data-start-toggle aria-expanded="false" aria-controls="agent-setup">connect an agent app</button>
           <section class="hub-sheet" id="agent-setup" data-start-sheet aria-labelledby="start-title">
               <div class="hub-line"><div class="hub-line-l" id="start-line"><h1 class="hub-line-name" id="start-title" tabindex="-1">connect an agent app</h1></div></div>
@@ -3749,6 +3781,8 @@ view!:
                 </div></div></div>
               </div>
             </section>
+            </section>
+          </div>
           <section class="hub-sheet" data-spaces-sheet aria-label="your spaces">
             <div class="hub-sr" role="status" aria-live="polite" data-hub-live></div>
             <!-- Tonk's line and, under it, the new space row. One
@@ -3794,6 +3828,7 @@ view!:
           <!-- The agents this account approved, each with the spaces it
                can reach. The tab shows only once there is one. -->
           <section class="contacts-collection" aria-label="your agents">
+            <button type="button" class="hub-btn" data-contacts-back>back to overview</button>
             <p class="space-create-help" data-contacts-status role="status" aria-live="polite"></p>
             <div class="contact-list" data-contacts-list></div>
           </section>
@@ -7144,11 +7179,12 @@ element!: &account-settings
       }
     connections-refresh: |
       (self) => {
-        const generation = String((Number(self.getAttribute('data-connections-generation')) || 0) + 1);
-        if (!self.linked() || self.context().path !== '/settings' ||
+        const generation = String((self._connectionRequest ?? 0) + 1);
+        if (!self.linked() || !['/', '/settings'].includes(self.context().path) ||
             !self.querySelector('[data-connections-list]')) return;
+        self._connectionRequest = Number(generation);
         self.setAttribute('data-connections-generation', generation);
-        const current = () => self.isConnected && self.getAttribute('data-connections-generation') === generation;
+        const current = () => self.isConnected && self.linked() && self.getAttribute('data-connections-generation') === generation;
         const list = self.querySelector('[data-connections-list]');
         if (list) list.textContent = '';
         self.agentConnections = [];
@@ -7165,18 +7201,60 @@ element!: &account-settings
           const section = self.querySelector('[data-agent-connections]');
           if (section) section.hidden = error.status === 404;
           self.connectionsStatus('Connections didn’t load. Reopen account settings to try again.');
+          self.overviewConnections(error.status === 404 ? [] : null);
         });
       }
     # Each agent connection: its name with the `bot` tag, the app, the
     # space it reaches and until when. `remove` asks first, in place.
+    overview-connections: |
+      (self, groups) => {
+        const page = self.closest('.hub-page');
+        const list = page?.querySelector('[data-overview-list]');
+        if (!list) return;
+        if (groups !== undefined) self._overviewGroups = groups;
+        const agents = page.querySelector('hub-discover')?._overviewAgents;
+        const ordinary = self._overviewGroups;
+        list.replaceChildren();
+        page.querySelector('[data-overview-count]').textContent = ordinary && agents ? String(ordinary.length + agents.length) : '';
+        page.querySelector('[data-overview-status]').textContent = ordinary === null || agents === null ? 'Some connections could not be loaded.' : '';
+        const append = (label, manage) => {
+          const row = document.createElement('li');
+          row.className = 'hub-connection hub-connection-row';
+          const name = document.createElement('span');
+          name.className = 'hub-connection-name';
+          name.textContent = label;
+          manage.className = 'hub-btn';
+          manage.textContent = 'manage';
+          manage.setAttribute('aria-label', 'Manage ' + name.textContent);
+          row.append(name, manage);
+          list.append(row);
+        };
+        for (const agent of agents ?? []) {
+          const manage = document.createElement('button');
+          manage.type = 'button';
+          manage.dataset.manageAgent = agent.did;
+          append(agent.name || 'Unnamed agent', manage);
+        }
+        for (const group of ordinary ?? []) {
+          const manage = document.createElement('a');
+          manage.href = '/settings#connection-' + encodeURIComponent(group.id);
+          append(group.installations?.map(app => app.name).filter(Boolean).join(', ') || 'Name unavailable', manage);
+        }
+      }
     connections-render: |
       (self, groups) => {
         const list = self.querySelector('[data-connections-list]');
         if (!list) return;
         list.textContent = '';
-        for (const group of groups) {
-          if (group.requestId || !group.confirmed || ['revoked', 'expired'].includes(group.status)) continue;
-          list.append(self.connectionRecord(group));
+        const active = groups.filter(group => !group.requestId && group.confirmed && !['revoked', 'expired'].includes(group.status));
+        self.overviewConnections(active);
+        for (const group of active) {
+          const record = self.connectionRecord(group);
+          list.append(record);
+          if (self.context().path === '/settings' && self.context().hash === '#connection-' + encodeURIComponent(group.id)) {
+            record.tabIndex = -1;
+            record.focus();
+          }
         }
         // With none, the note says how one connects.
         const note = self.querySelector('[data-connections-note]');
@@ -7854,7 +7932,7 @@ element!: &account-settings
         const open = self.context().path === '/settings';
         const was = self._sheetOpen;
         self._sheetOpen = open;
-        if (!open || was || window.matchMedia?.('(pointer: coarse)')?.matches) return;
+        if (!open || self.context().hash.startsWith('#connection-') || was || window.matchMedia?.('(pointer: coarse)')?.matches) return;
         let tries = 0;
         const attempt = () => {
           const name = self.querySelector('[data-account-sheet] [data-settings-name]');
@@ -8380,7 +8458,11 @@ element!: &account-settings
           window.tonk?.navigate?.('/settings');
           return;
         }
-        if (changed && linked === 'true' && path === '/settings') self.connectionsRefresh();
+        if (changed && linked !== 'true') {
+          self.removeAttribute('data-connections-generation');
+          self.overviewConnections([]);
+        }
+        if (changed && linked === 'true' && ['/', '/settings'].includes(path)) self.connectionsRefresh();
         if (changed && linked === 'true' && path === '/settings/agent') self.agentShow();
         // Signing in through another deployment needs no passkey here, so
         // its page raises no ceremony of its own. A bare `?via` (Option on
@@ -8549,6 +8631,8 @@ element!: &account-settings
         const moved = () => { self.refresh(); self.door(); };
         window.addEventListener('tonk:context', moved);
         self._moved = moved;
+        self._refreshHubConnections = () => { if (self.context().path === '/') self.connectionsRefresh(); };
+        window.addEventListener('focus', self._refreshHubConnections);
         self.door();
         // The link display resolves after this connects and changes while
         // the page is up; the bar is a sibling, so the observer watches
@@ -8575,6 +8659,7 @@ element!: &account-settings
         self._nameReader?.cancel().catch(() => {});
         self._nameReader = null;
         if (self._moved) window.removeEventListener('tonk:context', self._moved);
+        if (self._refreshHubConnections) window.removeEventListener('focus', self._refreshHubConnections);
         self._resolved?.disconnect();
         self._viaBound?.disconnect();
         self._viaBound = null;
