@@ -438,6 +438,12 @@ route!:
   path: "/notebook/{*entity}"
   concept: tonk:notebook/route
 
+# Enumerate concrete {entity} destinations for the hub. Each subject with a
+# text title supplies one document link under the route's literal prefix.
+route/directory!:
+  this: tonk:notebook/route
+  title-relation: "xyz.tonk.notebook/title"
+
 concept!: &notebook/route
   this: tonk:notebook/route
   description: A single notebook page (`/space/{repo}/notebook/{entity}`).

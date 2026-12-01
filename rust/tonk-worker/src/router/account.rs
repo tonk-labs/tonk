@@ -126,6 +126,20 @@ pub(crate) async fn member_did(
     current_account(state).await.map(|(did, _)| did)
 }
 
+/// Classify only the row belonging to the active identity. A failed identity
+/// read leaves older roster data untouched.
+pub(super) async fn roster_account(
+    state: &crate::worker::TonkState,
+    row: &tonk_schema::Membership,
+) -> Option<tonk_schema::RosterAccount> {
+    let signed_in = match super::identity::local_root(state).await {
+        Ok(root) if root.root_did.as_str() == row.member.0.to_string() => true,
+        Err(TonkWorkerError::RootRequired) => false,
+        _ => return None,
+    };
+    Some(tonk_schema::RosterAccount::new(row, signed_in))
+}
+
 /// The account this device acts for, and its grant to the device: the
 /// passkey root and its `root -> device` delegation when one is linked,
 /// the onboarding account and its powerline otherwise, minted on first

@@ -362,6 +362,27 @@ test('renaming rejects an empty or already used name and keeps focus in the form
   assert.equal(focused, true);
 });
 
+test('the hub indexes literal routes, titled documents and agent-authored directory views', () => {
+  const route = (path, concept) => ({ fields: { path, concept } });
+  const routes = [
+    route('/notes', 'example:index'), route('/notes/{*entity}', 'example:document'),
+    route('/unpublished/{id}', 'example:unknown'), route('/{*model}', 'tonk:directory/route'),
+    route('/../escape', 'example:bad'),
+  ];
+  const docs = new Map([['example:document', [
+    { this: 'id:notes/one', fields: { title: 'Z draft' } },
+    { this: 'id:notes/two', fields: { title: 'A <draft>' } },
+  ]]]);
+  const views = [{ this: 'did:key:zModel', fields: { name: 'Agent board' } }];
+  const self = { dataset: { space: 'space-key' }, esc: value => method('space-links', 'esc')(null, value) };
+  const html = method('space-links', 'directory-html')(self, routes, views, docs);
+  assert.match(html, /href="\/space\/space-key\/notes"/);
+  assert.match(html, /href="\/space\/space-key\/notes\/id%3Anotes%2Ftwo" target="_blank" rel="noopener">A &lt;draft&gt;/);
+  assert.ok(html.indexOf('A &lt;draft&gt;') < html.indexOf('Z draft'));
+  assert.match(html, /href="\/space\/space-key\/did%3Akey%3AzModel"[^>]*>Agent board/);
+  assert.doesNotMatch(html, /unpublished|escape|\{\*?entity\}/);
+});
+
 test('copying the setup prompt confirms only in the button and keeps manual fallback feedback', async () => {
   const attributes = new Map();
   const button = {
@@ -400,4 +421,61 @@ test('preview setup and troubleshooting show the OAuth server on the current dep
     querySelectorAll: () => endpoints,
   });
   assert.deepEqual(endpoints.map(node => node.textContent), [origin + '/mcp', origin + '/mcp']);
+});
+
+test('hub rows show the proved role and discard a response for a replaced space', async () => {
+  const pending = [];
+  const show = Function('window', 'fetch', `return (${methodSource('hub-collection', 'show-space-role')})`)(
+    { location: { origin: 'https://tonk.example' } },
+    url => new Promise(resolve => pending.push({ url, resolve })),
+  );
+  const slot = { dataset: {}, textContent: '' };
+  const row = { dataset: {}, querySelector: () => slot };
+  const display = subject => { row.dataset.spaceSubject = subject; return show({}, row); };
+  const respond = (n, role) => pending[n].resolve({ ok: true, json: async () => role });
+  const old = display('did:old');
+  const current = display('did:current');
+  await display('did:current');
+  assert.equal(pending.length, 2);
+  assert.match(pending[1].url, /did%3Acurrent\/effective-role$/);
+  respond(1, 'read');
+  await current;
+  respond(0, 'admin');
+  await old;
+  assert.equal(slot.textContent, 'read');
+  for (const [i, role, label] of [[2, 'admin', 'share'], [3, 'write', 'write'], [4, null, '']]) {
+    const next = display('did:space' + i);
+    respond(i, role);
+    await next;
+    assert.equal(slot.textContent, label);
+  }
+});
+
+test('hub counts distinct signed-in roster accounts and preserves unknown legacy rows', async () => {
+  const show = Function(`return (${methodSource('hub-collection', 'show-roster-count')})`)();
+  const subject = 'did:key:space';
+  const fields = (member, account, space = subject) => ({ fields: { member, account, subject: space } });
+  const slot = { dataset: {}, textContent: '' };
+  let roster = [];
+  const links = { queryFields: async () => roster };
+  const row = { dataset: { spaceSubject: subject, presence: 'case:replicated' }, querySelector: key => key === 'space-links' ? links : slot };
+  row.dataset.presence = 'case:remote';
+  let queried = false;
+  links.queryFields = async () => { queried = true; return []; };
+  await show({}, row);
+  assert.equal(queried, false);
+  row.dataset.presence = 'case:replicated';
+  links.queryFields = async () => roster;
+  for (const [rows, text] of [
+    [[fields('guest', false)], '0 rostered accounts'],
+    [[fields('alice', true), fields('alice', true), fields('guest', false), fields('bob', true, 'other')], '1 rostered account'],
+    [[fields('alice', true), fields('legacy')], '1+ rostered accounts'],
+    [[fields('legacy')], ''],
+    [[fields('current')], '1 rostered account'],
+    [[], ''],
+  ]) {
+    roster = rows;
+    await show({ closest: () => ({ querySelector: () => ({ dataset: { accountDid: 'current' } }) }) }, row, true);
+    assert.equal(slot.textContent, text);
+  }
 });
