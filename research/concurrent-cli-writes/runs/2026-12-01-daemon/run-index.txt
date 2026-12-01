@@ -1,0 +1,12 @@
+d-r1-n2	ok=2	revisions=5	indexed=5	missing=0	warnings=0	warned_successes=0
+d-r1-n4	ok=4	revisions=7	indexed=7	missing=0	warnings=0	warned_successes=0
+d-r1-n8	ok=8	revisions=11	indexed=11	missing=0	warnings=0	warned_successes=0
+d-r1-n16	ok=16	revisions=19	indexed=19	missing=0	warnings=0	warned_successes=0
+d-r2-n2	ok=2	revisions=5	indexed=5	missing=0	warnings=0	warned_successes=0
+d-r2-n4	ok=4	revisions=7	indexed=7	missing=0	warnings=0	warned_successes=0
+d-r2-n8	ok=8	revisions=11	indexed=11	missing=0	warnings=0	warned_successes=0
+d-r2-n16	ok=16	revisions=19	indexed=19	missing=0	warnings=0	warned_successes=0
+d-r3-n2	ok=2	revisions=5	indexed=5	missing=0	warnings=0	warned_successes=0
+d-r3-n4	ok=4	revisions=7	indexed=7	missing=0	warnings=0	warned_successes=0
+d-r3-n8	ok=8	revisions=11	indexed=11	missing=0	warnings=0	warned_successes=0
+d-r3-n16	ok=16	revisions=19	indexed=19	missing=0	warnings=0	warned_successes=0
