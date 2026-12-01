@@ -54,7 +54,7 @@ pub(crate) mod tests {
         create_space(&driver, "Navigation test").await?;
         goto(&driver, env.tonk_web.as_str()).await?;
         enter_hub(&driver).await?;
-        wait_for_displayed(&driver, ".space-card a.hub-open").await?;
+        wait_for_displayed(&driver, ".space-card .hub-row-line.hub-toggle").await?;
 
         let origin = driver
             .execute(
@@ -101,11 +101,12 @@ pub(crate) mod tests {
 
         for _ in 0..8 {
             enter_guest(&driver).await?;
-            driver
-                .find(By::Css(".space-card a.hub-open"))
-                .await?
-                .click()
-                .await?;
+            // This checks same-document route transitions. The hub's open
+            // action now requests a new tab, so navigate explicitly here.
+            driver.execute(
+                "window.tonk.navigate(document.querySelector('.space-card .hub-launch').getAttribute('href'))",
+                Vec::new(),
+            ).await?;
             driver.enter_default_frame().await?;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
             while !driver.current_url().await?.path().starts_with("/space/") {
@@ -120,7 +121,7 @@ pub(crate) mod tests {
             driver.enter_default_frame().await?;
             driver.execute("history.back()", Vec::new()).await?;
             enter_hub(&driver).await?;
-            wait_for_displayed(&driver, ".space-card a.hub-open").await?;
+            wait_for_displayed(&driver, ".space-card .hub-row-line.hub-toggle").await?;
         }
 
         enter_guest(&driver).await?;
@@ -3249,19 +3250,22 @@ pub(crate) mod tests {
 
         for width in [1200, 500] {
             driver.set_window_rect(0, 0, width, 844).await?;
-            let layout = driver.execute(
-                r#"const card = document.querySelector(arguments[0]);
-                   const link = card.querySelector('.hub-open').getBoundingClientRect();
-                   const action = card.querySelector('.hub-toggle').getBoundingClientRect();
+            let layout = driver
+                .execute(
+                    r#"const card = document.querySelector(arguments[0]);
+                   const row = card.querySelector('.hub-row-line.hub-toggle');
+                   const main = row.querySelector('.hub-row-main').getBoundingClientRect();
+                   const chevron = row.querySelector('.hub-chevron').getBoundingClientRect();
                    return {
                      toolbar: !!document.querySelector('.collection-heading, .collection-search'),
                      overflow: document.documentElement.scrollWidth > innerWidth,
-                     separate: !card.querySelector('a button'),
-                     beside: action.left >= link.right && action.top >= link.top && action.bottom <= link.bottom,
-                     rowHeight: Math.round(link.height),
+                     separate: !row.querySelector('a, button'),
+                     beside: chevron.left >= main.right,
+                     rowHeight: Math.round(row.getBoundingClientRect().height),
                    };"#,
-                vec![serde_json::json!(card)],
-            ).await?;
+                    vec![serde_json::json!(card)],
+                )
+                .await?;
             let layout = layout.json();
             assert_eq!(layout["toolbar"], false);
             assert_eq!(layout["overflow"], false);
@@ -4204,8 +4208,16 @@ pub(crate) mod tests {
             Some("Copy of Original space")
         );
         click(&driver, &format!("{form} [data-space-create-submit]")).await?;
+        wait_for_text_containing(&driver, "[data-hub-receipt]", "made Copy of Original space")
+            .await?;
+        let copied = await_new_space(&driver, &before).await?;
+        enter_hub(&driver).await?;
+        wait_for_displayed(
+            &driver,
+            &format!(".hub-row[data-space-subject='{copied}'][data-open] .hub-launch"),
+        )
+        .await?;
         driver.enter_default_frame().await?;
-        await_url_containing(&driver, "/space/").await?;
         let after = space_keys(&driver).await?;
         let created: Vec<_> = after.iter().filter(|key| !before.contains(key)).collect();
         assert_eq!(
@@ -4215,7 +4227,11 @@ pub(crate) mod tests {
         );
         assert_ne!(created[0], &source);
         assert!(after.contains(&source), "the original must remain");
-        assert!(driver.current_url().await?.path().contains(created[0]));
+        assert_eq!(
+            driver.current_url().await?.path(),
+            "/",
+            "duplicating keeps the hub open"
+        );
         driver.quit().await?;
         Ok(())
     }
@@ -6890,11 +6906,15 @@ pub(crate) mod tests {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         };
-        click(
-            driver,
-            &format!(".hub-row[data-space-subject='{key}'] a.hub-open"),
-        )
-        .await?;
+        // Setup continues in this tab; the visible open action uses a new one.
+        driver
+            .execute(
+                "window.tonk.navigate(document.querySelector(arguments[0]).getAttribute('href'))",
+                vec![serde_json::json!(format!(
+                    ".hub-row[data-space-subject='{key}'] .hub-launch"
+                ))],
+            )
+            .await?;
         // Back to the top document: everything after this — the space
         // page, the bar, the cluster — lives there.
         driver.enter_default_frame().await?;

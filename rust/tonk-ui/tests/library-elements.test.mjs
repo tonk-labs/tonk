@@ -15,7 +15,7 @@ test('every element method in the profile library compiles', () => {
   let methods = 0;
   for (const name of names) {
     const section = library.split(`element!: &${name}\n`)[1].split(/\n(?=[a-z][a-z/-]*!:)/)[0];
-    for (const [, method, source] of section.matchAll(/\n    ([a-z-]+): \|\n((?:      .*\n|[ \t]*\n)+)/g)) {
+    for (const [, method, source] of section.matchAll(/^    ([a-z-]+): \|\n((?:      .*\n|[ \t]*\n)+)/gm)) {
       methods++;
       try { Function(`return (${source})`); } catch (error) { broken.push(`${name}.${method}: ${error.message}`); }
     }
@@ -323,4 +323,44 @@ test('New link submits the chosen role and expiry, preserving the unbounded opti
   self._linkDays = 0;
   await make(self, null);
   assert.deepEqual(calls, [{ role: 'read', expiresAt: now / 1000 + 7 * 86400 }, { role: 'admin' }]);
+});
+
+test('copying the setup prompt confirms only in the button and keeps manual fallback feedback', async () => {
+  const attributes = new Map();
+  const button = {
+    setAttribute: (key, value) => attributes.set(key, value),
+    removeAttribute: key => attributes.delete(key),
+  };
+  const prompt = { textContent: 'Connect to Tonk', setAttribute() {} };
+  const feedback = { textContent: '' };
+  const self = { querySelector: selector => selector === '[data-start-prompt]' ? prompt : feedback };
+  let denied = true;
+  let restore;
+  const copy = method('hub-discover', 'copy-start-prompt', {
+    navigator: { clipboard: { async writeText(value) {
+      assert.equal(value, prompt.textContent);
+      if (denied) throw Error('Clipboard unavailable');
+    } } },
+    document: { createRange: () => ({ selectNodeContents() {} }) },
+    window: { getSelection: () => ({ removeAllRanges() {}, addRange() {} }) },
+    clearTimeout() {}, setTimeout(callback) { restore = callback; },
+  });
+  await copy(self, button);
+  assert.match(feedback.textContent, /Copy the selected prompt/);
+  denied = false;
+  await copy(self, button);
+  assert.equal(feedback.textContent, '');
+  assert.ok(attributes.has('data-copied'));
+  assert.equal(attributes.get('aria-label'), 'copied');
+  restore();
+  assert.equal(attributes.size, 0);
+});
+
+test('preview setup and troubleshooting show the OAuth server on the current deployment', () => {
+  const origin = 'https://tonk-access-service-pr-1380.tonk.workers.dev';
+  const endpoints = [{}, {}];
+  method('hub-discover', 'setup-endpoint', { window: { tonk: { context: { origin } } } })({
+    querySelectorAll: () => endpoints,
+  });
+  assert.deepEqual(endpoints.map(node => node.textContent), [origin + '/mcp', origin + '/mcp']);
 });

@@ -80,6 +80,62 @@ const LIVE = 30_000;
 const REVOKE_BUDGET = 30_000;
 const LINK_REVOKE_BUDGET = 60_000;
 
+// OAuth as a host runs it, approved in `browser`: the token.
+const authorize = async (browser, { name, grants, signIn, expectEmpty = false, budget = APPROVAL_UPLOADS }) => {
+  const callback = await loopback();
+  try {
+    let authorizationUrl;
+    const auth = provider({
+      redirectUrl: callback.url,
+      name,
+      navigate: (url) => (authorizationUrl = url),
+    });
+    const transport = new StreamableHTTPClientTransport(endpoint, { authProvider: auth });
+    await assert.rejects(
+      new Client({ name: 'tonk-e2e', version: '0' }).connect(transport),
+      UnauthorizedError,
+    );
+    assert.ok(authorizationUrl, 'the client was never sent to /authorize');
+    assert.equal(new URL(authorizationUrl).origin, origin);
+
+    const cost = await approve(browser.page, { authorizationUrl, agent: name, grants, signIn, expectEmpty });
+    const answer = await callback.answered;
+    // Approval has to finish while the request is still pending, on a
+    // person's link rather than CI's: it may only push the grants, not
+    // a whole space's history.
+    const spent = cost.stop();
+    console.log(`approval: ${JSON.stringify(spent)}`);
+    assert.ok(
+      spent.uploads <= budget,
+      `approval made ${spent.uploads} uploads (budget ${budget})`,
+    );
+    assert.ok(answer.get('code'), `the callback carried no code: ${answer}`);
+    // The whole callback, so the SDK checks `iss` (RFC 9207) too.
+    await transport.finishAuth(answer);
+    const token = auth.tokens()?.access_token;
+    assert.ok(token, 'no access token after the code was redeemed');
+    return token;
+  } finally {
+    await callback.close();
+  }
+};
+
+
+test('a new account can approve an agent with only its own space', async (t) => {
+  const person = await launch();
+  t.after(() => person.close());
+  const mail = inbox({ run: 'empty-' + run, base: process.env.TONK_E2E_CAPTURED_EMAILS || origin });
+  await signUp(person.page, { origin, address: mail.address, inbox: mail });
+  const token = await authorize(person, { name: 'Empty account agent', grants: {}, expectEmpty: true });
+  const client = new Client({ name: 'empty-account-test', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StreamableHTTPClientTransport(endpoint, {
+    requestInit: { headers: { authorization: `Bearer ${token}` } },
+  }));
+  const result = await client.callTool({ name: 'tonk_list_spaces', arguments: {} });
+  assert.deepEqual(result.structuredContent.spaces.map(space => space.home), [true]);
+});
+
 test('the hosted agent connects, is approved, and reads and writes spaces', async (t) => {
   const mail = inbox({ run, base: process.env.TONK_E2E_CAPTURED_EMAILS || origin });
   let elsewhere;
@@ -128,46 +184,6 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
       await createSpace(person.page, { origin, name: readableName });
       granted = await syncedSpaces(person.page, [writableName, readableName]);
     });
-
-    // OAuth as a host runs it, approved in `browser`: the token.
-    const authorize = async (browser, { name, grants, signIn, budget = APPROVAL_UPLOADS }) => {
-      const callback = await loopback();
-      try {
-        let authorizationUrl;
-        const auth = provider({
-          redirectUrl: callback.url,
-          name,
-          navigate: (url) => (authorizationUrl = url),
-        });
-        const transport = new StreamableHTTPClientTransport(endpoint, { authProvider: auth });
-        await assert.rejects(
-          new Client({ name: 'tonk-e2e', version: '0' }).connect(transport),
-          UnauthorizedError,
-        );
-        assert.ok(authorizationUrl, 'the client was never sent to /authorize');
-        assert.equal(new URL(authorizationUrl).origin, origin);
-
-        const cost = await approve(browser.page, { authorizationUrl, agent: name, grants, signIn });
-        const answer = await callback.answered;
-        // Approval has to finish while the request is still pending, on a
-        // person's link rather than CI's: it may only push the grants, not
-        // a whole space's history.
-        const spent = cost.stop();
-        console.log(`approval: ${JSON.stringify(spent)}`);
-        assert.ok(
-          spent.uploads <= budget,
-          `approval made ${spent.uploads} uploads (budget ${budget})`,
-        );
-        assert.ok(answer.get('code'), `the callback carried no code: ${answer}`);
-        // The whole callback, so the SDK checks `iss` (RFC 9207) too.
-        await transport.finishAuth(answer);
-        const token = auth.tokens()?.access_token;
-        assert.ok(token, 'no access token after the code was redeemed');
-        return token;
-      } finally {
-        await callback.close();
-      }
-    };
 
     let token;
     await step('OAuth runs to a token, approved on /settings/agent', async () => {
