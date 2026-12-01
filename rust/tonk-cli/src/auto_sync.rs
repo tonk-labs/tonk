@@ -319,6 +319,8 @@ pub struct Worker {
     entries: std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Entry>>,
     wake: tokio::sync::Notify,
     running: std::sync::atomic::AtomicUsize,
+    /// The space whose job runs now.
+    active: std::sync::Mutex<Option<std::path::PathBuf>>,
 }
 
 impl Worker {
@@ -425,6 +427,7 @@ impl Worker {
     async fn work(&self, site: &TonkSite, job: Job) {
         self.running
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *self.active.lock().expect("sync active") = Some(site.root.clone());
         let failure = match &job {
             Job::Push(root) => {
                 // Pushes what is committed now: writes after this one are
@@ -465,6 +468,7 @@ impl Worker {
                 entry.failure = failure;
             }
         });
+        *self.active.lock().expect("sync active") = None;
         self.running
             .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
@@ -508,6 +512,35 @@ enum Job {
     Pull(std::path::PathBuf),
 }
 
+/// `tonk push`: push the site's branch now and report the outcome. In the
+/// daemon it first waits for a background job on the space to end, and
+/// takes over whatever push was queued, so the outcome covers every write
+/// committed before it; a push that fails is queued again.
+pub async fn push_now(site: &TonkSite) -> Result<sync::SyncOutcome, SyncError> {
+    let Some(worker) = Worker::current() else {
+        return sync::push(site).await;
+    };
+    while worker.active.lock().expect("sync active").as_deref() == Some(site.root.as_path()) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let was_queued = worker
+        .with_entry(site, |entry| {
+            entry.failure = None;
+            entry.push_since.take().is_some()
+        })
+        .unwrap_or(false);
+    if let Ok(session) = site.branch().await {
+        let _ = session.handle().refresh(&site.operator).await;
+    }
+    let pushed = sync::push(site).await;
+    if pushed.is_err() && was_queued {
+        worker.with_entry(site, |entry| {
+            entry.push_since.get_or_insert_with(std::time::Instant::now);
+        });
+    }
+    pushed
+}
+
 /// The sync work a daemon carries on between commands (see
 /// [`crate::daemon::Background`]).
 pub fn background() -> std::sync::Arc<dyn crate::daemon::Background> {
@@ -517,6 +550,7 @@ pub fn background() -> std::sync::Arc<dyn crate::daemon::Background> {
                 entries: Default::default(),
                 wake: tokio::sync::Notify::new(),
                 running: std::sync::atomic::AtomicUsize::new(0),
+                active: std::sync::Mutex::new(None),
             })
         })
         .clone()

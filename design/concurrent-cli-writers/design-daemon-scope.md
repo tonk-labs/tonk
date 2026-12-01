@@ -17,9 +17,16 @@ in-process is only the fallback, running the same code.
 Every command still runs in-process when no daemon can start or answer, or
 with `TONK_DAEMON=0`: `main` calls the same `run(argv)` the daemon calls.
 
-Known differences when the daemon runs a command: a browser opened by
-`space link` or `join` opens from the daemon's environment (the one it was
-started with), and a command's own `tokio::spawn`ed tasks see the daemon's
-streams (`/dev/null`), not the client's.
+No difference left when the daemon runs a command (Irakli, relayed
+2026-12-01: fix both):
+
+- A browser a command opens (`space link`, `join`, account linking) opens
+  from the client's process, in its environment: the daemon asks the client
+  over the connection (`open <url>`) and waits for its answer.
+- A task a command spawns (`invocation::spawn`) keeps the command's
+  streams, so what it prints reaches the client while the command runs.
+  Whatever runs on after the command has answered writes to the daemon's
+  log (`<runtime dir>/<key>.log`, shown by `tonk daemon log`), as does
+  anything the daemon writes outside a command.
 
 Decided 2026-12-01 (agent, on Irakli's requirement).

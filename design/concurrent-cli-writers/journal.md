@@ -578,3 +578,24 @@ after a background pull deadlocked the single-threaded daemon on the
 account-session lock. [Sync](design-daemon-sync.md): pulls fetch and
 rebase with no turn held and take the turn only to swap the head; whether
 a write waits for its push is asked of Irakli.
+
+## 2026-12-01, Decided: push, fallback, browser and spawned output
+
+**Asked.** Whether a write waits for its push (asked of Irakli with the
+two options in [sync](design-daemon-sync.md)), and the commands that do
+not go through the daemon, with two differences in how it runs commands.
+
+**Decided.** Irakli, relayed: (A) stays, a write does not wait for its
+push; `tonk push` is the command that waits, and through the daemon it
+flushes everything queued and reports the real outcome. In the fallback a
+write pushes before it exits, as before. Fix both differences: the client
+opens browsers, in its own environment; a spawned task's output reaches
+the client while the command runs, and the daemon's log after. Built, and
+recorded in [sync](design-daemon-sync.md) and [scope](design-daemon-scope.md).
+
+**Learned.** Releasing a finished command's descriptors on the client's
+streams must touch only the ones the command still owns: the writer
+thread's copies close when it ends, and pointing a number freed that way at
+`/dev/null` hit whatever reused it, another client's socket. Seen as a
+command answered with its exit code whose client saw the connection close
+(`connection_commands.rs`, 3 of 5 runs), fixed and 6 of 6 since.

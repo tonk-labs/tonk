@@ -127,6 +127,8 @@ enum DaemonCommand {
     Lease,
     /// Stop the running daemon and wait until it has gone.
     Stop,
+    /// Print the daemon's log: what it wrote outside any command.
+    Log,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1369,6 +1371,12 @@ async fn daemon_command(argv: &[std::ffi::OsString]) -> Option<i32> {
             }
             None => print_error("no daemon could be started").into_raw(),
         },
+        DaemonCommand::Log => {
+            if let Some(log) = tonk_cli::daemon::log() {
+                print!("{log}");
+            }
+            0
+        }
         DaemonCommand::Stop => match tonk_cli::daemon::stop() {
             Ok(_) => 0,
             Err(error) => print_error(format!("could not stop the daemon: {error}")).into_raw(),
@@ -2259,7 +2267,9 @@ async fn sync_op(op: SyncOp, space: Option<&str>) -> ExitCode {
     };
 
     let result = match op {
-        SyncOp::Push => sync::push(&site).await,
+        // In the daemon, also everything its background sync had queued for
+        // this space: the push waits for it and reports what happened.
+        SyncOp::Push => auto_sync::push_now(&site).await,
         SyncOp::Pull => sync::pull(&site).await,
     };
 

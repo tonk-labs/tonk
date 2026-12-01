@@ -41,7 +41,7 @@ pub async fn open_deletion(
         bail!("no account is linked to this profile");
     }
     let url = format!("{}#delete-account", account_url.trim_end_matches('/'));
-    if open_browser && webbrowser::open(&url).is_err() {
+    if open_browser && !crate::invocation::open_browser(&url) {
         bail!("could not open the account deletion page; open {url}");
     }
     Ok(url)
@@ -630,7 +630,7 @@ async fn link_via_callback(
     }
     println!("Open this URL to approve the device:\n{url}");
     observer.checkpoint(Stage::BrowserOpen);
-    if options.open_browser && webbrowser::open(&url).is_err() {
+    if options.open_browser && !crate::invocation::open_browser(&url) {
         eprintln!("Could not open a browser; use the URL above.");
         observer.degraded(DegradationKind::BrowserOpen);
     }

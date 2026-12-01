@@ -63,6 +63,15 @@ struct BrowserLinkLock {
     _file: File,
 }
 
+impl Drop for BrowserLinkLock {
+    /// Unlock before the file closes: a child forked meanwhile (by any
+    /// thread) holds a copy of the descriptor, and closing ours alone would
+    /// keep the lock until that child execs.
+    fn drop(&mut self) {
+        let _ = self._file.unlock();
+    }
+}
+
 /// Browser-delivery choices for `tonk space link`.
 #[derive(Clone, Debug)]
 pub struct BrowserLinkOptions {
@@ -169,7 +178,7 @@ impl BrowserCallback {
         let server = axum::serve(self.listener, app).with_graceful_shutdown(async move {
             shutdown.notified().await;
         });
-        let task = tokio::spawn(async move {
+        let task = crate::invocation::spawn(async move {
             let _ = server.await;
         });
         (receiver, task)
@@ -646,7 +655,7 @@ pub async fn execute_browser(
     let (mut messages, server) = callback.serve();
 
     println!("Approve this space in Tonk:\n{approval_url}");
-    if options.open_browser && webbrowser::open(&approval_url).is_err() {
+    if options.open_browser && !crate::invocation::open_browser(&approval_url) {
         eprintln!("warning: could not open a browser; use the URL above");
     }
 

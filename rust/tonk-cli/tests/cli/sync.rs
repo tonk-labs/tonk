@@ -323,6 +323,19 @@ mod when_a_remote_accepts_but_never_answers {
         tonk_cmd(state, args).output().expect("tonk binary runs")
     }
 
+    /// A command run in its own process, without the daemon.
+    fn tonk_cmd_here(state: &std::path::Path, args: &[&str]) -> Command {
+        let mut command = tonk_cmd(state, args);
+        command.env("TONK_DAEMON", "0");
+        command
+    }
+
+    fn run_here(state: &std::path::Path, args: &[&str]) -> std::process::Output {
+        tonk_cmd_here(state, args)
+            .output()
+            .expect("tonk binary runs")
+    }
+
     struct HangingServer {
         endpoint: String,
         stop: Arc<AtomicBool>,
@@ -508,7 +521,125 @@ mod when_a_remote_accepts_but_never_answers {
         };
         assert!(warned.contains("local writes are saved"), "{warned}");
         assert!(warned.contains("`tonk push`"), "{warned}");
+
+        // `tonk push` waits for the remote and reports what happened.
+        let pushed = tonk_cmd(state.path(), &["push"])
+            .env("TONK_REMOTE_TIMEOUT_SECONDS", "2")
+            .output()
+            .expect("tonk binary runs");
+        assert!(
+            !pushed.status.success(),
+            "a push to a remote that never answers fails: {}",
+            String::from_utf8_lossy(&pushed.stdout)
+        );
         let _ = run(state.path(), &["daemon", "stop"]);
+    }
+
+    /// With no daemon (`TONK_DAEMON=0`, or none can start) nothing could
+    /// push later, so the write pushes before it exits, as before the
+    /// daemon: the receipt first, then the push's outcome.
+    #[test]
+    fn eval_without_the_daemon_waits_for_its_push_after_flushing_its_receipt() {
+        let state = tempfile::tempdir().expect("isolated CLI state");
+        let created = run_here(state.path(), &["space", "new", "demo"]);
+        assert!(
+            created.status.success(),
+            "space new failed: {}",
+            String::from_utf8_lossy(&created.stderr)
+        );
+
+        let remote = HangingServer::start();
+        let added = run_here(state.path(), &["remote", "add", "origin", &remote.endpoint]);
+        assert!(
+            added.status.success(),
+            "remote add failed: {}",
+            String::from_utf8_lossy(&added.stderr)
+        );
+
+        let declaration = r#"attribute!: &deadline-proof
+  description: "deadline proof"
+  the: xyz.tonk.test/deadline-proof
+  as: text
+  cardinality: :one
+"#;
+        let mut child = tonk_cmd_here(state.path(), &["eval", "--quiet", "-c", declaration])
+            .env("TONK_REMOTE_TIMEOUT_SECONDS", "2")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn tonk eval");
+
+        let stdout = child.stdout.take().expect("piped eval stdout");
+        let (line_tx, line_rx) = mpsc::channel();
+        let stdout_reader = thread::spawn(move || {
+            let mut captured = String::new();
+            for line in std::io::BufReader::new(stdout).lines() {
+                let line = line.expect("read eval stdout line");
+                captured.push_str(&line);
+                captured.push('\n');
+                let _ = line_tx.send(line);
+            }
+            captured
+        });
+
+        let receipt_deadline = Instant::now() + Duration::from_secs(4);
+        let mut receipt_lines = Vec::new();
+        loop {
+            let now = Instant::now();
+            if now >= receipt_deadline {
+                terminate(&mut child);
+                let stdout = stdout_reader.join().expect("join eval stdout reader");
+                panic!(
+                    "eval did not flush a local receipt before push completion; stdout: {stdout}"
+                );
+            }
+            let line = match line_rx.recv_timeout(receipt_deadline - now) {
+                Ok(line) => line,
+                Err(error) => {
+                    terminate(&mut child);
+                    let stdout = stdout_reader.join().expect("join eval stdout reader");
+                    panic!(
+                        "eval did not flush a local receipt before push completion ({error}); stdout: {stdout}"
+                    );
+                }
+            };
+            let complete = line.trim_start().starts_with("deadline-proof:");
+            receipt_lines.push(line);
+            if complete {
+                break;
+            }
+        }
+
+        assert!(
+            receipt_lines
+                .iter()
+                .any(|line| line.starts_with("revision-after:")),
+            "receipt must name the durable local revision: {receipt_lines:?}"
+        );
+        assert!(
+            child.try_wait().expect("inspect in-flight push").is_none(),
+            "eval exited before the observed receipt could precede its blocked push"
+        );
+
+        let status = wait_for_exit(&mut child, Duration::from_secs(6)).unwrap_or_else(|| {
+            terminate(&mut child);
+            panic!("eval did not exit after its configured remote deadlines")
+        });
+        let mut stderr = String::new();
+        child
+            .stderr
+            .take()
+            .expect("piped eval stderr")
+            .read_to_string(&mut stderr)
+            .expect("read eval stderr");
+        let stdout = stdout_reader.join().expect("join eval stdout reader");
+
+        assert!(status.success(), "stderr: {stderr}");
+        assert!(stdout.contains("revision-after:"), "{stdout}");
+        assert!(stderr.contains("local eval was saved"), "{stderr}");
+        assert!(stderr.contains("remote outcome may be unknown"), "{stderr}");
+        assert!(stderr.contains("`tonk push`"), "{stderr}");
+        assert!(stderr.contains("do not repeat the eval"), "{stderr}");
     }
 }
 

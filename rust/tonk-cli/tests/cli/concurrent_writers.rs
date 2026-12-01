@@ -345,6 +345,9 @@ fn it_runs_space_commands_through_the_daemon_by_default() {
     let failed = space.command(&["eval", "-c", "bad: ["]).output().unwrap();
     assert_eq!(failed.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&failed.stderr).contains("<inline>"));
+    // What the daemon writes outside any command has a place to be read.
+    let log = String::from_utf8(space.ok(&["daemon", "log"]).stdout).unwrap();
+    assert!(log.contains("started"), "{log}");
     assert_eq!(
         space.served_count() - before,
         6,

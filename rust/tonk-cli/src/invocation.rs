@@ -39,12 +39,82 @@ pub struct Invocation {
     /// Output on its way to the client, in the order it was written.
     writes: std::sync::Mutex<Option<Writes>>,
     writer: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
-    /// Every descriptor this invocation holds on the client's streams.
+    /// The descriptors this invocation owns on the client's streams (the
+    /// writer thread's copies close when it ends).
     descriptors: Vec<std::os::fd::RawFd>,
     /// The client went away: the command stops at its next await, and any
     /// wait for a lock gives up.
     cancelled: std::sync::atomic::AtomicBool,
     cancelling: tokio::sync::Notify,
+    /// The way back to the client, to have it open a browser.
+    browser: Option<Browser>,
+}
+
+/// A client's side channel for opening a browser in its own environment:
+/// the connection (written to directly) and the client's answers, which
+/// the daemon's reader of that connection passes on.
+#[derive(Debug)]
+pub struct Browser {
+    /// The connection to the client, for writing.
+    pub connection: std::os::unix::net::UnixStream,
+    /// Whether the client opened each URL asked of it.
+    pub answers: std::sync::Mutex<std::sync::mpsc::Receiver<bool>>,
+}
+
+/// How long a command waits for its client to open a browser.
+const BROWSER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Open `url` in a browser where the user is: from this process when the
+/// command runs here, from the client's process (its display, its session,
+/// its `BROWSER`) when the daemon runs it. Returns whether it opened.
+pub fn open_browser(url: &str) -> bool {
+    let current = CURRENT.try_with(Arc::clone).ok();
+    let Some(browser) = current
+        .as_deref()
+        .and_then(|current| current.browser.as_ref())
+    else {
+        return webbrowser::open(url).is_ok();
+    };
+    let line = format!("open {url}\n");
+    if write_fully(&browser.connection, line.as_bytes()).is_err() {
+        return false;
+    }
+    browser
+        .answers
+        .lock()
+        .expect("browser answers")
+        .recv_timeout(BROWSER_WAIT)
+        .unwrap_or(false)
+}
+
+/// Write all of `bytes` to a socket that may be non-blocking.
+fn write_fully(mut socket: &std::os::unix::net::UnixStream, mut bytes: &[u8]) -> io::Result<()> {
+    while !bytes.is_empty() {
+        match socket.write(bytes) {
+            Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
+            Ok(n) => bytes = &bytes[n..],
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+/// [`tokio::spawn`], keeping the spawning command's invocation: what the
+/// task prints reaches the command's client while the command runs, and
+/// the daemon's log after it.
+pub fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    match CURRENT.try_with(Arc::clone) {
+        Ok(current) => tokio::spawn(CURRENT.scope(current, future)),
+        Err(_) => tokio::spawn(future),
+    }
 }
 
 /// A command run for a client asked to end the process (a test hook that
@@ -124,13 +194,10 @@ impl Invocation {
         let (send, receive) = std::sync::mpsc::channel::<(bool, Vec<u8>)>();
         let mut out = stdout.try_clone()?;
         let mut err = stderr.try_clone()?;
-        let descriptors = vec![
-            stdin.as_raw_fd(),
-            stdout.as_raw_fd(),
-            stderr.as_raw_fd(),
-            out.as_raw_fd(),
-            err.as_raw_fd(),
-        ];
+        // Only descriptors this invocation owns for its whole life: the
+        // writer thread closes its own copies when it ends, and a number
+        // freed that way may already name another client's socket.
+        let descriptors = vec![stdin.as_raw_fd(), stdout.as_raw_fd(), stderr.as_raw_fd()];
         let writer = std::thread::Builder::new()
             .name("tonk-output".into())
             .spawn(move || {
@@ -156,16 +223,20 @@ impl Invocation {
             descriptors,
             cancelled: std::sync::atomic::AtomicBool::new(false),
             cancelling: tokio::sync::Notify::new(),
+            browser: None,
         })
     }
 
-    /// The client went away: let go of its streams at once — whatever the
-    /// command is doing, nothing holds the client's terminal or pipes open
-    /// any longer — and stop the command at its next await.
-    pub fn cancel(&self) {
-        self.cancelled
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        drop(self.writes.lock().expect("output lock").take());
+    /// Have browsers opened by the client, through `browser`.
+    pub fn with_browser(mut self, browser: Browser) -> Self {
+        self.browser = Some(browser);
+        self
+    }
+
+    /// Point every descriptor this invocation holds on the client's
+    /// streams at `/dev/null`, so nothing keeps the client's terminal or
+    /// pipes open: once the command is over, or its client gone.
+    fn release(&self) {
         if let Ok(null) = File::options().read(true).write(true).open("/dev/null") {
             use std::os::fd::AsFd as _;
             for fd in &self.descriptors {
@@ -177,6 +248,16 @@ impl Invocation {
                 std::mem::forget(target);
             }
         }
+    }
+
+    /// The client went away: let go of its streams at once — whatever the
+    /// command is doing, nothing holds the client's terminal or pipes open
+    /// any longer — and stop the command at its next await.
+    pub fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(self.writes.lock().expect("output lock").take());
+        self.release();
         self.cancelling.notify_one();
     }
 
@@ -222,6 +303,9 @@ impl Invocation {
         if let Some(writer) = writer {
             let _ = tokio::task::spawn_blocking(move || writer.join()).await;
         }
+        // A task the command spawned may still hold this invocation; what it
+        // writes from now on goes to the daemon's own streams (its log).
+        self.release();
     }
 
     fn send(&self, to_err: bool, bytes: &[u8]) -> io::Result<()> {
@@ -317,9 +401,11 @@ impl Write for Output {
 
     fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
         match self.remote.as_deref() {
-            Some(current) => current.send(self.stderr, buf),
-            None if self.stderr => io::stderr().write_all(buf),
-            None => io::stdout().write_all(buf),
+            Some(current) if current.send(self.stderr, buf).is_ok() => Ok(()),
+            // The command is over (a task it spawned outlived it): the
+            // process's own streams, which in the daemon are its log.
+            _ if self.stderr => io::stderr().write_all(buf),
+            _ => io::stdout().write_all(buf),
         }
     }
 
@@ -481,4 +567,35 @@ macro_rules! eprintln {
     ($($arg:tt)*) => {
         $crate::invocation::print_err(format_args!("{}\n", format_args!($($arg)*)))
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[dialog_common::test]
+    async fn it_keeps_a_spawned_task_on_the_client_streams() {
+        let (mut reader, writer) = io::pipe().unwrap();
+        let null = || File::open("/dev/null").unwrap();
+        let invocation = Invocation::new(
+            PathBuf::from("/"),
+            HashMap::new(),
+            null(),
+            File::from(std::os::fd::OwnedFd::from(writer)),
+            null(),
+        )
+        .unwrap();
+        invocation
+            .scope(async {
+                println!("from the command");
+                spawn(async { println!("from a task it spawned") })
+                    .await
+                    .unwrap();
+            })
+            .await;
+        // The command is over: nothing holds the client's stdout open.
+        let mut out = String::new();
+        reader.read_to_string(&mut out).unwrap();
+        assert_eq!(out, "from the command\nfrom a task it spawned\n");
+    }
 }

@@ -32,7 +32,7 @@ use std::{
     fs::File,
     io::{self, Read as _, Write as _},
     os::{
-        fd::{AsFd as _, OwnedFd},
+        fd::{AsFd as _, FromRawFd as _, OwnedFd},
         unix::{ffi::OsStringExt as _, fs::MetadataExt as _, net::UnixStream},
     },
     path::{Path, PathBuf},
@@ -184,6 +184,9 @@ pub struct Paths {
     pub socket: PathBuf,
     /// The lock the one daemon for this profile holds while it runs.
     pub lock: PathBuf,
+    /// The daemon's log: what it writes outside any command (a task a
+    /// command left running, a failure of its own).
+    pub log: PathBuf,
 }
 
 impl Paths {
@@ -211,7 +214,13 @@ impl Paths {
             ));
         }
         let lock = dir.join(format!("{}.lock", &name[..16]));
-        Ok(Self { dir, socket, lock })
+        let log = dir.join(format!("{}.log", &name[..16]));
+        Ok(Self {
+            dir,
+            socket,
+            lock,
+            log,
+        })
     }
 }
 
@@ -414,7 +423,7 @@ pub fn forward(argv: Vec<OsString>) -> Forwarded {
     let mut starts = 0;
     loop {
         if let Ok(stream) = UnixStream::connect(&paths.socket) {
-            match exchange(stream, &request) {
+            match exchange(stream, &request, &|url| webbrowser::open(url).is_ok()) {
                 Exchange::Exited(code) => return Forwarded::Exited(code),
                 Exchange::Lost(why) => {
                     eprintln!(
@@ -462,7 +471,7 @@ fn send_flags_nosignal() -> rustix::net::SendFlags {
     rustix::net::SendFlags::empty()
 }
 
-fn exchange(stream: UnixStream, request: &[u8]) -> Exchange {
+fn exchange(stream: UnixStream, request: &[u8], open: &dyn Fn(&str) -> bool) -> Exchange {
     use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
     let (stdin, stdout, stderr) = (std::io::stdin(), std::io::stdout(), std::io::stderr());
     let fds = [stdin.as_fd(), stdout.as_fd(), stderr.as_fd()];
@@ -491,21 +500,30 @@ fn exchange(stream: UnixStream, request: &[u8]) -> Exchange {
     if writer.write_all(&request[sent..]).is_err() {
         return Exchange::NotRun;
     }
-    let mut answer = Vec::new();
-    let mut reader = &stream;
-    match reader.read_to_end(&mut answer) {
-        Ok(_) => {}
-        Err(error) => return Exchange::Lost(error.to_string()),
-    }
-    let answer = String::from_utf8_lossy(&answer);
-    let line = answer.trim();
-    if line == LEAVING {
-        return Exchange::NotRun;
-    }
-    match line.parse::<i32>() {
-        Ok(code) => Exchange::Exited(code),
-        Err(_) if line.is_empty() => Exchange::Lost("it closed the connection".into()),
-        Err(_) => Exchange::Lost(format!("it answered {line:?}")),
+    // Lines until the exit code: a browser the command asks this process to
+    // open, from where the user is, answered as it went.
+    let mut reader = io::BufReader::new(&stream);
+    loop {
+        let mut line = String::new();
+        match io::BufRead::read_line(&mut reader, &mut line) {
+            Ok(0) => return Exchange::Lost("it closed the connection".into()),
+            Ok(_) => {}
+            Err(error) => return Exchange::Lost(error.to_string()),
+        }
+        let line = line.trim_end();
+        if let Some(url) = line.strip_prefix("open ") {
+            let answer: &[u8] = if open(url) { b"opened\n" } else { b"failed\n" };
+            let mut writer = &stream;
+            let _ = writer.write_all(answer);
+            continue;
+        }
+        if line == LEAVING {
+            return Exchange::NotRun;
+        }
+        return match line.parse::<i32>() {
+            Ok(code) => Exchange::Exited(code),
+            Err(_) => Exchange::Lost(format!("it answered {line:?}")),
+        };
     }
 }
 
@@ -884,6 +902,7 @@ pub async fn run(handler: Handler, background: Arc<dyn Background>) -> i32 {
     let _ = instance.0.set_len(0);
     let _ = (&instance.0).write_all(format!("{}\n", std::process::id()).as_bytes());
     let lock_identity = instance.0.metadata().map(|m| (m.dev(), m.ino())).ok();
+    log_to(&paths.log);
     // The profile's lock, once the profile exists: a daemon creates
     // nothing in it, so a command that is refused leaves no state behind.
     let Ok(data_path) = data_lock_path() else {
@@ -1064,6 +1083,44 @@ pub async fn run(handler: Handler, background: Arc<dyn Background>) -> i32 {
     0
 }
 
+/// Log size past which a starting daemon moves the log aside.
+const LOG_LIMIT: u64 = 1 << 20;
+
+/// Point the daemon's stdout and stderr at its log, keeping the one before
+/// as `.1` once the log grows past [`LOG_LIMIT`].
+fn log_to(path: &Path) {
+    if std::fs::metadata(path).is_ok_and(|meta| meta.len() > LOG_LIMIT) {
+        let _ = std::fs::rename(path, path.with_extension("log.1"));
+    }
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let Ok(log) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)
+    else {
+        return;
+    };
+    for target in [std::io::stdout().as_fd(), std::io::stderr().as_fd()] {
+        // SAFETY: stdout and stderr stay open for the process's life; dup2
+        // replaces what they refer to without closing them.
+        let mut target =
+            unsafe { std::os::fd::OwnedFd::from_raw_fd(std::os::fd::AsRawFd::as_raw_fd(&target)) };
+        let _ = rustix::io::dup2(log.as_fd(), &mut target);
+        std::mem::forget(target);
+    }
+    eprintln!(
+        "daemon {} started (build {})",
+        std::process::id(),
+        build_stamp()
+    );
+}
+
+/// The daemon's log, for `tonk daemon log`: `None` when it has none.
+pub fn log() -> Option<String> {
+    std::fs::read_to_string(Paths::current().ok()?.log).ok()
+}
+
 /// A lock file held by this daemon, unlocked explicitly when dropped: a
 /// child between fork and exec holds a copy of the descriptor, and closing
 /// ours alone would keep the lock until that child execs.
@@ -1209,6 +1266,18 @@ async fn serve(stream: tokio::net::UnixStream, load: &Arc<Load>, handler: &Handl
                 let _ = answer(stream, LEAVING).await;
                 return false;
             };
+            let (answered, answers) = std::sync::mpsc::channel();
+            let invocation = match stream
+                .as_fd()
+                .try_clone_to_owned()
+                .map(std::os::unix::net::UnixStream::from)
+            {
+                Ok(connection) => invocation.with_browser(crate::invocation::Browser {
+                    connection,
+                    answers: std::sync::Mutex::new(answers),
+                }),
+                Err(_) => invocation,
+            };
             let invocation = Arc::new(invocation);
             load.served.fetch_add(1, Ordering::SeqCst);
             let (reading, writing) = stream.into_split();
@@ -1217,7 +1286,7 @@ async fn serve(stream: tokio::net::UnixStream, load: &Arc<Load>, handler: &Handl
             let watching = tokio::spawn({
                 let invocation = invocation.clone();
                 async move {
-                    hung_up(reading).await;
+                    hung_up(reading, answered).await;
                     invocation.cancel();
                 }
             });
@@ -1249,16 +1318,34 @@ async fn serve(stream: tokio::net::UnixStream, load: &Arc<Load>, handler: &Handl
     }
 }
 
-/// Wait until the client at the other end of `reading` hangs up.
-async fn hung_up(reading: tokio::net::unix::OwnedReadHalf) {
-    let mut buffer = [0u8; 64];
+/// Wait until the client at the other end of `reading` hangs up, passing
+/// on its answers to the browsers it was asked to open.
+async fn hung_up(
+    reading: tokio::net::unix::OwnedReadHalf,
+    answered: std::sync::mpsc::Sender<bool>,
+) {
+    let mut buffer = [0u8; 256];
+    let mut line = Vec::new();
     loop {
         if reading.readable().await.is_err() {
             return;
         }
         match reading.try_read(&mut buffer) {
             Ok(0) => return,
-            Ok(_) => {}
+            Ok(n) => {
+                for &byte in &buffer[..n] {
+                    if byte != b'\n' {
+                        line.push(byte);
+                        continue;
+                    }
+                    match line.as_slice() {
+                        b"opened" => drop(answered.send(true)),
+                        b"failed" => drop(answered.send(false)),
+                        _ => {}
+                    }
+                    line.clear();
+                }
+            }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
             Err(_) => return,
         }
@@ -1316,5 +1403,42 @@ mod tests {
         assert_eq!(back.cwd, request.cwd);
         assert_eq!(back.env, request.env);
         assert!(Request::decode(&framed[4..framed.len() - 1]).is_none());
+    }
+
+    #[dialog_common::test]
+    fn it_has_the_client_open_a_browser_the_command_asks_for() {
+        let (client, mut daemon) = UnixStream::pair().unwrap();
+        let fake = std::thread::spawn(move || {
+            let mut len = [0u8; 4];
+            daemon.read_exact(&mut len).unwrap();
+            let mut body = vec![0u8; u32::from_le_bytes(len) as usize];
+            daemon.read_exact(&mut body).unwrap();
+            daemon
+                .write_all(b"open https://example.test/approve\n")
+                .unwrap();
+            let mut answer = [0u8; 7];
+            daemon.read_exact(&mut answer).unwrap();
+            daemon.write_all(b"0\n").unwrap();
+            answer
+        });
+        let request = Request {
+            kind: Kind::Run,
+            stamp: build_stamp().to_owned(),
+            argv: vec!["tonk".into(), "space".into(), "link".into()],
+            cwd: PathBuf::from("/"),
+            env: Vec::new(),
+        }
+        .encode();
+        let opened = std::sync::Mutex::new(Vec::new());
+        let outcome = exchange(client, &request, &|url| {
+            opened.lock().unwrap().push(url.to_owned());
+            true
+        });
+        assert!(matches!(outcome, Exchange::Exited(0)));
+        assert_eq!(
+            *opened.lock().unwrap(),
+            vec!["https://example.test/approve".to_owned()]
+        );
+        assert_eq!(&fake.join().unwrap(), b"opened\n");
     }
 }

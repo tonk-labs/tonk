@@ -27,4 +27,14 @@ Built: A, behind the question. The background work runs on the daemon's
 sync thread under the environment of the command that left it (its remote
 deadline, its opt-outs).
 
-Open: A or B, asked of Irakli 2026-12-01.
+Decided 2026-12-01 (Irakli, relayed): A. "A write does not wait for its
+push. A command that wants to block on the remote has one: `tonk push`
+… waits until the push lands, or fails, and reports which." And: in the
+fallback (no daemon, or `TONK_DAEMON=0`) nothing can queue, so a write
+pushes before it exits, with the receipt and stderr as before the daemon.
+
+Built that way: `tonk push` in the daemon waits for a background job on
+the space to end, takes over the push it had queued, pushes, and reports
+the outcome (queueing it again if it failed). Both contracts are pinned in
+`tests/cli/sync.rs`: `eval_queues_its_push_and_a_later_command_reports_it_failed`
+and `eval_without_the_daemon_waits_for_its_push_after_flushing_its_receipt`.
