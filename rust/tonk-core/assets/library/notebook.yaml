@@ -136,7 +136,6 @@ concept!: &block/stray-entry
       as: text
       pick: :all
 
-#
 # Both entries are read through the BLOCK, never through the notebook: the
 # second read names its notebook `?other` and the two are compared after,
 # rather than sharing one variable. Shared, the first read binds the
