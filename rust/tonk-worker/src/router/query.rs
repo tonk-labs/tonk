@@ -669,16 +669,20 @@ mod tests {
     /// the storage to the band and the rule under its identity; a second
     /// read finds the branch migrated and reads nothing.
     ///
+    /// The test plants what the earlier release left as a foreign writer
+    /// would, because this release refuses to write it.
+    ///
     /// Native only: it needs a whole worker state, which the native test
     /// fixture builds. The upgrade itself is target-agnostic dialog code,
     /// covered on wasm by dialog-repository's `transaction::migration` tests.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     #[dialog_common::test]
     async fn the_first_read_of_a_branch_re_installs_rules_stored_the_earlier_way() {
-        use dialog_corpus::{Entity, Selector, Value};
+        use dialog_corpus::history::Version;
+        use dialog_corpus::{Datum, Entity, Fact, Selector, State, Value, fact_index_keys};
         use dialog_query::rule::DeductiveRuleDescriptor;
         use dialog_query::rule::statement::source_attr;
-        use dialog_query::{AttributeStatement, Cardinality};
+        use dialog_search_tree::Manifest;
         use futures_util::TryStreamExt as _;
 
         let state = crate::router::command::tests::native::test_state().await;
@@ -697,16 +701,34 @@ mod tests {
         .expect("a rule descriptor");
         let rule = descriptor.compile().expect("the rule compiles");
         let legacy: Entity = "rule:stored-the-earlier-way".parse().expect("an entity");
-        branch
-            .transaction()
-            .assert(AttributeStatement {
-                the: source_attr().into(),
-                of: legacy.clone(),
-                is: Value::Bytes(rule.encode()),
-                cause: None,
-                cardinality: Some(Cardinality::Many),
-            })
-            .commit()
+        // This release refuses to commit a rule body under an entity that
+        // is not its identity, so the body is planted the way a foreign
+        // writer leaves it: as raw index entries, written past every check
+        // a commit makes. A branch the earlier release wrote, or one synced
+        // from it, holds the same entries.
+        let handle = branch
+            .acquire(&tonk.operator)
+            .await
+            .expect("the branch opens")
+            .handle()
+            .clone();
+        let planted = Fact {
+            the: source_attr(),
+            of: legacy.clone(),
+            is: Value::Bytes(rule.encode()),
+            cause: None,
+        };
+        let head = handle.revision().expect("the branch has a head").version();
+        let mut datum = Datum::for_fact(&planted);
+        datum.absorb_versions([&Version::new(head.origin, head.edition.successor())]);
+        let (entity, attribute, value) = fact_index_keys(&planted, &Manifest::default());
+        handle
+            .commit_entries(
+                [entity, attribute, value]
+                    .into_iter()
+                    .map(|key| (key, State::Added(datum.clone())))
+                    .collect(),
+            )
             .perform(&tonk.operator)
             .await
             .expect("the earlier release's rule is stored");
