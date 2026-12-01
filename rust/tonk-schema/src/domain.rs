@@ -1352,6 +1352,17 @@ pub mod command {
             pub struct Account(pub Entity);
         }
 
+        /// Keep the remaining guest spaces on this browser until the next sign-in.
+        pub mod defer_browser_spaces {
+            use dialog_corpus::Entity;
+            use dialog_query::Attribute;
+
+            /// The account shown in the picker.
+            #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+            #[domain("xyz.tonk.command.defer-browser-spaces")]
+            pub struct Account(pub Entity);
+        }
+
         /// `space/create-branch` — give a space a branch it does not have.
         pub mod create_branch {
             use dialog_corpus::Entity;

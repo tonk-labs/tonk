@@ -226,13 +226,27 @@ impl Command for CreateSpace {
 pub struct AdoptBrowserSpace {
     /// The invocation.
     pub this: Entity,
-    /// A selected space. Omitting it defers the offer until the next sign-in.
-    pub space: Option<crate::domain::command::current::adopt_browser_space::Space>,
+    /// The selected space.
+    pub space: crate::domain::command::current::adopt_browser_space::Space,
     /// Account displayed in the picker.
     pub account: crate::domain::command::current::adopt_browser_space::Account,
 }
 
 impl Command for AdoptBrowserSpace {
+    type Input = Self;
+    type Output = crate::invocation::Outcome;
+}
+
+/// Defer the guest-space offer for the account shown in the picker.
+#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DeferBrowserSpaces {
+    /// The invocation.
+    pub this: Entity,
+    /// Account displayed in the picker.
+    pub account: crate::domain::command::current::defer_browser_spaces::Account,
+}
+
+impl Command for DeferBrowserSpaces {
     type Input = Self;
     type Output = crate::invocation::Outcome;
 }

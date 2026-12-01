@@ -803,6 +803,7 @@ pub fn command_providers() -> CommandProviders {
         .command::<super::repository::EnableSyncRequest>(Profile)
         .command::<tonk_schema::command::Load>(Both)
         .command::<tonk_schema::command::AdoptBrowserSpace>(Profile)
+        .command::<tonk_schema::command::DeferBrowserSpaces>(Profile)
         .command::<tonk_schema::command::PromoteMember>(Profile)
         .command::<tonk_schema::command::PublishSpace>(Profile)
         .command::<tonk_schema::command::UnpublishSpace>(Profile)

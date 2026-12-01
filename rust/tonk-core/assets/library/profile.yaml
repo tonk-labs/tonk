@@ -7321,11 +7321,12 @@ element!: &account-settings
         }, target).getReader();
         const timer = setTimeout(() => reader.cancel().catch(() => {}), 120000);
         try {
-          const attr = name => ({ the: 'xyz.tonk.command.adopt-browser-space/' + name, as: 'Entity' });
+          const action = space ? 'adopt-browser-space' : 'defer-browser-spaces';
+          const attr = name => ({ the: 'xyz.tonk.command.' + action + '/' + name, as: 'Entity' });
           await window.tonk.transact({ claims: [{ op: 'assert', application: {
             predicate: { kind: 'transient', concept: { with: { account: attr('account'), ...(space ? {space:attr('space')} : {}),
               invoked: {the:'xyz.tonk.command/invoked-at', as:'Float'}, command: {the:'xyz.tonk.command/concept', as:'Entity'} } } },
-            parameters: { this: id, account, ...(space ? {space} : {}), invoked:Date.now(), command:"tonk:account/adopt-browser-space" }
+            parameters: { this: id, account, ...(space ? {space} : {}), invoked:Date.now(), command:'tonk:account/' + action }
           } }] }, target);
           while (self.isConnected) {
             const { done, value } = await reader.read();

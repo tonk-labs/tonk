@@ -152,46 +152,64 @@ impl dialog_capability::Provider<tonk_schema::command::AdoptBrowserSpace> for su
         &self,
         command: tonk_schema::command::AdoptBrowserSpace,
     ) -> tonk_schema::invocation::Outcome {
-        use tonk_schema::invocation::{Done, Failure};
+        decide(self, command.account.0, Some(command.space.0)).await
+    }
+}
 
-        let transition = self.state().read().await.profile_transition.clone();
-        let _guard = transition.lock().await;
-        let tonk = self.state().read().await;
-        if !self.from_profile() || self.origin().branch != tonk.active_branch {
-            return Err(Failure::new("Reopen the hub for the active account."));
-        }
-        let mut offer = offer(&tonk)
+#[dialog_capability::provider]
+impl dialog_capability::Provider<tonk_schema::command::DeferBrowserSpaces> for super::CommandEnv {
+    async fn execute(
+        &self,
+        command: tonk_schema::command::DeferBrowserSpaces,
+    ) -> tonk_schema::invocation::Outcome {
+        decide(self, command.account.0, None).await
+    }
+}
+
+async fn decide(
+    env: &super::CommandEnv,
+    account: dialog_corpus::Entity,
+    selected: Option<dialog_corpus::Entity>,
+) -> tonk_schema::invocation::Outcome {
+    use tonk_schema::invocation::{Done, Failure};
+
+    let transition = env.state().read().await.profile_transition.clone();
+    let _guard = transition.lock().await;
+    let tonk = env.state().read().await;
+    if !env.from_profile() || env.origin().branch != tonk.active_branch {
+        return Err(Failure::new("Reopen the hub for the active account."));
+    }
+    let mut offer = offer(&tonk)
+        .await
+        .map_err(Failure::new)?
+        .ok_or_else(|| Failure::new("There are no browser spaces to add."))?;
+    if account != offer.account.this() {
+        return Err(Failure::new("The signed-in account changed."));
+    }
+    let Some(space) = selected else {
+        offer.deferred = true;
+        save(&tonk, &offer).await.map_err(Failure::new)?;
+        return Done::with(offer.account.this());
+    };
+    let subject: Did = space.to_string().parse().map_err(Failure::new)?;
+    let mut source = None;
+    for branch in &offer.branches {
+        if on_branch(&tonk, branch)
             .await
             .map_err(Failure::new)?
-            .ok_or_else(|| Failure::new("There are no browser spaces to add."))?;
-        if command.account.0 != offer.account.this() {
-            return Err(Failure::new("The signed-in account changed."));
+            .iter()
+            .any(|row| row.subject == subject)
+        {
+            source = Some(branch);
+            break;
         }
-        let Some(space) = command.space else {
-            offer.deferred = true;
-            save(&tonk, &offer).await.map_err(Failure::new)?;
-            return Done::with(offer.account.this());
-        };
-        let subject: Did = space.0.to_string().parse().map_err(Failure::new)?;
-        let mut source = None;
-        for branch in &offer.branches {
-            if on_branch(&tonk, branch)
-                .await
-                .map_err(Failure::new)?
-                .iter()
-                .any(|row| row.subject == subject)
-            {
-                source = Some(branch);
-                break;
-            }
-        }
-        let source = source
-            .ok_or_else(|| Failure::new("The space is no longer offered by this browser."))?;
-        super::rotation::carry_selected(&tonk, source, &subject)
-            .await
-            .map_err(Failure::new)?;
-        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-        super::adopt::reconcile_account_spaces(&tonk).await;
-        Done::with(subject.this())
     }
+    let source =
+        source.ok_or_else(|| Failure::new("The space is no longer offered by this browser."))?;
+    super::rotation::carry_selected(&tonk, source, &subject)
+        .await
+        .map_err(Failure::new)?;
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    super::adopt::reconcile_account_spaces(&tonk).await;
+    Done::with(subject.this())
 }
