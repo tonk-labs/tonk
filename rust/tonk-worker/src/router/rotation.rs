@@ -118,125 +118,85 @@ pub(crate) async fn rotate_from_onboarding(tonk: &TonkState) {
     retire_onboarding(tonk, &onboarding).await;
 }
 
-/// Bring what a signed-out workspace holds under the account this profile
-/// just signed back in to, then let the workspace go.
-///
-/// Signing back in returns to the branch that already follows the
-/// account, spaces and all ([`super::profiles::for_account`]). The
-/// workspace the profile was on meanwhile holds what was made or joined
-/// while signed out, held through that workspace's own peer for its
-/// onboarding account. It came before this sign-in, so it belongs to the
-/// account now, as a never-signed-in branch's spaces do when that branch
-/// takes the account ([`rotate_from_onboarding`]).
-///
-/// The workspace's account is handed over to the root, which re-issues
-/// every principal it holds there. Per principal: its custody is carried
-/// to this branch, its space's listing moves here, and it is settled from
-/// the chain the handover left, as rotation settles one. Nothing here
-/// signs as a space or an invite. Once every principal has moved, the
-/// workspace's onboarding account is retired and the workspace forgotten;
-/// one that would not move keeps both.
-pub(crate) async fn carry_from(tonk: &TonkState, signed_out: &str) {
-    if signed_out == tonk.active_branch {
-        return;
-    }
-    // The sign-in records the root before the link finishes; signing out
-    // forgot the last one.
-    let root = match super::identity::local_root(tonk).await {
-        Ok(root) => root,
-        Err(error) => {
-            log!("carry from '{signed_out}' deferred: {error}");
-            return;
-        }
-    };
-    let onboarding = match crate::onboarding::account_on(tonk, signed_out).await {
-        Ok(Some(secret)) => match secret.signer().await {
-            Ok(signer) => signer.did(),
-            Err(error) => {
-                log!("carry from '{signed_out}' deferred: {error}");
-                return;
-            }
-        },
-        // It never made or joined anything under an account of its own.
-        Ok(None) => {
-            forget_if_empty(tonk, signed_out).await;
-            return;
-        }
-        Err(error) => {
-            log!("carry from '{signed_out}' deferred: {error}");
-            return;
-        }
-    };
-    // The workspace's own peer: what was made there is held through it.
-    let workspace = match tonk
-        .registry
-        .open_on(&tonk.storage, &tonk.profile_name, signed_out)
+/// Transfer one selected space from a browser workspace. The account that owns
+/// the other guest spaces keeps its custodian and the rest of its keys.
+pub(crate) async fn carry_selected(
+    tonk: &TonkState,
+    branch: &str,
+    space: &Did,
+) -> Result<(), String> {
+    let root = super::identity::local_root(tonk)
         .await
-    {
-        Ok(workspace) => workspace,
-        Err(error) => {
-            log!("carry from '{signed_out}' deferred: open the workspace: {error}");
-            return;
-        }
-    };
-    let root_did = &root.root_did;
-    // Handing the workspace's account over re-issues everything it holds
-    // to the root. An attempt that got this far before finds it done.
-    if let Err(error) = tonk_account::peer::hand_over(&workspace, &root.delegation).await {
-        log!("carry from '{signed_out}' deferred: hand the workspace over: {error}");
-        return;
+        .map_err(|e| e.to_string())?
+        .root_did;
+    let guest = crate::onboarding::account_on(tonk, branch)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("The browser workspace has no guest account.")?
+        .signer()
+        .await
+        .map_err(|e| e.to_string())?
+        .did();
+    let workspace = tonk
+        .registry
+        .open_on(&tonk.storage, &tonk.profile_name, branch)
+        .await
+        .map_err(|e| e.to_string())?;
+    let prefix = super::repository::space_root_prefix_of(&workspace, space)
+        .await
+        .map_err(|e| e.to_string())?;
+    if prefix.audience() != &guest && prefix.audience() != &root {
+        return Err("This space does not belong to the browser workspace.".into());
     }
+    let principal = prefix
+        .proofs()
+        .last()
+        .ok_or("The space has no membership proof.")?
+        .issuer()
+        .clone();
     let held =
-        match dialog_repository::secrets::held_by(workspace.state(), root_did, &workspace).await {
-            Ok(held) => held,
-            Err(error) => {
-                log!("carry from '{signed_out}' deferred: read what the workspace holds: {error}");
-                return;
-            }
-        };
-    let mut rotated = Vec::new();
-    let mut failures = Vec::new();
-    for (subject, principal) in held {
-        let carried = if principal.kind == SeedKind::Space.held() {
-            carry_space(tonk, signed_out, root_did, &onboarding, &subject).await
-        } else if principal.kind == SeedKind::Invite.held() {
-            carry_membership(
-                tonk,
-                &workspace,
-                signed_out,
-                root_did,
-                &onboarding,
-                &subject,
-            )
+        dialog_repository::secrets::held_principal(workspace.state(), &principal, &workspace)
             .await
-        } else {
-            continue;
-        };
-        match carried {
-            Ok(()) => rotated.push(subject),
-            Err(error) => failures.push((subject, error)),
-        }
+            .map_err(|e| e.to_string())?
+            .ok_or("The browser no longer holds this space.")?;
+    let holder = workspace.authority().await.map_err(|e| e.to_string())?;
+    if held.to != holder && held.to != root {
+        return Err("The space was already transferred to another account.".into());
     }
-    for subject in &rotated {
-        log!("carry: {subject} moved to the account from '{signed_out}'");
+    if held.to != root {
+        let key_name = tonk_account::peer::custodian_name(branch);
+        let custodian = tonk_account::peer::open_kept_key::<crate::worker::DefaultSpace>(
+            &workspace.did(),
+            &key_name,
+            false,
+        )
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("The browser custodian is unavailable.")?;
+        workspace
+            .held_principal(&principal)
+            .hand_over(root.clone())
+            .via(&custodian)
+            .perform(&workspace)
+            .await
+            .map_err(|e| e.to_string())?;
     }
-    for (subject, reason) in &failures {
-        log!("carry: {subject} stayed in '{signed_out}': {reason}");
+    if principal == *space {
+        carry_space(tonk, branch, &root, &guest, space).await?;
+    } else {
+        carry_membership(tonk, &workspace, branch, &root, &guest, &principal).await?;
     }
-    // What moved is local-only until the account's remote is attached, the
-    // step the account sweep runs after each account pull. Run it now, so
-    // what moved syncs without waiting on a pull that may not come.
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    if !rotated.is_empty() {
-        super::adopt::reconcile_account_spaces(tonk).await;
+    if super::browser_spaces::on_branch(tonk, branch)
+        .await
+        .map_err(|e| e.to_string())?
+        .is_empty()
+    {
+        crate::onboarding::retire_on(tonk, branch)
+            .await
+            .map_err(|e| e.to_string())?;
+        super::profile::forget_branch(tonk, branch).await;
     }
-    if !failures.is_empty() {
-        return;
-    }
-    if let Err(error) = crate::onboarding::retire_on(tonk, signed_out).await {
-        log!("carry: the onboarding account of '{signed_out}' was not retired: {error}");
-    }
-    forget_if_empty(tonk, signed_out).await;
+    Ok(())
 }
 
 /// Carry a space made on `branch`: its custody first, so a carry that
@@ -250,12 +210,13 @@ async fn carry_space(
     space: &Did,
 ) -> Result<(), String> {
     carry_custody(tonk, branch, space).await?;
-    super::repository::carry_replica_rows(tonk, branch, space)
+    let copied = super::repository::copy_replica_rows(tonk, branch, space)
         .await
         .map_err(|error| error.to_string())?;
     settle_space(tonk, root, onboarding, space)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    finish_carry(tonk, branch, copied).await
 }
 
 /// Carry an invite redeemed on `branch`, and the space it joined. The
@@ -273,7 +234,7 @@ async fn carry_membership(
     let (space, prefix) = joined_space(tonk, workspace, branch, onboarding, root, member)
         .await
         .ok_or_else(|| format!("{member}: no listed space ends at this member"))?;
-    super::repository::carry_replica_rows(tonk, branch, &space)
+    let copied = super::repository::copy_replica_rows(tonk, branch, &space)
         .await
         .map_err(|error| error.to_string())?;
     if super::repository::space_root_prefix(tonk, &space)
@@ -286,7 +247,33 @@ async fn carry_membership(
     }
     settle_membership(tonk, root, onboarding, member)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    finish_carry(tonk, branch, copied).await
+}
+
+/// Remove the source listing only after the account can open the space.
+async fn finish_carry(
+    tonk: &TonkState,
+    branch: &str,
+    copied: Vec<super::claim::RawClaim>,
+) -> Result<(), String> {
+    if copied.is_empty() {
+        return Ok(());
+    }
+    let mut update = tonk
+        .reactor
+        .profile_repository()
+        .branch(branch)
+        .transaction();
+    for claim in copied {
+        update = update.retract(claim);
+    }
+    update
+        .commit()
+        .perform(&tonk.operator)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// Bring what `branch` holds of `principal`'s key and its delegations
@@ -333,17 +320,6 @@ async fn joined_space(
         }
     }
     None
-}
-
-/// Forget `branch` once it lists no spaces: nothing on it is worth
-/// returning to, and listing it would offer an empty workspace.
-async fn forget_if_empty(tonk: &TonkState, branch: &str) {
-    if super::profile_name::real_space_keys_on(tonk, branch)
-        .await
-        .is_empty()
-    {
-        super::profile::forget_branch(tonk, branch).await;
-    }
 }
 
 /// Move every seed tonk's own custody rows on `branch` hold sealed to
@@ -500,6 +476,13 @@ async fn settle_membership(
         }
         chain
     };
+    let reach = super::join::effective_command(chain.proofs().map(|hop| hop.command()))
+        .map(ToString::to_string);
+    if !matches!(reach.as_deref(), Some("/" | "/use")) {
+        install_prefix(tonk, &space, &chain).await?;
+        super::account_state::retain_space_delegation(tonk, &chain).await;
+        return Ok(());
+    }
     replace_retained_membership(tonk, &space, &prefix, &chain).await?;
     install_prefix(tonk, &space, &chain).await?;
     migrate_membership_rows(tonk, &space, onboarding, root).await?;
@@ -1236,7 +1219,7 @@ mod tests {
             !held(&guard).await.contains(&made),
             "the account's branch knows nothing of the space yet"
         );
-        carry_from(&guard, &workspace).await;
+        carry_selected(&guard, &workspace, &made).await.unwrap();
 
         let listed = super::super::profile_name::real_space_keys(&guard).await;
         assert!(
@@ -1274,6 +1257,30 @@ mod tests {
                 .is_none(),
             "its onboarding account no longer opens"
         );
+    }
+
+    #[dialog_common::test]
+    async fn it_carries_only_the_selected_guest_space() {
+        use crate::router::profiles::{for_account, sign_out};
+        let (app, state, _lsp) = api_router_with_state(crate::router::tests::test_state().await);
+        let root = super::super::identity::local_root(&*state.read().await)
+            .await
+            .unwrap()
+            .root_did;
+        sign_out(&state, None).await.unwrap();
+        let workspace = state.read().await.active_branch.clone();
+        let keep = put_repo(&app, "keep-local").await;
+        let add = put_repo(&app, "add-to-account").await;
+        let guard = for_account(state.clone(), &root, None).await.unwrap();
+        persist_test_root(&guard).await;
+        carry_selected(&guard, &workspace, &add.parse().unwrap())
+            .await
+            .unwrap();
+        assert!(proven(&guard, &add.parse().unwrap(), &root).await.is_ok());
+        assert!(proven(&guard, &keep.parse().unwrap(), &root).await.is_err());
+        let remaining = super::super::profile_name::real_space_keys_on(&guard, &workspace).await;
+        assert!(remaining.contains(&keep));
+        assert!(!remaining.contains(&add));
     }
 
     /// COLLAB-05 / B-07: creating before linking must preserve a complete

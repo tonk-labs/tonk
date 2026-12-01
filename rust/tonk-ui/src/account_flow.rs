@@ -11081,6 +11081,20 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    async fn choose_browser_space(driver: &WebDriver, key: &str) -> Result<()> {
+        anyhow::ensure!(
+            !space_keys(driver).await?.iter().any(|listed| listed == key),
+            "sign-in transferred {key} before a selection"
+        );
+        enter_hub(driver).await?;
+        let selector = format!("[data-browser-add='{key}']");
+        wait_for_displayed(driver, &selector).await?;
+        click(driver, &selector).await?;
+        wait_for_absent(driver, &selector).await?;
+        driver.enter_default_frame().await?;
+        Ok(())
+    }
+
     /// Signing in through another deployment on a browser that has work
     /// of its own, to an account that has spaces of its own. Neither side
     /// is lost: the account's space shows up on the browser that just
@@ -11113,6 +11127,7 @@ pub(crate) mod tests {
 
         sign_in_through(&driver, &env, &home).await?;
 
+        choose_browser_space(&driver, &before).await?;
         let listed = space_keys(&driver).await?;
         assert!(
             listed.contains(&before),
@@ -11213,7 +11228,8 @@ pub(crate) mod tests {
         let made = create_space(&driver, MADE).await?;
 
         sign_in_through(&driver, &env, &home).await?;
-        // The page it landed on, as it landed: no reload by the test.
+        choose_browser_space(&driver, &made).await?;
+        // The page it landed on, without a reload by the test.
         let landed = get_json(&driver, "/api/profile").await?;
         let listed: Vec<String> =
             successful_body("the Hub after signing back in", &landed)["space"]

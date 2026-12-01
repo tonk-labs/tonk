@@ -114,6 +114,7 @@ pub use create_invite::{CreateInviteRequest, CreateInviteResponse};
 pub(crate) mod agent_connections;
 mod agent_session;
 mod agents;
+mod browser_spaces;
 mod revoke_invite;
 
 /// Space membership management: admins and removals, as commands.

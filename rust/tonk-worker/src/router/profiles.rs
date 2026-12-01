@@ -48,6 +48,7 @@ pub(crate) enum AccountProfileDisposition {
 pub(crate) struct AccountProfileGuard {
     tonk: crate::state_lock::OwnedReadGuard<TonkState>,
     disposition: AccountProfileDisposition,
+    #[cfg(test)]
     signed_out: Option<String>,
 }
 
@@ -56,10 +57,7 @@ impl AccountProfileGuard {
         self.disposition
     }
 
-    /// The signed-out workspace this sign-in came back from, when it
-    /// returned to a branch that already followed the account. What was
-    /// made there was made before signing in, and belongs to the account
-    /// once the link finishes ([`super::rotation::carry_from`]).
+    #[cfg(test)]
     pub(crate) fn signed_out(&self) -> Option<&str> {
         self.signed_out.as_deref()
     }
@@ -546,15 +544,21 @@ pub(crate) async fn for_account(
         return Ok(AccountProfileGuard {
             tonk: current,
             disposition: AccountProfileDisposition::Current,
+            #[cfg(test)]
             signed_out: None,
         });
     }
     let existing = super::profile::branch_following(&current, root).await;
-    if existing.is_none() && on.is_none() {
+    let occupied_guest = on.is_none()
+        && !super::browser_spaces::on_branch(&current, &current.active_branch)
+            .await?
+            .is_empty();
+    if existing.is_none() && on.is_none() && !occupied_guest {
         // An empty branch: the link attaches the upstream here.
         return Ok(AccountProfileGuard {
             tonk: current,
             disposition: AccountProfileDisposition::Current,
+            #[cfg(test)]
             signed_out: None,
         });
     }
@@ -565,7 +569,24 @@ pub(crate) async fn for_account(
     // The branch being left keeps its link (see `activate_named`).
     match &existing {
         Some(branch) => super::profile::set_active_branch(&current, branch).await?,
-        None => super::profile::leave_account(&current).await,
+        None => {
+            use tonk_schema::{Branch as MetaBranch, Replica, ReplicaActiveBranch};
+            let profile = current.profile.did();
+            let replica = Replica::new(profile.clone(), profile);
+            let name = format!("account-{}", hex::encode(rand::random::<[u8; 12]>()));
+            let branch = MetaBranch::new(&replica, &name);
+            current
+                .reactor
+                .profile_repository()
+                .branch(super::repository::META_BRANCH)
+                .transaction()
+                .assert(branch.clone())
+                .assert(ReplicaActiveBranch::new(&replica, &branch))
+                .commit()
+                .perform(&current.operator)
+                .await
+                .map_err(super::agent_connections::failure)?;
+        }
     }
     let (storage, name, profile, registry, profile_library) = (
         current.storage.clone(),
@@ -591,10 +612,14 @@ pub(crate) async fn for_account(
     } else {
         AccountProfileDisposition::Created
     };
+    if let Some(branch) = signed_out.as_deref().filter(|_| occupied_guest) {
+        super::browser_spaces::remember(&tonk, root, branch).await?;
+    }
     log!("account branch routing disposition: {disposition:?}");
     Ok(AccountProfileGuard {
         tonk,
         disposition,
+        #[cfg(test)]
         signed_out,
     })
 }

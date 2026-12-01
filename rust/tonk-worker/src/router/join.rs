@@ -1372,7 +1372,7 @@ async fn retract_hop(tonk: &TonkState, hop: &DelegationChain) -> Result<(), Stri
 
 /// The narrowest command along a chain: what the chain actually grants,
 /// since each hop can only attenuate the one above it.
-fn effective_command<'a>(
+pub(super) fn effective_command<'a>(
     commands: impl IntoIterator<Item = &'a dialog_ucan_core::command::Command>,
 ) -> Option<&'a dialog_ucan_core::command::Command> {
     commands

@@ -3246,6 +3246,21 @@ element!: &hub-discover
           }
         });
         self.addEventListener('click', event => {
+          const panel = event.target.closest?.('[data-browser-spaces]');
+          if (panel) {
+            const settings = self.closest('.hub-page').querySelector('account-settings');
+            if (event.target.closest('[data-browser-later]')) {
+              settings._deferredBrowserAccount = panel.dataset.account;
+              panel.hidden = true;
+              self.querySelector('.hub-account-summary a')?.focus();
+            }
+            const add = event.target.closest('[data-browser-add]');
+            if (add || event.target.closest('[data-browser-all]')) {
+              const keys = add ? [add.dataset.browserAdd] : [...panel.querySelectorAll('[data-browser-add]')].map(button => button.dataset.browserAdd);
+              settings.addBrowserSpaces(panel, keys);
+            }
+            return;
+          }
           const manage = event.target.closest?.('[data-manage-agent]');
           if (manage) {
             self.setAttribute('collection', 'contacts');
@@ -3703,6 +3718,16 @@ view!:
                re-renders nothing here: the bar and the panel follow the
                host's context on their own, and the rows keep their hover
                and their focus across the move. -->
+          <section class="hub-sheet" data-browser-spaces hidden aria-label="spaces on this browser">
+            <div class="hub-line"><h2 class="hub-line-name">spaces on this browser</h2></div>
+            <div class="hub-sec">
+              <p>Choose which spaces to add to your account. The others stay on this browser.</p>
+              <ul class="hub-items" data-browser-list></ul>
+              <p class="hub-note" role="status" data-browser-status></p>
+              <button type="button" class="hub-btn" data-browser-later>not now</button>
+              <button type="button" class="hub-btn hub-btn--main" data-browser-all>add all</button>
+            </div>
+          </section>
           <div class="hub-overview">
             <section class="hub-sheet hub-account-summary" aria-label="account overview">
               <div class="hub-line"><h2 class="hub-line-name">account</h2></div>
@@ -7206,6 +7231,88 @@ element!: &account-settings
       }
     # Each agent connection: its name with the `bot` tag, the app, the
     # space it reaches and until when. `remove` asks first, in place.
+    browser-spaces: |
+      async (self) => {
+        const panel = self.closest('.hub-page')?.querySelector('[data-browser-spaces]');
+        if (!panel || !self.linked() || self.context().path !== '/') return;
+        const generation = (self._browserGeneration ?? 0) + 1;
+        self._browserGeneration = generation;
+        try {
+          const info = await self.api('/api/profile');
+          if (generation !== self._browserGeneration || !self.isConnected || !self.linked()) return;
+          const offer = info.browser_spaces;
+          if (!offer?.spaces.length) { panel.hidden = true; panel.querySelector('[data-browser-list]').replaceChildren(); return; }
+          panel.dataset.account = offer.account;
+          const list = panel.querySelector('[data-browser-list]');
+          list.replaceChildren();
+          for (const space of offer.spaces) {
+            const row = document.createElement('li');
+            row.className = 'hub-item';
+            const label = document.createElement('span');
+            label.className = 'hub-item-name';
+            label.textContent = space.name;
+            const add = document.createElement('button');
+            add.type = 'button';
+            add.className = 'hub-btn';
+            add.dataset.browserAdd = space.subject;
+            add.textContent = 'add';
+            add.setAttribute('aria-label', 'Add ' + space.name);
+            row.append(label, add);
+            list.append(row);
+          }
+          panel.querySelector('[data-browser-all]').textContent = 'add all ' + offer.spaces.length;
+          panel.hidden = self._deferredBrowserAccount === offer.account;
+        } catch {
+          if (generation === self._browserGeneration && !panel.hidden)
+            panel.querySelector('[data-browser-status]').textContent = 'Could not refresh the browser spaces.';
+        }
+      }
+    adopt-browser-space: |
+      async (self, account, space) => {
+        const id = 'urn:uuid:' + crypto.randomUUID();
+        const field = (the, as, optional = false) => ({ the, as, cardinality: 'one', optional, in: 'session:' });
+        const status = (name, as, optional) => field('xyz.tonk.invocation/' + name, as, optional);
+        const reader = window.tonk.subscribe({
+          predicate: { with: { invoked: status('invoked', 'Float'), output: status('output', 'Entity', true), failed: status('failed', 'Text', true), unhandled: status('unhandled', 'Boolean', true) } },
+          terms: { this: id, ...Object.fromEntries(['invoked','output','failed','unhandled'].map(name => [name, { '?': { name } }])) }
+        }).getReader();
+        const timer = setTimeout(() => reader.cancel().catch(() => {}), 120000);
+        try {
+          const attr = name => ({ the: 'xyz.tonk.command.adopt-browser-space/' + name, as: 'Entity' });
+          await window.tonk.transact({ claims: [{ op: 'assert', application: {
+            predicate: { kind: 'transient', concept: { with: { account: attr('account'), space: attr('space') } } },
+            parameters: { this: id, account, space }
+          } }] });
+          while (self.isConnected) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const fields = value.find(row => row.this === id)?.fields;
+            if (fields?.failed) throw new Error(fields.failed);
+            if (fields?.output === space) return;
+            if (fields?.unhandled) throw new Error('Update Tonk and try again.');
+          }
+          throw new Error('The transfer could not be confirmed. Check the spaces and try again.');
+        } finally { clearTimeout(timer); await reader.cancel().catch(() => {}); }
+      }
+    add-browser-spaces: |
+      async (self, panel, selected) => {
+        if (self._addingBrowserSpaces) return;
+        self._addingBrowserSpaces = true;
+        const status = panel.querySelector('[data-browser-status]');
+        const controls = [...panel.querySelectorAll('button')];
+        controls.forEach(button => { button.disabled = true; });
+        status.textContent = 'Adding to your account…';
+        try {
+          const account = panel.dataset.account;
+          for (const space of selected) await self.adoptBrowserSpace(account, space);
+          status.textContent = '';
+        } catch (error) { status.textContent = error.message; }
+        finally {
+          self._addingBrowserSpaces = false;
+          controls.forEach(button => { button.disabled = false; });
+          await self.browserSpaces();
+        }
+      }
     overview-connections: |
       (self, groups) => {
         const page = self.closest('.hub-page');
@@ -8459,9 +8566,13 @@ element!: &account-settings
           return;
         }
         if (changed && linked !== 'true') {
+          self._browserGeneration = (self._browserGeneration ?? 0) + 1;
+          const panel = self.closest('.hub-page')?.querySelector('[data-browser-spaces]');
+          if (panel) panel.hidden = true;
           self.removeAttribute('data-connections-generation');
           self.overviewConnections([]);
         }
+        if (changed && linked === 'true' && path === '/') self.browserSpaces();
         if (changed && linked === 'true' && ['/', '/settings'].includes(path)) self.connectionsRefresh();
         if (changed && linked === 'true' && path === '/settings/agent') self.agentShow();
         // Signing in through another deployment needs no passkey here, so
@@ -8628,7 +8739,7 @@ element!: &account-settings
           window.removeEventListener('resize', reseat, true);
         };
         self.refresh();
-        const moved = () => { self.refresh(); self.door(); };
+        const moved = () => { self.refresh(); self.door(); self.browserSpaces(); };
         window.addEventListener('tonk:context', moved);
         self._moved = moved;
         self._refreshHubConnections = () => { if (self.context().path === '/') self.connectionsRefresh(); };

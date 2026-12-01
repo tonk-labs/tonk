@@ -3578,11 +3578,11 @@ async fn remove_replica_from_profile(
 /// [`remove_replica_from_profile`] sweeps. Asserted here before it is
 /// retracted there, so an interruption leaves the space listed twice
 /// rather than nowhere.
-pub(crate) async fn carry_replica_rows(
+pub(crate) async fn copy_replica_rows(
     tonk: &TonkState,
     from: &str,
     subject: &Did,
-) -> Result<(), RepositoryError> {
+) -> Result<Vec<super::claim::RawClaim>, RepositoryError> {
     use dialog_corpus::Selector;
     use futures_util::StreamExt as _;
 
@@ -3629,11 +3629,16 @@ pub(crate) async fn carry_replica_rows(
             if namespace.is_some_and(|namespace| !artifact.the.to_string().starts_with(namespace)) {
                 continue;
             }
-            claims.push(artifact);
+            claims.push(super::claim::RawClaim {
+                the: artifact.the,
+                of: artifact.of,
+                is: artifact.is,
+                policy: dialog_corpus::Pick::All,
+            });
         }
     }
     if claims.is_empty() {
-        return Ok(());
+        return Ok(claims);
     }
 
     let mut here = tonk
@@ -3641,32 +3646,14 @@ pub(crate) async fn carry_replica_rows(
         .profile_repository()
         .branch(&tonk.active_branch)
         .transaction();
-    let mut there = tonk.reactor.profile_repository().branch(from).transaction();
-    for artifact in claims {
-        here = here.assert(super::claim::RawClaim {
-            the: artifact.the.clone(),
-            of: artifact.of.clone(),
-            is: artifact.is.clone(),
-            policy: dialog_corpus::Pick::All,
-        });
-        there = there.retract(super::claim::RawClaim {
-            the: artifact.the,
-            of: artifact.of,
-            is: artifact.is,
-            policy: dialog_corpus::Pick::All,
-        });
+    for claim in &claims {
+        here = here.assert(claim.clone());
     }
     let revision = here
         .commit()
         .perform(&tonk.operator)
         .await
         .map_err(|e| RepositoryError::Internal(format!("list {subject} here: {e}")))?;
-    there
-        .commit()
-        .perform(&tonk.operator)
-        .await
-        .map_err(|e| RepositoryError::Internal(format!("unlist {subject} from '{from}': {e}")))?;
-
     broadcast(
         "/api/profile",
         &Notification {
@@ -3674,7 +3661,7 @@ pub(crate) async fn carry_replica_rows(
             revision,
         },
     );
-    Ok(())
+    Ok(claims)
 }
 
 /// Delete a space's local storage: its IndexedDB database (archive,

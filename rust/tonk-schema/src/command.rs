@@ -221,6 +221,22 @@ impl Command for CreateSpace {
     type Output = crate::invocation::Outcome;
 }
 
+/// Adopt one space from the preceding browser workspace.
+#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AdoptBrowserSpace {
+    /// The invocation.
+    pub this: Entity,
+    /// Space selected in the picker.
+    pub space: crate::domain::command::current::adopt_browser_space::Space,
+    /// Account displayed in the picker.
+    pub account: crate::domain::command::current::adopt_browser_space::Account,
+}
+
+impl Command for AdoptBrowserSpace {
+    type Input = Self;
+    type Output = crate::invocation::Outcome;
+}
+
 /// Load the requesting tab's site for its current path.
 ///
 /// Asserted transiently by `<tonk-site>` (via the regular transact API) instead
