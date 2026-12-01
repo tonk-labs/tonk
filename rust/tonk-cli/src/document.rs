@@ -50,7 +50,10 @@ pub async fn mirror_all(site: &TonkSite, branch: &Branch) {
 /// holds, as the worker does on its first sweep. It commits, so the CLI
 /// runs it only as part of a write that already committed — a read-only
 /// query never writes.
-pub async fn adopt_legacy(site: &TonkSite, branch: &Branch) -> Result<(), session::SessionError> {
+pub async fn adopt_legacy(
+    site: &TonkSite,
+    branch: &Branch,
+) -> Result<(), Box<session::SessionError>> {
     session::adopt_notebook_blocks(branch, &site.operator).await?;
     if let Err(error) = session::adopt_legacy(branch, &site.operator).await {
         eprintln!("warning: document conversion failed: {error}");
