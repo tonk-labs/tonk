@@ -22,8 +22,8 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD as BASE64;
-use dialog_artifacts::{Artifact, DialogArtifactsError, Entity, Exporter, Value};
 use dialog_common::ConditionalSend;
+use dialog_corpus::{DialogCorpusError, Entity, Exporter, Fact, Value};
 use dialog_repository::Branch;
 
 use crate::cell::{self, LocalCell};
@@ -40,7 +40,7 @@ pub const BYTES: &str = "xyz.tonk.document/bytes";
 pub async fn documents<Env: DocumentEnv>(
     branch: &Branch,
     env: &Env,
-) -> Result<(Vec<Artifact>, Vec<Entity>), SessionError> {
+) -> Result<(Vec<Fact>, Vec<Entity>), SessionError> {
     let the = BYTES
         .parse()
         .map_err(|error| SessionError::Branch(format!("{BYTES}: {error}")))?;
@@ -60,7 +60,7 @@ pub async fn documents<Env: DocumentEnv>(
         };
         let (_, heads) = session::heads_or_genesis(branch, &entity, format, env).await?;
         match document.save_at(&heads) {
-            Ok(bytes) => artifacts.push(Artifact {
+            Ok(bytes) => artifacts.push(Fact {
                 the: Clone::clone(&the),
                 of: entity,
                 is: Value::String(BASE64.encode(bytes)),
@@ -76,12 +76,12 @@ pub async fn documents<Env: DocumentEnv>(
 /// An exporter that writes `documents` after the branch's own artifacts.
 pub struct WithDocuments<E> {
     inner: E,
-    documents: Vec<Artifact>,
+    documents: Vec<Fact>,
 }
 
 impl<E> WithDocuments<E> {
     /// Wrap `inner`; `documents` comes from [`documents`].
-    pub fn new(inner: E, documents: Vec<Artifact>) -> Self {
+    pub fn new(inner: E, documents: Vec<Fact>) -> Self {
         Self { inner, documents }
     }
 }
@@ -89,11 +89,11 @@ impl<E> WithDocuments<E> {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl<E: Exporter + ConditionalSend> Exporter for WithDocuments<E> {
-    async fn write(&mut self, artifact: &Artifact) -> Result<(), DialogArtifactsError> {
+    async fn write(&mut self, artifact: &Fact) -> Result<(), DialogCorpusError> {
         self.inner.write(artifact).await
     }
 
-    async fn close(&mut self) -> Result<(), DialogArtifactsError> {
+    async fn close(&mut self) -> Result<(), DialogCorpusError> {
         for document in std::mem::take(&mut self.documents) {
             self.inner.write(&document).await?;
         }
@@ -102,7 +102,7 @@ impl<E: Exporter + ConditionalSend> Exporter for WithDocuments<E> {
 }
 
 /// One row of an import, as an importer yields it.
-pub type Row = Result<Artifact, DialogArtifactsError>;
+pub type Row = Result<Fact, DialogCorpusError>;
 
 /// Split the rows of an import: the document bytes out, everything else
 /// (errors included, for the importer to treat as it always has) left.
@@ -113,14 +113,14 @@ pub fn take_documents(rows: Vec<Row>) -> (Vec<Row>, Vec<(Entity, Vec<u8>)>) {
     let mut documents = Vec::new();
     for row in rows {
         match row {
-            Ok(Artifact { the, of, is, .. }) if the.to_string() == BYTES => {
+            Ok(Fact { the, of, is, .. }) if the.to_string() == BYTES => {
                 let decoded = match &is {
                     Value::String(text) => BASE64.decode(text).ok(),
                     _ => None,
                 };
                 match decoded {
                     Some(bytes) => documents.push((of, bytes)),
-                    None => rest.push(Err(DialogArtifactsError::InvalidValue(format!(
+                    None => rest.push(Err(DialogCorpusError::InvalidValue(format!(
                         "{BYTES} of {of} is not base64 text"
                     )))),
                 }
@@ -172,16 +172,16 @@ mod tests {
 
     /// An exporter that keeps what it is given.
     #[derive(Default)]
-    struct Collect(Vec<Artifact>);
+    struct Collect(Vec<Fact>);
 
     #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
     #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
     impl Exporter for &mut Collect {
-        async fn write(&mut self, artifact: &Artifact) -> Result<(), DialogArtifactsError> {
+        async fn write(&mut self, artifact: &Fact) -> Result<(), DialogCorpusError> {
             self.0.push(artifact.clone());
             Ok(())
         }
-        async fn close(&mut self) -> Result<(), DialogArtifactsError> {
+        async fn close(&mut self) -> Result<(), DialogCorpusError> {
             Ok(())
         }
     }

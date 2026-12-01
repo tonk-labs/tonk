@@ -21,8 +21,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashSet};
 
-use dialog_artifacts::history::History as _;
-use dialog_artifacts::{Entity, Value};
+use dialog_corpus::history::History as _;
+use dialog_corpus::{Entity, Value};
 use dialog_query::Term;
 use dialog_reactor::{Conclusion, Query};
 use dialog_repository::Branch;

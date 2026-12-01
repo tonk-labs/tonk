@@ -10,9 +10,9 @@
 //! remote's. The sync pass moves bytes between two transports and never
 //! looks inside them except through [`Document::merge`].
 
-use dialog_artifacts::Entity;
 use dialog_capability::{Fork, Provider, Subject};
 use dialog_common::ConditionalSync;
+use dialog_corpus::Entity;
 use dialog_effects::memory::prelude::*;
 use dialog_effects::memory::{MemoryError, Publish, Resolve, Version};
 use dialog_repository::{RemoteSite, SiteAddress};

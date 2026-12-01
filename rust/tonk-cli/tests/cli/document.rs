@@ -4,7 +4,7 @@
 use crate::common;
 
 use anyhow::Result;
-use dialog_artifacts::Entity;
+use dialog_corpus::Entity;
 use tonk_document::engine::{Content, Edit, Format, Stamp};
 use tonk_document::session;
 

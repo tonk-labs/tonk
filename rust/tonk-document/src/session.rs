@@ -24,8 +24,8 @@
 
 use std::collections::BTreeSet;
 
-use dialog_artifacts::{ArtifactSelector, Entity, Pick, Relation, Statement, Update, Value};
 use dialog_capability::Subject;
+use dialog_corpus::{Entity, Pick, Relation, Selector, Statement, Update, Value};
 use dialog_reactor::{CommitProvider, PushProvider, SelectProvider};
 use dialog_repository::{Branch, Upstream};
 use futures_util::StreamExt as _;
@@ -195,7 +195,7 @@ async fn select<Env: SelectProvider>(
     is: Option<Value>,
     env: &Env,
 ) -> Result<Vec<(Entity, Value)>, SessionError> {
-    let mut selector = ArtifactSelector::new().the(attribute(the)?);
+    let mut selector = Selector::new().the(attribute(the)?);
     if let Some(of) = of {
         selector = selector.of(of.clone());
     }
@@ -1554,7 +1554,10 @@ mod tests {
 
         let feature = repo.branch("feature").open().perform(&operator).await?;
         feature.set_upstream(&main).perform(&operator).await?;
-        feature.pull().perform(&operator).await?;
+        feature
+            .pull(dialog_repository::Download::MinimalRanges)
+            .perform(&operator)
+            .await?;
         assert_eq!(
             text_of(&read(&feature, &doc, None, &operator).await?),
             "base"
@@ -1599,7 +1602,7 @@ mod tests {
         // Dialog merges the branches. No document code runs: the merge
         // of the many-valued heads claim IS the automerge merge.
         feature
-            .pull()
+            .pull(dialog_repository::Download::MinimalRanges)
             .perform(&operator)
             .await?
             .expect("pull merges");

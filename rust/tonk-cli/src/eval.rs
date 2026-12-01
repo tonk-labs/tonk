@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 
 use thiserror::Error;
-use tokio::io::AsyncReadExt as _;
 use tonk_evaluator::evaluate::{CommitSummary, EvaluateError, SyntaxEvaluateExt};
 use tonk_notation::{INLINE_LOCATION, Load, Parsed, Syntax, Url, expand, parse_at};
 
@@ -70,12 +69,11 @@ impl Source {
                 .await
                 .map_err(|e| EvalError::Io(format!("failed to read {}: {e}", path.display()))),
             Source::Stdin => {
-                let mut buf = String::new();
-                tokio::io::stdin()
-                    .read_to_string(&mut buf)
+                let bytes = crate::invocation::read_stdin_to_end()
                     .await
                     .map_err(|e| EvalError::Io(format!("failed to read stdin: {e}")))?;
-                Ok(buf)
+                String::from_utf8(bytes)
+                    .map_err(|e| EvalError::Io(format!("failed to read stdin: {e}")))
             }
         }
     }
@@ -195,118 +193,161 @@ pub async fn run_documents(
         text.push_str(&build_home_recipe(std::slice::from_ref(model)));
     }
 
+    // Parse every document before reading the branch: a document with a
+    // claim may write, so it waits for the branch's turn before it reads
+    // the head it will write over, and holds it until it has published.
+    // Queries and dry runs read a pinned head and take no turn.
+    let mut parsed = Vec::new();
+    for (label, location, text) in documents {
+        let mut syntax = parse_or_diagnose(&label, location, &text)?;
+        let blobs = expand_includes(&label, &mut syntax).await?;
+        parsed.push((label, syntax, blobs));
+    }
+    let claims = parsed.iter().any(|(_, syntax, _)| has_claim(syntax));
+    let _turn = if claims && !options.dry_run {
+        let name = crate::branches::active_name(site)
+            .await
+            .map_err(|e| EvalError::Io(format!("acquire branch: {e}")))?;
+        Some(
+            crate::queue::take(&site.root, &name)
+                .await
+                .map_err(|e| EvalError::Io(format!("wait for the branch's turn: {e}")))?,
+        )
+    } else {
+        None
+    };
+
     let session = site
         .branch()
         .await
         .map_err(|e| EvalError::Io(format!("acquire branch: {e}")))?;
     let branch = session.handle();
 
-    // Queries in this document may read document text or table cells.
-    // The worker keeps that mirror current; a CLI process derives it now.
-    crate::document::mirror_all(site, branch).await;
-
-    let revision_before = branch.revision();
-
-    let mut txn = branch.transaction();
-    let mut writes = false;
-    let mut transients = dialog_artifacts::Changes::new();
-    let mut matches_before = Vec::new();
-    let mut matches_after = Vec::new();
-    let mut commits = CommitSummary::default();
-    for (label, location, text) in documents {
-        // A parse error names its document at every diagnostic; the
-        // others need the name when there is more than one document.
-        let named = |error: EvalError| match error {
-            EvalError::Analyze(message) if several => {
-                EvalError::Analyze(format!("{label}: {message}"))
-            }
-            EvalError::Commit(message) if several => {
-                EvalError::Commit(format!("{label}: {message}"))
-            }
-            other => other,
-        };
-        let mut syntax = parse_or_diagnose(&label, location, &text)?;
-        let blobs = expand_includes(&label, &mut syntax).await?;
-        let mut evaluated = syntax
-            .evaluate(txn)
-            .perform(&site.operator)
-            .await
-            .map_err(|e| named(map_evaluate_error(e)))?;
-        for blob in &blobs {
-            evaluated.txn = crate::blob::describe(evaluated.txn, blob);
-        }
-
-        // Compute the post-evaluation match view by re-running the
-        // analyzer's queries against the txn overlay. The overlay
-        // reflects every applied write plus the induce pass, so this
-        // is the same answer a post-commit branch query would give —
-        // computed *before* commit so we don't need the branch after
-        // the txn is consumed.
-        matches_after.extend(
-            evaluated
-                .matches_after(&site.operator)
+    let mut attempt: u32 = 0;
+    let (response, committed) = loop {
+        attempt += 1;
+        // The handle may have been read before this process held the
+        // turn (an earlier pull, the reactor's cache): read the head the
+        // last writer left, so this one builds on it.
+        if _turn.is_some() {
+            branch
+                .refresh(&site.operator)
                 .await
-                .map_err(|e| named(map_evaluate_error(e)))?,
-        );
-        transients.assert(evaluated.transients);
-        writes |= evaluated.analysis.analysis.has_statements();
-        matches_before.extend(evaluated.matches);
-        commits.claims += evaluated.commits.claims;
-        commits.entities.extend(evaluated.commits.entities);
-        txn = evaluated.txn;
-    }
-
-    // Commit only a mutating document that wasn't run as a dry
-    // run. Pure-query docs and `--dry-run` short-circuit so we
-    // don't pay for (or apply) a commit.
-    let (response, committed) = if !options.dry_run && writes {
-        let revision_after = txn
-            .commit()
-            .publish()
-            .perform(&site.operator)
-            .await
-            .map_err(|e| EvalError::Io(format!("commit failed: {e}")))?;
-        // Run the document commands among them, as the worker's command
-        // dispatcher does after `/transact`. This sits inside the caller's
-        // auto-sync window, so what a handler writes is pushed.
-        crate::document::adopt_legacy(site, branch).await;
-        for refusal in crate::document::dispatch(site, branch, &transients).await {
-            eprintln!("warning: document command refused, nothing changed: {refusal}");
+                .map_err(|e| EvalError::Io(format!("refresh branch: {e}")))?;
         }
-        // A document command may have committed its new heads after the
-        // notation transaction; the receipt must name the saved result.
-        let revision_after = branch.revision().unwrap_or(revision_after);
-        // Re-poll the branch's subscriptions so the reactor's
-        // commit contract holds. Tonk opens none, so this is a
-        // no-op today, kept for parity with the worker's path.
-        session.poll(&site.operator).await;
-        (
-            EvaluateResponse {
-                revision_before,
-                revision_after: Some(revision_after),
-                matches_before,
-                matches_after,
-                commits,
-            },
-            true,
-        )
-    } else {
-        // Pure-query or dry-run: drop the transaction. The
-        // pre-mutation matches double as "after" because nothing
-        // landed. Zero `claims` so the summary reflects what *did*
-        // commit (nothing), not what *would* have — same contract
-        // the worker's `transact=false` preview honors.
-        commits.claims = 0;
-        (
-            EvaluateResponse {
-                revision_before: revision_before.clone(),
-                revision_after: revision_before,
-                matches_before: matches_before.clone(),
-                matches_after: matches_before,
-                commits,
-            },
-            false,
-        )
+        crate::document::mirror_all(site, branch).await;
+        let revision_before = branch.revision();
+        let mut txn = branch.transaction();
+        let mut writes = false;
+        let mut transients = dialog_corpus::Changes::new();
+        let mut matches_before = Vec::new();
+        let mut matches_after = Vec::new();
+        let mut commits = CommitSummary::default();
+        for (label, syntax, blobs) in &parsed {
+            // A parse error names its document at every diagnostic; the
+            // others need the name when there is more than one document.
+            let named = |error: EvalError| match error {
+                EvalError::Analyze(message) if several => {
+                    EvalError::Analyze(format!("{label}: {message}"))
+                }
+                EvalError::Commit(message) if several => {
+                    EvalError::Commit(format!("{label}: {message}"))
+                }
+                other => other,
+            };
+            let mut evaluated = syntax
+                .evaluate(txn)
+                .perform(&site.operator)
+                .await
+                .map_err(|e| named(map_evaluate_error(e)))?;
+            for blob in blobs {
+                evaluated.txn = crate::blob::describe(evaluated.txn, blob);
+            }
+
+            // Compute the post-evaluation match view by re-running the
+            // analyzer's queries against the txn overlay. The overlay
+            // reflects every applied write plus the induce pass, so this
+            // is the same answer a post-commit branch query would give —
+            // computed *before* commit so we don't need the branch after
+            // the txn is consumed.
+            matches_after.extend(
+                evaluated
+                    .matches_after(&site.operator)
+                    .await
+                    .map_err(|e| named(map_evaluate_error(e)))?,
+            );
+            transients.assert(evaluated.dispatched);
+            writes |= evaluated.analysis.analysis.has_statements();
+            matches_before.extend(evaluated.matches);
+            commits.claims += evaluated.commits.claims;
+            commits.entities.extend(evaluated.commits.entities);
+            txn = evaluated.txn;
+        }
+
+        // Commit only a mutating document that wasn't run as a dry
+        // run. Pure-query docs and `--dry-run` short-circuit so we
+        // don't pay for (or apply) a commit.
+        if options.dry_run || !writes {
+            // Pure-query or dry-run: drop the transaction. The
+            // pre-mutation matches double as "after" because nothing
+            // landed. Zero `claims` so the summary reflects what *did*
+            // commit (nothing), not what *would* have — same contract
+            // the worker's `transact=false` preview honors.
+            commits.claims = 0;
+            break (
+                EvaluateResponse {
+                    revision_before: revision_before.clone(),
+                    revision_after: revision_before,
+                    matches_before: matches_before.clone(),
+                    matches_after: matches_before,
+                    commits,
+                },
+                false,
+            );
+        }
+
+        // The documents were evaluated against the head this transaction
+        // opened at, and the response reports what they matched there, so
+        // the commit must land on exactly that head. Under the branch's
+        // turn no local writer that queues can move it; one that does not
+        // (an older CLI, another tool on this replica) still can. Then
+        // this evaluates again over the head that won, after a pause, and
+        // reports what it matched there.
+        #[allow(deprecated)]
+        let published = txn.commit().publish().perform(&site.operator).await;
+        match published {
+            Ok(revision_after) => {
+                // Dispatch only after the notation transaction wins its publish race.
+                crate::document::adopt_legacy(site, branch).await;
+                for refusal in crate::document::dispatch(site, branch, &transients).await {
+                    eprintln!("warning: document command refused, nothing changed: {refusal}");
+                }
+                let revision_after = branch.revision().unwrap_or(revision_after);
+                // The commit went through the branch handle, outside its
+                // stack: schedule the stack's subscriptions, so the
+                // reactor's commit contract holds. The CLI opens none, so
+                // nothing settles them.
+                session.state.stack().schedule_poll();
+                break (
+                    EvaluateResponse {
+                        revision_before,
+                        revision_after: Some(revision_after),
+                        matches_before,
+                        matches_after,
+                        commits,
+                    },
+                    true,
+                );
+            }
+            Err(error)
+                if _turn.is_some()
+                    && attempt < crate::queue::OUTSIDE_ATTEMPTS
+                    && crate::queue::lost_race(&error) =>
+            {
+                tokio::time::sleep(crate::queue::backoff(attempt)).await;
+            }
+            Err(error) => return Err(EvalError::Io(format!("commit failed: {error}"))),
+        }
     };
 
     let stdout = output::render(&response, options.format, options.quiet)
@@ -317,6 +358,31 @@ pub async fn run_documents(
         response,
         committed,
     })
+}
+
+/// Whether a parsed document asserts anything, so evaluating it may write.
+fn has_claim(syntax: &Syntax) -> bool {
+    syntax
+        .expressions
+        .iter()
+        .any(|expression| matches!(expression, tonk_notation::Expression::Claim(_)))
+}
+
+/// Whether evaluating `sources` may write: any of them parses to a claim.
+/// A source that cannot be read or parsed counts as a read; evaluating it
+/// reports the error.
+pub async fn may_write(sources: &[Source]) -> bool {
+    for source in sources {
+        let (Ok(location), Ok(text)) = (source.location(), source.read().await) else {
+            continue;
+        };
+        if let Ok(syntax) = parse_or_diagnose(&source.label(), location, &text)
+            && has_claim(&syntax)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Replace every `!include` in `syntax` with what it names. Returns the

@@ -12,8 +12,8 @@
 
 use std::collections::HashMap;
 
-use dialog_artifacts::{Changes, Entity, Instruction};
-use dialog_reactor::{Decode, EntityFacts};
+use dialog_corpus::{Changes, Entity, Instruction};
+use dialog_reactor::Decode;
 use dialog_repository::Branch;
 use tonk_schema::command::{
     DocumentInsert, DocumentPut, DocumentRemove, DocumentReplace, DocumentRestore, DocumentSplice,
@@ -131,7 +131,7 @@ impl From<DocumentRestore> for Request {
 /// Every document command in a batch of transient facts. A host that
 /// has no command registry of its own — the CLI — dispatches with this.
 pub fn requests(transients: &Changes) -> Vec<Request> {
-    let mut by_entity: HashMap<Entity, EntityFacts> = HashMap::new();
+    let mut by_entity: HashMap<Entity, Vec<dialog_corpus::Fact>> = HashMap::new();
     for instruction in transients.clone().into_instructions() {
         if let Instruction::Assert(artifact, _) = instruction {
             by_entity
@@ -184,7 +184,7 @@ pub async fn run<Env: DocumentEnv>(
 mod tests {
     use super::*;
     use crate::engine::{Content, Format};
-    use dialog_artifacts::Statement as _;
+    use dialog_corpus::Statement as _;
     use dialog_peer::helpers::{test_repo, test_session_with_peer};
     use dialog_query::the;
     #[cfg(target_arch = "wasm32")]

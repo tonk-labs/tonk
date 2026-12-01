@@ -22,7 +22,7 @@
 //! lost.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 use ::axum::{
     Json,
@@ -31,7 +31,7 @@ use ::axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use dialog_artifacts::Entity;
+use dialog_corpus::Entity;
 use serde::{Deserialize, Serialize};
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use tokio::sync::oneshot;
@@ -304,8 +304,7 @@ async fn refresh_mirror(
 ) {
     match session::mirror(session.handle(), entity, &tonk.operator).await {
         Ok(_) => {
-            tonk.reactor.schedule_poll(Arc::clone(&session.state));
-            tonk.reactor.run_scheduled_polls(&tonk.operator).await;
+            session.poll(&tonk.operator).await;
         }
         Err(error) => log!("document mirror of {entity} failed: {error}"),
     }
@@ -494,13 +493,17 @@ async fn merge(
 /// matches, a bad path) changes nothing and is reported as an overlay
 /// fact on the command's own entity, so the page that asked can read
 /// why.
-async fn run(env: &CommandEnv, request: tonk_document::command::Request) {
+async fn run(
+    env: &CommandEnv,
+    request: tonk_document::command::Request,
+) -> tonk_schema::invocation::Outcome {
+    use tonk_schema::invocation::{Done, Failure};
     let origin = env.origin().clone();
     let document = request.document.clone();
     let tonk = env.state().read().await;
     let session = match acquire(&tonk, &origin.repo, &origin.branch).await {
         Ok(session) => session,
-        Err(error) => return log!("document command on {document}: {error}"),
+        Err(error) => return Err(Failure::new(error.to_string())),
     };
     let result =
         tonk_document::command::run(session.handle(), &tonk.operator, &stamp(&tonk), &request)
@@ -513,6 +516,7 @@ async fn run(env: &CommandEnv, request: tonk_document::command::Request) {
                     .mark_dirty(&origin.repo, super::sync::now_millis());
             }
             refresh_mirror(&tonk, &session, &document).await;
+            Done::with(document)
         }
         Err(error) => {
             log!("document command on {document} refused: {error}");
@@ -521,19 +525,18 @@ async fn run(env: &CommandEnv, request: tonk_document::command::Request) {
                 &document,
                 &error.to_string(),
             ));
-            tonk.reactor.schedule_poll(Arc::clone(&session.state));
-            tonk.reactor.run_scheduled_polls(&tonk.operator).await;
+            session.poll(&tonk.operator).await;
+            Err(Failure::new(error.to_string()))
         }
     }
 }
 
 macro_rules! document_provider {
     ($command:ty) => {
-        #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
-        #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+        #[dialog_capability::provider]
         impl dialog_capability::Provider<$command> for CommandEnv {
-            async fn execute(&self, command: $command) {
-                run(self, command.into()).await;
+            async fn execute(&self, command: $command) -> tonk_schema::invocation::Outcome {
+                run(self, command.into()).await
             }
         }
     };
@@ -686,10 +689,11 @@ mod tests {
         assert!(tracker.needs_sync("space", 101.0 + REQUEST_WINDOW_SECONDS));
     }
 
+    use crate::router::CommandOrigin;
+    use crate::router::command::invoke_commands;
     use crate::router::command::tests::native::test_state;
-    use crate::router::{CommandOrigin, dispatch};
     use ::axum::body::to_bytes;
-    use dialog_artifacts::{Changes, Statement as _};
+    use dialog_corpus::{Changes, Statement as _};
     use dialog_query::{Output as _, Query as ConceptQuery, Term, the};
     use tonk_schema::Replica;
     use tonk_schema::prelude::DidExt as _;
@@ -701,7 +705,7 @@ mod tests {
             .of("cmd:create".parse::<Entity>().unwrap())
             .is("Documents".to_string())
             .assert(&mut changes);
-        dispatch(state, CommandOrigin::default(), changes).await;
+        invoke_commands(state, CommandOrigin::default(), changes).await;
 
         let tonk = state.read().await;
         let meta = tonk
@@ -979,7 +983,7 @@ mod tests {
             branch: "main".to_string(),
             client: None,
         };
-        dispatch(&state, origin, command).await;
+        invoke_commands(&state, origin, command).await;
 
         let after = json(
             read(

@@ -1,8 +1,8 @@
 //! Review-only adversarial regressions. Assertions state the required behavior.
 #![cfg(not(target_arch = "wasm32"))]
 
-use dialog_artifacts::Entity;
 use dialog_capability::{Capability, Command, Provider};
+use dialog_corpus::Entity;
 use dialog_effects::memory::{Resolve, Version};
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
 use dialog_query::the;
@@ -196,7 +196,7 @@ impl<E: dialog_common::Holds> dialog_common::Holds for RaceEnv<E> {
     }
 }
 
-#[async_trait::async_trait]
+#[dialog_capability::provider]
 impl<C, E> Provider<C> for RaceEnv<E>
 where
     C: Command + 'static,
@@ -431,7 +431,10 @@ async fn versions_include_the_complete_heads_of_a_branch_merge() -> anyhow::Resu
     .await?;
     let other = repo.branch("other").open().perform(&operator).await?;
     other.set_upstream(&main).perform(&operator).await?;
-    other.pull().perform(&operator).await?;
+    other
+        .pull(dialog_repository::Download::MinimalRanges)
+        .perform(&operator)
+        .await?;
     session::write(
         &main,
         &entity,
@@ -452,7 +455,10 @@ async fn versions_include_the_complete_heads_of_a_branch_merge() -> anyhow::Resu
         &operator,
     )
     .await?;
-    other.pull().perform(&operator).await?;
+    other
+        .pull(dialog_repository::Download::MinimalRanges)
+        .perform(&operator)
+        .await?;
     let saved = session::read(&other, &entity, None, &operator).await?;
     let query = serde_json::from_value(
         serde_json::json!({"predicate":"document/versions", "terms":{"document":entity.to_string(), "limit":"1"}}),
