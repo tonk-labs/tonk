@@ -6594,7 +6594,7 @@ element!: &space-links
           ${(view && !current || self._shareRole === undefined) ? '<p class="hub-lf-note">Link options are loading or unavailable. <button type="button" class="hub-btn" data-link-retry>try again</button></p>' : ''}
           ${view && self._manualView ? self.whole(self._manualView) : ''}
           <div class="hub-lf-acts"><button type="button" class="hub-btn" data-link-cancel>not now</button>
-            <button type="submit" class="hub-btn hub-btn--main" data-link-submit ${(view ? !current : !self._shareRole) ? 'disabled' : ''}>${view ? 'make link to ' + self.esc(current?.name ?? 'view') : 'make passlink with ' + self.roleLabel(role)}</button></div></form>`;
+            <button type="submit" class="hub-btn hub-btn--main" data-link-submit ${(view ? !current : !self._shareRole) ? 'disabled' : ''}>${view ? 'copy link to ' + self.esc(current?.name ?? 'view') : 'make passlink with ' + self.roleLabel(role)}</button></div></form>`;
       }
     choose-link: |
       (self, kind, focus) => {

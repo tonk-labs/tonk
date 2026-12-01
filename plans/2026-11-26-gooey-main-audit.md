@@ -128,7 +128,7 @@ bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay sepa
 
 - Preserve 12-word recovery without an email address. A packaged Chrome test created a recovery phrase and used it to sign in from a fresh browser.
 - New remotely shared spaces should automatically receive a non-expiring write passlink. Local-only creation is outside that requirement.
-- Each minted view URL must have its own revocation identity. Removing one must leave separately minted URLs for the same view usable. Opening a view link alone grants no write access.
+- A view link is the ordinary address of a view. Copying it leaves access unchanged. Passlinks grant access and each has its own durable revocation target. Recovering the full bearer URL for later copying is tracked separately in H04.
 - Giving an agent a passlink should join it directly within the authority conveyed by the link and show a receipt with Leave. Signed-out access must be scoped to the chat.
 - ChatGPT is the first acceptance host for signed-out guest joins. Its tool calls can carry an anonymized conversation identifier in `_meta["openai/session"]`. The MCP transport session is distinct. End-to-end acceptance requires granting a space in one real chat, proving a second chat cannot read or write it, and showing Leave drops the first chat's access. Host authentication and chat correlation are separate requirements. See the [ChatGPT tool metadata reference](https://developers.openai.com/plugins/reference) and [MCP client authentication guidance](https://developers.openai.com/plugins/build/auth).
 - Defer choosing a desktop destination for saved chats and address-book entries. The desktop migration that would displace those records remains open.
@@ -379,14 +379,10 @@ stay as it is; a significant rewrite is not presumed necessary in that case.
   local-only/unactivated spaces explicitly; do not silently add remote sharing.
   Depends on H04 and the access contract in D05.
 
-- [ ] **H06 — Reconcile managed view links with copied view addresses. P1, L, Mismatch.**
-  Gooey: HUB lists passlinks and views together, each with copy/remove; a view
-  grants no access. Main: `space-links.copy-view` copies a concrete route;
-  `rows` lists invitations and agent connections rather than saved view links.
-  Decide whether a view link is a managed record or just a URL, and how it relates
-  to existing publication. Then implement consistent list/create/remove behavior.
-  Accept that sharing a view address cannot silently grant write access, and that
-  removal promises only the access/URL effect the backend can enforce. Depends on D05.
+- [x] **H06 — Copy the ordinary view address. Resolved by product decision.**
+  The hub copies the selected view’s route. Recipients use existing access or
+  the space’s public observer access. The mock’s remove action for a view is
+  intentionally omitted. Individual revocation applies to passlinks.
 
 - [ ] **H07 — Complete hub undo instead of just showing receipts. P1, L, Gap.**
   Gooey: HUB receipts for create, duplicate, rename, name changes and link changes
