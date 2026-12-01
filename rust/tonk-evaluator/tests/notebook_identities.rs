@@ -418,7 +418,10 @@ async fn the_notebook_keeps_its_unpinned_concepts_and_moves_most_rules() {
     assert_eq!(fated.yaml_only, BTreeSet::new());
     // `element/method`'s keyed attribute: the YAML declares the methods
     // in core's `element`, which `notebook.yaml` reads and does not declare.
-    assert_eq!(fated.notation_only, set(&["xyz.tonk.element.method/[symbol]"]));
+    assert_eq!(
+        fated.notation_only,
+        set(&["xyz.tonk.element.method/[symbol]"])
+    );
     let restated: BTreeSet<String> = fated
         .kept
         .iter()
