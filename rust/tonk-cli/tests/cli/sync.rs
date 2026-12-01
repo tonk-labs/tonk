@@ -392,7 +392,7 @@ mod when_a_remote_accepts_but_never_answers {
     }
 
     #[test]
-    fn eval_flushes_its_local_receipt_before_a_timed_out_push_finishes() {
+    fn eval_queues_its_push_and_a_later_command_reports_it_failed() {
         let state = tempfile::tempdir().expect("isolated CLI state");
         let created = run(state.path(), &["space", "new", "demo"]);
         assert!(
@@ -469,14 +469,11 @@ mod when_a_remote_accepts_but_never_answers {
                 .any(|line| line.starts_with("revision-after:")),
             "receipt must name the durable local revision: {receipt_lines:?}"
         );
-        assert!(
-            child.try_wait().expect("inspect in-flight push").is_none(),
-            "eval exited before the observed receipt could precede its blocked push"
-        );
-
-        let status = wait_for_exit(&mut child, Duration::from_secs(6)).unwrap_or_else(|| {
+        // The push goes out in the daemon's background sync, so the eval
+        // ends with its local commit, long before the push's deadline.
+        let status = wait_for_exit(&mut child, Duration::from_secs(2)).unwrap_or_else(|| {
             terminate(&mut child);
-            panic!("eval did not exit after its configured remote deadlines")
+            panic!("eval waited for its push instead of queueing it")
         });
         let mut stderr = String::new();
         child
@@ -486,13 +483,32 @@ mod when_a_remote_accepts_but_never_answers {
             .read_to_string(&mut stderr)
             .expect("read eval stderr");
         let stdout = stdout_reader.join().expect("join eval stdout reader");
-
         assert!(status.success(), "stderr: {stderr}");
         assert!(stdout.contains("revision-after:"), "{stdout}");
-        assert!(stderr.contains("local eval was saved"), "{stderr}");
-        assert!(stderr.contains("remote outcome may be unknown"), "{stderr}");
-        assert!(stderr.contains("`tonk push`"), "{stderr}");
-        assert!(stderr.contains("do not repeat the eval"), "{stderr}");
+        assert!(!stderr.contains("push failed"), "{stderr}");
+
+        // The background sync (its pull, then its push) fails at the remote
+        // deadline; the next command against the space says so, and how to
+        // recover without repeating the eval.
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let warned = loop {
+            let output = tonk_cmd(state.path(), &["eval", "-c", "attribute:\n  the: ?the"])
+                .env("TONK_REMOTE_TIMEOUT_SECONDS", "2")
+                .output()
+                .expect("tonk binary runs");
+            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+            if stderr.contains("background sync failed") {
+                break stderr;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no command reported the failed sync: {stderr}"
+            );
+            thread::sleep(Duration::from_millis(200));
+        };
+        assert!(warned.contains("local writes are saved"), "{warned}");
+        assert!(warned.contains("`tonk push`"), "{warned}");
+        let _ = run(state.path(), &["daemon", "stop"]);
     }
 }
 

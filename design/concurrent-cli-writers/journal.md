@@ -542,3 +542,39 @@ overridable with `TONK_DAEMON_IDLE_SECS`? Irakli: "yes, 5 minutes is fine
 and env variable sounds like a good choice."
 
 **Decided.** 300 s, overridable with `TONK_DAEMON_IDLE_SECS`, as built.
+
+## 2026-12-01, Redirected: everything through the daemon
+
+**Asked.** Irakli, relayed, on #1388 as first built: "Why not activate use
+daemon? I already asked you for porting what sapling does, instead you do
+daemon that is under utilized and provides no meaningful improvement." The
+relayed brief: port sapling's lifecycle; make the daemon the default path
+for every command that opens a space, reads and writes, inline, files and
+stdin, with or without sync; move sync into it (BUG-372); find where the
+~15 ms between `tonk --version` (~4 ms) and a warm commit in the daemon
+(~8 ms) goes, and reach a warm write p50 of 15 ms or less against ~35 ms
+cold, on the release build as well as dev. Then: "You don't have to port
+all of the sapling, but general architecture is what I was hinting at.
+Everything talking to daemon not some thing here somethings there and what
+not." Relayed with it: the daemon is the only process that opens storage,
+writes and syncs; in-process is the fallback and runs the same code; any
+command that cannot go through the daemon is listed with the reason.
+
+**Learned.** The first build answered a narrower question than was asked:
+the brief's "keep the space open between commands" was read as "serve the
+commands where that is easy". Profiling the first build's warm path
+(strace, dev): before the client wrote to the socket it had opened the
+profile and built an HTTP client (reading the CA bundle twice) for
+telemetry, even with `DO_NOT_TRACK=1`, and read the registry; the daemon
+then did the same telemetry work again per request.
+
+**Decided.** [Lifecycle](design-daemon-lifecycle.md): sapling's, ported.
+[Wire](design-daemon-discovery.md): the client passes its arguments,
+working directory, environment and its three standard descriptors; the
+daemon runs the same `run(argv)` the fallback runs. [Scope](design-daemon-scope.md):
+every command but `help`, `daemon`, `telemetry` and `update`.
+[Threads](design-daemon-threads.md): a thread per command on one runtime,
+after a background pull deadlocked the single-threaded daemon on the
+account-session lock. [Sync](design-daemon-sync.md): pulls fetch and
+rebase with no turn held and take the turn only to swap the head; whether
+a write waits for its push is asked of Irakli.

@@ -1357,7 +1357,7 @@ async fn publication_stage<T>(
 #[cfg(feature = "integration-tests")]
 fn inject_failure_after(stage: PublicationStage) -> std::result::Result<(), PublicationError> {
     const ENV: &str = "TONK_TEST_SPACE_NEW_FAIL_STAGE";
-    if std::env::var(ENV).ok().as_deref() == Some(stage.as_str()) {
+    if crate::invocation::var(ENV).ok().as_deref() == Some(stage.as_str()) {
         return Err(PublicationError {
             stage,
             source: anyhow::anyhow!(

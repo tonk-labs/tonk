@@ -19,3 +19,21 @@ Decided 2026-11-30 (agent): C. The request is one JSON line: the sources
 auto-sync is on; the answer is one JSON line with stdout, stderr and the exit
 code. A command whose sources the daemon cannot read the same way (stdin,
 the bundled library), or that is bound to a connection, runs in-process.
+
+## Superseded 2026-12-01
+
+With every command going through the daemon (Irakli: "Everything talking
+to daemon"), what crosses the socket is no longer one eval but any command.
+
+| criterion \ approach | A. Sapling's wire: typed HTTP routes on the socket, the client renders the answer | B. The client sends its arguments, working directory and environment and passes its stdin, stdout and stderr (`SCM_RIGHTS`); the daemon runs the same command code against them and answers the exit code | C. As B, but output captured into the answer instead of passing descriptors |
+|---|---|---|---|
+| one code path for daemon and fallback | 🔴 a route and a client renderer per command, beside the in-process command | 🟢 the daemon and the fallback both run `run(argv)` | 🟢 as B |
+| commands covered | 🔴 each one ported by hand (some 25 commands) | 🟢 all | 🟢 all |
+| output order, streaming, terminals | 🟢 streamed bodies | 🟢 the command writes the client's own descriptors, through a writer thread per command so a slow reader holds up only its command; `is_terminal` answers for the client's | 🔴 nothing until the command ends; no terminal |
+| prompts (`tonk space rm`) | 🔴 a route of its own | 🟢 the client's stdin | 🔴 no stdin |
+| what it costs | the routes | 🟡 everything a command reads from "the process" goes through `invocation`: print macros, stdio, `var`, `current_dir`, relative paths; `process::exit` ends only the command | 🟡 as B, less stdin |
+| socket path | sapling: one runtime directory per user | 🟢 the private runtime directory; the socket named by a hash of what selects the profile (`HOME`, `XDG_DATA_HOME`, `TONK_SPACES_STATE`, `TONK_UNSAFE_ALLOW_DEVICE_ROOT`) | as B |
+
+Decided 2026-12-01 (agent): B. The first build's socket under the space's
+directory also ran into the length limit in practice: a scratch directory's
+site path made it fall back to in-process silently.

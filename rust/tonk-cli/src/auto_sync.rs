@@ -6,6 +6,13 @@
 //! after. This makes data reach the remote without anyone running
 //! `tonk push` by hand.
 //!
+//! In the daemon, sync runs beside the commands instead of inside them
+//! ([`Worker`]): a write returns once it is committed locally, its push is
+//! queued and goes out when writers fall quiet (or within
+//! [`PUSH_DELAY`] while they don't), and the upstream is pulled in the
+//! background. A pull fetches and rebases with no turn held and takes the
+//! branch's turn only to swap the head ([`crate::sync::pull`]).
+//!
 //! Escape hatch: `--no-sync` on the command, or the `TONK_NO_SYNC`
 //! environment variable. A branch with no upstream is a silent skip
 //! (tonk's pre-auto-sync behavior). Sync failures are warnings on
@@ -27,7 +34,7 @@ pub const NO_SYNC_ENV: &str = "TONK_NO_SYNC";
 /// [`NO_SYNC_ENV`] is set to a value other than empty / `0` /
 /// `false` / `no`.
 pub fn enabled(no_sync_flag: bool) -> bool {
-    !no_sync_flag && !env_value_opts_out(std::env::var(NO_SYNC_ENV).ok().as_deref())
+    !no_sync_flag && !env_value_opts_out(crate::invocation::var(NO_SYNC_ENV).ok().as_deref())
 }
 
 /// Whether an opt-out environment variable's value actually opts out.
@@ -62,7 +69,10 @@ impl<'a> WriteSession<'a> {
     /// Begin a write session, performing best-effort pull-before when enabled.
     pub async fn begin(site: &'a TonkSite, enabled: bool) -> Self {
         if enabled {
-            pull_before(site).await;
+            match Worker::current() {
+                Some(worker) if worker.begin(site) => {}
+                _ => pull_before(site).await,
+            }
         }
         Self { site, enabled }
     }
@@ -73,14 +83,22 @@ impl<'a> WriteSession<'a> {
     /// directory work. Failures are retained in [`SyncReport`] so the caller
     /// can name the durable local action accurately.
     pub async fn finish(self, committed: bool) -> SyncReport {
+        if self.enabled
+            && let Some(worker) = Worker::current()
+        {
+            worker.end(self.site);
+        }
         if !committed {
             return SyncReport::default();
         }
 
-        let (push_status, push) = if self.enabled {
-            push_after(self.site).await
-        } else {
-            ("disabled", None)
+        let (push_status, push) = match (self.enabled, Worker::current()) {
+            (true, Some(worker)) => match worker.queue_push(self.site) {
+                Some(queued) => queued,
+                None => push_after(self.site).await,
+            },
+            (true, None) => push_after(self.site).await,
+            (false, _) => ("disabled", None),
         };
         let account_directory = crate::account_spaces::record_current(self.site)
             .await
@@ -257,6 +275,294 @@ async fn push_after(site: &TonkSite) -> (&'static str, Option<SyncError>) {
 
 fn warn(op: &str, err: &SyncError) {
     eprintln!("warning: auto-sync {op} failed: {err}");
+}
+
+/// How long writers must have been quiet before a queued push goes out,
+/// so a burst of writes goes up as one push.
+pub const PUSH_SETTLE: std::time::Duration = std::time::Duration::from_millis(25);
+/// The longest a queued push waits for writers to fall quiet: under
+/// continuous writes, pushes interleave with them.
+pub const PUSH_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long a pull stays fresh: a command that syncs asks for one when the
+/// last is older.
+pub const PULL_FRESH: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long after a failure the worker tries again.
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+
+static WORKER: std::sync::OnceLock<std::sync::Arc<Worker>> = std::sync::OnceLock::new();
+
+/// One space's sync state in the daemon.
+struct Entry {
+    site: std::sync::Arc<TonkSite>,
+    /// Commands writing to it now.
+    writing: usize,
+    /// When the last write ended.
+    last_write: std::time::Instant,
+    /// When a push was first queued and not yet sent.
+    push_since: Option<std::time::Instant>,
+    /// A pull was asked for.
+    pull_wanted: bool,
+    last_pull: Option<std::time::Instant>,
+    /// Nothing is tried before this, after a failure.
+    retry_at: Option<std::time::Instant>,
+    /// A failure not yet told to a command against this space.
+    failure: Option<String>,
+    /// The working directory and environment of the last command that
+    /// synced this space: its remote deadline and settings govern the
+    /// work it left behind.
+    environment: Environment,
+}
+
+/// The daemon's sync: queued pushes and background pulls for every space
+/// its commands sync, run beside the commands.
+pub struct Worker {
+    entries: std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Entry>>,
+    wake: tokio::sync::Notify,
+    running: std::sync::atomic::AtomicUsize,
+}
+
+impl Worker {
+    /// The worker of the daemon this command runs in, if it does.
+    fn current() -> Option<std::sync::Arc<Worker>> {
+        if !crate::invocation::is_remote() {
+            return None;
+        }
+        WORKER.get().cloned()
+    }
+
+    fn with_entry<R>(&self, site: &TonkSite, f: impl FnOnce(&mut Entry) -> R) -> Option<R> {
+        let mut entries = self.entries.lock().expect("sync entries");
+        if !entries.contains_key(&site.root) {
+            let shared = crate::daemon::sites::find(&site.root)?;
+            entries.insert(
+                site.root.clone(),
+                Entry {
+                    site: shared,
+                    writing: 0,
+                    last_write: std::time::Instant::now(),
+                    push_since: None,
+                    pull_wanted: false,
+                    last_pull: None,
+                    retry_at: None,
+                    failure: None,
+                    environment: None,
+                },
+            );
+        }
+        entries.get_mut(&site.root).map(f)
+    }
+
+    /// A command that syncs starts against `site`: tell it of a failure
+    /// the worker met since the last one, and pull if the last pull is
+    /// stale.
+    fn begin(&self, site: &TonkSite) -> bool {
+        let failure = self.with_entry(site, |entry| {
+            entry.writing += 1;
+            entry.environment = crate::invocation::environment();
+            if entry.last_pull.is_none_or(|at| at.elapsed() >= PULL_FRESH) {
+                entry.pull_wanted = true;
+            }
+            entry.failure.take()
+        });
+        if let Some(Some(failure)) = &failure {
+            eprintln!(
+                "warning: background sync failed: {failure}; local writes are saved. \
+                 Inspect with `tonk status`, then retry with `tonk push`."
+            );
+        }
+        self.wake.notify_one();
+        failure.is_some()
+    }
+
+    fn end(&self, site: &TonkSite) {
+        self.with_entry(site, |entry| {
+            entry.writing = entry.writing.saturating_sub(1);
+            entry.last_write = std::time::Instant::now();
+        });
+        self.wake.notify_one();
+    }
+
+    /// Queue a push of `site`'s committed head.
+    /// `None` for a space the daemon does not keep open (one bound to a
+    /// connection): nothing would push it later, so the command does.
+    fn queue_push(&self, site: &TonkSite) -> Option<(&'static str, Option<SyncError>)> {
+        self.with_entry(site, |entry| {
+            entry.push_since.get_or_insert_with(std::time::Instant::now);
+        })?;
+        self.wake.notify_one();
+        Some(("queued", None))
+    }
+
+    /// The next piece of work that is due, if any.
+    fn due(&self) -> Option<(std::sync::Arc<TonkSite>, Job, Environment)> {
+        let now = std::time::Instant::now();
+        let entries = self.entries.lock().expect("sync entries");
+        for (root, entry) in entries.iter() {
+            if entry.retry_at.is_some_and(|at| now < at) {
+                continue;
+            }
+            if let Some(since) = entry.push_since {
+                let quiet = entry.writing == 0 && entry.last_write.elapsed() >= PUSH_SETTLE;
+                if quiet || since.elapsed() >= PUSH_DELAY {
+                    return Some((
+                        entry.site.clone(),
+                        Job::Push(root.clone()),
+                        entry.environment.clone(),
+                    ));
+                }
+            }
+            if entry.pull_wanted {
+                return Some((
+                    entry.site.clone(),
+                    Job::Pull(root.clone()),
+                    entry.environment.clone(),
+                ));
+            }
+        }
+        None
+    }
+
+    async fn work(&self, site: &TonkSite, job: Job) {
+        self.running
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let failure = match &job {
+            Job::Push(root) => {
+                // Pushes what is committed now: writes after this one are
+                // queued again.
+                self.with_root(root, |entry| entry.push_since = None);
+                if let Ok(session) = site.branch().await {
+                    let _ = session.handle().refresh(&site.operator).await;
+                }
+                match push_after(site).await {
+                    (_, None) => None,
+                    (_, Some(error)) => {
+                        self.with_root(root, |entry| {
+                            entry.push_since.get_or_insert_with(std::time::Instant::now);
+                        });
+                        Some(format!("push: {error}"))
+                    }
+                }
+            }
+            Job::Pull(root) => {
+                self.with_root(root, |entry| {
+                    entry.pull_wanted = false;
+                    entry.last_pull = Some(std::time::Instant::now());
+                });
+                match sync::pull(site).await {
+                    Ok(_) | Err(SyncError::UpstreamNotConfigured { .. }) => None,
+                    Err(error) => Some(format!("pull: {error}")),
+                }
+            }
+        };
+        let root = match &job {
+            Job::Push(root) | Job::Pull(root) => root,
+        };
+        self.with_root(root, |entry| {
+            entry.retry_at = failure
+                .is_some()
+                .then(|| std::time::Instant::now() + RETRY_AFTER);
+            if failure.is_some() {
+                entry.failure = failure;
+            }
+        });
+        self.running
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn with_root(&self, root: &std::path::Path, f: impl FnOnce(&mut Entry)) {
+        if let Some(entry) = self.entries.lock().expect("sync entries").get_mut(root) {
+            f(entry);
+        }
+    }
+
+    /// Run due work, one piece at a time, until the daemon stops.
+    async fn work_forever(&self) {
+        loop {
+            match self.due() {
+                Some((site, job, Some((cwd, env)))) => {
+                    match crate::invocation::Invocation::detached(cwd, env) {
+                        Ok(invocation) => invocation.scope(self.work(&site, job)).await,
+                        Err(_) => self.work(&site, job).await,
+                    }
+                }
+                Some((site, job, None)) => self.work(&site, job).await,
+                None => {
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_millis(20),
+                        self.wake.notified(),
+                    )
+                    .await;
+                }
+            }
+        }
+    }
+}
+
+type Environment = Option<(
+    std::path::PathBuf,
+    std::collections::HashMap<std::ffi::OsString, std::ffi::OsString>,
+)>;
+
+enum Job {
+    Push(std::path::PathBuf),
+    Pull(std::path::PathBuf),
+}
+
+/// The sync work a daemon carries on between commands (see
+/// [`crate::daemon::Background`]).
+pub fn background() -> std::sync::Arc<dyn crate::daemon::Background> {
+    WORKER
+        .get_or_init(|| {
+            std::sync::Arc::new(Worker {
+                entries: Default::default(),
+                wake: tokio::sync::Notify::new(),
+                running: std::sync::atomic::AtomicUsize::new(0),
+            })
+        })
+        .clone()
+}
+
+impl crate::daemon::Background for Worker {
+    fn run(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + '_>> {
+        Box::pin(self.work_forever())
+    }
+
+    fn pending(&self) -> bool {
+        // A push that failed waits for its retry, but does not keep an
+        // idle daemon up: the exit flush tries it once more.
+        self.running.load(std::sync::atomic::Ordering::SeqCst) > 0
+            || self
+                .entries
+                .lock()
+                .expect("sync entries")
+                .values()
+                .any(|entry| entry.push_since.is_some() && entry.retry_at.is_none())
+    }
+
+    fn flush(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + '_>> {
+        Box::pin(async move {
+            let queued: Vec<_> = self
+                .entries
+                .lock()
+                .expect("sync entries")
+                .values()
+                .filter(|entry| entry.push_since.is_some())
+                .map(|entry| (entry.site.clone(), entry.environment.clone()))
+                .collect();
+            for (site, environment) in queued {
+                match environment
+                    .and_then(|(cwd, env)| crate::invocation::Invocation::detached(cwd, env).ok())
+                {
+                    Some(invocation) => {
+                        let _ = invocation.scope(push_after(&site)).await;
+                    }
+                    None => {
+                        let _ = push_after(&site).await;
+                    }
+                }
+            }
+        })
+    }
 }
 
 #[cfg(test)]

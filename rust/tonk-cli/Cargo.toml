@@ -62,7 +62,8 @@ futures-util = { workspace = true }
 # The workspace enables `rustls-tls-native-roots` (see workspace Cargo.toml), so
 # those downloads trust the OS CA store and work behind TLS-intercepting proxies.
 reqwest = { workspace = true }
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["process", "net"] }
+libc = "0.2"
 ipld-core = { workspace = true }
 lsp-types = { workspace = true }
 os_info = { workspace = true }

@@ -7,7 +7,7 @@
 //! `guide`, `schema`, `migrate`) are read-only or one-shot setup
 //! helpers.
 
-use std::io::{IsTerminal as _, Read as _, Write as _};
+use std::io::Write as _;
 use std::path::PathBuf;
 
 use clap::{Args, CommandFactory as _, Parser, Subcommand};
@@ -30,6 +30,7 @@ use tonk_cli::sync::{self, SyncOutcome};
 use tonk_cli::transfer;
 use tonk_cli::views;
 use tonk_cli::{ExitCode, agents, context, guide, identity, schema, site};
+use tonk_cli::{eprint, eprintln, print, println};
 
 const CLI_INDEX: &str = "\
 usage: tonk [--space <name>] [-v] <command> [<args>]
@@ -108,16 +109,34 @@ struct Cli {
 /// Whether `--verbose` was passed; read by the error printers. A process
 /// global rather than a threaded parameter because errors are printed from
 /// dozens of leaf match arms that otherwise never see the parsed `Cli`.
+/// A path argument, resolved against the invoking process's working
+/// directory: the daemon runs commands from `/`.
+fn client_path(raw: &str) -> Result<PathBuf, std::convert::Infallible> {
+    Ok(tonk_cli::invocation::absolute(raw))
+}
+
 static VERBOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Subcommand, Debug)]
+enum DaemonCommand {
+    /// Run the daemon until it is idle (what a command starts).
+    Run,
+    /// Print the running daemon's state, or nothing when none runs.
+    Status,
+    /// Hold the daemon up until this command is interrupted.
+    Lease,
+    /// Stop the running daemon and wait until it has gone.
+    Stop,
+}
+
+#[derive(Subcommand, Debug)]
 enum Command {
-    /// Keep one space open and serve `tonk eval` from it (started by the CLI)
+    /// The process that runs space commands between invocations (started
+    /// by the CLI)
     #[command(hide = true)]
     Daemon {
-        /// The space's site directory.
-        #[arg(long)]
-        site: PathBuf,
+        #[command(subcommand)]
+        command: DaemonCommand,
     },
     /// Show help for a command or built-in guide
     #[command(hide = true)]
@@ -361,7 +380,7 @@ enum Command {
         #[arg(value_name = "ROUTE")]
         route: String,
         /// Write the HTML to this file instead of stdout.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", value_parser = client_path)]
         out: Option<PathBuf>,
     },
 
@@ -504,7 +523,7 @@ enum Command {
     )]
     Export {
         /// Write the CSV to this file instead of stdout.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", value_parser = client_path)]
         out: Option<PathBuf>,
         /// Branch to export (defaults to the active branch). Branches migrate
         /// separately, so an upgrade covers each in turn.
@@ -519,7 +538,7 @@ enum Command {
     #[command(hide = true, after_help = "Examples:\n  tonk import data.csv")]
     Import {
         /// The CSV file to read (`the,of,as,is,cause` columns).
-        #[arg(value_name = "PATH")]
+        #[arg(value_name = "PATH", value_parser = client_path)]
         file: PathBuf,
         /// Branch to import onto (defaults to the active branch).
         #[arg(long, value_name = "NAME")]
@@ -652,7 +671,7 @@ enum SpaceCommand {
         name: String,
         /// Store the site at this directory instead of the
         /// canonical location.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", value_parser = client_path)]
         site: Option<PathBuf>,
     },
 
@@ -770,7 +789,7 @@ enum SpaceCommand {
         /// an absolute path to clear an entry whose directory no
         /// longer exists — a vanished directory can't canonicalize,
         /// so a relative path never matches it.
-        #[arg(value_name = "PATH")]
+        #[arg(value_name = "PATH", value_parser = client_path)]
         path: Option<PathBuf>,
     },
 }
@@ -795,7 +814,7 @@ enum MigrateCommand {
     Carry {
         /// Explicit source `.carry/` directory. Default: walk up
         /// from `$PWD`.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", value_parser = client_path)]
         from: Option<PathBuf>,
 
         /// Move instead of copy. Atomic rename on the same
@@ -822,7 +841,7 @@ enum BlobCommand {
     )]
     Add {
         /// File to ingest.
-        #[arg(value_name = "FILE")]
+        #[arg(value_name = "FILE", value_parser = client_path)]
         file: PathBuf,
         /// Override the MIME type (default: inferred from extension).
         #[arg(long = "type", value_name = "MIME")]
@@ -890,7 +909,7 @@ enum ViewCommand {
         )]
         template: Option<String>,
         /// Read the template from a file instead.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", value_parser = client_path)]
         template_file: Option<PathBuf>,
         /// Which `show` facet to author (ui, directory, label, title).
         #[arg(long, value_enum, default_value_t = ViewKindArg::Detail)]
@@ -1223,39 +1242,173 @@ fn uses_active_space(command: &Command) -> bool {
     )
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() {
-    let cli = match Cli::try_parse() {
+fn main() {
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    // A space command goes to the daemon before this process opens
+    // anything: no runtime, telemetry, registry or profile.
+    if forwardable(&argv)
+        && let tonk_cli::daemon::Forwarded::Exited(code) = tonk_cli::daemon::forward(argv.clone())
+    {
+        std::process::exit(code);
+    }
+    if is_daemon_run(&argv) {
+        std::process::exit(run_daemon());
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("error: could not start the async runtime: {error}");
+            std::process::exit(ExitCode::IoError.into_raw());
+        }
+    };
+    let code = runtime.block_on(async {
+        if let Some(code) = daemon_command(&argv).await {
+            return code;
+        }
+        run(argv).await
+    });
+    std::process::exit(code);
+}
+
+/// Whether `argv` is a command the daemon runs: every command that
+/// touches a space or the profile. What stays here touches neither: help,
+/// the daemon's own commands, the telemetry setting, and `tonk update`,
+/// which replaces this binary (a newer build's commands then start a
+/// daemon of their own).
+fn forwardable(argv: &[std::ffi::OsString]) -> bool {
+    match Cli::try_parse_from(argv) {
+        Ok(Cli {
+            command: Some(command),
+            ..
+        }) => !matches!(
+            command,
+            Command::Help { .. }
+                | Command::Daemon { .. }
+                | Command::Telemetry { .. }
+                | Command::Update { .. }
+        ),
+        _ => false,
+    }
+}
+
+/// Whether `command` changes the profile or its account, so a daemon must
+/// not keep serving from what it opened before.
+fn changes_profile(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Identity { reset: true }
+            | Command::Join { .. }
+            | Command::Migrate { .. }
+            | Command::Space {
+                command: Some(
+                    SpaceCommand::Link { .. }
+                        | SpaceCommand::Transplant { .. }
+                        | SpaceCommand::Rm { .. }
+                ),
+                ..
+            }
+    )
+}
+
+fn is_daemon_run(argv: &[std::ffi::OsString]) -> bool {
+    matches!(
+        Cli::try_parse_from(argv),
+        Ok(Cli {
+            command: Some(Command::Daemon {
+                command: DaemonCommand::Run
+            }),
+            ..
+        })
+    )
+}
+
+/// Run the daemon on a runtime of several threads: each command runs on a
+/// thread of its own, driven by it.
+fn run_daemon() -> i32 {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(_) => return ExitCode::IoError.into_raw(),
+    };
+    let handler: tonk_cli::daemon::Handler = std::sync::Arc::new(|argv| Box::pin(run(argv)));
+    runtime.block_on(tonk_cli::daemon::run(
+        handler,
+        tonk_cli::auto_sync::background(),
+    ))
+}
+
+/// Run `tonk daemon …`, or `None` for any other command.
+async fn daemon_command(argv: &[std::ffi::OsString]) -> Option<i32> {
+    let Ok(Cli {
+        command: Some(Command::Daemon { command }),
+        ..
+    }) = Cli::try_parse_from(argv)
+    else {
+        return None;
+    };
+    Some(match command {
+        // Started before any runtime; see `run_daemon`.
+        DaemonCommand::Run => run_daemon(),
+        DaemonCommand::Status => {
+            if let Some(status) = tonk_cli::daemon::status() {
+                print!("{status}");
+            }
+            0
+        }
+        DaemonCommand::Lease => match tonk_cli::daemon::lease() {
+            Some(mut lease) => {
+                println!("leased");
+                let mut line = String::new();
+                let _ = std::io::Read::read_to_string(&mut lease, &mut line);
+                0
+            }
+            None => print_error("no daemon could be started").into_raw(),
+        },
+        DaemonCommand::Stop => match tonk_cli::daemon::stop() {
+            Ok(_) => 0,
+            Err(error) => print_error(format!("could not stop the daemon: {error}")).into_raw(),
+        },
+    })
+}
+
+/// Run one command, here or in the daemon for a client.
+async fn run(argv: Vec<std::ffi::OsString>) -> i32 {
+    let cli = match Cli::try_parse_from(&argv) {
         Ok(cli) => cli,
         Err(error) if error.to_string().to_ascii_lowercase().contains("spot") => {
             eprintln!(
                 "error: a retired space command or option was supplied; use `tonk space --help`"
             );
-            std::process::exit(ExitCode::ParseError.into_raw());
+            return ExitCode::ParseError.into_raw();
+        }
+        Err(error) if tonk_cli::invocation::is_remote() => {
+            if error.use_stderr() {
+                eprint!("{}", error.render());
+            } else {
+                print!("{}", error.render());
+            }
+            return error.exit_code();
         }
         Err(error) => error.exit(),
     };
     let Some(command) = cli.command else {
         print!("{CLI_INDEX}");
-        return;
+        return 0;
     };
-    if let Command::Daemon { site } = &command {
-        // Started detached by a command; nothing reads its output.
-        let code = match tonk_cli::daemon::serve(site).await {
-            Ok(()) => 0,
-            Err(_) => ExitCode::IoError.into_raw(),
-        };
-        std::process::exit(code);
-    }
     for (retired, replacement) in [
         ("TONK_SPOT", "TONK_SPACE"),
         ("TONK_SPOTS_STATE", "TONK_SPACES_STATE"),
     ] {
-        if std::env::var_os(retired).is_some() {
+        if tonk_cli::invocation::var_os(retired).is_some() {
             eprintln!(
                 "error: a retired space environment variable is set; unset it and use {replacement}"
             );
-            std::process::exit(ExitCode::ParseError.into_raw());
+            return ExitCode::ParseError.into_raw();
         }
     }
     VERBOSE.store(cli.verbose, std::sync::atomic::Ordering::Relaxed);
@@ -1265,7 +1418,10 @@ async fn main() {
     // a log rather than in a bounded timeout. `RUST_LOG` overrides the
     // filter; without it everything logs at debug — a trace that needs a
     // second variable to say anything is a trap.
-    if std::env::var_os("TONK_TRACE").is_some_and(|value| !value.is_empty() && value != "0") {
+    if !tonk_cli::invocation::is_remote()
+        && tonk_cli::invocation::var_os("TONK_TRACE")
+            .is_some_and(|value| !value.is_empty() && value != "0")
+    {
         let _ = tracing_log::LogTracer::init();
         let _ = tracing_subscriber::fmt()
             .with_env_filter(
@@ -1305,6 +1461,7 @@ async fn main() {
     // `command` is moved by the dispatch below, so ask now.
     let is_update = matches!(&command, Command::Update { .. });
     let report_active_space = uses_active_space(&command);
+    let retires = changes_profile(&command);
     let space = cli.space;
     let exit = match command {
         Command::Help { all, guides, name } => print_help(all, guides, name.as_deref()),
@@ -1420,6 +1577,10 @@ async fn main() {
     if exit != ExitCode::Success && report_active_space {
         print_active_space_context(space.as_deref());
     }
+    if retires {
+        // The daemon holds the old profile open.
+        tonk_cli::daemon::retire();
+    }
 
     let duration = started.elapsed();
 
@@ -1433,17 +1594,28 @@ async fn main() {
             tonk_cli::update::check().await;
         }
     };
-    match recorder {
-        Some(recorder) => {
-            tokio::join!(recorder.finish(exit, duration), check);
+    if tonk_cli::invocation::is_remote() {
+        // In the daemon the client is waiting on the exit code, and the
+        // telemetry flush and release check report nothing to it.
+        if let Some(recorder) = recorder {
+            tonk_cli::daemon::after_reply(Box::pin(recorder.finish(exit, duration))).await;
         }
-        None => check.await,
+        if !is_update {
+            tonk_cli::daemon::after_reply(Box::pin(tonk_cli::update::check())).await;
+        }
+    } else {
+        match recorder {
+            Some(recorder) => {
+                tokio::join!(recorder.finish(exit, duration), check);
+            }
+            None => check.await,
+        }
     }
     if !is_update {
         tonk_cli::update::nag();
     }
 
-    std::process::exit(exit.into_raw());
+    exit.into_raw()
 }
 
 /// `tonk identity` — report this device's profile DID and its root, or start
@@ -1514,7 +1686,7 @@ async fn agents_op(command: Option<AgentsCommand>, space: Option<&str>) -> ExitC
             } else {
                 claim.markdown
             };
-            let mut stdout = std::io::stdout().lock();
+            let mut stdout = tonk_cli::invocation::stdout();
             if let Err(err) = stdout.write_all(rendered.as_bytes()) {
                 return print_error(format!("failed to write stdout: {err}"));
             }
@@ -1522,13 +1694,17 @@ async fn agents_op(command: Option<AgentsCommand>, space: Option<&str>) -> ExitC
         }
         AgentsCommand::Set { path, write } => {
             let markdown = if path.as_os_str() == "-" {
-                let mut markdown = String::new();
-                if let Err(err) = std::io::stdin().read_to_string(&mut markdown) {
-                    return print_error(format!("could not read AGENTS.md from stdin: {err}"));
+                match tonk_cli::invocation::read_stdin_to_end()
+                    .await
+                    .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
+                {
+                    Ok(markdown) => markdown,
+                    Err(err) => {
+                        return print_error(format!("could not read AGENTS.md from stdin: {err}"));
+                    }
                 }
-                markdown
             } else {
-                match std::fs::read_to_string(&path) {
+                match std::fs::read_to_string(tonk_cli::invocation::absolute(&path)) {
                     Ok(markdown) => markdown,
                     Err(err) => {
                         return print_error(format!("could not read {}: {err}", path.display()));
@@ -1856,7 +2032,7 @@ async fn space_rm(
         // no one to read a warning addressed to a pipe, and
         // inspecting the site to write it means opening a repository
         // this command was never going to be allowed to delete.
-        if !std::io::stdin().is_terminal() {
+        if !tonk_cli::invocation::stdin().is_terminal() {
             return print_error(format!(
                 "refusing to delete '{name}': stdin is not a terminal, so the \
                  confirmation cannot be answered. Pass --yes to delete without \
@@ -1914,11 +2090,14 @@ async fn space_rm(
 /// resolve a confirmation nobody gave.
 fn confirm_by_name(name: &str) -> bool {
     print!("Type '{name}' to confirm: ");
-    if std::io::stdout().flush().is_err() {
+    if tonk_cli::invocation::stdout().flush().is_err() {
         return false;
     }
     let mut answer = String::new();
-    if std::io::stdin().read_line(&mut answer).is_err() {
+    if tonk_cli::invocation::stdin()
+        .read_line(&mut answer)
+        .is_err()
+    {
         return false;
     }
     answer.trim() == name
@@ -1945,44 +2124,6 @@ async fn eval(args: EvalArgs, space: Option<&str>) -> ExitCode {
     // auto-sync off so a preview can't pull the remote in either.
     let sync = !args.dry_run && auto_sync::enabled(args.no_sync);
 
-    // An inline document with auto-sync off goes to the space's daemon,
-    // which keeps the space open between commands. Anything it cannot
-    // answer runs here, ordered by the same per-branch turn.
-    if !sync
-        && tonk_cli::daemon::enabled()
-        && let [Source::Inline(text)] = sources.as_slice()
-        && let Some(root) = daemon_site(space)
-    {
-        let request = tonk_cli::daemon::Request::eval(
-            text.clone(),
-            args.json,
-            args.quiet,
-            args.dry_run,
-            args.home.clone(),
-        );
-        match tonk_cli::daemon::call(&root, &request).await {
-            Ok(response) => {
-                let mut stdout = std::io::stdout().lock();
-                if let Err(e) = stdout
-                    .write_all(response.stdout.as_bytes())
-                    .and_then(|()| stdout.flush())
-                {
-                    return print_error(format!("failed to write stdout: {e}"));
-                }
-                drop(stdout);
-                eprint!("{}", response.stderr);
-                return exit_code_from_raw(response.code);
-            }
-            Err(tonk_cli::daemon::CallError::Lost(why)) => {
-                return print_error(format!(
-                    "the space's daemon did not answer ({why}). If this was a write, \
-                     query before repeating it."
-                ));
-            }
-            Err(tonk_cli::daemon::CallError::Unavailable) => {}
-        }
-    }
-
     let (_, site) = match open_selected(space).await {
         Ok(opened) => opened,
         Err(code) => return code,
@@ -1990,7 +2131,7 @@ async fn eval(args: EvalArgs, space: Option<&str>) -> ExitCode {
     let session = auto_sync::WriteSession::begin(&site, sync).await;
     match tonk_cli::eval::run_documents(&site, sources, options).await {
         Ok(outcome) => {
-            let mut stdout = std::io::stdout().lock();
+            let mut stdout = tonk_cli::invocation::stdout();
             if let Err(e) = stdout.write_all(outcome.stdout.as_bytes()) {
                 return print_error(format!("failed to write stdout: {e}"));
             }
@@ -2028,7 +2169,7 @@ fn resolve_source(args: &EvalArgs) -> Result<Vec<Source>, String> {
         [] => {
             // Reading from a tty would block forever — surface a
             // helpful error instead.
-            if std::io::stdin().is_terminal() {
+            if tonk_cli::invocation::stdin().is_terminal() {
                 Err("no document supplied: pass `-c <doc>`, a file path, or pipe stdin".to_owned())
             } else {
                 Ok(vec![Source::Stdin])
@@ -2040,7 +2181,7 @@ fn resolve_source(args: &EvalArgs) -> Result<Vec<Source>, String> {
                 if path == "-" {
                     Err("`-` (stdin) cannot be combined with file paths".to_owned())
                 } else {
-                    Ok(Source::File(PathBuf::from(path)))
+                    Ok(Source::File(tonk_cli::invocation::absolute(path)))
                 }
             })
             .collect(),
@@ -2732,7 +2873,7 @@ async fn blob_op(command: Option<BlobCommand>, json: bool, space: Option<&str>) 
             }
         }
         Some(BlobCommand::Cat { reference }) => {
-            let mut stdout = tokio::io::stdout();
+            let mut stdout = tonk_cli::invocation::stdout();
             match blob::cat(&site, &reference, &mut stdout).await {
                 Ok(_) => ExitCode::Success,
                 Err(err) => print_coded(err),
@@ -3356,7 +3497,7 @@ async fn finish_scoped_connection(
 
 /// `tonk migrate account` — drain the legacy certificate store.
 async fn migrate(from: Option<PathBuf>, do_move: bool) -> ExitCode {
-    let cwd = match std::env::current_dir() {
+    let cwd = match tonk_cli::invocation::current_dir() {
         Ok(p) => p,
         Err(e) => return print_error(format!("could not determine current directory: {e}")),
     };
@@ -3427,7 +3568,7 @@ async fn query_op(
 
     match data_ops::query_filtered(&site, &concept, json, &filters).await {
         Ok(text) => {
-            let mut stdout = std::io::stdout().lock();
+            let mut stdout = tonk_cli::invocation::stdout();
             if let Err(e) = stdout.write_all(text.as_bytes()) {
                 return print_error(format!("failed to write stdout: {e}"));
             }
@@ -3447,7 +3588,7 @@ async fn get_op(concept: String, entity: String, json: bool, space: Option<&str>
 
     match data_ops::get(&site, &concept, &entity, json).await {
         Ok(text) => {
-            let mut stdout = std::io::stdout().lock();
+            let mut stdout = tonk_cli::invocation::stdout();
             if let Err(e) = stdout.write_all(text.as_bytes()) {
                 return print_error(format!("failed to write stdout: {e}"));
             }
@@ -3649,7 +3790,7 @@ async fn show_op(
 }
 
 fn write_stdout(text: &str) -> ExitCode {
-    let mut stdout = std::io::stdout().lock();
+    let mut stdout = tonk_cli::invocation::stdout();
     match stdout.write_all(text.as_bytes()) {
         Ok(()) => ExitCode::Success,
         Err(error) => print_error(format!("failed to write stdout: {error}")),
@@ -3715,7 +3856,7 @@ async fn assert_cmd(concept: Option<String>, rest: Vec<String>, space: Option<&s
 
     match data_ops::assert_op(&site, &concept, entity.as_deref(), &argv).await {
         Ok(text) => {
-            let mut stdout = std::io::stdout().lock();
+            let mut stdout = tonk_cli::invocation::stdout();
             if let Err(e) = stdout.write_all(text.as_bytes()) {
                 return print_error(format!("failed to write stdout: {e}"));
             }
@@ -3750,7 +3891,7 @@ async fn retract_op(
     .await
     {
         Ok(text) => {
-            let mut stdout = std::io::stdout().lock();
+            let mut stdout = tonk_cli::invocation::stdout();
             if let Err(e) = stdout.write_all(text.as_bytes()) {
                 return print_error(format!("failed to write stdout: {e}"));
             }
@@ -3785,7 +3926,7 @@ async fn concept_op(command: Option<ConceptCommand>, json: bool, space: Option<&
             .await
             {
                 Ok(text) => {
-                    let mut stdout = std::io::stdout().lock();
+                    let mut stdout = tonk_cli::invocation::stdout();
                     if let Err(e) = stdout.write_all(text.as_bytes()) {
                         return print_error(format!("failed to write stdout: {e}"));
                     }
@@ -3847,7 +3988,7 @@ async fn view_op(command: Option<ViewCommand>, json: bool, space: Option<&str>) 
             .await
             {
                 Ok(text) => {
-                    let mut stdout = std::io::stdout().lock();
+                    let mut stdout = tonk_cli::invocation::stdout();
                     if let Err(e) = stdout.write_all(text.as_bytes()) {
                         return print_error(format!("failed to write stdout: {e}"));
                     }
@@ -3898,7 +4039,7 @@ async fn element_op(command: Option<ElementCommand>, json: bool, space: Option<&
                     Ok(pair) => pair,
                     Err(message) => return print_error(message),
                 };
-                match tokio::fs::read_to_string(&path).await {
+                match tokio::fs::read_to_string(tonk_cli::invocation::absolute(&path)).await {
                     Ok(text) => methods.push((name, text)),
                     Err(e) => {
                         return print_error(format!("could not read method file {path}: {e}"));
@@ -3939,7 +4080,7 @@ async fn element_op(command: Option<ElementCommand>, json: bool, space: Option<&
             .await
             {
                 Ok(text) => {
-                    let mut stdout = std::io::stdout().lock();
+                    let mut stdout = tonk_cli::invocation::stdout();
                     if let Err(e) = stdout.write_all(text.as_bytes()) {
                         return print_error(format!("failed to write stdout: {e}"));
                     }
@@ -4001,7 +4142,7 @@ async fn home_op(
 
     match data_ops::home(&site, &models, write.options(notation)).await {
         Ok(text) => {
-            let mut stdout = std::io::stdout().lock();
+            let mut stdout = tonk_cli::invocation::stdout();
             if let Err(e) = stdout.write_all(text.as_bytes()) {
                 return print_error(format!("failed to write stdout: {e}"));
             }
@@ -4043,7 +4184,7 @@ fn telemetry_op(action: Option<TelemetryAction>) -> ExitCode {
     match action.unwrap_or(TelemetryAction::Status) {
         TelemetryAction::Status => {
             let settings = telemetry::load();
-            let env_off = tonk_analytics::env_opt_out(|key| std::env::var(key).ok());
+            let env_off = tonk_analytics::env_opt_out(|key| tonk_cli::invocation::var(key).ok());
             let has_key = tonk_analytics::api_key().is_some();
             let effective = settings.enabled && !env_off && has_key;
             println!("telemetry: {}", if effective { "on" } else { "off" });
@@ -4134,37 +4275,12 @@ fn print_coded(error: impl tonk_cli::Coded) -> ExitCode {
 /// binding map. A cwd the OS refuses to report (deleted out from
 /// under the process) is not fatal when --space or TONK_SPACE names
 /// the active space.
-/// The site a daemon may serve for this command's space: the one
-/// `open_selected` would open, unless it is opened through a connection
-/// binding, which runs in-process.
-fn daemon_site(flag: Option<&str>) -> Option<PathBuf> {
-    let store = tonk_cli::space::SpaceStore::open().ok()?;
-    let env = space_from_environment();
-    let cwd = working_directory();
-    let resolved = store.resolve(flag, env.as_deref(), cwd.as_deref()).ok()?;
-    match selected_connection_binding(&store, &resolved) {
-        Ok(None) => Some(resolved.site),
-        _ => None,
-    }
-}
-
-/// The [`ExitCode`] a daemon reported, by its number.
-fn exit_code_from_raw(raw: i32) -> ExitCode {
-    match raw {
-        0 => ExitCode::Success,
-        1 => ExitCode::ParseError,
-        2 => ExitCode::AnalyzeError,
-        3 => ExitCode::CommitError,
-        _ => ExitCode::IoError,
-    }
-}
-
 fn working_directory() -> Option<PathBuf> {
-    std::env::current_dir().ok()
+    tonk_cli::invocation::current_dir().ok()
 }
 
 fn space_from_environment() -> Option<String> {
-    std::env::var(tonk_cli::space::SPACE_ENV)
+    tonk_cli::invocation::var(tonk_cli::space::SPACE_ENV)
         .ok()
         .filter(|value| !value.is_empty())
 }
@@ -4193,7 +4309,7 @@ fn print_active_space_context(flag: Option<&str>) {
 /// into the binding map — it never locates site data.
 async fn open_selected(
     flag: Option<&str>,
-) -> Result<(tonk_cli::space::Resolved, site::TonkSite), ExitCode> {
+) -> Result<(tonk_cli::space::Resolved, std::sync::Arc<site::TonkSite>), ExitCode> {
     let store = match tonk_cli::space::SpaceStore::open() {
         Ok(store) => store,
         Err(err) => return Err(print_failure(err)),
@@ -4211,8 +4327,14 @@ async fn open_selected(
     if let Some(binding) = binding {
         return tonk_cli::connections::open_bound(&resolved.site, &binding, store)
             .await
-            .map(|site| (resolved, site))
+            .map(|site| (resolved, std::sync::Arc::new(site)))
             .map_err(print_failure);
+    }
+    // The daemon keeps the spaces its commands open.
+    let remote = tonk_cli::invocation::is_remote();
+    let registry = store.registry_path();
+    if remote && let Some(site) = tonk_cli::daemon::sites::get(&resolved.site, &registry) {
+        return Ok((resolved, site));
     }
     let mut config = match site::default_config() {
         Ok(config) => config,
@@ -4234,7 +4356,13 @@ async fn open_selected(
         }
     }
     match site::TonkSite::open_with(&resolved.site, config).await {
-        Ok(site) => Ok((resolved, site)),
+        Ok(site) => {
+            let site = std::sync::Arc::new(site);
+            if remote {
+                tonk_cli::daemon::sites::put(&resolved.site, &registry, site.clone());
+            }
+            Ok((resolved, site))
+        }
         Err(err) => Err(print_error(format!(
             "could not open the active space: {err:#}"
         ))),

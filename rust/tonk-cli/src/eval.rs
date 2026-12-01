@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 
 use thiserror::Error;
-use tokio::io::AsyncReadExt as _;
 use tonk_evaluator::evaluate::{CommitSummary, EvaluateError, SyntaxEvaluateExt};
 use tonk_notation::{INLINE_LOCATION, Load, Parsed, Syntax, Url, expand, parse_at};
 
@@ -70,12 +69,11 @@ impl Source {
                 .await
                 .map_err(|e| EvalError::Io(format!("failed to read {}: {e}", path.display()))),
             Source::Stdin => {
-                let mut buf = String::new();
-                tokio::io::stdin()
-                    .read_to_string(&mut buf)
+                let bytes = crate::invocation::read_stdin_to_end()
                     .await
                     .map_err(|e| EvalError::Io(format!("failed to read stdin: {e}")))?;
-                Ok(buf)
+                String::from_utf8(bytes)
+                    .map_err(|e| EvalError::Io(format!("failed to read stdin: {e}")))
             }
         }
     }

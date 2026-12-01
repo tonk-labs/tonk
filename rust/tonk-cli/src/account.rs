@@ -766,11 +766,11 @@ pub async fn link_with_operator_observed(
         None => crate::space::SpaceStore::open().context("failed to locate account state")?,
     };
     {
-        let guard = crate::account_session::exclusive_transition_guard(&store)?;
+        let guard = crate::account_session::exclusive_transition_guard(&store).await?;
         crate::account_session::ensure_initialized(profile, operator, &guard).await?;
     }
     let state = {
-        let guard = crate::account_session::shared_remote_guard(&store)?;
+        let guard = crate::account_session::shared_remote_guard(&store).await?;
         crate::account_session::load_guarded(profile, operator, &guard).await?
     };
     if let Some(account) = state.active {
@@ -1101,7 +1101,9 @@ async fn freshen_account(
     store: &crate::space::SpaceStore,
     doing: &str,
 ) {
-    if std::env::var_os("TONK_OFFLINE").is_some_and(|value| !value.is_empty() && value != "0") {
+    if crate::invocation::var_os("TONK_OFFLINE")
+        .is_some_and(|value| !value.is_empty() && value != "0")
+    {
         return;
     }
     match tokio::time::timeout(
@@ -2265,7 +2267,9 @@ mod tests {
 
         assert_eq!(outcome.root_did, fixture.account.root_did);
         assert_no_browser_announcement(&mut announced);
-        let guard = crate::account_session::shared_remote_guard(&fixture.store).unwrap();
+        let guard = crate::account_session::shared_remote_guard(&fixture.store)
+            .await
+            .unwrap();
         let state = crate::account_session::load_guarded(&profile, &operator, &guard)
             .await
             .unwrap();

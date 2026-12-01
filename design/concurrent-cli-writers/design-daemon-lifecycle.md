@@ -22,3 +22,32 @@ directory, not a CLI space) and starts no process of its own; C takes B's
 proven pattern (lock, socket, build stamp) and adds what B lacks (auto-start,
 idle exit). If sapling becomes readable, A is the comparison to make before
 the daemon grows leases or more commands.
+
+## Superseded 2026-12-01
+
+Irakli, relayed, on #1388 as first built: "Why not activate use daemon? I
+already asked you for porting what sapling does, instead you do daemon that
+is under utilized and provides no meaningful improvement." Then: "You don't
+have to port all of the sapling, but general architecture is what I was
+hinting at. Everything talking to daemon not some thing here somethings
+there and what not." Sapling's source is now readable (reference copy on
+`research/concurrent-cli-writes-artifacts`, `sapling-reference/`, from
+`dialog-db/sapling` `af3c2fc`), so A can be cited.
+
+| criterion \ approach | A. Sapling's lifecycle, ported | C. The module as first built |
+|---|---|---|
+| one instance | 🟢 an `flock` instance lock in a private runtime directory (`$TONK_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/tonk`, else `$TMPDIR/tonk-<uid>`), mode 0700, owner checked; the lock alone says a daemon runs (`instance_lock.rs`) | an `flock` in the space's directory, one daemon per space |
+| one daemon per profile | 🟢 a second lock on the profile's directory itself, so two runtime directories never serve one profile (`data_lock.rs`); taken once the directory exists, so a refused command creates nothing | 🔴 none |
+| started by a command | 🟢 only a failed connect starts one: `/proc/self/exe` re-executed as `tonk daemon run`, `setsid` and a second fork, inherited descriptors close-on-exec, stdio `/dev/null`, cwd `/` (`auto_start.rs`); readiness is the next connect succeeding, backing off 2-250 ms for up to 10 s | `current_exe`, one `setsid`, a 2 s wait |
+| exits when idle | 🟢 no command or lease for the idle period (300 s, `TONK_DAEMON_IDLE_SECS`); a lease is a held connection (`lease.rs`); a status probe does not count | no request for the idle period |
+| stops cleanly | 🟢 socket removed first, queued connections answered "leaving", in-flight commands finish (5 s grace after a signal), queued pushes flushed, locks released last (`daemon.rs` stop) | socket removed, in-flight drained |
+| a newer build | 🟢 the client sends its build stamp; a daemon of another build answers "leaving", finishes what it runs and exits, and the client starts its own (sapling instead warns and keeps serving: a tonk build may change how data is read) | the same, under a per-build socket |
+| also leaves when | 🟢 its lock file or the profile's directory is replaced or removed (sapling handles neither; its PDDs name the wiped-runtime-directory case) | the space's directory is gone |
+
+Not ported: sapling's HTTP routes (see [discovery](design-daemon-discovery.md)),
+its workers, kernel and grants, the pidfd check of a lock's holder
+(`tonk daemon stop` signals the pid in the lock file once the lock is seen
+held), and the daemon's log files.
+
+Decided 2026-12-01 (Irakli, relayed): A, the architecture rather than the
+code.

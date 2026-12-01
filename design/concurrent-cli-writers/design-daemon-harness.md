@@ -14,3 +14,11 @@ cannot reach or start one within 2 s, or whose daemon does not answer,
 runs in-process with the per-branch lock as before; `TONK_DAEMON=0` turns
 the daemon off. A request the daemon received but did not answer is
 reported, not run again, since it may have committed.
+
+Updated 2026-12-01: with sapling's lifecycle, a client tries for up to
+10 s (longer than a daemon's longest stop, so one arriving as a daemon
+leaves reaches the next), but runs in-process at once when no daemon can
+be started (three starts that never took the instance lock, a spawn that
+failed, an unsafe runtime directory, a socket path too long) or another
+daemon holds the profile from another runtime directory. A command the
+daemon received but did not answer is still reported, not run again.
