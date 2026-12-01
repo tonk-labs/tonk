@@ -26,7 +26,7 @@ pub enum TransferError {
 
     /// The dialog export stream failed.
     #[error("export failed: {0}")]
-    Export(dialog_artifacts::DialogArtifactsError),
+    Export(dialog_corpus::DialogCorpusError),
 
     /// The dialog import / commit failed.
     #[error("import failed: {0}")]
@@ -147,7 +147,7 @@ async fn export_session(
             file.write_all(&buf).await?;
             file.flush().await?;
         }
-        Destination::Stdout => write_stdout(&mut tokio::io::stdout(), &buf).await?,
+        Destination::Stdout => write_stdout(&mut crate::invocation::stdout(), &buf).await?,
     }
     Ok(len)
 }

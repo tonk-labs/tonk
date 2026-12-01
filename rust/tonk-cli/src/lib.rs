@@ -32,6 +32,11 @@
 //! - [`telemetry`] — anonymous usage telemetry (PostHog), opt-out.
 //! - [`update`] — self-update: `tonk update` plus the release check.
 
+// First, so its print macros shadow std's in every module below: a command
+// the daemon runs writes to its client's streams.
+#[macro_use]
+pub mod invocation;
+
 pub mod account;
 mod account_authority;
 pub mod account_observability;
@@ -42,12 +47,14 @@ pub mod agents;
 pub mod authoring;
 pub mod auto_sync;
 pub mod blob;
+pub mod branches;
 /// A loopback callback server for browser authorization ceremonies.
 pub mod callback;
 pub mod connections;
 pub mod context;
 pub mod custody;
 pub mod customer;
+pub mod daemon;
 pub mod data;
 pub mod data_ops;
 pub mod deployment;
@@ -61,13 +68,17 @@ pub mod inventory;
 pub mod invite;
 pub mod join;
 pub mod listing;
+pub mod log;
 pub mod migrate;
 pub mod onboarding;
 pub mod output;
+pub mod queue;
 pub mod recovery;
 pub mod remote;
 pub mod remote_deadline;
 pub mod render;
+pub mod restore;
+pub mod revisions;
 pub mod schema;
 pub mod site;
 pub mod space;

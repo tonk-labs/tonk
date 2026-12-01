@@ -16,7 +16,7 @@
 //!   explicitly or by auto-sync.
 //! - **history formulas** answer `tonk query document/<formula>`.
 
-use dialog_artifacts::Changes;
+use dialog_corpus::Changes;
 use dialog_repository::Branch;
 use tonk_document::engine::Stamp;
 use tonk_document::{command, formula, session};

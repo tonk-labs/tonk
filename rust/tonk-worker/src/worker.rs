@@ -519,6 +519,10 @@ pub struct TonkShared {
     /// Shared across every profile's state, as the transition lock is:
     /// raised as a swap begins, so syncs give up their guard on the state.
     pub(crate) profile_swaps: crate::router::ProfileSwaps,
+    /// Held while profile main takes over an account's content, so the
+    /// query route answers streams on it `pending` until it is whole.
+    /// See [`crate::router::ProfileHydration`].
+    pub(crate) profile_hydration: crate::router::ProfileHydration,
 }
 
 impl TonkState {
@@ -1977,6 +1981,7 @@ async fn open_state(
             profile_transition: Arc::new(Mutex::new(())),
             context_generation: Arc::new(AtomicU64::new(0)),
             profile_swaps: Default::default(),
+            profile_hydration: Default::default(),
         },
     ))
 }
@@ -2188,15 +2193,18 @@ impl TonkServiceWorker {
                 tonk.retire();
                 overlays
             };
-            lsp.shutdown().await;
-            log!("Streams are released");
-            // Written even when empty: the successor's activation waits for
-            // this snapshot, and an empty one tells it there is nothing to
-            // carry rather than leaving it to time out.
+            // Written even when empty, so the successor finds a snapshot
+            // whenever this worker announced one; the JS shim releases the
+            // successor's activation once this promise resolves. Written
+            // before the language-server stream is released: an open
+            // stream is what keeps this worker alive, and a worker with
+            // none left may be stopped before a later write lands.
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             crate::handoff::save(overlays).await;
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             drop(overlays);
+            lsp.shutdown().await;
+            log!("Streams are released");
             Ok(JsValue::UNDEFINED)
         })
     }
@@ -2612,7 +2620,7 @@ async fn has_live_subscribers(state: &AppState) -> bool {
     let repos = tonk.reactor.repos().read();
     for repo in repos.values() {
         for branch in repo.branches().read().values() {
-            if !branch.subscriptions().lock().is_empty() {
+            if !branch.connection_levels().is_empty() {
                 return true;
             }
         }
