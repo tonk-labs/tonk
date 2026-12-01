@@ -114,10 +114,27 @@ pub async fn share_role(
     State(state): State<AppState>,
     Path(repo): Path<String>,
 ) -> Result<Json<Option<PasslinkRole>>, TonkWorkerError> {
+    let role = device_role(&state, &repo).await?;
+    Ok(Json(role.filter(|role| *role != PasslinkRole::Read)))
+}
+
+/// The broadest space capability the active device can prove.
+#[wasm_compat]
+pub async fn effective_role(
+    State(state): State<AppState>,
+    Path(repo): Path<String>,
+) -> Result<Json<Option<PasslinkRole>>, TonkWorkerError> {
+    Ok(Json(device_role(&state, &repo).await?))
+}
+
+async fn device_role(
+    state: &AppState,
+    repo: &str,
+) -> Result<Option<PasslinkRole>, TonkWorkerError> {
     let tonk = state.read().await;
     let repository = tonk
         .profile
-        .space(&repo)
+        .space(repo)
         .load()
         .perform(&tonk.operator)
         .await
@@ -132,16 +149,23 @@ pub async fn share_role(
     {
         Some(PasslinkRole::Admin)
     } else if access
-        .claim(subject.attenuate(Use))
+        .claim(subject.clone().attenuate(Use))
         .perform(&tonk.operator)
         .await
         .is_ok()
     {
         Some(PasslinkRole::Write)
+    } else if access
+        .claim(subject.attenuate(Use).attenuate(method::Get))
+        .perform(&tonk.operator)
+        .await
+        .is_ok()
+    {
+        Some(PasslinkRole::Read)
     } else {
         None
     };
-    Ok(Json(role))
+    Ok(role)
 }
 
 /// Mint an agent handoff for the current browser account, never the space owner.

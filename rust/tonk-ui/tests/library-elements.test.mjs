@@ -422,3 +422,31 @@ test('preview setup and troubleshooting show the OAuth server on the current dep
   });
   assert.deepEqual(endpoints.map(node => node.textContent), [origin + '/mcp', origin + '/mcp']);
 });
+
+test('hub rows show the proved role and discard a response for a replaced space', async () => {
+  const pending = [];
+  const show = Function('window', 'fetch', `return (${methodSource('hub-collection', 'show-space-role')})`)(
+    { location: { origin: 'https://tonk.example' } },
+    url => new Promise(resolve => pending.push({ url, resolve })),
+  );
+  const slot = { dataset: {}, textContent: '' };
+  const row = { dataset: {}, querySelector: () => slot };
+  const display = subject => { row.dataset.spaceSubject = subject; return show({}, row); };
+  const respond = (n, role) => pending[n].resolve({ ok: true, json: async () => role });
+  const old = display('did:old');
+  const current = display('did:current');
+  await display('did:current');
+  assert.equal(pending.length, 2);
+  assert.match(pending[1].url, /did%3Acurrent\/effective-role$/);
+  respond(1, 'read');
+  await current;
+  respond(0, 'admin');
+  await old;
+  assert.equal(slot.textContent, 'read');
+  for (const [i, role, label] of [[2, 'admin', 'share'], [3, 'write', 'write'], [4, null, '']]) {
+    const next = display('did:space' + i);
+    respond(i, role);
+    await next;
+    assert.equal(slot.textContent, label);
+  }
+});

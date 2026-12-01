@@ -435,6 +435,10 @@ pub fn api_router_from_state(state: AppState) -> (Router, Arc<LspHub>) {
             "/api/repository/{repo}",
             put(repository::put_repository).get(repository::get_repository),
         )
+        .route(
+            "/api/repository/{repo}/effective-role",
+            get(create_invite::effective_role),
+        )
         // Invite minting — see `router/create_invite.rs`. Two modes
         // (audience-open and audience-scoped) keyed off the request
         // body shape.

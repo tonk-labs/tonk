@@ -1024,7 +1024,7 @@ view!:
             <!-- The complete row is one disclosure button. Opening a space
                  is a separate link inside its panel, so the hub stays put. -->
             <button type="button" class="hub-row-line hub-toggle" aria-expanded="false" aria-controls="body-{subject}">
-              <span class="hub-row-main"><span class="hub-disc" role="img" data-sync-case={sync}></span><span class="hub-name" title="{name}">{name}</span><span class="hub-meta" data-space-opened></span></span>
+              <span class="hub-row-main"><span class="hub-disc" role="img" data-sync-case={sync}></span><span class="hub-name" title="{name}">{name}</span><span class="hub-meta" data-space-role></span><span class="hub-meta" data-space-opened></span></span>
               <span class="hub-sr">directory, links and settings</span>
               <span class="hub-chevron"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             </button>
@@ -2712,6 +2712,22 @@ element!: &hub-collection
           if (open !== row.hasAttribute('data-open')) self.fold(row, open);
         }
       }
+    show-space-role: |
+      async (self, row) => {
+        const slot = row.querySelector('[data-space-role]');
+        const subject = row.dataset.spaceSubject;
+        if (!slot || !subject || slot.dataset.subject === subject) return;
+        slot.dataset.subject = subject;
+        slot.textContent = '';
+        try {
+          const origin = window.tonk?.context?.origin ?? window.location.origin;
+          const response = await fetch(origin + '/api/repository/' + encodeURIComponent(subject) + '/effective-role');
+          if (!response.ok) return;
+          const role = await response.json();
+          if (row.dataset.spaceSubject !== subject || slot.dataset.subject !== subject) return;
+          slot.textContent = role === 'admin' ? 'share' : role === 'write' || role === 'read' ? role : '';
+        } catch (_) {}
+      }
     arrange: |
       (self) => {
         const recent = self.closest('[data-spaces-sheet]')?.querySelector('[data-space-sort]')?.value === 'recent';
@@ -2737,6 +2753,7 @@ element!: &hub-collection
             }
           }
           next = row;
+          self.showSpaceRole(row);
           const group = row.querySelector('[data-space-group]');
           const heading = firstPin && (row === firstPin ? 'pinned' : row === firstOther ? 'other spaces' : '');
           group.hidden = !heading;
