@@ -49,7 +49,13 @@ pub enum FormulaError {
     },
     /// The document could not be read.
     #[error(transparent)]
-    Session(#[from] SessionError),
+    Session(Box<SessionError>),
+}
+
+impl From<SessionError> for FormulaError {
+    fn from(error: SessionError) -> Self {
+        Self::Session(Box::new(error))
+    }
 }
 
 /// Whether `name` is a formula this module resolves.
@@ -262,9 +268,8 @@ async fn versions<Env: DocumentEnv>(
     limit: usize,
     env: &Env,
 ) -> Result<Vec<Conclusion>, FormulaError> {
-    let failed = |error: &dyn std::fmt::Display| {
-        FormulaError::Session(SessionError::Branch(error.to_string()))
-    };
+    let failed =
+        |error: &dyn std::fmt::Display| FormulaError::from(SessionError::Branch(error.to_string()));
     let Some(revision) = branch.revision() else {
         return Ok(Vec::new());
     };
