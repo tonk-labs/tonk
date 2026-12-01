@@ -1320,7 +1320,10 @@ pub async fn revoke_in_observed(
         )
         .await
         .context("failed to sign self-revocation")?;
-        match retract_device_rows(&branch, &operator, did).await {
+        let turn = crate::account_state::account_turn(profile, store, branch.name()).await?;
+        let retracted = retract_device_rows(&branch, &operator, did).await;
+        drop(turn);
+        match retracted {
             Ok(true) => {
                 if let Err(error) = branch.push().perform(&operator).await {
                     eprintln!("warning: this device's rows were retracted but not pushed: {error}");
@@ -1381,7 +1384,10 @@ pub async fn revoke_in_observed(
     .with_context(|| format!("cannot revoke {did}"))?;
     observer.checkpoint(Stage::RemoteCommit);
     publish_revocation(profile, &branch, &operator, store, &artifact).await?;
-    match retract_device_rows(&branch, &operator, did).await {
+    let turn = crate::account_state::account_turn(profile, store, branch.name()).await?;
+    let retracted = retract_device_rows(&branch, &operator, did).await;
+    drop(turn);
+    match retracted {
         Ok(true) => {
             if let Err(error) = branch.push().perform(&operator).await {
                 eprintln!("warning: the revoked device's retraction was not pushed: {error}");

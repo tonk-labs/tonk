@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Local failures have four causes (eval's one try, the fs lock refusing, starvation under retry, cold starts), reproduced from two writers up. Of seven options measured, a queue per branch reaches zero failures fastest. A commit in a process that stays open is ~8 ms against ~36 ms. Writer branches lose read-modify-write updates. | Building the queue; designing the daemon. Approach decided: a queue per branch (an `flock` the daemon and the CLI share), a daemon a command starts, that stays up for warm caches and syncs in the background; the lock alone is the fallback. |
-| **Agenda** | Building: the per-branch queue for every local writer, then a rerun of `run.sh` and `starve.sh` against it. Then: the daemon's lifecycle (sapling's modules or tonk-agent-peer's owner); how the CLI finds and talks to it; the idle period; the bound for interleaving sync; whether the agent harnesses tonk targets let a daemon outlive a command. | Daemon built (BUG-371); next, background sync (BUG-372). Open: the CLI's own 15 ms start. |
+| **Agenda** | The queue for a space's branches landed (#1382), measured at zero failures; the account repository's writers landed too (#1386), guarding no collision the CLI reaches today. The daemon is built (#1388) and keeps the bars. Open: background sync (BUG-372); the CLI's own 15 ms start; pushes and a pull's fetch held under the lock; writes to a second branch while a first is held (a lock order). | Daemon in review (#1388); next, background sync (BUG-372). |
 
 ## 2026-11-24, Describing: what is reported and what the code does
 
@@ -443,6 +443,57 @@ Building starts with the per-branch queue, in a pull request of its own
 from `origin/main`; this topic's phase is Building for the queue,
 Designing for the daemon.
 
+## 2026-11-30, Building: the queue landed, and the account repository
+
+**Asked.** Irakli, relayed: open the queue's pull request now, and queue
+the account-level writes too, in a pull request of their own.
+
+**Learned.** The queue as built (#1382, merged) met the bars: 0 of 90
+evals failed at 2-16 writers, against 67 of 90 on `main`, none lost; the
+500-note eval landed first time in 3 of 3 runs
+([research journal](../../research/concurrent-cli-writes/journal.md),
+"the queue, built"). The account repository is not in any site: it lives
+in the profile, so a site's lock does not reach it, and every command with
+a linked account mounts it, which writes its branch (migration, upstream,
+the replica stamp). Its lock is keyed by the repository's DID and the
+branch, under the profile's state directory. Within one process a turn is
+shared by every task that takes it, so the account test stands in for a
+second process with a second open file description on the lock file.
+
+**Decided.** The account repository's writers take a turn per branch
+(#1386): mounting, the account sync through its pull or hydration and the
+authority it retains, a device's revocation and custody rotation. Pushes
+stay unqueued, as on a space. Writes to a second branch while the first is
+held (the account-access branch during the sync, onboarding custody's
+`main`) stay unqueued until a lock order is decided; that is an open
+question for the queue, not for the daemon.
+
+## 2026-11-30, Building: does the account queue fix a collision today
+
+**Asked.** Irakli: is there a test that shows #1386 fixes a concurrent
+writer problem? There was not; `account_queue` shows the lock is taken and
+that mounting waits, not that two processes collide without it.
+
+**Learned.** The `tonk` binary has no account commands. A CLI process
+writes the account repository only through `tonk space new` with a linked
+account, which mounts the account and retains the new space's delegation
+into it (`site.rs:746`), 6 commits per space; browser space-linking also
+reaches it (`space_link.rs:1268`). N real `tonk space new` processes against
+one hydrated account fixture, 3 rounds at N = 2, 4, 8: 0 failures, 0
+warnings and every expected commit on the account branch, on `main`
+(`f1762a0`) and on #1386 alike
+([harness and runs](https://github.com/tonk-labs/tonk/tree/ed61b84/research/concurrent-cli-writes),
+`harness/account-processes.patch`, `runs/2026-11-30-account-space-new.txt`).
+`main` holds because `space::create` takes `creation_guard`, a blocking
+`flock` on the store's creation lock, for the whole creation, account
+writes included. Account sync, revocation and custody rotation have no CLI
+command; their callers are library and worker paths.
+
+**Decided.** Irakli: keep #1386 and land it once green. It orders nothing
+the CLI reaches today; it orders the account repository's writes once the
+CLI changes, which the daemon (BUG-371) will do, for example by running the
+account sync in the background beside commands that create spaces. The
+regression test for it comes with that change.
 ## 2026-11-30, Designing: the daemon's implementation decisions
 
 **Asked.** Irakli, relayed: go ahead with the daemon (BUG-371); decide what

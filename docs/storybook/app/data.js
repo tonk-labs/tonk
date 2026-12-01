@@ -2467,7 +2467,7 @@ window.STORYBOOK_DATA = {
       "file": "verification/cli-spaces-ui.md",
       "id": "DATA-14",
       "priority": "P1",
-      "result": "Automated coverage: concurrent_writers::it_lands_every_concurrent_eval and concurrent_writers::it_lands_a_long_eval_against_back_to_back_short_ones (real binary, separate processes), each also run through the space's daemon (…_through_the_daemon). Account-level writers, push, and writers outside the queue remain unverified."
+      "result": "Automated coverage: concurrent_writers::it_lands_every_concurrent_eval and concurrent_writers::it_lands_a_long_eval_against_back_to_back_short_ones (real binary, separate processes); account_queue::it_waits_for_the_account_branch_while_another_process_writes_it for the account repository's branch; each concurrent_writers test also runs through the space's daemon (…_through_the_daemon). Push and writers outside the queue remain unverified."
     },
     {
       "claim": "Carry/account migrations are idempotent and crash-recoverable (Inventory).",
