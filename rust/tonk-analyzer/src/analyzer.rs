@@ -6054,8 +6054,6 @@ seed/installed!:
         let core = include_str!("../../tonk-core/assets/library/core.yaml");
         let notebook = include_str!("../../tonk-core/assets/library/notebook.yaml");
         let profile = include_str!("../../tonk-core/assets/library/profile.yaml");
-        let prose = include_str!("../../tonk-core/assets/library/prose-editor.yaml");
-        let table = include_str!("../../tonk-core/assets/library/table.yaml");
 
         for (name, prelude, target, from, to, expected) in [
             (
@@ -6074,15 +6072,13 @@ seed/installed!:
                 "{provideer}",
                 "E_UNKNOWN_TEMPLATE_FIELD",
             ),
-            // The only bound declaration in the libraries that sources
-            // a command field from an interpolation rather than a DOM
-            // property path. The rest read `.detail.*` / `.currentTarget.*`,
-            // which this check does not look at.
+            // A bound command may source a field from the enclosing model.
+            // An unknown field in that interpolation must be diagnosed.
             (
-                "prose-editor.yaml event source",
+                "notebook.yaml event source",
                 core,
-                prose,
-                "subject: \"{this}\"",
+                notebook,
+                "subject: \".detail.notebook\"",
                 "subject: \"{nope}\"",
                 "E_UNKNOWN_EVENT_SOURCE_FIELD",
             ),
@@ -6097,16 +6093,13 @@ seed/installed!:
                 "E_UNKNOWN_EVENT_DECLARATION",
             ),
             // A declaration that cannot fill its bound command's
-            // required field posts a command no rule premise matches.
-            // The first `time:` source in the file belongs to
-            // `on/table-create-sheet`, bound to `table/create-sheet`,
-            // which requires `time`.
+            // required title cannot post a notebook retitle.
             (
-                "table.yaml event fill",
+                "notebook.yaml event fill",
                 core,
-                table,
-                "    time: \".detail.time\"",
-                "    tiem: \".detail.time\"",
+                notebook,
+                "    title: \".detail.title\"",
+                "    titel: \".detail.title\"",
                 "E_EVENT_COMMAND_MISMATCH",
             ),
         ] {

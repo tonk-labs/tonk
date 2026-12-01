@@ -2203,7 +2203,8 @@ fn document_formulas_and_filtered_concepts_work_across_cli_processes() {
     .unwrap();
     std::fs::write(
         &prose,
-        include_bytes!("../../../tonk-core/assets/library/prose-editor.yaml"),
+        include_str!("../../../tonk-core/assets/library/prose-editor.yaml")
+            .replace("!include/text ./", "!include/text tonk-library:///"),
     )
     .unwrap();
     invoke(&["eval", document.to_str().unwrap(), prose.to_str().unwrap()]);
