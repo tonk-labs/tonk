@@ -1,6 +1,6 @@
 # When the app stops working, the cause is neither recorded nor reported
 
-**Phase:** Directing
+**Phase:** Designing
 
 ## Description
 
@@ -55,4 +55,25 @@ a failing test and stays unfixed. Two things cause this, and both hold:
 
 ## Approach
 
-Not yet chosen.
+Strategy, decided 2026-12-01 (see `boot-failure-diagnosis/direction.md`):
+
+- **Recording.** Code emits `tracing` spans and events with named fields for
+  the changes that precede failures (boot, worker install and activation,
+  pull, block fetch) in both the service worker and the page. A collector,
+  which knows nothing of what the spans mean, forwards them to plain
+  JavaScript that keeps a bounded window in the origin's IndexedDB, so it
+  survives reloads, worker restarts and a Wasm that fails to start. The boot
+  shell writes plain events before any Wasm exists. Every record carries the
+  git commit of tonk and dialog that ran. The console shows warnings and
+  errors; everything else goes only to the collector.
+- **Delivery.** In place, one click: the app offers "report" where the
+  failure is, and on its own when a recorded change stays open past its
+  bound. The person sees that a report is being sent and sends it with one
+  click; nothing is sent without that click, and nothing is copied by hand.
+  It goes to an endpoint we run, in plain JavaScript, so it works when the
+  Wasm or sync is what failed.
+
+Open, for the design phase: what a report may contain and how that squares
+with `docs/telemetry.md`; where the endpoint lives, who reads reports and
+for how long; the bound for each kind of change; how an uninstrumented path
+is noticed.

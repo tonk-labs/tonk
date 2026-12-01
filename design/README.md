@@ -13,4 +13,4 @@ glossary, matrices) sits beside it in `<topic>/`.
 ## Topics
 
 - [When the app stops working, the cause is neither recorded nor reported](boot-failure-diagnosis.md):
-  **Directing.**
+  **Designing.**

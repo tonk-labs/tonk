@@ -4,8 +4,8 @@
 
 |  | Understanding | Activity |
 |---|---|---|
-| **Status** | Problem stated, two causes: what is collected does not identify the cause, and what is collected does not reach us. One diagnosed case (passive pull, no tab open). The leftover `MinimalRanges` paths filed as BUG-375. One approach on the table: a separate collector component. | Directing. |
-| **Agenda** | Where a report goes and who reads it (D, E or F in `direction.md`), and whether `docs/telemetry.md` changes for reports a person chooses to send. What "takes long" means for each change. | Directing: delivery. |
+| **Status** | Problem stated. Direction decided: spans recorded in worker and page into a JS-owned persistent store; one-click, in-place report to an endpoint we run, offered proactively on long changes. | Directing done; Designing next. |
+| **Agenda** | What a report may contain, against `docs/telemetry.md` (first design decision). Then: endpoint and who reads reports; bounds per change; noticing uninstrumented paths. | Designing: one matrix per decision. |
 
 ## 2026-11-30, Describing: from "we need diagnostics" to what is there
 
@@ -319,3 +319,24 @@ propose a report itself.
 **Decided.** Recording: B extended to the page is the working direction,
 agreed by the maintainer as "a fine option". Not final until delivery is
 chosen, since the two meet in what a report may contain.
+
+## 2026-12-01, Directing: delivery decided
+
+**Asked.** Where should a report go, and who reports? Answer: one-click
+submit; not something that happens behind the scenes, and not something the
+person copies and pastes somewhere.
+
+**Learned.** That rules out F (hand it over) and any silent automatic send.
+It leaves D and E. E fails exactly when sync is what broke and reaches only
+tonk-team members, so D, an endpoint we run, is what is left. The answer
+also settles part of the telemetry conflict: a report is something the
+person sees and chooses to send, which is a different thing from analytics
+collected in the background. Whether that difference lets a report carry
+what `docs/telemetry.md` says is never sent is not settled.
+
+**Decided.** Direction: recording by spans in worker and page into a
+JS-owned store (B, extended), delivery by an in-place one-click report to an
+endpoint we run (D). Written into the Approach of the top story. Decided on
+the maintainer's requirements (opinions) and the matrix; it rests on the open
+hypotheses that boot and sync failures reproduce from identifiers and
+timings, and that span cost passes the perf gates.
