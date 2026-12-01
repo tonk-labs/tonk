@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Problem stated, two causes: what is collected does not identify the cause, and what is collected does not reach us. One diagnosed case (passive pull, no tab open). The leftover `MinimalRanges` paths filed as BUG-375. One approach on the table: a separate collector component. | Directing. |
-| **Agenda** | What is fixed between the observed code and the collector, so each side can change freely: an event vocabulary, a storage format, something else. Whether independence also means surviving the observed code's failure. A second approach. | Write use cases and the strategy matrix. |
+| **Agenda** | The maintainer's read of `direction.md`: challenge the agent's opinion, add columns. Then the delivery decision: where a report goes and who reads it, against `docs/telemetry.md`. | Directing: choose the recording approach, then open delivery. |
 
 ## 2026-11-30, Describing: from "we need diagnostics" to what is there
 
@@ -274,3 +274,21 @@ not leak into the other.
   it. Hypothesis in the ledger.
 
 **Decided.** Not decided.
+
+## 2026-12-01, Directing: the first matrix
+
+**Asked.** What should be fixed between the app and the collector? The
+maintainer asked for the agent's recommendation instead.
+
+**Learned.** The codebase already holds most of an answer. Dialog emits
+`tracing` spans on its commit, settle and rule paths; the service worker
+installs a `tracing_subscriber`; `dialog-perf` reads dialog's spans through a
+layer dialog knows nothing about. Tonk's own code emits no `tracing` at all
+and logs 681 free-text lines, which is both the console noise and the reason
+the log cannot be turned into a test. Three approaches went into
+`direction.md` against the status quo.
+
+**Decided.** Not decided. The agent's opinion (B, recorded as an opinion in
+the matrix and the ledger) waits on the maintainer. Note that the
+recommendation came from the agent before the maintainer offered a second
+approach of their own.
