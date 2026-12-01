@@ -459,8 +459,36 @@ impl Document {
     /// The document as it is at `heads`, alone: those changes and their
     /// ancestors, none of another branch's. What an export carries.
     pub fn save_at(&mut self, heads: &[String]) -> Result<Vec<u8>, DocumentError> {
+        Ok(self.at_heads(heads)?.save())
+    }
+
+    /// A document containing exactly the requested changes and their ancestors.
+    pub fn at_heads(&mut self, heads: &[String]) -> Result<Self, DocumentError> {
         let at = self.resolve(heads)?;
-        Ok(self.doc.fork_at(&at)?.save())
+        Ok(Self {
+            doc: self.doc.fork_at(&at)?,
+            format: self.format,
+        })
+    }
+
+    /// Changes on the selected branch that its previous heads did not cover.
+    pub(crate) fn archive_changes(
+        &mut self,
+        heads: &[String],
+        previous: &[String],
+    ) -> Result<Vec<automerge::Change>, DocumentError> {
+        let mut visible = self.at_heads(heads)?;
+        let before = visible.resolve(previous)?;
+        Ok(visible.doc.get_changes(&before))
+    }
+
+    /// Integrate an unordered set of verified changes from branch assets.
+    pub(crate) fn apply_archived(
+        &mut self,
+        changes: Vec<automerge::Change>,
+    ) -> Result<(), DocumentError> {
+        self.doc.apply_changes(changes)?;
+        Ok(())
     }
 
     /// The heads of the whole store — every branch's changes together.

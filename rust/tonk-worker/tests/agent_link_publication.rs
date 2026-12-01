@@ -196,6 +196,82 @@ async fn invitation(owner: &Signer, seed: [u8; 32], remote: &url::Url) -> anyhow
 }
 
 #[tokio::test]
+async fn agent_link_publishes_versioned_notebook_edits() -> anyhow::Result<()> {
+    let service = access_service(AccessServiceSettings::default()).await?;
+    let owner = Signer::from(Ed25519Signer::generate().await?);
+    service
+        .address
+        .provision_subject(owner.did().as_ref())
+        .await?;
+    let remote: url::Url = service.address.ucan_endpoint().parse()?;
+    let root = std::env::temp_dir().join(format!("tonk-document-agents-{}", rand::random::<u64>()));
+    let mut first = AgentLinkWorker::new(root.join("first"), remote.clone());
+    let mut second = AgentLinkWorker::new(root.join("second"), remote.clone());
+    let writer = invitation(&owner, [75; 32], &remote).await?;
+    let editor = invitation(&owner, [76; 32], &remote).await?;
+    // An agent submits at most 32 KB. Install the notebook's actual storage,
+    // block and command declarations needed by this fixture.
+    let notebook = include_str!("../../tonk-core/assets/library/notebook.yaml");
+    let mut seed = String::new();
+    for anchor in [
+        "concept!: &notebook/storage",
+        "concept!: &notebook/block",
+        "concept!: &notebook/document-block",
+        "command!: &document/splice",
+    ] {
+        let start = notebook.find(&format!("{anchor}\n")).unwrap();
+        let mut lines = notebook[start..].lines();
+        let declaration = lines.next().unwrap();
+        if declaration.starts_with("command!") {
+            seed.push_str("concept!: &document/splice\n  transient:\n");
+        } else {
+            seed.push_str(declaration);
+            seed.push('\n');
+        }
+        for line in lines.take_while(|line| line.is_empty() || line.starts_with(' ')) {
+            seed.push_str(line);
+            seed.push('\n');
+        }
+    }
+    seed.push_str("notebook/storage!:\n  this: tonk:notebook\n  format: \"automerge/text@1\"\nnotebook/block!:\n  this: id:test/block\n  notebook: id:test/book\n  source: \"base\"\n");
+    first
+        .call("tonk_evaluate", &writer, &seed)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    let query =
+        "notebook/document-block:\n  this: id:test/block\n  source: ?source\n  heads: ?heads\n";
+    let row = second
+        .call("tonk_query", &editor, query)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    let fields = &row["matches_after"][0]["results"][0]["fields"];
+    assert_eq!(fields["source"], "base");
+    let heads = fields["heads"].as_str().unwrap();
+    for (worker, link, id, at, text) in [
+        (&mut first, &writer, "left", 0, "left "),
+        (&mut second, &editor, "right", 4, " right"),
+    ] {
+        let edit = format!(
+            "document/splice!:\n  this: cmd:{id}\n  document: id:test/block\n  heads: \"{heads}\"\n  at: {at}\n  delete: 0\n  text: \"{text}\"\n  time: 42\n"
+        );
+        let receipt = worker
+            .call("tonk_evaluate", link, &edit)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        assert_eq!(receipt["document_edits"][0]["status"], "saved");
+    }
+    let merged = first
+        .call("tonk_query", &writer, query)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    assert_eq!(
+        merged["matches_after"][0]["results"][0]["fields"]["source"],
+        "left base right"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn independent_remote_burst_publishes_each_evaluation_once() -> anyhow::Result<()> {
     race(4, false, false, false).await
 }

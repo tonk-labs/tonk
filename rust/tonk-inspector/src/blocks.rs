@@ -256,11 +256,24 @@ pub fn insert_notation(
 /// `stored` is what the edit was diffed against; it supplies the keys a
 /// move keeps and a removal names. `title` is the notebook's new title, when
 /// the edit changed its heading.
-pub fn commit_notation(
+#[cfg(test)]
+fn commit_notation(
     notebook: &str,
     stored: &[Block],
     edit: &Edit,
     title: Option<&str>,
+) -> Option<String> {
+    commit_at(notebook, stored, edit, title, "", 0)
+}
+
+/// Build the structural commands and versioned text edits for one gesture.
+pub fn commit_at(
+    notebook: &str,
+    stored: &[Block],
+    edit: &Edit,
+    title: Option<&str>,
+    gesture: &str,
+    time: i64,
 ) -> Option<String> {
     let key_of = |entity: &str| {
         stored
@@ -268,7 +281,7 @@ pub fn commit_notation(
             .find(|block| block.entity == entity)
             .and_then(|block| block.key.clone())
     };
-    let mut out = edits_notation(notebook, &edit.changed);
+    let mut out = edits_notation(notebook, stored, &edit.changed, gesture, time);
     for (entity, key) in moves(stored, edit) {
         // A block that already has an entry MOVES: its old entry has to go
         // in the same commit, or the block sits in the sequence twice and
@@ -311,15 +324,52 @@ pub fn commit_notation(
 }
 
 /// The notation that writes each `(block, source)`.
-fn edits_notation(notebook: &str, edits: &[(String, String)]) -> String {
+fn edits_notation(
+    notebook: &str,
+    stored: &[Block],
+    edits: &[(String, String)],
+    gesture: &str,
+    time: i64,
+) -> String {
     let mut out = String::new();
-    for (entity, source) in edits {
+    for (index, (entity, source)) in edits.iter().enumerate() {
+        if let Some(base) = stored
+            .iter()
+            .find(|b| b.entity == *entity)
+            .and_then(|b| b.version.as_ref())
+        {
+            let (at, delete, insert) = text_splice(&base.source, source);
+            out.push_str(&format!("document/splice!:\n  this: cmd:{gesture}-{index}\n  document: {entity}\n  heads: {}\n  at: {at}\n  delete: {delete}\n  text: {}\n  time: {time}\n\n", quote(&base.heads), quote(insert)));
+            continue;
+        }
         out.push_str("block/edit!:\n");
         out.push_str(&format!("  subject: {entity}\n"));
         out.push_str(&format!("  notebook: {notebook}\n"));
         out.push_str(&format!("  source: {}\n\n", quote(source)));
     }
     out
+}
+
+/// A contiguous Markdown edit, with offsets measured in Automerge's UTF-16 units.
+fn text_splice<'a>(before: &str, after: &'a str) -> (usize, usize, &'a str) {
+    let prefix: usize = before
+        .chars()
+        .zip(after.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+    let suffix: usize = before[prefix..]
+        .chars()
+        .rev()
+        .zip(after[prefix..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+    (
+        before[..prefix].encode_utf16().count(),
+        before[prefix..before.len() - suffix].encode_utf16().count(),
+        &after[prefix..after.len() - suffix],
+    )
 }
 
 /// The surviving blocks of an edit that need a new key, with the key.
@@ -441,9 +491,20 @@ fn split_chunks(document: &str) -> Vec<String> {
     blocks
 }
 
+/// The literal Markdown and edit base returned together by the document mirror.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextVersion {
+    /// Heads joined by spaces, as consumed by document/splice.
+    pub heads: String,
+    /// Original bytes, before editor normalization.
+    pub source: String,
+}
+
 /// A stored block: its entity and the source it currently holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
+    /// Present for blocks opened through the collaborative notebook library.
+    pub version: Option<TextVersion>,
     /// The block entity.
     pub entity: String,
     /// The block's markdown source.
@@ -880,6 +941,12 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn splices_use_utf16_units_and_preserve_scalar_boundaries() {
+        assert_eq!(text_splice("a\u{1d11e}bc", "a\u{1d11e}xyc"), (3, 1, "xy"));
+        assert_eq!(text_splice("\u{1d11e}", "\u{20000}"), (0, 2, "\u{20000}"));
+        assert_eq!(text_splice("", "abc"), (0, 0, "abc"));
+    }
 
     #[dialog_common::test]
     fn it_splits_paragraphs_on_blank_lines() {
@@ -1090,6 +1157,7 @@ mod tests {
             .1
             .clone();
         let block = |entity: &str, source: &str, key: Option<&String>| Block {
+            version: None,
             entity: entity.into(),
             source: source.into(),
             key: key.cloned(),
@@ -1135,6 +1203,7 @@ mod tests {
     fn it_writes_no_commit_for_an_unchanged_document() {
         let key = assign_keys(&[("id:a".to_owned(), None)])[0].1.clone();
         let stored = vec![Block {
+            version: None,
             entity: "id:a".into(),
             source: "first".into(),
             key: Some(key),
@@ -1252,6 +1321,7 @@ mod tests {
         pairs
             .iter()
             .map(|(entity, source)| Block {
+                version: None,
                 entity: (*entity).to_owned(),
                 source: (*source).to_owned(),
                 key: None,
@@ -1315,6 +1385,7 @@ mod tests {
             entity: entity.to_owned(),
             source: source.to_owned(),
             key: key.map(str::to_owned),
+            version: None,
         }
     }
 

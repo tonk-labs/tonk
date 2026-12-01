@@ -296,6 +296,7 @@ pub async fn run_documents(
             commits.claims = 0;
             break (
                 EvaluateResponse {
+                    document_edits: Vec::new(),
                     revision_before: revision_before.clone(),
                     revision_after: revision_before,
                     matches_before: matches_before.clone(),
@@ -318,10 +319,12 @@ pub async fn run_documents(
         match published {
             Ok(revision_after) => {
                 // Dispatch only after the notation transaction wins its publish race.
-                crate::document::adopt_legacy(site, branch).await;
-                for refusal in crate::document::dispatch(site, branch, &transients).await {
-                    eprintln!("warning: document command refused, nothing changed: {refusal}");
-                }
+                crate::document::adopt_legacy(site, branch)
+                    .await
+                    .map_err(|error| {
+                        EvalError::Commit(format!("notebook conversion after commit: {error}"))
+                    })?;
+                let document_edits = crate::document::dispatch(site, branch, &transients).await;
                 let revision_after = branch.revision().unwrap_or(revision_after);
                 // The commit went through the branch handle, outside its
                 // stack: schedule the stack's subscriptions, so the
@@ -331,6 +334,7 @@ pub async fn run_documents(
                 break (
                     EvaluateResponse {
                         revision_before,
+                        document_edits,
                         revision_after: Some(revision_after),
                         matches_before,
                         matches_after,
