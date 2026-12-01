@@ -73,7 +73,7 @@ pub(crate) async fn local_root_for_store(
     operator: &Peer<NativeSpace, Session>,
     store: &crate::space::SpaceStore,
 ) -> Result<Option<LocalRoot>> {
-    let guard = crate::account_session::exclusive_transition_guard(store)?;
+    let guard = crate::account_session::exclusive_transition_guard(store).await?;
     crate::account_session::ensure_initialized(profile, operator, &guard).await?;
     // Recovery has converged the projection and the guard prevents a new
     // replacement until this read finishes. Signed-out local roots survive.

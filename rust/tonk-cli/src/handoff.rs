@@ -270,6 +270,7 @@ pub async fn record_scoped_connection(site: &TonkSite, connection_id: &str) -> a
             "Agent connection confirmed".into(),
         ),
     };
+    let _turn = site.active_turn().await?;
     site.branch()
         .await?
         .handle()
