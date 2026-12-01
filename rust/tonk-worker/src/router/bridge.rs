@@ -143,6 +143,20 @@ pub async fn handle_message(
                 };
                 let tonk = state.read().await;
                 super::ceremony::report_authorization(&tonk, &authorization, outcome, detail).await;
+            } else if ceremony == Some(tonk_schema::ceremony::AUTHORIZE_AGENT) {
+                if let Some(request) = envelope.get("request").and_then(|value| value.as_str())
+                    && request.starts_with("lend.")
+                    && detail == "cancelled"
+                {
+                    let tonk = state.read().await;
+                    super::ceremony::report(
+                        &tonk,
+                        tonk_schema::ceremony::AUTHORIZE_AGENT,
+                        tonk_schema::ceremony_state::REFUSED,
+                        request,
+                    )
+                    .await;
+                }
             } else if let Some(
                 ceremony @ (tonk_schema::ceremony::ADD_PASSKEY
                 | tonk_schema::ceremony::DELETE_ACCOUNT),
