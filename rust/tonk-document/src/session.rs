@@ -727,11 +727,13 @@ pub async fn adopt_notebook_blocks<Env: DocumentEnv>(
             } else {
                 false
             };
+            let legacy_source = Fact::many(BLOCK_SOURCE, &entity, source)?;
             branch
-                .transaction()
-                .retract(Fact::many(BLOCK_SOURCE, &entity, source)?)
-                .commit()
-                .publish()
+                .transact(|transaction| {
+                    std::future::ready(Ok::<_, dialog_repository::CommitError>(
+                        transaction.retract(legacy_source.clone()),
+                    ))
+                })
                 .perform(env)
                 .await
                 .map_err(branch_error)?;
@@ -791,7 +793,10 @@ async fn declare<Env: DocumentEnv>(
         for fact in retract.iter().cloned() {
             transaction = transaction.retract(fact);
         }
-        match transaction.commit().publish().perform(env).await {
+        // Rebuild the claims above after a lost branch publish.
+        #[allow(deprecated)]
+        let published = transaction.commit().publish().perform(env).await;
+        match published {
             Ok(_) => return Ok(()),
             Err(error) if attempt + 1 == RETRY_LIMIT => return Err(branch_error(error)),
             Err(_) => branch.refresh(env).await.map_err(branch_error)?,
@@ -1045,7 +1050,10 @@ async fn advance<Env: DocumentEnv>(
             transaction = transaction.assert(fact);
         }
     }
-    if changed && transaction.commit().publish().perform(env).await.is_err() {
+    // A lost publish must retry the document pointer against refreshed heads.
+    #[allow(deprecated)]
+    let lost_publish = changed && transaction.commit().publish().perform(env).await.is_err();
+    if lost_publish {
         // The branch head moved under us: refresh and redo the pointer.
         branch.refresh(env).await.map_err(branch_error)?;
         if let Some(format) = claimed_format(branch, entity, env).await?
@@ -1334,6 +1342,7 @@ pub async fn mirror<Env: DocumentEnv>(
 }
 
 #[cfg(test)]
+#[allow(deprecated)] // Fixtures publish to an isolated branch.
 mod tests {
     use super::*;
     use dialog_peer::helpers::{test_repo, test_session_with_peer};

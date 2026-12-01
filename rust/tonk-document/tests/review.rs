@@ -1,5 +1,6 @@
 //! Review-only adversarial regressions. Assertions state the required behavior.
 #![cfg(not(target_arch = "wasm32"))]
+#![allow(deprecated)] // Fixtures publish to an isolated branch.
 
 use dialog_capability::{Capability, Command, Provider};
 use dialog_corpus::Entity;
