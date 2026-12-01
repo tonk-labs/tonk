@@ -184,3 +184,17 @@ test('rendering the lending receipt cannot trigger another render of the same re
   report(self, 'done', request);
   assert.deepEqual(steps, ['lent']);
 });
+
+test('retry ignores the previous dismissal and accepts a fresh dismissal of the same request', () => {
+  const request = 'lend.example';
+  const self = { _agentAsked: request, agentRequest: () => request, agentStep() {}, text() {} };
+  const report = method('agent-ceremony');
+  const dismissal = at => JSON.stringify({ request, at });
+  report(self, 'refused', dismissal(1));
+  assert.equal(self._agentAsked, null);
+  self._agentAsked = request;
+  report(self, 'refused', dismissal(1));
+  assert.equal(self._agentAsked, request);
+  report(self, 'refused', dismissal(2));
+  assert.equal(self._agentAsked, null);
+});

@@ -153,7 +153,8 @@ pub async fn handle_message(
                         &tonk,
                         tonk_schema::ceremony::AUTHORIZE_AGENT,
                         tonk_schema::ceremony_state::REFUSED,
-                        request,
+                        &serde_json::json!({"request": request, "at": js_sys::Date::now()})
+                            .to_string(),
                     )
                     .await;
                     // This message arrives outside the command dispatcher. Deliver

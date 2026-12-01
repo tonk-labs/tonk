@@ -8088,7 +8088,10 @@ element!: &account-settings
       (self, state, detail) => {
         if (!self._agentAsked || self._agentAsked !== self.agentRequest()) return;
         if (state === 'done' && detail !== self._agentAsked) return;
-        if (state === 'refused' && self._agentAsked.startsWith('lend.') && detail !== self._agentAsked) return;
+        if (state === 'refused' && self._agentAsked.startsWith('lend.')) {
+          try { if (JSON.parse(detail)?.request !== self._agentAsked) return; }
+          catch { return; }
+        }
         // Rendering progress and receipts mutates the subtree this observer watches.
         // Render each report once so the browser can paint and handle the next click.
         const previous = self._agentReport;
@@ -8754,7 +8757,7 @@ element!: &account-settings
             if (!request?.startsWith('lend.') || !self._lend || self._agentAsked === request) return;
             const access = self.querySelector('[data-lend-role] :checked').value;
             self._lentRole = access;
-            self._agentReport = null;
+            self.text('[data-lend-status]', '');
             self._agentAsked = request;
             self.agentStep('working');
             self.agentPhase('passkey', 1);
