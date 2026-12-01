@@ -1682,7 +1682,7 @@ pub fn tools() -> Vec<Value> {
             if name == "tonk_evaluate" {
                 tool["description"] = json!(
                     "Add or update data in a writable space using inline Tonk notation assertions \
-                     (https://tonk-labs.github.io/docs/notation.html). Each write runs \
+                     (https://tonk-labs.github.io/docs/notation.html). Edit collaborative text with document/splice! at the heads returned by the document read. Each write runs \
                      once and returns after it is saved. Needs write access to the \
                      space (see tonk_list_spaces). Read tonk_guide (notation, views, events) \
                      before authoring unfamiliar schemas or views. If a response is lost, query \

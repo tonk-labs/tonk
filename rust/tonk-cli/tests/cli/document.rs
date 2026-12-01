@@ -18,6 +18,93 @@ fn text(snapshot: &session::Snapshot) -> String {
 }
 
 #[dialog_common::test]
+async fn notebook_install_converts_existing_blocks_and_edits_them_from_notation() -> Result<()> {
+    let site = common::TestSite::new().await?;
+    site.eval_inline(include_str!("../../../tonk-core/assets/library/core.yaml"))
+        .await?;
+    site.eval_inline(include_str!(
+        "../../../tonk-core/assets/library/notebook.yaml"
+    ))
+    .await?;
+    let query = "notebook/document-block:\n  this: id:notebook/scratch/2\n  source: ?source\n  heads: ?heads\n  notebook: ?owner\n";
+    let before = site.eval_inline(query).await?;
+    let fields = &before.response.matches_after[0].results[0].fields;
+    assert_eq!(fields["notebook"], "id:notebook/scratch");
+    let original = fields["source"].as_str().unwrap();
+    let heads = fields["heads"].as_str().unwrap();
+    let splice = format!(
+        "document/splice!:\n  this: cmd:notebook-edit\n  document: id:notebook/scratch/2\n  heads: \"{heads}\"\n  at: 0\n  delete: 0\n  text: \"new \"\n  time: 123\n"
+    );
+    for _ in 0..2 {
+        let result = site.eval_inline(&splice).await?;
+        assert!(matches!(
+            &result.response.document_edits[..],
+            [tonk_document::command::EditReceipt::Saved { .. }]
+        ));
+    }
+    let after = site.eval_inline(query).await?;
+    assert_eq!(
+        after.response.matches_after[0].results[0].fields["source"],
+        format!("new {original}")
+    );
+    Ok(())
+}
+
+#[dialog_common::test]
+async fn a_transaction_splice_keeps_a_concurrent_edit_and_replays_once() -> Result<()> {
+    let site = common::TestSite::new().await?;
+    site.eval_inline(DOCUMENT_LIBRARY).await?;
+    let entity: Entity = "id:block/paragraph".parse()?;
+    let session = site.site.branch().await?;
+    let branch = session.handle();
+    let env = &site.site.operator;
+    let first = session::write(
+        branch,
+        &entity,
+        Some(Format::Text),
+        None,
+        &[Edit::SetText {
+            text: "one two".into(),
+        }],
+        &Stamp::default(),
+        env,
+    )
+    .await?;
+    let heads = first.snapshot.heads.join(" ");
+    let version = site
+        .eval_inline(
+            "document/text-version:\n  this: id:block/paragraph\n  text: ?text\n  heads: ?heads\n",
+        )
+        .await?;
+    let row = &version.response.matches_after[0].results[0];
+    assert_eq!(row.fields["text"], "one two");
+    assert_eq!(row.fields["heads"], heads);
+
+    session::write(
+        branch,
+        &entity,
+        None,
+        Some(&first.snapshot.heads),
+        &[Edit::SetText {
+            text: "one two three".into(),
+        }],
+        &Stamp::default(),
+        env,
+    )
+    .await?;
+    let splice = format!(
+        "document/splice!:\n  this: cmd:agent-edit\n  document: {entity}\n  heads: \"{heads}\"\n  at: 0\n  delete: 0\n  text: \"zero \"\n  time: 42\n"
+    );
+    site.eval_inline(&splice).await?;
+    let saved = session::read(branch, &entity, None, env).await?;
+    assert_eq!(text(&saved), "zero one two three");
+    site.eval_inline(&splice).await?;
+    let replay = session::read(branch, &entity, None, env).await?;
+    assert_eq!(saved, replay);
+    Ok(())
+}
+
+#[dialog_common::test]
 async fn it_runs_a_document_command_asserted_from_the_cli() -> Result<()> {
     let test = common::TestSite::new().await?;
     test.eval_inline(DOCUMENT_LIBRARY).await?;

@@ -50,22 +50,36 @@ pub async fn mirror_all(site: &TonkSite, branch: &Branch) {
 /// holds, as the worker does on its first sweep. It commits, so the CLI
 /// runs it only as part of a write that already committed — a read-only
 /// query never writes.
-pub async fn adopt_legacy(site: &TonkSite, branch: &Branch) {
+pub async fn adopt_legacy(
+    site: &TonkSite,
+    branch: &Branch,
+) -> Result<(), Box<session::SessionError>> {
+    session::adopt_notebook_blocks(branch, &site.operator).await?;
     if let Err(error) = session::adopt_legacy(branch, &site.operator).await {
         eprintln!("warning: document conversion failed: {error}");
     }
+    Ok(())
 }
 
 /// Run every document command among `transients`. Returns one line per
 /// refused command; a refused command changed nothing.
-pub async fn dispatch(site: &TonkSite, branch: &Branch, transients: &Changes) -> Vec<String> {
-    let mut refused = Vec::new();
+pub async fn dispatch(
+    site: &TonkSite,
+    branch: &Branch,
+    transients: &Changes,
+) -> Vec<command::EditReceipt> {
+    let mut receipts = Vec::new();
     for request in command::requests(transients) {
-        if let Err(error) = command::run(branch, &site.operator, &stamp(site), &request).await {
-            refused.push(format!("{}: {error}", request.document));
+        let result = command::run(branch, &site.operator, &stamp(site), &request).await;
+        if let Err(error) = &result {
+            eprintln!(
+                "warning: document command on {} failed: {error}",
+                request.document
+            );
         }
+        receipts.push(request.receipt(&result));
     }
-    refused
+    receipts
 }
 
 /// Run the sync pass for every document of the site's branch. Failures

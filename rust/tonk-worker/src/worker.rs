@@ -2919,7 +2919,7 @@ mod native_host_tests {
                         "/api/repository/{key}/branch/main/evaluate?transact=false"
                     ))
                     .header("content-type", "text/plain")
-                    .body(::axum::body::Body::from("notebook/block:\n"))
+                    .body(::axum::body::Body::from("notebook/document-block:\n  this: urn:host:block\n  source: ?source\n  heads: ?heads\n"))
                     .unwrap(),
             )
             .await

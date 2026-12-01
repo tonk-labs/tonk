@@ -53,6 +53,12 @@ attribute!: &document/text
   as: text
   cardinality: one
 
+attribute!: &document/text-heads
+  description: Space-separated heads of the text in the same query mirror.
+  the: xyz.tonk.document/text-heads
+  as: text
+  cardinality: one
+
 attribute!: &document/failure
   description: |
     Overlay-only. Why a document command was refused — no match for
@@ -78,6 +84,12 @@ concept!: &document/content
     heads, for queries, views and rules.
   with:
     text: document/text
+
+concept!: &document/text-version
+  description: A text snapshot and its edit base, read together.
+  with:
+    text: document/text
+    heads: document/text-heads
 
 # ---------------------------------------------------------------------------
 # Commands — handled by `tonk-document`, in the worker and in the CLI.
@@ -142,6 +154,14 @@ command!: &document/splice
       description: The text to insert
       the: xyz.tonk.document.splice/text
       as: text
+
+  maybe:
+    time:
+      description: |
+        Original Unix time in seconds. For a retryable edit, set an explicit
+        command entity (this) and reuse it, this time, heads and edit on retry.
+      the: xyz.tonk.document.splice/time
+      as: signed-integer
 
 command!: &document/put
   description: Write one value of a table document, e.g. a cell.

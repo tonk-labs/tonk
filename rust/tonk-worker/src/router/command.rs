@@ -884,6 +884,8 @@ pub fn command_providers() -> CommandProviders {
 /// hosted writer's own paths, not commands.
 pub fn agent_command_providers() -> CommandProviders {
     CommandProviders::new()
+        // Versioned text edits operate only on the addressed space branch.
+        .command::<tonk_schema::command::DocumentSplice>(Surface::Space)
         .migrated::<tonk_schema::command::RenameRepository, tonk_schema::command::legacy::RenameRepository>(Surface::Both)
         // The revocation is minted under the agent's own chain, so it
         // succeeds only for a member the agent's delegation admitted; the

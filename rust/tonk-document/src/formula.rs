@@ -137,12 +137,11 @@ pub async fn resolve<Env: DocumentEnv>(
 
     match name.as_str() {
         "document/content" => {
-            let (mut opened, format) = session::open(branch, &entity, None, env).await?;
+            let (mut opened, _) = session::branch_document(branch, &entity, env).await?;
             let heads = match heads_term(query, "heads") {
                 Some(heads) => heads,
                 None => session::read(branch, &entity, None, env).await?.heads,
             };
-            let _ = format;
             let joined = format_heads(&heads);
             Ok(match opened.content(&heads).map_err(SessionError::from)? {
                 Content::Text(body) => vec![row(
@@ -175,7 +174,7 @@ pub async fn resolve<Env: DocumentEnv>(
         }
 
         "document/changes" => {
-            let (mut opened, _) = session::open(branch, &entity, None, env).await?;
+            let (mut opened, _) = session::branch_document(branch, &entity, env).await?;
             let since = heads_term(query, "since").unwrap_or_default();
             let limit = limit_term(query);
             let mut changes = opened.changes(&since).map_err(SessionError::from)?;
@@ -202,7 +201,7 @@ pub async fn resolve<Env: DocumentEnv>(
             let from =
                 heads_term(query, "from").ok_or_else(|| bad(&name, "`from` must be heads"))?;
             let to = heads_term(query, "to").ok_or_else(|| bad(&name, "`to` must be heads"))?;
-            let (mut opened, _) = session::open(branch, &entity, None, env).await?;
+            let (mut opened, _) = session::branch_document(branch, &entity, env).await?;
             let ops = opened.diff(&from, &to).map_err(SessionError::from)?;
             Ok(ops
                 .into_iter()

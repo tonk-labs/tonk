@@ -42,6 +42,9 @@ pub struct EvaluateResponse {
     /// Commit summary — number of EAV claims plus entities the
     /// document touched.
     pub commits: CommitSummary,
+    /// Outcomes of document edits requested by the transaction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub document_edits: Vec<tonk_document::command::EditReceipt>,
 }
 
 /// Output format selector.
@@ -112,6 +115,12 @@ fn render_envelope(response: &EvaluateResponse) -> Result<String> {
     );
     envelope.insert("claims".into(), Value::from(response.commits.claims));
 
+    if !response.document_edits.is_empty() {
+        envelope.insert(
+            "document-edits".into(),
+            serde_yaml::to_value(&response.document_edits)?,
+        );
+    }
     if !response.commits.entities.is_empty() {
         let mut entities = serde_yaml::Mapping::new();
         for (key, did) in &response.commits.entities {
@@ -299,6 +308,8 @@ struct QuietJson<'a> {
     revision_before: Option<&'a dialog_repository::Revision>,
     revision_after: Option<&'a dialog_repository::Revision>,
     commits: &'a CommitSummary,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    document_edits: &'a [tonk_document::command::EditReceipt],
 }
 
 fn render_json(response: &EvaluateResponse, quiet: bool) -> Result<String> {
@@ -307,6 +318,7 @@ fn render_json(response: &EvaluateResponse, quiet: bool) -> Result<String> {
             revision_before: response.revision_before.as_ref(),
             revision_after: response.revision_after.as_ref(),
             commits: &response.commits,
+            document_edits: &response.document_edits,
         };
         return serde_json::to_string_pretty(&projected).context("JSON serialization failed");
     }
@@ -326,6 +338,7 @@ mod tests {
         entities.insert("alice".into(), "did:key:zHj".into());
         entities.insert("?p".into(), "did:key:zHj".into());
         EvaluateResponse {
+            document_edits: Vec::new(),
             revision_before: None,
             revision_after: None,
             matches_before: Vec::new(),

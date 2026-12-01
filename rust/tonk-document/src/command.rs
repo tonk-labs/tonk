@@ -19,7 +19,7 @@ use tonk_schema::command::{
     DocumentInsert, DocumentPut, DocumentRemove, DocumentReplace, DocumentRestore, DocumentSplice,
 };
 
-use crate::engine::{Edit, Stamp};
+use crate::engine::{Edit, EditRequest, Stamp};
 use crate::formula::parse_heads;
 use crate::session::{self, DocumentEnv, SessionError, Written};
 
@@ -33,6 +33,8 @@ pub struct Request {
     pub document: Entity,
     /// The heads the edit was computed against; `None` = the branch's.
     pub base: Option<Vec<String>>,
+    /// Original timestamp when the caller requests deterministic replay.
+    pub request_time: Option<i64>,
     /// The edits, applied as one change.
     pub edits: Vec<Edit>,
 }
@@ -53,6 +55,7 @@ impl From<DocumentReplace> for Request {
             command: c.this,
             document: c.document.0,
             base: None,
+            request_time: None,
             edits: vec![Edit::Replace {
                 find: c.find.0,
                 with: c.with.0,
@@ -67,6 +70,7 @@ impl From<DocumentInsert> for Request {
             command: c.this,
             document: c.document.0,
             base: None,
+            request_time: None,
             edits: vec![Edit::Insert {
                 after: c.after.0,
                 text: c.text.0,
@@ -81,6 +85,7 @@ impl From<DocumentSplice> for Request {
             command: c.this,
             document: c.document.0,
             base: Some(parse_heads(&c.heads.0)),
+            request_time: c.time.map(|time| time.0),
             edits: vec![Edit::Splice {
                 at: c.at.0 as usize,
                 delete: c.delete.0 as usize,
@@ -96,6 +101,7 @@ impl From<DocumentPut> for Request {
             command: c.this,
             document: c.document.0,
             base: None,
+            request_time: None,
             edits: vec![Edit::Put {
                 value: put_value(&c.path.0, c.value.0),
                 path: c.path.0,
@@ -110,6 +116,7 @@ impl From<DocumentRemove> for Request {
             command: c.this,
             document: c.document.0,
             base: None,
+            request_time: None,
             edits: vec![Edit::Remove { path: c.path.0 }],
         }
     }
@@ -121,6 +128,7 @@ impl From<DocumentRestore> for Request {
             command: c.this,
             document: c.document.0,
             base: None,
+            request_time: None,
             edits: vec![Edit::Restore {
                 heads: parse_heads(&c.heads.0),
             }],
@@ -159,6 +167,61 @@ pub fn requests(transients: &Changes) -> Vec<Request> {
     out
 }
 
+/// Result of a versioned text edit. The next edit can build on the writer's
+/// local heads even when another writer changed the branch meanwhile.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub enum EditReceipt {
+    /// The edit reached the document cell and branch.
+    Saved {
+        /// The command entity supplied by the caller.
+        command: String,
+        /// The document that changed.
+        document: String,
+        /// Heads corresponding to the caller's submitted text.
+        local: Vec<String>,
+        /// Heads after merging concurrent edits.
+        heads: Vec<String>,
+        /// Merged text at those heads, when this command edited text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// The command could not be completed.
+    Failed {
+        /// The command entity supplied by the caller.
+        command: String,
+        /// The addressed document.
+        document: String,
+        /// Reason reported by the document engine.
+        error: String,
+    },
+}
+
+impl Request {
+    /// Convert a completed write into an evaluator receipt.
+    pub fn receipt(&self, result: &Result<Written, SessionError>) -> EditReceipt {
+        let command = self.command.to_string();
+        let document = self.document.to_string();
+        match result {
+            Ok(written) => EditReceipt::Saved {
+                command,
+                document,
+                local: written.local.clone(),
+                heads: written.snapshot.heads.clone(),
+                text: match &written.snapshot.content {
+                    crate::engine::Content::Text(text) => Some(text.clone()),
+                    _ => None,
+                },
+            },
+            Err(error) => EditReceipt::Failed {
+                command,
+                document,
+                error: error.to_string(),
+            },
+        }
+    }
+}
+
 /// Run one document command on `branch`. A refused edit — no match for
 /// `find`, two matches, a bad path — changes nothing and comes back as
 /// the error; the host decides how to report it.
@@ -168,6 +231,23 @@ pub async fn run<Env: DocumentEnv>(
     stamp: &Stamp,
     request: &Request,
 ) -> Result<Written, SessionError> {
+    if let (Some(base), Some(time)) = (&request.base, request.request_time) {
+        let identity = EditRequest {
+            id: request.command.to_string(),
+            time,
+        };
+        return session::write_request(
+            branch,
+            &request.document,
+            None,
+            base,
+            &request.edits,
+            stamp,
+            &identity,
+            env,
+        )
+        .await;
+    }
     session::write(
         branch,
         &request.document,

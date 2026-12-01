@@ -10121,7 +10121,7 @@ mod notebook_sequence_tests {
         let sources = rows(
             &state,
             repo,
-            "notebook/block:\n  this: ?this\n  notebook: id:notebook/scratch\n  source: \"Hello world\"\n",
+            "notebook/document-block:\n  this: ?this\n  notebook: id:notebook/scratch\n  source: \"Hello world\"\n",
         )
         .await;
         let inserted = sources
@@ -12936,6 +12936,9 @@ mod tests {
         let repo = key.as_str();
         seed(&state, repo, CORE).await;
         seed(&state, repo, NOTEBOOK).await;
+        let block = "notebook/document-block:\n  this: id:notebook/scratch/1\n  notebook: ?notebook\n  source: ?source\n  heads: ?heads\n";
+        let before = rows(&state, repo, block).await;
+        assert_eq!(before.len(), 1, "the seed has a document-backed block");
 
         seed(
             &state,
@@ -12975,14 +12978,9 @@ mod tests {
             "the block is under its new key"
         );
         assert_eq!(
-            count(
-                &state,
-                repo,
-                "notebook/block:\n  this: id:notebook/scratch/1\n  notebook: ?notebook\n  source: ?source\n"
-            )
-            .await,
-            1,
-            "the block itself is untouched"
+            rows(&state, repo, block).await,
+            before,
+            "moving a block preserves its membership, text, and Automerge heads"
         );
     }
 
@@ -13038,7 +13036,7 @@ block/insert!:
         let blocks = count(
             &state,
             repo,
-            "notebook/block:\n  this: ?this\n  notebook: id:notebook/scratch\n  source: ?source\n",
+            "notebook/document-block:\n  this: ?this\n  notebook: id:notebook/scratch\n  source: ?source\n",
         )
         .await;
         let chains = count(&state, repo, "block/chain:\n  this: ?this\n  next: ?next\n").await;
@@ -13069,7 +13067,7 @@ block/insert!:
         let sources = rows(
             &state,
             repo,
-            "notebook/block:\n  this: ?this\n  notebook: id:notebook/scratch\n  source: ?source\n",
+            "notebook/document-block:\n  this: ?this\n  notebook: id:notebook/scratch\n  source: ?source\n",
         )
         .await;
         let source_of: std::collections::BTreeMap<String, String> = sources

@@ -1,20 +1,11 @@
 //! Export and import of document cells.
 //!
-//! A branch export walks the search tree, and a document's bytes are
-//! not in it: only the `document/format` and `document/heads` claims
-//! are. An export of the tree alone would carry heads that point at
-//! changes the importing side never gets.
-//!
-//! So an export appends one artifact per document — the attribute
-//! [`BYTES`], the document entity, the document saved AT THE BRANCH'S
-//! HEADS, so nothing of another branch leaves with it. The value is
-//! base64 TEXT, not a bytes value: dialog's CSV decodes bytes with a
-//! base58 reader that stops at 132 bytes, so a bytes value of any real
-//! size does not survive the round trip. The artifact
-//! exists only inside an export: [`take_documents`] removes it from an
-//! import before anything is committed, and [`restore`] merges the bytes
-//! into the local cell. The bytes never become a claim, for the same
-//! reason they are not one to begin with.
+//! New documents carry their changes in ordinary branch records. The extra
+//! [`BYTES`] export artifact keeps exports compatible with importers using
+//! document cells and carries older documents whose branches only store heads.
+//! It contains the changes reachable from the exported branch, encoded as
+//! base64 text for the CSV round trip. [`take_documents`] separates that
+//! artifact from the records restored into the tree.
 //!
 //! An import restores the cells FIRST and commits the claims after, the
 //! same order a write uses: a crash in between leaves bytes no branch
@@ -54,7 +45,11 @@ pub async fn documents<Env: DocumentEnv>(
             continue;
         };
         let local = LocalCell::new(&branch.subject(), &entity, env);
-        let Some((mut document, _)) = cell::load(&local).await? else {
+        let mut document = if session::scoped(branch, &entity, env).await? {
+            session::hydrate(branch, &entity, format, env).await?
+        } else if let Some((document, _)) = cell::load(&local).await? {
+            document
+        } else {
             missing.push(entity);
             continue;
         };
@@ -250,6 +245,30 @@ mod tests {
             rest.iter()
                 .flatten()
                 .all(|row| row.the.to_string() != BYTES)
+        );
+        // A scoped agent receives just the ordinary branch tree. Rebuild the
+        // document on a cold repository without transferring a document cell.
+        let cold = test_repo(&operator, &profile).await;
+        let invited = cold.branch("main").open().perform(&operator).await?;
+        let mut branch_rows = Collect::default();
+        main.export(&mut branch_rows).perform(&operator).await?;
+        let rows = branch_rows
+            .0
+            .into_iter()
+            .filter(|row| !row.the.to_string().starts_with("dialog."))
+            .map(Ok);
+        invited
+            .import(stream::iter(rows))
+            .perform(&operator)
+            .await?;
+        let mut visible = Document::load(&session::bytes(&invited, &doc, &operator).await?)?;
+        let private = session::read(&other, &doc, None, &operator).await?.heads;
+        assert_eq!(visible.missing(&private)?, private);
+        assert_eq!(
+            session::read(&invited, &doc, None, &operator)
+                .await?
+                .content,
+            crate::engine::Content::Text("kept".into())
         );
         restore(&branch, &bytes, &operator).await?;
         branch.import(stream::iter(rest)).perform(&operator).await?;

@@ -30,6 +30,8 @@ let
       ".cargo"
       "Cargo.lock"
       "Cargo.toml"
+      # Source paragraphs embedded by the collaborative document benchmark.
+      "DESIGN.md"
       "rust-toolchain.toml"
       "rust"
       # The shared MCP tool catalog, embedded by tonk-agent-peer.

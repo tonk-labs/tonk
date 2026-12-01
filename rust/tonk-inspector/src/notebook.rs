@@ -41,7 +41,7 @@ use web_sys::{
 };
 
 use crate::blocks::{
-    Block, carry_keys, commit_notation, landed_inserts, moves, project, reconcile, respell,
+    Block, TextVersion, carry_keys, commit_at, landed_inserts, moves, project, reconcile, respell,
     sort_by_key, split, title_of,
 };
 use crate::cell_output::render as render_result;
@@ -640,6 +640,7 @@ fn mount(
             pending: RefCell::new(Pending::default()),
             projected: RefCell::new(String::new()),
             seen: RefCell::new(HashMap::new()),
+            saving: std::cell::Cell::new(false),
             // The title the notebook already has, so the first commit does
             // not rename it to itself.
             title: RefCell::new(this.get_attribute("title").filter(|t| !t.is_empty())),
@@ -697,6 +698,8 @@ struct Pending {
 
 /// One block source a commit wrote.
 struct PendingEdit {
+    previous_heads: HashSet<String>,
+    acknowledged: Option<TextVersion>,
     /// What we wrote.
     source: String,
     until: f64,
@@ -734,6 +737,8 @@ struct Notebook {
     /// that still says the same keeps the editor's spelling of the block
     /// (see [`respell`]).
     seen: RefCell<HashMap<String, String>>,
+    /// Hold projections until the submitted edit has returned its local heads.
+    saving: std::cell::Cell<bool>,
     /// The title last written, so a commit that leaves the heading alone
     /// does not rewrite the notebook's name.
     title: RefCell<Option<String>>,
@@ -930,6 +935,7 @@ impl Notebook {
         // and editing one rewrites blocks it does not own.
         let notebook = self.host.dataset().get("notebook");
         let mut sources: HashMap<String, String> = HashMap::new();
+        let mut versions = HashMap::new();
         let mut arrival: Vec<String> = Vec::new();
         for index in 0..rows.length() {
             let Some(row) = rows
@@ -946,6 +952,15 @@ impl Notebook {
                 && dataset.get("notebook").as_deref() != Some(notebook.as_str())
             {
                 continue;
+            }
+            if let Some(heads) = dataset.get("heads") {
+                versions.insert(
+                    entity.clone(),
+                    TextVersion {
+                        heads,
+                        source: source.clone(),
+                    },
+                );
             }
             if sources.insert(entity.clone(), source).is_none() {
                 arrival.push(entity);
@@ -979,6 +994,7 @@ impl Notebook {
                 };
                 if placed.insert(entity.clone()) {
                     ordered.push(Block {
+                        version: versions.remove(&entity),
                         entity,
                         source: source.clone(),
                         key: Some(key),
@@ -992,6 +1008,7 @@ impl Notebook {
             if !placed.contains(&entity) {
                 let source = sources[&entity].clone();
                 ordered.push(Block {
+                    version: versions.remove(&entity),
                     entity,
                     source,
                     key: None,
@@ -1019,6 +1036,9 @@ impl Notebook {
     /// edit still lands, and nothing waits for the author to leave the
     /// block they are in.
     fn project_blocks(self: &Rc<Self>) {
+        if self.saving.get() {
+            return;
+        }
         let Some(mut rows) = self.read_rows() else {
             return;
         };
@@ -1040,6 +1060,9 @@ impl Notebook {
             && live != *self.projected.borrow();
         if typed {
             self.commit();
+            if self.saving.get() {
+                return;
+            }
             if !self.pending.borrow().inserts.is_empty() {
                 return;
             }
@@ -1137,14 +1160,6 @@ impl Notebook {
     /// Each pending write shadows the row it targets until the row shows
     /// it, or until it expires.
     ///
-    /// Another replica's write to a block we have a write in flight for
-    /// is shadowed too: ours lands after it and wins the block, as the
-    /// later write. Projecting theirs meanwhile would replace the text
-    /// under the author's caret, and the commit of whatever they typed
-    /// next would put ours back. Two replicas typing in the same block at
-    /// once therefore keep the later writer's text, not both: a merge
-    /// would need the version each started from, which block rows do not
-    /// carry.
     fn overlay(&self, stored: &mut Vec<Block>) {
         let now = js_sys::Date::now();
         let mut pending = self.pending.borrow_mut();
@@ -1152,6 +1167,16 @@ impl Notebook {
             let Some(block) = stored.iter_mut().find(|b| &b.entity == entity) else {
                 return edit.until > now;
             };
+            if let Some(version) = &edit.acknowledged {
+                if block.version.as_ref().is_some_and(|v| {
+                    v.heads != version.heads && edit.previous_heads.contains(&v.heads)
+                }) {
+                    block.source = version.source.clone();
+                    block.version = Some(version.clone());
+                    return true;
+                }
+                return false;
+            }
             if block.source == edit.source || edit.until <= now {
                 // Landed, or never will: the row is the truth again.
                 return false;
@@ -1191,7 +1216,7 @@ impl Notebook {
         //
         // An explicit flag, not `blocks.is_empty()`: a genuinely empty
         // notebook has no blocks either, and must still accept its first.
-        if !self.projected_once.get() || !self.editor_mounted() {
+        if self.saving.get() || !self.projected_once.get() || !self.editor_mounted() {
             return;
         }
         // A DRAFT has no notebook to write to yet.
@@ -1225,15 +1250,42 @@ impl Notebook {
         // changes the heading renames the notebook.
         let title = title_of(&document).filter(|t| self.title.borrow().as_deref() != Some(t));
         let notebook = self.notebook_entity();
-        let text = commit_notation(&notebook, &base, &edit, title.as_deref());
+        let versioned = edit.changed.iter().any(|(entity, _)| {
+            base.iter()
+                .any(|b| &b.entity == entity && b.version.is_some())
+        });
+        let text = commit_at(
+            &notebook,
+            &base,
+            &edit,
+            title.as_deref(),
+            &crate::index::random_uuid(),
+            (js_sys::Date::now() / 1000.0) as i64,
+        );
 
         let until = js_sys::Date::now() + PENDING_MS;
         {
             let mut pending = self.pending.borrow_mut();
             for (entity, source) in &edit.changed {
+                let mut previous_heads = HashSet::new();
+                if let Some(previous) = pending.edits.remove(entity) {
+                    previous_heads = previous.previous_heads;
+                    if let Some(version) = previous.acknowledged {
+                        previous_heads.insert(version.heads);
+                    }
+                }
+                if let Some(version) = base
+                    .iter()
+                    .find(|b| &b.entity == entity)
+                    .and_then(|b| b.version.as_ref())
+                {
+                    previous_heads.insert(version.heads.clone());
+                }
                 pending.edits.insert(
                     entity.clone(),
                     PendingEdit {
+                        previous_heads,
+                        acknowledged: None,
                         source: source.clone(),
                         until,
                     },
@@ -1268,6 +1320,10 @@ impl Notebook {
                             .and_then(|b| b.key.clone())
                     });
                 Some(Block {
+                    version: base
+                        .iter()
+                        .find(|b| &b.entity == entity)
+                        .and_then(|b| b.version.clone()),
                     entity: entity.clone(),
                     source: source.clone(),
                     key,
@@ -1284,7 +1340,8 @@ impl Notebook {
             return;
         };
         let inserting = !edit.created.is_empty();
-        self.write(&text);
+        self.saving.set(versioned);
+        self.write(&text, versioned);
         if inserting {
             // Should the inserts never show up, stop waiting for them once
             // they expire.
@@ -1300,11 +1357,84 @@ impl Notebook {
     }
 
     /// Transact `text`, a document of this notebook's commands.
-    fn write(self: &Rc<Self>, text: &str) {
+    fn write(self: &Rc<Self>, text: &str, versioned: bool) {
         let notebook = self.clone();
         let text = text.to_owned();
         spawn_local(async move {
-            if let Err(message) = evaluate(&notebook.host, &text, true).await {
+            let mut result = evaluate(&notebook.host, &text, true).await;
+            // A text-only gesture carries a stable identity and base. Its first
+            // request may already have committed even if the reply was lost.
+            if versioned
+                && result.is_err()
+                && text
+                    .lines()
+                    .filter(|line| !line.is_empty() && !line.starts_with(' '))
+                    .all(|line| line == "document/splice!:")
+            {
+                result = evaluate(&notebook.host, &text, true).await;
+            }
+            if versioned {
+                let expected = text
+                    .lines()
+                    .filter(|line| *line == "document/splice!:")
+                    .count();
+                let problem = match &result {
+                    Err(error) => Some(error.to_string()),
+                    Ok(response) if response.document_edits.len() != expected => {
+                        Some("The evaluator did not acknowledge every edit.".to_owned())
+                    }
+                    Ok(response) => response.document_edits.iter().find_map(|r| r.error.clone()),
+                };
+                if let Some(problem) = problem {
+                    // Freeze projection so a rejected or ambiguous save leaves
+                    // the editor's full draft available for recovery.
+                    if let Some(document) = notebook.host.owner_document()
+                        && let Ok(alert) = document.create_element("p")
+                    {
+                        let _ = alert.set_attribute("role", "alert");
+                        alert.set_text_content(Some(&format!(
+                            "Notebook save paused. Copy your draft before reloading. {problem}"
+                        )));
+                        let _ = notebook.host.prepend_with_node_1(&alert);
+                    }
+                    return;
+                }
+                notebook.saving.set(false);
+            }
+            if let Ok(response) = &result
+                && versioned
+            {
+                for receipt in &response.document_edits {
+                    if let Some(block) = notebook
+                        .blocks
+                        .borrow_mut()
+                        .iter_mut()
+                        .find(|b| b.entity == receipt.document)
+                    {
+                        block.version = Some(TextVersion {
+                            heads: receipt.local.join(" "),
+                            source: block.source.clone(),
+                        });
+                    }
+                    if let Some(edit) = notebook
+                        .pending
+                        .borrow_mut()
+                        .edits
+                        .get_mut(&receipt.document)
+                        && let Some(source) = &receipt.text
+                    {
+                        edit.acknowledged = Some(TextVersion {
+                            source: source.clone(),
+                            heads: receipt.heads.join(" "),
+                        });
+                    }
+                }
+                // Typing during this request starts at the writer's line.
+                // Only after accounting for it may a merged projection replace it.
+                notebook.commit();
+                notebook.project_blocks();
+            }
+            if let Err(message) = result {
                 web_sys::console::error_1(&format!("notebook: commit failed: {message}").into());
                 // Nothing of this write landed. Stop waiting for its
                 // inserts, and let the next projection compare against

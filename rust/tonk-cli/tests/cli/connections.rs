@@ -11,11 +11,13 @@ use dialog_ucan_core::time::{Duration, SystemTime, Timestamp};
 use dialog_ucan_core::{DelegationBuilder, DelegationChain};
 use dialog_varsig::Principal;
 use tonk_cli::site::TonkSite;
+use tonk_invite::connection::AgentAccess;
 
 async fn scoped_site(
     root: &std::path::Path,
     owner: &Ed25519Signer,
     endpoint: &str,
+    access: AgentAccess,
 ) -> Result<TonkSite> {
     std::fs::create_dir_all(root)?;
     let root = root.canonicalize()?;
@@ -39,7 +41,7 @@ async fn scoped_site(
     let expiry = Timestamp::new(SystemTime::now() + Duration::from_secs(90 * 86400))?;
     // The profile already owns an unrelated local space. No target-space signer
     // or wider target-space grant is installed.
-    for scope in tonk_invite::connection::candidate_build_scopes(&owner.did()) {
+    for scope in tonk_invite::connection::agent_grant_scopes(&owner.did(), access) {
         let grant = DelegationBuilder::new()
             .issuer(Signer::from(owner.clone()))
             .audience(&profile.did())
@@ -106,7 +108,13 @@ async fn connection_candidate_grants_cover_cli_authoring_and_remote_sync() -> Re
         service_seed: server.service_seed.clone(),
     };
     address.provision_subject(owner.did().as_ref()).await?;
-    let writer = scoped_site(&temp.path().join("writer"), &owner, &server.endpoint).await?;
+    let writer = scoped_site(
+        &temp.path().join("writer"),
+        &owner,
+        &server.endpoint,
+        AgentAccess::ReadWrite,
+    )
+    .await?;
     tonk_cli::eval::run_against_site(
         &writer,
         tonk_cli::eval::Source::Inline(format!(
@@ -129,9 +137,37 @@ async fn connection_candidate_grants_cover_cli_authoring_and_remote_sync() -> Re
     let blob_file = temp.path().join("asset.txt");
     std::fs::write(&blob_file, blob_bytes)?;
     let blob = tonk_cli::blob::add(&writer, &blob_file, None).await?;
+    let doc = "id:notebook/delegated-block".parse()?;
+    let branch = writer.branch().await?;
+    let initial = tonk_document::session::write(
+        branch.handle(),
+        &doc,
+        Some(tonk_document::engine::Format::Text),
+        None,
+        &[tonk_document::engine::Edit::SetText {
+            text: "base".into(),
+        }],
+        &Default::default(),
+        &writer.operator,
+    )
+    .await?;
+    tonk_cli::eval::run_against_site(
+        &writer,
+        tonk_cli::eval::Source::Inline(
+            include_str!("../../../tonk-core/assets/library/document.yaml").into(),
+        ),
+        Default::default(),
+    )
+    .await?;
     tonk_cli::sync::push(&writer).await?;
     let expected = writer.branch().await?.handle().revision().unwrap().tree;
-    let reader = scoped_site(&temp.path().join("reader"), &owner, &server.endpoint).await?;
+    let reader = scoped_site(
+        &temp.path().join("reader"),
+        &owner,
+        &server.endpoint,
+        AgentAccess::ReadWrite,
+    )
+    .await?;
     tonk_cli::sync::pull(&reader).await?;
     assert_eq!(
         reader.branch().await?.handle().revision().unwrap().tree,
@@ -146,6 +182,91 @@ async fn connection_candidate_grants_cover_cli_authoring_and_remote_sync() -> Re
     let mut readback = Vec::new();
     tonk_cli::blob::cat(&reader, &blob.entity.to_string(), &mut readback).await?;
     assert_eq!(readback, blob_bytes);
+    // Both profiles start at the same heads, edit independently and publish
+    // through their existing revision and archive grants.
+    for (site, id, at, text) in [
+        (&writer, "left", 0, "left "),
+        (&reader, "right", 4, " right"),
+    ] {
+        let notation = format!(
+            "document/splice!:\n  this: cmd:{id}\n  document: {doc}\n  heads: \"{}\"\n  at: {at}\n  delete: 0\n  text: \"{text}\"\n  time: 123\n",
+            initial.snapshot.heads.join(" ")
+        );
+        let outcome = tonk_cli::eval::run_against_site(
+            site,
+            tonk_cli::eval::Source::Inline(notation),
+            Default::default(),
+        )
+        .await?;
+        assert!(matches!(
+            &outcome.response.document_edits[..],
+            [tonk_document::command::EditReceipt::Saved { .. }]
+        ));
+    }
+    tonk_cli::sync::push(&reader).await?;
+    tonk_cli::sync::pull(&writer).await?;
+    tonk_cli::sync::push(&writer).await?;
+    tonk_cli::sync::pull(&reader).await?;
+    for site in [&writer, &reader] {
+        let session = site.branch().await?;
+        let (mut document, _) =
+            tonk_document::session::branch_document(session.handle(), &doc, &site.operator).await?;
+        let heads = document.store_heads();
+        assert_eq!(
+            document.content(&heads)?,
+            tonk_document::engine::Content::Text("left base right".into())
+        );
+        let changes = document.changes(&initial.snapshot.heads)?;
+        assert_eq!(changes.len(), 2);
+        for profile in [&writer.profile, &reader.profile] {
+            assert!(
+                changes
+                    .iter()
+                    .any(|c| c.author.as_deref() == Some(profile.did().as_ref()))
+            );
+        }
+    }
+    let observer = scoped_site(
+        &temp.path().join("observer"),
+        &owner,
+        &server.endpoint,
+        AgentAccess::Read,
+    )
+    .await?;
+    tonk_cli::sync::pull(&observer).await?;
+    let observer_branch = observer.branch().await?;
+    let visible =
+        tonk_document::session::read(observer_branch.handle(), &doc, None, &observer.operator)
+            .await?;
+    assert_eq!(
+        visible.content,
+        tonk_document::engine::Content::Text("left base right".into())
+    );
+    tonk_document::session::write(
+        observer_branch.handle(),
+        &doc,
+        None,
+        None,
+        &[tonk_document::engine::Edit::SetText {
+            text: "private local draft".into(),
+        }],
+        &Default::default(),
+        &observer.operator,
+    )
+    .await?;
+    assert!(tonk_cli::sync::push(&observer).await.is_err());
+    tonk_cli::sync::pull(&reader).await?;
+    assert_eq!(
+        tonk_document::session::read(
+            reader.branch().await?.handle(),
+            &doc,
+            None,
+            &reader.operator
+        )
+        .await?
+        .content,
+        visible.content
+    );
     assert!(writer.account_store.account()?.is_none());
     assert!(reader.account_store.account()?.is_none());
     Ok(())

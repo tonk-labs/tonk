@@ -15,6 +15,9 @@ use serde::Deserialize;
 /// The `/evaluate` response body.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct EvaluateResponse {
+    /// Versioned text commands that completed during evaluation.
+    #[serde(default)]
+    pub document_edits: Vec<DocumentEdit>,
     /// Branch revision before the commit, if any.
     #[serde(default)]
     pub revision_before: Option<Revision>,
@@ -27,6 +30,23 @@ pub struct EvaluateResponse {
     /// Per-source-expression query matches after the commit.
     #[serde(default)]
     pub matches_after: Vec<QueryMatchBlock>,
+}
+
+/// A document command acknowledgement from the evaluator.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DocumentEdit {
+    /// Addressed document.
+    pub document: String,
+    /// The writer's own heads for a following edit.
+    #[serde(default)]
+    pub local: Vec<String>,
+    /// Merged branch version for projection.
+    #[serde(default)]
+    pub heads: Vec<String>,
+    /// The merged Markdown at those heads.
+    pub text: Option<String>,
+    /// Present on refusal.
+    pub error: Option<String>,
 }
 
 /// A branch revision. Only the `tree` reference is rendered (a short badge).

@@ -1,10 +1,11 @@
 //! Automerge documents in tonk.
 //!
-//! An automerge document is an entity plus one memory cell. The cell is
-//! the object store: it holds the serialized changes of every branch.
-//! Each branch holds the reference: a small `document/heads` claim with
-//! the automerge heads that branch is at. No document bytes enter the
-//! search tree.
+//! An Automerge document has a stable entity. Each branch claims its current
+//! heads and carries the change records needed to reconstruct their history.
+//! A replica caches document bytes in a local memory cell shared by its
+//! branches. Readers select the changes reachable from the requested branch.
+//! Older spaces can pull their original document cell before their first
+//! write publishes change records with the branch.
 //!
 //! Everything here is host-neutral. The service worker and the native
 //! CLI call the same functions and differ only in when they call them.

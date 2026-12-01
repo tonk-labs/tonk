@@ -254,7 +254,9 @@ async fn review_raw_bytes_merge_cannot_erase_a_concurrent_cell_write() -> anyhow
     };
     session::merge_bytes(&branch, &entity, &incoming.save(), &env).await?;
     assert!(env.inject.lock().unwrap().is_none(), "race was exercised");
-    let mut saved = Document::load(&session::bytes(&branch, &entity, &env.inner).await?)?;
+    let mut visible = Document::load(&session::bytes(&branch, &entity, &env.inner).await?)?;
+    assert_eq!(visible.missing(&concurrent_heads)?, concurrent_heads);
+    let (mut saved, _) = session::open(&branch, &entity, None, &env.inner).await?;
     assert!(
         saved.missing(&concurrent_heads)?.is_empty(),
         "raw bytes write erased the concurrent change from the object store"
