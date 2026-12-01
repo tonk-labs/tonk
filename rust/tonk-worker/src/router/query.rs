@@ -796,4 +796,177 @@ mod tests {
             "a second read does not upgrade again"
         );
     }
+
+    /// A rule dialog 0.5.0 installed still derives once this release
+    /// opens the space. 0.5.0 already laid its tree out under the number
+    /// band, so no storage migration is pending, yet it stored a rule
+    /// that binds an optional field to a variable used once under an
+    /// identity this release no longer gives it (dialog-db/dialog-db#932):
+    /// read as it stands, such a rule is inert until `upgrade_rules`
+    /// re-installs it. `profile.yaml`'s "An onboarding account a real one
+    /// replaced is retired" is one: it reads `account/onboarding`'s
+    /// optional `retired-at`.
+    ///
+    /// The rule is the one dialog captured from 0.5.0
+    /// (`fixtures/dialog-v0.5.0-optional-bound-once.json`, copied from
+    /// dialog's `v0.5.0-optional.json`): `account.view/name` of every
+    /// account, its optional `retired-at` bound to a variable nothing else
+    /// reads. Its facts are planted as 0.5.0 left them, as a foreign
+    /// writer would, since this release refuses to write a rule body
+    /// under an entity that is not its identity.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn a_rule_dialog_0_5_0_installed_still_derives_once_the_space_is_opened() {
+        use dialog_corpus::history::Version;
+        use dialog_corpus::{Datum, Entity, Fact, State, Value, fact_index_keys};
+        use dialog_query::query::Output as _;
+        use dialog_query::{ConceptConclusion, ConceptQuery, Parameters, Term};
+        use dialog_search_tree::Manifest;
+
+        const FIXTURE: &str = include_str!("fixtures/dialog-v0.5.0-optional-bound-once.json");
+        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("the fixture parses");
+        let unhex = |text: &str| -> Vec<u8> {
+            (0..text.len())
+                .step_by(2)
+                .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hex"))
+                .collect()
+        };
+        let facts: Vec<Fact> = fixture["facts"]
+            .as_array()
+            .expect("captured facts")
+            .iter()
+            .map(|fact| {
+                let is = &fact["is"];
+                let is = if let Some(bytes) = is["bytes"].as_str() {
+                    Value::Bytes(unhex(bytes))
+                } else {
+                    Value::Entity(
+                        is["entity"]
+                            .as_str()
+                            .expect("an entity or bytes")
+                            .parse()
+                            .expect("an entity"),
+                    )
+                };
+                Fact {
+                    the: fact["the"]
+                        .as_str()
+                        .expect("an attribute")
+                        .parse()
+                        .expect("an attribute"),
+                    of: fact["of"]
+                        .as_str()
+                        .expect("an entity")
+                        .parse()
+                        .expect("an entity"),
+                    is,
+                    cause: None,
+                }
+            })
+            .collect();
+        let stored: Entity = fixture["entity"]
+            .as_str()
+            .expect("the entity 0.5.0 stored it under")
+            .parse()
+            .expect("an entity");
+
+        let state = crate::router::command::tests::native::test_state().await;
+        let tonk = state.read().await;
+        let branch = tonk
+            .reactor
+            .profile_repository()
+            .branch(&tonk.active_branch);
+        // Alice, retired, and bob, not: the rule derives a name for both.
+        let alice: Entity = "id:alice".parse().expect("an entity");
+        let bob: Entity = "id:bob".parse().expect("an entity");
+        branch
+            .transaction()
+            .assert(
+                dialog_query::the!("account/name")
+                    .of(alice.clone())
+                    .is("alice".to_string()),
+            )
+            .assert(
+                dialog_query::the!("account/retired-at")
+                    .of(alice)
+                    .is("2026".to_string()),
+            )
+            .assert(
+                dialog_query::the!("account/name")
+                    .of(bob)
+                    .is("bob".to_string()),
+            )
+            .commit()
+            .perform(&tonk.operator)
+            .await
+            .expect("the accounts are stored");
+
+        let handle = branch
+            .acquire(&tonk.operator)
+            .await
+            .expect("the branch opens")
+            .handle()
+            .clone();
+        let head = handle.revision().expect("the branch has a head").version();
+        let version = Version::new(head.origin, head.edition.successor());
+        let manifest = Manifest::default();
+        let mut entries = Vec::new();
+        for fact in &facts {
+            let mut datum = Datum::for_fact(fact);
+            datum.absorb_versions([&version]);
+            let (entity, attribute, value) = fact_index_keys(fact, &manifest);
+            for key in [entity, attribute, value] {
+                entries.push((key, State::Added(datum.clone())));
+            }
+        }
+        handle
+            .commit_entries(entries)
+            .perform(&tonk.operator)
+            .await
+            .expect("0.5.0's rule is stored as 0.5.0 left it");
+        assert!(
+            !branch
+                .migration_pending(&tonk.operator)
+                .await
+                .expect("the layout is read"),
+            "0.5.0 laid the tree out the way this release does"
+        );
+
+        let _ = migrate_while_opening(&tonk, branch).await;
+
+        let session = branch
+            .acquire(&tonk.operator)
+            .await
+            .expect("the branch opens");
+        let mut terms = Parameters::new();
+        terms.insert("this".into(), Term::var("this"));
+        terms.insert("name".into(), Term::var("name"));
+        let rows: Vec<ConceptConclusion> = session
+            .handle()
+            .query()
+            .select(ConceptQuery {
+                predicate: serde_json::from_value(serde_json::json!({ "with": {
+                    "name": { "the": "account.view/name", "as": "text:" }
+                } }))
+                .expect("a concept"),
+                terms,
+            })
+            .perform(&tonk.operator)
+            .try_vec()
+            .await
+            .expect("the view reads");
+        let mut names: Vec<String> = rows
+            .iter()
+            .filter_map(|row| match row.source().value_of("name") {
+                Some(Value::String(name)) => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec!["alice".to_owned(), "bob".to_owned()],
+            "the rule 0.5.0 installed under {stored} derives for every account"
+        );
+    }
 }
