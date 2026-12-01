@@ -32,6 +32,11 @@
 //! - [`telemetry`] — anonymous usage telemetry (PostHog), opt-out.
 //! - [`update`] — self-update: `tonk update` plus the release check.
 
+// First, so its print macros shadow std's in every module below: a command
+// the daemon runs writes to its client's streams.
+#[macro_use]
+pub mod invocation;
+
 pub mod account;
 mod account_authority;
 pub mod account_observability;
@@ -49,6 +54,7 @@ pub mod connections;
 pub mod context;
 pub mod custody;
 pub mod customer;
+pub mod daemon;
 pub mod data;
 pub mod data_ops;
 pub mod deployment;

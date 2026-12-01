@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 
 use thiserror::Error;
-use tokio::io::AsyncReadExt as _;
 use tonk_evaluator::evaluate::{CommitSummary, EvaluateError, SyntaxEvaluateExt};
 use tonk_notation::{INLINE_LOCATION, Load, Parsed, Syntax, Url, expand, parse_at};
 
@@ -70,12 +69,11 @@ impl Source {
                 .await
                 .map_err(|e| EvalError::Io(format!("failed to read {}: {e}", path.display()))),
             Source::Stdin => {
-                let mut buf = String::new();
-                tokio::io::stdin()
-                    .read_to_string(&mut buf)
+                let bytes = crate::invocation::read_stdin_to_end()
                     .await
                     .map_err(|e| EvalError::Io(format!("failed to read stdin: {e}")))?;
-                Ok(buf)
+                String::from_utf8(bytes)
+                    .map_err(|e| EvalError::Io(format!("failed to read stdin: {e}")))
             }
         }
     }
@@ -205,12 +203,7 @@ pub async fn run_documents(
         let blobs = expand_includes(&label, &mut syntax).await?;
         parsed.push((label, syntax, blobs));
     }
-    let claims = parsed.iter().any(|(_, syntax, _)| {
-        syntax
-            .expressions
-            .iter()
-            .any(|expression| matches!(expression, tonk_notation::Expression::Claim(_)))
-    });
+    let claims = parsed.iter().any(|(_, syntax, _)| has_claim(syntax));
     let _turn = if claims && !options.dry_run {
         let name = crate::branches::active_name(site)
             .await
@@ -356,6 +349,31 @@ pub async fn run_documents(
         response,
         committed,
     })
+}
+
+/// Whether a parsed document asserts anything, so evaluating it may write.
+fn has_claim(syntax: &Syntax) -> bool {
+    syntax
+        .expressions
+        .iter()
+        .any(|expression| matches!(expression, tonk_notation::Expression::Claim(_)))
+}
+
+/// Whether evaluating `sources` may write: any of them parses to a claim.
+/// A source that cannot be read or parsed counts as a read; evaluating it
+/// reports the error.
+pub async fn may_write(sources: &[Source]) -> bool {
+    for source in sources {
+        let (Ok(location), Ok(text)) = (source.location(), source.read().await) else {
+            continue;
+        };
+        if let Ok(syntax) = parse_or_diagnose(&source.label(), location, &text)
+            && has_claim(&syntax)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Replace every `!include` in `syntax` with what it names. Returns the
