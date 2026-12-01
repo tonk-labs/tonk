@@ -134,6 +134,18 @@ async fn a_revoked_sync_is_answered_as_a_refusal() {
 }
 
 #[dialog_common::test]
+async fn matching_heads_only_confirm_a_push_after_an_ambiguous_failure() {
+    for code in [CREDENTIAL_REVOKED, ACCESS_DENIED] {
+        let body = serde_json::json!({ "error": { "code": code } }).to_string();
+        let refusal = SyncFailure::answered("push", StatusCode::FORBIDDEN, body.as_bytes());
+        assert!(!refusal.confirm_landed(async { true }).await);
+    }
+    let lost_response = SyncFailure::local("connection closed");
+    assert!(lost_response.confirm_landed(async { true }).await);
+    assert!(!lost_response.confirm_landed(async { false }).await);
+}
+
+#[dialog_common::test]
 fn a_page_is_taken_off_the_route() {
     let take = |uri: &str| caps::Page::take(&uri.parse::<Uri>().unwrap());
     let (page, uri) = take("/evaluate?transact=false&limit=3&cursor=6.abc").unwrap();
