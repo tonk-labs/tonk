@@ -1,19 +1,22 @@
 //! How the notebook library's rules are planned.
 //!
-//! A structural notebook commit re-derives the position of every block,
-//! and each block's position is checked against `block/stray-entry`: does
-//! the block hold another entry that sorts first? That check runs once
-//! per block, so what it reads per call is what a commit pays per block.
+//! Adding, moving or removing one block used to cost time in proportion
+//! to the square of the notebook: over a second at 512 blocks. Two rule
+//! shapes caused it, and each test here pins one away.
 //!
-//! Reading the whole notebook sequence per block made add, move and
-//! remove quadratic in the notebook (over a second at 512 blocks). Dialog
-//! 0.5 exposes no count of the rows a scan passes over, and the
-//! search-tree node reads it does let a test count stay linear here,
-//! because a notebook's entries sit in a few leaves that every scan reads
-//! whole. So this pins the cause instead: the plan dialog makes for the
-//! check must not scan a notebook's sequence with the notebook bound and
-//! the entry key free. That scan is every entry of the notebook; read
-//! with the block bound instead, it is the block's own entries.
+//! - Every structural commit derived the position of every placed block,
+//!   and checked each against `block/stray-entry` (does the block hold
+//!   another entry that sorts first?). That check read the notebook's
+//!   whole sequence per block. It must read only the block's own entries.
+//! - The rules deriving an inserted block's position recursed through
+//!   `block/position`, the relation every placed block is in, and dialog
+//!   evaluates a recursive relation whole. The recursion must run through
+//!   the inserted blocks alone.
+//!
+//! These pin plans rather than counts. Dialog 0.5 exposes no count of the
+//! rows a scan passes over, and the search-tree node reads a test can
+//! count grow linearly either way: a notebook's entries sit in a few
+//! leaves that every scan reads whole, so a rescan costs no extra node.
 #![cfg(not(target_arch = "wasm32"))]
 // The test commits with the one-step publish: the branch is its own, with
 // no other writer, so a lost race cannot happen.
@@ -22,7 +25,7 @@
 use dialog_capability::Subject;
 use dialog_effects::storage::Location;
 use dialog_peer::helpers::{open_peer, test_storage, unique_name};
-use dialog_query::{Environment, Plan, The};
+use dialog_query::{DeductiveRule, Environment, Plan, The};
 use dialog_repository::RepositoryExt as _;
 use tonk_evaluator::evaluate::{SyntaxAnalyzeExt as _, SyntaxEvaluateExt as _};
 use tonk_notation::{Syntax, expand, parse_at};
@@ -43,11 +46,9 @@ async fn library(file: &str, text: &str) -> Syntax {
     syntax
 }
 
-/// The stray-entry check reads the notebook sequence only through the
-/// block, however it is called: no step of its plan scans a notebook's
-/// entries with the notebook bound and the entry key free.
-#[tokio::test(flavor = "current_thread")]
-async fn the_stray_entry_check_reads_only_the_blocks_own_entries() {
+/// The notebook library's deductive rules, as dialog has them: analyzed
+/// against a branch that holds core, which the library reads.
+async fn notebook_rules() -> Vec<DeductiveRule> {
     let peer = open_peer(
         test_storage().await,
         Location::profile(unique_name("rules")),
@@ -91,14 +92,31 @@ async fn the_stray_entry_check_reads_only_the_blocks_own_entries() {
         .perform(&env)
         .await
         .unwrap_or_else(|error| panic!("analyze notebook.yaml: {error}"));
-    let rules = analysis.analysis.deductive_rule_installs();
-    let concludes_stray = |rule: &&dialog_query::DeductiveRule| {
-        rule.conclusion().with().iter().any(|(_, field)| {
-            field.the().domain() == "xyz.tonk.notebook.block"
-                && field.the().name() == Some("stray-at")
-        })
-    };
-    let stray: Vec<_> = rules.iter().filter(concludes_stray).collect();
+    analysis.analysis.deductive_rule_installs()
+}
+
+/// Whether `rule` concludes the notebook block attribute `name`.
+fn concludes(rule: &DeductiveRule, name: &str) -> bool {
+    rule.conclusion()
+        .with()
+        .iter()
+        .any(|(_, field)| is_block_attribute(field.the(), name))
+}
+
+fn is_block_attribute(the: &The, name: &str) -> bool {
+    the.domain() == "xyz.tonk.notebook.block" && the.name() == Some(name)
+}
+
+/// The stray-entry check reads the notebook sequence only through the
+/// block, however it is called: no step of its plan scans a notebook's
+/// entries with the notebook bound and the entry key free.
+#[tokio::test(flavor = "current_thread")]
+async fn the_stray_entry_check_reads_only_the_blocks_own_entries() {
+    let rules = notebook_rules().await;
+    let stray: Vec<_> = rules
+        .iter()
+        .filter(|rule| concludes(rule, "stray-at"))
+        .collect();
     assert_eq!(stray.len(), 1, "one rule concludes `block/stray-entry`");
 
     // Dialog evaluates a deductive concept's body once per binding of
@@ -150,4 +168,49 @@ async fn the_stray_entry_check_reads_only_the_blocks_own_entries() {
         );
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// A placed block's position does not wait on an insert's recursion.
+///
+/// Dialog evaluates a recursive relation whole: every rule in its
+/// strongly connected component, from scratch. When the rules deriving an
+/// inserted block's position concluded `block/position` too, the
+/// component held every placed block of every notebook, and placing one
+/// block re-derived them all. So no rule concluding `block/position`
+/// reads a position, and the recursion runs through
+/// `block/inserted-position` alone.
+#[tokio::test(flavor = "current_thread")]
+async fn placed_positions_stay_out_of_the_insert_recursion() {
+    let rules = notebook_rules().await;
+    let reads_position = |rule: &DeductiveRule| {
+        rule.plan(&Environment::new())
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                Plan::Concept(_, query) => Some(query),
+                _ => None,
+            })
+            .flat_map(|query| query.predicate.with().iter())
+            .any(|(_, field)| {
+                is_block_attribute(field.the(), "at")
+                    || is_block_attribute(field.the(), "inserted-at")
+            })
+    };
+    let placed: Vec<_> = rules.iter().filter(|rule| concludes(rule, "at")).collect();
+    assert!(!placed.is_empty(), "rules conclude `block/position`");
+    for rule in placed {
+        assert!(
+            !reads_position(rule),
+            "a rule concluding `block/position` reads a position: {:?}",
+            rule.conclusion()
+        );
+    }
+    let inserted = rules
+        .iter()
+        .filter(|rule| concludes(rule, "inserted-at"))
+        .count();
+    assert_eq!(
+        inserted, 6,
+        "two tail rules and four chain rules derive an inserted block's position"
+    );
 }

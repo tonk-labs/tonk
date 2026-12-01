@@ -77,19 +77,41 @@ concept!: &notebook/blocks
       the: "xyz.tonk.notebook"
       as: {[position]: entity}
 
-# Where a block sits, whatever the source of that position.
+# Where a block sits, as the sequence and the document edge say.
 #
-# ONE relation over three cases: a block already in the sequence, a block
-# whose position this commit derives, and the document edge. The derivation
-# rule reads its neighbours through this concept, so it does not care which
-# kind a neighbour is — which is what lets an inserted block take its place
-# from a neighbour that was itself just inserted.
+# Two cases: a block already in the sequence (at its first entry, see
+# `block/stray-entry`) and the document edge, whose position is stored.
+# A block an insert in this commit positions is `block/inserted-position`
+# instead, and the rules that need either read both.
+#
+# The two are separate concepts so that the recursion over a run of new
+# blocks recurses through the new blocks alone. When this concept was the
+# recursion too, every rule over it was one strongly connected component,
+# and dialog evaluates a component whole: each add, move or remove
+# re-derived the position of every block in the notebook to place the one
+# block it touched. Kept apart, the recursion reads a placed neighbour's
+# position by lookup, and its own relation holds only the blocks this
+# commit inserts.
 concept!: &block/position
   description: A block's position, derived or stored.
   with:
     at:
       description: The position itself.
       the: xyz.tonk.notebook.block/at
+      as: text
+
+# Where a block inserted in this commit sits: derived, never stored.
+#
+# Derived from the block's neighbours, which may be blocks inserted in the
+# same commit (this concept) or blocks already placed, and the edge
+# (`block/position`). It holds rows only while the inserts that derive it
+# are in the commit, so outside one it is empty.
+concept!: &block/inserted-position
+  description: The position an insert in this commit derives for its block.
+  with:
+    at:
+      description: The derived position.
+      the: xyz.tonk.notebook.block/inserted-at
       as: text
 
 # An entry of a block that is not the block's FIRST: some entry of the same
@@ -103,8 +125,8 @@ concept!: &block/position
 # the end of the document and landed far below where it was typed.
 #
 # A separate concept rather than a `min` pick on `block/position`, because
-# the position rules recurse through `block/position`, and an aggregate inside
-# that recursion is unstratified: inserts derived nothing at all.
+# the position rules recursed through `block/position`, and an aggregate
+# inside that recursion is unstratified: inserts derived nothing at all.
 concept!: &block/stray-entry
   description: A position a block holds besides its first.
   with:
@@ -784,9 +806,15 @@ block/position!:
 # `dialog/position` maps `""` to an OPEN bound, so an absent `prev` gives
 # `create(major::ZERO, ..)`: the start of the range, correct only when there
 # is nothing to come after.
+#
+# Every rule that reads a neighbour's position comes twice per neighbour:
+# once reading `block/position` (a placed block, or the edge) and once
+# reading `block/inserted-position` (a block inserted in this commit).
+# Together they read exactly what one read of the union would, and keeping
+# the two concepts apart is what keeps the recursion to the new blocks.
 rule!:
-  description: Position the last new block after the block it follows.
-  assert: block/position
+  description: Position the last new block after the placed block it follows.
+  assert: block/inserted-position
   when:
     - assert: block/chain
       where:
@@ -807,11 +835,35 @@ rule!:
         before: ""
         is: ?at
 
+rule!:
+  description: Position the last new block after the inserted block it follows.
+  assert: block/inserted-position
+  when:
+    - assert: block/chain
+      where:
+        this: ?this
+        next: case:none
+    - assert: block/insert
+      where:
+        this: ?this
+        prev: ?prev
+    - assert: block/inserted-position
+      where:
+        this: ?prev
+        at: ?prev-at
+    - assert: dialog/position
+      where:
+        member: ?this
+        after: ?prev-at
+        before: ""
+        is: ?at
+
 # ...and every other block sits BEFORE its successor.
 #
 # This is the recursion: the rule reads its own conclusion for the successor
 # and derives this block from it. It terminates because the chain ends at
-# `case:none`, which the rule above positions without recursing.
+# `case:none`, which the rules above position without recursing, or at a
+# placed block, whose position is a lookup.
 #
 # `before: ?next-at`, NOT `after: ?next-at`: a block precedes its successor.
 # Deriving the other way builds the same chain but numbers it backwards, so
@@ -822,9 +874,12 @@ rule!:
 # below the block the run FOLLOWS as well — a run appended after the third
 # block had its first member land between the second and the third. The
 # lower bound is the run's anchor, which every insert in the run carries.
+#
+# Four rules: the block it follows and its successor are each placed or
+# inserted.
 rule!:
-  description: Position a block before its successor.
-  assert: block/position
+  description: Position a block before its placed successor, after a placed block.
+  assert: block/inserted-position
   when:
     - assert: block/chain
       where:
@@ -849,9 +904,108 @@ rule!:
         before: ?next-at
         is: ?at
 
+rule!:
+  description: Position a block before its inserted successor, after a placed block.
+  assert: block/inserted-position
+  when:
+    - assert: block/chain
+      where:
+        this: ?this
+        next: ?next
+    - assert: block/insert
+      where:
+        this: ?this
+        prev: ?prev
+    - assert: block/position
+      where:
+        this: ?prev
+        at: ?prev-at
+    - assert: block/inserted-position
+      where:
+        this: ?next
+        at: ?next-at
+    - assert: dialog/position
+      where:
+        member: ?this
+        after: ?prev-at
+        before: ?next-at
+        is: ?at
+
+rule!:
+  description: Position a block before its placed successor, after an inserted block.
+  assert: block/inserted-position
+  when:
+    - assert: block/chain
+      where:
+        this: ?this
+        next: ?next
+    - assert: block/insert
+      where:
+        this: ?this
+        prev: ?prev
+    - assert: block/inserted-position
+      where:
+        this: ?prev
+        at: ?prev-at
+    - assert: block/position
+      where:
+        this: ?next
+        at: ?next-at
+    - assert: dialog/position
+      where:
+        member: ?this
+        after: ?prev-at
+        before: ?next-at
+        is: ?at
+
+rule!:
+  description: Position a block before its inserted successor, after an inserted block.
+  assert: block/inserted-position
+  when:
+    - assert: block/chain
+      where:
+        this: ?this
+        next: ?next
+    - assert: block/insert
+      where:
+        this: ?this
+        prev: ?prev
+    - assert: block/inserted-position
+      where:
+        this: ?prev
+        at: ?prev-at
+    - assert: block/inserted-position
+      where:
+        this: ?next
+        at: ?next-at
+    - assert: dialog/position
+      where:
+        member: ?this
+        after: ?prev-at
+        before: ?next-at
+        is: ?at
+
 # The derived position becomes the block's entry in the sequence.
 rule!:
   description: Place an inserted block.
+  assert!: notebook/blocks
+  when:
+    - assert: block/insert
+      where:
+        this: ?block
+        notebook: ?this
+    - assert: block/inserted-position
+      where:
+        this: ?block
+        at: ?block/key
+
+# An inserted block that already holds a position is entered under it too,
+# as it was when one concept held both kinds of position. Its identity
+# derives from the insert's body, so the same insert written twice names the
+# same block: written again, the insert enters the block under the position
+# it already holds, which is the entry the first insert wrote.
+rule!:
+  description: Place an inserted block at a position it already holds.
   assert!: notebook/blocks
   when:
     - assert: block/insert
