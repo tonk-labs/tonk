@@ -1,0 +1,42 @@
+{
+  "source": "captured from tonk main d4b3532 (dialog-db 875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b, v0.5.0): the facts the install of rust/tonk-core/assets/library/profile.yaml writes for its rule \"An onboarding account a real one replaced is retired\"",
+  "release": "v0.5.0 875cc7f, through tonk main d4b3532",
+  "entity": "rule:w7U7BHtWLiRdn9Spj7msCC6dPRpUrDx2xNbsmTTzLUp",
+  "facts": [
+    {
+      "the": "dialog.rule/conclusion",
+      "of": "rule:w7U7BHtWLiRdn9Spj7msCC6dPRpUrDx2xNbsmTTzLUp",
+      "is": {
+        "entity": "concept:7KbeiGuWPVh9pjd2ZWnrsdwChXvGwu5fb87xEJ3C9VSp"
+      }
+    },
+    {
+      "the": "dialog.rule/derives",
+      "of": "rule:w7U7BHtWLiRdn9Spj7msCC6dPRpUrDx2xNbsmTTzLUp",
+      "is": {
+        "entity": "on:xyz.tonk.account/status"
+      }
+    },
+    {
+      "the": "dialog.rule/reads",
+      "of": "rule:w7U7BHtWLiRdn9Spj7msCC6dPRpUrDx2xNbsmTTzLUp",
+      "is": {
+        "entity": "on:xyz.tonk.account/onboarding-minted-at"
+      }
+    },
+    {
+      "the": "dialog.rule/reads",
+      "of": "rule:w7U7BHtWLiRdn9Spj7msCC6dPRpUrDx2xNbsmTTzLUp",
+      "is": {
+        "entity": "on:xyz.tonk.account/onboarding-retired-at"
+      }
+    },
+    {
+      "the": "dialog.rule/source",
+      "of": "rule:w7U7BHtWLiRdn9Spj7msCC6dPRpUrDx2xNbsmTTzLUp",
+      "is": {
+        "bytes": "a26472756c65a2647768656e82a2657768657265a2626973a167656e746974793a6c636173653a726574697265646474686973a1613fa1646e616d65627e3066617373657274623d3da2657768657265a4622330a1613fa0622331a1613fa1646e616d65627e316474686973a1613fa1646e616d65647468697369637573746f6469616ea1613fa066617373657274a16477697468a2622330a26261736a6e61747572616c3a363463746865782578797a2e746f6e6b2e6163636f756e742f6f6e626f617264696e672d6d696e7465642d6174622331a36261736a6e61747572616c3a363463746865782678797a2e746f6e6b2e6163636f756e742f6f6e626f617264696e672d726574697265642d6174686f7074696f6e616cf566646564756365a16477697468a1627e30a262617385a167656e746974793a6e636173653a73757370656e646564a167656e746974793a6b636173653a616374697665a167656e746974793a6f636173653a72656769737465726564a167656e746974793a6c636173653a72657469726564a167656e746974793a6f636173653a6f6e626f617264696e67637468657778797a2e746f6e6b2e6163636f756e742f73746174757366666f726d617403"
+      }
+    }
+  ]
+}

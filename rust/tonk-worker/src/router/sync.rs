@@ -1009,6 +1009,14 @@ async fn migrate_adopted_head(tonk_state: &crate::worker::TonkState, repo: &str,
         tonk_state.reactor.repository(repo).branch(branch),
     )
     .await;
+    // A replica still on an earlier dialog release can have written a
+    // rule under an identity this release no longer gives it, after this
+    // process upgraded its own; the pull brought it in inert.
+    super::query::upgrade_pulled_rules(
+        tonk_state,
+        tonk_state.reactor.repository(repo).branch(branch),
+    )
+    .await;
 }
 
 /// Push local changes to the upstream remote.

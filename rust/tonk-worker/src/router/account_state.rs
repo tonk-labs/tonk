@@ -632,6 +632,15 @@ async fn migrate_adopted_profile_head(tonk: &TonkState) {
             .branch(&tonk.active_branch),
     )
     .await;
+    // Rules another device on an earlier dialog release wrote since this
+    // process upgraded its own come in inert; see `migrate_adopted_head`.
+    super::query::upgrade_pulled_rules(
+        tonk,
+        tonk.reactor
+            .profile_repository()
+            .branch(&tonk.active_branch),
+    )
+    .await;
 }
 
 async fn hydrate_untrusted(tonk: &TonkState) -> Result<(), TonkWorkerError> {
@@ -3165,6 +3174,82 @@ pub(crate) mod tests {
     #[dialog_common::test]
     async fn it_downloads_the_account_whoever_pulls_it() {
         pull_the_account_and_stop_when_its_head_moves(false).await;
+    }
+
+    /// A rule another device on dialog 0.5.0 installs reaches this device
+    /// by a pull after this device upgraded its own rules, under an
+    /// identity this release no longer gives it (dialog-db#932). The pull
+    /// that brings it re-installs it, so it derives here.
+    ///
+    /// The other device writes the accounts and the rule's facts as 0.5.0
+    /// left them, and pushes them without upgrading, as 0.5.0 would.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[dialog_common::test]
+    async fn a_rule_a_pull_brings_from_dialog_0_5_0_derives_here() {
+        use crate::router::query::tests::{
+            BOUND_ONCE, account_view, accounts, captured, plant, values_of,
+        };
+
+        let (home, _service, root, remote) = ready_account_state(None).await;
+        assert_eq!(ensure_account_state(&home).await, AccountStateStatus::Ready);
+        let device = device_on(&root, &remote, None).await;
+        for state in [&device, &home, &device] {
+            let (status, swept) = ensure_account_state_swept(state).await;
+            assert_eq!(status, AccountStateStatus::Ready);
+            swept.unwrap();
+        }
+        // This device has opened the account and upgraded what it held.
+        let here = device
+            .reactor
+            .profile_repository()
+            .branch(&device.active_branch);
+        here.migrate_once(&device.operator)
+            .await
+            .expect("the open does not fail");
+
+        // The other device, on 0.5.0: the accounts, then the rule as 0.5.0
+        // installs it, pushed as they stand.
+        let (stored, facts) = captured(BOUND_ONCE);
+        let there = home
+            .reactor
+            .profile_repository()
+            .branch(&home.active_branch);
+        accounts()
+            .into_iter()
+            .fold(there.transaction(), |transaction, fact| {
+                transaction.assert(fact)
+            })
+            .commit()
+            .perform(&home.operator)
+            .await
+            .expect("the accounts are stored");
+        let handle = there
+            .acquire(&home.operator)
+            .await
+            .expect("the branch opens")
+            .handle()
+            .clone();
+        plant(&handle, &home.operator, &facts).await;
+        handle
+            .push()
+            .perform(&home.operator)
+            .await
+            .expect("the other device pushes");
+
+        // This device pulls the account.
+        let (_, swept) = ensure_account_state_swept(&device).await;
+        swept.unwrap();
+        let handle = here
+            .acquire(&device.operator)
+            .await
+            .expect("the branch opens")
+            .handle()
+            .clone();
+        assert_eq!(
+            values_of(&handle, &device.operator, account_view(), "name").await,
+            vec!["alice".to_owned(), "bob".to_owned()],
+            "the rule the pull brought under {stored} derives here"
+        );
     }
 
     /// The account moves on another device, twice, and this device pulls

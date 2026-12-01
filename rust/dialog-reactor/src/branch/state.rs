@@ -64,6 +64,15 @@ pub struct BranchState {
     /// not yet finished. A page asking whether to show an upgrade notice
     /// reads it.
     migrating: std::sync::atomic::AtomicBool,
+    /// Whether this process re-installed, or tried to, the rules an earlier
+    /// dialog release stored on this branch under another identity. See
+    /// [`BranchReference::migrate_once`].
+    ///
+    /// [`BranchReference::migrate_once`]: crate::BranchReference::migrate_once
+    rules_upgrade_claimed: std::sync::atomic::AtomicBool,
+    /// The head the last rule upgrade read. A pull that leaves the head
+    /// where it was brings no rule in, so the upgrade after it is skipped.
+    rules_checked_at: Mutex<Option<dialog_repository::Revision>>,
     /// How many [`DeliveryHold`]s are alive. While any is, [`Self::deliver`]
     /// sends nothing: evaluations go on and queue in each connection's
     /// reader, and the last hold to drop delivers them as one net change.
@@ -99,6 +108,8 @@ impl BranchState {
             transactor: tokio::sync::Mutex::new(()),
             migration_claimed: std::sync::atomic::AtomicBool::new(false),
             migrating: std::sync::atomic::AtomicBool::new(false),
+            rules_upgrade_claimed: std::sync::atomic::AtomicBool::new(false),
+            rules_checked_at: Mutex::new(None),
             holds: std::sync::atomic::AtomicUsize::new(0),
         }
     }
@@ -120,6 +131,28 @@ impl BranchState {
     pub(crate) fn migration_claimed(&self) -> bool {
         self.migration_claimed
             .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Mark the rule upgrade this branch runs once while open as run.
+    pub(crate) fn claim_rules_upgrade(&self) {
+        self.rules_upgrade_claimed
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether the rule upgrade has run, to completion or to a failure.
+    pub(crate) fn rules_upgrade_claimed(&self) -> bool {
+        self.rules_upgrade_claimed
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Record `head` as the one the last rule upgrade read.
+    pub(crate) fn rules_checked(&self, head: Option<dialog_repository::Revision>) {
+        *self.rules_checked_at.lock() = head;
+    }
+
+    /// Whether the last rule upgrade read `head`.
+    pub(crate) fn rules_checked_at(&self, head: &Option<dialog_repository::Revision>) -> bool {
+        head.is_some() && *self.rules_checked_at.lock() == *head
     }
 
     /// Mark the migration as running, or as finished.

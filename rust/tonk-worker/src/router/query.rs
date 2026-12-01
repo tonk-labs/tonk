@@ -150,13 +150,7 @@ pub(super) async fn migrate_while_opening(
                     branch.repository.name()
                 );
             }
-            if !upgraded.rules.rewritten.is_empty() {
-                tonk_common::log!(
-                    "rewrote {} rule body(ies) on '{}' in the current format",
-                    upgraded.rules.rewritten.len(),
-                    branch.repository.name()
-                );
-            }
+            report_rules(branch.repository.name(), &upgraded);
             Ok(())
         }
         Ok(None) => Ok(()),
@@ -165,6 +159,59 @@ pub(super) async fn migrate_while_opening(
             tonk_common::log!("upgrade on '{}' failed: {error}", branch.repository.name());
             Err(error)
         }
+    }
+}
+
+/// Re-install the rules a pull just brought under an identity an earlier
+/// dialog release gave them (see
+/// [`crate::reactor::BranchReference::upgrade_pulled_rules`]). Call it
+/// after a pull that moved the head. What moved, or was left inert, is
+/// logged; nothing fails the pull.
+pub(super) async fn upgrade_pulled_rules(
+    tonk: &crate::worker::TonkState,
+    branch: crate::reactor::BranchReference<'_>,
+) {
+    match branch.upgrade_pulled_rules(&tonk.operator).await {
+        Ok(Some(upgraded)) => report_rules(branch.repository.name(), &upgraded),
+        Ok(None) => {}
+        Err(error) if is_absence(&error) => {}
+        Err(error) => tonk_common::log!(
+            "rule upgrade after a pull on '{}' failed: {error}",
+            branch.repository.name()
+        ),
+    }
+}
+
+/// Log what an upgrade did to `repository`'s rules, and what it left: a
+/// rule it could not decode or rewrite stays inert, and says so here.
+fn report_rules(repository: &str, upgraded: &crate::reactor::Upgraded) {
+    let rules = &upgraded.rules;
+    if !rules.reinstalled.is_empty() {
+        tonk_common::log!(
+            "re-installed {} rule(s) on '{repository}' under their current identity",
+            rules.reinstalled.len()
+        );
+    }
+    if !rules.rewritten.is_empty() {
+        tonk_common::log!(
+            "rewrote {} rule body(ies) on '{repository}' in the current format",
+            rules.rewritten.len()
+        );
+    }
+    for rule in &rules.undecodable {
+        tonk_common::log!(
+            "rule {rule} on '{repository}' does not decode on this release; it stays inert"
+        );
+    }
+    for (rule, why) in &rules.unmapped {
+        tonk_common::log!(
+            "rule {rule} on '{repository}' has no rewriting with the same meaning ({why:?}); it stays inert"
+        );
+    }
+    if let Some(reason) = &upgraded.rules_failed {
+        tonk_common::log!(
+            "rule upgrade on '{repository}' failed: {reason}; its rules stand as stored"
+        );
     }
 }
 
@@ -527,7 +574,7 @@ fn is_absence(err: &ReactorError) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -797,41 +844,20 @@ mod tests {
         );
     }
 
-    /// A rule dialog 0.5.0 installed still derives once this release
-    /// opens the space. 0.5.0 already laid its tree out under the number
-    /// band, so no storage migration is pending, yet it stored a rule
-    /// that binds an optional field to a variable used once under an
-    /// identity this release no longer gives it (dialog-db/dialog-db#932):
-    /// read as it stands, such a rule is inert until `upgrade_rules`
-    /// re-installs it. `profile.yaml`'s "An onboarding account a real one
-    /// replaced is retired" is one: it reads `account/onboarding`'s
-    /// optional `retired-at`.
-    ///
-    /// The rule is the one dialog captured from 0.5.0
-    /// (`fixtures/dialog-v0.5.0-optional-bound-once.json`, copied from
-    /// dialog's `v0.5.0-optional.json`): `account.view/name` of every
-    /// account, its optional `retired-at` bound to a variable nothing else
-    /// reads. Its facts are planted as 0.5.0 left them, as a foreign
-    /// writer would, since this release refuses to write a rule body
-    /// under an entity that is not its identity.
+    /// What a rule an earlier dialog release installed left in storage:
+    /// the entity it stored the rule under, and the facts it wrote, read
+    /// from a capture (`fixtures/*.json`).
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    #[dialog_common::test]
-    async fn a_rule_dialog_0_5_0_installed_still_derives_once_the_space_is_opened() {
-        use dialog_corpus::history::Version;
-        use dialog_corpus::{Datum, Entity, Fact, State, Value, fact_index_keys};
-        use dialog_query::query::Output as _;
-        use dialog_query::{ConceptConclusion, ConceptQuery, Parameters, Term};
-        use dialog_search_tree::Manifest;
-
-        const FIXTURE: &str = include_str!("fixtures/dialog-v0.5.0-optional-bound-once.json");
-        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("the fixture parses");
+    pub(crate) fn captured(fixture: &str) -> (dialog_corpus::Entity, Vec<dialog_corpus::Fact>) {
+        use dialog_corpus::{Fact, Value};
+        let fixture: serde_json::Value = serde_json::from_str(fixture).expect("the fixture parses");
         let unhex = |text: &str| -> Vec<u8> {
             (0..text.len())
                 .step_by(2)
                 .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hex"))
                 .collect()
         };
-        let facts: Vec<Fact> = fixture["facts"]
+        let facts = fixture["facts"]
             .as_array()
             .expect("captured facts")
             .iter()
@@ -864,54 +890,49 @@ mod tests {
                 }
             })
             .collect();
-        let stored: Entity = fixture["entity"]
+        let stored = fixture["entity"]
             .as_str()
-            .expect("the entity 0.5.0 stored it under")
+            .expect("the entity the release stored it under")
             .parse()
             .expect("an entity");
+        (stored, facts)
+    }
 
-        let state = crate::router::command::tests::native::test_state().await;
-        let tonk = state.read().await;
-        let branch = tonk
-            .reactor
-            .profile_repository()
-            .branch(&tonk.active_branch);
-        // Alice, retired, and bob, not: the rule derives a name for both.
-        let alice: Entity = "id:alice".parse().expect("an entity");
-        let bob: Entity = "id:bob".parse().expect("an entity");
-        branch
-            .transaction()
-            .assert(
-                dialog_query::the!("account/name")
-                    .of(alice.clone())
-                    .is("alice".to_string()),
-            )
-            .assert(
-                dialog_query::the!("account/retired-at")
-                    .of(alice)
-                    .is("2026".to_string()),
-            )
-            .assert(
-                dialog_query::the!("account/name")
-                    .of(bob)
-                    .is("bob".to_string()),
-            )
-            .commit()
-            .perform(&tonk.operator)
-            .await
-            .expect("the accounts are stored");
+    /// The rule this release reads a captured body as: the deductive rule
+    /// its `dialog.rule/source` decodes to, under its identity here.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn decoded(facts: &[dialog_corpus::Fact]) -> dialog_query::DeductiveRule {
+        facts
+            .iter()
+            .find_map(|fact| match &fact.is {
+                dialog_corpus::Value::Bytes(body)
+                    if fact.the.to_string() == "dialog.rule/source" =>
+                {
+                    Some(dialog_query::DeductiveRule::decode(body).expect("the body decodes"))
+                }
+                _ => None,
+            })
+            .expect("the capture holds the rule's body")
+    }
 
-        let handle = branch
-            .acquire(&tonk.operator)
-            .await
-            .expect("the branch opens")
-            .handle()
-            .clone();
+    /// Write `facts` on `handle` the way an earlier release left them, as a
+    /// foreign writer would: as raw index entries, past every check a
+    /// commit makes. This release refuses to commit a rule body under an
+    /// entity that is not its identity, which is what an earlier release's
+    /// rule is.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) async fn plant(
+        handle: &dialog_repository::Branch,
+        operator: &crate::worker::DefaultOperator,
+        facts: &[dialog_corpus::Fact],
+    ) {
+        use dialog_corpus::history::Version;
+        use dialog_corpus::{Datum, State, fact_index_keys};
         let head = handle.revision().expect("the branch has a head").version();
         let version = Version::new(head.origin, head.edition.successor());
-        let manifest = Manifest::default();
+        let manifest = dialog_search_tree::Manifest::default();
         let mut entries = Vec::new();
-        for fact in &facts {
+        for fact in facts {
             let mut datum = Datum::for_fact(fact);
             datum.absorb_versions([&version]);
             let (entity, attribute, value) = fact_index_keys(fact, &manifest);
@@ -921,9 +942,139 @@ mod tests {
         }
         handle
             .commit_entries(entries)
+            .perform(operator)
+            .await
+            .expect("the earlier release's rule is stored as it left it");
+    }
+
+    /// Every value of `field` that `concept` holds on `handle`, sorted.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) async fn values_of(
+        handle: &dialog_repository::Branch,
+        operator: &crate::worker::DefaultOperator,
+        concept: dialog_query::ConceptDescriptor,
+        field: &str,
+    ) -> Vec<String> {
+        use dialog_query::query::Output as _;
+        use dialog_query::{ConceptConclusion, ConceptQuery, Parameters, Term};
+        let mut terms = Parameters::new();
+        terms.insert("this".into(), Term::var("this"));
+        terms.insert(field.into(), Term::var(field));
+        let rows: Vec<ConceptConclusion> = handle
+            .query()
+            .select(ConceptQuery {
+                predicate: concept,
+                terms,
+            })
+            .perform(operator)
+            .try_vec()
+            .await
+            .expect("the concept reads");
+        let mut values: Vec<String> = rows
+            .iter()
+            .filter_map(|row| row.source().value_of(field))
+            .map(|value| match value {
+                dialog_corpus::Value::String(text) => text.clone(),
+                dialog_corpus::Value::Entity(entity) => entity.to_string(),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        values.sort();
+        values
+    }
+
+    /// `account.view/name`, the concept the captured
+    /// `optional_bound_once` rule concludes.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn account_view() -> dialog_query::ConceptDescriptor {
+        serde_json::from_value(serde_json::json!({ "with": {
+            "name": { "the": "account.view/name", "as": "text:" }
+        } }))
+        .expect("a concept")
+    }
+
+    /// The rule dialog captured from 0.5.0 that binds an optional field
+    /// once: `account.view/name` of every account, its `retired-at` bound
+    /// to a variable nothing else reads.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) const BOUND_ONCE: &str =
+        include_str!("fixtures/dialog-v0.5.0-optional-bound-once.json");
+
+    /// `the` of `of` is `is`, cardinality one.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn statement(
+        of: &str,
+        the: &str,
+        is: dialog_corpus::Value,
+    ) -> dialog_query::AttributeStatement {
+        dialog_query::AttributeStatement {
+            the: the
+                .parse::<dialog_corpus::Relation>()
+                .expect("an attribute")
+                .into(),
+            of: of.parse().expect("an entity"),
+            is,
+            cause: None,
+            cardinality: Some(dialog_query::Cardinality::One),
+        }
+    }
+
+    /// Alice, retired, and bob, not, as `account/name` and
+    /// `account/retired-at`: the captured rule derives a name for both.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn accounts() -> Vec<dialog_query::AttributeStatement> {
+        let fact = |of: &str, the: &str, is: &str| {
+            statement(of, the, dialog_corpus::Value::String(is.to_owned()))
+        };
+        vec![
+            fact("id:alice", "account/name", "alice"),
+            fact("id:alice", "account/retired-at", "2026"),
+            fact("id:bob", "account/name", "bob"),
+        ]
+    }
+
+    /// A rule dialog 0.5.0 installed still derives once this release
+    /// opens the space. 0.5.0 already laid its tree out under the number
+    /// band, so no storage migration is pending, yet it stored a rule
+    /// that binds an optional field to a variable used once under an
+    /// identity this release no longer gives it (dialog-db/dialog-db#932):
+    /// read as it stands, such a rule is inert until `upgrade_rules`
+    /// re-installs it.
+    ///
+    /// The rule is the one dialog captured from 0.5.0
+    /// (`fixtures/dialog-v0.5.0-optional-bound-once.json`, copied from
+    /// dialog's `v0.5.0-optional.json`). Its facts are planted as 0.5.0
+    /// left them, then the reactor lets go of the branch, as a process
+    /// that starts on the space holds nothing of it.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn a_rule_dialog_0_5_0_installed_still_derives_once_the_space_is_opened() {
+        let (stored, facts) = captured(BOUND_ONCE);
+        let current = decoded(&facts).this();
+        assert_ne!(current, stored, "#932 moved the rule's identity");
+
+        let state = crate::router::command::tests::native::test_state().await;
+        let tonk = state.read().await;
+        let branch = tonk
+            .reactor
+            .profile_repository()
+            .branch(&tonk.active_branch);
+        accounts()
+            .into_iter()
+            .fold(branch.transaction(), |transaction, fact| {
+                transaction.assert(fact)
+            })
+            .commit()
             .perform(&tonk.operator)
             .await
-            .expect("0.5.0's rule is stored as 0.5.0 left it");
+            .expect("the accounts are stored");
+        let handle = branch
+            .acquire(&tonk.operator)
+            .await
+            .expect("the branch opens")
+            .handle()
+            .clone();
+        plant(&handle, &tonk.operator, &facts).await;
         assert!(
             !branch
                 .migration_pending(&tonk.operator)
@@ -932,41 +1083,310 @@ mod tests {
             "0.5.0 laid the tree out the way this release does"
         );
 
-        let _ = migrate_while_opening(&tonk, branch).await;
+        // A process that starts on the space: the reactor holds nothing of
+        // the branch yet, as after a restart.
+        tonk.reactor.evict(tonk.reactor.profile_key());
+        let opened = branch
+            .migrate_once(&tonk.operator)
+            .await
+            .expect("the open does not fail")
+            .expect("the open re-installs the rule");
+        assert_eq!(
+            opened.rules.reinstalled,
+            vec![(stored.clone(), current.clone())],
+            "the re-install is reported once, from the entity 0.5.0 gave it to its identity"
+        );
+        assert!(opened.storage.is_none(), "no storage moved");
+        assert!(opened.rules.undecodable.is_empty(), "{opened:?}");
+        assert!(opened.rules.unmapped.is_empty(), "{opened:?}");
+        assert!(opened.rules_failed.is_none(), "{opened:?}");
+        assert!(
+            branch
+                .migrate_once(&tonk.operator)
+                .await
+                .expect("a second open does not fail")
+                .is_none(),
+            "a second open in the same process does not upgrade again"
+        );
 
-        let session = branch
+        let handle = branch
             .acquire(&tonk.operator)
             .await
-            .expect("the branch opens");
-        let mut terms = Parameters::new();
-        terms.insert("this".into(), Term::var("this"));
-        terms.insert("name".into(), Term::var("name"));
-        let rows: Vec<ConceptConclusion> = session
+            .expect("the branch opens")
             .handle()
-            .query()
-            .select(ConceptQuery {
-                predicate: serde_json::from_value(serde_json::json!({ "with": {
-                    "name": { "the": "account.view/name", "as": "text:" }
-                } }))
-                .expect("a concept"),
-                terms,
-            })
-            .perform(&tonk.operator)
-            .try_vec()
-            .await
-            .expect("the view reads");
-        let mut names: Vec<String> = rows
-            .iter()
-            .filter_map(|row| match row.source().value_of("name") {
-                Some(Value::String(name)) => Some(name.clone()),
-                _ => None,
-            })
-            .collect();
-        names.sort();
+            .clone();
         assert_eq!(
-            names,
+            values_of(&handle, &tonk.operator, account_view(), "name").await,
             vec!["alice".to_owned(), "bob".to_owned()],
             "the rule 0.5.0 installed under {stored} derives for every account"
+        );
+
+        // A later process opens the space again: the upgrade runs, finds
+        // every rule under its identity, and commits nothing.
+        let head = handle.revision();
+        tonk.reactor.evict(tonk.reactor.profile_key());
+        migrate_while_opening(&tonk, branch)
+            .await
+            .expect("a fresh open does not fail");
+        assert_eq!(
+            branch
+                .acquire(&tonk.operator)
+                .await
+                .expect("the branch opens")
+                .handle()
+                .revision(),
+            head,
+            "a fresh open of an upgraded space writes nothing"
+        );
+    }
+
+    /// `profile.yaml`'s "An onboarding account a real one replaced is
+    /// retired", as 0.5.0 stored it, still derives once this release opens
+    /// the space. Its premise binds `account/onboarding`'s optional
+    /// `retired-at` to `?retired`, which nothing else reads, so #932 gave
+    /// it another identity. The capture
+    /// (`fixtures/profile-retired-onboarding-v0.5.0.json`) is what tonk
+    /// main on dialog 0.5.0 writes installing the rule.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn the_profile_rule_retiring_an_onboarding_account_survives_the_upgrade() {
+        let (stored, facts) = captured(include_str!(
+            "fixtures/profile-retired-onboarding-v0.5.0.json"
+        ));
+        let rule = decoded(&facts);
+        assert_ne!(rule.this(), stored, "#932 moved the rule's identity");
+
+        // A space, which holds core and not the profile library, so the
+        // rule this release installs from `profile.yaml` is not here.
+        let state = crate::router::command::tests::native::test_state().await;
+        let key = crate::router::repository::create_space_inner(&state, "0.5.0 profile rule", None)
+            .await
+            .expect("the space creates");
+        let tonk = state.read().await;
+        let branch = tonk
+            .reactor
+            .repository(&key)
+            .branch(crate::router::repository::CONTENT_BRANCH);
+        // An onboarding account a real one replaced: minted, then retired.
+        let fact = |the: &str, is: u128| {
+            statement("id:onboarding", the, dialog_corpus::Value::UnsignedInt(is))
+        };
+        branch
+            .transaction()
+            .assert(fact("xyz.tonk.account/onboarding-minted-at", 1))
+            .assert(fact("xyz.tonk.account/onboarding-retired-at", 2))
+            .commit()
+            .perform(&tonk.operator)
+            .await
+            .expect("the account is stored");
+        let handle = branch
+            .acquire(&tonk.operator)
+            .await
+            .expect("the branch opens")
+            .handle()
+            .clone();
+        plant(&handle, &tonk.operator, &facts).await;
+        // The rule's one field, `xyz.tonk.account/status`, read under the
+        // name `status`.
+        let field = serde_json::to_value(rule.conclusion()).expect("a concept serializes")["with"]
+            .as_object()
+            .and_then(|with| with.values().next())
+            .expect("the conclusion has a field")
+            .clone();
+        let status: dialog_query::ConceptDescriptor =
+            serde_json::from_value(serde_json::json!({ "with": { "status": field } }))
+                .expect("a concept");
+        assert_eq!(
+            values_of(&handle, &tonk.operator, status.clone(), "status").await,
+            Vec::<String>::new(),
+            "as 0.5.0 stored it, the rule derives nothing here"
+        );
+
+        tonk.reactor.evict(&key);
+        let opened = branch
+            .migrate_once(&tonk.operator)
+            .await
+            .expect("the open does not fail")
+            .expect("the open re-installs the rule");
+        // Re-installed from the entity 0.5.0 gave it. The identity it lands
+        // under is the upgrade's rewriting of the format 0.5.0 wrote, which
+        // need not be what decoding the body alone gives.
+        assert_eq!(
+            opened
+                .rules
+                .reinstalled
+                .iter()
+                .map(|(from, _)| from.clone())
+                .collect::<Vec<_>>(),
+            vec![stored],
+            "{opened:?}"
+        );
+        assert!(opened.rules.unmapped.is_empty(), "{opened:?}");
+        let handle = branch
+            .acquire(&tonk.operator)
+            .await
+            .expect("the branch opens")
+            .handle()
+            .clone();
+        assert_eq!(
+            values_of(&handle, &tonk.operator, status, "status").await,
+            vec!["case:retired".to_owned()],
+            "the account reads as retired"
+        );
+
+        // The rule it lands as is the one a fresh install of `profile.yaml`
+        // writes on this release (the test state installed the library on
+        // its profile): an upgraded space and a new one hold one rule.
+        let profile = tonk
+            .reactor
+            .profile_repository()
+            .branch(&tonk.active_branch)
+            .acquire(&tonk.operator)
+            .await
+            .expect("the profile opens")
+            .handle()
+            .clone();
+        let sources: Vec<dialog_corpus::Fact> = futures_util::TryStreamExt::try_collect(
+            profile
+                .claims()
+                .select(
+                    dialog_corpus::Selector::new()
+                        .the(dialog_query::rule::statement::source_attr()),
+                )
+                .to_owned()
+                .perform(&tonk.operator)
+                .await
+                .expect("the sources select"),
+        )
+        .await
+        .expect("the sources read");
+        let fresh: Vec<dialog_corpus::Entity> = sources
+            .iter()
+            .filter_map(|fact| match &fact.is {
+                dialog_corpus::Value::Bytes(body) => dialog_query::DeductiveRule::decode(body).ok(),
+                _ => None,
+            })
+            .filter(|rule| {
+                serde_json::to_string(rule)
+                    .unwrap_or_default()
+                    .contains("\"is\":\"case:retired\"")
+            })
+            .map(|rule| rule.this())
+            .collect();
+        assert_eq!(
+            fresh,
+            vec![opened.rules.reinstalled[0].1.clone()],
+            "the upgrade re-installs the rule a fresh install writes"
+        );
+    }
+
+    /// A rule body this release cannot read, left by an earlier writer,
+    /// does not keep the space from opening or from being written: the
+    /// upgrade reports it as undecodable and leaves it inert, and the open
+    /// goes on.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn a_rule_body_no_release_reads_leaves_the_open_working() {
+        let unreadable: dialog_corpus::Entity = "rule:not-a-rule-any-release-reads"
+            .parse()
+            .expect("an entity");
+        let state = crate::router::command::tests::native::test_state().await;
+        let tonk = state.read().await;
+        let branch = tonk
+            .reactor
+            .profile_repository()
+            .branch(&tonk.active_branch);
+        let handle = branch
+            .acquire(&tonk.operator)
+            .await
+            .expect("the branch opens")
+            .handle()
+            .clone();
+        plant(
+            &handle,
+            &tonk.operator,
+            &[dialog_corpus::Fact {
+                the: dialog_query::rule::statement::source_attr(),
+                of: unreadable.clone(),
+                is: dialog_corpus::Value::Bytes(vec![0xff, 0x00, 0x13]),
+                cause: None,
+            }],
+        )
+        .await;
+
+        tonk.reactor.evict(tonk.reactor.profile_key());
+        let opened = branch
+            .migrate_once(&tonk.operator)
+            .await
+            .expect("the open does not fail")
+            .expect("the open reports the body it could not read");
+        assert_eq!(opened.rules.undecodable, vec![unreadable], "{opened:?}");
+        assert!(opened.rules.reinstalled.is_empty(), "{opened:?}");
+        assert!(opened.rules_failed.is_none(), "{opened:?}");
+        migrate_while_opening(&tonk, branch)
+            .await
+            .expect("the worker's open does not fail");
+        accounts()
+            .into_iter()
+            .fold(branch.transaction(), |transaction, fact| {
+                transaction.assert(fact)
+            })
+            .commit()
+            .perform(&tonk.operator)
+            .await
+            .expect("the branch is still written");
+    }
+
+    /// Two openers of one space at once, as two tabs over one worker: the
+    /// branch's transactor lock serialises them, the first re-installs the
+    /// rule and the second finds the upgrade claimed. One commit.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn two_openers_at_once_upgrade_the_rules_once() {
+        let (stored, facts) = captured(BOUND_ONCE);
+        let state = crate::router::command::tests::native::test_state().await;
+        let tonk = state.read().await;
+        let branch = tonk
+            .reactor
+            .profile_repository()
+            .branch(&tonk.active_branch);
+        let handle = branch
+            .acquire(&tonk.operator)
+            .await
+            .expect("the branch opens")
+            .handle()
+            .clone();
+        plant(&handle, &tonk.operator, &facts).await;
+        tonk.reactor.evict(tonk.reactor.profile_key());
+        let before = handle.revision();
+
+        let (first, second) = futures_util::join!(
+            branch.migrate_once(&tonk.operator),
+            branch.migrate_once(&tonk.operator)
+        );
+        let upgraded: Vec<_> = [first, second]
+            .into_iter()
+            .filter_map(|opened| opened.expect("an open does not fail"))
+            .collect();
+        assert_eq!(upgraded.len(), 1, "one of the two upgrades: {upgraded:?}");
+        assert_eq!(
+            upgraded[0].rules.reinstalled.len(),
+            1,
+            "it re-installs the rule stored under {stored}"
+        );
+        let after = branch
+            .acquire(&tonk.operator)
+            .await
+            .expect("the branch opens")
+            .handle()
+            .revision();
+        assert_ne!(after, before, "the upgrade committed");
+        assert_eq!(
+            after.as_ref().map(|head| head.version().edition),
+            before
+                .as_ref()
+                .map(|head| head.version().edition.successor()),
+            "with one commit"
         );
     }
 }
