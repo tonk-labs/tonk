@@ -59,5 +59,5 @@ done > "$DIR/summary.tsv"
 # Index check: every revision `tonk log` lists is retained for checkout.
 "$TONK" log 2>/dev/null | tail -n +2 | awk '{print $1}' > "$DIR/log.txt"
 ls "$WORK/site/main/memory/tonk/revisions/version" 2>/dev/null | grep -v '\.lock$' > "$DIR/index.txt" || true
-missing=$(grep -vxFf "$DIR/index.txt" "$DIR/log.txt" | wc -l)
+missing=$( (grep -vxFf "$DIR/index.txt" "$DIR/log.txt" || true) | wc -l)
 echo "$missing" > "$DIR/missing"
