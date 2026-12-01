@@ -48,7 +48,8 @@ async fn fetch(
     if path == "/" {
         return Ok(json(StatusCode::OK, serde_json::json!({ "ok": true })));
     }
-    if path != "/mcp" && path != "/mcp/" && path != "/mcp/guest" {
+    if path != "/mcp" && path != "/mcp/" && path != "/mcp/guest" && !path.starts_with("/mcp/lend/")
+    {
         return Ok(json(
             StatusCode::NOT_FOUND,
             serde_json::json!({ "error": "no such route" }),
@@ -76,6 +77,42 @@ async fn fetch(
         _ => remote.trim_end_matches("/ucan/").to_owned(),
     };
     let key = SessionKey::derive(&secret);
+    if let Some(handle) = path.strip_prefix("/mcp/lend/") {
+        let now = (js_sys::Date::now() / 1000.0) as i64;
+        let Some(details) = key.describe_lending(&origin, handle, now) else {
+            return Ok(json(
+                StatusCode::GONE,
+                serde_json::json!({"error":"This lending request has expired or is invalid."}),
+            ));
+        };
+        let method = match *request.method() {
+            http::Method::GET => worker::Method::Get,
+            http::Method::POST => worker::Method::Post,
+            _ => return Ok(json(StatusCode::METHOD_NOT_ALLOWED, serde_json::json!({}))),
+        };
+        let object = env
+            .durable_object("SPACE_WRITER")?
+            .id_from_name(&format!("lend/{}", details["id"].as_str().unwrap()))?
+            .get_stub()?;
+        let result = object
+            .fetch_with_request(worker::Request::new(
+                "https://lend.invalid/decision",
+                method,
+            )?)
+            .await?;
+        if result.status_code() != 200 {
+            return Ok(json(
+                StatusCode::GONE,
+                serde_json::json!({"error":"This lending request was already answered."}),
+            ));
+        }
+        let mut response = json(StatusCode::OK, details);
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+        return Ok(response);
+    }
     if path == "/mcp/guest" {
         // Only the configured access service may receive this connection's bearer.
         let service = remote.trim_end_matches("/ucan/");

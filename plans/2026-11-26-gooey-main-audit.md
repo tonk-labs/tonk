@@ -717,3 +717,10 @@ checking off the audit. Each implementation task needs its acceptance evidence.
 - These tests protect current behavior, including deliberate divergences. Passing
   is not proof of Gooey parity. No full Rust build, browser flow, native desktop
   session, real email send or external agent-host session was run for this audit.
+
+
+### December 1 implementation checkpoints on the directory PR
+
+- Hub overview renders the active account and its OAuth and ordinary agent connections. Read-only joins skip the shared roster write, so counting roster rows undercounts people. The passlink role endpoint reports delegatable authority. The overview omits both per-space figures pending authoritative data.
+- The browser offers individual guest spaces, add all and not now. Each accepted space transfers its held principal separately. Chrome worker tests cover selecting one of two spaces and retiring the source after its last space moves.
+- The hosted MCP tool `tonk_request_view_access` creates an expiring, origin-bound request for one agent and one space. The approval page compares codes and uses the existing passkey grant flow. The hosted integration scenario checks a read grant, the existing agent session, and refusal on reuse. Live hosted acceptance remains pending until that scenario passes on the matching revision.

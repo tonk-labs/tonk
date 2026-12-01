@@ -8,7 +8,7 @@ use tonk_schema::prelude::DidExt as _;
 #[derive(Serialize, Deserialize)]
 struct Offer {
     account: Did,
-    branch: String,
+    branches: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -26,11 +26,18 @@ pub(super) async fn remember(
     account: &Did,
     branch: &str,
 ) -> Result<(), TonkWorkerError> {
-    let bytes = serde_json::to_vec(&Offer {
-        account: account.clone(),
-        branch: branch.into(),
-    })
-    .map_err(super::agent_connections::failure)?;
+    let mut offer = stored(tonk)
+        .await?
+        .filter(|offer| &offer.account == account)
+        .unwrap_or_else(|| Offer {
+            account: account.clone(),
+            branches: Vec::new(),
+        });
+    if offer.branches.iter().any(|name| name == branch) {
+        return Ok(());
+    }
+    offer.branches.push(branch.to_owned());
+    let bytes = serde_json::to_vec(&offer).map_err(super::agent_connections::failure)?;
     tonk.profile
         .secrets()
         .site(offer_site(tonk))
@@ -40,7 +47,7 @@ pub(super) async fn remember(
         .map_err(super::agent_connections::failure)
 }
 
-async fn offer(tonk: &TonkState) -> Result<Option<Offer>, TonkWorkerError> {
+async fn stored(tonk: &TonkState) -> Result<Option<Offer>, TonkWorkerError> {
     let bytes = match tonk
         .profile
         .secrets()
@@ -54,9 +61,19 @@ async fn offer(tonk: &TonkState) -> Result<Option<Offer>, TonkWorkerError> {
         Err(error) => return Err(super::agent_connections::failure(error)),
     };
     let offer: Offer = serde_json::from_slice(&bytes).map_err(super::agent_connections::failure)?;
+    Ok(Some(offer))
+}
+
+async fn offer(tonk: &TonkState) -> Result<Option<Offer>, TonkWorkerError> {
+    let Some(mut offer) = stored(tonk).await? else {
+        return Ok(None);
+    };
+    offer
+        .branches
+        .retain(|branch| *branch != tonk.active_branch);
     let root = super::identity::load_record(tonk).await?;
     if root.is_none()
-        || offer.branch == tonk.active_branch
+        || offer.branches.is_empty()
         || super::identity::local_root(tonk).await?.root_did != offer.account
     {
         return Ok(None);
@@ -97,7 +114,19 @@ pub(super) async fn listed(tonk: &TonkState) -> Result<Option<BrowserOffer>, Ton
     let Some(offer) = offer(tonk).await? else {
         return Ok(None);
     };
-    let spaces = on_branch(tonk, &offer.branch).await?;
+    let mut seen: std::collections::BTreeSet<_> = on_branch(tonk, &tonk.active_branch)
+        .await?
+        .into_iter()
+        .map(|space| space.subject)
+        .collect();
+    let mut spaces = Vec::new();
+    for branch in &offer.branches {
+        for space in on_branch(tonk, branch).await? {
+            if seen.insert(space.subject.clone()) {
+                spaces.push(space);
+            }
+        }
+    }
     Ok((!spaces.is_empty()).then_some(BrowserOffer {
         account: offer.account,
         spaces,
@@ -125,17 +154,21 @@ impl dialog_capability::Provider<tonk_schema::command::AdoptBrowserSpace> for su
         if command.account.0 != offer.account.this() {
             return Err(Failure::new("The signed-in account changed."));
         }
-        if !on_branch(&tonk, &offer.branch)
-            .await
-            .map_err(Failure::new)?
-            .iter()
-            .any(|row| row.subject == subject)
-        {
-            return Err(Failure::new(
-                "The space is no longer offered by this browser.",
-            ));
+        let mut source = None;
+        for branch in &offer.branches {
+            if on_branch(&tonk, branch)
+                .await
+                .map_err(Failure::new)?
+                .iter()
+                .any(|row| row.subject == subject)
+            {
+                source = Some(branch);
+                break;
+            }
         }
-        super::rotation::carry_selected(&tonk, &offer.branch, &subject)
+        let source = source
+            .ok_or_else(|| Failure::new("The space is no longer offered by this browser."))?;
+        super::rotation::carry_selected(&tonk, source, &subject)
             .await
             .map_err(Failure::new)?;
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]

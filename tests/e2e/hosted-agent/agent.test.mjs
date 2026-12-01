@@ -136,6 +136,54 @@ test('a new account can approve an agent with only its own space', async (t) => 
   assert.deepEqual(result.structuredContent.spaces.map(space => space.home), [true]);
 });
 
+test('a view link lends one space to the existing agent after a matching-code approval', async (t) => {
+  const person = await launch();
+  t.after(() => person.close());
+  const page = person.page;
+  const spaceName = 'Lending ' + run;
+  const keep = 'Keep on browser ' + run;
+  await createSpace(page, { origin, name: spaceName });
+  await createSpace(page, { origin, name: keep });
+  const mail = inbox({ run: 'lend-' + run, base: process.env.TONK_E2E_CAPTURED_EMAILS || origin });
+  await signUp(person.page, { origin, address: mail.address, inbox: mail });
+  const name = 'ChatGPT lending ' + run;
+  const token = await authorize(person, { name, grants: {}, expectEmpty: true });
+  const client = new Client({ name: 'lend-test', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StreamableHTTPClientTransport(endpoint, {
+    requestInit: { headers: { authorization: `Bearer ${token}` } },
+  }));
+  await boot(page, origin);
+  const hub = page.frameLocator('tonk-site > iframe');
+  const picker = hub.locator('[data-browser-spaces]');
+  await picker.getByRole('button', {name:'Add ' + spaceName, exact:true}).click({timeout:60_000});
+  await picker.getByRole('button', {name:'Add ' + keep, exact:true}).waitFor();
+  await picker.getByRole('button', {name:'not now'}).click();
+  await page.reload();
+  await picker.getByRole('button', {name:'Add ' + keep, exact:true}).waitFor();
+  assert.equal(await picker.getByRole('button', {name:'Add ' + spaceName, exact:true}).count(), 0);
+  const { [spaceName]: space } = await syncedSpaces(page, [spaceName]);
+  const granted = async () => (await client.callTool({name:'tonk_list_spaces', arguments:{}})).structuredContent.spaces;
+  assert.equal((await granted()).length, 1);
+  const result = await client.callTool({name:'tonk_request_view_access', arguments:{url:`${origin}/space/${space}/notebook`,access:'write'}});
+  assert.notEqual(result.isError, true);
+  const {code, open_tonk} = result.structuredContent;
+  await page.goto(open_tonk);
+  const panel = hub.locator('[data-agent-panel="lend"]').first();
+  await panel.waitFor({timeout:60_000});
+  assert.equal(await panel.locator('[data-lend-code]').innerText(),code);
+  assert.equal(await panel.locator('[data-lend-agent]').innerText(),name);
+  assert.equal(await panel.locator('[data-lend-space]').innerText(),spaceName);
+  await panel.getByRole('combobox').selectOption('read');
+  await hub.getByRole('button',{name:'lend access with passkey'}).click();
+  await page.waitForURL(url => url.pathname === '/settings', {timeout:120_000});
+  const lent = (await granted()).find(row => row.subject === space || row.space === space);
+  assert.equal(lent?.access, 'read', 'the existing agent receives only the chosen role');
+  assert.equal(lent.canShare, false);
+  const handle = new URL(open_tonk).searchParams.get('request');
+  assert.equal((await page.request.post(new URL('/mcp/lend/'+handle, origin).href)).status(),410);
+});
+
 test('the hosted agent connects, is approved, and reads and writes spaces', async (t) => {
   const mail = inbox({ run, base: process.env.TONK_E2E_CAPTURED_EMAILS || origin });
   let elsewhere;

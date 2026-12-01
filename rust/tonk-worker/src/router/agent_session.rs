@@ -328,10 +328,36 @@ pub async fn create(
     // passkey prompt is kept waiting on.
     let mut clock = Laps::start();
     // A lapsed request fails before the passkey is asked for.
-    let described = describe_request(&origin, &request.request).await?;
+    let lending = request.request.starts_with("lend.");
+    let described = if lending {
+        describe_lending(&state, &origin, &request.request).await?
+    } else {
+        describe_request(&origin, &request.request).await?
+    };
     clock.lap("request described");
     let text = |key: &str| described.get(key).and_then(|v| v.as_str()).unwrap_or("");
-    let provider = provider(text("redirect_uri"), text("client_name"));
+    let provider = if lending {
+        let choice = request
+            .spaces
+            .first()
+            .ok_or_else(|| failure("Choose the space on this request."))?;
+        if request.spaces.len() != 1
+            || request.agent.as_deref() != Some(text("agent"))
+            || choice.key != text("space")
+            || !described["roles"].as_array().is_some_and(|roles| {
+                roles
+                    .iter()
+                    .any(|role| role.as_str() == Some(choice.access.as_str()))
+            })
+        {
+            return Err(TonkWorkerError::Forbidden(
+                "This choice does not match the lending request.".into(),
+            ));
+        }
+        Some(text("provider"))
+    } else {
+        provider(text("redirect_uri"), text("client_name"))
+    };
     if let Some(agent) = &request.agent {
         let tonk = state.read().await;
         let offered = match provider {
@@ -562,6 +588,25 @@ async fn authorize_inner(
             chains,
         });
     }
+    let lending = authorization.request.starts_with("lend.");
+    if lending {
+        // Redeem after proving authority and before publishing any grant.
+        let details = lending_request(&origin, &authorization.request, true)
+            .await
+            .map_err(said)?;
+        let choice = authorization
+            .spaces
+            .first()
+            .ok_or("missing lending choice")?;
+        if authorization.spaces.len() != 1
+            || details["agent"].as_str() != Some(key.as_str())
+            || details["space"].as_str() != Some(choice.key.as_str())
+            || !(choice.access == "read"
+                || (choice.access == "write" && details["access"] == "write"))
+        {
+            return Err("The confirmed grant does not match the request.".into());
+        }
+    }
     record_grants(&tonk, &key, &granted).await.map_err(said)?;
     tonk_common::log!(
         "approval {}: {:.0} ms",
@@ -588,6 +633,13 @@ async fn authorize_inner(
         return Err(format!("the agent's grants could not be saved: {error}"));
     }
     drop(pushing);
+    if lending {
+        return origin
+            .url()
+            .join("/settings#connections")
+            .map(|url| url.to_string())
+            .map_err(|e| e.to_string());
+    }
     tonk_common::log!(
         "approval {}: {:.0} ms",
         "grants pushed",
@@ -1000,6 +1052,103 @@ async fn answer(
     Ok(answer.redirect)
 }
 
+async fn lending_request(
+    origin: &RequestOrigin,
+    handle: &str,
+    consume: bool,
+) -> Result<serde_json::Value, TonkWorkerError> {
+    if handle.len() > 2048
+        || !handle
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        return Err(failure("Invalid lending request."));
+    }
+    let endpoint = origin
+        .url()
+        .join(&format!("/mcp/lend/{handle}"))
+        .map_err(failure)?;
+    let response = if consume {
+        super::http::post_json(&endpoint, b"{}").await
+    } else {
+        super::http::get(&endpoint).await
+    }
+    .map_err(refused)?;
+    serde_json::from_slice(&response.body).map_err(failure)
+}
+
+async fn describe_lending(
+    state: &AppState,
+    origin: &RequestOrigin,
+    handle: &str,
+) -> Result<serde_json::Value, TonkWorkerError> {
+    let mut details = lending_request(origin, handle, false).await?;
+    let tonk = state.read().await;
+    let key = details["agent"]
+        .as_str()
+        .ok_or_else(|| failure("Missing lending agent."))?;
+    let mut found = None;
+    for provider in ["chatgpt", "claude"] {
+        if let Some(agent) = reusable(&tonk, provider)
+            .await?
+            .into_iter()
+            .find(|agent| agent.key == key)
+        {
+            found = Some((provider, agent));
+            break;
+        }
+    }
+    let (provider, agent) = found.ok_or_else(|| {
+        TonkWorkerError::Forbidden("This account does not hold the requesting agent.".into())
+    })?;
+    drop(tonk);
+    let roles = ["read", "write"];
+    let mut available = Vec::new();
+    for role in roles {
+        if role == "write" && details["access"] != "write" {
+            continue;
+        }
+        let choice = AgentSpaceChoice {
+            key: details["space"]
+                .as_str()
+                .ok_or_else(|| failure("Missing space."))?
+                .to_owned(),
+            access: role.into(),
+        };
+        let target = targets(state, None, &[choice])
+            .await?
+            .pop()
+            .ok_or_else(|| failure("Space unavailable."))?;
+        let tonk = state.read().await;
+        let now = Timestamp::now();
+        let expires = Timestamp::try_from(
+            (now.to_unix() + tonk_invite::connection::DEFAULT_GRANT_TTL_SECONDS) as i128,
+        )
+        .map_err(failure)?;
+        if issuer_ancestors(
+            &tonk,
+            &agent_grant_scopes(&target.subject, target.access),
+            now,
+            expires,
+        )
+        .await
+        .is_ok()
+        {
+            available.push(role);
+        }
+        details["space_name"] = target.label.into();
+    }
+    if available.is_empty() {
+        return Err(TonkWorkerError::Forbidden(
+            "This account cannot lend access to that space.".into(),
+        ));
+    }
+    details["roles"] = serde_json::json!(available);
+    details["provider"] = provider.into();
+    details["agent_name"] = agent.name.unwrap_or(agent.key).into();
+    Ok(details)
+}
+
 /// `GET /api/agent/request/{handle}`: who is asking, for the approval
 /// page, which cannot reach the authorization server from its frame,
 /// with `agents`, the agents of this account that app may connect again
@@ -1010,6 +1159,9 @@ pub async fn request(
     Extension(origin): Extension<RequestOrigin>,
     Path(handle): Path<String>,
 ) -> Result<Json<serde_json::Value>, TonkWorkerError> {
+    if handle.starts_with("lend.") {
+        return Ok(Json(describe_lending(&state, &origin, &handle).await?));
+    }
     let mut described = describe_request(&origin, &handle).await?;
     let text = |key: &str| described.get(key).and_then(|v| v.as_str()).unwrap_or("");
     let tonk = state.read().await;
@@ -1079,6 +1231,10 @@ pub async fn deny(
     Extension(origin): Extension<RequestOrigin>,
     Json(request): Json<DenyRequest>,
 ) -> Result<Json<serde_json::Value>, TonkWorkerError> {
+    if request.request.starts_with("lend.") {
+        lending_request(&origin, &request.request, true).await?;
+        return Ok(Json(serde_json::json!({"redirect":"/"})));
+    }
     let redirect = answer(
         &origin,
         &request.request,

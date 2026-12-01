@@ -683,6 +683,7 @@ async fn a_session_id_of_another_token_is_refused() {
             "tonk_query",
             "tonk_remove_member",
             "tonk_rename_space",
+            "tonk_request_view_access",
             "tonk_view_access"
         ]
     );
@@ -2766,4 +2767,42 @@ async fn a_revoked_grant_is_recorded_as_a_refusal_not_a_failure() {
     let event = events.last();
     assert_eq!(event.outcome, telemetry::Outcome::Refused);
     assert_eq!(event.kind.as_deref(), Some("credential_revoked"));
+}
+
+#[dialog_common::test]
+async fn lending_binds_the_matching_code_agent_space_role_origin_and_expiry() {
+    let origin = "https://tonk.test";
+    let agent = Ed25519Signer::generate().await.unwrap().did();
+    let space = Ed25519Signer::generate().await.unwrap().did();
+    let key = SessionKey::derive("host test");
+    let view = format!("{origin}/space/{space}/notebook/one");
+    let result = key.request_view(&agent, origin, &json!({"url":view,"access":"read"}), 1000);
+    let offered = &result["structuredContent"];
+    let link = url::Url::parse(offered["open_tonk"].as_str().unwrap()).unwrap();
+    let handle = link.query_pairs().next().unwrap().1;
+    let details = key.describe_lending(origin, &handle, 1599).unwrap();
+    assert_eq!(details["agent"], agent.to_string());
+    assert_eq!(details["space"], space.to_string());
+    assert_eq!(details["access"], "read");
+    assert_eq!(details["code"], offered["code"]);
+    assert!(key.describe_lending(origin, &handle, 1600).is_none());
+    assert!(
+        key.describe_lending("https://another.test", &handle, 1000)
+            .is_none()
+    );
+    assert!(
+        SessionKey::derive("different key")
+            .describe_lending(origin, &handle, 1000)
+            .is_none()
+    );
+    for (url, role) in [
+        (view.clone(), "share"),
+        (view.replace("tonk.test", "other.test"), "read"),
+        (format!("{origin}/join#secret"), "write"),
+    ] {
+        assert_eq!(
+            key.request_view(&agent, origin, &json!({"url":url,"access":role}), 1000)["isError"],
+            true
+        );
+    }
 }
