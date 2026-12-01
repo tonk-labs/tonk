@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Local failures have four causes (eval's one try, the fs lock refusing, starvation under retry, cold starts), reproduced from two writers up. Of seven options measured, a queue per branch reaches zero failures fastest. A commit in a process that stays open is ~8 ms against ~36 ms. Writer branches lose read-modify-write updates. | Building the queue; designing the daemon. Approach decided: a queue per branch (an `flock` the daemon and the CLI share), a daemon a command starts, that stays up for warm caches and syncs in the background; the lock alone is the fallback. |
-| **Agenda** | Building: the per-branch queue for every local writer, then a rerun of `run.sh` and `starve.sh` against it. Then: the daemon's lifecycle (sapling's modules or tonk-agent-peer's owner); how the CLI finds and talks to it; the idle period; the bound for interleaving sync; whether the agent harnesses tonk targets let a daemon outlive a command. | Building the daemon (BUG-371) on the decided matrices; asking Irakli the idle period. |
+| **Agenda** | Building: the per-branch queue for every local writer, then a rerun of `run.sh` and `starve.sh` against it. Then: the daemon's lifecycle (sapling's modules or tonk-agent-peer's owner); how the CLI finds and talks to it; the idle period; the bound for interleaving sync; whether the agent harnesses tonk targets let a daemon outlive a command. | Daemon built (BUG-371); next, background sync (BUG-372). Open: the CLI's own 15 ms start. |
 
 ## 2026-11-24, Describing: what is reported and what the code does
 
@@ -470,3 +470,24 @@ daemon. Inside the daemon, writes to one branch take turns on an async
 mutex per branch: the per-branch `flock` is shared by every task in one
 process, so it orders the daemon against other processes but not its own
 requests against each other.
+
+## 2026-12-01, Building: the daemon
+
+**Learned.** Built on the matrices. It keeps every bar (0 of 90 failed at
+2-16 writers, the long eval lands first time) and saves ~9 ms a served
+command; `tonk help` takes 15 ms, so the CLI's start is now most of a warm
+command (research journal, "the daemon, built"). Without the daemon's
+per-branch mutex, a long inline eval through the daemon failed 3 of 3: its
+requests share the process's `flock` turn, so only the mutex orders them.
+
+**Decided.** The daemon serves inline `tonk eval` with auto-sync off; the
+rest stays in-process. Next for the daemon: background sync (BUG-372), and
+what makes the CLI's own start take 15 ms.
+
+## 2026-12-01, Building: the idle period
+
+**Asked.** Should an idle daemon exit 5 minutes after the last command,
+overridable with `TONK_DAEMON_IDLE_SECS`? Irakli: "yes, 5 minutes is fine
+and env variable sounds like a good choice."
+
+**Decided.** 300 s, overridable with `TONK_DAEMON_IDLE_SECS`, as built.

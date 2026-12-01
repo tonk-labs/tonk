@@ -127,18 +127,27 @@ impl SyncReport {
     /// Repeating asserted notation can create a second non-idempotent write,
     /// so recovery only retries remote delivery of the recorded revision.
     pub fn warn_eval(&self) {
+        eprint!("{}", self.eval_warnings());
+    }
+
+    /// What [`Self::warn_eval`] prints, for a caller that relays stderr.
+    pub fn eval_warnings(&self) -> String {
+        let mut out = String::new();
         if let Some(error) = &self.push {
-            eprintln!("warning: local eval was saved, but auto-sync push failed: {error}");
-            eprintln!(
+            out.push_str(&format!(
+                "warning: local eval was saved, but auto-sync push failed: {error}\n"
+            ));
+            out.push_str(
                 "do not repeat the eval; inspect the saved revision with `tonk status`, \
-                 then retry only remote delivery with `tonk push`"
+                 then retry only remote delivery with `tonk push`\n",
             );
         }
         if let Some(error) = &self.account_directory {
-            eprintln!(
-                "warning: local eval was saved, but the account directory update failed: {error}"
-            );
+            out.push_str(&format!(
+                "warning: local eval was saved, but the account directory update failed: {error}\n"
+            ));
         }
+        out
     }
 
     /// Render recovery for a non-eval write after its local commit.

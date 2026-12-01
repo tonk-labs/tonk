@@ -9,5 +9,6 @@ across an agent's commands, without a process left behind for good.
 | a process left behind | 🟢 none | one per space and build, for the period after the last command | 🔴 one per space ever used |
 | a space deleted while it runs | n/a | 🟢 it also exits when its space's directory is gone | 🟡 only with that check |
 
-Decided 2026-11-30 (agent): B, with the period an open question for
-Irakli (default 300 s until he answers).
+Decided 2026-11-30 (agent): B. Period decided 2026-12-01 (Irakli): "yes,
+5 minutes is fine and env variable sounds like a good choice": 300 s,
+overridable with `TONK_DAEMON_IDLE_SECS`.

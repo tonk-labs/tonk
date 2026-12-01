@@ -18,12 +18,25 @@ fn tonk_bin() -> PathBuf {
 /// A space of its own under a temporary directory, with one concept.
 struct Space {
     dir: tempfile::TempDir,
+    /// Whether commands may use the space's daemon (`TONK_DAEMON`).
+    daemon: bool,
 }
 
 impl Space {
+    /// A space whose commands run in-process, each opening the space.
     fn new() -> Self {
+        Self::with_daemon(false)
+    }
+
+    /// A space whose inline evals go through its daemon.
+    fn served() -> Self {
+        Self::with_daemon(true)
+    }
+
+    fn with_daemon(daemon: bool) -> Self {
         let space = Self {
             dir: tempfile::tempdir().expect("temporary directory"),
+            daemon,
         };
         let site = space.dir.path().join("site");
         space.ok(&["space", "new", "bench", "--site", site.to_str().unwrap()]);
@@ -57,6 +70,9 @@ impl Space {
             .env_remove("TONK_TELEMETRY")
             .env("TONK_NO_UPDATE_CHECK", "1")
             .env("TONK_NO_SYNC", "1")
+            .env("TONK_DAEMON", if self.daemon { "1" } else { "0" })
+            // Leave soon after the test; it also leaves when the space goes.
+            .env("TONK_DAEMON_IDLE_SECS", "5")
             .env("TONK_SPACE", "bench")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -127,8 +143,35 @@ fn note(title: &str) -> String {
 
 #[test]
 fn it_lands_every_concurrent_eval() {
+    lands_every_concurrent_eval(&Space::new());
+}
+
+/// The same writers through the space's daemon: every request reaches one
+/// process, where a branch's turn is shared by its tasks, so they land only
+/// if the daemon orders its own writes.
+#[test]
+fn it_lands_every_concurrent_eval_through_the_daemon() {
+    let space = Space::served();
+    let daemon = space.dir.path().join("site/daemon");
+    lands_every_concurrent_eval(&space);
+    let sockets = std::fs::read_dir(&daemon)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "lock"))
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(
+        sockets,
+        1,
+        "one daemon served the space ({})",
+        daemon.display()
+    );
+}
+
+fn lands_every_concurrent_eval(space: &Space) {
     const WRITERS: usize = 8;
-    let space = Space::new();
     let writers: Vec<Child> = (0..WRITERS)
         .map(|i| space.spawn_note(&format!("writer {i}")))
         .collect();
@@ -160,14 +203,24 @@ fn it_lands_every_concurrent_eval() {
 
 #[test]
 fn it_lands_a_long_eval_against_back_to_back_short_ones() {
-    const NOTES: usize = 200;
-    const WRITERS: usize = 4;
-    let space = Arc::new(Space::new());
-    let long: String = (0..NOTES)
+    lands_a_long_eval_against_back_to_back_short_ones(Space::new(), 200, 4);
+}
+
+/// Through the daemon every writer is a task of one process, where the
+/// branch's turn is shared; without the daemon ordering its own writes, the
+/// long eval loses to the short ones on every one of its tries.
+#[test]
+fn it_lands_a_long_eval_against_short_ones_through_the_daemon() {
+    lands_a_long_eval_against_back_to_back_short_ones(Space::served(), 500, 8);
+}
+
+fn lands_a_long_eval_against_back_to_back_short_ones(space: Space, notes: usize, writers: usize) {
+    let space = Arc::new(space);
+    let long: String = (0..notes)
         .map(|i| format!("note!: &b{i}\n  title: \"big {i}\"\n"))
         .collect();
     let done = Arc::new(AtomicBool::new(false));
-    let short: Vec<_> = (0..WRITERS)
+    let short: Vec<_> = (0..writers)
         .map(|s| {
             let space = space.clone();
             let done = done.clone();
@@ -202,5 +255,5 @@ fn it_lands_a_long_eval_against_back_to_back_short_ones() {
         assert!(runs > 0);
         assert!(failed.is_empty(), "short writes failed: {failed:?}");
     }
-    assert!(space.titles().contains(&format!("\"big {}\"", NOTES - 1)));
+    assert!(space.titles().contains(&format!("\"big {}\"", notes - 1)));
 }

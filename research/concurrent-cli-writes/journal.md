@@ -144,3 +144,49 @@ writes, and the long eval lands first time, as the prototype did
 removed the warnings. Left for the daemon: warm caches (each eval still
 pays a cold start, which is most of the time above) and fetching outside
 the lock.
+
+## 2026-12-01 — the daemon, built
+
+**Question.** Does the daemon (BUG-371) keep the queue's bars, zero failed
+evals at 2-16 writers and the 500-note eval landing against 8 back-to-back
+writers, and how much faster is a command it serves?
+
+**Method.** Branch `feat/cli-daemon` from `main` (`10414ed`): `tonk eval -c`
+with auto-sync off goes to the space's daemon, started by the first command
+that finds none; files, stdin and synced evals run in-process. `run.sh` and
+the index check at N = 2, 4, 8, 16, three rounds; `starve.sh native 500 8`,
+three rounds (its long eval is a file, so in-process, against inline short
+writers through the daemon); `starve-inline.sh`, the same with the long eval
+inline, so every writer is a task of the one daemon, against a build with
+the daemon's per-branch mutex removed. Sequential latency: 20 commands each
+on one warm space. Dev profile, 4 cores. Harnesses on
+`research/concurrent-cli-writes-artifacts`.
+
+**Results.**
+
+| N | evals | failed | lost | missing from the index | ms per eval p50 / p95, daemon (queue alone, 2026-11-30) |
+|---|---|---|---|---|---|
+| 2 | 6 | 0 | 0 | 0 | 51 / 57 (35 / 45) |
+| 4 | 12 | 0 | 0 | 0 | 56 / 67 (38 / 62) |
+| 8 | 24 | 0 | 0 | 0 | 65 / 85 (71 / 146) |
+| 16 | 48 | 0 | 0 | 0 | 122 / 177 (148 / 227) |
+
+Each `run.sh` run is a fresh space, so its writers include the daemon's
+start: at 2 and 4 writers that start is most of their time.
+
+| long eval against 8 writers | long eval | short writes failed |
+|---|---|---|
+| `starve.sh` (long eval in-process) | landed first try, 3 of 3 (194-324 ms) | 0 of 240 |
+| `starve-inline.sh`, daemon | landed first try, 3 of 3 (266-331 ms) | 0 of 219 |
+| `starve-inline.sh`, daemon without its mutex | failed, 3 of 3 (`Version mismatch` after 8 tries) | 10 of 279 |
+
+Sequential, one warm space, p50: a write 26-29 ms through the daemon
+against 34-37 ms in-process; a read 21 against 29 ms. `tonk help` alone
+takes 15 ms and `tonk --version` 4 ms, so the CLI's own start, before any
+space is opened, is now most of a served command.
+
+**Decision.** The daemon keeps the bars. It saves ~9 ms a command once
+running; the rest of a command is the CLI starting, which the daemon cannot
+remove. Inside the daemon the per-branch mutex is what keeps a long eval
+from starving: the `flock` turn is shared by the daemon's tasks, and the
+eval's retry alone loses to back-to-back short writes.

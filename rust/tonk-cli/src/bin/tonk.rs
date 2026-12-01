@@ -112,6 +112,13 @@ static VERBOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 
 #[derive(Subcommand, Debug)]
 enum Command {
+    /// Keep one space open and serve `tonk eval` from it (started by the CLI)
+    #[command(hide = true)]
+    Daemon {
+        /// The space's site directory.
+        #[arg(long)]
+        site: PathBuf,
+    },
     /// Show help for a command or built-in guide
     #[command(hide = true)]
     Help {
@@ -1120,6 +1127,7 @@ fn descriptor(command: &Command) -> (&'static str, Option<&'static str>) {
                 },
             }),
         ),
+        Command::Daemon { .. } => ("daemon", None),
         Command::Identity { .. } => ("identity", None),
         Command::Eval(_) => ("eval", None),
         Command::Show { .. } => ("show", None),
@@ -1231,6 +1239,14 @@ async fn main() {
         print!("{CLI_INDEX}");
         return;
     };
+    if let Command::Daemon { site } = &command {
+        // Started detached by a command; nothing reads its output.
+        let code = match tonk_cli::daemon::serve(site).await {
+            Ok(()) => 0,
+            Err(_) => ExitCode::IoError.into_raw(),
+        };
+        std::process::exit(code);
+    }
     for (retired, replacement) in [
         ("TONK_SPOT", "TONK_SPACE"),
         ("TONK_SPOTS_STATE", "TONK_SPACES_STATE"),
@@ -1293,6 +1309,8 @@ async fn main() {
     let exit = match command {
         Command::Help { all, guides, name } => print_help(all, guides, name.as_deref()),
         Command::Space { command, json } => space_op(command, json, space.as_deref()).await,
+        // Served before dispatch; it never reaches here.
+        Command::Daemon { .. } => ExitCode::Success,
         Command::Identity { reset } => identity(reset).await,
         Command::Eval(args) => eval(args, space.as_deref()).await,
         Command::Show {
@@ -1920,17 +1938,55 @@ async fn eval(args: EvalArgs, space: Option<&str>) -> ExitCode {
         },
         quiet: args.quiet,
         dry_run: args.dry_run,
-        home: args.home,
-    };
-
-    let (_, site) = match open_selected(space).await {
-        Ok(opened) => opened,
-        Err(code) => return code,
+        home: args.home.clone(),
     };
 
     // A dry run never commits, so there's nothing to push; force
     // auto-sync off so a preview can't pull the remote in either.
     let sync = !args.dry_run && auto_sync::enabled(args.no_sync);
+
+    // An inline document with auto-sync off goes to the space's daemon,
+    // which keeps the space open between commands. Anything it cannot
+    // answer runs here, ordered by the same per-branch turn.
+    if !sync
+        && tonk_cli::daemon::enabled()
+        && let [Source::Inline(text)] = sources.as_slice()
+        && let Some(root) = daemon_site(space)
+    {
+        let request = tonk_cli::daemon::Request::eval(
+            text.clone(),
+            args.json,
+            args.quiet,
+            args.dry_run,
+            args.home.clone(),
+        );
+        match tonk_cli::daemon::call(&root, &request).await {
+            Ok(response) => {
+                let mut stdout = std::io::stdout().lock();
+                if let Err(e) = stdout
+                    .write_all(response.stdout.as_bytes())
+                    .and_then(|()| stdout.flush())
+                {
+                    return print_error(format!("failed to write stdout: {e}"));
+                }
+                drop(stdout);
+                eprint!("{}", response.stderr);
+                return exit_code_from_raw(response.code);
+            }
+            Err(tonk_cli::daemon::CallError::Lost(why)) => {
+                return print_error(format!(
+                    "the space's daemon did not answer ({why}). If this was a write, \
+                     query before repeating it."
+                ));
+            }
+            Err(tonk_cli::daemon::CallError::Unavailable) => {}
+        }
+    }
+
+    let (_, site) = match open_selected(space).await {
+        Ok(opened) => opened,
+        Err(code) => return code,
+    };
     let session = auto_sync::WriteSession::begin(&site, sync).await;
     match tonk_cli::eval::run_documents(&site, sources, options).await {
         Ok(outcome) => {
@@ -4078,6 +4134,31 @@ fn print_coded(error: impl tonk_cli::Coded) -> ExitCode {
 /// binding map. A cwd the OS refuses to report (deleted out from
 /// under the process) is not fatal when --space or TONK_SPACE names
 /// the active space.
+/// The site a daemon may serve for this command's space: the one
+/// `open_selected` would open, unless it is opened through a connection
+/// binding, which runs in-process.
+fn daemon_site(flag: Option<&str>) -> Option<PathBuf> {
+    let store = tonk_cli::space::SpaceStore::open().ok()?;
+    let env = space_from_environment();
+    let cwd = working_directory();
+    let resolved = store.resolve(flag, env.as_deref(), cwd.as_deref()).ok()?;
+    match selected_connection_binding(&store, &resolved) {
+        Ok(None) => Some(resolved.site),
+        _ => None,
+    }
+}
+
+/// The [`ExitCode`] a daemon reported, by its number.
+fn exit_code_from_raw(raw: i32) -> ExitCode {
+    match raw {
+        0 => ExitCode::Success,
+        1 => ExitCode::ParseError,
+        2 => ExitCode::AnalyzeError,
+        3 => ExitCode::CommitError,
+        _ => ExitCode::IoError,
+    }
+}
+
 fn working_directory() -> Option<PathBuf> {
     std::env::current_dir().ok()
 }

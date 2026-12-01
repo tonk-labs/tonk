@@ -49,6 +49,7 @@ pub mod connections;
 pub mod context;
 pub mod custody;
 pub mod customer;
+pub mod daemon;
 pub mod data;
 pub mod data_ops;
 pub mod deployment;
