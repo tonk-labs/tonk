@@ -216,7 +216,7 @@ fn note_requested(repo: &str, branch: &str, entity: &Entity) {
     }
 }
 
-fn note_dirty(repo: &str, branch: &str, entity: &Entity) {
+pub(super) fn note_dirty(repo: &str, branch: &str, entity: &Entity) {
     if let Ok(mut tracker) = tracker().lock() {
         tracker.dirty.insert(key(repo, branch, entity));
     }
@@ -271,7 +271,7 @@ fn session_error(error: session::SessionError) -> TonkWorkerError {
 }
 
 /// The writer's stamp: this profile, now.
-fn stamp(tonk: &TonkState) -> Stamp {
+pub(super) fn stamp(tonk: &TonkState) -> Stamp {
     Stamp {
         author: Some(tonk.profile.did().to_string()),
         time: now_seconds() as i64,
@@ -297,7 +297,7 @@ async fn acquire(
 }
 
 /// Refresh the mirror of `entity` and let subscribers know.
-async fn refresh_mirror(
+pub(super) async fn refresh_mirror(
     tonk: &TonkState,
     session: &dialog_reactor::BranchSession,
     entity: &Entity,
@@ -459,17 +459,23 @@ async fn merge(
     let session = acquire(&tonk, &path.repo, &path.branch).await?;
     note_requested(&path.repo, &path.branch, &entity);
 
+    let heads = params
+        .heads
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(tonk_document::formula::parse_heads);
+    if let Some(heads) = &heads {
+        // Only publish heads supplied in this request.
+        tonk_document::engine::Document::load(&body)
+            .and_then(|mut supplied| supplied.normalize(heads))
+            .map_err(|error| TonkWorkerError::Router(error.to_string()))?;
+    }
     match session::merge_bytes(session.handle(), &entity, &body, &tonk.operator).await {
         Err(error @ session::SessionError::TooLarge { .. }) => return Ok(too_large(&error)),
         other => other.map_err(session_error)?,
     }
-    let snapshot = match params
-        .heads
-        .as_deref()
-        .filter(|heads| !heads.trim().is_empty())
-    {
+    let snapshot = match heads {
         Some(heads) => {
-            let heads = tonk_document::formula::parse_heads(heads);
             session::adopt_heads(session.handle(), &entity, &heads, &tonk.operator).await
         }
         None => session::read(session.handle(), &entity, None, &tonk.operator).await,

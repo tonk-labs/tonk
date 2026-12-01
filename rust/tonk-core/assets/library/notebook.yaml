@@ -20,6 +20,18 @@
 # Attributes
 # ---------------------------------------------------------------------------
 
+concept!: &notebook/storage
+  description: The body format used by this installation of the notebook.
+  with:
+    format:
+      description: Notebook block storage format.
+      the: xyz.tonk.notebook/storage
+      as: text
+
+notebook/storage!:
+  this: tonk:notebook
+  format: "automerge/text@1"
+
 attribute!: &notebook/title
   description: The notebook's title.
   the: xyz.tonk.notebook/title
@@ -145,6 +157,30 @@ concept!: &notebook/block
       description: The block's markdown source.
       the: xyz.tonk.notebook.block/source
       as: text
+
+concept!: &notebook/document-block
+  description: A notebook block with the text and heads from the same document version.
+  with:
+    notebook:
+      description: The notebook containing this block.
+      the: xyz.tonk.notebook.block/notebook
+      as: entity
+    source:
+      description: The Markdown at these heads.
+      the: xyz.tonk.document/text
+      as: text
+    heads:
+      description: The version of this Markdown.
+      the: xyz.tonk.document/text-heads
+      as: text
+
+concept!: &notebook/block-owner
+  description: Membership survives migration of a block's text to a document.
+  with:
+    notebook:
+      description: The notebook containing this block.
+      the: xyz.tonk.notebook.block/notebook
+      as: entity
 
 # A block and the block that FOLLOWS it, or `case:none` at the document tail.
 #
@@ -324,7 +360,7 @@ view!:
           <div class="notebook-order">
             <span class="notebook-order__item" data-block={block} data-key={block/key}></span>
           </div>
-          <tonk-display model=notebook/block></tonk-display>
+          <tonk-display model=notebook/document-block></tonk-display>
         </div>
       </tonk-notebook>
       </notebook-save>
@@ -357,7 +393,7 @@ view!:
 
 # The block rows the element reads: one per block, its source on the row.
 view!:
-  this: notebook/block
+  this: notebook/document-block
   show:
     directory: |
       <div class="notebook-block-rows">
@@ -365,6 +401,7 @@ view!:
           subject={this}
           data-block={this}
           data-notebook={notebook}
+          data-heads={heads}
           data-source={source}></div>
       </div>
 
@@ -481,6 +518,40 @@ view!:
 # the chain from the tail, and the tail is the end that has a fixed anchor.
 # A block inserted before another block inserted in the same commit resolves
 # against that one's derived position, in the same round.
+command!: &document/splice
+  description: |
+    Exact range edit. `at` and `delete` are read at `heads`, so edits
+    made since then cannot shift them.
+  with:
+    document:
+      description: The document entity
+      the: xyz.tonk.document.splice/document
+      as: entity
+    heads:
+      description: The heads the range was computed against
+      the: xyz.tonk.document.splice/heads
+      as: text
+    at:
+      description: Start of the range, UTF-16 units
+      the: xyz.tonk.document.splice/at
+      as: unsigned-integer
+    delete:
+      description: Units to delete
+      the: xyz.tonk.document.splice/delete
+      as: unsigned-integer
+    text:
+      description: The text to insert
+      the: xyz.tonk.document.splice/text
+      as: text
+
+  maybe:
+    time:
+      description: |
+        Original Unix time in seconds. For a retryable edit, set an explicit
+        command entity (this) and reuse it, this time, heads and edit on retry.
+      the: xyz.tonk.document.splice/time
+      as: signed-integer
+
 command!: &block/insert
   description: Insert one block into a notebook, before another.
   with:
@@ -995,6 +1066,15 @@ rule!:
         this: ?this
         notebook: ?notebook
         source: ?source
+
+rule!:
+  description: Remove membership even after the old source claim has been converted.
+  retract!: notebook/block-owner
+  when:
+    - assert: block/remove
+      where:
+        subject: ?this
+        notebook: ?notebook
 
 # ---------------------------------------------------------------------------
 # Seed

@@ -1218,6 +1218,11 @@ pub mod command {
         #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
         #[domain("xyz.tonk.document.splice")]
         pub struct Text(pub String);
+
+        /// Stable Unix timestamp supplied by a retryable splice.
+        #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+        #[domain("xyz.tonk.document.splice")]
+        pub struct Time(pub i64);
     }
 
     /// Attributes of `document/put`: write one value of a table document. Declared in

@@ -680,6 +680,7 @@ async fn run_query(site: &TonkSite, doc: &str) -> Result<EvaluateResponse> {
     // schema-internal docs are pure-query; nothing is committed
     // and the txn is dropped here. before == after.
     Ok(EvaluateResponse {
+        document_edits: Vec::new(),
         revision_before: revision.clone(),
         revision_after: revision,
         matches_before: evaluated.matches.clone(),

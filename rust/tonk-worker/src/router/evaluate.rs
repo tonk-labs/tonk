@@ -63,6 +63,9 @@ pub struct EvaluateResponse {
     /// Commit summary — number of EAV claims plus entities the
     /// document touched.
     pub commits: CommitSummary,
+    /// Outcomes of document edits requested by the transaction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub document_edits: Vec<tonk_document::command::EditReceipt>,
 }
 
 /// Path parameters for the evaluate route.
@@ -774,6 +777,15 @@ async fn evaluate_on_branch_with<'a>(
         .await
         .map_err(|e| TonkWorkerError::NotFound(e.to_string()))?;
 
+    if query.expected_revision.is_none()
+        && matches!(mode, EvaluationMode::Interactive { .. })
+        && syntax
+            .expressions
+            .iter()
+            .any(|expr| matches!(expr, tonk_notation::syntax::Expression::Query(_)))
+    {
+        super::document::prepare_mirrors(tonk_state, tonk_branch).await;
+    }
     // Pin a private handle to the SAME local branch/storage for a conditional
     // evaluation. A cached handle can be refreshed by another task while the
     // evaluator awaits; its transaction only checkpoints at staging time. This
@@ -985,6 +997,7 @@ async fn evaluate_on_branch_with<'a>(
             };
             return Ok((
                 Json(EvaluateResponse {
+                    document_edits: Vec::new(),
                     revision_before: revision_before.clone(),
                     revision_after: revision_before,
                     matches_before: evaluated.matches,
@@ -1188,6 +1201,70 @@ async fn evaluate_on_branch_with<'a>(
             })?;
     }
 
+    for entity in
+        tonk_document::session::adopt_notebook_blocks(session.handle(), &tonk_state.operator)
+            .await
+            .map_err(|error| {
+                TonkWorkerError::Router(format!("notebook conversion after commit: {error}"))
+            })?
+    {
+        super::document::note_dirty(tonk_branch.repository.name(), tonk_branch.name, &entity);
+    }
+    use dialog_reactor::Decode as _;
+    use tonk_schema::command::DocumentSplice;
+    let origin = super::CommandOrigin {
+        repo: if tonk_branch.repository.is_profile() {
+            String::new()
+        } else {
+            tonk_branch.repository.name().to_owned()
+        },
+        branch: tonk_branch.name.to_owned(),
+        client: client.clone(),
+    };
+    let splice = DocumentSplice::concepts();
+    let permitted = tonk_state
+        .commands
+        .registrations()
+        .iter()
+        .any(|registration| {
+            registration.admits(&origin)
+                && registration.concepts().iter().any(|c| splice.contains(c))
+        });
+    let mut document_edits = Vec::new();
+    // The stack can dispatch the same command after returning the receipt.
+    // A time-stamped splice has a stable identity across both deliveries.
+    for (entity, rows) in effect
+        .iter()
+        .filter(|_| permitted)
+        .flat_map(|effect| effect.commands())
+    {
+        let Some(command) = DocumentSplice::decode(entity.clone(), rows) else {
+            continue;
+        };
+        if command.time.is_none() {
+            continue;
+        }
+        let request = tonk_document::command::Request::from(command);
+        let env = &tonk_state.operator;
+        let result = tonk_document::command::run(
+            session.handle(),
+            env,
+            &super::document::stamp(tonk_state),
+            &request,
+        )
+        .await;
+        if result.is_ok() {
+            super::document::note_dirty(
+                tonk_branch.repository.name(),
+                tonk_branch.name,
+                &request.document,
+            );
+            super::document::refresh_mirror(tonk_state, &session, &request.document).await;
+        }
+        document_edits.push(request.receipt(&result));
+    }
+    let revision_after = session.handle().revision().unwrap_or(revision_after);
+
     // Re-poll subscriptions so SSE clients see the new state. The chain commits
     // via dialog directly; the reactor's subscription registry is the worker's
     // responsibility.
@@ -1210,6 +1287,7 @@ async fn evaluate_on_branch_with<'a>(
 
     Ok((
         Json(EvaluateResponse {
+            document_edits,
             revision_before,
             revision_after: Some(revision_after),
             matches_before,
@@ -2066,6 +2144,47 @@ mod tests {
             assert_eq!(response.revision_before, response.revision_after);
             assert_eq!(response.commits.claims, 0);
         }
+    }
+
+    #[dialog_common::test]
+    async fn notebook_evaluation_preserves_two_edits_from_the_same_heads() {
+        let (state, repo) = state_with_repo("notebook-splices").await;
+        seed(
+            &state,
+            &repo,
+            include_str!("../../../tonk-core/assets/library/core.yaml"),
+        )
+        .await;
+        seed(
+            &state,
+            &repo,
+            include_str!("../../../tonk-core/assets/library/notebook.yaml"),
+        )
+        .await;
+        let query = "notebook/document-block:\n  this: id:notebook/scratch/2\n  source: ?text\n  heads: ?heads\n";
+        let initial = evaluate(&state, &repo, query, false).await;
+        let fields = &initial.matches_after[0].results[0].fields;
+        let original = fields["source"].as_str().unwrap();
+        let heads = fields["heads"].as_str().unwrap();
+        for (id, at, text) in [
+            ("left", 0, "start "),
+            ("right", original.encode_utf16().count(), " end"),
+            ("left", 0, "start "),
+        ] {
+            let command = format!(
+                "document/splice!:\n  this: cmd:{id}\n  document: id:notebook/scratch/2\n  heads: \"{heads}\"\n  at: {at}\n  delete: 0\n  text: \"{text}\"\n  time: 123\n"
+            );
+            let saved = evaluate(&state, &repo, &command, true).await;
+            assert!(matches!(
+                &saved.document_edits[..],
+                [tonk_document::command::EditReceipt::Saved { .. }]
+            ));
+        }
+        let merged = evaluate(&state, &repo, query, false).await;
+        assert_eq!(
+            merged.matches_after[0].results[0].fields["source"],
+            format!("start {original} end")
+        );
     }
 
     /// Run a document through [`evaluate_body`] against the test

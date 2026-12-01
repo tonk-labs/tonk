@@ -1341,6 +1341,8 @@ pub struct DocumentSplice {
     pub delete: crate::domain::command::document_splice::Delete,
     /// The text to insert.
     pub text: crate::domain::command::document_splice::Text,
+    /// Original request time, retained with the command entity across retries.
+    pub time: Option<crate::domain::command::document_splice::Time>,
 }
 
 impl Command for DocumentSplice {

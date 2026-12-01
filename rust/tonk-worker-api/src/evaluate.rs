@@ -54,6 +54,9 @@ pub struct CommitSummary {
 /// with the HTTP body.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EvaluateResponse {
+    /// Synchronous versioned document command outcomes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub document_edits: Vec<serde_json::Value>,
     /// Revision of the branch before the commit, if any.
     pub revision_before: Option<Revision>,
     /// Revision of the branch after the commit. Equal to

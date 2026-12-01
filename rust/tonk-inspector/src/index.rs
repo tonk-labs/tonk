@@ -191,7 +191,7 @@ impl TonkNotebookIndexElement {
 /// A random UUID for a page-minted entity, mirroring `<tonk-site>`'s own
 /// minting. Falls back to a timestamp where `crypto.randomUUID` is absent
 /// (an insecure context), which is unique enough for one tab's create.
-fn random_uuid() -> String {
+pub(crate) fn random_uuid() -> String {
     use wasm_bindgen::JsValue;
     use web_sys::js_sys::{Function, Reflect};
     (|| {
