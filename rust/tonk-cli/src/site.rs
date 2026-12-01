@@ -1311,7 +1311,7 @@ pub fn default_config() -> Result<SiteConfig> {
     Ok(SiteConfig {
         profile_name: PROFILE_NAME.to_string(),
         profile_directory: Directory::Profile,
-        require_account: std::env::var_os("TONK_UNSAFE_ALLOW_DEVICE_ROOT").is_none(),
+        require_account: crate::invocation::var_os("TONK_UNSAFE_ALLOW_DEVICE_ROOT").is_none(),
         provision_account_spaces: true,
         account_store: crate::space::SpaceStore::open()
             .context("failed to locate account state")?,

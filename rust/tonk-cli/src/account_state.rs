@@ -801,7 +801,9 @@ pub fn last_progress() -> Option<String> {
 /// and mount paths, so a command that stalls names the await it stalled
 /// in rather than the timeout that eventually gave up on it.
 pub(crate) fn trace(step: &str) {
-    if std::env::var_os("TONK_TRACE").is_some_and(|value| !value.is_empty() && value != "0") {
+    if crate::invocation::var_os("TONK_TRACE")
+        .is_some_and(|value| !value.is_empty() && value != "0")
+    {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default();

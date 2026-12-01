@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Local failures have four causes (eval's one try, the fs lock refusing, starvation under retry, cold starts), reproduced from two writers up. Of seven options measured, a queue per branch reaches zero failures fastest. A commit in a process that stays open is ~8 ms against ~36 ms. Writer branches lose read-modify-write updates. | Building the queue; designing the daemon. Approach decided: a queue per branch (an `flock` the daemon and the CLI share), a daemon a command starts, that stays up for warm caches and syncs in the background; the lock alone is the fallback. |
-| **Agenda** | The queue for a space's branches landed (#1382), measured at zero failures; the account repository's writers follow (#1386). Open in the queue: pushes, a pull's fetch held under the lock, and writes to a second branch while a first is held (they need a lock order). Then: the daemon's lifecycle (sapling's modules or tonk-agent-peer's owner); how the CLI finds and talks to it; the idle period; the bound for interleaving sync; whether the agent harnesses tonk targets let a daemon outlive a command. | Building the queue in its own pull request; one design matrix per daemon decision after. |
+| **Agenda** | The queue for a space's branches landed (#1382), measured at zero failures; the account repository's writers landed too (#1386), guarding no collision the CLI reaches today. The daemon is built (#1388) and keeps the bars. Open: background sync (BUG-372); the CLI's own 15 ms start; pushes and a pull's fetch held under the lock; writes to a second branch while a first is held (a lock order). | Daemon in review (#1388); next, background sync (BUG-372). |
 
 ## 2026-11-24, Describing: what is reported and what the code does
 
@@ -494,3 +494,108 @@ the CLI reaches today; it orders the account repository's writes once the
 CLI changes, which the daemon (BUG-371) will do, for example by running the
 account sync in the background beside commands that create spaces. The
 regression test for it comes with that change.
+## 2026-11-30, Designing: the daemon's implementation decisions
+
+**Asked.** Irakli, relayed: go ahead with the daemon (BUG-371); decide what
+the evidence settles, bring him only what needs him.
+
+**Learned.** Sapling's repository cannot be attached to this session, so its
+modules cannot be cited. tonk-agent-peer's owner has the lock, socket and
+build-stamp handover the daemon needs, but serves an MCP peer directory and
+neither starts a process nor exits when idle. In this harness a process
+detached with `setsid` outlives the tool call that started it.
+
+**Decided.** One matrix each:
+[lifecycle](design-daemon-lifecycle.md) (a small module in tonk-cli on the
+owner's pattern), [discovery](design-daemon-discovery.md) (a Unix socket in
+the space's directory, named by build and environment),
+[idle](design-daemon-idle.md) (a fixed period, overridable; the period is
+asked of Irakli, 300 s until then) and
+[harness](design-daemon-harness.md) (never required: in-process with the
+lock when it cannot start or answer). Scope for the first build: the daemon
+serves `tonk eval` when auto-sync is off for that command (`--no-sync`,
+`TONK_NO_SYNC`), the way the measured agent swarms ran. With auto-sync on,
+a command runs in-process as before: sync's network round trips and their
+warnings belong to background sync (BUG-372), which will move them into the
+daemon. Inside the daemon, writes to one branch take turns on an async
+mutex per branch: the per-branch `flock` is shared by every task in one
+process, so it orders the daemon against other processes but not its own
+requests against each other.
+
+## 2026-12-01, Building: the daemon
+
+**Learned.** Built on the matrices. It keeps every bar (0 of 90 failed at
+2-16 writers, the long eval lands first time) and saves ~9 ms a served
+command; `tonk help` takes 15 ms, so the CLI's start is now most of a warm
+command (research journal, "the daemon, built"). Without the daemon's
+per-branch mutex, a long inline eval through the daemon failed 3 of 3: its
+requests share the process's `flock` turn, so only the mutex orders them.
+
+**Decided.** The daemon serves inline `tonk eval` with auto-sync off; the
+rest stays in-process. Next for the daemon: background sync (BUG-372), and
+what makes the CLI's own start take 15 ms.
+
+## 2026-12-01, Building: the idle period
+
+**Asked.** Should an idle daemon exit 5 minutes after the last command,
+overridable with `TONK_DAEMON_IDLE_SECS`? Irakli: "yes, 5 minutes is fine
+and env variable sounds like a good choice."
+
+**Decided.** 300 s, overridable with `TONK_DAEMON_IDLE_SECS`, as built.
+
+## 2026-12-01, Redirected: everything through the daemon
+
+**Asked.** Irakli, relayed, on #1388 as first built: "Why not activate use
+daemon? I already asked you for porting what sapling does, instead you do
+daemon that is under utilized and provides no meaningful improvement." The
+relayed brief: port sapling's lifecycle; make the daemon the default path
+for every command that opens a space, reads and writes, inline, files and
+stdin, with or without sync; move sync into it (BUG-372); find where the
+~15 ms between `tonk --version` (~4 ms) and a warm commit in the daemon
+(~8 ms) goes, and reach a warm write p50 of 15 ms or less against ~35 ms
+cold, on the release build as well as dev. Then: "You don't have to port
+all of the sapling, but general architecture is what I was hinting at.
+Everything talking to daemon not some thing here somethings there and what
+not." Relayed with it: the daemon is the only process that opens storage,
+writes and syncs; in-process is the fallback and runs the same code; any
+command that cannot go through the daemon is listed with the reason.
+
+**Learned.** The first build answered a narrower question than was asked:
+the brief's "keep the space open between commands" was read as "serve the
+commands where that is easy". Profiling the first build's warm path
+(strace, dev): before the client wrote to the socket it had opened the
+profile and built an HTTP client (reading the CA bundle twice) for
+telemetry, even with `DO_NOT_TRACK=1`, and read the registry; the daemon
+then did the same telemetry work again per request.
+
+**Decided.** [Lifecycle](design-daemon-lifecycle.md): sapling's, ported.
+[Wire](design-daemon-discovery.md): the client passes its arguments,
+working directory, environment and its three standard descriptors; the
+daemon runs the same `run(argv)` the fallback runs. [Scope](design-daemon-scope.md):
+every command but `help`, `daemon`, `telemetry` and `update`.
+[Threads](design-daemon-threads.md): a thread per command on one runtime,
+after a background pull deadlocked the single-threaded daemon on the
+account-session lock. [Sync](design-daemon-sync.md): pulls fetch and
+rebase with no turn held and take the turn only to swap the head; whether
+a write waits for its push is asked of Irakli.
+
+## 2026-12-01, Decided: push, fallback, browser and spawned output
+
+**Asked.** Whether a write waits for its push (asked of Irakli with the
+two options in [sync](design-daemon-sync.md)), and the commands that do
+not go through the daemon, with two differences in how it runs commands.
+
+**Decided.** Irakli, relayed: (A) stays, a write does not wait for its
+push; `tonk push` is the command that waits, and through the daemon it
+flushes everything queued and reports the real outcome. In the fallback a
+write pushes before it exits, as before. Fix both differences: the client
+opens browsers, in its own environment; a spawned task's output reaches
+the client while the command runs, and the daemon's log after. Built, and
+recorded in [sync](design-daemon-sync.md) and [scope](design-daemon-scope.md).
+
+**Learned.** Releasing a finished command's descriptors on the client's
+streams must touch only the ones the command still owns: the writer
+thread's copies close when it ends, and pointing a number freed that way at
+`/dev/null` hit whatever reused it, another client's socket. Seen as a
+command answered with its exit code whose client saw the connection close
+(`connection_commands.rs`, 3 of 5 runs), fixed and 6 of 6 since.

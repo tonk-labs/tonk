@@ -405,11 +405,11 @@ impl Provider<Authorize<Ucan>> for AccountBoundOperator {
         if self.is_scoped() {
             return self.authorize_scoped(input).await;
         }
-        let guard = crate::account_session::shared_remote_guard(&self.store).map_err(|error| {
-            AuthorizeError::Unavailable {
+        let guard = crate::account_session::shared_remote_guard(&self.store)
+            .await
+            .map_err(|error| AuthorizeError::Unavailable {
                 detail: error.to_string(),
-            }
-        })?;
+            })?;
         self.authorize_guarded(input, &guard).await
     }
 }
@@ -494,7 +494,9 @@ where
         let guard = match if self.is_scoped() {
             Ok(None)
         } else {
-            crate::account_session::shared_remote_guard(&self.store).map(Some)
+            crate::account_session::shared_remote_guard(&self.store)
+                .await
+                .map(Some)
         } {
             Ok(guard) => guard,
             Err(error) => {
@@ -539,7 +541,7 @@ pub async fn wrap(
     require_account: bool,
 ) -> Result<AccountBoundOperator> {
     if require_account {
-        let guard = crate::account_session::exclusive_transition_guard(&store)?;
+        let guard = crate::account_session::exclusive_transition_guard(&store).await?;
         crate::account_session::ensure_initialized(&profile, &inner, &guard)
             .await
             .context("failed to initialize account-session state")?;

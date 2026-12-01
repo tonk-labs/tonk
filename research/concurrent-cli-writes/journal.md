@@ -14,6 +14,11 @@ realistic size.
 Update 2026-11-25: of five policies, queue and hybrid reach zero failures
 in every run; queue was as fast or faster. See results/2026-11-25.
 
+Update 2026-12-01: every command goes through the daemon. A warm write
+takes 6.1 ms p50 on the release build (8.2 ms dev) against 20.7 ms
+in-process; the bars hold (0 of 90 failed, the long eval lands first try).
+See "every command through the daemon".
+
 ## Datasets
 
 None: each run builds a fresh replica with one concept and asserts one
@@ -144,3 +149,115 @@ writes, and the long eval lands first time, as the prototype did
 removed the warnings. Left for the daemon: warm caches (each eval still
 pays a cold start, which is most of the time above) and fetching outside
 the lock.
+
+## 2026-12-01 — the daemon, built
+
+**Question.** Does the daemon (BUG-371) keep the queue's bars, zero failed
+evals at 2-16 writers and the 500-note eval landing against 8 back-to-back
+writers, and how much faster is a command it serves?
+
+**Method.** Branch `feat/cli-daemon` from `main` (`10414ed`): `tonk eval -c`
+with auto-sync off goes to the space's daemon, started by the first command
+that finds none; files, stdin and synced evals run in-process. `run.sh` and
+the index check at N = 2, 4, 8, 16, three rounds; `starve.sh native 500 8`,
+three rounds (its long eval is a file, so in-process, against inline short
+writers through the daemon); `starve-inline.sh`, the same with the long eval
+inline, so every writer is a task of the one daemon, against a build with
+the daemon's per-branch mutex removed. Sequential latency: 20 commands each
+on one warm space. Dev profile, 4 cores. Harnesses on
+`research/concurrent-cli-writes-artifacts`.
+
+**Results.**
+
+| N | evals | failed | lost | missing from the index | ms per eval p50 / p95, daemon (queue alone, 2026-11-30) |
+|---|---|---|---|---|---|
+| 2 | 6 | 0 | 0 | 0 | 51 / 57 (35 / 45) |
+| 4 | 12 | 0 | 0 | 0 | 56 / 67 (38 / 62) |
+| 8 | 24 | 0 | 0 | 0 | 65 / 85 (71 / 146) |
+| 16 | 48 | 0 | 0 | 0 | 122 / 177 (148 / 227) |
+
+Each `run.sh` run is a fresh space, so its writers include the daemon's
+start: at 2 and 4 writers that start is most of their time.
+
+| long eval against 8 writers | long eval | short writes failed |
+|---|---|---|
+| `starve.sh` (long eval in-process) | landed first try, 3 of 3 (194-324 ms) | 0 of 240 |
+| `starve-inline.sh`, daemon | landed first try, 3 of 3 (266-331 ms) | 0 of 219 |
+| `starve-inline.sh`, daemon without its mutex | failed, 3 of 3 (`Version mismatch` after 8 tries) | 10 of 279 |
+
+Sequential, one warm space, p50: a write 26-29 ms through the daemon
+against 34-37 ms in-process; a read 21 against 29 ms. `tonk help` alone
+takes 15 ms and `tonk --version` 4 ms, so the CLI's own start, before any
+space is opened, is now most of a served command.
+
+**Decision.** The daemon keeps the bars. It saves ~9 ms a command once
+running; the rest of a command is the CLI starting, which the daemon cannot
+remove. Inside the daemon the per-branch mutex is what keeps a long eval
+from starving: the `flock` turn is shared by the daemon's tasks, and the
+eval's retry alone loses to back-to-back short writes.
+
+## 2026-12-01 — every command through the daemon
+
+**Question.** With the daemon reworked as the one path (sapling's
+lifecycle; every command that touches a space or the profile sent to it,
+with the client's streams, directory and environment), what is a warm
+write against a cold one, release and dev, and do the queue's bars hold?
+Where did the first build's warm write spend the ~15 ms between
+`tonk --version` and the daemon's own commit?
+
+**Method.** `feat/cli-daemon` after the rework. The profile of the first
+build's warm path: `strace -f -tt` of one client and of its daemon during
+one write (dev). Latency: one warm space, 3 warm-up calls then 60 each of
+`--version`, a one-note write and a one-note read through the daemon, and
+the same in-process with `TONK_DAEMON=0`; both builds (this one and
+`e12f2d3`, the first daemon), release and dev, one sitting, 4 cores
+(`latency.py`). Bars: `run.sh` with an index check (every revision
+`tonk log` lists is in the checkout index) at N = 2, 4, 8, 16, three
+rounds; `starve.sh native 500 8` and `starve-inline.sh native 500 8`, three
+rounds each, dev. Every command in them, `space new` and `concept add`
+included, now goes through the daemon. Scripts on
+`research/concurrent-cli-writes-artifacts`.
+
+**Where the first build's time went.** Before the client wrote to the
+socket it had (1) begun telemetry, which opened the whole profile for its
+distinct id and built an HTTP client, reading the CA bundle twice, before
+checking `DO_NOT_TRACK`, and (2) opened the registry to find the space's
+socket; the daemon then did (1) again for the request. With telemetry
+checked before anything is opened and its id kept per process, and the
+client sending its arguments before it opens anything (no runtime, no
+registry: parse, connect, `sendmsg`), the client costs about what
+`--version` does.
+
+**Results.** p50 / p95 ms, 60 calls each:
+
+| build | `--version` | write, daemon | read, daemon | write, in-process | read, in-process |
+|---|---|---|---|---|---|
+| this, release | 2.8 / 3.8 | **6.1** / 7.4 | 4.1 / 5.1 | 20.7 / 26.2 | 18.0 / 23.0 |
+| `e12f2d3`, release | 2.4 / 3.0 | 15.4 / 17.9 | 12.7 / 17.5 | 24.9 / 32.7 | 22.3 / 29.0 |
+| this, dev | 3.4 / 4.5 | **8.2** / 9.9 | 5.0 / 5.7 | 24.0 / 31.0 | 20.5 / 27.3 |
+| `e12f2d3`, dev | 2.6 / 3.1 | 19.2 / 26.0 | 15.8 / 20.9 | 30.2 / 39.7 | 24.6 / 33.4 |
+
+In-process is faster than before too (20.7 against 24.9 ms, release): the
+telemetry fix applies there.
+
+| N | evals | failed | lost | missing from the index | ms per eval p50 / p95 (first daemon) |
+|---|---|---|---|---|---|
+| 2 | 6 | 0 | 0 | 0 | 16 / 20 (51 / 57) |
+| 4 | 12 | 0 | 0 | 0 | 26 / 38 (56 / 67) |
+| 8 | 24 | 0 | 0 | 0 | 40 / 59 (65 / 85) |
+| 16 | 48 | 0 | 0 | 0 | 87 / 129 (122 / 177) |
+
+| long eval against 8 writers | long eval | short writes failed |
+|---|---|---|
+| `starve.sh` (long eval from a file) | landed first try, 3 of 3 (201-330 ms) | 0 of 240 |
+| `starve-inline.sh` | landed first try, 3 of 3 (253-258 ms) | 0 of 231 |
+
+Each `run.sh` run is a fresh profile, so its first command starts the
+daemon.
+
+**Decision.** The target (a warm write at 15 ms or less p50, against ~35 ms
+cold) holds on both builds: 6.1 ms release and 8.2 ms dev, against 20.7
+and 24.0 ms in-process measured in the same sitting. The cold figure here
+is lower than the ~35 ms the target was set against, partly because the
+telemetry fix also speeds up in-process commands. The bars hold with every
+command through the daemon.

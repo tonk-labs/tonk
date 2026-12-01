@@ -11,9 +11,12 @@
 //! released, and releases it when its holder exits, crashed or not. It orders
 //! writers one at a time; it does not promise who goes next.
 //!
-//! Within one process a turn is re-entrant: a command that already holds a
+//! Within one task (or one thread, outside a task) a turn is re-entrant: a command that already holds a
 //! branch's turn and calls into a writer that takes it again shares the turn
-//! it has, rather than waiting on itself.
+//! it has, rather than waiting on itself. Other tasks in the same process —
+//! the commands a daemon runs side by side — wait their turn like other
+//! processes do: the kernel lock orders processes, and a lock in memory
+//! orders the tasks within one.
 use std::{
     collections::HashMap,
     fs::{File, OpenOptions},
@@ -34,7 +37,7 @@ pub const OUTSIDE_ATTEMPTS: u32 = 8;
 #[must_use = "a turn is released when dropped"]
 pub struct Turn {
     path: PathBuf,
-    _held: Arc<File>,
+    _held: Arc<Held>,
 }
 
 impl std::fmt::Debug for Turn {
@@ -43,11 +46,50 @@ impl std::fmt::Debug for Turn {
     }
 }
 
-/// The turns this process holds, by lock file, with how many holders share
-/// each. Weak so a turn dropped everywhere releases its file.
-fn held() -> &'static Mutex<HashMap<PathBuf, std::sync::Weak<File>>> {
-    static HELD: OnceLock<Mutex<HashMap<PathBuf, std::sync::Weak<File>>>> = OnceLock::new();
-    HELD.get_or_init(|| Mutex::new(HashMap::new()))
+/// One task's hold on a lock file: the file's `flock` and this process's
+/// lock in memory for the same path. The file is released before the
+/// memory lock, so the next task in this process takes a free file.
+struct Held {
+    file: Option<File>,
+    _waiting: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Some(file) = self.file.take() {
+            let _ = file.unlock();
+        }
+    }
+}
+
+/// Which task holds each lock file this process holds, and the hold its
+/// re-entrant takes share. Weak so a turn dropped everywhere is released.
+type Holders = HashMap<PathBuf, (Holder, std::sync::Weak<Held>)>;
+
+/// Who holds a turn: a task, or the thread a future runs on outside any
+/// task (a command the daemon runs on a thread of its own, or `main`).
+type Holder = (Option<tokio::task::Id>, std::thread::ThreadId);
+
+fn holder() -> Holder {
+    (tokio::task::try_id(), std::thread::current().id())
+}
+
+fn holders() -> &'static Mutex<Holders> {
+    static HOLDERS: OnceLock<Mutex<Holders>> = OnceLock::new();
+    HOLDERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The lock in memory each lock file's takers in this process wait on.
+fn waiting(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    static WAITING: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
+        OnceLock::new();
+    WAITING
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .expect("queue registry poisoned")
+        .entry(path.to_owned())
+        .or_default()
+        .clone()
 }
 
 /// The lock file for `branch` of the replica rooted at `root`.
@@ -96,25 +138,29 @@ pub async fn take_in(root: &Path, repository: &str, branch: &str) -> io::Result<
 }
 
 async fn take_at(path: PathBuf) -> io::Result<Turn> {
-    if let Some(file) = held()
+    let task = holder();
+    if let Some(held) = holders()
         .lock()
         .expect("queue registry poisoned")
         .get(&path)
-        .and_then(std::sync::Weak::upgrade)
+        .filter(|(holder, _)| *holder == task)
+        .and_then(|(_, held)| held.upgrade())
     {
-        return Ok(Turn { path, _held: file });
+        return Ok(Turn { path, _held: held });
     }
-    let waiting = path.clone();
-    let file = tokio::task::spawn_blocking(move || lock(&waiting))
+    let waiting = waiting(&path).lock_owned().await;
+    let locking = path.clone();
+    let file = tokio::task::spawn_blocking(move || lock(&locking))
         .await
         .map_err(io::Error::other)??;
-    let file = Arc::new(file);
-    let mut registry = held().lock().expect("queue registry poisoned");
-    // Another task in this process may have taken it meanwhile; a second
-    // `flock` from this process would have blocked, so it cannot have.
-    registry.retain(|_, weak| weak.strong_count() > 0);
-    registry.insert(path.clone(), Arc::downgrade(&file));
-    Ok(Turn { path, _held: file })
+    let held = Arc::new(Held {
+        file: Some(file),
+        _waiting: waiting,
+    });
+    let mut registry = holders().lock().expect("queue registry poisoned");
+    registry.retain(|_, (_, weak)| weak.strong_count() > 0);
+    registry.insert(path.clone(), (task, Arc::downgrade(&held)));
+    Ok(Turn { path, _held: held })
 }
 
 fn lock(path: &Path) -> io::Result<File> {
@@ -182,7 +228,7 @@ mod tests {
     }
 
     #[dialog_common::test]
-    async fn it_shares_a_turn_within_a_process() {
+    async fn it_shares_a_turn_within_a_task() {
         let dir = tempfile::tempdir().unwrap();
         let first = take(dir.path(), "main").await.unwrap();
         // Would block forever if the second take locked the file again.
@@ -198,6 +244,25 @@ mod tests {
             .expect("a released turn is free")
             .unwrap();
         drop(third);
+    }
+
+    #[dialog_common::test]
+    async fn it_orders_tasks_within_a_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let first = take(&root, "main").await.unwrap();
+        let waiting = tokio::spawn({
+            let root = root.clone();
+            async move { take(&root, "main").await.map(drop) }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!waiting.is_finished(), "another task waits its turn");
+        drop(first);
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("a released turn passes to the waiting task")
+            .unwrap()
+            .unwrap();
     }
 
     #[dialog_common::test]
