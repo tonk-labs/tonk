@@ -156,6 +156,9 @@ pub async fn handle_message(
                         request,
                     )
                     .await;
+                    // This message arrives outside the command dispatcher. Deliver
+                    // the overlay update even if the waiting page makes no request.
+                    tonk.reactor.run_scheduled_polls(&tonk.operator).await;
                 }
             } else if let Some(
                 ceremony @ (tonk_schema::ceremony::ADD_PASSKEY
