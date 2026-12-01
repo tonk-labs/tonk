@@ -6348,9 +6348,8 @@ element!: &space-actions
 # `xyz.tonk.membership/invitation`) and the agent grants on it
 # (`/api/account/connections`), read the way Tonk desktop reads them.
 # The first open link is the default: it resets in place (a new one,
-# then the old one revoked). Any other link is removed (revoked). A link
-# is a key the worker does not keep, so only a link made in this tab can
-# be copied; its address lives in memory, shared by every row.
+# then the old one revoked). Other passlinks can be revoked individually.
+# A fresh URL stays in tab memory. A later Copy opens its encrypted account backup.
 element!: &space-links
   description: Lists, copies, resets and removes a space's links in its open hub row.
   method:
@@ -6653,7 +6652,8 @@ element!: &space-links
         const note = self._failed ? 'This space’s links didn’t load. Close and open it to try again.'
           : !self._rows ? ''
           : !rows.length ? ''
-          : rows.some((row) => row.kind === 'open' && !row.recoverable && !made.has(row.target)) ? 'An older passlink has no saved copy. Reset it or make a new link to copy.'
+          : rows.some((row) => row.kind === 'open' && !row.recoverable && made.has(row.target)) ? 'A passlink is available only in this tab. Copy it before leaving.'
+          : rows.some((row) => row.kind === 'open' && !row.recoverable && !made.has(row.target)) ? 'A passlink has no saved copy. Reset it or make a new link to copy.'
           : '';
         self.innerHTML = `${items ? `<ul class="hub-links">${items}</ul>` : ''}`
           + (note ? `<p class="hub-note">${note}</p>` : '')

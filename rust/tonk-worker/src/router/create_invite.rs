@@ -452,6 +452,8 @@ pub(super) async fn mint_invite(
     // functional, so a failed PUT degrades to it rather than failing
     // the mint. The hardcoded default base is never PUT to, keeping
     // tests and offline mints network-free.
+    // An account can recover an open link for its entire lifetime. A shortcut
+    // can expire independently of that grant, so retain the canonical URL.
     let url_str = if shorten_explicitly && matches!(&invite.audience, InviteAudience::Scoped) {
         match shorten(&url_str).await {
             Ok(short) => short,

@@ -2498,8 +2498,17 @@ async fn run_invite(
     // carries its own timeout) leaves the long URL standing, which is
     // fully functional. Minting never fails, or hangs, because a
     // convenience did.
+    // Keep the issuing profile for the private backup across the network wait.
+    let issuer = tonk.clone();
     drop(tonk);
     let link = shortened_or_full(link).await;
+    let target = super::revoke_invite::leaf_cid(&chain)?.to_string();
+    let url = Url::parse(&link)
+        .map_err(|_| TonkWorkerError::Internal("invalid minted passlink".into()))?;
+    if let Err(error) = super::passlink_copy::save(&issuer, invitation.clone(), &url, &target).await
+    {
+        log!("Issued passlink has no account backup: {error}");
+    }
     let tonk = env.state().read().await;
 
     let authorization = Authorization {
