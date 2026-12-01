@@ -17734,6 +17734,171 @@ attribute!: &probe/next
             );
         }
     }
+
+    /// The rules `library` installs as the notebook component, by entity.
+    async fn notebook_rules(library: &str) -> std::collections::BTreeSet<String> {
+        install_claims_for(NOTEBOOK_SOURCE, library)
+            .await
+            .expect("the component analyzes")
+            .durable
+            .iter()
+            .filter(|claim| claim.the.to_string() == "dialog.rule/source")
+            .map(|claim| claim.of.to_string())
+            .collect()
+    }
+
+    /// Whether the branch holds any claim on `entity` under `attribute`.
+    async fn holds_any(tonk: &TonkState, key: &str, entity: &str, attribute: &str) -> bool {
+        about(tonk, key, entity)
+            .await
+            .iter()
+            .any(|(the, _)| the == attribute)
+    }
+
+    /// A notebook written into a space: three blocks under `N1`, `N5` and
+    /// `N9`, apart from the library's own scratch notebook.
+    const UPGRADED_NOTEBOOK: &str = "id:notebook/upgrade";
+    const UPGRADED_BLOCKS: [&str; 3] = [
+        "id:notebook/upgrade/1",
+        "id:notebook/upgrade/2",
+        "id:notebook/upgrade/3",
+    ];
+
+    /// Every claim on the written notebook and its blocks, sorted.
+    async fn written_notebook(tonk: &TonkState, key: &str) -> Vec<(String, String, String)> {
+        let mut claims = Vec::new();
+        for entity in std::iter::once(UPGRADED_NOTEBOOK).chain(UPGRADED_BLOCKS) {
+            for (the, is) in about(tonk, key, entity).await {
+                claims.push((entity.to_owned(), the, is));
+            }
+        }
+        claims.sort();
+        claims
+    }
+
+    /// The notebook component moves from `old` to `new` the way a mount
+    /// moves it, and the space comes out running `new` alone with its
+    /// notebook as it was:
+    ///
+    /// - every rule `old` installs and `new` does not is withdrawn;
+    /// - every rule `new` declares is installed;
+    /// - the notebook's blocks, entries, keys and sources are unchanged;
+    /// - an insert written after the upgrade lands where it was typed.
+    async fn upgrade_notebook_component(old: &str, new: &str) {
+        let tonk = test_state().await;
+        let (key, _) = new_space(&tonk, CORE, "Notebook").await;
+        install_fresh_from(&tonk, &key, CONTENT_BRANCH, NOTEBOOK_SOURCE, old, &[])
+            .await
+            .expect("the old component installs");
+        let mut written = String::new();
+        for (block, at) in UPGRADED_BLOCKS.iter().zip(["N1", "N5", "N9"]) {
+            written.push_str(&format!(
+                "notebook/blocks!:\n  this: {UPGRADED_NOTEBOOK}\n  block: {{{at}: {block}}}\n\n\
+                 notebook/block!:\n  this: {block}\n  notebook: {UPGRADED_NOTEBOOK}\n  source: \"Block {at}.\"\n\n"
+            ));
+        }
+        author(&tonk, &key, &written).await;
+
+        let old_rules = notebook_rules(old).await;
+        let new_rules = notebook_rules(new).await;
+        assert!(!old_rules.is_empty(), "the old component declares rules");
+        let withdrawn: Vec<&String> = old_rules.difference(&new_rules).collect();
+        assert!(
+            !withdrawn.is_empty(),
+            "the new component changes at least one rule"
+        );
+        for rule in &old_rules {
+            assert!(
+                holds_any(&tonk, &key, rule, "dialog.rule/source").await,
+                "the old rule {rule} is installed before the upgrade"
+            );
+        }
+        let before = written_notebook(&tonk, &key).await;
+        assert_eq!(before.len(), 9, "the notebook was written: {before:#?}");
+
+        let installed = component(&tonk, &key, NOTEBOOK_SOURCE)
+            .await
+            .expect("the component is installed");
+        let session = content(&tonk, &key).await;
+        assert!(
+            install_seed(&tonk, &key, &session, installed, new.to_owned())
+                .await
+                .expect("the upgrade commits"),
+            "the component moves to the new version"
+        );
+
+        for rule in withdrawn {
+            assert!(
+                !holds_any(&tonk, &key, rule, "dialog.rule/source").await,
+                "the rule {rule} only the old component declares is withdrawn"
+            );
+        }
+        for rule in &new_rules {
+            assert!(
+                holds_any(&tonk, &key, rule, "dialog.rule/source").await,
+                "the new component's rule {rule} is installed"
+            );
+        }
+        assert_eq!(
+            written_notebook(&tonk, &key).await,
+            before,
+            "the upgrade leaves the notebook's blocks and entries as they were"
+        );
+
+        author(
+            &tonk,
+            &key,
+            &format!(
+                "block/insert!:\n  this: ?b0\n  notebook: {UPGRADED_NOTEBOOK}\n  source: \"Typed after the upgrade.\"\n  next: {}\n  prev: {}\n",
+                UPGRADED_BLOCKS[1], UPGRADED_BLOCKS[0]
+            ),
+        )
+        .await;
+        let entries: Vec<String> = about(&tonk, &key, UPGRADED_NOTEBOOK)
+            .await
+            .into_iter()
+            .filter_map(|(the, _)| the.strip_prefix("xyz.tonk.notebook/").map(str::to_owned))
+            .filter(|name| name != "title")
+            .collect();
+        let between: Vec<&String> = entries
+            .iter()
+            .filter(|at| "N1" < at.as_str() && at.as_str() < "N5")
+            .collect();
+        assert_eq!(
+            (entries.len(), between.len()),
+            (4, 1),
+            "the insert takes one entry between the blocks it was typed between: {entries:?}"
+        );
+    }
+
+    /// `library` with one rule changed and nothing else: the retitle rule
+    /// also names the command it reads. A rule is its body, so this is a
+    /// new rule, while it concludes what the old one did. (A rule's
+    /// description is not part of what it is: changing only that installs
+    /// the same rule.)
+    fn with_a_changed_rule(library: &str) -> String {
+        let reads = "    - assert: notebook/retitle\n      where:\n        subject: ?this\n";
+        assert_eq!(
+            library.matches(reads).count(),
+            1,
+            "the retitle rule reads its command once"
+        );
+        library.replace(
+            reads,
+            "    - assert: notebook/retitle\n      where:\n        this: ?retitle\n        subject: ?this\n",
+        )
+    }
+
+    /// A space that installed the notebook component moves to a version
+    /// that changes a rule, keeping its notebook and placing new blocks.
+    /// The changed rule stands in for any change of the library's rules.
+    #[dialog_common::test]
+    async fn upgrading_the_notebook_component_moves_its_rules_and_keeps_its_notebook() {
+        let shipped = fetch_library_document(NOTEBOOK_SOURCE)
+            .await
+            .expect("the component is shipped");
+        upgrade_notebook_component(&shipped, &with_a_changed_rule(&shipped)).await;
+    }
 }
 
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
