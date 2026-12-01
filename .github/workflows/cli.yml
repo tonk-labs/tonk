@@ -48,6 +48,8 @@ jobs:
         run: python3 .release-controller/scripts/release_stamp.py "$VERSION"
       - if: runner.os == 'Linux'
         uses: wimpysworld/nothing-but-nix@b2574ec1cf1462bee0a34de0fb6ff11ad3c43cb2 # v12
+        env:
+          CURL_HOME: ${{ github.workspace }}/.github/ci/release-download
         if: runner.os == 'Linux'
       - uses: cachix/install-nix-action@v31
         with:
