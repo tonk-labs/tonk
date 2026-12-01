@@ -132,6 +132,9 @@
     open:function(href){
       ready.then(function(){port.postMessage({v:1,type:"open",href:href});});
     },
+    openIsolated:function(href){
+      ready.then(function(){port.postMessage({v:1,type:"open",href:href,noopener:true});});
+    },
     // Carry a typed, pre-validated product event toward the top page. Every
     // parent relays the same string and the final sink validates it again.
     analytics:function(event){

@@ -42,14 +42,15 @@ impl crate::email::EmailSender for MaybeEmail {
         &self,
         email: &str,
         link: &str,
+        ttl_seconds: u64,
     ) -> Result<(), crate::email::EmailError> {
         match self {
-            Self::Ready(resend) => resend.send_activation(email, link).await,
+            Self::Ready(resend) => resend.send_activation(email, link, ttl_seconds).await,
             Self::Missing(reason) => Err(crate::email::EmailError::Send(reason.clone())),
             Self::Inbox(inbox, _) if super::test_inbox::reserved(email) => {
                 super::test_inbox::record(inbox, email, link).await
             }
-            Self::Inbox(_, sender) => sender.send_activation(email, link).await,
+            Self::Inbox(_, sender) => sender.send_activation(email, link, ttl_seconds).await,
         }
     }
 }

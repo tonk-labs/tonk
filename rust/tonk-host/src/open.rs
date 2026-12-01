@@ -189,7 +189,16 @@ pub(crate) fn classify(href: &str, base: &str, page_origin: &str) -> Destination
 /// href against the page's own URL — which is why a guest can send a bare
 /// `/path` without knowing its own origin (it has none; it is opaque).
 pub fn open_external(href: &str) {
-    if page_effect::forward("open", href) {
+    open_link(href, false);
+}
+
+/// Honor an explicit noopener request, including through nested portal frames.
+pub fn open_isolated(href: &str) {
+    open_link(href, true);
+}
+
+fn open_link(href: &str, isolated: bool) {
+    if page_effect::forward(if isolated { "openIsolated" } else { "open" }, href) {
         return;
     }
     let Some(win) = window() else {
@@ -199,6 +208,17 @@ pub fn open_external(href: &str) {
         return;
     };
     match classify(href, &base, &page_origin) {
+        Destination::SameOrigin(url) if isolated => {
+            // Opening a blank document gives us a reliable popup-blocked signal.
+            // Disown the empty document before navigating to application content.
+            if let Ok(Some(tab)) = win.open_with_url_and_target("about:blank", "_blank") {
+                if tab.set_opener(&JsValue::NULL).is_ok() && tab.location().replace(&url).is_ok() {
+                    return;
+                }
+                let _ = tab.close();
+            }
+            confirm_then_open(&url, &page_origin);
+        }
         Destination::SameOrigin(url) => open_same_origin(&url),
         Destination::External { url, label } => confirm_then_open(&url, &label),
         Destination::Rejected => warn(&format!(

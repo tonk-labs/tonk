@@ -21,6 +21,9 @@ pub enum PasslinkRole {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateInviteRequest {
+    /// Marks the designated non-expiring write passlink for this space.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_default: bool,
     /// Desired role. Older callers grant write.
     #[serde(default)]
     pub role: PasslinkRole,
@@ -92,6 +95,9 @@ impl InvitationKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InvitationSummary {
+    /// Marks the designated non-expiring write passlink for this space.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_default: bool,
     /// Access conveyed by this invitation.
     #[serde(default)]
     pub role: PasslinkRole,
@@ -215,6 +221,7 @@ mod tests {
     #[test]
     fn it_keeps_invitation_lists_secret_free() {
         let summary = InvitationSummary {
+            is_default: false,
             role: PasslinkRole::Write,
             expires_at: None,
             target_cid: "bafycid".into(),

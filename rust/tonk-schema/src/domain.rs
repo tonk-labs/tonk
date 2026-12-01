@@ -2472,6 +2472,12 @@ pub mod invitation {
 pub mod invitation_execution {
     use super::Attribute;
 
+    /// The invitation entity selected as this space's default passlink.
+    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[domain("xyz.tonk.invitation-execution")]
+    #[pick(last)]
+    pub struct DefaultPasslink(pub super::Entity);
+
     /// Stable audience mode: `open` or `scoped`.
     #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
     #[domain("xyz.tonk.invitation-execution")]

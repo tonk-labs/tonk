@@ -80,6 +80,78 @@ const LIVE = 30_000;
 const REVOKE_BUDGET = 30_000;
 const LINK_REVOKE_BUDGET = 60_000;
 
+// OAuth as a host runs it, approved in `browser`: the token.
+const authorize = async (browser, { name, grants, signIn, expectEmpty = false, openingBrowser, budget = APPROVAL_UPLOADS }) => {
+  const callback = await loopback();
+  try {
+    let authorizationUrl;
+    const auth = provider({
+      redirectUrl: callback.url,
+      name,
+      navigate: (url) => (authorizationUrl = url),
+    });
+    const transport = new StreamableHTTPClientTransport(endpoint, { authProvider: auth });
+    await assert.rejects(
+      new Client({ name: 'tonk-e2e', version: '0' }).connect(transport),
+      UnauthorizedError,
+    );
+    assert.ok(authorizationUrl, 'the client was never sent to /authorize');
+    assert.equal(new URL(authorizationUrl).origin, origin);
+
+    if (openingBrowser) {
+      // The OS opened the app's link in its default browser; the person
+      // copied the resulting approval page into their signed-in browser.
+      await openingBrowser.page.goto(authorizationUrl.toString());
+      await openingBrowser.page.waitForURL(url => url.pathname === '/settings/agent');
+      await browser.page.goto(openingBrowser.page.url());
+      const page = browser.page.frameLocator('tonk-site > iframe');
+      await page.getByText(/open the original connection link from your app here/).waitFor();
+      // Following that instruction starts a fresh browser-bound request
+      // for the same client. The existing account can now approve it.
+    }
+
+    const cost = await approve(browser.page, { authorizationUrl, agent: name, grants, signIn, expectEmpty });
+    const answer = await callback.answered;
+    // Approval has to finish while the request is still pending, on a
+    // person's link rather than CI's: it may only push the grants, not
+    // a whole space's history.
+    const spent = cost.stop();
+    console.log(`approval: ${JSON.stringify(spent)}`);
+    assert.ok(
+      spent.uploads <= budget,
+      `approval made ${spent.uploads} uploads (budget ${budget})`,
+    );
+    assert.ok(answer.get('code'), `the callback carried no code: ${answer}`);
+    // The whole callback, so the SDK checks `iss` (RFC 9207) too.
+    await transport.finishAuth(answer);
+    const token = auth.tokens()?.access_token;
+    assert.ok(token, 'no access token after the code was redeemed');
+    return token;
+  } finally {
+    await callback.close();
+  }
+};
+
+
+test('a new account can approve an agent with only its own space', async (t) => {
+  const person = await launch();
+  t.after(() => person.close());
+  const mail = inbox({ run: 'empty-' + run, base: process.env.TONK_E2E_CAPTURED_EMAILS || origin });
+  await signUp(person.page, { origin, address: mail.address, inbox: mail });
+  const openingBrowser = await launch();
+  t.after(() => openingBrowser.close());
+  const token = await authorize(person, {
+    name: 'Empty account agent', grants: {}, expectEmpty: true, openingBrowser,
+  });
+  const client = new Client({ name: 'empty-account-test', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StreamableHTTPClientTransport(endpoint, {
+    requestInit: { headers: { authorization: `Bearer ${token}` } },
+  }));
+  const result = await client.callTool({ name: 'tonk_list_spaces', arguments: {} });
+  assert.deepEqual(result.structuredContent.spaces.map(space => space.home), [true]);
+});
+
 test('the hosted agent connects, is approved, and reads and writes spaces', async (t) => {
   const mail = inbox({ run, base: process.env.TONK_E2E_CAPTURED_EMAILS || origin });
   let elsewhere;
@@ -129,51 +201,11 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
       granted = await syncedSpaces(person.page, [writableName, readableName]);
     });
 
-    // OAuth as a host runs it, approved in `browser`: the token.
-    const authorize = async (browser, { name, grants, signIn, budget = APPROVAL_UPLOADS }) => {
-      const callback = await loopback();
-      try {
-        let authorizationUrl;
-        const auth = provider({
-          redirectUrl: callback.url,
-          name,
-          navigate: (url) => (authorizationUrl = url),
-        });
-        const transport = new StreamableHTTPClientTransport(endpoint, { authProvider: auth });
-        await assert.rejects(
-          new Client({ name: 'tonk-e2e', version: '0' }).connect(transport),
-          UnauthorizedError,
-        );
-        assert.ok(authorizationUrl, 'the client was never sent to /authorize');
-        assert.equal(new URL(authorizationUrl).origin, origin);
-
-        const cost = await approve(browser.page, { authorizationUrl, agent: name, grants, signIn });
-        const answer = await callback.answered;
-        // Approval has to finish while the request is still pending, on a
-        // person's link rather than CI's: it may only push the grants, not
-        // a whole space's history.
-        const spent = cost.stop();
-        console.log(`approval: ${JSON.stringify(spent)}`);
-        assert.ok(
-          spent.uploads <= budget,
-          `approval made ${spent.uploads} uploads (budget ${budget})`,
-        );
-        assert.ok(answer.get('code'), `the callback carried no code: ${answer}`);
-        // The whole callback, so the SDK checks `iss` (RFC 9207) too.
-        await transport.finishAuth(answer);
-        const token = auth.tokens()?.access_token;
-        assert.ok(token, 'no access token after the code was redeemed');
-        return token;
-      } finally {
-        await callback.close();
-      }
-    };
-
     let token;
     await step('OAuth runs to a token, approved on /settings/agent', async () => {
       token = await authorize(person, {
         name: agent,
-        grants: { [writableName]: 'full access & sharing', [readableName]: 'read' },
+        grants: { [writableName]: 'share', [readableName]: 'read' },
       });
     });
 
@@ -452,12 +484,6 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
       assert.doesNotMatch(labels, /revoked agent/);
     });
 
-    // A link the person shares in the chat, joined as the card joins it:
-    // `tonk_join_space` only reads the link, and `tonk_join_accept` (the
-    // card's app-only tool) joins with the access the person chose. The
-    // person does not join and is not asked for a passkey. Revoking it in
-    // "your agents" asks for the passkey, and the agent's key revokes the
-    // link's grants at the access service.
     await step('the agent joins a shared space from a link, read only, then is revoked', async () => {
       const name = `e2e join ${run}`;
       await boot(person.page, origin);
@@ -467,7 +493,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
         const response = await fetch(`/api/repository/${space}/invite`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: '{}',
+          body: JSON.stringify({ role: 'read' }),
         });
         if (!response.ok)
           throw new Error(`invite answered ${response.status}: ${await response.text()}`);
@@ -480,16 +506,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
       const accept = tools.find((tool) => tool.name === 'tonk_join_accept');
       assert.deepEqual(accept?._meta?.ui?.visibility, ['app'], 'the accept tool is the model’s');
 
-      const offer = (await call(client, 'tonk_join_space', { link })).structuredContent;
-      assert.equal(offer.space, subject);
-      assert.equal(offer.name, name);
-      assert.equal(offer.write, true, 'a member link offers writing');
-      assert.equal(offer.joined ?? null, null, 'reading the link joined');
-      const before = (await call(client, 'tonk_list_spaces', {})).structuredContent.spaces;
-      assert.ok(!before.some((space) => space.subject === subject), 'listed before joining');
-
-      const joined = (await call(client, 'tonk_join_accept', { link, access: 'read' }))
-        .structuredContent;
+      const joined = (await call(client, 'tonk_join_space', { link })).structuredContent;
       assert.deepEqual(joined, { space: subject, name, access: 'read' });
       const listed = (await call(client, 'tonk_list_spaces', {})).structuredContent.spaces;
       assert.deepEqual(
@@ -506,7 +523,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
       });
       assert.equal(refused.isError, true, `${name} was joined read only but took a write`);
       const again = (await call(client, 'tonk_join_space', { link })).structuredContent;
-      assert.equal(again.joined, 'read');
+      assert.equal(again.access, 'read');
 
       // Revoked from "your agents" in the person's browser, which pulls
       // the agent space to see the link's grants, then answers the

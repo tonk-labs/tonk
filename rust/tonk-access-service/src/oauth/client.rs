@@ -321,6 +321,46 @@ impl ClientKey {
         HmacSha256::new_from_slice(&self.0).expect("HMAC accepts a 32-byte key")
     }
 
+    fn guest_mac(&self, resource: &str, payload: &str) -> HmacSha256 {
+        let mut mac = self.mac();
+        mac.update(b"tonk guest connection v1\0");
+        mac.update(resource.as_bytes());
+        mac.update(b"\0");
+        mac.update(payload.as_bytes());
+        mac
+    }
+
+    /// An empty guest connection. Its bearer is scoped to one resource
+    /// and expires independently of any passlink it may later receive.
+    pub(super) fn guest_token(&self, resource: &str, until: u64) -> String {
+        let payload = format!("{}.{}", super::random(), until);
+        let mac = self.guest_mac(resource, &payload);
+        format!(
+            "guest.{payload}.{}",
+            URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+        )
+    }
+
+    pub(super) fn guest_active(&self, token: &str, resource: &str, now: u64) -> bool {
+        let Some((payload, signature)) = token
+            .strip_prefix("guest.")
+            .and_then(|s| s.rsplit_once('.'))
+        else {
+            return false;
+        };
+        let Some((_, until)) = payload.split_once('.') else {
+            return false;
+        };
+        let Ok(until) = until.parse::<u64>() else {
+            return false;
+        };
+        let Ok(signature) = URL_SAFE_NO_PAD.decode(signature) else {
+            return false;
+        };
+        let mac = self.guest_mac(resource, payload);
+        now < until && mac.verify_slice(&signature).is_ok()
+    }
+
     /// Register a client (RFC 7591): validate its metadata and mint the
     /// `client_id` that carries it.
     pub fn register(&self, body: &[u8]) -> Result<Client, ClientError> {

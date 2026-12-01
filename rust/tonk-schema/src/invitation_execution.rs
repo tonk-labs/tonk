@@ -70,3 +70,21 @@ impl InvitationListed {
         }
     }
 }
+
+/// Space-level pointer to the default invitation. Mint order has no bearing on it.
+#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SpaceDefaultPasslink {
+    pub this: Entity,
+    pub default_passlink: crate::domain::invitation_execution::DefaultPasslink,
+}
+
+impl SpaceDefaultPasslink {
+    pub fn new(invitation: &Invitation) -> Self {
+        Self {
+            this: invitation.subject.0.clone(),
+            default_passlink: crate::domain::invitation_execution::DefaultPasslink(
+                invitation.this.clone(),
+            ),
+        }
+    }
+}
