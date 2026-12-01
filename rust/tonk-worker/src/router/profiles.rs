@@ -48,7 +48,7 @@ pub(crate) enum AccountProfileDisposition {
 pub(crate) struct AccountProfileGuard {
     tonk: crate::state_lock::OwnedReadGuard<TonkState>,
     disposition: AccountProfileDisposition,
-    #[cfg(test)]
+    #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
     signed_out: Option<String>,
 }
 
@@ -57,7 +57,7 @@ impl AccountProfileGuard {
         self.disposition
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
     pub(crate) fn signed_out(&self) -> Option<&str> {
         self.signed_out.as_deref()
     }
@@ -544,7 +544,7 @@ pub(crate) async fn for_account(
         return Ok(AccountProfileGuard {
             tonk: current,
             disposition: AccountProfileDisposition::Current,
-            #[cfg(test)]
+            #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
             signed_out: None,
         });
     }
@@ -558,7 +558,7 @@ pub(crate) async fn for_account(
         return Ok(AccountProfileGuard {
             tonk: current,
             disposition: AccountProfileDisposition::Current,
-            #[cfg(test)]
+            #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
             signed_out: None,
         });
     }
@@ -622,7 +622,7 @@ pub(crate) async fn for_account(
     Ok(AccountProfileGuard {
         tonk,
         disposition,
-        #[cfg(test)]
+        #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
         signed_out,
     })
 }
