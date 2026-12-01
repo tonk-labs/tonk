@@ -86,17 +86,18 @@ test("the hub menu's copy link copies the space's address at once, waiting on no
   assert.equal(attrs.get('data-copy'), 'failed');
 });
 
-test("a space's default passlink stays its oldest open link when this tab makes another", () => {
+test("only the designated passlink is the default, including after removal or reload", () => {
   const made = new Map([['bafy-new', 'https://tonk.example/space/x#new']]);
   const rows = Function(`return (${methodSource('space-links', 'rows')})`)();
   const self = { made: () => made };
   // The worker lists oldest first; the new link was made in this tab.
   const invites = [
     { kind: 'open', status: 'active', targetCid: 'bafy-old', invitation: 'i1' },
-    { kind: 'open', status: 'active', targetCid: 'bafy-new', invitation: 'i2' },
+    { kind: 'open', status: 'active', targetCid: 'bafy-new', invitation: 'i2', isDefault: true },
   ];
   const listed = rows(self, 'did:key:space', invites, [], []);
-  assert.deepEqual(listed.map((row) => [row.target, !!row.default]), [['bafy-old', true], ['bafy-new', false]]);
+  assert.deepEqual(listed.map((row) => [row.target, !!row.default]), [['bafy-new', true], ['bafy-old', false]]);
+  assert.equal(rows(self, 'did:key:space', invites.slice(0, 1), [], [])[0].default, false);
 });
 
 test('the default passlink offers reset, others remove, and reset carries the column hook', () => {
@@ -186,6 +187,7 @@ test('the copy note shows only while no listed link can be copied', () => {
     const self = linksSelf({ made: () => made, _rows: [{ kind: 'open', target: 'bafy-a', default: true, used: [] }, { kind: 'open', target: 'bafy-b', used: [] }] });
     self.esc = (text) => method('space-links', 'esc')(self, text);
     self.names = (list) => method('space-links', 'names')(self, list);
+    self.roleLabel = (role) => method('space-links', 'role-label')(self, role);
     self.shown = (url) => method('space-links', 'shown')(self, url);
     self.askHtml = () => '';
     self.querySelector = () => null;
@@ -323,6 +325,41 @@ test('New link submits the chosen role and expiry, preserving the unbounded opti
   self._linkDays = 0;
   await make(self, null);
   assert.deepEqual(calls, [{ role: 'read', expiresAt: now / 1000 + 7 * 86400 }, { role: 'admin' }]);
+});
+
+test('passlink sharing shows its full authority and preserves the legacy wire role', () => {
+  const self = {
+    _linkRole: 'admin', _linkKind: 'pass', _shareRole: 'admin',
+    dataset: { space: 'test' }, esc: String,
+    roleLabel: role => method('space-links', 'role-label')(null, role),
+  };
+  const form = method('space-links', 'link-form')(self);
+  assert.match(form, /value="admin" checked><span>share<\/span>/);
+  assert.match(form, /full space access, including managing members and links/);
+  assert.match(form, /make passlink with share/);
+  self._shareRole = 'write';
+  assert.doesNotMatch(method('space-links', 'link-form')(self), /value="admin"/);
+});
+
+test('renaming rejects an empty or already used name and keeps focus in the form', () => {
+  const ownRow = {};
+  const other = { querySelector: () => ({ textContent: 'Second space' }) };
+  const message = {};
+  let focused = false;
+  const input = { value: '', setAttribute() {}, focus() { focused = true; } };
+  const form = { matches: () => true, elements: { name: input } };
+  const self = {
+    querySelector: () => message,
+    closest: selector => selector === '.hub-row' ? ownRow : { querySelectorAll: () => [ownRow, other] },
+  };
+  const event = { target: form, preventDefault() {}, stopImmediatePropagation() {} };
+  const validate = method('space-actions', 'validate');
+  validate(self, event);
+  assert.equal(message.textContent, 'Give the space a name.');
+  input.value = ' second SPACE ';
+  validate(self, event);
+  assert.equal(message.textContent, 'You already have a space called second SPACE.');
+  assert.equal(focused, true);
 });
 
 test('copying the setup prompt confirms only in the button and keeps manual fallback feedback', async () => {

@@ -135,10 +135,15 @@ struct AnnouncedEmail(Arc<CapturedEmail>);
 
 #[async_trait]
 impl EmailSender for AnnouncedEmail {
-    async fn send_activation(&self, email: &str, link: &str) -> Result<(), EmailError> {
+    async fn send_activation(
+        &self,
+        email: &str,
+        link: &str,
+        ttl_seconds: u64,
+    ) -> Result<(), EmailError> {
         println!("ACCESS_ACTIVATION_EMAIL {email} {link}");
         let _ = std::io::Write::flush(&mut std::io::stdout());
-        self.0.send_activation(email, link).await
+        self.0.send_activation(email, link, ttl_seconds).await
     }
 }
 

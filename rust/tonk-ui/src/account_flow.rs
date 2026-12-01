@@ -39,6 +39,41 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    #[dialog_common::test]
+    async fn it_applies_the_space_theme_only_inside_the_nested_space_view(
+        env: TestEnvironment,
+    ) -> Result<()> {
+        let driver = env.driver().await?;
+        let key = create_space(&driver, "Theme boundary").await?;
+        goto(&driver, env.tonk_web.as_str()).await?;
+        enter_hub(&driver).await?;
+        let installed = "return !!document.querySelector('[data-tonk-space-css]')";
+        assert_eq!(driver.execute(installed, vec![]).await?.json(), false);
+        goto(
+            &driver,
+            env.tonk_web.join(&format!("space/{key}"))?.as_str(),
+        )
+        .await?;
+        wait_for_space_view_displayed(&driver, ".blank-canvas").await?;
+        assert_eq!(driver.execute(installed, vec![]).await?.json(), true);
+        let fonts = driver
+            .execute(
+                "const heading = document.body.appendChild(document.createElement('h1'));
+             const font = getComputedStyle(heading).fontFamily; heading.remove(); return font;",
+                vec![],
+            )
+            .await?;
+        assert!(
+            fonts
+                .json()
+                .as_str()
+                .is_some_and(|font| font.contains("Gestalte")),
+            "{fonts:?}"
+        );
+        driver.quit().await?;
+        Ok(())
+    }
+
     /// Going home from a space swaps the space chrome for the Hub inside the
     /// same guest frame. The site display must see the route change before
     /// the space chrome nested in it does: otherwise the chrome loses its
@@ -3278,6 +3313,58 @@ pub(crate) mod tests {
         click(&driver, &format!("{card} .hub-toggle")).await?;
         click(&driver, &format!("{card} [data-space-rename-open]")).await?;
         element(&driver, &format!("{card} [data-space-rename-input]")).await?;
+        driver.quit().await?;
+        Ok(())
+    }
+
+    #[dialog_common::test]
+    async fn it_opens_a_hub_space_in_an_isolated_tab_and_preserves_the_row(
+        env: TestEnvironment,
+    ) -> Result<()> {
+        let driver = driver_with_prf(&env).await?;
+        goto(&driver, env.tonk_web.as_str()).await?;
+        let key = create_space(&driver, "Tab destination").await?;
+        goto(&driver, env.tonk_web.as_str()).await?;
+        let hub = driver.window().await?;
+        enter_hub(&driver).await?;
+        let row = format!(".space-card[data-space-subject='{key}']");
+        click(&driver, &format!("{row} .hub-toggle")).await?;
+        let open = format!("{row} .hub-launch");
+        click(&driver, &open).await?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        let tab = loop {
+            if let Some(tab) = driver.windows().await?.into_iter().find(|tab| *tab != hub) {
+                break tab;
+            }
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                "no space tab opened"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        driver.switch_to_window(tab).await?;
+        await_url_containing(&driver, &format!("/space/{key}")).await?;
+        assert_eq!(
+            driver
+                .execute("return window.opener === null", vec![])
+                .await?
+                .json(),
+            true
+        );
+        driver.close_window().await?;
+        driver.switch_to_window(hub).await?;
+        assert_eq!(driver.current_url().await?.path(), "/");
+        driver.execute("window.open = () => null", vec![]).await?;
+        enter_hub(&driver).await?;
+        click(&driver, &open).await?;
+        driver.enter_default_frame().await?;
+        wait_for_displayed(&driver, "dialog.tonk-open[open] .tonk-open__cancel")
+            .await?
+            .click()
+            .await?;
+        assert_eq!(driver.current_url().await?.path(), "/");
+        enter_hub(&driver).await?;
+        wait_for_displayed(&driver, &format!("{row} .hub-toggle[aria-expanded=true]")).await?;
         driver.quit().await?;
         Ok(())
     }
@@ -7449,8 +7536,8 @@ pub(crate) mod tests {
     }
 
     /// A space's open hub row lists its links the way desktop does: `new
-    /// link` makes an open link and hands it to the clipboard, the first
-    /// open link is the default and resets in place (a new one, then the old
+    /// link` makes an open link and hands it to the clipboard, the
+    /// designated link is the default and resets in place (a new one, then the old
     /// one revoked), and any other link is removed. Each change leaves a
     /// receipt in the spaces line.
     #[dialog_common::test]
@@ -7459,64 +7546,21 @@ pub(crate) mod tests {
     ) -> Result<()> {
         let driver = driver_with_prf(&env).await?;
         sign_up(&driver, &env, "linker@example.com").await?;
-        // A space with no remote refuses to mint; this test is about the list.
-        let key = create_space_awaiting_remote(&driver, "Linked Space", true).await?;
         goto(&driver, env.tonk_web.as_str()).await?;
+        let before = space_keys(&driver).await?;
+        watch_guest_clipboard(&driver).await?;
+        enter_hub(&driver).await?;
+        open_hub_create(&driver).await?;
+        let form = "space-create[data-inline] form";
+        wait_for_displayed(&driver, &format!("{form} input[name=name]"))
+            .await?
+            .send_keys("Linked Space")
+            .await?;
+        click(&driver, &format!("{form} [data-space-create-submit]")).await?;
+        driver.enter_default_frame().await?;
+        let key = await_new_space(&driver, &before).await?;
         enter_hub(&driver).await?;
         let row = format!(".space-card[data-space-subject='{key}']");
-        // The chevron answers once `hub-collection` has wired its press, which
-        // can land after the row first draws: press until the row opens.
-        let toggle = format!("{row} .hub-toggle");
-        wait_for_displayed(&driver, &toggle).await?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            click(&driver, &toggle).await?;
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            let expanded = element(&driver, &toggle)
-                .await?
-                .attr("aria-expanded")
-                .await?;
-            if expanded.as_deref() == Some("true") {
-                break;
-            }
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "the row's chevron never opened it (aria-expanded={expanded:?})"
-            );
-        }
-        if let Err(error) =
-            wait_for_displayed(&driver, &format!("{row} space-links [data-link-new]")).await
-        {
-            enter_guest(&driver).await?;
-            let state = driver
-                .execute(
-                    "const row = document.querySelector(arguments[0]); \
-                     const links = row?.querySelector('space-links'); \
-                     return { defined: !!customElements.get('space-links'), \
-                       upgraded: !!links && typeof links.render === 'function', \
-                       links: links ? links.outerHTML.slice(0, 1500) : null, \
-                       body: row?.querySelector('.hub-body')?.outerHTML.slice(0, 1500) ?? null, \
-                       open: row?.hasAttribute('data-open') };",
-                    vec![serde_json::json!(row)],
-                )
-                .await
-                .map(|value| value.json().to_string())
-                .unwrap_or_else(|inspect| format!("unable to inspect the row: {inspect}"));
-            return Err(error).context(format!("open row state: {state}"));
-        }
-
-        // The clipboard hook and its reader leave WebDriver in the top
-        // document; the hub lives in the guest frame, so go back in.
-        watch_guest_clipboard(&driver).await?;
-        enter_guest(&driver).await?;
-        driver
-            .execute(
-                "window.__sawLinks = !!document.querySelector('space-links');",
-                Vec::new(),
-            )
-            .await?;
-        click(&driver, &format!("{row} space-links [data-link-new]")).await?;
-        click(&driver, &format!("{row} space-links [data-link-submit]")).await?;
         wait_for_displayed(&driver, &format!("{row} .hub-link [data-link-ask='reset']")).await?;
         let first = guest_copied_text(&driver).await?;
         enter_guest(&driver).await?;
@@ -7524,7 +7568,7 @@ pub(crate) mod tests {
             first.contains(&format!("/space/{key}")) && first.contains('#'),
             "new link must hand the clipboard a ticket link into the space, got {first:?}",
         );
-        wait_for_text_containing(&driver, "[data-hub-receipt]", "made a passlink for").await?;
+        wait_for_text_containing(&driver, "[data-hub-receipt]", "made Linked Space").await?;
         wait_for_displayed(&driver, &format!("{row} .hub-link [data-link-copy]")).await?;
 
         // A second open link is not the default: it is removed, not reset.
@@ -8811,6 +8855,40 @@ pub(crate) mod tests {
     }
 
     #[cfg(feature = "connection-invites")]
+    async fn exercise_hub_agent_setup(browser: &WebDriver) -> Result<()> {
+        enter_hub(browser).await?;
+        wait_for_displayed(browser, "[data-start-toggle]")
+            .await?
+            .click()
+            .await?;
+        let prompt = wait_for_displayed(browser, "[data-start-prompt]").await?;
+        assert!(prompt.text().await?.contains("https://tonk.network/mcp"));
+        click(browser, "[aria-controls=help-body]").await?;
+        click(browser, "[aria-controls=help-connect]").await?;
+        wait_for_displayed(browser, "#help-connect p").await?;
+        for control in ["help-connect", "help-body"] {
+            browser
+                .active_element()
+                .await?
+                .send_keys(Key::Escape)
+                .await?;
+            wait_for_displayed(
+                browser,
+                &format!("[aria-controls='{control}'][aria-expanded=false]:focus"),
+            )
+            .await?;
+        }
+        browser
+            .active_element()
+            .await?
+            .send_keys(Key::Escape)
+            .await?;
+        wait_for_displayed(browser, "[data-start-toggle][aria-expanded=false]:focus").await?;
+        browser.enter_default_frame().await?;
+        Ok(())
+    }
+
+    #[cfg(feature = "connection-invites")]
     #[dialog_common::test]
     async fn it_connects_with_an_ordinary_bearer_after_the_issuer_closes(
         env: TestEnvironment,
@@ -8932,13 +9010,28 @@ pub(crate) mod tests {
             groups[0]["installations"][0]["name"],
             "Codex on work laptop"
         );
-        let revoked = post_json(
+        goto(&browser, env.tonk_web.as_str()).await?;
+        exercise_hub_agent_setup(&browser).await?;
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
+
+        open_hub_settings(&browser, &env).await?;
+        wait_for_displayed(&browser, &format!("[data-connection-ask='{group_id}']"))
+            .await?
+            .click()
+            .await?;
+        click(&browser, &format!("[data-connection-revoke='{group_id}']")).await?;
+        wait_for_text_containing(
             &browser,
-            &format!("/api/account/connections/{group_id}/revoke"),
-            serde_json::json!({}),
+            "[data-connections-note]",
+            "No agent apps are connected",
         )
         .await?;
-        let revoked = successful_body("revoke issued invitation", &revoked);
+        browser.enter_default_frame().await?;
+        let groups = get_json(&browser, "/api/account/connections").await?;
+        let revoked = &successful_body("read removed connection", &groups)[0];
+        assert_eq!(revoked["id"], group_id);
+        assert_eq!(revoked["status"], "revoked");
         assert!(
             revoked["targets"]
                 .as_array()
@@ -8946,6 +9039,11 @@ pub(crate) mod tests {
                 .iter()
                 .all(|target| target["acknowledged"] == true)
         );
+        goto(&browser, env.tonk_web.as_str()).await?;
+        exercise_hub_agent_setup(&browser).await?;
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
+
         browser.quit().await?;
         let denied = run_cli(
             &env,
@@ -9598,6 +9696,11 @@ pub(crate) mod tests {
             shared["installations"][0]["id"],
             shared["installations"][1]["id"]
         );
+        assert_eq!(confirmed.as_array().unwrap().len(), 2);
+        goto(&browser, env.tonk_web.as_str()).await?;
+        exercise_hub_agent_setup(&browser).await?;
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
         let revoked = post_json(
             &browser,
             &format!("/api/account/connections/{first_id}/revoke"),
@@ -9626,6 +9729,8 @@ pub(crate) mod tests {
                 .iter()
                 .all(|target| target["acknowledged"] == false)
         );
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
         browser.quit().await?;
         for holder in [&empty, &retained_profile] {
             let denied = run_cli(

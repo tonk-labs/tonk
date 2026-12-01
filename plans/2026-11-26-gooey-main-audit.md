@@ -1,6 +1,6 @@
 # Gooey parity audit and task list
 
-Status: SOURCE AUDIT COMPLETE; H09/C01/E01 cosmetic changes implemented in separate local commits; integrated runtime acceptance outstanding.
+Status: Partial implementation on stacked PR #1379 over #1378. The tested changes table records runtime evidence and the remaining acceptance for each implemented slice.
 Audited: 2026-11-26. Priorities and sequencing below are proposed.
 
 The task list separates cosmetic changes, bounded UI/template integration and
@@ -121,7 +121,88 @@ packaged nested-view acceptance and removal of unnecessary legacy chrome CSS.
 Next bounded work is H01 (persistent agent setup), E02 (email address/TTL
 bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay separate.
 
-## Coverage
+## Follow-up decisions — 2026-11-30
+
+- Use read, write and share as the access roles. Use share for the existing sharing capability. The mechanics of reducing or revoking access remain open.
+- Agent edits take effect immediately on main. Defer per-chat drafts and save-on-main until branch support is ready.
+
+- Preserve 12-word recovery without an email address. A packaged Chrome test created a recovery phrase and used it to sign in from a fresh browser.
+- New remotely shared spaces should automatically receive a non-expiring write passlink. Local-only creation is outside that requirement.
+- Each minted view URL must have its own revocation identity. Removing one must leave separately minted URLs for the same view usable. Opening a view link alone grants no write access.
+- Giving an agent a passlink should join it directly within the authority conveyed by the link and show a receipt with Leave. Signed-out access must be scoped to the chat.
+- ChatGPT is the first acceptance host for signed-out guest joins. Its tool calls can carry an anonymized conversation identifier in `_meta["openai/session"]`. The MCP transport session is distinct. End-to-end acceptance requires granting a space in one real chat, proving a second chat cannot read or write it, and showing Leave drops the first chat's access. Host authentication and chat correlation are separate requirements. See the [ChatGPT tool metadata reference](https://developers.openai.com/plugins/reference) and [MCP client authentication guidance](https://developers.openai.com/plugins/build/auth).
+- Defer choosing a desktop destination for saved chats and address-book entries. The desktop migration that would displace those records remains open.
+
+## Tested changes on the stacked PR
+
+| Audit item | Evidence | Remaining acceptance |
+|---|---|---|
+| H01 | Packaged Chrome exercised setup, reload, two simultaneous connections, removal of one, and removal of the last connection followed by another reload. | Account and connections overview cards. |
+| H02 | Packaged Chrome opened a space in a new tab, verified a null opener and preserved the expanded hub row. It also tested cancellation when a popup is blocked. | The broader input, screen reader and viewport matrix is tracked by V01. |
+| A02 | Packaged Chrome set up a recovery phrase and recovered the account in a fresh browser. | The chosen email-free, 12-word behavior differs from Gooey. |
+| A03 | The real approval handler now opens the passkey from the space selector. An executable handler test covers duplicate submission while pending and retry after cancellation. | Independent browser evidence for all access tiers and delayed server responses. |
+| I08 | All 23 hosted relay browser tests passed, including explicit failure, silence, retry, late size, fullscreen, docked and fallback. The 15-second limit starts when the guest runtime is mounted. | External MCP hosts and assistive technology. |
+| H05 | A Wasm browser test minted a designated default and ordinary link, reset the default and found exactly one designated replacement. Packaged Chrome then created a remotely shared space from the hub, observed its automatic default, made and removed an ordinary link, and reset the default. | All remote creation entry points, durable bearer custody and concurrent mint/retry acceptance. |
+| H08 | Duplicate names are numbered. Rename rejects empty and locally colliding names and retains the input for correction. | Read-only duplication, full copy contents, membership and link handling, and undo. |
+| I04 | A Chrome relay test verified one receipt and one host context update from a confirmed content-tree change. | Real external host and end-to-end command/inverse cases. |
+| I01 | A real native access service accepted an authenticated agent's passlink, permitted a write, applied Leave and refused the next write. A separate Chrome card test clicked Leave and verified the receipt and control state. | Actual ChatGPT guest isolation (I02), actual ChatGPT card, expired and revoked links across hosts. |
+| I02 | The native access service accepted a write from an account-free guest and refused a read-only guest's push. Two redemptions generated distinct guest keys. The 23-test OAuth suite checked the guest connection's resource, expiry, code reuse and separation from the signed-in MCP resource. Chrome exercised the guest's join receipt and single-call Leave. The deployed PR preview passed the two-connection, two-chat MCP regression. | Actual ChatGPT tool calls from two chats, host rendering and browser fallback. See the guest endpoint below. |
+| S01 | Two Chrome theme tests covered native controls, Web Awesome, prose, both schemes and author skins. Packaged Chrome then verified the hub excludes the space stylesheet and the actual nested space frame installs it and renders Gestalte headings. | Wider platform matrix in V01–V03. |
+| A05 | Four packaged Chrome tests covered activation styling, declining activation, single submission while pending, and retrying a cancelled passkey on the committed address. | Activation personalization and complete expired/resend acceptance. |
+| D05 | Passlink creation exposes read, write and share, explains member/link management and preserves the existing wire role. | Reduction and revocation across all grant sources. |
+| D01 | The repository design guide routes each surface to its pinned Gooey source and records product exceptions. | Gooey's separate handoff manifest remains D03. |
+| E02, V04 | Seven native email tests, Wasm compilation and three Chrome image comparisons. | Mail clients and the external website. |
+
+The full 242-test UI JavaScript run passed. The subsequently added hub rename regression also passed in the focused 23-test library suite. These checks do not provide an app-wide screenshot comparison. Unchecked requirements below remain open unless a specific tested portion is identified above.
+
+## I02 guest endpoint and acceptance
+
+The guest connector uses `/mcp/guest` on the access-service origin. Its OAuth
+authorization-code flow uses PKCE and dynamic client registration. Connecting
+creates an empty credential without a Tonk account or passkey. ChatGPT holds
+that credential. The regular `/mcp` endpoint continues to serve account agents.
+
+Every guest tool call requires a valid connection credential and a nonempty
+`_meta["openai/session"]`. The Worker derives a private Durable Object name
+from both. The same connector can serve two chats, and another installation
+can supply the same chat identifier without reaching the first one's grants.
+A join exchanges a passlink for fresh read or read/write delegation chains,
+checks a pull against the space, then stores the guest key and chains in that
+chat's object. Leave deletes that entry. Reads pull before answering and
+writes report success after the remote push. A reconnect with a fresh
+credential needs a fresh join. The initial guest connection lifetime is
+24 hours. No new Cloudflare subscription or certificate management is involved.
+
+The full-stack regression is `tests/e2e/hosted-agent/guest.test.mjs`.
+It signs up an isolated test owner in the built app, sets up two guest OAuth
+connections, submits separate chat identifiers, and exercises read, write
+and Leave. This harness supplies the chat metadata itself. Real ChatGPT
+acceptance requires the host to supply it on both model and card calls.
+
+On November 30 the deployed preview passed this regression after enabling
+public fetch routing on the MCP Worker. Before the fix the access service
+recognized the issued guest token, but the host returned 401. After the fix
+the same scenario joined, queried and wrote successfully. Calls from a
+second chat, calls without chat metadata, and a separate OAuth connection
+reusing the first chat identifier all failed to read or write. An independent
+read-only join could query after the first chat left and could never write.
+The native join suite passed all 14 cases, including reading a committed
+note with a separately redeemed read-only grant. The card, relay and
+space-theme browser suites passed all 39 tests. The complete hosted-agent suite
+then passed all 18 tests against the PR preview, including signed-in approval,
+concurrent writes, view rendering, revocation, and another guest isolation run.
+
+## H01 persistent setup verification — 2026-11-30
+
+The hub keeps its setup prompt and troubleshooting available after onboarding. Two account-flow tests passed in isolated Chrome against the packaged web app (build `495965b85d4ddcd5`) with the local access service. The first-use test covered the starter on desktop and mobile. The connection test confirmed one CLI connection, opened setup before and after reload, removed the last connection through Settings, then reopened setup before and after another reload. It also checked Escape focus restoration, backend revocation acknowledgements, and refusal of the removed CLI connection. A subsequent packaged run with Chrome and ChromeDriver 153 and the localhost fixture passed both connection tests in 24 seconds. It opened setup with two confirmed connection groups, reloaded and reopened setup, removed one group, and reloaded and reopened setup again. The other test repeated the last-connection case. Actual ChatGPT remains a separate acceptance check under I02.
+
+## Activation email comparison — 2026-11-30
+
+Both first send and resend pass the token lifetime into the renderer. The preheader, HTML and plain text use the recipient address. Seven native email tests passed and the access service compiled for Wasm. The sample recipient and 24-hour configuration matched Gooey's HTML from the html element onward after substituting the actual activation and deployed font URLs. Plain text matched with the activation URL substituted and the fixture's final newline omitted. The regression test records both SHA-256 digests.
+
+Chrome rendered the verified markup and the pinned mock with each one's own font files, at device scale 1 and a height of 650px. The pixel comparison found zero differing RGB pixels at widths of 320, 375 and 800px. This covers the sample activation message in that renderer. Gmail and Outlook rendering remain open under V04.
+
+## Coverage at the original audit baseline
 
 | Surface | Gooey source | Main implementation inspected | Result |
 | --- | --- | --- | --- |
@@ -241,7 +322,7 @@ requirements, move that part into the section below before expanding the task.
   link fallback. A new snapshot capture/storage system, if chosen, belongs in
   significant noncosmetic work and needs a separate implementation task.
 
-- [ ] **E02 — Supply the email template with address and expiry values. P2, S, Gap.**
+- [x] **E02 — Supply the email template with address and expiry values. P2, S, Gap.**
   Gooey: email README's address-specific preview and expiry note. Main:
   [email.rs](../rust/tonk-access-service/src/email.rs), `send_activation` and
   `activation_email_html`. Pass the recipient address and authoritative token TTL
@@ -475,7 +556,7 @@ stay as it is; a significant rewrite is not presumed necessary in that case.
 
 ### Stylesheet delivery and isolation
 
-- [ ] **S01 — Isolate the default space theme from Tonk chrome. P1, L, Mismatch.**
+- [x] **S01 — Isolate the default space theme from Tonk chrome. P1, L, Mismatch.**
   Gooey: [default README](https://github.com/tonk-labs/gooey/blob/564250d/default/README.md)
   and root rule 1: grayscale spaces, Gestalte headings, Charter prose, system
   UI text; no Tonk aubergine/condensed chrome. Main:
@@ -501,7 +582,7 @@ themselves. Their outcomes constrain the cosmetic and functional work above.
   repos; do not revert this while importing CSS. Accept matching docs, tokens and
   tests for registration, confirmation, activation and recovery in both schemes.
 
-- [ ] **D01 — Replace stale implementation guidance. P1, S, Mismatch.**
+- [x] **D01 — Replace stale implementation guidance. P1, S, Mismatch.**
   [DESIGN.md](../DESIGN.md) still prescribes square chrome, 13px labels, fused
   FABB bars, overlays, disabled opacity and old colors, contradicting Gooey's
   current sheets/14px labels/scoped tokens. Update the guide and mark obsolete
@@ -532,7 +613,7 @@ themselves. Their outcomes constrain the cosmetic and functional work above.
   shipping and which remain experiments. Specify host capabilities required for
   chat identity/fork notifications. Acceptance is a concise authoritative decision
   with examples of two chats, two agents and two people; prerequisite to I07 and
-  the chat-only guest lifetime in I02.
+  the chat-only guest lifetime in I02. [Tonk’s design guide](../DESIGN.md#edits-and-access-across-chats) now records the shipping behavior for all three examples and the host identity requirement. Reconciliation in Gooey remains open.
 
 - [ ] **D05 — Reconcile roles, links and access reduction with real authority. P1, M, Reconcile.**
   Gooey names read/write/admin, has no agent links, and expects reductions in

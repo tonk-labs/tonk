@@ -892,13 +892,14 @@ view!:
       [data-spaces-sheet]:not([data-list]) [data-space-count]::before { content:"loading"; }
       [data-spaces-sheet][data-list="failed"] [data-space-count] { display:none; }
       [data-start-sheet] { display:none; }
+      [data-start-toggle][aria-expanded="true"] + [data-start-sheet] { display:block; }
       /* The starter and the spaces sheet are alternate views in the same slot. */
       [data-start-sheet] + [data-spaces-sheet] { margin-top:0; }
       [data-start-feedback]:empty { display:none; }
       .hub-page:has([data-account-link][data-state="empty"]):has([data-spaces-sheet][data-list="ready"][data-empty]):not(:has([data-inline] form:not([hidden]))) {
         --hub-width:480px;
         [data-start-sheet] { display:block; }
-        [data-spaces-sheet], .hub-me .hub-ic, .mobile-nav { display:none; }
+        [data-start-toggle], [data-spaces-sheet], .hub-me .hub-ic, .mobile-nav { display:none; }
       }
       /* an empty list is one quiet line in the sheet */
       .hub-empty:not(.hub-failed) p { color:var(--tonk-text-soft); }
@@ -1039,7 +1040,7 @@ view!:
                 <space-create data-space-duplicate>
                   <hub-row-task hidden role="group" class="hub-linkform" data-space-create-dialog aria-label="duplicate space">
                     <form id="duplicate-{subject}" class="space-create-form" data-space-create-form>
-                      <p class="space-create-help">Copy the data and app into a new space. Members and shared access won't carry over.</p>
+                      <p class="space-create-help">A copy brings the data, views and instructions. People and links stay behind, so only you are in it.</p>
                       <label class="space-create-field"><span>space name</span><input name="name" type="text" html:value="Copy of {name}" required maxlength="100" autocomplete="off"></label>
                       <input name="description" type="hidden" value="">
                       <input name="open" type="hidden" value="false">
@@ -2849,7 +2850,7 @@ element!: &hub-discover
             const row = el('li', 'contact-space', '', spaces);
             const link = el('a', '', space.name || space.subject, row);
             link.href = `/space/${space.subject}`;
-            const access = space.access === 'share' ? 'full access & sharing' : space.access === 'write' ? 'write' : 'read';
+            const access = space.access === 'share' ? 'share' : space.access === 'write' ? 'write' : 'read';
             const via = space.viaLink ? ' · from a passlink' : '';
             el('span', 'contact-access', (space.expiresAt ? `${access} · until ${date(space.expiresAt)}` : access) + via, row);
             // A removal under way or failed, as the worker reports it: the
@@ -3113,6 +3114,13 @@ element!: &hub-discover
           await reader?.cancel().catch(() => {});
         }
       }
+    start-setup: |
+      (self, open) => {
+        const toggle = self.querySelector('[data-start-toggle]');
+        toggle.setAttribute('aria-expanded', String(open));
+        if (open) self.querySelector('#start-title').focus();
+        else toggle.focus();
+      }
     start-help: |
       (self, toggle, open) => {
         const fold = toggle.closest('[data-fold]');
@@ -3196,11 +3204,18 @@ element!: &hub-discover
         window.addEventListener('focus', () => { if (self.isConnected) self.agents(); });
         self.addEventListener('keydown', event => {
           if (event.key !== 'Escape' || !event.target.closest('[data-start-sheet]')) return;
+          if (event.repeat) { event.stopPropagation(); return; }
           const fold = event.target.closest('[data-fold][data-open]');
           const toggle = fold?.querySelector(':scope > .hub-help-h > button');
           if (toggle) { event.stopPropagation(); self.startHelp(toggle, false); toggle.focus(); }
+          else if (self.querySelector('[data-start-toggle]').getClientRects().length) {
+            event.stopPropagation();
+            self.startSetup(false);
+          }
         });
         self.addEventListener('click', event => {
+          const setup = event.target.closest?.('[data-start-toggle]');
+          if (setup) { self.startSetup(setup.getAttribute('aria-expanded') !== 'true'); return; }
           const starter = event.target?.closest?.('[data-start-sheet]');
           if (starter) {
             const toggle = event.target.closest('.hub-help-toggle');
@@ -3644,7 +3659,8 @@ view!:
                re-renders nothing here: the bar and the panel follow the
                host's context on their own, and the rows keep their hover
                and their focus across the move. -->
-          <section class="hub-sheet" data-start-sheet aria-labelledby="start-title">
+          <button type="button" class="hub-btn" data-start-toggle aria-expanded="false" aria-controls="agent-setup">connect an agent app</button>
+          <section class="hub-sheet" id="agent-setup" data-start-sheet aria-labelledby="start-title">
               <div class="hub-line"><div class="hub-line-l" id="start-line"><h1 class="hub-line-name" id="start-title" tabindex="-1">connect an agent app</h1></div></div>
               <div class="hub-start">
                 <div class="hub-start-read">
@@ -3914,20 +3930,15 @@ view!:
                       </fieldset>
                       <label class="fabb-field" data-agent-name-field><span class="k">agent name</span>
                         <input type="text" data-agent-name maxlength="80" autocomplete="off" aria-label="Agent name"></label>
-                      <p class="fabb-note" data-agent-intro>The agent can read and write in its own space.</p>
+                      <p class="fabb-note" data-agent-intro hidden>Connecting again keeps what this agent can already reach.</p>
                     </div>
                     <div class="fabb-actions" data-agent-panel="agent"><button type="button" data-agent-deny>don’t allow</button><button type="button" data-agent-next disabled>choose spaces</button></div>
                     <div class="fabb-request" data-agent-panel="spaces" hidden>
                       <ul class="fabb-reach" data-agent-spaces aria-label="your spaces"><li class="fabb-reach-message">loading your spaces…</li></ul>
-                      <p class="fabb-note">The agent also has a space of its own, where it can always read and write. Access lasts 90 days.</p>
+                      <p class="fabb-note"><span data-agent-share-help hidden>Share lets the agent make passlinks. </span>The agent can read and write in its own space. Access lasts 90 days.</p>
                       <tonk-message kind="error" heading="passkey cancelled" data-agent-cancelled hidden>You can try again or go back.</tonk-message>
                     </div>
                     <div class="fabb-actions" data-agent-panel="spaces" hidden><button type="button" data-agent-back>back</button><button type="button" data-agent-approve>connect agent</button></div>
-                    <div class="fabb-request" data-agent-panel="passkey" hidden>
-                      <dl class="fabb-ledger" data-agent-summary></dl>
-                      <p class="fabb-note"><strong>Use your passkey to approve.</strong> Your browser will ask for it now.</p>
-                    </div>
-                    <div class="fabb-actions" data-agent-panel="passkey" hidden><button type="button" data-agent-deny>cancel</button></div>
                     <div class="fabb-request" data-agent-panel="working" hidden>
                       <ol class="fabb-steps" aria-label="connection progress">
                         <li data-agent-phase="passkey">checking your passkey</li>
@@ -6022,13 +6033,20 @@ element!: &space-actions
         const input = form.elements.name;
         const error = self.querySelector('[data-space-rename-error]');
         input.value = input.value.trim();
-        if (!input.value) {
+        const ownRow = self.closest('.hub-row');
+        const rows = self.closest('[data-spaces-sheet]')?.querySelectorAll('.hub-row') ?? [];
+        const taken = [...rows].some(row => row !== ownRow &&
+          row.querySelector('.hub-name')?.textContent.trim().toLowerCase() === input.value.toLowerCase());
+        if (!input.value || taken) {
           event.preventDefault();
           event.stopImmediatePropagation();
-          if (error) error.textContent = 'Enter a name for this space.';
+          if (error) error.textContent = taken
+            ? `You already have a space called ${input.value}.` : 'Give the space a name.';
+          input.setAttribute('aria-invalid', 'true');
           input.focus();
           return;
         }
+        input.removeAttribute('aria-invalid');
         if (self.hasAttribute('busy')) {
           event.preventDefault();
           event.stopImmediatePropagation();
@@ -6246,8 +6264,7 @@ element!: &space-links
       }
     # Desktop's rules (`SpaceAccess.links`): an active open invite is a
     # passlink; a scoped one names its person; a live agent grant on this
-    # space is an agent link. The worker lists invites oldest first, so the
-    # first open one is the default, whatever this tab made since.
+    # space is an agent link. Only the worker’s designated passlink is default.
     rows: |
       (self, subject, invites, members, connections) => {
         const roster = (members ?? []).map((row) => row.fields ?? {});
@@ -6261,11 +6278,9 @@ element!: &space-links
             const used = usedBy(invite);
             rows.push({ kind: 'scoped', target: invite.targetCid, who: named || (used?.length === 1 ? used[0] : 'one person'), used });
           } else {
-            rows.push({ kind: 'open', target: invite.targetCid, role: invite.role ?? 'write', until: invite.expiresAt, used: usedBy(invite) });
+            rows.push({ kind: 'open', default: invite.isDefault === true, target: invite.targetCid, role: invite.role ?? 'write', until: invite.expiresAt, used: usedBy(invite) });
           }
         }
-        const first = rows.find((row) => row.kind === 'open');
-        if (first) first.default = true;
         rows.sort((a, b) => (b.default ? 1 : 0) - (a.default ? 1 : 0));
         for (const agent of connections) {
           if (agent.subject !== subject || !['active', 'partial'].includes(agent.status)) continue;
@@ -6296,6 +6311,9 @@ element!: &space-links
         const cut = url.length - 12;
         return `<p class="hub-link-url" data-whole="${self.esc(url)}"><span>${self.esc(url.slice(0, cut))}</span><span>${self.esc(url.slice(cut))}</span></p>`;
       }
+    # The legacy wire role "admin" grants full control over space access.
+    role-label: |
+      (self, role) => role === 'admin' ? 'share' : role
     link-form: |
       (self) => {
         const view = self._linkKind === 'view';
@@ -6310,14 +6328,14 @@ element!: &space-links
           <div class="hub-lf-row"><span class="hub-lf-label">type</span><div class="hub-opts" role="radiogroup" aria-label="link type">
             ${self._shareRole ? radio('kind', 'pass', 'passlink', 'gives access', !view) : ''}${radio('kind', 'view', 'view', 'shows one view', view)}</div></div>
           ${view ? `<div class="hub-lf-row"><label class="hub-lf-label" for="${id}-view">shows</label><select id="${id}-view" name="view">${(self._views ?? []).map(item => option(item.path, item.name, item.path === self._linkView)).join('')}</select></div>`
-          : `<div class="hub-lf-row"><span class="hub-lf-label">role</span><div class="hub-opts" role="radiogroup" aria-label="role">${roles.map(r => radio('role', r, r, '', role === r)).join('')}</div></div>
+          : `<div class="hub-lf-row"><span class="hub-lf-label">role</span><div class="hub-opts" role="radiogroup" aria-label="role">${roles.map(r => radio('role', r, self.roleLabel(r), r === 'admin' ? 'full space access, including managing members and links' : '', role === r)).join('')}</div></div>
           <div class="hub-lf-row"><label class="hub-lf-label" for="${id}-exp">expires</label><select id="${id}-exp" name="expires">${dates.join('')}</select></div>`}
           ${self._shareRole === null ? '<p class="hub-lf-note">You have read access, so you can only make links to views.</p>' : ''}
           ${self._shareRole === 'write' && !view ? '<p class="hub-lf-note">You can share read or write access.</p>' : ''}
           ${(view && !current || self._shareRole === undefined) ? '<p class="hub-lf-note">Link options are loading or unavailable. <button type="button" class="hub-btn" data-link-retry>try again</button></p>' : ''}
           ${view && self._manualView ? self.whole(self._manualView) : ''}
           <div class="hub-lf-acts"><button type="button" class="hub-btn" data-link-cancel>not now</button>
-            <button type="submit" class="hub-btn hub-btn--main" data-link-submit ${(view ? !current : !self._shareRole) ? 'disabled' : ''}>${view ? 'make link to ' + self.esc(current?.name ?? 'view') : 'make passlink with ' + role}</button></div></form>`;
+            <button type="submit" class="hub-btn hub-btn--main" data-link-submit ${(view ? !current : !self._shareRole) ? 'disabled' : ''}>${view ? 'make link to ' + self.esc(current?.name ?? 'view') : 'make passlink with ' + self.roleLabel(role)}</button></div></form>`;
       }
     choose-link: |
       (self, kind, focus) => {
@@ -6353,7 +6371,7 @@ element!: &space-links
           const url = made.get(row.target);
           const what = row.kind === 'agent' ? `agent link <span class="hub-bot">bot</span>`
             : row.kind === 'scoped' ? `passlink for ${esc(row.who)}`
-            : `passlink <span class="hub-link-role">${esc(row.role ?? 'write')}</span>${row.default ? ' <span class="hub-tag">default</span>' : ''}`;
+            : `passlink <span class="hub-link-role">${esc(self.roleLabel(row.role ?? 'write'))}</span>${row.default ? ' <span class="hub-tag">default</span>' : ''}`;
           const gives = row.kind === 'agent' ? `${esc(row.who)} can reach this space`
             : row.kind === 'scoped' ? `only ${esc(row.who)} can join with it` : 'anyone with it can join';
           const until = row.until ? `until ${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(row.until * 1000))}` : '';
@@ -6467,7 +6485,7 @@ element!: &space-links
       async (self) => {
         for (let tries = 0; tries < 10; tries++) {
           try {
-            await self.mint();
+            await self.mint(null, { isDefault: true });
             // Opening the row started a read; wait for it, then read again.
             while (self._loading) await new Promise((resolve) => setTimeout(resolve, 100));
             await self.load();
@@ -7429,7 +7447,6 @@ element!: &account-settings
         const title = {
           agent: `connect ${client}`,
           spaces: `what ${client} can reach`,
-          passkey: `approving ${client}`,
           working: `connecting ${client}`,
           done: `${client} connected`,
           error: `connect ${client}`,
@@ -7568,9 +7585,7 @@ element!: &account-settings
         const fresh = !self.agentChosen();
         const field = self.querySelector('[data-agent-name-field]');
         if (field) field.hidden = !fresh;
-        self.text('[data-agent-intro]', fresh
-          ? 'The agent can read and write in its own space.'
-          : 'Connecting again keeps what this agent can already reach.');
+        self.querySelector('[data-agent-intro]').hidden = fresh;
       }
     agent-chosen: |
       (self) => {
@@ -7607,6 +7622,8 @@ element!: &account-settings
           }, 2000);
         }
         const rows = (listed ?? []).map(({ key, name, synced }) => ({ key, label: name || key, synced: !!synced }));
+        const shareHelp = self.querySelector('[data-agent-share-help]');
+        if (shareHelp) shareHelp.hidden = !rows.some(row => row.synced);
         rows.sort((a, b) => a.label.localeCompare(b.label));
         const chosen = new Map([...list.querySelectorAll('[data-key]')].map((row) => [row.dataset.key, row.querySelector('input:checked')?.dataset.access]));
         list.replaceChildren();
@@ -7634,14 +7651,14 @@ element!: &account-settings
             group.setAttribute('role', 'radiogroup');
             group.setAttribute('aria-label', row.label);
             const current = chosen.get(row.key) ?? 'none';
-            for (const [access, text] of [['none', 'none'], ['read', 'read'], ['write', 'write'], ['share', 'full access & sharing']]) {
+            for (const access of ['none', 'read', 'write', 'share']) {
               const label = document.createElement('label');
               const radio = document.createElement('input');
               radio.type = 'radio';
               radio.name = `space-access-${row.key}`;
               radio.dataset.access = access;
               radio.checked = access === current;
-              label.append(radio, text);
+              label.append(radio, access);
               group.append(label);
             }
             line.append(group);
@@ -7668,30 +7685,18 @@ element!: &account-settings
     agent-approve: |
       (self) => {
         const request = self.agentRequest();
-        if (!request) return;
+        if (!request || self._agentAsked === request) return;
         const name = (self.querySelector('[data-agent-name]')?.value ?? '').trim();
         const agent = self.agentChosen();
         const spaces = [...self.querySelectorAll('[data-agent-spaces] [data-key]')]
           .map((row) => ({ key: row.dataset.key, access: row.querySelector('input:checked')?.dataset.access }))
           .filter((space) => ['read', 'write', 'share'].includes(space.access));
         self.querySelector('[data-agent-cancelled]').hidden = true;
-        const summary = self.querySelector('[data-agent-summary]');
-        summary.replaceChildren();
-        const rows = spaces.length ? spaces : [{ none: true }];
-        for (const space of rows) {
-          const k = document.createElement('dt');
-          const v = document.createElement('dd');
-          if (space.none) { k.textContent = 'can reach'; v.textContent = agent ? 'its existing spaces' : 'its own space'; }
-          else {
-            k.textContent = self.querySelector(`[data-agent-spaces] [data-key="${CSS.escape(space.key)}"] .fabb-reach-name`)?.textContent ?? space.key;
-            v.textContent = space.access === 'share' ? 'full space access, including making passlinks' : space.access === 'write' ? 'read & write' : 'read';
-          }
-          summary.append(k, v);
-        }
-        self.agentStep('passkey');
         self._agentAsked = request;
         self._agentReusing = Boolean(agent);
         self._agentSpaces = spaces.length;
+        self.agentStep('working');
+        self.agentPhase('passkey', spaces.length);
         // The worker asks this page's top document for the passkey; the
         // ceremony row reports how it goes, and the top page goes on to
         // the app's callback when it is done.
@@ -7729,6 +7734,7 @@ element!: &account-settings
         // handoff with the app's callback, and this page goes with it.
         else if (state === 'done') self.agentStep('done');
         else if (state === 'refused') {
+          self._agentAsked = null;
           self.agentStep('spaces');
           self.querySelector('[data-agent-cancelled]').hidden = false;
         }

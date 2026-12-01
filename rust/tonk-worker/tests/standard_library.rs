@@ -2338,9 +2338,7 @@ fn it_gives_a_receipt_in_the_spaces_line_after_a_change() {
 }
 
 /// An open hub row lists the space's links from what the worker records,
-/// with desktop's rules: the first open link is the default and resets in
-/// place; any other link is removed. No link records a role or an expiry,
-/// so the rows say neither.
+/// using the designated default flag to distinguish reset from removal.
 #[dialog_common::test]
 fn it_lists_a_spaces_links_in_its_open_hub_row() {
     for contract in [
@@ -2349,8 +2347,8 @@ fn it_lists_a_spaces_links_in_its_open_hub_row() {
         "self.api(`${base}/invites`)",
         "member: field('xyz.tonk.membership/member', 'Entity'),",
         "self.api('/api/account/connections')",
-        // The default is the oldest open link, whatever this tab made.
-        "const first = rows.find((row) => row.kind === 'open');",
+        // The service identifies the default independently of list order.
+        "default: invite.isDefault === true",
         "/invites/${encodeURIComponent(target)}/revoke",
         "/api/account/connections/${encodeURIComponent(target)}/revoke",
         "'keep the link', 'reset passlink', true]",

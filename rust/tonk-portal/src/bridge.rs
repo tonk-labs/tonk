@@ -2092,7 +2092,16 @@ fn handle_open(state: &Rc<RefCell<PortalState>>, data: &JsValue) {
     // href is normally a full external URL and passes through. Defensively map
     // a bare in-space path too (`real_href` no-ops on external URLs, which
     // don't start with a single `/`).
-    tonk_host::open_external(&real_href(state, &href));
+    let url = real_href(state, &href);
+    if js_sys::Reflect::get(data, &JsValue::from_str("noopener"))
+        .ok()
+        .and_then(|value| value.as_bool())
+        == Some(true)
+    {
+        tonk_host::open_isolated(&url);
+    } else {
+        tonk_host::open_external(&url);
+    }
 }
 
 /// Read `href` out of an `{ type: "open", href }` message, or `None` when the

@@ -225,3 +225,21 @@ test('duplicate preserves a failed name, retries once, and opens the new row wit
     ['made', '/space/did:key:copy'], ['ready'],
   ]);
 });
+
+test('persistent agent setup opens the shared prompt and restores focus when closed', () => {
+  let focus;
+  const toggle = attributes({ focus() { focus = 'toggle'; } });
+  const title = { focus() { focus = 'title'; } };
+  const controls = { '[data-start-toggle]': toggle, '#start-title': title };
+  const hub = { querySelector: selector => controls[selector] };
+  const setup = method('hub-discover', 'start-setup');
+
+  setup(hub, true);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(focus, 'title');
+  setup(hub, false);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(focus, 'toggle');
+  assert.match(library, /data-start-toggle aria-expanded="false" aria-controls="agent-setup"/);
+  assert.match(library, /id="agent-setup" data-start-sheet/);
+});

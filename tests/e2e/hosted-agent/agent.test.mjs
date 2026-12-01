@@ -189,7 +189,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
     await step('OAuth runs to a token, approved on /settings/agent', async () => {
       token = await authorize(person, {
         name: agent,
-        grants: { [writableName]: 'full access & sharing', [readableName]: 'read' },
+        grants: { [writableName]: 'share', [readableName]: 'read' },
       });
     });
 
@@ -468,12 +468,6 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
       assert.doesNotMatch(labels, /revoked agent/);
     });
 
-    // A link the person shares in the chat, joined as the card joins it:
-    // `tonk_join_space` only reads the link, and `tonk_join_accept` (the
-    // card's app-only tool) joins with the access the person chose. The
-    // person does not join and is not asked for a passkey. Revoking it in
-    // "your agents" asks for the passkey, and the agent's key revokes the
-    // link's grants at the access service.
     await step('the agent joins a shared space from a link, read only, then is revoked', async () => {
       const name = `e2e join ${run}`;
       await boot(person.page, origin);
@@ -483,7 +477,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
         const response = await fetch(`/api/repository/${space}/invite`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: '{}',
+          body: JSON.stringify({ role: 'read' }),
         });
         if (!response.ok)
           throw new Error(`invite answered ${response.status}: ${await response.text()}`);
@@ -496,16 +490,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
       const accept = tools.find((tool) => tool.name === 'tonk_join_accept');
       assert.deepEqual(accept?._meta?.ui?.visibility, ['app'], 'the accept tool is the model’s');
 
-      const offer = (await call(client, 'tonk_join_space', { link })).structuredContent;
-      assert.equal(offer.space, subject);
-      assert.equal(offer.name, name);
-      assert.equal(offer.write, true, 'a member link offers writing');
-      assert.equal(offer.joined ?? null, null, 'reading the link joined');
-      const before = (await call(client, 'tonk_list_spaces', {})).structuredContent.spaces;
-      assert.ok(!before.some((space) => space.subject === subject), 'listed before joining');
-
-      const joined = (await call(client, 'tonk_join_accept', { link, access: 'read' }))
-        .structuredContent;
+      const joined = (await call(client, 'tonk_join_space', { link })).structuredContent;
       assert.deepEqual(joined, { space: subject, name, access: 'read' });
       const listed = (await call(client, 'tonk_list_spaces', {})).structuredContent.spaces;
       assert.deepEqual(
@@ -522,7 +507,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
       });
       assert.equal(refused.isError, true, `${name} was joined read only but took a write`);
       const again = (await call(client, 'tonk_join_space', { link })).structuredContent;
-      assert.equal(again.joined, 'read');
+      assert.equal(again.access, 'read');
 
       // Revoked from "your agents" in the person's browser, which pulls
       // the agent space to see the link's grants, then answers the

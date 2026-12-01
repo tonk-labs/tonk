@@ -251,6 +251,25 @@
         element.setAttribute('aria-label', DISC[state]);
         element.title = DISC[state];
       }
+      function showChange(count) {
+        if (!Number.isSafeInteger(count) || count < 1 || !route?.edit) return;
+        if (framed) {
+          parent.postMessage({ tonkFrame: 'change', count }, '*');
+          return;
+        }
+        const where = viewName() || route.name || 'this space';
+        const text = 'you edited ' + where;
+        line.querySelector('.tonk-receipt').textContent = text;
+        rpc('ui/update-model-context', { content: [{
+          type: 'text', text: 'The person edited the view of space ' + route.subject +
+            '. The change was committed on this device.',
+        }] }).catch(() => {});
+      }
+      function committed(value) {
+        const tree = value?.revision_after?.tree;
+        if (tree && JSON.stringify(tree) !== JSON.stringify(value.revision_before?.tree))
+          showChange(value.commits?.claims);
+      }
       // Whether the peer reaches the space now: asked after each write, on
       // `online`, and every minute. A status that cannot be read for some
       // other reason leaves the disc as it was.
@@ -386,13 +405,12 @@
       // ---- Loading and failed -----------------------------------------
       // Until the page reports its size, the well is busy: it starts at the
       // height this view had last time, with a wash, and after 400 ms says
-      // what is loading. Cold loads take 20 s and more, so there is no
-      // deadline for that: a view fails when something says it failed, or
-      // when its page has loaded and stays silent for 3 s (no bridge: an
-      // error page).
+      // what is loading. Cold peer startup can take over 20 s.
+      // The first-size deadline starts when the guest document is installed.
       const SLOW_MS = 400,
-        QUIET_MS = 3000;
-      let slowTimer, quietTimer, heard;
+        QUIET_MS = 3000,
+        FIRST_SIZE_MS = 15000;
+      let slowTimer, quietTimer, firstSizeTimer, heard;
       // Whether the view has drawn: it has reported its size and nothing
       // failed since. A framed page sends it with each size, because its
       // own layout changes (before the view draws, or to show an error)
@@ -427,6 +445,7 @@
         }, SLOW_MS);
       }
       function settled() {
+        clearTimeout(firstSizeTimer);
         clearTimeout(slowTimer);
         clearTimeout(quietTimer);
         well.removeAttribute('aria-busy');
@@ -441,6 +460,7 @@
       // Say the view did not load, and offer to load it again. The reason
       // stays below, with the details for a bug report.
       function fail(message) {
+        clearTimeout(firstSizeTimer);
         if (message) showError(message);
         drawn = false;
         if (framed) {
@@ -1151,6 +1171,7 @@
       const guestPath = () => '/space/' + route.subject + route.path;
       const guestUrl = () => new URL(guestPath(), guestOrigin);
       async function navigate(path) {
+        clearTimeout(firstSizeTimer);
         if (!path.startsWith('/') || path.startsWith('//'))
           throw Error('Choose a route in this space.');
         port?.close();
@@ -1175,6 +1196,8 @@
         const baseTag = document.createElement('base');
         baseTag.href = guestUrl().href;
         const html = await guestPage.text();
+        clearTimeout(firstSizeTimer);
+        firstSizeTimer = setTimeout(() => fail(''), FIRST_SIZE_MS);
         frame.srcdoc = html.replace(/^(\s*<!doctype html>)?/i, (doctype) => doctype + baseTag.outerHTML);
       }
       async function guest(message, current) {
@@ -1260,6 +1283,8 @@
             headers: message.headers,
             body: message.body,
           });
+          if (writes && response.ok && response.headers.get('content-type')?.includes('application/json'))
+            committed(await response.clone().json().catch(() => null));
           const result = {
             v: 1,
             type: 'fetch-result',
@@ -1284,11 +1309,13 @@
             base() + '/evaluate?transact=' + (message.transact !== false),
             { method: 'POST', headers: { 'content-type': 'text/plain' }, body: message.document },
           );
+          const value = await response.json();
+          if (writes && response.ok) committed(value);
           current.postMessage({
             v: 1,
             type: 'evaluate-result',
             id: message.id,
-            result: await response.json(),
+            result: value,
           });
           return;
         }
@@ -1300,6 +1327,7 @@
             body: JSON.stringify(message.request ?? message.body),
           });
           const value = await response.json();
+          if (writes && response.ok) committed(value);
           current.postMessage({
             v: 1,
             type: action + '-result',
@@ -1447,6 +1475,7 @@
             viewFrame.hello();
           } else if (m?.tonkFrame === 'renew') offer().catch((e) => fail(e.message));
           else if (m?.tonkFrame === 'sync') disc(m.state);
+          else if (m?.tonkFrame === 'change') showChange(m.count);
           else if (m?.tonkFrame === 'open' && typeof m.url === 'string') openLink(m.url);
           else if (m?.tonkFrame === 'error') fail(String(m.message).slice(0, 300));
           return;

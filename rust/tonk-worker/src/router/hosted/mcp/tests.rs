@@ -1331,9 +1331,7 @@ concept!: &mcp-note
             .await
             .unwrap();
         let guest = Client::connect(&endpoint, token(&recipient, &remote).await).await;
-        let joined = guest
-            .result(join::ACCEPT, json!({"link":link,"access":"write"}))
-            .await;
+        let joined = guest.result(join::JOIN, json!({"link":link})).await;
         assert_eq!(joined["isError"], false, "{}", joined["content"]);
         let saved = guest
             .result(
@@ -1342,6 +1340,24 @@ concept!: &mcp-note
             )
             .await;
         assert_eq!(saved["isError"], false, "{}", saved["content"]);
+        let leaving = guest
+            .result(propose::LEAVE, json!({"space":space.did()}))
+            .await;
+        assert_eq!(leaving["isError"], false, "{leaving}");
+        let action = &leaving["structuredContent"]["card"]["answers"][1];
+        assert_eq!(action["tool"], propose::APPLY);
+        assert_eq!(action["arguments"]["leave"], space.did().to_string());
+        let left = guest
+            .result(propose::APPLY, action["arguments"].clone())
+            .await;
+        assert_eq!(left["isError"], false, "{left}");
+        let refused = guest
+            .result(
+                "tonk_evaluate",
+                json!({"space":space.did(),"document":SCHEMA}),
+            )
+            .await;
+        assert_eq!(refused["isError"], true, "{refused}");
         service.stop().await.unwrap();
     }
 
