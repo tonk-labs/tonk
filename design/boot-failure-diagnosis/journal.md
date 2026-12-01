@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Problem stated, two causes: what is collected does not identify the cause, and what is collected does not reach us. One diagnosed case (passive pull, no tab open). The leftover `MinimalRanges` paths filed as BUG-375. One approach on the table: a separate collector component. | Directing. |
-| **Agenda** | The maintainer's read of `direction.md`: challenge the agent's opinion, add columns. Then the delivery decision: where a report goes and who reads it, against `docs/telemetry.md`. | Directing: choose the recording approach, then open delivery. |
+| **Agenda** | Where a report goes and who reads it (D, E or F in `direction.md`), and whether `docs/telemetry.md` changes for reports a person chooses to send. What "takes long" means for each change. | Directing: delivery. |
 
 ## 2026-11-30, Describing: from "we need diagnostics" to what is there
 
@@ -292,3 +292,30 @@ the log cannot be turned into a test. Three approaches went into
 the matrix and the ledger) waits on the maintainer. Note that the
 recommendation came from the agent before the maintainer offered a second
 approach of their own.
+
+## 2026-12-01, Directing: the page, and delivery
+
+**Asked.** Is anything missing from the recording option, and is an
+uninstrumented path acceptable? Answer: the option is fine, but the main
+page must record too, or failures there are missed. Reporting must not need
+an address users have to learn, and when things take long the app should
+propose a report itself.
+
+**Learned.**
+
+- The page gap is real, and it lands on the black screen: if a black screen
+  is the app mounted and rendering nothing (open hypothesis), it is a page
+  failure a worker-only recorder never sees. Both the page and the worker
+  write to one same-origin store; the boot shell writes plain events before
+  any Wasm exists. Column B is extended to say so.
+- The delivery half now has its own matrix. The maintainer's two
+  requirements rule out the status quo and nothing else. What separates the
+  remaining columns is the destination: our endpoint (D), our tracker (E) or
+  the person's hands (F). E fails when sync is what broke; F still makes the
+  person do the sending; D collides with the telemetry promise.
+- The question about uninstrumented paths was not answered. It stays on the
+  ledger as the weak point of B.
+
+**Decided.** Recording: B extended to the page is the working direction,
+agreed by the maintainer as "a fine option". Not final until delivery is
+chosen, since the two meet in what a report may contain.

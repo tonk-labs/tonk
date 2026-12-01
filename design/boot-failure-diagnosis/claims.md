@@ -48,3 +48,6 @@
 | a `tracing` layer can observe code without that code knowing the layer exists | fact | `dialog-perf/src/counters.rs` `CountingLayer` counts dialog's spans | holds |
 | recording through `tracing` spans with a JS-owned persistent store fixes cause 1 and meets both meanings of independence | opinion | the agent, 2026-12-01, `direction.md` | - |
 | per-span cost in the worker is small enough to pass the perf gates | hypothesis | measured by the perf gate on a branch that instruments pull and fetch | open |
+| failures in the page must be recorded too, or they are missed | opinion | maintainer, 2026-12-01 | - |
+| a black screen is a page failure, which a worker-only recorder would not see | hypothesis | follows from the open black-screen hypothesis above; confirmed with it | open |
+| reporting must need no address to learn and no navigation; when something takes long the app should offer a report on its own | opinion | maintainer, 2026-12-01 | - |
