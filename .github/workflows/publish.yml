@@ -72,6 +72,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
       - uses: wimpysworld/nothing-but-nix@b2574ec1cf1462bee0a34de0fb6ff11ad3c43cb2 # v12
+        env:
+          CURL_HOME: ${{ github.workspace }}/.github/ci/release-download
       - uses: cachix/install-nix-action@v31
         with:
           nix_path: nixpkgs=channel:nixos-unstable
@@ -755,6 +757,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: wimpysworld/nothing-but-nix@b2574ec1cf1462bee0a34de0fb6ff11ad3c43cb2 # v12
+        env:
+          CURL_HOME: ${{ github.workspace }}/.github/ci/release-download
       - uses: cachix/install-nix-action@v31
         with:
           nix_path: nixpkgs=channel:nixos-unstable

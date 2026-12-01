@@ -2193,12 +2193,20 @@ fn document_formulas_and_filtered_concepts_work_across_cli_processes() {
         output
     };
     invoke(&["space", "new", "documents"]);
-    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tonk-core/assets/library");
-    invoke(&[
-        "eval",
-        library.join("document.yaml").to_str().unwrap(),
-        library.join("prose-editor.yaml").to_str().unwrap(),
-    ]);
+    let library = tempfile::tempdir().unwrap();
+    let document = library.path().join("document.yaml");
+    let prose = library.path().join("prose-editor.yaml");
+    std::fs::write(
+        &document,
+        include_bytes!("../../../tonk-core/assets/library/document.yaml"),
+    )
+    .unwrap();
+    std::fs::write(
+        &prose,
+        include_bytes!("../../../tonk-core/assets/library/prose-editor.yaml"),
+    )
+    .unwrap();
+    invoke(&["eval", document.to_str().unwrap(), prose.to_str().unwrap()]);
     invoke(&[
         "eval",
         "-c",
