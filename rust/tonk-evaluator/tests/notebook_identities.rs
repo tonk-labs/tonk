@@ -325,7 +325,12 @@ fn set(items: &[&str]) -> BTreeSet<String> {
 /// routes and the session concept `notebook/retitled`, move to the entity
 /// their attributes give. The element moves from its body's hash to the
 /// entity the notation names it by. The YAML's names for attributes and
-/// its four events have no notation counterpart.
+/// its four events have no notation counterpart. The notation declares
+/// one concept the YAML does not, `element/method`: a concept's keyed
+/// lines share one key, so the element's methods, keyed by name, are a
+/// concept of their own, where the YAML writes them through core's
+/// `element`. Its keyed attribute is the notation's alone for the same
+/// reason.
 ///
 /// Attributes: every relation keeps its entity, the session rule's
 /// `xyz.tonk.invocation/output` (`in: :session`) among them. Five differ in
@@ -400,7 +405,10 @@ async fn the_notebook_keeps_its_unpinned_concepts_and_moves_most_rules() {
                 "on/block-remove",
                 "on/notebook-retitle",
             ]),
-            notation_only: BTreeSet::new(),
+            // The element's methods, keyed by name: the notation writes them
+            // through a concept of their own, since a concept's keyed lines
+            // share one key and core's `element` keys four collections.
+            notation_only: set(&["element/method"]),
         }
     );
 
@@ -408,7 +416,9 @@ async fn the_notebook_keeps_its_unpinned_concepts_and_moves_most_rules() {
     let fated = fate(&ours, &theirs);
     assert_eq!(fated.moved, BTreeSet::new());
     assert_eq!(fated.yaml_only, BTreeSet::new());
-    assert_eq!(fated.notation_only, BTreeSet::new());
+    // `element/method`'s keyed attribute: the YAML declares the methods
+    // in core's `element`, which `notebook.yaml` reads and does not declare.
+    assert_eq!(fated.notation_only, set(&["xyz.tonk.element.method/[symbol]"]));
     let restated: BTreeSet<String> = fated
         .kept
         .iter()
@@ -586,7 +596,7 @@ async fn notebooks_read_back_across_the_two_notations() {
     let answer = cell(
         &branch,
         &operator,
-        "(select (notebook id:nb title: ?title block: {?k ?b}))",
+        "(select (notebook id:nb title: ?title key: ?k block: ?b))",
     )
     .await;
     let printed = answer.forms[0].printed.join("\n");
@@ -599,7 +609,7 @@ async fn notebooks_read_back_across_the_two_notations() {
     cell(
         &branch,
         &operator,
-        "(assert (notebook id:nb2 title: \"Notes\" block: {\"N3\" id:nb2/1}))",
+        "(assert (notebook id:nb2 title: \"Notes\" key: \"N3\" block: id:nb2/1))",
     )
     .await;
     let concept = names(&yaml_claims("notebook.yaml", NOTEBOOK_YAML).await)["notebook"].clone();

@@ -1,4 +1,4 @@
-; Copied from Dialog's rust/dialog-notation/tests/fixtures/core.clj at 2387301522abfc95b17ea1157d5a0bffafceb314
+; Copied from Dialog's rust/dialog-notation/tests/fixtures/core.clj at f47de1ea95c9cbfdb89d791979a8a38d218c4309
 ; (branch feat/notation-poc). Change it there and copy it again.
 
 ; core: the concepts of tonk's core that the notebook reads and does not

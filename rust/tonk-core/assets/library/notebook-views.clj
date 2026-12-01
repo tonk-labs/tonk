@@ -1,4 +1,4 @@
-; Copied from Dialog's rust/dialog-notation/tests/fixtures/notebook-views.clj at 2387301522abfc95b17ea1157d5a0bffafceb314
+; Copied from Dialog's rust/dialog-notation/tests/fixtures/notebook-views.clj at f47de1ea95c9cbfdb89d791979a8a38d218c4309
 ; (branch feat/notation-poc). Change it there and copy it again.
 
 ; The notebook's views, restated as queries whose answer is markup, as
@@ -9,7 +9,7 @@
 ; One entry of the order: the block at a position. Its answer is an
 ; entry, so the page's order stands in the order of the positions.
 (query (notebook/order-item ?n is: {?k ?item})
-  (notebook/blocks ?n block: {?k ?b})
+  (notebook/blocks ?n key: ?k block: ?b)
   (view ?item [:span {:class "notebook-order__item" :data-block ?b :data-key ?k}]))
 
 ; YAML 359-369.

@@ -754,6 +754,12 @@ async fn it_measures_the_notebook_in_two_notations() -> anyhow::Result<()> {
     // Moved at dialog d503c66e from 291 identical: the `block` line's
     // porting remark sits above a blank line, so its description is the
     // YAML's.
+    // Moved at dialog f47de1ea from 81 only in the notation: a concept's
+    // keyed lines share one key, so the fixture writes the element's
+    // methods through a concept of their own, `element/method`, keyed by
+    // name. Its 8 claims (the concept, its keyed attribute, their names
+    // and descriptions) have no YAML counterpart; core's `element` holds
+    // the methods beside three other collections.
     assert_eq!(
         as_it_is,
         Headline {
@@ -761,7 +767,7 @@ async fn it_measures_the_notebook_in_two_notations() -> anyhow::Result<()> {
             identical: 292,
             differently: 51,
             not_at_all: 47,
-            only_notation: 81,
+            only_notation: 89,
         }
     );
     // At b423dd78 and since the adjustment changes nothing: what it adjusted is how
@@ -773,7 +779,7 @@ async fn it_measures_the_notebook_in_two_notations() -> anyhow::Result<()> {
             identical: 292,
             differently: 51,
             not_at_all: 47,
-            only_notation: 81,
+            only_notation: 89,
         }
     );
     Ok(())
