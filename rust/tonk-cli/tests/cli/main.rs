@@ -34,6 +34,7 @@ mod connection_compatibility;
 mod connections;
 mod context;
 mod data_verbs;
+mod document;
 mod eval_documents;
 mod handoff;
 mod include;
@@ -47,6 +48,7 @@ mod log;
 mod notation;
 mod render;
 mod restore;
+mod review_document;
 #[cfg(feature = "integration-tests")]
 mod revoked_device;
 mod schema_read;

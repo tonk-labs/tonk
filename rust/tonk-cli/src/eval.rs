@@ -235,9 +235,11 @@ pub async fn run_documents(
                 .await
                 .map_err(|e| EvalError::Io(format!("refresh branch: {e}")))?;
         }
+        crate::document::mirror_all(site, branch).await;
         let revision_before = branch.revision();
         let mut txn = branch.transaction();
         let mut writes = false;
+        let mut transients = dialog_corpus::Changes::new();
         let mut matches_before = Vec::new();
         let mut matches_after = Vec::new();
         let mut commits = CommitSummary::default();
@@ -274,6 +276,7 @@ pub async fn run_documents(
                     .await
                     .map_err(|e| named(map_evaluate_error(e)))?,
             );
+            transients.assert(evaluated.dispatched);
             writes |= evaluated.analysis.analysis.has_statements();
             matches_before.extend(evaluated.matches);
             commits.claims += evaluated.commits.claims;
@@ -314,6 +317,12 @@ pub async fn run_documents(
         let published = txn.commit().publish().perform(&site.operator).await;
         match published {
             Ok(revision_after) => {
+                // Dispatch only after the notation transaction wins its publish race.
+                crate::document::adopt_legacy(site, branch).await;
+                for refusal in crate::document::dispatch(site, branch, &transients).await {
+                    eprintln!("warning: document command refused, nothing changed: {refusal}");
+                }
+                let revision_after = branch.revision().unwrap_or(revision_after);
                 // The commit went through the branch handle, outside its
                 // stack: schedule the stack's subscriptions, so the
                 // reactor's commit contract holds. The CLI opens none, so

@@ -791,6 +791,12 @@ pub fn command_providers() -> CommandProviders {
     use Surface::{Both, Profile, Space};
     CommandProviders::new()
         .command::<super::repository::CreateSpaceRequest>(Profile)
+        .command::<tonk_schema::command::DocumentReplace>(Both)
+        .command::<tonk_schema::command::DocumentInsert>(Both)
+        .command::<tonk_schema::command::DocumentSplice>(Both)
+        .command::<tonk_schema::command::DocumentPut>(Both)
+        .command::<tonk_schema::command::DocumentRemove>(Both)
+        .command::<tonk_schema::command::DocumentRestore>(Both)
         // A space may request an invite FOR ITSELF: the space view's
         // blank-canvas share (and the seeded `tonk:invite` descriptor)
         // dispatches on the space's own branch, and the refusal flow

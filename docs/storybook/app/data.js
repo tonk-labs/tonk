@@ -769,6 +769,14 @@ window.STORYBOOK_DATA = {
       "variants": "Revision/concept/entity filters; JSON; dry-run; saved/missing snapshot; current revision; branch list/switch; restart."
     },
     {
+      "evidence": "Shared document, worker-route, editor and CLI regression suites; two-browser access-service journey.",
+      "gaps": "Preview deployment and scoped agent grants for document cells; the existing agent grant only covers branch revisions and archives.",
+      "group": "Authoring, data, rendering, and transfer",
+      "id": "DATA-14",
+      "title": "Edit and recover shared Automerge prose and workbooks.",
+      "variants": "Concurrent writers; branch-specific versions; lost reply; offline restart; newer format; size limit; CSV round-trip; explicit CLI push/pull."
+    },
+    {
       "evidence": "Parser/unit and process coverage.",
       "gaps": "Snapshot of every help route, width/color/broken pipe, hidden-command discoverability.",
       "group": "CLI setup and maintenance",
@@ -1474,7 +1482,8 @@ window.STORYBOOK_DATA = {
         "DATA-08",
         "DATA-09",
         "DATA-12",
-        "DATA-13"
+        "DATA-13",
+        "DATA-14"
       ],
       "name": "Concepts, views, and data verbs",
       "source_paths": [
@@ -2492,6 +2501,14 @@ window.STORYBOOK_DATA = {
       "id": "MAINT-03",
       "priority": "P1",
       "result": "—"
+    },
+    {
+      "claim": "Shared document edits converge and remain recoverable (Shared documents).",
+      "device": "cli + two browsers + restart",
+      "file": "verification/cli-spaces-ui.md",
+      "id": "DATA-14",
+      "priority": "P1",
+      "result": "Regression suites are listed in the PR validation record; preview deployment and scoped agent document grants remain outside this pass."
     },
     {
       "claim": "Every route family mounts exactly one correct top-level element (Resolve).",

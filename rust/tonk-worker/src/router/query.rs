@@ -311,18 +311,44 @@ async fn query_on_branch(
     let wire: Query = serde_json::from_slice(&bytes)
         .map_err(|e| TonkWorkerError::Router(format!("invalid query body: {e}")))?;
 
+    if wire.formula().is_none() {
+        super::document::prepare_mirrors(tonk, branch).await;
+    }
+
     let want_stream = headers
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|s| s.contains("text/event-stream"));
 
-    // A query names a concept; a bare name is no query.
-    let query = wire.into_concept_query().map_err(|wire| {
-        TonkWorkerError::Router(format!(
-            "a query names a concept, and `{}` is a name",
-            wire.formula().unwrap_or_default()
-        ))
-    })?;
+    // Document history reads are one-shot queries resolved against the branch.
+    let query = match wire.into_concept_query() {
+        Ok(query) => query,
+        Err(wire) => {
+            if want_stream {
+                return Err(TonkWorkerError::Router(
+                    "formula queries do not support subscriptions yet".into(),
+                ));
+            }
+            let session = branch
+                .acquire(&tonk.operator)
+                .await
+                .map_err(reactor_to_error)?;
+            // `document/*` formulas are history reads, resolved by the
+            // host-neutral `tonk-document` crate so the CLI answers them
+            // the same way.
+            let conclusions = if wire.formula().is_some_and(tonk_document::formula::handles) {
+                tonk_document::formula::resolve(session.handle(), &tonk.operator, &wire)
+                    .await
+                    .map_err(|e| TonkWorkerError::Router(e.to_string()))?
+            } else {
+                return Err(TonkWorkerError::Router(format!(
+                    "unknown query name: {}",
+                    wire.formula().unwrap_or_default()
+                )));
+            };
+            return Ok(Json(conclusions).into_response());
+        }
+    };
 
     if want_stream {
         // Once this worker starts retiring, refuse to open a long-lived

@@ -46,7 +46,10 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: python3 .release-controller/scripts/release_stamp.py "$VERSION"
-      - uses: wimpysworld/nothing-but-nix@baf7355748bb5651f08b839669d6bb39051b2874 # main before 153c2fb, whose /nix/tmp TMPDIR breaks the Nix installer
+      - if: runner.os == 'Linux'
+        uses: wimpysworld/nothing-but-nix@b2574ec1cf1462bee0a34de0fb6ff11ad3c43cb2 # v12
+        env:
+          CURL_HOME: ${{ github.workspace }}/.github/ci/release-download
         if: runner.os == 'Linux'
       - uses: cachix/install-nix-action@v31
         with:
