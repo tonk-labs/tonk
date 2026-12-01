@@ -222,7 +222,7 @@ async fn connection_candidate_grants_cover_cli_authoring_and_remote_sync() -> Re
             assert!(
                 changes
                     .iter()
-                    .any(|c| c.author.as_deref() == Some(&profile.did().to_string()))
+                    .any(|c| c.author.as_deref() == Some(profile.did().as_ref()))
             );
         }
     }
