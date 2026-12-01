@@ -182,9 +182,9 @@ test('a reset asks the worker to list the new link in the place of the one it re
   assert.deepEqual(bodies, [{ replaces: 'bafy-a' }, {}]);
 });
 
-test('the copy note shows only while no listed link can be copied', () => {
-  const note = (made) => {
-    const self = linksSelf({ made: () => made, _rows: [{ kind: 'open', target: 'bafy-a', default: true, used: [] }, { kind: 'open', target: 'bafy-b', used: [] }] });
+test('saved passlinks offer Copy after reload and legacy links explain how to replace them', () => {
+  const note = (made, recoverable) => {
+    const self = linksSelf({ made: () => made, _rows: [{ kind: 'open', target: 'bafy-a', recoverable, default: true, used: [] }, { kind: 'open', target: 'bafy-b', used: [] }] });
     self.esc = (text) => method('space-links', 'esc')(self, text);
     self.names = (list) => method('space-links', 'names')(self, list);
     self.roleLabel = (role) => method('space-links', 'role-label')(self, role);
@@ -192,10 +192,11 @@ test('the copy note shows only while no listed link can be copied', () => {
     self.askHtml = () => '';
     self.querySelector = () => null;
     method('space-links', 'render', { Intl })(self);
-    return /Only a link made in this tab can be copied/.test(self.innerHTML);
+    assert.equal(self.innerHTML.includes('data-link-copy="bafy-a"'), !!recoverable);
+    return self.innerHTML.includes("has no saved copy");
   };
   assert.equal(note(new Map()), true);
-  assert.equal(note(new Map([['bafy-b', 'https://tonk.example/space/x#key']])), false);
+  assert.equal(note(new Map([['bafy-b', 'https://tonk.example/space/x#key']]), true), false);
 });
 
 test('a passlink row shows its host and the start of its key, never the key', () => {

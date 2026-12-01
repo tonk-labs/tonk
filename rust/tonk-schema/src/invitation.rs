@@ -57,6 +57,14 @@ pub struct Invitation {
     pub audience: Audience,
 }
 
+/// Private account-directory companion of an open invitation's public row.
+#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PasslinkCopy {
+    pub this: Entity,
+    pub subject: Subject,
+    pub backup: crate::domain::invitation::Backup,
+}
+
 /// Hash input for [`Invitation::this`]. Single-variant enum tags the
 /// CBOR encoding with the concept name.
 #[derive(Debug, Clone, Serialize)]

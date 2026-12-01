@@ -6537,7 +6537,7 @@ element!: &space-links
             const used = usedBy(invite);
             rows.push({ kind: 'scoped', target: invite.targetCid, who: named || (used?.length === 1 ? used[0] : 'one person'), used });
           } else {
-            rows.push({ kind: 'open', default: invite.isDefault === true, target: invite.targetCid, role: invite.role ?? 'write', until: invite.expiresAt, used: usedBy(invite) });
+            rows.push({ kind: 'open', recoverable: invite.recoverable === true, default: invite.isDefault === true, target: invite.targetCid, role: invite.role ?? 'write', until: invite.expiresAt, used: usedBy(invite) });
           }
         }
         rows.sort((a, b) => (b.default ? 1 : 0) - (a.default ? 1 : 0));
@@ -6636,7 +6636,7 @@ element!: &space-links
           const until = row.until ? `until ${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(row.until * 1000))}` : '';
           const used = row.used == null ? '' : row.used.length ? `${row.kind === 'agent' ? 'connected' : 'used by'} ${esc(self.names(row.used))}` : 'not used yet';
           const name = `the ${esc(self.linkName(row))}`;
-          const acts = (url ? `<button type="button" class="hub-btn hub-copy" data-link-copy="${esc(row.target)}"><span data-idle>copy<span class="hub-sr"> ${name}</span></span><span data-done aria-hidden="true">copied</span></button>` : '')
+          const acts = (url || row.recoverable ? `<button type="button" class="hub-btn hub-copy" data-link-copy="${esc(row.target)}"><span data-idle>copy<span class="hub-sr"> ${name}</span></span><span data-done aria-hidden="true">copied</span></button>` : '')
             + (row.default
               ? `<button type="button" class="hub-btn" data-link-ask="reset" data-ask="reset" data-target="${esc(row.target)}">reset<span class="hub-sr"> ${name}</span></button>`
               : `<button type="button" class="hub-btn" data-link-ask="remove" data-target="${esc(row.target)}" data-kind="${row.kind}">remove<span class="hub-sr"> ${name}</span></button>`);
@@ -6653,7 +6653,7 @@ element!: &space-links
         const note = self._failed ? 'This space’s links didn’t load. Close and open it to try again.'
           : !self._rows ? ''
           : !rows.length ? ''
-          : !rows.some((row) => made.has(row.target)) ? 'Only a link made in this tab can be copied. Reset the default passlink, or make a new link, to get one to copy.'
+          : rows.some((row) => row.kind === 'open' && !row.recoverable && !made.has(row.target)) ? 'An older passlink has no saved copy. Reset it or make a new link to copy.'
           : '';
         self.innerHTML = `${items ? `<ul class="hub-links">${items}</ul>` : ''}`
           + (note ? `<p class="hub-note">${note}</p>` : '')
@@ -6823,10 +6823,30 @@ element!: &space-links
       async (self, button) => {
         const target = button.dataset.linkCopy;
         const url = self.made().get(target);
-        if (!url) return;
         const row = (self._rows ?? []).find((each) => each.target === target) ?? {};
         const what = `the ${self.linkName(row)} for ${self.dataset.name || 'this space'}`;
-        try {
+        if (!url && row.recoverable) {
+          if (button.disabled) return;
+          button.disabled = true;
+          button.setAttribute('aria-busy', 'true');
+          try {
+            const status = await new Promise((resolve) => {
+              const channel = new MessageChannel();
+              const finish = (status) => { clearTimeout(timer); channel.port1.close(); resolve(status); };
+              const timer = setTimeout(() => finish('failed'), 120000);
+              channel.port1.onmessage = ({ data }) => finish(data);
+              window.parent.postMessage({ type: 'tonk-copy-passlink', space: self.dataset.space, target }, '*', [channel.port2]);
+            });
+            if (status !== 'copied') {
+              if (status !== 'manual') self.hub()?.note?.('Passlink recovery didn’t finish. Press copy to try again.');
+              return;
+            }
+          } finally {
+            button.disabled = false;
+            button.removeAttribute('aria-busy');
+          }
+        } else if (!url) return;
+        else try {
           await navigator.clipboard.writeText(url);
         } catch (_) {
           self._whole = target;

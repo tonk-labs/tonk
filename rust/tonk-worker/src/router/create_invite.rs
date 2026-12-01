@@ -452,7 +452,7 @@ pub(super) async fn mint_invite(
     // functional, so a failed PUT degrades to it rather than failing
     // the mint. The hardcoded default base is never PUT to, keeping
     // tests and offline mints network-free.
-    let url_str = if shorten_explicitly {
+    let url_str = if shorten_explicitly && matches!(&invite.audience, InviteAudience::Scoped) {
         match shorten(&url_str).await {
             Ok(short) => short,
             Err(e) => {
@@ -476,10 +476,18 @@ pub(super) async fn mint_invite(
     );
 
     let response = match invite.audience {
-        InviteAudience::Open { .. } => CreateInviteResponse::Open {
-            url,
-            target_cid: Some(super::revoke_invite::leaf_cid(&invite.chain)?.to_string()),
-        },
+        InviteAudience::Open { .. } => {
+            let target = super::revoke_invite::leaf_cid(&invite.chain)?.to_string();
+            let invitation =
+                Invitation::from_chain(&invite.chain).expect("minted invite has a subject");
+            if let Err(error) = super::passlink_copy::save(&tonk, invitation, &url, &target).await {
+                log!("Issued passlink has no account backup: {error}");
+            }
+            CreateInviteResponse::Open {
+                url,
+                target_cid: Some(target),
+            }
+        }
         InviteAudience::Scoped => CreateInviteResponse::Scoped {
             url,
             recipient_root: audience_did,

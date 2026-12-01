@@ -2487,6 +2487,11 @@ pub mod transplant {
 pub mod invitation {
     use super::{Attribute, Entity};
 
+    /// Account-encrypted passlink recovery record on the creator's account branch.
+    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[domain("xyz.tonk.invitation")]
+    pub struct Backup(pub Vec<u8>);
+
     #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
     #[domain("xyz.tonk.invitation")]
     pub struct Subject(pub Entity);

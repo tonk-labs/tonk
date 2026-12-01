@@ -115,6 +115,7 @@ pub(crate) mod agent_connections;
 mod agent_session;
 mod agents;
 mod browser_spaces;
+mod passlink_copy;
 mod revoke_invite;
 
 /// Space membership management: admins and removals, as commands.
@@ -449,6 +450,10 @@ pub fn api_router_from_state(state: AppState) -> (Router, Arc<LspHub>) {
         .route(
             "/api/repository/{repo}/invites/{target_cid}/revoke",
             post(revoke_invite::revoke),
+        )
+        .route(
+            "/api/repository/{repo}/invites/{target_cid}/copy",
+            get(passlink_copy::read),
         )
         .route("/api/repository/{repo}/invites", get(revoke_invite::list))
         .route("/api/account/connections", get(agent_connections::list))

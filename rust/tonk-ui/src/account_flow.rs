@@ -7890,6 +7890,82 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    /// Each browser opens its own account envelope. Repeated copies in that
+    /// document reuse the one recovered URL and never mint a replacement.
+    #[dialog_common::test]
+    async fn it_recovers_the_same_passlink_after_reload_and_on_a_second_device(
+        env: TestEnvironment,
+    ) -> Result<()> {
+        let (first, authenticator) = driver_with_prf_authenticator(&env).await?;
+        sign_up(&first, &env, "issuer@example.com").await?;
+        let space = create_space_awaiting_remote(&first, "Passlink recovery", true).await?;
+        let base = format!("/api/repository/{space}");
+        let minted = post_json(&first, &format!("{base}/invite"), serde_json::json!({})).await?;
+        let invite = successful_body("mint open passlink", &minted);
+        let target = invite["targetCid"].as_str().context("missing target")?;
+        let original = invite["url"].as_str().context("missing URL")?;
+        goto(&first, env.tonk_web.as_str()).await?;
+        first.refresh().await?;
+        wait_for_service_worker(&first).await?;
+
+        let (second, _) = second_device_with_same_passkey(&env, &first, &authenticator).await?;
+        wait_for_service_worker(&second).await?;
+        raise_cluster_from_hub(&second, &env).await?;
+        run_cluster_login(&second, "issuer@example.com").await?;
+        second.enter_default_frame().await?;
+
+        for browser in [&first, &second] {
+            let path = format!("{base}/invites/{target}/copy");
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+            loop {
+                let saved = get_json(browser, &path).await?;
+                if saved["status"].as_u64() == Some(200) {
+                    break;
+                }
+                anyhow::ensure!(
+                    tokio::time::Instant::now() < deadline,
+                    "account backup never arrived: {}",
+                    saved["status"]
+                );
+                for client in [&first, browser] {
+                    let _ = post_json(client, "/api/sync", serde_json::json!({})).await;
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            goto(browser, env.tonk_web.as_str()).await?;
+            wait_for_service_worker(browser).await?;
+            watch_clipboard(browser).await?;
+            browser.execute("window.unlocks=0; const recover=window.tonkIdentity.recoverPasslink; window.tonkIdentity.recoverPasslink=(record)=>{window.unlocks++;return recover(record)};",Vec::new()).await?;
+            enter_hub(browser).await?;
+            let card = format!(".space-card[data-space-subject='{space}']");
+            click(browser, &format!("{card} .hub-toggle")).await?;
+            for _ in 0..2 {
+                click(browser, &format!("{card} [data-link-copy='{target}']")).await?;
+                browser.enter_default_frame().await?;
+                anyhow::ensure!(
+                    copied_text(browser).await? == original,
+                    "the copied passlink changed"
+                );
+                browser
+                    .execute("window.__tonkCopied='';", Vec::new())
+                    .await?;
+                enter_guest(browser).await?;
+            }
+            browser.enter_default_frame().await?;
+            assert_eq!(
+                browser
+                    .execute("return window.unlocks", Vec::new())
+                    .await?
+                    .json()
+                    .as_u64(),
+                Some(1)
+            );
+        }
+        first.quit().await?;
+        second.quit().await?;
+        Ok(())
+    }
+
     #[dialog_common::test]
     async fn it_backs_up_a_claimed_space_for_another_account_device(
         env: TestEnvironment,
