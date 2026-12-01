@@ -53,3 +53,5 @@
 | reporting must need no address to learn and no navigation; when something takes long the app should offer a report on its own | opinion | maintainer, 2026-12-01 | - |
 | a report is sent with one click by the person: not automatically behind the scenes, not copied by hand | opinion (a decision) | maintainer, 2026-12-01 | - |
 | a report may carry identifiers as `/doctor` does, with the submission form saying they are included | opinion (a decision) | maintainer, 2026-12-01; `design-report-contents.md` | - |
+| reports go to a dedicated space our service DIDs hold access to; registered accounts get a capability to report; the provider stores the report as a blob and creates an issue linking to it | opinion (a proposal) | maintainer, 2026-12-01; `design-report-destination.md` | - |
+| the account's signing keys are used inside the worker's Wasm, so a report signed by the account cannot be sent when that Wasm fails to start | hypothesis | `rust/tonk-worker/src/credential.rs` stores credentials through dialog's providers in the Wasm; refuted if the JS glue can sign with an account key today | open |

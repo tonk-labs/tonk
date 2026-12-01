@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Problem stated. Direction decided: spans recorded in worker and page into a JS-owned persistent store; one-click, in-place report to an endpoint we run, offered proactively on long changes. | Directing done; Designing next. |
-| **Agenda** | Where reports land and who reads them, such that an agent can be handed one and write a test. Whether a report carries email and display name. Bounds per change. Noticing uninstrumented paths. | Designing: endpoint and reader next. |
+| **Agenda** | How a report is authorized when the worker's Wasm is what failed, and whether people without an account can report (`design-report-destination.md`). Email in reports. Bounds per change. Uninstrumented paths. | Designing: destination. |
 
 ## 2026-11-30, Describing: from "we need diagnostics" to what is there
 
@@ -356,3 +356,33 @@ name; a test does not need them, so whether a report does is left open.
 **Decided.** Report contents, in `design-report-contents.md`. The telemetry
 document gets a section for person-sent reports rather than an exception
 to its analytics promise.
+
+## 2026-12-01, Designing: where reports land
+
+**Asked.** Where do reports land and who reads them? Answer: a new space
+for user reports, delegated to our service DIDs; a capability for registered
+accounts to report an issue; the provider attaches the report as an asset
+and creates an issue linking to it.
+
+**Learned.**
+
+- It meets the success criterion directly: an agent reads a tonk space as
+  this topic read tonk-team. It keeps reporters apart, since they invoke a
+  capability and never hold the space. And it builds on blobs, the issue
+  library and the command model, which all exist.
+- It clashes with an earlier decision. Delivery was to work when the Wasm or
+  sync is what failed. Sync is fine (the service writes the space). The
+  Wasm is not: an invocation signed by the account needs the account's keys,
+  which the worker's Wasm holds. The failures that most need reporting, a
+  worker that never starts, are the ones that could not be sent. Hypothesis
+  until checked that the JS glue cannot sign today.
+- "Registered accounts" leaves out people without one and every failure
+  before registration (first boot, onboarding). Whether that is acceptable
+  is the maintainer's call.
+- Two refinements went into the matrix: a narrow report key the JS glue
+  holds, delegated by the account while healthy (G1), and an unsigned
+  fallback path (G2).
+
+**Decided.** The destination: a reports space, delegated to our service
+DIDs, with a report command whose provider stores a blob and creates an
+issue. How sending is authorized is not decided.
