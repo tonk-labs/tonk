@@ -452,6 +452,16 @@ enum Exchange {
     Lost(String),
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn send_flags_nosignal() -> rustix::net::SendFlags {
+    rustix::net::SendFlags::NOSIGNAL
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn send_flags_nosignal() -> rustix::net::SendFlags {
+    rustix::net::SendFlags::empty()
+}
+
 fn exchange(stream: UnixStream, request: &[u8]) -> Exchange {
     use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
     let (stdin, stdout, stderr) = (std::io::stdin(), std::io::stdout(), std::io::stderr());
@@ -466,7 +476,13 @@ fn exchange(stream: UnixStream, request: &[u8]) -> Exchange {
         &stream,
         &[io::IoSlice::new(request)],
         &mut control,
-        SendFlags::NOSIGNAL,
+        // A Rust binary ignores SIGPIPE already; Linux can also say so
+        // per call.
+        if cfg!(any(target_os = "linux", target_os = "android")) {
+            send_flags_nosignal()
+        } else {
+            SendFlags::empty()
+        },
     ) {
         Ok(sent) if sent > 0 => sent,
         _ => return Exchange::NotRun,
@@ -1104,7 +1120,7 @@ async fn receive(stream: &tokio::net::UnixStream) -> io::Result<(Request, Vec<Ow
                 stream,
                 &mut [io::IoSliceMut::new(&mut buffer)],
                 &mut control,
-                RecvFlags::CMSG_CLOEXEC,
+                RecvFlags::empty(),
             )
             .map_err(io::Error::from)
         });
@@ -1115,7 +1131,13 @@ async fn receive(stream: &tokio::net::UnixStream) -> io::Result<(Request, Vec<Ow
         };
         for message in control.drain() {
             if let RecvAncillaryMessage::ScmRights(received) = message {
-                fds.extend(received);
+                for fd in received {
+                    // Not inherited by anything the daemon starts. (Linux
+                    // could ask for this in the receive itself; macOS
+                    // cannot.)
+                    let _ = rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC);
+                    fds.push(fd);
+                }
             }
         }
         if read.bytes == 0 {
