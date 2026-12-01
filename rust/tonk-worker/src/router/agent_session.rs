@@ -451,6 +451,11 @@ pub(crate) async fn authorize(
         &detail,
     )
     .await;
+    if authorization.request.starts_with("lend.") {
+        // OAuth navigates away on completion. Lending stays on this page,
+        // including after retry, so deliver the terminal report immediately.
+        tonk.reactor.run_scheduled_polls(&tonk.operator).await;
+    }
     outcome
 }
 
