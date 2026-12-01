@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Problem stated, two causes: what is collected does not identify the cause, and what is collected does not reach us. One diagnosed case (passive pull, no tab open). The leftover `MinimalRanges` paths filed as BUG-375. One approach on the table: a separate collector component. | Directing. |
-| **Agenda** | Where a collector lives so that it sees changes made while no page is open. A second approach, then a third, before the matrix. Use cases for both causes. | Write use cases and the strategy matrix. |
+| **Agenda** | What is fixed between the observed code and the collector, so each side can change freely: an event vocabulary, a storage format, something else. Whether independence also means surviving the observed code's failure. A second approach. | Write use cases and the strategy matrix. |
 
 ## 2026-11-30, Describing: from "we need diagnostics" to what is there
 
@@ -244,3 +244,33 @@ them across reloads.
 
 **Decided.** The problem statement, as written in the top story. Phase moves
 to Directing.
+
+## 2026-12-01, Directing: what "independent" means
+
+**Asked.** Where does the collector run, so it sees the worker with no page
+open? Answer: not necessarily a page listener. The point is that the
+diagnostic tool is independent of the code it observes, so changes to one do
+not leak into the other.
+
+**Learned.**
+
+- That is a criterion, not an approach: it goes into the matrix as a row
+  (the tool and the app change without changing each other). It is about
+  simplicity in the strict sense: diagnostics braided into app code means a
+  change to either has to consider both.
+- "Independent" carries two meanings, and they need separate rows:
+  - *Change independence*: either side can change without the other
+    changing. This is what the maintainer said.
+  - *Failure independence*: the tool keeps working when the observed code
+    fails. Not said, but required by the problem: a worker whose Wasm does
+    not start is one of the failures to report, and a collector inside that
+    Wasm stops with it (fact, ledger). `/doctor` and `/api/health` were built
+    for exactly this reason.
+- There is a limit on change independence. What identifies a failure (the
+  heads a pull moved between, the blocks it fetched, how long each took) is
+  known only inside the code doing it, so that code has to say it. The
+  collector can be independent; the saying cannot. What can be held fixed is
+  the thing between them, so the question becomes what that is and who owns
+  it. Hypothesis in the ledger.
+
+**Decided.** Not decided.
