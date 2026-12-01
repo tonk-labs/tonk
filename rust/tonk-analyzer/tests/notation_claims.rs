@@ -746,14 +746,22 @@ async fn it_measures_the_notebook_in_two_notations() -> anyhow::Result<()> {
     // `xyz.tonk.invocation/output`'s 4 claims are identical, and the
     // concept and the rule are stored under other entities, the
     // concept's because the YAML pins it.
+    // Moved at dialog 529f69fa from 290 identical: the fixture's `; GAP:`
+    // notes sit above a blank line, so they are no longer part of a
+    // description. The retitle command's description is identical; the
+    // two route concepts' descriptions read the same but sit on the
+    // entities their attributes give, where the YAML pins them.
+    // Moved at dialog d503c66e from 291 identical: the `block` line's
+    // porting remark sits above a blank line, so its description is the
+    // YAML's.
     assert_eq!(
         as_it_is,
         Headline {
             yaml: 390,
-            identical: 290,
+            identical: 292,
             differently: 51,
-            not_at_all: 49,
-            only_notation: 83,
+            not_at_all: 47,
+            only_notation: 81,
         }
     );
     // At b423dd78 and since the adjustment changes nothing: what it adjusted is how
@@ -762,10 +770,10 @@ async fn it_measures_the_notebook_in_two_notations() -> anyhow::Result<()> {
         read_one,
         Headline {
             yaml: 390,
-            identical: 290,
+            identical: 292,
             differently: 51,
-            not_at_all: 49,
-            only_notation: 83,
+            not_at_all: 47,
+            only_notation: 81,
         }
     );
     Ok(())

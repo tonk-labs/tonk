@@ -1,4 +1,4 @@
-; Copied from Dialog's rust/dialog-notation/tests/fixtures/notebook-views.clj at 9519137123c16d12429ce8dc87574fd5299b0aa6
+; Copied from Dialog's rust/dialog-notation/tests/fixtures/notebook-views.clj at 2387301522abfc95b17ea1157d5a0bffafceb314
 ; (branch feat/notation-poc). Change it there and copy it again.
 
 ; The notebook's views, restated as queries whose answer is markup, as
@@ -12,7 +12,9 @@
   (notebook/blocks ?n block: {?k ?b})
   (view ?item [:span {:class "notebook-order__item" :data-block ?b :data-key ?k}]))
 
-; One block's row, its source on it. YAML 359-369.
+; YAML 359-369.
+
+; One block's row, its source on it.
 (query (notebook/block-row ?b notebook: ?n is: ?row)
   (notebook/block ?b notebook: ?n source: ?s)
   (view ?row [:div {:class "notebook-block-row"
@@ -21,9 +23,10 @@
                     :data-notebook ?n
                     :data-source ?s}]))
 
+; YAML 308-331.
+
 ; One notebook: the element reads two hidden row sets, the order and the
-; block rows. Wrapped in <notebook-save> so Cmd/Ctrl+S saves it. YAML
-; 308-331.
+; block rows. Wrapped in <notebook-save> so Cmd/Ctrl+S saves it.
 (query (notebook/ui ?n is: ?ui)
   (notebook/named ?n title: ?title)
   (notebook/order-item ?n is: (distinct ?order))
@@ -49,7 +52,9 @@
           [:div {:class "notebook-order"} ?order]
           [:div {:class "notebook-block-rows"} ?rows]]]]))
 
-; One notebook's link in the index. YAML 343-356.
+; YAML 343-356.
+
+; One notebook's link in the index.
 (query (notebook/index-item ?n is: ?item)
   (notebook/named ?n title: ?title)
   (view ?item
@@ -61,9 +66,10 @@
   (notebook/index-item _ is: (distinct ?items))
   (view ?directory [:div {:class "notebook-index"} ?items]))
 
-; The index route: the draft notebook and the directory.
 ; GAP: read from another branch and space, `with="{branch}@{repo}"` on the
 ; nested display. A query collected reads this branch. YAML 434.
+
+; The index route: the draft notebook and the directory.
 (query (notebook/index-page ?site is: ?page)
   (notebook/index-route ?site repo: ?repo branch: ?branch)
   (notebook/directory is: (distinct ?directory))
@@ -86,9 +92,10 @@
                          :style "display: block;"}]]
       ?directory]))
 
+; GAP: read from another branch and space, as above. YAML 463.
+
 ; One notebook's page: the notebook's own markup, for the entity the
 ; route names.
-; GAP: read from another branch and space, as above. YAML 463.
 (query (notebook/page ?site is: ?page)
   (notebook/route ?site entity: ?entity repo: ?repo branch: ?branch)
   (notebook/ui ?entity is: (distinct ?ui))

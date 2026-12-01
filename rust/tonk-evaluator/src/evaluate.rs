@@ -422,11 +422,9 @@ impl<'s, T: Staging> Evaluate<'s, T> {
         // derived from its body — so it would otherwise be the one
         // installed thing a caller cannot name afterwards.
         for (index, rule) in document.rule_installs().iter().enumerate() {
-            if let Some(entity) = rule.try_this() {
-                commits
-                    .entities
-                    .insert(format!("!rule-{index}"), entity.to_string());
-            }
+            commits
+                .entities
+                .insert(format!("!rule-{index}"), rule.this().to_string());
         }
 
         // ---- Plan + apply mutations to the caller's transaction ----

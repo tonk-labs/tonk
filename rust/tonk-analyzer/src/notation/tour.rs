@@ -29,6 +29,7 @@ use std::collections::BTreeMap;
 pub use dialog_notation::apply::Stage as Staged;
 use dialog_notation::apply::{self, Did, DocumentReport, Installation, Writer};
 use dialog_notation::live::{Live, Reader};
+use dialog_notation::store::Read;
 use dialog_notation::{
     Analyzer, Checked, Declaration, Rendered, Severity, Step, Syntax, check_forms, parse_document,
 };
@@ -350,7 +351,11 @@ impl Prepared {
     /// commit. Nothing is committed. `None` when there is nothing to
     /// commit: the cell was refused before it ran, or a write's `when`
     /// failed to read, which the answer says.
-    pub async fn stage<T: Staged, E: Reader>(&mut self, transaction: T, env: &E) -> Option<T> {
+    pub async fn stage<T: Staged + Read<E>, E: Reader>(
+        &mut self,
+        transaction: T,
+        env: &E,
+    ) -> Option<T> {
         let checked = self.checked.as_ref().filter(|_| !self.done)?;
         match apply::stage(transaction, checked, env).await {
             Ok((mut transaction, report)) => {
@@ -576,6 +581,21 @@ pub fn prepare(cell: &Cell) -> Prepared {
     }
 }
 
+/// Say at each form what its reads left out, from the notation's
+/// diagnostics: each is a warning at the form its path names, said once.
+fn left_out(forms: &mut [FormOutcome], diagnostics: &[dialog_notation::Diagnostic]) {
+    for diagnostic in diagnostics.iter().filter(|d| d.left_out.is_some()) {
+        let Some(dialog_notation::Segment::Item(at)) = diagnostic.path.first() else {
+            continue;
+        };
+        if let Some(form) = forms.get_mut(*at)
+            && !form.warnings.contains(&diagnostic.message)
+        {
+            form.warnings.push(diagnostic.message.clone());
+        }
+    }
+}
+
 /// Say what each form did, as [`apply::stage`] reported it, then ask
 /// the questions.
 async fn finish<E: Reader>(
@@ -613,9 +633,15 @@ async fn finish<E: Reader>(
                 }
                 Did::Repeats(earlier) => same.push((form.form, *earlier)),
                 Did::Asked => asks.push(form.form),
+                // Said below, from the report's diagnostics: a warning at
+                // the form whose read left it out.
+                Did::LeftOut(_) => {}
             }
         }
     }
+    // What a write's read left out: the write was applied with fewer rows
+    // than the store holds. A warning at its form, never dropped.
+    left_out(forms, &report.diagnostics);
     let same_asks: Vec<(usize, usize)> = same
         .iter()
         .copied()
@@ -677,19 +703,32 @@ async fn finish<E: Reader>(
     // that fails does not take the others with it. A form that asks the
     // same as an earlier one (`Did::Same`) gets no entry of its own: it
     // shows the earlier form's answer.
-    let answered: BTreeMap<usize, Result<apply::Answer, String>> =
-        apply::answer(branch, checked, env)
-            .await
-            .forms
-            .into_iter()
-            .map(|form| (form.form, form.answered.map_err(|error| error.to_string())))
-            .collect();
+    let answers = apply::answer(branch, checked, env).await;
+    // What an answer's read left out: it may answer fewer rows than the
+    // store holds. A warning at the form that asked.
+    left_out(forms, &answers.diagnostics);
+    let answered: BTreeMap<usize, Result<apply::Answer, String>> = answers
+        .forms
+        .into_iter()
+        .map(|form| (form.form, form.answered.map_err(|error| error.to_string())))
+        .collect();
     let mut asked: Vec<(usize, usize)> = asks.iter().map(|at| (*at, *at)).collect();
     asked.extend(same_asks.iter().copied());
     for (at, from) in asked {
         let (Some(at), Some(answer)) = (outcome(forms, at), answered.get(&from)) else {
             continue;
         };
+        // A form that asks the same as an earlier one shows its answer,
+        // and so what that answer's read left out.
+        if at != from
+            && let Some(earlier) = outcome(forms, from)
+        {
+            for warning in forms[earlier].warnings.clone() {
+                if !forms[at].warnings.contains(&warning) {
+                    forms[at].warnings.push(warning);
+                }
+            }
+        }
         match answer {
             Ok(apply::Answer::Rows(rows)) => tabulate(&mut forms[at], rows),
             Ok(apply::Answer::Rendered(rendered)) => {
