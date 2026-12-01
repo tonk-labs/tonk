@@ -526,8 +526,10 @@ async fn perform(
             navigate_reply(&target)
         }
         tonk_worker_api::CustodyIntent::AuthorizeAgent(authorization) => {
-            let target = super::agent_session::authorize(&state, &custodian, authorization).await?;
-            navigate_reply(&target)
+            match super::agent_session::authorize(&state, &custodian, authorization).await? {
+                Some(target) => navigate_reply(&target),
+                None => Ok(js_sys::Object::new().into()),
+            }
         }
         tonk_worker_api::CustodyIntent::RevokeAgent(request) => {
             super::agents::withdraw::authorize(&state, &custodian, request).await

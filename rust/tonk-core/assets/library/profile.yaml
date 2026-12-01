@@ -4010,11 +4010,13 @@ view!:
                         <dt>agent</dt><dd data-lend-agent></dd>
                         <dt>app</dt><dd data-lend-app></dd>
                       </dl>
-                      <label class="fabb-field">Access to this space<select data-lend-role></select></label>
+                      <div class="fabb-group is-inline"><span class="fabb-group-label" id="lend-role-label">access to this space</span>
+                        <div class="fabb-roles" data-lend-role role="radiogroup" aria-labelledby="lend-role-label"></div>
+                      </div>
                       <p class="fabb-note">Access lasts 90 days. Changes the agent makes are attributed to the agent.</p>
                       <p role="status" data-lend-status></p>
                     </div>
-                    <div class="fabb-actions" data-agent-panel="lend" hidden><button type="button" data-agent-deny>don’t allow</button><button type="button" data-lend-approve>lend access with passkey</button></div>
+                    <div class="fabb-actions" data-agent-panel="lend" hidden><button type="button" data-agent-deny>not now</button><button type="button" data-lend-approve>allow access</button></div>
                     <div class="fabb-request" data-agent-panel="agent">
                       <p data-agent-request-intro>An app wants to use Tonk as you, through an agent of its own.</p>
                       <dl class="fabb-ledger">
@@ -4054,6 +4056,10 @@ view!:
                       <p class="fabb-note" data-agent-wait role="status">Keep this page open. It usually takes 10 to 30 seconds.</p>
                     </div>
                     <tonk-message kind="success" data-agent-panel="done" hidden data-agent-returning>Taking you back to the app.</tonk-message>
+                    <tonk-message kind="success" data-agent-panel="lent" hidden data-lent-receipt></tonk-message>
+                    <tonk-message kind="status" data-agent-panel="not-lent" hidden>This request granted no access.</tonk-message>
+                    <div class="fabb-actions" data-agent-panel="lent" hidden><button type="button" data-agent-close>back to Tonk</button></div>
+                    <div class="fabb-actions" data-agent-panel="not-lent" hidden><button type="button" data-agent-close>back to Tonk</button></div>
                     <tonk-message kind="error" data-agent-panel="error" hidden data-agent-error role="alert"></tonk-message>
                     <div class="fabb-actions" data-agent-panel="error" hidden><button type="button" data-agent-close>close</button></div>
                   </section>
@@ -7775,7 +7781,9 @@ element!: &account-settings
         counter.hidden = !['agent', 'spaces'].includes(step);
         counter.textContent = step === 'spaces' ? '2 of 2' : '1 of 2';
         const title = {
-          lend: `lend access to ${client}`,
+          lend: 'lend your access',
+          lent: 'access lent to ' + client,
+          'not-lent': 'access declined',
           agent: `connect ${client}`,
           spaces: `what ${client} can reach`,
           working: `connecting ${client}`,
@@ -7860,8 +7868,19 @@ element!: &account-settings
               self.text('[data-lend-' + field + ']', value);
             }
             const roles = self.querySelector('[data-lend-role]');
-            roles.replaceChildren(...described.roles.map(role => new Option(role,role)));
-            roles.value = described.roles.includes(described.access) ? described.access : described.roles[0];
+            const selected = described.roles.includes(described.access) ? described.access : described.roles[0];
+            roles.replaceChildren(...described.roles.map(role => {
+              const input = document.createElement('input');
+              input.type = 'radio';
+              input.name = 'lend-role';
+              input.value = role;
+              input.checked = role === selected;
+              input.addEventListener('change', () => self.text('[data-lend-approve]', 'allow ' + role + ' access'));
+              const label = document.createElement('label');
+              label.append(input, role);
+              return label;
+            }));
+            self.text('[data-lend-approve]', 'allow ' + selected + ' access');
             self.text('[data-lend-status]', '');
             self.agentStep('lend');
             return;
@@ -8054,7 +8073,8 @@ element!: &account-settings
         if (!request) return;
         for (const button of self.querySelectorAll('[data-agent-panel]:not([hidden]) button')) button.disabled = true;
         self.api('/api/agent/deny', { request }).then((response) => {
-          window.tonk?.navigate?.(response.redirect);
+          if (request.startsWith('lend.')) self.agentStep('not-lent');
+          else window.tonk?.navigate?.(response.redirect);
         }).catch((error) => self.agentError(self.agentReason(error)));
       }
     # The ceremony row's word on the approval: a passkey refused goes back
@@ -8077,7 +8097,13 @@ element!: &account-settings
         }
         // Done waits here: the worker answers the top page's passkey
         // handoff with the app's callback, and this page goes with it.
-        else if (state === 'done') self.agentStep('done');
+        else if (state === 'done') {
+          if (self.agentRequest()?.startsWith('lend.')) {
+            const action = self._lentRole === 'write' ? 'read and write' : 'read';
+            self.text('[data-lent-receipt]', self._lend.agent_name + ' can ' + action + ' in ' + self._lend.space_name + '. You can return to your chat.');
+            self.agentStep('lent');
+          } else self.agentStep('done');
+        }
         else if (state === 'refused') {
           self._agentAsked = null;
           if (self.agentRequest()?.startsWith('lend.')) {
@@ -8718,7 +8744,8 @@ element!: &account-settings
           } else if (hit('[data-lend-approve]')) {
             const request = self.agentRequest();
             if (!request?.startsWith('lend.') || !self._lend || self._agentAsked === request) return;
-            const access = self.querySelector('[data-lend-role]').value;
+            const access = self.querySelector('[data-lend-role] :checked').value;
+            self._lentRole = access;
             self._agentAsked = request;
             self.agentStep('working');
             self.agentPhase('passkey', 1);

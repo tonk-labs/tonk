@@ -174,9 +174,9 @@ test('a view link lends one space to the existing agent after a matching-code ap
   assert.equal(await panel.locator('[data-lend-code]').innerText(),code);
   assert.equal(await panel.locator('[data-lend-agent]').innerText(),name);
   assert.equal(await panel.locator('[data-lend-space]').innerText(),spaceName);
-  await panel.getByRole('combobox').selectOption('read');
-  await hub.getByRole('button',{name:'lend access with passkey'}).click();
-  await page.waitForURL(url => url.pathname === '/settings', {timeout:120_000});
+  await panel.getByRole('radio', {name:'read', exact:true}).check();
+  await hub.getByRole('button',{name:'allow read access'}).click();
+  await hub.locator('[data-lent-receipt]').filter({hasText:spaceName}).waitFor({timeout:120_000});
   const lent = (await granted()).find(row => row.subject === space || row.space === space);
   assert.equal(lent?.access, 'read', 'the existing agent receives only the chosen role');
   assert.equal(lent.canShare, false);

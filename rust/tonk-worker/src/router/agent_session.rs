@@ -424,7 +424,7 @@ pub(crate) async fn authorize(
     state: &AppState,
     custodian: &tonk_identity::custodian::Custodian,
     authorization: AgentAuthorization,
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
     let outcome = authorize_inner(state, custodian, &authorization).await;
     let tonk = state.read().await;
     let (status, detail) = match &outcome {
@@ -486,7 +486,7 @@ async fn authorize_inner(
     state: &AppState,
     custodian: &tonk_identity::custodian::Custodian,
     authorization: &AgentAuthorization,
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
     // Each step's time since the passkey, in the log, to see what the
     // app is kept waiting on.
     let started = js_sys::Date::now();
@@ -634,11 +634,7 @@ async fn authorize_inner(
     }
     drop(pushing);
     if lending {
-        return origin
-            .url()
-            .join("/settings#connections")
-            .map(|url| url.to_string())
-            .map_err(|e| e.to_string());
+        return Ok(None);
     }
     tonk_common::log!(
         "approval {}: {:.0} ms",
@@ -712,7 +708,7 @@ async fn authorize_inner(
             }
         });
     }
-    Ok(redirect)
+    Ok(Some(redirect))
 }
 
 /// Push `key`, a space this approval created, to its remote: nothing is
