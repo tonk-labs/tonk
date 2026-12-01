@@ -159,9 +159,9 @@ test('a view link lends one space to the existing agent after a matching-code ap
   await picker.getByRole('button', {name:'Add ' + spaceName, exact:true}).click({timeout:60_000});
   await picker.getByRole('button', {name:'Add ' + keep, exact:true}).waitFor();
   await picker.getByRole('button', {name:'not now'}).click();
-  await page.reload();
-  await picker.getByRole('button', {name:'Add ' + keep, exact:true}).waitFor();
-  assert.equal(await picker.getByRole('button', {name:'Add ' + spaceName, exact:true}).count(), 0);
+  await picker.waitFor({state:'hidden'});
+  await boot(page, origin);
+  assert.equal(await page.evaluate(async () => (await (await fetch('/api/profile')).json()).browser_spaces ?? null), null);
   const { [spaceName]: space } = await syncedSpaces(page, [spaceName]);
   const granted = async () => (await client.callTool({name:'tonk_list_spaces', arguments:{}})).structuredContent.spaces;
   assert.equal((await granted()).length, 1);

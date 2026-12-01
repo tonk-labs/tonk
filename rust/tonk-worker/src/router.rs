@@ -1510,6 +1510,15 @@ pub mod tests {
         ephemeral_tag: u8,
         remote: Option<&str>,
     ) -> (String, String) {
+        open_invite_for_command(subject_tag, ephemeral_tag, remote, vec![]).await
+    }
+
+    pub(crate) async fn open_invite_for_command(
+        subject_tag: u8,
+        ephemeral_tag: u8,
+        remote: Option<&str>,
+        command: Vec<String>,
+    ) -> (String, String) {
         use dialog_credentials::ed25519::Ed25519Signer;
         use dialog_ucan_core::subject::Subject as UcanSubject;
         use dialog_ucan_core::{DelegationBuilder, DelegationChain};
@@ -1526,7 +1535,7 @@ pub mod tests {
             .issuer(dialog_credentials::Signer::from(subject_signer))
             .audience(&ephemeral.did())
             .subject(UcanSubject::Specific(subject.clone()))
-            .command(vec![])
+            .command(command)
             .try_build()
             .await
             .unwrap();

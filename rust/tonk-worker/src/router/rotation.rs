@@ -377,13 +377,27 @@ pub(super) async fn proven(
     subject: &Did,
     root: &Did,
 ) -> Result<DelegationChain, TonkWorkerError> {
+    proven_for(
+        tonk,
+        subject,
+        root,
+        dialog_ucan_core::command::Command::parse("/use").expect("valid command"),
+    )
+    .await
+}
+
+async fn proven_for(
+    tonk: &TonkState,
+    subject: &Did,
+    root: &Did,
+    command: dialog_ucan_core::command::Command,
+) -> Result<DelegationChain, TonkWorkerError> {
     use dialog_capability::Subject;
     use dialog_capability::access::{Access, Prove};
 
     let scope = dialog_ucan::Scope {
         subject: dialog_ucan_core::subject::Subject::Specific(subject.clone()),
-        command: dialog_ucan_core::command::Command::parse("/use")
-            .expect("the use command always parses"),
+        command,
         parameters: dialog_ucan::Parameters::default(),
     };
     let proof = Subject::from(tonk.profile.did())
@@ -468,7 +482,9 @@ async fn settle_membership(
         // moving the roster. Reuse it and finish.
         prefix.clone()
     } else {
-        let chain = proven(tonk, &space, root).await?;
+        let reach = super::join::effective_command(prefix.proofs().map(|hop| hop.command()))
+            .ok_or_else(|| TonkWorkerError::NotFound("Empty membership chain.".into()))?;
+        let chain = proven_for(tonk, &space, root, reach.clone()).await?;
         if chain.proofs().last().map(|hop| hop.issuer()) != Some(principal) {
             return Err(TonkWorkerError::NotFound(format!(
                 "{space}: no membership through {principal} reaches {root}; the handover did not reach it"
@@ -1281,6 +1297,41 @@ mod tests {
         let remaining = super::super::profile_name::real_space_keys_on(&guard, &workspace).await;
         assert!(remaining.contains(&keep));
         assert!(!remaining.contains(&add));
+    }
+
+    #[dialog_common::test]
+    async fn it_carries_a_read_only_guest_membership_without_writing_a_roster() {
+        use crate::router::profiles::{for_account, sign_out};
+        let (app, state, _) = api_router_with_state(crate::router::tests::test_state().await);
+        let root = super::super::identity::local_root(&*state.read().await)
+            .await
+            .unwrap()
+            .root_did;
+        sign_out(&state, None).await.unwrap();
+        let workspace = state.read().await.active_branch.clone();
+        let (url, key) = crate::router::tests::open_invite_for_command(
+            91,
+            92,
+            None,
+            vec!["use".into(), "get".into()],
+        )
+        .await;
+        assert_eq!(post_join(&app, &url).await, StatusCode::CREATED);
+        let guard = for_account(state.clone(), &root, None).await.unwrap();
+        persist_test_root(&guard).await;
+        let space = key.parse().unwrap();
+        carry_selected(&guard, &workspace, &space).await.unwrap();
+        let stored = super::super::repository::space_root_prefix(&guard, &space)
+            .await
+            .unwrap();
+        assert_eq!(stored.audience(), &root);
+        assert_eq!(
+            super::super::join::effective_command(stored.proofs().map(|hop| hop.command()))
+                .unwrap()
+                .to_string(),
+            "/use/get"
+        );
+        assert!(proven(&guard, &space, &root).await.is_err());
     }
 
     /// COLLAB-05 / B-07: creating before linking must preserve a complete

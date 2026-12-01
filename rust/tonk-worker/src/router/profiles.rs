@@ -612,9 +612,12 @@ pub(crate) async fn for_account(
     } else {
         AccountProfileDisposition::Created
     };
-    if let Some(branch) = signed_out.as_deref().filter(|_| occupied_guest) {
-        super::browser_spaces::remember(&tonk, root, branch).await?;
-    }
+    super::browser_spaces::remember(
+        &tonk,
+        root,
+        signed_out.as_deref().filter(|_| occupied_guest),
+    )
+    .await?;
     log!("account branch routing disposition: {disposition:?}");
     Ok(AccountProfileGuard {
         tonk,

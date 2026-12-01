@@ -9,12 +9,15 @@ use tonk_schema::prelude::DidExt as _;
 struct Offer {
     account: Did,
     branches: Vec<String>,
+    #[serde(default)]
+    deferred: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BrowserSpace {
     pub subject: Did,
     pub name: String,
+    pub synced: bool,
 }
 
 fn offer_site(tonk: &TonkState) -> String {
@@ -24,7 +27,7 @@ fn offer_site(tonk: &TonkState) -> String {
 pub(super) async fn remember(
     tonk: &TonkState,
     account: &Did,
-    branch: &str,
+    branch: Option<&str>,
 ) -> Result<(), TonkWorkerError> {
     let mut offer = stored(tonk)
         .await?
@@ -32,11 +35,19 @@ pub(super) async fn remember(
         .unwrap_or_else(|| Offer {
             account: account.clone(),
             branches: Vec::new(),
+            deferred: false,
         });
-    if offer.branches.iter().any(|name| name == branch) {
+    if let Some(branch) = branch.filter(|branch| !offer.branches.iter().any(|name| name == branch))
+    {
+        offer.branches.push(branch.to_owned());
+    } else if !offer.deferred {
         return Ok(());
     }
-    offer.branches.push(branch.to_owned());
+    offer.deferred = false;
+    save(tonk, &offer).await
+}
+
+async fn save(tonk: &TonkState, offer: &Offer) -> Result<(), TonkWorkerError> {
     let bytes = serde_json::to_vec(&offer).map_err(super::agent_connections::failure)?;
     tonk.profile
         .secrets()
@@ -72,7 +83,8 @@ async fn offer(tonk: &TonkState) -> Result<Option<Offer>, TonkWorkerError> {
         .branches
         .retain(|branch| *branch != tonk.active_branch);
     let root = super::identity::load_record(tonk).await?;
-    if root.is_none()
+    if offer.deferred
+        || root.is_none()
         || offer.branches.is_empty()
         || super::identity::local_root(tonk).await?.root_did != offer.account
     {
@@ -100,6 +112,7 @@ pub(super) async fn on_branch(
         .map(|row| BrowserSpace {
             name: row.name.unwrap_or_else(|| row.subject.to_string()),
             subject: row.subject,
+            synced: row.mountable,
         })
         .collect())
 }
@@ -140,20 +153,26 @@ impl dialog_capability::Provider<tonk_schema::command::AdoptBrowserSpace> for su
         command: tonk_schema::command::AdoptBrowserSpace,
     ) -> tonk_schema::invocation::Outcome {
         use tonk_schema::invocation::{Done, Failure};
-        let subject: Did = command.space.0.to_string().parse().map_err(Failure::new)?;
+
         let transition = self.state().read().await.profile_transition.clone();
         let _guard = transition.lock().await;
         let tonk = self.state().read().await;
         if !self.from_profile() || self.origin().branch != tonk.active_branch {
             return Err(Failure::new("Reopen the hub for the active account."));
         }
-        let offer = offer(&tonk)
+        let mut offer = offer(&tonk)
             .await
             .map_err(Failure::new)?
             .ok_or_else(|| Failure::new("There are no browser spaces to add."))?;
         if command.account.0 != offer.account.this() {
             return Err(Failure::new("The signed-in account changed."));
         }
+        let Some(space) = command.space else {
+            offer.deferred = true;
+            save(&tonk, &offer).await.map_err(Failure::new)?;
+            return Done::with(offer.account.this());
+        };
+        let subject: Did = space.0.to_string().parse().map_err(Failure::new)?;
         let mut source = None;
         for branch in &offer.branches {
             if on_branch(&tonk, branch)

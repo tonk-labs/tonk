@@ -226,8 +226,8 @@ impl Command for CreateSpace {
 pub struct AdoptBrowserSpace {
     /// The invocation.
     pub this: Entity,
-    /// Space selected in the picker.
-    pub space: crate::domain::command::current::adopt_browser_space::Space,
+    /// A selected space. Omitting it defers the offer until the next sign-in.
+    pub space: Option<crate::domain::command::current::adopt_browser_space::Space>,
     /// Account displayed in the picker.
     pub account: crate::domain::command::current::adopt_browser_space::Account,
 }
