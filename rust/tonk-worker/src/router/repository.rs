@@ -10121,7 +10121,7 @@ mod notebook_sequence_tests {
         let sources = rows(
             &state,
             repo,
-            "notebook/block:\n  this: ?this\n  notebook: id:notebook/scratch\n  source: \"Hello world\"\n",
+            "notebook/document-block:\n  this: ?this\n  notebook: id:notebook/scratch\n  source: \"Hello world\"\n",
         )
         .await;
         let inserted = sources
