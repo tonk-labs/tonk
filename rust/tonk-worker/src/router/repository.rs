@@ -10194,6 +10194,132 @@ mod notebook_sequence_tests {
             "the new block sits between the first block's shown entry and the second block: {entries:#?}"
         );
     }
+
+    /// `notebook`'s document as `(key, source)` in key order: every entry
+    /// of its sequence, with the source of the block it holds.
+    async fn document_of(state: &AppState, repo: &str, notebook: &str) -> Vec<(String, String)> {
+        let sources: std::collections::BTreeMap<String, String> = rows(
+            state,
+            repo,
+            &format!("notebook/block:\n  this: ?this\n  notebook: {notebook}\n  source: ?source\n"),
+        )
+        .await
+        .iter()
+        .filter_map(|row| {
+            Some((
+                row.get("this")?.as_str()?.to_owned(),
+                row.get("source")?.as_str()?.to_owned(),
+            ))
+        })
+        .collect();
+        rows(
+            state,
+            repo,
+            &format!("notebook/blocks:\n  this: {notebook}\n  block: {{?key: ?block}}\n"),
+        )
+        .await
+        .first()
+        .and_then(|row| row.get("block"))
+        .and_then(|entries| entries.as_object())
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|(key, block)| {
+                    let source = sources.get(block.as_str()?)?;
+                    Some((key.clone(), source.clone()))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Runs of inserts land in document order, one entry per new block:
+    /// a run between two placed blocks, a run at the tail in the same
+    /// commit, and a block inserted into an empty notebook, whose anchor
+    /// is the document edge. Writing the same insert again leaves the
+    /// document as it was.
+    #[dialog_common::test]
+    async fn it_places_runs_of_inserts_in_document_order() {
+        let (state, key) = notebook_space("test-notebook-insert-runs").await;
+        let repo = key.as_str();
+        // What `insert_notation` writes for two paragraphs typed between
+        // the first and second blocks, and two appended after the last.
+        let runs = r#"block/insert!:
+  this: ?b1
+  notebook: id:notebook/scratch
+  source: "middle two"
+  next: id:notebook/scratch/2
+  prev: id:notebook/scratch/1
+
+block/insert!:
+  this: ?b0
+  notebook: id:notebook/scratch
+  source: "middle one"
+  next: ?b1
+  prev: id:notebook/scratch/1
+
+block/insert!:
+  this: ?b3
+  notebook: id:notebook/scratch
+  source: "tail two"
+  next: case:none
+  prev: id:notebook/scratch/3
+
+block/insert!:
+  this: ?b2
+  notebook: id:notebook/scratch
+  source: "tail one"
+  next: ?b3
+  prev: id:notebook/scratch/3
+"#;
+        seed(&state, repo, runs).await;
+        let document = document_of(&state, repo, "id:notebook/scratch").await;
+        // The keys themselves, for comparing one build's rules with
+        // another's: they are what a commit stores.
+        eprintln!("notebook keys after the runs: {document:?}");
+        let sources: Vec<&str> = document
+            .iter()
+            .map(|(_, source)| source.as_str())
+            .map(|source| source.lines().next().unwrap_or_default())
+            .collect();
+        assert_eq!(
+            sources,
+            vec![
+                "# Scratch",
+                "middle one",
+                "middle two",
+                "```dialog-yaml",
+                "Query cells run on their own, because a query has no effect. Cells that assert are recognized and held: they need a checkpoint to land in, which is not built yet.",
+                "tail one",
+                "tail two",
+            ],
+            "each run sits where it was typed, in order: {document:#?}"
+        );
+
+        seed(&state, repo, runs).await;
+        assert_eq!(
+            document_of(&state, repo, "id:notebook/scratch").await,
+            document,
+            "the same inserts written again change nothing"
+        );
+
+        seed(
+            &state,
+            repo,
+            "block/insert!:\n  this: ?b0\n  notebook: id:notebook/empty\n  source: \"first\"\n  next: case:none\n  prev: tonk:notebook/edge\n",
+        )
+        .await;
+        let empty = document_of(&state, repo, "id:notebook/empty").await;
+        eprintln!("notebook keys in the empty notebook: {empty:?}");
+        assert_eq!(
+            empty
+                .iter()
+                .map(|(_, source)| source.as_str())
+                .collect::<Vec<_>>(),
+            vec!["first"],
+            "a block inserted into an empty notebook is placed: {empty:#?}"
+        );
+    }
 }
 
 /// The pure library-URL selector. Native.
