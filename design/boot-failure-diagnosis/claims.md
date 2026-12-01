@@ -52,3 +52,4 @@
 | a black screen is a page failure, which a worker-only recorder would not see | hypothesis | follows from the open black-screen hypothesis above; confirmed with it | open |
 | reporting must need no address to learn and no navigation; when something takes long the app should offer a report on its own | opinion | maintainer, 2026-12-01 | - |
 | a report is sent with one click by the person: not automatically behind the scenes, not copied by hand | opinion (a decision) | maintainer, 2026-12-01 | - |
+| a report may carry identifiers as `/doctor` does, with the submission form saying they are included | opinion (a decision) | maintainer, 2026-12-01; `design-report-contents.md` | - |

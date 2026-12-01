@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Problem stated. Direction decided: spans recorded in worker and page into a JS-owned persistent store; one-click, in-place report to an endpoint we run, offered proactively on long changes. | Directing done; Designing next. |
-| **Agenda** | What a report may contain, against `docs/telemetry.md` (first design decision). Then: endpoint and who reads reports; bounds per change; noticing uninstrumented paths. | Designing: one matrix per decision. |
+| **Agenda** | Where reports land and who reads them, such that an agent can be handed one and write a test. Whether a report carries email and display name. Bounds per change. Noticing uninstrumented paths. | Designing: endpoint and reader next. |
 
 ## 2026-11-30, Describing: from "we need diagnostics" to what is there
 
@@ -340,3 +340,19 @@ endpoint we run (D). Written into the Approach of the top story. Decided on
 the maintainer's requirements (opinions) and the matrix; it rests on the open
 hypotheses that boot and sync failures reproduce from identifiers and
 timings, and that span cost passes the perf gates.
+
+## 2026-12-01, Designing: what a report carries
+
+**Asked.** May a report carry the identifiers that `docs/telemetry.md`
+says analytics never sends? Answer: yes, as `/doctor` does, and the
+submission form says they will be included.
+
+**Learned.** `/doctor` keeps fields by allowlist, redacts secret-named keys
+and never copies error bodies. That carries over to spans directly: an
+allowlist of field names, held by the collector. It errs toward sending too
+little, which is the safer failure. `/doctor` includes email and display
+name; a test does not need them, so whether a report does is left open.
+
+**Decided.** Report contents, in `design-report-contents.md`. The telemetry
+document gets a section for person-sent reports rather than an exception
+to its analytics promise.
