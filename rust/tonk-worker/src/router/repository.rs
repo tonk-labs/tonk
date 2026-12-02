@@ -18422,8 +18422,8 @@ attribute!: &probe/next
     }
 
     /// The rules `library` installs as the notebook component, by entity.
-    async fn notebook_rules(library: &str) -> std::collections::BTreeSet<String> {
-        install_claims_for(NOTEBOOK_SOURCE, library)
+    async fn notebook_rules(tonk: &TonkState, library: &str) -> std::collections::BTreeSet<String> {
+        install_claims_for(tonk, NOTEBOOK_SOURCE, library)
             .await
             .expect("the component analyzes")
             .durable
@@ -18485,8 +18485,8 @@ attribute!: &probe/next
         }
         author(&tonk, &key, &written).await;
 
-        let old_rules = notebook_rules(old).await;
-        let new_rules = notebook_rules(new).await;
+        let old_rules = notebook_rules(&tonk, old).await;
+        let new_rules = notebook_rules(&tonk, new).await;
         assert!(!old_rules.is_empty(), "the old component declares rules");
         let withdrawn: Vec<&String> = old_rules.difference(&new_rules).collect();
         assert!(
