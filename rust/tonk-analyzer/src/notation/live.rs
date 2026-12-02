@@ -18,7 +18,7 @@ use dialog_corpus::{Entity, Value};
 use dialog_notation::live::{Live, Reader, Watched as Driven};
 use dialog_notation::view::Slot;
 use dialog_notation::{
-    Analyzer, Content, Patch, Plan, Rendered, Shown, Step, compile, parse, read,
+    Analyzer, Content, Patch, Plan, Rendered, Shown, Step, compile_with, parse, read,
 };
 use dialog_repository::Branch;
 
@@ -124,7 +124,7 @@ impl View {
     /// `(notebook/ui ?n is: ?ui)`.
     pub fn compile(documents: &[&str], call: &str) -> Result<View, String> {
         let tree = analyzed(documents, call)?;
-        match compile(&tree)
+        match compile_with(&tree, &dialog_html::policies())
             .map_err(|error| error.to_string())?
             .as_slice()
         {
