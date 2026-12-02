@@ -8,7 +8,21 @@ use serde_json::{Value, json};
 pub(super) const TOOL: &str = "tonk_request_view_access";
 
 pub(super) fn tool() -> Value {
-    json!({"name":TOOL,"description":"Ask the person to lend this connected agent access to the space containing a Tonk view. Show the matching code and approval URL. Access begins only after they approve in Tonk.","inputSchema":{"type":"object","properties":{"url":{"type":"string"},"access":{"type":"string","enum":["read","write"]}},"required":["url","access"],"additionalProperties":false}})
+    json!({
+        "name": TOOL,
+        "title": "Ask for access to a Tonk space",
+        "description": "Ask the person to lend this connected agent access to the space containing a Tonk view. Show the matching code and approval URL. Access begins only after they approve in Tonk.",
+        "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": { "type": "string" },
+                "access": { "type": "string", "enum": ["read", "write"] }
+            },
+            "required": ["url", "access"],
+            "additionalProperties": false
+        }
+    })
 }
 
 #[derive(Deserialize, Serialize)]
