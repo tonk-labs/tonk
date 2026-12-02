@@ -1,0 +1,22 @@
+## /library/issue.yaml -> /library/issue.clj: 7 mismatches
+name issue/blocks: YAML binds the:6RSPxrgGaKHAQN18ZiBaz4ewuTCwoWNsnjXDBF4w8mPS, the notation binds nothing
+name issue/description: YAML binds the:Hr1GFtq8JWuA2MGPF4Evxb6ps7V5KhhokpKsY1TY5C7Q, the notation binds nothing
+name issue/priority: YAML binds the:7FwcTxYHUEHYGqkcs3zZdSKixbnVhrup8ip5QVEmciyo, the notation binds nothing
+name issue/status: YAML binds the:Ax4QyM14b6fbJ1p7Ri8mq1NH3Wvg3LdewGEpUFnyM9L4, the notation binds nothing
+name issue/title: YAML binds the:BUauNzdLx4rhGCmjxijtANvEQZgByuCc5NjpwWCUJ2K, the notation binds nothing
+name issue/type: YAML binds the:8XFxAhrvQZKAtjznyCTg6SSWQamQpRxYpzSawFXBKeik, the notation binds nothing
+attribute String("io.gozala.issue/blocks"): YAML stores the:6RSPxrgGaKHAQN18ZiBaz4ewuTCwoWNsnjXDBF4w8mPS, the notation stores none
+## /library/notebook.yaml -> /library/notebook.clj: 13 mismatches
+name block/source: YAML binds the:Y4aLWgZcSsE9wfdb52mz5Qh45xCXTXsZLLyvLE6NNLF, the notation binds nothing
+name notebook-save: YAML binds did:key:z6Mk5dFkJBqqCRsLpWvEtxgjhnBZqperNM7ZVLZ5WiZHSRta, the notation tonk:element/notebook-save
+name notebook/index-route: YAML binds tonk:notebook/index-route, the notation concept:5Zrtbm65Kyj2GMrer5Yd5xWsjWb7AKubYevGcqFsjYvn
+name notebook/retitle-subject: YAML binds the:VmRoxP9y2jpRjMHX9c5v7Xfsu4AtAwNNL7p6ksfn2ED, the notation binds nothing
+name notebook/retitled: YAML binds tonk:notebook/retitled, the notation concept:FDL4r8x7qga5Www7L33TThW2btTXXRAeG7FuBn7uPUXE
+name notebook/route: YAML binds tonk:notebook/route, the notation concept:Dtm4NRL9xYBkAgPxYchttYGmsca2pt6iARg8Jtw6nhZT
+name notebook/title: YAML binds the:7HFYLFmbqFypT1AkcoRhQ3GsqUxoz76WTrpZK7L6X8bF, the notation binds nothing
+name on/block-edit: YAML binds did:key:z6MkGGmMFHobWdua2qyocZYGwLhk4VgJ4NtmGpCUc6zmCfvf, the notation binds nothing
+name on/block-place: YAML binds did:key:z6MkBvcZ1Qdx31abHsmPSzXuSJH8Jddn2H7wuf8TCRk6QZ1z, the notation binds nothing
+name on/block-remove: YAML binds did:key:z6MkANaPpuVFsKh4WUJuRLbeTBNhEZSjUoVjFze1jhfVPqcy, the notation binds nothing
+name on/notebook-retitle: YAML binds did:key:z6MkEmF3YfJoYipmTgZh4ee94xxH7vvZkDvj2CNwbGRTN95Q, the notation binds nothing
+pinned did:key:z6Mk3zyniCzaCMt2CBTHDvk7dX8UbQ5K1Loa6uYFdM6ZJUhg: YAML writes on it, the notation writes nothing
+pinned did:key:z6MkABeRZzCsNxwqWj9siSSxCMMELh9XnE4JET13ip48E9pC: YAML writes on it, the notation writes nothing

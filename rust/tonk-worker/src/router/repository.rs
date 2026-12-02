@@ -18617,7 +18617,12 @@ attribute!: &probe/next
     /// the lineage stays, recorded from the port; nothing the YAML install
     /// wrote and no other library declares is left, its rules included, so
     /// no rule of the old library fires beside the new one's; every fact
-    /// the space wrote stays; and the mount after finds it current.
+    /// the space wrote stays; the queries the notebook's pages make answer
+    /// the same rows; an insert has the one effect it had; and the mount
+    /// after finds it current.
+    ///
+    /// This is what gates listing the pair in
+    /// [`super::super::library::SUCCESSORS`].
     #[dialog_common::test]
     async fn a_space_on_the_yaml_notebook_moves_to_its_notation_port() {
         const NOTEBOOK: &str = "notebook:probe";
@@ -18644,13 +18649,41 @@ attribute!: &probe/next
             .expect("the create notation builds"),
         )
         .await;
+        // The tab a notebook page is open in: the site facts its route
+        // concepts read.
+        const SITE: &str = "site:probe";
+        author(
+            &tonk,
+            &key,
+            &format!(
+                "notebook/route!:\n  this: {SITE}\n  entity: {NOTEBOOK}\n  repo: \"{key}\"\n  branch: \"{CONTENT_BRANCH}\"\n"
+            ),
+        )
+        .await;
         let (_, blocks) = read_notebook(&tonk, &key, NOTEBOOK).await;
         let mut entities: Vec<String> = blocks.values().cloned().collect();
         entities.push(NOTEBOOK.to_owned());
+        entities.push(SITE.to_owned());
         entities.sort();
         let entities: Vec<&str> = entities.iter().map(String::as_str).collect();
         assert!(entities.len() > 1, "the notebook holds blocks: {blocks:?}");
         let written = state_of(&tonk, &key, &entities).await;
+
+        // What the notebook's pages read: the notebook page's route, the
+        // index's, and the block directory.
+        let pages = [
+            "notebook/route:\n  this: ?this\n  entity: ?entity\n  repo: ?repo\n  branch: ?branch\n"
+                .to_owned(),
+            "notebook/index-route:\n  this: ?this\n  repo: ?repo\n  branch: ?branch\n".to_owned(),
+            format!("notebook/block:\n  this: ?this\n  notebook: {NOTEBOOK}\n  source: ?source\n"),
+        ];
+        let mut answered = Vec::new();
+        for query in &pages {
+            let mut rows = read_rows(&tonk, &key, query).await;
+            rows.sort_by_key(|row| format!("{row:?}"));
+            assert!(!rows.is_empty(), "{query} answers before the move");
+            answered.push(rows);
+        }
 
         let session = content(&tonk, &key).await;
         let yaml_installed = install_claims(&tonk, &key, &yaml).await;
@@ -18713,6 +18746,42 @@ attribute!: &probe/next
             state_of(&tonk, &key, &entities).await,
             written,
             "every fact the space wrote stays"
+        );
+
+        for (query, before) in pages.iter().zip(&answered) {
+            let mut rows = read_rows(&tonk, &key, query).await;
+            rows.sort_by_key(|row| format!("{row:?}"));
+            assert_eq!(
+                &rows, before,
+                "{query} answers the same rows after the move"
+            );
+        }
+
+        // One insert, after the move: exactly one new block, and one new
+        // entry in the notebook's block collection.
+        let (reading, blocks) = read_notebook(&tonk, &key, NOTEBOOK).await;
+        author(
+            &tonk,
+            &key,
+            &format!(
+                "block/insert!:\n  this: ?b0\n  notebook: {NOTEBOOK}\n  source: \"bread\"\n  next: case:none\n  prev: {}\n",
+                blocks["eggs"]
+            ),
+        )
+        .await;
+        let (inserted, after) = read_notebook(&tonk, &key, NOTEBOOK).await;
+        assert_eq!(
+            after.len(),
+            blocks.len() + 1,
+            "one insert, one new block: {blocks:?} then {after:?}"
+        );
+        assert!(after.contains_key("bread"), "the new block is the insert's");
+        assert_eq!(
+            inserted.entries.len(),
+            reading.entries.len() + 1,
+            "one insert, one new entry: {:?} then {:?}",
+            reading.entries,
+            inserted.entries
         );
 
         assert!(
@@ -18984,37 +19053,49 @@ attribute!: &probe/next
         mismatches
     }
 
-    /// Every pair [`super::super::library::SUCCESSORS`] lists keeps every
-    /// identity its YAML declared, so a space it moves keeps reading its
-    /// stored facts. The ports not yet listed are printed, to say what
-    /// stands between each and listing it.
+    /// The identity report: for each YAML document and its notation port
+    /// (every pair [`super::super::library::SUCCESSORS`] lists, and the ports
+    /// the library ships), the definitions whose name, attribute or pinned
+    /// entity the port declares differently. A port may change an identity:
+    /// moving a space to the port is what migrates its facts. So nothing is
+    /// gated on the report being empty. It is compared with the checked-in
+    /// `tests/fixtures/library/identity-report.txt`, so a change in it is
+    /// seen and reviewed. What gates listing a pair is behavioural: the moves
+    /// `a_space_on_the_yaml_notebook_moves_to_its_notation_port` and
+    /// `a_main_seed_moves_to_its_notation_port` pin.
+    ///
+    /// When a port or the notation changes the report, update the fixture
+    /// with what this test prints.
     #[dialog_common::test]
-    async fn a_listed_successor_keeps_every_identity() {
+    async fn the_identity_report_is_the_reviewed_one() {
+        const EXPECTED: &str = include_str!("../../tests/fixtures/library/identity-report.txt");
         let tonk = test_state().await;
-        let mut pairs: Vec<(&str, &str)> = super::super::library::SUCCESSORS.to_vec();
-        for port in [
-            ("/library/notebook.yaml", "/library/notebook.clj"),
-            ("/library/issue.yaml", "/library/issue.clj"),
-        ] {
-            if !pairs.contains(&port) {
-                pairs.push(port);
-            }
-        }
+        let pairs: std::collections::BTreeSet<(&str, &str)> = super::super::library::SUCCESSORS
+            .iter()
+            .copied()
+            .chain([
+                ("/library/issue.yaml", "/library/issue.clj"),
+                ("/library/notebook.yaml", "/library/notebook.clj"),
+            ])
+            .collect();
+        let mut report = String::new();
         for (yaml, notation) in pairs {
             let mismatches = identity_mismatches(&tonk, yaml, notation).await;
-            println!(
-                "## {yaml} -> {notation}: {} mismatches\n{}",
-                mismatches.len(),
-                mismatches.join("\n")
-            );
-            if super::super::library::SUCCESSORS.contains(&(yaml, notation)) {
-                assert_eq!(
-                    mismatches,
-                    Vec::<String>::new(),
-                    "{yaml} is listed with a successor that does not keep its identities"
-                );
+            report.push_str(&format!(
+                "## {yaml} -> {notation}: {} mismatches\n",
+                mismatches.len()
+            ));
+            for line in mismatches {
+                report.push_str(&line);
+                report.push('\n');
             }
         }
+        println!("{report}");
+        assert!(
+            report == EXPECTED,
+            "the identity report changed; review it and update \
+             tests/fixtures/library/identity-report.txt with:\n{report}"
+        );
     }
 
     /// The identity check finds what it is for: a document agrees with

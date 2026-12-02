@@ -292,11 +292,20 @@ fn is_component(name: &str) -> bool {
 /// mount, and a new install takes the second. A YAML document and its port
 /// to the notation (`.clj`) are the pairs this is for.
 ///
-/// Empty until a port is complete. A pair is listed only once the
-/// seed-upgrade test `a_listed_successor_keeps_every_identity` prints no
-/// mismatch for it: every concept, attribute and pinned entity the YAML
-/// declares, the port declares as the same entity. Listing one sooner moves
-/// spaces onto a library whose facts their stored ones no longer match.
+/// Empty until a port is ready. A pair is listed once a space moved by it
+/// behaves as it did: the seed-upgrade tests that move a space
+/// (`a_space_on_the_yaml_notebook_moves_to_its_notation_port`, and
+/// `a_main_seed_moves_to_its_notation_port` for a main seed) pass for it,
+/// run with the pair. After the move the lineage has one live install; no
+/// claim of the old install is left unless the port declares it; every
+/// claim the space wrote is unchanged; a command has the one effect it had;
+/// the queries the library's pages make answer the same rows; and the next
+/// mount upgrades nothing.
+///
+/// A port may give a definition another identity: the move is what
+/// migrates the space to it. The identity report
+/// (`the_identity_report_is_the_reviewed_one`) lists those changes for
+/// review; it does not gate a pair.
 pub(crate) const SUCCESSORS: &[(&str, &str)] = &[];
 
 /// The successor table a worker resolves library sources through: the
