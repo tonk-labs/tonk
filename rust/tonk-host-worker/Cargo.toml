@@ -17,6 +17,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+async-trait = "0.1"
 axum = { version = "0.8", default-features = false }
 base64 = "0.22"
 bytes = "1"

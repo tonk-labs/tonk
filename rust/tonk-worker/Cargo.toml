@@ -40,6 +40,7 @@ hosted-writer = ["volatile-storage", "dep:tonk-library"]
 anyhow = { workspace = true }
 serde_yaml = { workspace = true }
 sha2_0_10 = { workspace = true }
+hmac = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true, features = ["json", "macros", "query"] }
 base58 = { workspace = true }

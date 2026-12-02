@@ -17,7 +17,9 @@
 //!
 //! - `SPACE_WRITER`: the writers' Durable Object namespace;
 //! - `ACCESS_SERVICE_URL`: the access service the writers sync with;
-//! - `MCP_SESSION_SECRET`: the secret `Mcp-Session-Id`s are MAC'd under.
+//! - `MCP_SESSION_SECRET`: the secret `Mcp-Session-Id`s are MAC'd under;
+//! - `EVENT_SUBSCRIPTION`: the MCP Events subscriptions' Durable Object
+//!   namespace, offered only while `MCP_EVENTS` is `on`.
 //!
 //! To run it locally: start `tonk-access-local` (see the `run-app` skill),
 //! build with `worker-build --release` in this directory, and serve with
@@ -34,6 +36,8 @@ use worker::{Context, Env, HttpRequest, event};
 
 mod guest;
 pub use guest::GuestChat;
+mod subscription;
+pub use subscription::EventSubscriptionObject;
 mod writer;
 pub use writer::SpaceWriterObject;
 
@@ -90,12 +94,15 @@ async fn fetch(
     }
     let tickets = TicketKey::derive(&secret);
     let writers = DurableWriters { env: &env, remote };
+    let subscriptions = subscription::DurableSubscriptions { env: &env };
     let endpoint = McpEndpoint {
         origin: &origin,
         key: &key,
         tickets: &tickets,
         writers: &writers,
         events: &tonk_worker::telemetry::log,
+        subscriptions: subscription::enabled(&env)
+            .then_some(&subscriptions as &dyn tonk_worker::events::Subscriptions),
     };
     let (parts, body) = request.into_parts();
     let request = http::Request::from_parts(parts, Body::new(body));

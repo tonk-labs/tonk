@@ -277,6 +277,20 @@ pub struct McpEndpoint<'a, W> {
     /// Where each tool call's [`ToolEvent`] goes: [`telemetry::log`] in
     /// the Host Worker.
     pub events: telemetry::Sink<'a>,
+    /// Where MCP Events subscriptions live, when this host publishes
+    /// events ([`super::events`]); without it the `events/*` methods are
+    /// not offered.
+    pub subscriptions: Option<&'a dyn super::events::Subscriptions>,
+}
+
+/// Why [`McpEndpoint::poll`] read nothing.
+#[derive(Debug)]
+pub enum PollError {
+    /// The connection may no longer read the space, or its token no
+    /// longer verifies: the subscription should stop.
+    Refused(String),
+    /// Anything else; the next poll may succeed.
+    Failed(String),
 }
 
 /// What one tool call records as it runs.
@@ -415,6 +429,14 @@ impl<W: Writers> McpEndpoint<'_, W> {
             } else {
                 PROTOCOL_VERSION
             };
+            let mut capabilities = json!({
+                "tools": { "listChanged": false },
+                "resources": {},
+                "extensions": { "io.modelcontextprotocol/ui": {} },
+            });
+            if self.subscriptions.is_some() {
+                capabilities["events"] = json!({});
+            }
             let mut response = rpc(
                 StatusCode::OK,
                 json!({
@@ -422,11 +444,7 @@ impl<W: Writers> McpEndpoint<'_, W> {
                     "id": id,
                     "result": {
                         "protocolVersion": version,
-                        "capabilities": {
-                            "tools": { "listChanged": false },
-                            "resources": {},
-                            "extensions": { "io.modelcontextprotocol/ui": {} },
-                        },
+                        "capabilities": capabilities,
                         "serverInfo": {
                             "name": "tonk",
                             "title": "Tonk",
@@ -472,6 +490,17 @@ impl<W: Writers> McpEndpoint<'_, W> {
                 Ok(json!({ "resources": resources }))
             }
             "resources/templates/list" => Ok(json!({ "resourceTemplates": [] })),
+            "events/list" if self.subscriptions.is_some() => Ok(super::events::definitions()),
+            "events/subscribe" | "events/unsubscribe" if self.subscriptions.is_some() => {
+                self.subscription(
+                    method == "events/subscribe",
+                    &message["params"],
+                    &verified,
+                    &bearer,
+                    &session,
+                )
+                .await
+            }
             "resources/read" => {
                 let uri = message["params"]["uri"].as_str().unwrap_or_default();
                 read_guide(uri)
@@ -1383,6 +1412,113 @@ impl<W: Writers> McpEndpoint<'_, W> {
             call.end(writer_outcome(status), &kind);
         }
         (status, body)
+    }
+
+    /// `events/subscribe` (`subscribe`) or `events/unsubscribe`. A
+    /// subscription watches as this connection, so it needs read access to
+    /// its space now, and keeps it only while each read is still allowed.
+    async fn subscription(
+        &self,
+        subscribe: bool,
+        params: &Value,
+        verified: &Verified,
+        bearer: &str,
+        session: &str,
+    ) -> Result<Value, Value> {
+        let subscriptions = self
+            .subscriptions
+            .expect("events are offered only with subscriptions");
+        let request = super::events::parse(params, subscribe)?;
+        let id = super::events::subscription_id(verified.agent(), &request);
+        let failed = |message: String| json!({ "code": -32603, "message": message });
+        if !subscribe {
+            subscriptions.unsubscribe(&id).await.map_err(failed)?;
+            return Ok(json!({}));
+        }
+        if &request.space != verified.agent() {
+            let mut call = Call {
+                trace: telemetry::trace(),
+                began: tonk_common::diagnostics::now_ms(),
+                steps: Steps::start(),
+                outcome: None,
+                space: Some(request.space.clone()),
+            };
+            let access = self.access(verified, bearer, session, &mut call).await;
+            let access = access.map_err(failed)?;
+            if let Some((_, refusal)) = refusal(access.get(&request.space), &request.space, false) {
+                return Err(json!({ "code": -32602, "message": refusal }));
+            }
+        }
+        let expires_ms = super::events::unix_ms() + request.ttl_ms;
+        let subscription = super::events::Subscription {
+            id: id.clone(),
+            space: request.space.to_string(),
+            handle: request.handle,
+            url: request.url,
+            secret: request.secret.unwrap_or_default(),
+            expires_ms,
+            origin: self.origin.to_owned(),
+        };
+        subscriptions
+            .subscribe(&subscription, bearer, session)
+            .await
+            .map_err(|refusal| {
+                json!({
+                    "code": super::events::CALLBACK_ENDPOINT_ERROR,
+                    "message": refusal.message,
+                    "data": { "reason": refusal.reason },
+                })
+            })?;
+        Ok(json!({
+            "id": id,
+            "refreshBefore": super::events::iso(expires_ms),
+            "cursor": null,
+            "truncated": false,
+        }))
+    }
+
+    /// Read the memos `subscription` watches for, as the connection
+    /// `bearer` with MCP session `session`, through the same checks as
+    /// `tonk_query`; answer their events, each with its memo.
+    pub async fn poll(
+        &self,
+        subscription: &super::events::Subscription,
+        bearer: &str,
+        session: &str,
+    ) -> Result<Vec<(String, Value)>, PollError> {
+        let verified = verify(bearer).await.map_err(PollError::Refused)?;
+        let params = json!({
+            "name": "tonk_query",
+            "arguments": {
+                "space": subscription.space,
+                "document": super::events::query(&subscription.handle),
+                "limit": 1000,
+            },
+        });
+        let mut call = Call {
+            trace: telemetry::trace(),
+            began: tonk_common::diagnostics::now_ms(),
+            steps: Steps::start(),
+            outcome: None,
+            space: None,
+        };
+        let result = self
+            .call_tool(&verified, bearer, session, &params, &mut call)
+            .await;
+        if result["isError"] == json!(true) {
+            let message = result["content"][0]["text"]
+                .as_str()
+                .unwrap_or("the query failed")
+                .to_owned();
+            return Err(match call.outcome {
+                Some((Outcome::Refused, _)) => PollError::Refused(message),
+                _ => PollError::Failed(message),
+            });
+        }
+        Ok(super::events::mentions(
+            &result["structuredContent"],
+            subscription,
+        ))
     }
 
     /// What the agent space reaches, as its own writer reads it.

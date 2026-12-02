@@ -350,7 +350,8 @@ jobs:
           host="${{ steps.access-database.outputs.host }}"
           nix --accept-flake-config develop .#ci --command \
             wrangler deploy --name "$host" \
-              --var "ACCESS_SERVICE_URL:https://access-preview-pending.invalid"
+              --var "ACCESS_SERVICE_URL:https://access-preview-pending.invalid" \
+              --var "MCP_EVENTS:on"
           # The key `Mcp-Session-Id`s are MAC'd under. Kept across pushes,
           # so a client's session outlives a redeploy; the worker is
           # deleted with the pull request.
@@ -433,13 +434,16 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
+      # MCP Events (`mention.created`) are published by previews only
+      # while they are tried out end to end with ChatGPT.
       - name: Point the MCP worker preview at the access preview
         if: github.event_name == 'pull_request'
         working-directory: rust/tonk-host-worker
         run: |
           nix --accept-flake-config develop .#ci --command \
             wrangler deploy --name "${{ steps.access-database.outputs.host }}" \
-              --var "ACCESS_SERVICE_URL:${{ steps.deploy-preview.outputs.url }}"
+              --var "ACCESS_SERVICE_URL:${{ steps.deploy-preview.outputs.url }}" \
+              --var "MCP_EVENTS:on"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

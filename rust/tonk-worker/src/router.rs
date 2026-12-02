@@ -94,7 +94,8 @@ pub use agent_link::AgentLinkWorker;
 #[cfg(feature = "volatile-storage")]
 pub use hosted::{
     HostedPeer, NODE_CACHE_BUDGET, SpaceWriter, WriterKey, WriterSession, card,
-    creation as agent_create, join as agent_join, mcp, propose, telemetry, view, writer_seed,
+    creation as agent_create, events, join as agent_join, mcp, propose, telemetry, view,
+    writer_seed,
 };
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 mod local_peer;

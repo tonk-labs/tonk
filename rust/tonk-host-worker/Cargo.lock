@@ -3781,6 +3781,7 @@ dependencies = [
 name = "tonk-host-worker"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "axum",
  "base64",
  "bytes",
@@ -4026,6 +4027,7 @@ dependencies = [
  "getrandom 0.3.4",
  "getrandom 0.4.3",
  "hex",
+ "hmac",
  "http-body-util",
  "ipld-core",
  "js-sys",
