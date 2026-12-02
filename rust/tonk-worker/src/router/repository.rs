@@ -2498,8 +2498,17 @@ async fn run_invite(
     // carries its own timeout) leaves the long URL standing, which is
     // fully functional. Minting never fails, or hangs, because a
     // convenience did.
+    // Keep the issuing profile for the private backup across the network wait.
+    let issuer = tonk.clone();
     drop(tonk);
     let link = shortened_or_full(link).await;
+    let target = super::revoke_invite::leaf_cid(&chain)?.to_string();
+    let url = Url::parse(&link)
+        .map_err(|_| TonkWorkerError::Internal("invalid minted passlink".into()))?;
+    if let Err(error) = super::passlink_copy::save(&issuer, invitation.clone(), &url, &target).await
+    {
+        log!("Issued passlink has no account backup: {error}");
+    }
     let tonk = env.state().read().await;
 
     let authorization = Authorization {
@@ -3578,11 +3587,11 @@ async fn remove_replica_from_profile(
 /// [`remove_replica_from_profile`] sweeps. Asserted here before it is
 /// retracted there, so an interruption leaves the space listed twice
 /// rather than nowhere.
-pub(crate) async fn carry_replica_rows(
+pub(crate) async fn copy_replica_rows(
     tonk: &TonkState,
     from: &str,
     subject: &Did,
-) -> Result<(), RepositoryError> {
+) -> Result<Vec<super::claim::RawClaim>, RepositoryError> {
     use dialog_corpus::Selector;
     use futures_util::StreamExt as _;
 
@@ -3629,11 +3638,16 @@ pub(crate) async fn carry_replica_rows(
             if namespace.is_some_and(|namespace| !artifact.the.to_string().starts_with(namespace)) {
                 continue;
             }
-            claims.push(artifact);
+            claims.push(super::claim::RawClaim {
+                the: artifact.the,
+                of: artifact.of,
+                is: artifact.is,
+                policy: dialog_corpus::Pick::All,
+            });
         }
     }
     if claims.is_empty() {
-        return Ok(());
+        return Ok(claims);
     }
 
     let mut here = tonk
@@ -3641,32 +3655,14 @@ pub(crate) async fn carry_replica_rows(
         .profile_repository()
         .branch(&tonk.active_branch)
         .transaction();
-    let mut there = tonk.reactor.profile_repository().branch(from).transaction();
-    for artifact in claims {
-        here = here.assert(super::claim::RawClaim {
-            the: artifact.the.clone(),
-            of: artifact.of.clone(),
-            is: artifact.is.clone(),
-            policy: dialog_corpus::Pick::All,
-        });
-        there = there.retract(super::claim::RawClaim {
-            the: artifact.the,
-            of: artifact.of,
-            is: artifact.is,
-            policy: dialog_corpus::Pick::All,
-        });
+    for claim in &claims {
+        here = here.assert(claim.clone());
     }
     let revision = here
         .commit()
         .perform(&tonk.operator)
         .await
         .map_err(|e| RepositoryError::Internal(format!("list {subject} here: {e}")))?;
-    there
-        .commit()
-        .perform(&tonk.operator)
-        .await
-        .map_err(|e| RepositoryError::Internal(format!("unlist {subject} from '{from}': {e}")))?;
-
     broadcast(
         "/api/profile",
         &Notification {
@@ -3674,7 +3670,7 @@ pub(crate) async fn carry_replica_rows(
             revision,
         },
     );
-    Ok(())
+    Ok(claims)
 }
 
 /// Delete a space's local storage: its IndexedDB database (archive,
@@ -7017,13 +7013,19 @@ where
     // a later pull compares against a stale base version and the CAS fails
     // forever (`VersionMismatch`), wedging all `main` sync. Going through
     // the reactor advances the cached handle and re-polls its subscriptions.
-    tonk.reactor
+    let classification = super::account::roster_account(tonk, &membership).await;
+    let mut transaction = tonk
+        .reactor
         .repository(key)
         .branch(CONTENT_BRANCH)
         .transaction()
         .assert(membership)
         .assert(role)
-        .assert(member_name)
+        .assert(member_name);
+    if let Some(classification) = classification {
+        transaction = transaction.assert(classification);
+    }
+    transaction
         .commit()
         .perform(&tonk.operator)
         .await
@@ -13765,6 +13767,33 @@ block/insert!:
             memberships[0].member.0, device_entity,
             "no device-keyed row was written",
         );
+
+        {
+            use dialog_query::{Output as _, Query, Term};
+            let guard = state.read().await;
+            let session = guard
+                .reactor
+                .repository(&key)
+                .branch("main")
+                .acquire(&guard.operator)
+                .await
+                .expect("roster opens");
+            let rows = session
+                .handle()
+                .query()
+                .select(Query::<tonk_schema::RosterAccount> {
+                    this: Term::from(memberships[0].this().clone()),
+                    account: Term::var("account"),
+                })
+                .perform(&guard.operator)
+                .try_vec()
+                .await
+                .expect("roster account classification");
+            assert_eq!(
+                rows,
+                vec![tonk_schema::RosterAccount::new(&memberships[0], true)]
+            );
+        }
 
         // The creator's membership is stamped `founder`.
         let roles = crate::router::tests::content_member_roles(&state, &key).await;
