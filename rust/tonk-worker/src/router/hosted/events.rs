@@ -102,6 +102,7 @@ pub fn definitions() -> Value {
 pub struct Subscription {
     /// Derived from who subscribed and to what ([`subscription_id`]).
     pub id: String,
+    /// The space watched, as a DID.
     pub space: String,
     /// The handle, without `@` or `id:`.
     pub handle: String,
@@ -118,8 +119,11 @@ pub struct Subscription {
 /// An `events/subscribe` or `events/unsubscribe` request, checked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Request {
+    /// The space to watch.
     pub space: Did,
+    /// The handle, without `@` or `id:`.
     pub handle: String,
+    /// The callback URL deliveries go to.
     pub url: String,
     /// The signing secret; `events/unsubscribe` sends none.
     pub secret: Option<String>,
@@ -448,7 +452,9 @@ pub fn unix_ms() -> u64 {
 /// `challenge_failed` or `timeout`) and a message.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Refusal {
+    /// The category, sent as the error's `data.reason`.
     pub reason: String,
+    /// What went wrong, for the subscriber.
     pub message: String,
 }
 
