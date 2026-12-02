@@ -10098,6 +10098,62 @@ mod notebook_sequence_tests {
         assert_eq!(entries.len(), 2, "the other blocks stay: {entries:#?}");
     }
 
+    /// The `at` values of every row `query` returns, sorted: a field read
+    /// under `pick: :all` comes back as a list, any other as one value.
+    async fn ats(state: &AppState, repo: &str, query: &str) -> Vec<String> {
+        let mut ats: Vec<String> = rows(state, repo, query)
+            .await
+            .iter()
+            .filter_map(|row| row.get("at"))
+            .flat_map(|at| match at {
+                serde_json::Value::Array(items) => items.clone(),
+                other => vec![other.clone()],
+            })
+            .filter_map(|at| at.as_str().map(str::to_owned))
+            .collect();
+        ats.sort();
+        ats.dedup();
+        ats
+    }
+
+    /// A block entered twice in one notebook is positioned at its FIRST
+    /// entry there: the later entry is stray. Read under the default
+    /// `last` pick, the position would otherwise be the later one.
+    ///
+    /// Stray is per notebook. An entry in ANOTHER notebook under an
+    /// earlier key makes neither of this notebook's entries stray.
+    #[dialog_common::test]
+    async fn it_positions_a_twice_entered_block_at_its_first_entry_per_notebook() {
+        let (state, key) = notebook_space("test-notebook-stray-entry").await;
+        let repo = key.as_str();
+        seed(&state, repo, DUPLICATE_FIRST).await;
+
+        let stray = "block/stray-entry:\n  this: id:notebook/scratch/1\n  at: ?at\n";
+        let position = "block/position:\n  this: id:notebook/scratch/1\n  at: ?at\n";
+        assert_eq!(
+            ats(&state, repo, stray).await,
+            vec!["NZ".to_owned()],
+            "the later entry is stray"
+        );
+        assert_eq!(
+            ats(&state, repo, position).await,
+            vec!["N1".to_owned()],
+            "the block sits at its first entry, not the stray one"
+        );
+
+        seed(
+            &state,
+            repo,
+            "notebook/blocks!:\n  this: id:notebook/other\n  block: {A1: id:notebook/scratch/1}\n",
+        )
+        .await;
+        assert_eq!(
+            ats(&state, repo, stray).await,
+            vec!["NZ".to_owned()],
+            "an earlier entry in another notebook makes no entry of this one stray"
+        );
+    }
+
     /// A block inserted after a twice-entered block lands after the entry
     /// the PAGE shows, which is the first one in key order.
     ///

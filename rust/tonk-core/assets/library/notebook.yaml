@@ -114,6 +114,22 @@ concept!: &block/stray-entry
       as: text
       pick: :all
 
+#
+# Both entries are read through the BLOCK, never through the notebook: the
+# second read names its notebook `?other` and the two are compared after,
+# rather than sharing one variable. Shared, the first read binds the
+# notebook and the second then scans that notebook's whole sequence for
+# the block's entries, since a scan with the entity bound reads every fact
+# of the entity. Dialog evaluates this body once per block, so a
+# structural commit read the notebook once per block, quadratic in its
+# size: over a second to add a block at 512 blocks. Read with only the
+# block bound, each scan is the block's own entries.
+#
+# The comparison is `<=` and `>=` rather than `==`, because `==` also
+# BINDS: the planner would run it as soon as one side is known, bind
+# `?other` to the notebook, and scan the notebook again. Two entities are
+# `<=` and `>=` each other exactly when they are the same entity (both
+# order by their encoding), and neither can bind.
 rule!:
   description: A block's entry is stray when another of its entries sorts first.
   assert: block/stray-entry
@@ -121,11 +137,19 @@ rule!:
     - assert: notebook/blocks
       where:
         this: ?notebook
-        block: {?first: ?this}
+        block: {?at: ?this}
     - assert: notebook/blocks
       where:
-        this: ?notebook
-        block: {?at: ?this}
+        this: ?other
+        block: {?first: ?this}
+    - assert: "<="
+      where:
+        of: ?other
+        with: ?notebook
+    - assert: ">="
+      where:
+        of: ?other
+        with: ?notebook
     - assert: "<"
       where:
         of: ?first
