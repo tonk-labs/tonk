@@ -1036,6 +1036,12 @@ fn node_json(node: &HtmlNode) -> serde_json::Value {
 /// An event bound on an instance, as the page posts it: its kind, the
 /// command and each field, a value of the row written in the notation,
 /// or a path into the live event the page reads when it fires.
+///
+/// INTERIM-EVENTS: tonk's own event shape, kept until dialog-html's wire
+/// contract carries events itself (a binding id the worker issues, the
+/// page sending back only that id and what it read off the event, the
+/// worker building the command). Then this and the page's
+/// `bound_event`/`command_text` go.
 fn posted(event: &dialog_notation::Posted) -> serde_json::Value {
     use dialog_notation::Given;
     let fields: Vec<serde_json::Value> = event

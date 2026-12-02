@@ -742,6 +742,13 @@ fn bind_events(view: &LiveView, element: &Element, node: &serde_json::Value) {
 /// command, its fields filled from the row or from the live event, as a
 /// notation cell read after the view cell. What it writes comes back to
 /// the view as the worker's ops.
+///
+/// INTERIM-EVENTS: the event is posted in tonk's own shape, as notation
+/// text built here and evaluated with the notebook's cells. It goes when
+/// dialog-html's wire contract carries events: the page then sends back
+/// only the binding id the worker issued and what it read off the event,
+/// and the worker builds the command (see `posted` in tonk-analyzer's
+/// `notation/tour.rs`).
 fn listen(view: &LiveView, kind: &str) {
     let root = view.root.clone();
     let context = view.context.clone();
