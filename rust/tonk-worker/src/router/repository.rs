@@ -17899,6 +17899,29 @@ attribute!: &probe/next
             .expect("the component is shipped");
         upgrade_notebook_component(&shipped, &with_a_changed_rule(&shipped)).await;
     }
+
+    /// The notebook component as main shipped it before its rules were
+    /// reshaped: the stray-entry check joined a block's two entries on one
+    /// notebook, and an inserted block's position was part of
+    /// `block/position`'s recursion.
+    const NOTEBOOK_BEFORE_RULE_SHAPE: &str =
+        include_str!("../../tests/fixtures/notebook-before-rule-shape.yaml");
+
+    /// A space that installed the notebook with the rules main shipped
+    /// before the reshape moves to the reshaped rules: the old-only rules
+    /// are withdrawn, the reshaped ones installed, the notebook kept as it
+    /// was, and an insert typed after the upgrade lands where it was typed.
+    #[dialog_common::test]
+    async fn upgrading_the_notebook_from_the_rules_before_the_reshape_keeps_its_notebook() {
+        let shipped = fetch_library_document(NOTEBOOK_SOURCE)
+            .await
+            .expect("the component is shipped");
+        assert_ne!(
+            shipped, NOTEBOOK_BEFORE_RULE_SHAPE,
+            "the shipped notebook is the reshaped one"
+        );
+        upgrade_notebook_component(NOTEBOOK_BEFORE_RULE_SHAPE, &shipped).await;
+    }
 }
 
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
