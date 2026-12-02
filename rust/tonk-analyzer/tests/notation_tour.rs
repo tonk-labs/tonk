@@ -352,10 +352,14 @@ async fn the_tour_card_is_kept_as_ops_a_page_applies() {
     );
 }
 
-/// A fact kept in `session:`, on the branch's overlay and never
-/// committed, reaches a watched view through its frames alone.
+/// A fact of a concept declared `in: :session`, written through a plain
+/// branch transaction, lands on the primary (a branch transaction does
+/// not route by layer) and is drawn by a watched view through its frames
+/// alone. It does not show a fact kept off the tree: the worker writes
+/// through the branch's stack, whose `session:` layer a watched view does
+/// not read today.
 #[dialog_common::test]
-async fn a_session_fact_reaches_a_watched_view() {
+async fn a_session_declared_fact_written_on_the_branch_is_drawn() {
     let (operator, profile) = test_session_with_peer().await;
     let repo = test_repo(&operator, &profile).await;
     let branch = repo
@@ -405,6 +409,7 @@ async fn a_session_fact_reaches_a_watched_view() {
         first.first(),
         Some(&serde_json::json!({ "op": "begin", "version": 2 }))
     );
+    let committed = branch.revision();
     let written = evaluate_on_branch(
         &branch,
         &Cell {
@@ -436,5 +441,10 @@ async fn a_session_fact_reaches_a_watched_view() {
             .iter()
             .any(|op| op["op"] == "create" && op["node"]["text"] == "kept for the session"),
         "the session fact is drawn: {moved:#?}"
+    );
+    assert_ne!(
+        branch.revision(),
+        committed,
+        "a branch transaction commits the session-declared fact"
     );
 }
