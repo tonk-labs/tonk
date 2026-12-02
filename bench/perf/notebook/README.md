@@ -120,3 +120,27 @@ The measurements use the same native site workload, host, Cargo test profile, an
 [Day-ten individual busy-paragraph stage timings](busy-save-profile.csv) and [all daily uninstrumented measurements](save-latency-frontiers.csv).
 
 The individual save at the whole-day p95 in each instrumented run targeted the busy paragraph. In the earlier code it took 159.2 ms, including 99.5 ms applying the edit and 29.1 ms normalizing the merged heads. With the updated code it took 86.5 ms, including 48.7 ms and 0.04 ms respectively.
+
+## Reusing the version observed by concurrent writers
+
+The seed-731 concentrated workload on `a49f39d821` produced 94 saves to the first paragraph on day ten. Only 20 saves still had that paragraph's current heads. For the other 74, one to six edits to the paragraph had already landed in the same round. The following means come from a single instrumented run on arm64 macOS 27.0.1, Rust 1.99.1, using the repository Cargo test profile.
+
+| Original base on the busy paragraph | Saves | Construct historical fork | Apply and commit edit | Merge into current document | Entire save |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Current | 20 | — | 1.32 ms | — | 35.15 ms |
+| Stale | 74 | 29.73 ms | 1.92 ms | 2.68 ms | 67.59 ms |
+
+The construction timer includes testing the current heads and calling `fork_at`. The current-base edit timer also includes testing the heads and switching the actor. The entire save additionally includes branch validation and persistence. [Stage timings for all 200 day-ten saves](stale-edit-profile.csv)
+
+The change in `489f0d7b38` retains the serialized cell buffer already read for an identified edit when its heads exactly match the requested version. A later stale edit first validates its heads against the branch-visible document. If the same heads and format are cached, it loads those bytes, applies the gesture with its deterministic actor, and merges the result. On a miss it reconstructs the historical fork. The process retains up to 16 buffers of at most 256 KiB each. Cells with queued dependencies or more than 32 heads bypass admission. Restarting a process clears the cache. Separate CLI processes therefore cannot share a warmed base.
+
+Day-ten p95 from fresh, uninstrumented ten-workday runs follows. Both revisions used the same host, Cargo test profile and seed. Each Automerge run has its own exact-text replay on a fresh plain Dialog site. The percentage change compares Automerge to its pre-cache measurement. The daily checkpoint reads verified all twelve blocks after reopening each site.
+
+| Pattern | Run | Automerge before | Automerge after | Change | Plain Dialog before | Plain Dialog after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Concentrated | 1 | 66.7 ms | 46.5 ms | -30.3% | 14.5 ms | 14.5 ms |
+| Concentrated | 2 | 71.9 ms | 49.1 ms | -31.7% | 13.9 ms | 14.4 ms |
+| Uniform | 1 | 17.2 ms | 19.2 ms | +11.5% | 6.5 ms | 11.8 ms |
+| Uniform | 2 | 23.1 ms | 18.8 ms | -18.5% | 9.3 ms | 8.3 ms |
+
+[All daily matched measurements](save-latency-cached-bases.csv). The 51 native document tests include a regression comparing a cold fork with a cached retry, verifying identical change hashes and rejecting heads absent from the receiving document. The ten-replica fuzz test passed 128 seeds of 100 edits and a 2,000-edit history at seed 731. The native site workload exercises the cache across saves in one process. Browser and hosted MCP round-trip latency remain unmeasured.
