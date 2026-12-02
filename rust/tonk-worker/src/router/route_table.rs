@@ -70,8 +70,12 @@ const ROUTES: &[&str] = &[
     "/api/repository/{repo}/branch/{branch}/sync/push",
     "/api/repository/{repo}/branch/{branch}/sync/status",
     "/api/repository/{repo}/branch/{branch}/transact",
+    // Read the capability proved by the local delegation chain.
+    "/api/repository/{repo}/effective-role",
     "/api/repository/{repo}/invite",
     "/api/repository/{repo}/invites",
+    // Return a recovered secret to the caller without publishing it as a fact.
+    "/api/repository/{repo}/invites/{target_cid}/copy",
     "/api/repository/{repo}/invites/{target_cid}/revoke",
     "/api/repository/{repo}/remote",
     "/api/site",
