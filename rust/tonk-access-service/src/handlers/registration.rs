@@ -42,14 +42,15 @@ impl crate::email::EmailSender for MaybeEmail {
         &self,
         email: &str,
         link: &str,
+        ttl_seconds: u64,
     ) -> Result<(), crate::email::EmailError> {
         match self {
-            Self::Ready(resend) => resend.send_activation(email, link).await,
+            Self::Ready(resend) => resend.send_activation(email, link, ttl_seconds).await,
             Self::Missing(reason) => Err(crate::email::EmailError::Send(reason.clone())),
             Self::Inbox(inbox, _) if super::test_inbox::reserved(email) => {
                 super::test_inbox::record(inbox, email, link).await
             }
-            Self::Inbox(_, sender) => sender.send_activation(email, link).await,
+            Self::Inbox(_, sender) => sender.send_activation(email, link, ttl_seconds).await,
         }
     }
 }
@@ -73,6 +74,9 @@ pub async fn handle(body: &[u8], req: &Request, env: &Env) -> worker::Result<Res
                 Some(RegistrationCommand::Resend) => AccessOperation::Resend,
                 Some(
                     RegistrationCommand::ProviderAdd
+                    | RegistrationCommand::CustodyAdd
+                    | RegistrationCommand::CreateSpace
+                    | RegistrationCommand::CreatedSpaces
                     | RegistrationCommand::Suspend
                     | RegistrationCommand::Resume
                     | RegistrationCommand::Archive,
@@ -138,7 +142,7 @@ async fn replicate_verdicts(answer: &crate::registration::Answer, env: &Env) {
         Answer::Customer(receipt) => receipt.customer.as_str().to_string(),
         // The operator commands answer nothing; their consumer rides
         // out the cached verdict's validity instead.
-        Answer::Done => return,
+        Answer::Done | Answer::CreatedSpaces(_) => return,
     };
     let kv = servability_kv(env);
     let now = Date::now().as_millis() / 1_000;

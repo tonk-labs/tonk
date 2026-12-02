@@ -48,7 +48,7 @@ claude
    `$PREVIEW/authorize`, which hands off to `/settings/agent`.
 2. Sign in with the passkey. Create or pick the agent, select the space and an
    access level (read, or read and write), and approve. The browser returns to
-   Claude Code's callback and `/mcp` shows the server connected with 4 tools.
+   Claude Code's callback and `/mcp` shows the server connected.
 3. Ask: "List my Tonk spaces." Expect `tonk_list_spaces` to return the agent
    space marked `home: true` and the granted space with its name and access level.
 4. Ask: "In <space>, list the concepts." Expect `tonk_query` with that space
@@ -107,3 +107,26 @@ hosted::mcp`.
   `tonk-mcp-worker-staging` and `tonk-mcp-worker` before the access service
   and bind them as `MCP_WORKER`; the deploy then checks that `/mcp` answers an
   unauthenticated request with 401.
+
+
+## Chat-scoped guests
+
+Use the access-service origin plus `/mcp/guest` as the custom MCP URL
+in ChatGPT, with OAuth and dynamic client registration. The code exchange
+does not require a Tonk account. This endpoint accepts passlinks issued by
+that access service. The join receipt shows the space and access level and
+offers Leave. A new chat starts with no space access. Replacing a guest
+connection or letting its 24-hour credential expire requires joining again.
+
+Run the packaged acceptance test from `tests/e2e/hosted-agent` against a
+PR preview with a test inbox:
+
+```sh
+TONK_E2E_ORIGIN=https://<preview-host> node --test --test-timeout=420000 guest.test.mjs
+```
+
+The test drives a real owner through the browser and supplies ChatGPT-style
+chat metadata through an MCP client. To verify ChatGPT itself, connect the
+preview endpoint, give one chat a preview write passlink, then ask a second
+chat on that connection to read and edit the same space using only its DID.
+Return to the first chat, select Leave on the receipt, and repeat both calls.

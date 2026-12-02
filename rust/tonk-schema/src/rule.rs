@@ -148,11 +148,11 @@ mod tests {
         let induces: dialog_corpus::Relation = "dialog.rule/induces".parse().unwrap();
         assert!(instructions.iter().any(|i| matches!(
             i,
-            Instruction::Assert(a, dialog_corpus::Pick::All) if a.the == source && a.of == this
+            Instruction::Assert(a, dialog_corpus::Cardinality::Many) if a.the == source && a.of == this
         )));
         assert!(instructions.iter().any(|i| matches!(
             i,
-            Instruction::Assert(a, dialog_corpus::Pick::All) if a.the == induces && a.of == this
+            Instruction::Assert(a, dialog_corpus::Cardinality::Many) if a.the == induces && a.of == this
         )));
 
         let _ = Cardinality::One; // keep the shared import used across cfgs
@@ -181,5 +181,41 @@ mod tests {
         );
         let decoded = DeductiveRule::decode(&deductive.encode()).expect("decodes");
         assert_eq!(decoded.this(), deductive.this());
+    }
+
+    /// A rule reading a concept's optional attribute decodes to the rule
+    /// it was stored as. `profile.yaml`'s "An onboarding account a real
+    /// one replaced is retired" reads `account/onboarding`'s optional
+    /// `retired-at`; a commit refuses it as forged when its decoded body
+    /// hashes to another entity.
+    #[dialog_common::test]
+    fn it_round_trips_a_rule_that_reads_an_optional_attribute() {
+        let with_optional: ConceptDescriptor = serde_json::from_value(serde_json::json!({
+            "with": {
+                "minted": { "the": "io.gozala.seed/minted", "as": "Text", "cardinality": "one" },
+                "retired": {
+                    "the": "io.gozala.seed/retired",
+                    "as": "Text",
+                    "cardinality": "one",
+                    "optional": true
+                }
+            }
+        }))
+        .expect("descriptor parses");
+        let mut terms = dialog_query::Parameters::default();
+        terms.insert("this".into(), Term::<Entity>::var("this").into());
+        terms.insert("minted".into(), Term::<String>::var("tag").into());
+        terms.insert("retired".into(), Term::<String>::var("retired").into());
+        let premise = dialog_query::Premise::Assert(dialog_query::Proposition::Concept(
+            dialog_query::ConceptQuery {
+                terms,
+                predicate: with_optional,
+            },
+        ));
+        let deductive = DeductiveRule::new(descriptor("io.gozala.pong"), vec![premise])
+            .expect("deductive compiles");
+        let decoded = DeductiveRule::decode(&deductive.encode()).expect("decodes");
+        assert_eq!(decoded.this(), deductive.this());
+        assert_eq!(decoded.encode(), deductive.encode());
     }
 }

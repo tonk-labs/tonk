@@ -18,7 +18,8 @@ function attributes(object = {}) {
   });
 }
 function fixture(kind) {
-  const name = attributes({ value: 'Ada', defaultValue: 'Ada', focus() {} });
+  // `dataset.was` is the saved name, as focusing the field records it.
+  const name = attributes({ value: 'Ada', defaultValue: 'Ada', dataset: { was: 'Ada' }, focus() {} });
   const error = { textContent: '', hidden: true };
   const submit = { disabled: false };
   const form = attributes({
@@ -31,10 +32,12 @@ function fixture(kind) {
     isConnected: true,
     querySelector: selector => selector.includes('error') ? error : selector.includes('dialog') ? { close() {} } : form,
     querySelectorAll: () => [submit],
+    receipts: [],
+    receipt(words) { this.receipts.push(words); },
   });
   let pending;
   self.create = form => { pending = method('space-create', 'create')(self, form); };
-  self.profileNameSave = (form, name) => { pending = method('account-settings', 'profile-name-save')(self, form, name); };
+  self.profileNameSave = (form, name, was) => { pending = method('account-settings', 'profile-name-save')(self, form, name, was); };
   const event = { target: form, prevented: false, stopped: false,
     preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
   return { self, form, name, error, submit, event, pending: () => pending,
@@ -95,17 +98,27 @@ test('unchanged display name is a no-op and a subsequent edit can submit', async
   const f = fixture('rename');
   const b = bridge({ status: 'renamed' });
   f.run();
-  assert.equal(f.submit.disabled, false);
   assert.equal(f.pending(), undefined);
   assert.ok(f.event.prevented && f.event.stopped);
   f.name.value = 'Grace';
   f.run();
-  assert.equal(f.submit.disabled, true);
+  assert.equal(f.form.getAttribute('aria-busy'), 'true');
   await f.pending();
   assert.equal(b.calls(), 1);
-  assert.equal(f.name.defaultValue, 'Grace');
-  assert.equal(f.submit.disabled, false);
+  assert.equal(f.name.dataset.was, 'Grace');
+  assert.deepEqual(f.self.receipts, [['changed your name to', 'Grace']]);
   assert.notEqual(f.form.getAttribute('aria-busy'), 'true');
+});
+
+test('an empty display name keeps the name you had and says so', () => {
+  const f = fixture('rename');
+  bridge({ status: 'renamed' });
+  f.name.value = '   ';
+  f.run();
+  assert.equal(f.pending(), undefined);
+  assert.equal(f.name.value, 'Ada');
+  assert.equal(f.error.textContent, 'Your name can’t be empty.');
+  assert.equal(f.name.getAttribute('aria-invalid'), 'true');
 });
 
 for (const kind of ['create', 'rename']) {
@@ -118,12 +131,12 @@ for (const kind of ['create', 'rename']) {
       });
       f.run();
       f.run();
-      assert.equal(f.submit.disabled, true);
+      if (kind === 'create') assert.equal(f.submit.disabled, true);
       await f.pending();
       assert.equal(b.calls(), 1, 'repeat submits are blocked');
       assert.equal(b.cancelled(), 1);
       assert.equal(f.name.value, 'Grace');
-      assert.equal(f.submit.disabled, false);
+      if (kind === 'create') assert.equal(f.submit.disabled, false);
       assert.notEqual(f.form.getAttribute('aria-busy'), 'true');
       assert.ok(f.error.textContent);
       if (failure === 'receipt') assert.equal(f.error.textContent, 'Please try again.');
@@ -136,3 +149,97 @@ for (const kind of ['create', 'rename']) {
     });
   }
 }
+
+function duplicateFixture(names = ['Original', 'copy of Original', 'Copy of Original 2']) {
+  const f = fixture('create');
+  f.self.setAttribute('data-space-duplicate', '');
+  f.form.elements.open.value = 'false';
+  f.form.elements.copyFrom = { value: 'did:key:source' };
+  f.name.maxLength = 100;
+  f.name.select = () => {};
+  f.form.reset = () => { f.name.value = f.name.defaultValue; };
+  f.events = [];
+  const sheet = { querySelectorAll: () => names.map(textContent => ({ textContent })) };
+  const row = { querySelector: () => ({ textContent: 'Original' }) };
+  const hub = {
+    receipt: words => f.events.push(['receipt', words]),
+    waiting: (_button, word) => { f.events.push(['waiting', word]); return () => f.events.push(['ready']); },
+  };
+  f.self.closest = selector => selector === '[data-spaces-sheet]' ? sheet : selector === '.hub-row' ? row : hub;
+  f.dialog = { show() {}, close: () => f.events.push(['closed']) };
+  f.self.querySelector = selector => selector.includes('error') ? f.error : selector.includes('dialog') ? f.dialog : f.form;
+  f.self.made = detail => f.events.push(['made', detail]);
+  return f;
+}
+
+test('duplicate suggests an unused numbered name and clears old validation', () => {
+  const f = duplicateFixture();
+  f.name.setAttribute('aria-invalid', 'true');
+  globalThis.requestAnimationFrame = callback => callback();
+  method('space-create', 'open')(f.self);
+  assert.equal(f.name.value, 'Copy of Original 3');
+  assert.equal(f.name.hasAttribute('aria-invalid'), false);
+  const long = duplicateFixture(['Copy of Or', 'Copy of  2']);
+  long.name.maxLength = 10;
+  method('space-create', 'open')(long.self);
+  assert.equal(long.name.value, 'Copy of  3');
+  assert.equal(long.name.value.length, 10);
+});
+
+test('duplicate rejects empty and existing names before dispatch', () => {
+  const f = duplicateFixture();
+  for (const name of ['   ', ' COPY OF ORIGINAL 2 ']) {
+    f.name.value = name;
+    f.run();
+    assert.equal(f.pending(), undefined);
+    assert.equal(f.name.getAttribute('aria-invalid'), 'true');
+    assert.ok(f.error.textContent);
+  }
+});
+
+test('duplicate preserves a failed name, retries once, and opens the new row without navigation', async () => {
+  const f = duplicateFixture();
+  f.name.value = ' My copy ';
+  const failed = bridge({ status: 'failed', detail: 'Source is still downloading.' });
+  f.run();
+  f.run();
+  await f.pending();
+  assert.equal(failed.calls(), 1);
+  assert.equal(f.name.value, 'My copy');
+  assert.equal(f.error.textContent, 'Source is still downloading.');
+  assert.equal(f.self.hasAttribute('busy'), false);
+  assert.ok(!f.events.some(event => event[0] === 'closed'));
+  const success = bridge({ status: 'created', detail: '/space/did:key:copy' });
+  window.tonk.navigate = () => assert.fail('duplicating must keep the hub open');
+  f.run();
+  f.run();
+  await f.pending();
+  assert.equal(success.calls(), 1);
+  assert.equal(success.sent().open, 'false');
+  assert.equal(success.sent().copyFrom, 'did:key:source');
+  assert.equal(success.sent().name, 'My copy');
+  assert.equal(success.cancelled(), 1);
+  assert.equal(f.error.textContent, '');
+  assert.deepEqual(f.events.slice(-5), [
+    ['waiting', 'duplicating'], ['closed'], ['receipt', ['made', 'My copy']],
+    ['made', '/space/did:key:copy'], ['ready'],
+  ]);
+});
+
+test('persistent agent setup opens the shared prompt and restores focus when closed', () => {
+  let focus;
+  const toggle = attributes({ focus() { focus = 'toggle'; } });
+  const title = { focus() { focus = 'title'; } };
+  const controls = { '[data-start-toggle]': toggle, '#start-title': title };
+  const hub = { querySelector: selector => controls[selector] };
+  const setup = method('hub-discover', 'start-setup');
+
+  setup(hub, true);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(focus, 'title');
+  setup(hub, false);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(focus, 'toggle');
+  assert.match(library, /data-start-toggle aria-expanded="false" aria-controls="agent-setup"/);
+  assert.match(library, /id="agent-setup" data-start-sheet/);
+});

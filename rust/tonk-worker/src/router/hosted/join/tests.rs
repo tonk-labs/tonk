@@ -17,6 +17,15 @@ pub(crate) async fn invite(
     command: &[&str],
     expires: Option<Timestamp>,
 ) -> Invite {
+    invite_at(space, command, expires, &remote()).await
+}
+
+async fn invite_at(
+    space: &Ed25519Signer,
+    command: &[&str],
+    expires: Option<Timestamp>,
+    remote: &url::Url,
+) -> Invite {
     let seed: [u8; 32] = rand::random();
     let key = Ed25519Signer::import(&seed).await.unwrap();
     let mut root = DelegationBuilder::new()
@@ -29,12 +38,12 @@ pub(crate) async fn invite(
                 .map(|segment| (*segment).to_owned())
                 .collect(),
         )
-        .meta(tonk_invite::home_address_meta(&remote()));
+        .meta(tonk_invite::home_address_meta(remote));
     if let Some(expires) = expires {
         root = root.expiration(expires);
     }
     let chain = DelegationChain::new(root.try_build().await.unwrap());
-    Invite::new(chain, InviteAudience::Open { seed }, Some(remote()))
+    Invite::new(chain, InviteAudience::Open { seed }, Some(remote.clone()))
         .await
         .unwrap()
 }
@@ -234,18 +243,155 @@ fn shortcuts_expand_only_on_tonk_origins_and_the_served_one() {
 }
 
 #[dialog_common::test]
-fn the_join_tool_is_the_models_and_the_accept_tool_the_cards() {
+fn direct_join_records_access_and_the_receipt_offers_leave() {
     let tools = tools();
     let join = tools.iter().find(|tool| tool["name"] == JOIN).unwrap();
     assert_eq!(join["_meta"]["ui"]["resourceUri"], CARD_URI);
-    assert_eq!(join["annotations"]["readOnlyHint"], true);
+    assert_eq!(join["annotations"]["readOnlyHint"], false);
     let accept = tools.iter().find(|tool| tool["name"] == ACCEPT).unwrap();
     assert_eq!(accept["_meta"]["ui"]["visibility"], json!(["app"]));
     assert_eq!(accept["_meta"]["openai/visibility"], "private");
     assert_eq!(accept["annotations"]["readOnlyHint"], false);
     assert_eq!(accept["annotations"]["destructiveHint"], false);
-    let card = read_resource(CARD_URI).unwrap();
+    let card = read_resource(CARD_URI, "https://tonk.example").unwrap();
     let text = card["contents"][0]["text"].as_str().unwrap();
-    assert!(text.contains(ACCEPT), "the card calls the accept tool");
-    assert!(read_resource("ui://tonk/other").is_none());
+    assert!(
+        text.contains("tonk_leave_space"),
+        "the receipt offers Leave"
+    );
+    assert!(read_resource("ui://tonk/other", "https://tonk.example").is_none());
+}
+
+#[dialog_common::test]
+fn it_wears_the_in_agent_stylesheet_and_loads_only_fonts() {
+    let card = read_resource(CARD_URI, "https://tonk.example/").unwrap();
+    let content = &card["contents"][0];
+    let text = content["text"].as_str().unwrap();
+    assert!(!text.contains(super::super::in_agent::MARK));
+    assert!(
+        text.contains("--tonk-text:"),
+        "the shared tokens are inlined"
+    );
+    assert!(text.contains("https://tonk.example/in-agent/fonts/"));
+    assert_eq!(content["_meta"]["ui"]["csp"]["connectDomains"], json!([]));
+    assert_eq!(
+        content["_meta"]["ui"]["csp"]["resourceDomains"],
+        json!(["https://tonk.example"])
+    );
+    assert_eq!(
+        content["_meta"]["openai/widgetCSP"]["resource_domains"],
+        json!(["https://tonk.example"])
+    );
+}
+
+#[dialog_common::test]
+fn it_names_each_disc_and_draws_no_spinner() {
+    let text = CARD;
+    for state in ["saving", "broken"] {
+        assert!(
+            !text.contains(&format!("data-state=\"{state}\"")),
+            "a disc is drawn {state}"
+        );
+    }
+    assert!(!text.contains("@keyframes"), "the card animates a spinner");
+    for disc in text.split("class=\"tonk-disc\"").skip(1) {
+        let tag = disc.split_once('>').unwrap().0;
+        assert!(
+            tag.contains("role=\"img\""),
+            "a disc is not an image: {tag}"
+        );
+        assert!(tag.contains("aria-label="), "a disc is not named: {tag}");
+    }
+}
+
+#[cfg(all(feature = "integration-tests", not(target_arch = "wasm32")))]
+#[dialog_common::test]
+async fn a_guest_redeems_a_passlink_without_an_account() {
+    use dialog_common::helpers::Provisionable as _;
+    use dialog_effects::storage::Directory;
+    use tonk_access_service::helpers::AccessServiceAddress;
+
+    let service = AccessServiceAddress::start(Default::default())
+        .await
+        .unwrap();
+    let remote = url::Url::parse(&service.address.ucan_endpoint()).unwrap();
+    let space = Ed25519Signer::generate().await.unwrap();
+    service
+        .address
+        .provision_subject(space.did().as_ref())
+        .await
+        .unwrap();
+    let base = format!("/api/repository/{}/branch/main", space.did());
+    let directory = || {
+        Directory::At(
+            std::env::temp_dir()
+                .join(format!("guest-test-{}", rand::random::<u64>()))
+                .to_string_lossy()
+                .into_owned(),
+        )
+    };
+    let post = |path: &str, document: &str| {
+        Request::post(format!("{base}/{path}"))
+            .header(header::CONTENT_TYPE, "text/plain")
+            .body(Body::from(document.to_owned()))
+            .unwrap()
+    };
+
+    for (command, writable) in [(&[][..], true), (&["use", "get"][..], false)] {
+        let invite = invite_at(&space, command, None, &remote).await;
+        let link = invite
+            .to_url(&remote.origin().ascii_serialization())
+            .unwrap();
+        let offer = read_link(&link, None).await.unwrap();
+        assert!(
+            GuestGrant::redeem(
+                &offer,
+                &url::Url::parse("https://other.example/ucan/").unwrap()
+            )
+            .await
+            .is_err()
+        );
+        let (guest, receipt) = GuestGrant::from_link(&link, &remote).await.unwrap();
+        assert_eq!(receipt["guest"], true);
+        assert_eq!(receipt["access"], if writable { "write" } else { "read" });
+        let stored = serde_json::to_vec(&guest).unwrap();
+        let guest: GuestGrant = serde_json::from_slice(&stored).unwrap();
+        let note = "guest-note!:\n  this: urn:guest:shared\n  title: \"shared note\"\n";
+        if writable {
+            guest.run(true, "attribute!: &guest-title\n  description: Title\n  the: \"guest.test/title\"\n  as: text\nconcept!: &guest-note\n  description: Note\n  with:\n    title: guest-title\n").await.unwrap();
+            guest.run(true, note).await.unwrap();
+        } else {
+            assert!(guest.run(true, note).await.is_err());
+        }
+        let found = guest
+            .run(false, "guest-note:\n  title: ?title\n")
+            .await
+            .unwrap();
+        assert!(found["matches_after"].to_string().contains("shared note"));
+        let other = GuestGrant::redeem(&offer, &remote).await.unwrap();
+        assert_ne!(guest.chains[0].audience(), other.chains[0].audience());
+        let peer = guest.open(directory()).await.unwrap();
+        let pull = peer.call(post("sync/pull", "")).await;
+        assert!(pull.status().is_success(), "guest pull: {}", pull.status());
+        let doc = format!(
+            "attribute!: &guest-{}\n  description: Guest test\n  the: \"guest.test/{}\"\n  as: text",
+            if writable { "one" } else { "two" },
+            if writable { "one" } else { "two" }
+        );
+        let edit = peer.call(post("evaluate?transact=true", &doc)).await;
+        assert!(
+            edit.status().is_success(),
+            "guest local edit: {}",
+            edit.status()
+        );
+        let push = peer.call(post("sync/push", "")).await;
+        assert_eq!(
+            push.status().is_success(),
+            writable,
+            "guest push: {}",
+            push.status()
+        );
+        peer.close().await;
+    }
+    service.stop().await.unwrap();
 }

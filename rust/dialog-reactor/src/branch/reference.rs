@@ -45,6 +45,10 @@ pub struct Upgraded {
     pub definitions: tonk_schema::upgrade::DefinitionsUpgraded,
     /// The rules re-installed.
     pub rules: dialog_repository::RulesUpgraded,
+    /// Why re-installing the rules failed, when it did on a branch whose
+    /// storage needed no move: the branch opens, and is written, as it
+    /// stands.
+    pub rules_failed: Option<String>,
 }
 
 /// Move what an earlier release stored in `branch` to the shape this
@@ -102,6 +106,7 @@ where
         storage,
         definitions,
         rules,
+        rules_failed: None,
     })
 }
 
@@ -241,6 +246,14 @@ impl<'a> BranchReference<'a> {
     /// cause like an unreachable remote would otherwise repeat on every
     /// read. Schedules a poll when it commits.
     ///
+    /// A branch whose layout needs no move still has its rules upgraded,
+    /// once per branch per process: rules an earlier dialog release
+    /// stored in this layout can stand under an identity this release no
+    /// longer gives them. That run takes the lock, reads every rule body
+    /// on the branch, and commits only when a rule moved; a failure of it
+    /// is returned in [`Upgraded::rules_failed`], not as an error, so the
+    /// branch is still read and written.
+    ///
     /// Every commit through the reactor runs this first (see
     /// [`crate::transaction::Commit`]), since a commit into a tree laid
     /// out the earlier way is refused; a read does not need it, and the
@@ -266,24 +279,103 @@ impl<'a> BranchReference<'a> {
         // Without the lock first: a branch already moved, or one with
         // nothing to move, is the common case, and a read that only
         // asks must not wait on a writer holding the lock.
-        if session.state.migration_claimed() || !needs_migration().await? {
+        if !session.state.migration_claimed() && needs_migration().await? {
+            // Under the lock: a caller arriving while the migration runs
+            // waits here, and then finds it has run.
+            let _transacting = session.state.transactor().lock().await;
+            if !session.state.migration_claimed() && needs_migration().await? {
+                // Claimed only now: a branch with nothing to move stays
+                // open to a later head that has.
+                session.state.claim_migration();
+                session.state.claim_rules_upgrade();
+                session.state.set_migrating(true);
+                let outcome = migrate_branch(branch, env).await;
+                session.state.set_migrating(false);
+                let upgraded = outcome?;
+                self.reactor().schedule_poll(Arc::clone(&session.state));
+                return Ok(Some(upgraded));
+            }
+        }
+        // A tree already in this release's layout can still hold rules an
+        // earlier dialog release stored under an identity this one no
+        // longer gives them: 0.5.0 wrote this layout, and a later release
+        // gave some of its rules other identities (dialog-db#932). Such a
+        // rule is inert until [`Branch::upgrade_rules`] re-installs it, and
+        // dialog says nothing of when that is owed, so it runs once per
+        // branch per process whatever the layout.
+        if session.state.rules_upgrade_claimed() {
             return Ok(None);
         }
-        // Under the lock: a caller arriving while the migration runs
-        // waits here, and then finds it has run.
         let _transacting = session.state.transactor().lock().await;
-        if session.state.migration_claimed() || !needs_migration().await? {
+        if session.state.rules_upgrade_claimed() {
             return Ok(None);
         }
-        // Claimed only now: a branch with nothing to move stays open to a
-        // later head that has.
-        session.state.claim_migration();
-        session.state.set_migrating(true);
-        let outcome = migrate_branch(branch, env).await;
-        session.state.set_migrating(false);
-        let upgraded = outcome?;
-        self.reactor().schedule_poll(Arc::clone(&session.state));
-        Ok(Some(upgraded))
+        session.state.claim_rules_upgrade();
+        Ok(self.upgrade_rules_locked(&session, env).await)
+    }
+
+    /// Re-install the rules a pull brought under an identity an earlier
+    /// dialog release gave them. A replica still on that release can
+    /// write such a rule after this one upgraded its own, and a pull
+    /// brings it in inert. Call it after a pull that moved the head: it
+    /// reads every rule body on the branch, and commits only when one
+    /// moved. `None` when nothing moved and nothing was left behind.
+    pub async fn upgrade_pulled_rules<Env>(
+        &self,
+        env: &Env,
+    ) -> Result<Option<Upgraded>, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + CommitProvider,
+    {
+        let session = self.acquire(env).await?;
+        // A pull that left the head where the last upgrade read it brought
+        // no rule in: one comparison, no lock.
+        if session
+            .state
+            .rules_checked_at(&session.state.branch.revision())
+        {
+            return Ok(None);
+        }
+        let _transacting = session.state.transactor().lock().await;
+        Ok(self.upgrade_rules_locked(&session, env).await)
+    }
+
+    /// [`Branch::upgrade_rules`] on `session`'s branch, its transactor
+    /// lock held by the caller. A failure is reported in what it returns,
+    /// never raised: a commit runs this first, and a rule an earlier
+    /// release left must not keep the branch from being written.
+    async fn upgrade_rules_locked<Env>(
+        &self,
+        session: &BranchSession,
+        env: &Env,
+    ) -> Option<Upgraded>
+    where
+        Env: LoadProvider + BranchOpenProvider + CommitProvider,
+    {
+        let rules = match session.state.branch.upgrade_rules().perform(env).await {
+            Ok(rules) => rules,
+            Err(error) => {
+                return Some(Upgraded {
+                    storage: None,
+                    definitions: Default::default(),
+                    rules: Default::default(),
+                    rules_failed: Some(error.to_string()),
+                });
+            }
+        };
+        if rules.revision.is_some() {
+            self.reactor().schedule_poll(Arc::clone(&session.state));
+        }
+        session.state.rules_checked(session.state.branch.revision());
+        if rules == dialog_repository::RulesUpgraded::default() {
+            return None;
+        }
+        Some(Upgraded {
+            storage: None,
+            definitions: Default::default(),
+            rules,
+            rules_failed: None,
+        })
     }
 
     /// Whether [`migrate_once`](Self::migrate_once) would move anything,
@@ -378,7 +470,7 @@ impl<'a> BranchReference<'a> {
 mod tests {
     use super::ProfileUpgrade;
     use dialog_capability::Principal as _;
-    use dialog_corpus::{Entity, Pick, Relation, Statement, Update, Value};
+    use dialog_corpus::{Cardinality, Entity, Relation, Statement, Update, Value};
     use dialog_effects::storage::{Directory, Location};
     use dialog_peer::{Peer, PeerError, StepFuture};
     use dialog_repository::{Branch, Repository};
@@ -396,7 +488,7 @@ mod tests {
 
     impl Statement for Raw {
         fn assert(self, update: &mut impl Update) {
-            update.associate(self.the, self.of, self.is, Pick::Last);
+            update.associate(self.the, self.of, self.is, Cardinality::One);
         }
 
         fn retract(self, update: &mut impl Update) {

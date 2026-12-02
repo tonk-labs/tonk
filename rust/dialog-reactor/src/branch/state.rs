@@ -59,11 +59,45 @@ pub struct BranchState {
     /// call that found nothing to move does not set it.
     ///
     /// [`BranchReference::migrate_once`]: crate::BranchReference::migrate_once
+    /// Counts each settle that polled: one a write, a pull or an overlay
+    /// change scheduled. A reader that keeps something current from the
+    /// branch outside its subscriptions waits on it ([`Self::settled`]).
+    settled: tokio::sync::watch::Sender<u64>,
     migration_claimed: std::sync::atomic::AtomicBool,
     /// Whether that migration is running now: claimed, found needed, and
     /// not yet finished. A page asking whether to show an upgrade notice
     /// reads it.
     migrating: std::sync::atomic::AtomicBool,
+    /// Whether this process re-installed, or tried to, the rules an earlier
+    /// dialog release stored on this branch under another identity. See
+    /// [`BranchReference::migrate_once`].
+    ///
+    /// [`BranchReference::migrate_once`]: crate::BranchReference::migrate_once
+    rules_upgrade_claimed: std::sync::atomic::AtomicBool,
+    /// The head the last rule upgrade read. A pull that leaves the head
+    /// where it was brings no rule in, so the upgrade after it is skipped.
+    rules_checked_at: Mutex<Option<dialog_repository::Revision>>,
+    /// How many [`DeliveryHold`]s are alive. While any is, [`Self::deliver`]
+    /// sends nothing: evaluations go on and queue in each connection's
+    /// reader, and the last hold to drop delivers them as one net change.
+    holds: std::sync::atomic::AtomicUsize,
+}
+
+/// Keeps a branch's connections from being sent frames while it lives
+/// ([`BranchState::hold_delivery`]). For a branch passing through states
+/// no reader should see, such as one whose content is withdrawn ahead of a
+/// pull that brings it back: dropping the hold delivers what queued
+/// meanwhile, and rows withdrawn and restored in that time cancel out.
+#[must_use = "delivery resumes as soon as the hold is dropped"]
+pub struct DeliveryHold(Arc<BranchState>);
+
+impl Drop for DeliveryHold {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering;
+        if self.0.holds.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.0.deliver();
+        }
+    }
 }
 
 impl BranchState {
@@ -76,9 +110,20 @@ impl BranchState {
             provided: std::sync::atomic::AtomicBool::new(false),
             listeners: Mutex::new(Vec::new()),
             transactor: tokio::sync::Mutex::new(()),
+            settled: tokio::sync::watch::channel(0).0,
             migration_claimed: std::sync::atomic::AtomicBool::new(false),
             migrating: std::sync::atomic::AtomicBool::new(false),
+            rules_upgrade_claimed: std::sync::atomic::AtomicBool::new(false),
+            rules_checked_at: Mutex::new(None),
+            holds: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// Hold every connection's frames until the returned hold, and any
+    /// other alive, drops. See [`DeliveryHold`].
+    pub fn hold_delivery(self: &Arc<Self>) -> DeliveryHold {
+        self.holds.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        DeliveryHold(Arc::clone(self))
     }
 
     /// Mark the one migration this branch runs while open as run.
@@ -91,6 +136,28 @@ impl BranchState {
     pub(crate) fn migration_claimed(&self) -> bool {
         self.migration_claimed
             .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Mark the rule upgrade this branch runs once while open as run.
+    pub(crate) fn claim_rules_upgrade(&self) {
+        self.rules_upgrade_claimed
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether the rule upgrade has run, to completion or to a failure.
+    pub(crate) fn rules_upgrade_claimed(&self) -> bool {
+        self.rules_upgrade_claimed
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Record `head` as the one the last rule upgrade read.
+    pub(crate) fn rules_checked(&self, head: Option<dialog_repository::Revision>) {
+        *self.rules_checked_at.lock() = head;
+    }
+
+    /// Whether the last rule upgrade read `head`.
+    pub(crate) fn rules_checked_at(&self, head: &Option<dialog_repository::Revision>) -> bool {
+        head.is_some() && *self.rules_checked_at.lock() == *head
     }
 
     /// Mark the migration as running, or as finished.
@@ -287,6 +354,9 @@ impl BranchState {
     /// the order subscriptions were first read breaks ties. A connection
     /// whose client has dropped it, or stopped listening, is pruned.
     pub fn deliver(&self) {
+        if self.holds.load(std::sync::atomic::Ordering::Acquire) > 0 {
+            return;
+        }
         let mut listeners = self.listeners.lock();
         // Each listener's subscription, as the hash its connection reads
         // (a connection gone, or still waiting for its reader, has none).
@@ -337,6 +407,7 @@ impl BranchState {
     /// is named with what it serves.
     pub async fn settle<Env: SettleProvider>(&self, env: &Env) {
         const SLOW: web_time::Duration = web_time::Duration::from_millis(500);
+        let scheduled = self.stack.poll_scheduled();
         let started = web_time::Instant::now();
         if let Err(error) = self.stack.settle(env).await {
             dialog_common::log!(
@@ -354,6 +425,17 @@ impl BranchState {
             );
         }
         self.deliver();
+        if scheduled {
+            self.settled.send_modify(|count| *count += 1);
+        }
+    }
+
+    /// A receiver told of each settle that polled the branch: after a
+    /// commit, a pull or an overlay change has been delivered to the
+    /// branch's subscriptions. What moved is for the reader to read; this
+    /// says only that something may have.
+    pub fn settled(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.settled.subscribe()
     }
 
     /// Drop every session-overlay fact recorded for entities that

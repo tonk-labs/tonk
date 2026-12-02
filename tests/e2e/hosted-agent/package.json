@@ -7,7 +7,10 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test --test-timeout=600000 agent.test.mjs"
+    "test": "node --test --test-concurrency=1 --test-timeout=600000 agent.test.mjs guest.test.mjs",
+    "test:card": "node --test --test-timeout=60000 card.test.mjs",
+    "test:relay": "node --test --test-timeout=60000 relay.test.mjs",
+    "test:space-theme": "node --test --test-timeout=60000 space-theme.test.mjs"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.3.0",

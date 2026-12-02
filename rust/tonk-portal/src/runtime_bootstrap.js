@@ -88,9 +88,16 @@
       // OS dark preference dies here, waking every deeper frame up light.
       // (The app stylesheet declares it too; this covers the beat before it
       // lands, and any guest injected without it.)
+      // Only per-space documents get the space theme. The profile/Hub has
+      // no synthetic base, and keeps the app's own colors and typography.
+      var spaceTheme=!!document.querySelector("base[data-tonk-space]");
+      // Defaults precede hoisted author styles, including skins on :root.
+      // Save the anchor before adding our own sheets; the Hub retains its
+      // existing ordering while the larger chrome CSS split is separate work.
+      var authorStyle=spaceTheme?document.head.querySelector("style,link[rel=stylesheet]"):null;
       var base=document.createElement("style");
       base.textContent="html{color-scheme:light dark}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;min-height:100%}";
-      document.head.appendChild(base);
+      document.head.insertBefore(base,authorStyle);
       if (d.css) {
         var style=document.createElement("style");
         // Tag the injected app CSS so a NESTED guest (whose parent is THIS guest,
@@ -100,7 +107,13 @@
         // reads the content back off `[data-tonk-app-css]`.
         style.setAttribute("data-tonk-app-css","");
         style.textContent=d.css;
-        document.head.appendChild(style);
+        document.head.insertBefore(style,authorStyle);
+      }
+      if (spaceTheme && d.spaceCss) {
+        var spaceStyle=document.createElement("style");
+        spaceStyle.setAttribute("data-tonk-space-css","");
+        spaceStyle.textContent=d.spaceCss;
+        document.head.insertBefore(spaceStyle,authorStyle);
       }
       // Web Awesome component bundle: a self-contained ESM (no dynamic or
       // relative imports). `d.wa` is the transferred ArrayBuffer (ownership
@@ -109,6 +122,12 @@
       if (d.wa) {
         var waUrl=URL.createObjectURL(new Blob([d.wa],{type:"text/javascript"}));
         await import(waUrl);
+      }
+      // `<tonk-message>` for Tonk's own pages (gooey's fabb.js): a classic
+      // script with no imports, defined before the views that use it mount.
+      if (d.fabb) {
+        var fabbUrl=URL.createObjectURL(new Blob([d.fabb],{type:"text/javascript"}));
+        await import(fabbUrl);
       }
       // Rewrite each snippet import statement to a guest-minted blob URL.
       var glue=d.glue;

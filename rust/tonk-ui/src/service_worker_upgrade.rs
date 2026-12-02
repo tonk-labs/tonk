@@ -865,11 +865,14 @@ pub(crate) mod tests {
                         r#"
                         return {
                             text: document.body.innerText,
-                            spaces: [...document.querySelectorAll(".space-card > a.srow")].map(link => ({
-                                href: link.getAttribute("href"),
-                                name: link.textContent.trim(),
+                            spaces: [...document.querySelectorAll(".space-card")].map(row => ({
+                                href: row.querySelector("a.hub-launch")?.getAttribute("href"),
+                                name: row.querySelector(".hub-name")?.textContent.trim(),
                             })),
-                            createEnabled: !!document.querySelector("button.snew:not(:disabled)"),
+                            createEnabled: !!document.querySelector("[data-spaces-sheet] button[data-new-space]:not(:disabled)"),
+                            // The Hub shows once its stylesheets load; until
+                            // then its text is hidden from innerText.
+                            styled: !document.querySelector(".hub-page[data-styling]"),
                         };
                         "#,
                         vec![],
@@ -882,6 +885,7 @@ pub(crate) mod tests {
                     .as_array()
                     .is_some_and(|spaces| !spaces.is_empty())
                     && last["createEnabled"] == true
+                    && last["styled"] == true
                 {
                     return Ok(last);
                 }
@@ -1143,23 +1147,33 @@ pub(crate) mod tests {
             "the worker update changed the persisted space roster: before={spaces} after={repaired}"
         );
 
+        let hub = driver.window().await?;
         driver
-            .find(By::Css(".space-card > a.srow"))
+            .find(By::Css(".space-card .hub-toggle"))
             .await?
             .click()
             .await?;
-        driver.enter_default_frame().await?;
+        driver
+            .find(By::Css(".space-card a.hub-launch"))
+            .await?
+            .click()
+            .await?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
-            if driver.current_url().await?.path().starts_with("/space/") {
-                break;
+            if let Some(tab) = driver.windows().await?.into_iter().find(|tab| *tab != hub) {
+                driver.switch_to_window(tab).await?;
+                if driver.current_url().await?.path() == spaces[0]["href"].as_str().unwrap_or("") {
+                    break;
+                }
             }
             ensure!(
                 tokio::time::Instant::now() < deadline,
-                "the retained Hub space link did not navigate"
+                "the retained space did not open in a new tab"
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        driver.close_window().await?;
+        driver.switch_to_window(hub).await?;
 
         driver.goto(env.tonk_web.join("settings")?.as_str()).await?;
         wait_for_guest_selector(&driver, "account-settings").await?;

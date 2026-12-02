@@ -422,11 +422,9 @@ impl<'s, T: Staging> Evaluate<'s, T> {
         // derived from its body — so it would otherwise be the one
         // installed thing a caller cannot name afterwards.
         for (index, rule) in document.rule_installs().iter().enumerate() {
-            if let Some(entity) = rule.try_this() {
-                commits
-                    .entities
-                    .insert(format!("!rule-{index}"), entity.to_string());
-            }
+            commits
+                .entities
+                .insert(format!("!rule-{index}"), rule.this().to_string());
         }
 
         // ---- Plan + apply mutations to the caller's transaction ----
@@ -784,7 +782,7 @@ struct RawClaim {
 
 impl dialog_corpus::Statement for RawClaim {
     fn assert(self, update: &mut impl dialog_corpus::Update) {
-        update.associate(self.the, self.of, self.is, dialog_corpus::Pick::All);
+        update.associate(self.the, self.of, self.is, dialog_corpus::Cardinality::Many);
     }
     fn retract(self, update: &mut impl dialog_corpus::Update) {
         update.dissociate(self.the, self.of, self.is);
@@ -1439,8 +1437,8 @@ mod tests {
         descriptor: &ConceptDescriptor,
     ) -> Transaction<&'a Branch> {
         for (_, attr) in descriptor.with().iter() {
-            for statement in tonk_schema::concept::attribute_statements(attr.descriptor())
-                .expect("attribute facts")
+            for statement in
+                tonk_schema::concept::field_attribute_statements(attr).expect("attribute facts")
             {
                 txn = txn.assert(statement);
             }

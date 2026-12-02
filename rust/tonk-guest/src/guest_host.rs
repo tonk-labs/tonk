@@ -94,6 +94,8 @@ enum Intent {
     /// first is the HOST's call, not ours — this guest is untrusted, so its
     /// classification is routing, never policy.
     Open(String),
+    /// A new tab that must leave its opener in place and isolated.
+    OpenIsolated(String),
     /// A fragment link, carrying the part after the `#`. Cancelled and
     /// scrolled HERE — see [`classify_click`] for why it is neither native nor
     /// relayed.
@@ -119,6 +121,10 @@ fn make_nav_listener(relay: impl Fn(&str, &str) + 'static) -> Listener {
         Intent::Open(href) => {
             event.prevent_default();
             relay("open", &href);
+        }
+        Intent::OpenIsolated(href) => {
+            event.prevent_default();
+            relay("openIsolated", &href);
         }
         Intent::Fragment(fragment) => {
             event.prevent_default();
@@ -254,6 +260,13 @@ fn classify_click(event: &Event) -> Intent {
         path.push_str(&url.search());
         path.push_str(&url.hash());
         Intent::Navigate(path)
+    } else if wants_new_tab
+        && anchor.get_attribute("rel").is_some_and(|rel| {
+            rel.split_ascii_whitespace()
+                .any(|token| token.eq_ignore_ascii_case("noopener"))
+        })
+    {
+        Intent::OpenIsolated(resolved)
     } else {
         Intent::Open(resolved)
     }
@@ -757,6 +770,18 @@ mod tests {
     #[dialog_common::test]
     async fn it_opens_a_target_blank_link() {
         set_test_base();
+        assert_eq!(
+            classify(
+                anchor(&[
+                    ("href", "/space/abc"),
+                    ("target", "_blank"),
+                    ("rel", "external NOOPENER")
+                ])
+                .unchecked_ref(),
+                &Click::plain(),
+            ),
+            Intent::OpenIsolated(resolved("/space/abc")),
+        );
         assert_eq!(
             classify(
                 anchor(&[("href", "/space/abc"), ("target", "_blank")]).unchecked_ref(),

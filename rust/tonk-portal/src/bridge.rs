@@ -18,6 +18,7 @@
 //!   subscribe(body?)  -> ReadableStream<Conclusion[]>,
 //!   transact(request) -> Promise<receipt>,
 //!   navigate(href)    -> void,
+//!   reload()           -> void,
 //!   setTitle(text)    -> void,
 //!   open(href)        -> void,
 //!   analytics(event)  -> void,
@@ -88,6 +89,10 @@ pub(crate) struct PortalState {
     /// chord down to this guest (see [`relay_chord_down`]). Replaced on
     /// each handshake; dropping it removes the listener.
     chord: Option<ChordRelay>,
+    /// The page's `hashchange` listener, which relays a fragment-only move
+    /// to this guest (see [`relay_hash_change`]). Replaced on each
+    /// handshake; dropping it removes the listener.
+    hash: Option<HashRelay>,
     /// The portal's own routing context (its `with`). Relayed guest
     /// operations with no forwarded route are pinned to it explicitly;
     /// `allow`'s `self` entry resolves to it.
@@ -125,6 +130,7 @@ impl PortalState {
             port: None,
             _dispatcher: None,
             chord: None,
+            hash: None,
             with: None,
             allow: Allow::none(),
         }
@@ -272,7 +278,7 @@ fn base_tag(base: &str) -> String {
     } else {
         // `base` is a same-origin literal we built (`https://{label}.tonk.network/`),
         // so there is nothing to escape, but keep it minimal and attribute-safe.
-        format!("<base href=\"{base}\">")
+        format!("<base href=\"{base}\" data-tonk-space>")
     }
 }
 
@@ -385,6 +391,13 @@ async fn build_inject_payload() -> Result<(JsValue, JsValue), String> {
     let wa = fetch_array_buffer(&format!("/guest/{}", manifest.wa_js))
         .await
         .unwrap_or(JsValue::UNDEFINED);
+    // `<tonk-message>` (gooey's fabb.js), which Tonk's own pages in a
+    // browser draw their errors, statuses and successes with. A classic
+    // script with no imports; a guest without it still renders, its
+    // messages as plain text.
+    let fabb = fetch_text("/library/gooey/in-browser/fabb.js")
+        .await
+        .unwrap_or_default();
 
     // Find every `import … from '…/snippets/…'` statement in the glue and
     // fetch each snippet file, so the guest can rewrite them to blob URLs.
@@ -430,7 +443,17 @@ async fn build_inject_payload() -> Result<(JsValue, JsValue), String> {
     let _ = Reflect::set(&payload, &"table".into(), &table);
     let _ = Reflect::set(&payload, &"wasm".into(), &wasm);
     let _ = Reflect::set(&payload, &"css".into(), &JsValue::from_str(&css));
+    // Kept separate from app CSS so a nested guest does not inherit a space's
+    // theme as chrome. The bootstrap applies it only to a per-space frame.
+    let _ = Reflect::set(
+        &payload,
+        &"spaceCss".into(),
+        &JsValue::from_str(include_str!(
+            "../../tonk-core/assets/library/gooey/default/default.css"
+        )),
+    );
     let _ = Reflect::set(&payload, &"wa".into(), &wa);
+    let _ = Reflect::set(&payload, &"fabb".into(), &JsValue::from_str(&fabb));
     // Mirror the outer document's root classes (the WA theme/palette/dark
     // classes) so the guest themes identically — recomputing from
     // matchMedia inside the guest can disagree with the parent.
@@ -852,7 +875,25 @@ fn bundle_graph_entries(files: Vec<(String, String)>) -> js_sys::Array {
 async fn app_stylesheet_css() -> Option<String> {
     let document = window()?.document()?;
 
-    // Top document: a `<link rel=stylesheet href=/styles-*.css>`.
+    // Top document: Tonk's own page sheets (gooey's in-browser system,
+    // marked `data-tonk-guest-css`) in document order, then `<link
+    // rel=stylesheet href=/styles-*.css>`.
+    let mut guest_css = String::new();
+    if let Ok(links) = document.query_selector_all("link[rel=stylesheet][data-tonk-guest-css]") {
+        for i in 0..links.length() {
+            let Some(href) = links
+                .item(i)
+                .and_then(|node| node.dyn_into::<Element>().ok())
+                .and_then(|el| el.get_attribute("href"))
+            else {
+                continue;
+            };
+            if let Ok(text) = fetch_text(&href).await {
+                guest_css.push_str(&text);
+                guest_css.push('\n');
+            }
+        }
+    }
     if let Ok(links) = document.query_selector_all("link[rel=stylesheet]") {
         for i in 0..links.length() {
             let Some(node) = links.item(i) else { continue };
@@ -862,9 +903,13 @@ async fn app_stylesheet_css() -> Option<String> {
             if let Some(href) = el.get_attribute("href")
                 && (href.contains("/styles-") || href.ends_with("styles.css"))
             {
-                return fetch_text(&href).await.ok();
+                let app = fetch_text(&href).await.ok()?;
+                return Some(guest_css + &app);
             }
         }
+    }
+    if !guest_css.is_empty() {
+        return Some(guest_css);
     }
 
     // A guest bringing up a nested guest: its injected app CSS is inline.
@@ -1095,6 +1140,7 @@ pub(crate) fn bind_port(host: &Element, state: &Rc<RefCell<PortalState>>, port: 
     }
 
     state.borrow_mut().chord = relay_chord_down(host, &port, state);
+    state.borrow_mut().hash = relay_hash_change(host, state);
 
     let ready = Object::new();
     set_v1(&ready, "ready");
@@ -1153,6 +1199,7 @@ fn make_dispatcher(
             "subscribe" => handle_subscribe(&host, &state, &port, &data),
             "unsubscribe" => handle_unsubscribe(&state, &data),
             "navigate" => handle_navigate(&state, &data),
+            "reload" => tonk_host::reload_page(),
             "title" => handle_title(&data),
             "open" => handle_open(&state, &data),
             "analytics" => handle_analytics(&data),
@@ -1455,7 +1502,7 @@ fn real_href(state: &Rc<RefCell<PortalState>>, href: &str) -> String {
 /// space route shadows, so passing them through is unambiguous.
 fn is_top_level_route(rest: &str) -> bool {
     let head = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    matches!(head, "join" | "account" | "inspector" | "diagnose")
+    matches!(head, "join" | "account" | "inspector")
 }
 
 /// Set the host page's tab title on the guest's behalf. The guest's
@@ -1823,6 +1870,47 @@ impl Drop for ChordRelay {
     }
 }
 
+/// A window `hashchange` listener, removed when dropped.
+pub(crate) struct HashRelay {
+    window: web_sys::Window,
+    listener: Closure<dyn FnMut(web_sys::Event)>,
+}
+
+impl Drop for HashRelay {
+    fn drop(&mut self) {
+        let _ = self.window.remove_event_listener_with_callback(
+            "hashchange",
+            self.listener.as_ref().unchecked_ref(),
+        );
+    }
+}
+
+/// Tell this portal's guest when the page's fragment moves.
+///
+/// A link that differs only in its fragment (a new passlink for the same
+/// space) does not reload the page or change its route, so nothing else
+/// re-sends the guest its location: a guest that reads it once (the
+/// join's `<page-mount>`) keeps the old one, and an earlier failure stays
+/// up until a reload.
+fn relay_hash_change(host: &Element, state: &Rc<RefCell<PortalState>>) -> Option<HashRelay> {
+    let window = window()?;
+    let host = host.clone();
+    let weak = Rc::downgrade(state);
+    let listener = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+        let Some(state) = weak.upgrade() else {
+            return;
+        };
+        if state.borrow().disposed {
+            return;
+        }
+        refresh_context(&host, &state);
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    window
+        .add_event_listener_with_callback("hashchange", listener.as_ref().unchecked_ref())
+        .ok()?;
+    Some(HashRelay { window, listener })
+}
+
 /// Whether `event` is the command palette's chord: Ctrl/Cmd+K or
 /// Ctrl/Cmd+Shift+P.
 fn is_chord(event: &web_sys::KeyboardEvent) -> bool {
@@ -2004,7 +2092,16 @@ fn handle_open(state: &Rc<RefCell<PortalState>>, data: &JsValue) {
     // href is normally a full external URL and passes through. Defensively map
     // a bare in-space path too (`real_href` no-ops on external URLs, which
     // don't start with a single `/`).
-    tonk_host::open_external(&real_href(state, &href));
+    let url = real_href(state, &href);
+    if js_sys::Reflect::get(data, &JsValue::from_str("noopener"))
+        .ok()
+        .and_then(|value| value.as_bool())
+        == Some(true)
+    {
+        tonk_host::open_isolated(&url);
+    } else {
+        tonk_host::open_external(&url);
+    }
 }
 
 /// Read `href` out of an `{ type: "open", href }` message, or `None` when the
@@ -2849,11 +2946,10 @@ mod tests {
         assert!(is_top_level_route("join"));
         assert!(is_top_level_route("account"));
         assert!(is_top_level_route("inspector"));
-        assert!(is_top_level_route("diagnose"));
         // A query or sub-path does not disguise the route.
         assert!(is_top_level_route("join?x=1"));
         assert!(is_top_level_route("account/devices"));
-        assert!(is_top_level_route("diagnose/abc123"));
+        assert!(is_top_level_route("inspector/abc123"));
     }
 
     /// Everything else is genuinely in-space and still gets the space
@@ -3353,6 +3449,30 @@ mod tests {
             get_str(&context, "hash").as_deref(),
             Some("#delete-account")
         );
+    }
+
+    #[dialog_common::test]
+    async fn it_relays_a_fragment_only_move_to_the_guest() {
+        let host = FakeHost::install();
+        let consumer = relay_consumer(&host, None, None, None);
+        let state = Rc::new(RefCell::new(PortalState::new()));
+        let (listener, _port) = bind(&consumer, &state);
+        listener.wait_for("ready").await;
+        let win = window().unwrap();
+        let original = win.location().href().unwrap();
+        win.history()
+            .unwrap()
+            .replace_state_with_url(&JsValue::NULL, "", Some("/space/did:key:zSpace#second"))
+            .unwrap();
+        let moved = web_sys::Event::new("hashchange").unwrap();
+        win.dispatch_event(&moved).unwrap();
+        let update = listener.wait_for("context").await;
+        let context = Reflect::get(&update, &"context".into()).unwrap();
+        win.history()
+            .unwrap()
+            .replace_state_with_url(&JsValue::NULL, "", Some(&original))
+            .unwrap();
+        assert_eq!(get_str(&context, "hash").as_deref(), Some("#second"));
     }
 
     /// When THIS portal is itself a nested guest, its host document is

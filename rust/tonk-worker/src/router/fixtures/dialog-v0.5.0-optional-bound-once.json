@@ -1,0 +1,42 @@
+{
+  "source": "dialog-db rust/dialog-repository/src/repository/branch/transaction/fixtures/v0.5.0-optional.json at f47de1ea95c9cbfdb89d791979a8a38d218c4309, rule optional_bound_once",
+  "release": "v0.5.0 875cc7f",
+  "entity": "rule:DKQwS27fLMKGhamBxysV4tmc3a7oViX5GEFPeAQEjSse",
+  "facts": [
+    {
+      "is": {
+        "bytes": "a26472756c65a2647768656e81a2657768657265a3622330a1613fa1646e616d65627e30622331a1613fa1646e616d65627e316474686973a1613fa1646e616d65647468697366617373657274a16477697468a2622330a262617365746578743a637468656c6163636f756e742f6e616d65622331a362617365746578743a63746865726163636f756e742f726574697265642d6174686f7074696f6e616cf566646564756365a16477697468a1627e30a262617365746578743a63746865716163636f756e742e766965772f6e616d6566666f726d617403"
+      },
+      "of": "rule:DKQwS27fLMKGhamBxysV4tmc3a7oViX5GEFPeAQEjSse",
+      "the": "dialog.rule/source"
+    },
+    {
+      "is": {
+        "entity": "concept:Derkt67b5A9TvbUbb5nx2jZvcnWQUXXfQhtRmesuEK36"
+      },
+      "of": "rule:DKQwS27fLMKGhamBxysV4tmc3a7oViX5GEFPeAQEjSse",
+      "the": "dialog.rule/conclusion"
+    },
+    {
+      "is": {
+        "entity": "on:account.view/name"
+      },
+      "of": "rule:DKQwS27fLMKGhamBxysV4tmc3a7oViX5GEFPeAQEjSse",
+      "the": "dialog.rule/derives"
+    },
+    {
+      "is": {
+        "entity": "on:account/name"
+      },
+      "of": "rule:DKQwS27fLMKGhamBxysV4tmc3a7oViX5GEFPeAQEjSse",
+      "the": "dialog.rule/reads"
+    },
+    {
+      "is": {
+        "entity": "on:account/retired-at"
+      },
+      "of": "rule:DKQwS27fLMKGhamBxysV4tmc3a7oViX5GEFPeAQEjSse",
+      "the": "dialog.rule/reads"
+    }
+  ]
+}
