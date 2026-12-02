@@ -1195,6 +1195,7 @@
         // the same coordinate system the guest receives in its ready message.
         const baseTag = document.createElement('base');
         baseTag.href = guestUrl().href;
+        baseTag.setAttribute('data-tonk-space', '');
         const html = await guestPage.text();
         clearTimeout(firstSizeTimer);
         firstSizeTimer = setTimeout(() => fail(''), FIRST_SIZE_MS);
@@ -1530,6 +1531,7 @@
             wasm: bytes(pack.wasm),
             wa: bytes(pack.wa),
             css: pack.css,
+            spaceCss: pack.spaceCss,
             prose: pack.prose,
             table: pack.table,
           });

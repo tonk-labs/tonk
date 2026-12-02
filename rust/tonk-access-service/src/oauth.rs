@@ -286,7 +286,7 @@ where
             ("GET", Endpoint::AuthorizationServer) => self.authorization_server(),
             ("POST", Endpoint::Register) => self.register(request),
             ("GET", Endpoint::Authorize) => self.authorize(request).await,
-            ("GET", Endpoint::Request(handle)) => self.describe(handle).await,
+            ("GET", Endpoint::Request(handle)) => self.describe(handle, request.cookie).await,
             ("POST", Endpoint::Request(handle)) => self.answer(handle, request).await,
             ("POST", Endpoint::Token) => self.token(request).await,
             _ => Answer::error(405, "invalid_request", "method not allowed"),
@@ -497,12 +497,14 @@ where
     }
 
     /// What the approval page shows: who is asking, and where the
-    /// answer goes. Nothing secret, so no cookie is asked for.
-    async fn describe(&self, handle: &str) -> Answer {
+    /// answer goes, and whether this browser can complete the request.
+    async fn describe(&self, handle: &str, cookies: Option<&str>) -> Answer {
         match self.pending(handle).await {
             Ok(Some(row)) => Answer::json(
                 200,
                 json!({
+                    "can_answer": cookie(cookies, &self.cookie_name(handle))
+                        .is_some_and(|value| digest(value.as_bytes()) == row.browser),
                     "client_id": row.client_id,
                     "client_name": row.client_name,
                     "registration": row.registration,

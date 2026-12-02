@@ -436,6 +436,12 @@ test("Tonk's line and the view follow the agent app's theme", async () => {
     await until(guest, () => window.heard.some((m) => m?.type === 'tonk-mount'));
     const mounted = await guest.evaluate(() => window.heard.find((m) => m?.type === 'tonk-mount'));
     assert.equal(mounted.theme, 'dark');
+    await until(guest, () => window.heard.some((m) => m?.__tonkRuntime === 'inject'));
+    const injectedTheme = await guest.evaluate(() => ({
+      marked: !!document.querySelector('base[data-tonk-space]'),
+      css: window.heard.find((m) => m?.__tonkRuntime === 'inject').spaceCss,
+    }));
+    assert.deepEqual(injectedTheme, { marked: true, css: 'body { color: purple; }' });
     await card.view.changeContext({ theme: 'light' });
     await until(frame, () => document.documentElement.dataset.theme === 'light');
     await until(guest, () => window.heard.some((m) => m?.type === 'tonk-theme' && m.theme === 'light'));

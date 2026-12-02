@@ -71,6 +71,21 @@ pub enum PhraseError {
     Checksum,
 }
 
+/// Read the words as entered, accepting the numbered list shown on the setup card.
+pub fn entered_words(text: &str) -> impl Iterator<Item = &str> {
+    let mut tokens = text.split_whitespace();
+    let mut position = 0usize;
+    std::iter::from_fn(move || {
+        let token = tokens.next()?;
+        position += 1;
+        if token.strip_suffix('.').and_then(|s| s.parse().ok()) == Some(position) {
+            Some(tokens.next().unwrap_or(token))
+        } else {
+            Some(token)
+        }
+    })
+}
+
 /// The 128 bits a recovery phrase spells. Zeroized on drop.
 pub struct RecoveryPhrase(Zeroizing<[u8; PHRASE_ENTROPY]>);
 
@@ -93,7 +108,7 @@ impl RecoveryPhrase {
     /// [`PhraseError`] for the wrong number of words, a word outside the
     /// list, or words whose checksum does not match.
     pub fn parse(text: &str) -> Result<Self, PhraseError> {
-        let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+        let words: Vec<String> = entered_words(text).map(str::to_lowercase).collect();
         if words.len() != PHRASE_WORDS {
             return Err(PhraseError::WordCount {
                 expected: PHRASE_WORDS,
@@ -258,6 +273,20 @@ mod tests {
         let words = phrase(7).words();
         let messy = format!("  {}\n", words.to_uppercase().replace(' ', "\n\t "));
         assert_eq!(*RecoveryPhrase::parse(&messy).unwrap().0, *phrase(7).0);
+    }
+
+    #[dialog_common::test]
+    fn it_reads_numbered_clipboard_words_in_order() {
+        let original = phrase(7);
+        let numbered = original
+            .words()
+            .split_whitespace()
+            .enumerate()
+            .map(|(i, word)| format!("{}. {word}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(RecoveryPhrase::parse(&numbered).is_ok_and(|read| *read.0 == *original.0));
+        assert!(RecoveryPhrase::parse(&numbered.replace("7. ", "8. ")).is_err());
     }
 
     #[dialog_common::test]

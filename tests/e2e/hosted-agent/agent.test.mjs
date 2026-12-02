@@ -81,7 +81,7 @@ const REVOKE_BUDGET = 30_000;
 const LINK_REVOKE_BUDGET = 60_000;
 
 // OAuth as a host runs it, approved in `browser`: the token.
-const authorize = async (browser, { name, grants, signIn, expectEmpty = false, budget = APPROVAL_UPLOADS }) => {
+const authorize = async (browser, { name, grants, signIn, expectEmpty = false, openingBrowser, budget = APPROVAL_UPLOADS }) => {
   const callback = await loopback();
   try {
     let authorizationUrl;
@@ -97,6 +97,18 @@ const authorize = async (browser, { name, grants, signIn, expectEmpty = false, b
     );
     assert.ok(authorizationUrl, 'the client was never sent to /authorize');
     assert.equal(new URL(authorizationUrl).origin, origin);
+
+    if (openingBrowser) {
+      // The OS opened the app's link in its default browser; the person
+      // copied the resulting approval page into their signed-in browser.
+      await openingBrowser.page.goto(authorizationUrl.toString());
+      await openingBrowser.page.waitForURL(url => url.pathname === '/settings/agent');
+      await browser.page.goto(openingBrowser.page.url());
+      const page = browser.page.frameLocator('tonk-site > iframe');
+      await page.getByText(/open the original connection link from your app here/).waitFor();
+      // Following that instruction starts a fresh browser-bound request
+      // for the same client. The existing account can now approve it.
+    }
 
     const cost = await approve(browser.page, { authorizationUrl, agent: name, grants, signIn, expectEmpty });
     const answer = await callback.answered;
@@ -126,7 +138,11 @@ test('a new account can approve an agent with only its own space', async (t) => 
   t.after(() => person.close());
   const mail = inbox({ run: 'empty-' + run, base: process.env.TONK_E2E_CAPTURED_EMAILS || origin });
   await signUp(person.page, { origin, address: mail.address, inbox: mail });
-  const token = await authorize(person, { name: 'Empty account agent', grants: {}, expectEmpty: true });
+  const openingBrowser = await launch();
+  t.after(() => openingBrowser.close());
+  const token = await authorize(person, {
+    name: 'Empty account agent', grants: {}, expectEmpty: true, openingBrowser,
+  });
   const client = new Client({ name: 'empty-account-test', version: '1' });
   t.after(() => client.close());
   await client.connect(new StreamableHTTPClientTransport(endpoint, {
