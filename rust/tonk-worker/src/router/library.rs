@@ -159,6 +159,27 @@ pub(super) async fn parse(text: &str) -> Result<Syntax, TonkWorkerError> {
 /// `xyz.tonk.seed/source` alongside, since a custom seed is a different URL
 /// at the same shape.
 pub(super) async fn version(text: &str) -> String {
+    yaml_version(text).await
+}
+
+/// The version of the library document fetched from `source`: [`version`]
+/// for a YAML document, and for one in the dialog notation (`.clj`) the hash
+/// of its text. The notation has no form that loads another file, so the
+/// text is all a notation document installs.
+///
+/// GAP: a notation library's views are not installed (see
+/// `repository::lower_notation`), so the files they live in, such as
+/// `notebook-views.clj`, are not part of the version. Once views ship with
+/// a library, the files they are read from join this hash, as the files a
+/// YAML document includes join its version.
+pub(super) async fn version_of(source: &str, text: &str) -> String {
+    if is_notation(source) {
+        return format!("seed:{}", blake3::hash(text.as_bytes()).to_hex());
+    }
+    yaml_version(text).await
+}
+
+async fn yaml_version(text: &str) -> String {
     let alone = || format!("seed:{}", blake3::hash(text.as_bytes()).to_hex());
     let Some(root) = location() else {
         return alone();
@@ -266,6 +287,59 @@ fn is_component(name: &str) -> bool {
         })
 }
 
+/// Each library document that has a successor, and that successor: a
+/// space recorded as running the first is moved to the second on its next
+/// mount, and a new install takes the second. A YAML document and its port
+/// to the notation (`.clj`) are the pairs this is for.
+///
+/// Empty until a port is complete. A pair is listed only once the
+/// seed-upgrade test `a_listed_successor_keeps_every_identity` prints no
+/// mismatch for it: every concept, attribute and pinned entity the YAML
+/// declares, the port declares as the same entity. Listing one sooner moves
+/// spaces onto a library whose facts their stored ones no longer match.
+pub(crate) const SUCCESSORS: &[(&str, &str)] = &[];
+
+/// The successor table a worker resolves library sources through: the
+/// shipped [`SUCCESSORS`], or another table a test moves spaces with.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Successors(pub(crate) &'static [(&'static str, &'static str)]);
+
+impl Successors {
+    /// The table this worker ships.
+    pub(crate) const SHIPPED: Successors = Successors(SUCCESSORS);
+
+    /// The document a space recorded as running `source` runs now: the
+    /// last successor in the chain from `source`, or `source` itself. A
+    /// chain is followed at most as many steps as the table has pairs, so
+    /// a cycle in it ends rather than loops.
+    pub(crate) fn shipped<'a>(&self, source: &'a str) -> &'a str {
+        let mut current = source;
+        for _ in 0..self.0.len() {
+            match self.0.iter().find(|(from, _)| *from == current) {
+                Some((_, to)) => current = to,
+                None => break,
+            }
+        }
+        current
+    }
+}
+
+/// A library document's source without its notation's extension, so that
+/// `/library/notebook.yaml` and `/library/notebook.clj` read as the one
+/// document they are: two spellings of one library, installed, upgraded and
+/// reverted as one lineage. Any other source is its own.
+pub(super) fn document(source: &str) -> &str {
+    source
+        .strip_suffix(".yaml")
+        .or_else(|| source.strip_suffix(".clj"))
+        .unwrap_or(source)
+}
+
+/// Whether `source` is written in the dialog notation rather than YAML.
+pub(super) fn is_notation(source: &str) -> bool {
+    source.ends_with(".clj")
+}
+
 /// Whether `source` is a component's library file (`/library/<name>.yaml`,
 /// or `/library/<name>.clj` for one written in the dialog notation).
 pub(super) fn is_component_url(source: &str) -> bool {
@@ -279,10 +353,15 @@ pub(super) fn is_component_url(source: &str) -> bool {
 }
 
 /// The library file a component entity (`tonk:library/<name>`) names, when
-/// it is one of [`COMPONENTS`] or a language.
+/// it is one of [`COMPONENTS`] or a language: its YAML document, or the
+/// successor [`SUCCESSORS`] lists for it.
 pub(super) fn component_url(component: &str) -> Option<String> {
     let name = component.strip_prefix("tonk:library/")?;
-    is_component(name).then(|| format!("/library/{name}.yaml"))
+    is_component(name).then(|| {
+        Successors::SHIPPED
+            .shipped(&format!("/library/{name}.yaml"))
+            .to_owned()
+    })
 }
 
 /// Install a library component into the space it was asked in, or bring

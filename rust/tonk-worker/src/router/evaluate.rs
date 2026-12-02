@@ -1060,7 +1060,15 @@ async fn evaluate_on_branch_with<'a>(
         loop {
             let (evaluated, revision_before, matches_after, eval_ms, matches_ms) =
                 evaluate_once().await?;
-            if !interactive && !evaluated.analysis.analysis.has_statements() {
+            // A library seed writes through its document's statements, or
+            // through the claims it was lowered to beforehand (`desired`),
+            // as a library written in the dialog notation is: its document
+            // is then only a read.
+            let lowered = matches!(
+                &retract,
+                Retractions::Planned { desired, .. } if !desired.is_empty()
+            );
+            if !interactive && !lowered && !evaluated.analysis.analysis.has_statements() {
                 return Err(TonkWorkerError::Internal(
                     "library seed must contain mutation statements".to_owned(),
                 ));

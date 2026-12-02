@@ -928,6 +928,10 @@ async fn execute_create_space(
 /// Fetch and check the seed at `reference` against the standard library a
 /// new space is seeded with first. See [`super::seed::prepare`].
 async fn prepare_seed(reference: &str, template: bool) -> Result<tonk_notation::Syntax, String> {
+    // GAP: a custom seed is checked against the YAML core, whatever main
+    // seed a new space is given (`standard_library_url`). Once core ships
+    // in the notation, a seed has to be checked against that core, which
+    // needs a check that reads YAML against notation declarations.
     let library = fetch_standard_library(STANDARD_LIBRARY_URL)
         .await
         .map_err(|error| format!("the standard library is unavailable: {error}"))?;
@@ -4266,11 +4270,10 @@ async fn seed_and_initialize(
     }
 
     if !branches.is_empty() {
-        let scaffold = fetch_standard_library(STANDARD_LIBRARY_URL)
+        let source = standard_library_url();
+        let scaffold = fetch_standard_library(source)
             .await
-            .map_err(|e| {
-                RepositoryError::Internal(format!("fetch '{STANDARD_LIBRARY_URL}': {e}"))
-            })?;
+            .map_err(|e| RepositoryError::Internal(format!("fetch '{source}': {e}")))?;
 
         // The name rides the record commit, not the install commit: an
         // upgrade reverts the install commit, and the name is the space's
@@ -4312,6 +4315,19 @@ async fn seed_and_initialize(
 /// that also read it went with the template libraries.
 const STANDARD_LIBRARY_URL: &str = "/library/core.yaml";
 
+/// The main seed a new space is seeded with: [`STANDARD_LIBRARY_URL`], or
+/// the successor [`super::library::SUCCESSORS`] lists for it. What is
+/// fetched and what the install records as its source are this one URL.
+pub(super) fn standard_library_url() -> &'static str {
+    super::library::Successors::SHIPPED.shipped(STANDARD_LIBRARY_URL)
+}
+
+/// The profile library the profile's meta branch runs:
+/// [`PROFILE_LIBRARY_URL`], or the successor listed for it.
+fn profile_library_url() -> &'static str {
+    super::library::Successors::SHIPPED.shipped(PROFILE_LIBRARY_URL)
+}
+
 /// URL of the lean profile library — only the `space` concept and the
 /// Hub directory view. Seeded onto the profile's meta branch, which
 /// backs nothing but the Hub, so it doesn't pay to write the full
@@ -4336,6 +4352,8 @@ pub(crate) enum ProfileLibraryOutcome {
 /// before it is evaluated against any populated branch.
 #[derive(Clone)]
 struct PreparedProfileLibrary {
+    /// Where the document was fetched from, which the install records.
+    url: String,
     source: String,
     target: String,
     assertions: Vec<super::claim::RawClaim>,
@@ -4384,7 +4402,7 @@ impl ProfileLibraryCache {
         }
     }
 
-    async fn acquire(&self) -> Result<PreparedProfileLibrary, RepositoryError> {
+    async fn acquire(&self, tonk: &TonkState) -> Result<PreparedProfileLibrary, RepositoryError> {
         let mut cached = self.input.lock().await;
         if let Some(input) = cached.as_ref() {
             return Ok(input.clone());
@@ -4406,19 +4424,24 @@ impl ProfileLibraryCache {
                 "injected profile library acquisition failure".to_owned(),
             ));
         }
-        let library = fetch_profile_library()
+        let url = profile_library_url();
+        let library = fetch_profile_library(url)
             .await
             .map_err(|e| RepositoryError::Internal(format!("fetch profile library: {e}")))?;
-        let prepared = prepare_profile_library(library).await?;
+        let prepared = prepare_profile_library_from(tonk, url, library).await?;
         *cached = Some(prepared.clone());
         Ok(prepared)
     }
 
+    /// Make `library` the acquired input, as the shipped profile library
+    /// (see [`profile_library_url`]): a development hot swap edits that
+    /// file.
     async fn replace_input(
         &self,
+        tonk: &TonkState,
         library: String,
     ) -> Result<PreparedProfileLibrary, RepositoryError> {
-        let prepared = prepare_profile_library(library).await?;
+        let prepared = prepare_profile_library_from(tonk, profile_library_url(), library).await?;
         let mut cached = self.input.lock().await;
         *cached = Some(prepared.clone());
         Ok(prepared)
@@ -4464,12 +4487,17 @@ struct ProfileInstallation {
 }
 
 /// Which install a source's record belongs to: a library component's own
-/// (its source), or the space's main seed (`core.yaml`, or a custom seed)
-/// for every other source. A space runs one main seed and any number of
-/// components, each recorded, upgraded and reverted on its own.
+/// (its document, whichever notation it is written in), or the space's main
+/// seed (`core.yaml`, `core.clj`, or a custom seed) for every other source.
+/// A space runs one main seed and any number of components, each recorded,
+/// upgraded and reverted on its own.
+///
+/// A component's YAML document and its port to the notation are one
+/// lineage, so a space moving from one to the other reverts the install it
+/// recorded and installs the successor, rather than running both.
 fn lineage(source: &str) -> &str {
     if super::library::is_component_url(source) {
-        source
+        super::library::document(source)
     } else {
         "main"
     }
@@ -4818,11 +4846,12 @@ async fn run_seed_check(tonk: &TonkState, subject: &Did) -> Result<Option<FoundS
         return Ok(None);
     };
 
-    let library = fetch_standard_library(&current.source)
+    let source = super::library::Successors::SHIPPED.shipped(&current.source);
+    let library = fetch_standard_library(source)
         .await
-        .map_err(|e| format!("could not fetch {}: {e}", current.source))?;
+        .map_err(|e| format!("could not fetch {source}: {e}"))?;
 
-    let seed = super::library::version(&library).await;
+    let seed = super::library::version_of(source, &library).await;
     if seed == current.seed.to_string() {
         return Ok(None);
     }
@@ -5011,6 +5040,16 @@ async fn has_welcome_snapshot(tonk: &TonkState, key: &str) -> Result<bool, Repos
 /// which is the common case: this runs on every mount. See
 /// [`install_seed`] for what an upgrade writes and what it leaves alone.
 pub(crate) async fn upgrade_seed(tonk: &TonkState, key: &str) -> Result<bool, RepositoryError> {
+    upgrade_seed_with(tonk, key, super::library::Successors::SHIPPED).await
+}
+
+/// [`upgrade_seed`] with the successors `successors` lists: a seed or a
+/// component recorded from a document that has one moves to it.
+async fn upgrade_seed_with(
+    tonk: &TonkState,
+    key: &str,
+    successors: super::library::Successors,
+) -> Result<bool, RepositoryError> {
     let Some((key, session, current)) = installed_seed(tonk, key).await? else {
         return Ok(false);
     };
@@ -5029,21 +5068,36 @@ pub(crate) async fn upgrade_seed(tonk: &TonkState, key: &str) -> Result<bool, Re
 
     // Re-fetch the space's OWN source, not the shipped one. A space on a
     // custom seed follows that seed; comparing against `core.yaml` would
-    // force it onto the built-in library on its next mount.
-    let library = fetch_standard_library(&current.source)
+    // force it onto the built-in library on its next mount. A source with
+    // a successor (a YAML document ported to the notation) follows it.
+    let source = successors.shipped(&current.source).to_owned();
+    let library = fetch_library_document(&source)
         .await
-        .map_err(|e| RepositoryError::Internal(format!("fetch '{}': {e}", current.source)))?;
-    let upgraded = install_seed(tonk, &key, &session, current, library).await?;
-    Ok(upgrade_components(tonk, &key, &session).await? | upgraded)
+        .map_err(|e| RepositoryError::Internal(format!("fetch '{source}': {e}")))?;
+    let upgraded =
+        install_seed_from(tonk, &key, &session, current, &source, library, successors).await?;
+    Ok(upgrade_components_with(tonk, &key, &session, successors).await? | upgraded)
 }
 
 /// Bring every component space `key` installed up to its shipped version,
 /// each from its own source, as [`upgrade_seed`] does after the seed.
 /// Whether any of them changed.
+#[cfg(test)]
 async fn upgrade_components(
     tonk: &TonkState,
     key: &str,
     session: &crate::reactor::BranchSession,
+) -> Result<bool, RepositoryError> {
+    upgrade_components_with(tonk, key, session, super::library::Successors::SHIPPED).await
+}
+
+/// [`upgrade_components`], each component following the successor
+/// `successors` lists for its source.
+async fn upgrade_components_with(
+    tonk: &TonkState,
+    key: &str,
+    session: &crate::reactor::BranchSession,
+    successors: super::library::Successors,
 ) -> Result<bool, RepositoryError> {
     let components: Vec<InstalledSeed> = installed_seeds(tonk, session)
         .await
@@ -5053,10 +5107,12 @@ async fn upgrade_components(
         .collect();
     let mut upgraded = false;
     for component in components {
-        let library = fetch_library_document(&component.source)
+        let source = successors.shipped(&component.source).to_owned();
+        let library = fetch_library_document(&source)
             .await
-            .map_err(|e| RepositoryError::Internal(format!("fetch '{}': {e}", component.source)))?;
-        upgraded |= install_seed(tonk, key, session, component, library).await?;
+            .map_err(|e| RepositoryError::Internal(format!("fetch '{source}': {e}")))?;
+        upgraded |=
+            install_seed_from(tonk, key, session, component, &source, library, successors).await?;
     }
     Ok(upgraded)
 }
@@ -5083,11 +5139,22 @@ pub(super) async fn install_component(
         .acquire(&tonk.operator)
         .await
         .map_err(|e| RepositoryError::Internal(format!("open '{key}' branch '{branch}': {e}")))?;
-    let current = read_installed_seed_in(tonk, &session, source)
+    let current = read_installed_seed_in(tonk, &session, lineage(source))
         .await
         .map_err(|e| RepositoryError::Internal(format!("read seed record: {e}")))?;
     match current {
-        Some(current) => install_seed(tonk, key, &session, current, library).await,
+        Some(current) => {
+            install_seed_from(
+                tonk,
+                key,
+                &session,
+                current,
+                source,
+                library,
+                super::library::Successors::SHIPPED,
+            )
+            .await
+        }
         None => {
             install_fresh_from(tonk, key, branch, source, &library, &[]).await?;
             Ok(true)
@@ -5176,6 +5243,7 @@ async fn installed_seed(
 /// and the space home it ships as commands are written only where the space
 /// has not written its own, in the install commit with the rest. [`uninstall_claims`] is what the uninstall reverts; the space's own
 /// facts are never among them.
+#[cfg(test)]
 async fn install_seed(
     tonk: &TonkState,
     key: &str,
@@ -5183,11 +5251,45 @@ async fn install_seed(
     current: InstalledSeed,
     library: String,
 ) -> Result<bool, RepositoryError> {
-    let shipped = super::library::version(&library).await;
+    let source = current.source.clone();
+    install_seed_from(
+        tonk,
+        key,
+        session,
+        current,
+        &source,
+        library,
+        super::library::Successors::SHIPPED,
+    )
+    .await
+}
+
+/// [`install_seed`] for `library` fetched from `source`, which may be
+/// another document than the one `current` was installed from: the
+/// successor of a YAML document (see [`super::library::SUCCESSORS`]). The
+/// install reverts what `current` installed and records `source`, so the
+/// lineage runs one library, the successor. `successors` resolves what the
+/// space's other installs declare (see [`declared_by`]).
+async fn install_seed_from(
+    tonk: &TonkState,
+    key: &str,
+    session: &crate::reactor::BranchSession,
+    current: InstalledSeed,
+    source: &str,
+    library: String,
+    successors: super::library::Successors,
+) -> Result<bool, RepositoryError> {
+    if lineage(source) != lineage(&current.source) {
+        return Err(RepositoryError::Internal(format!(
+            "'{source}' cannot replace '{}': they are installs of different libraries",
+            current.source
+        )));
+    }
+    let shipped = super::library::version_of(source, &library).await;
     if current.seed.to_string() == shipped {
         return Ok(false);
     }
-    let install = install_claims_for(tonk, &current.source, &library).await?;
+    let install = install_claims_for(tonk, source, &library).await?;
     let subject = space_entity(key)?;
 
     // The writer lock the evaluate path takes, so another committer lines up
@@ -5210,11 +5312,10 @@ async fn install_seed(
     }
     let mut attempt = 0;
     loop {
-        let uninstall = uninstall_claims(tonk, session, &current, &subject).await?;
+        let uninstall = uninstall_claims(tonk, session, &current, &subject, successors).await?;
         let prior = current.seed.to_string();
-        let source = current.source.clone();
         let record = |installed: &dialog_corpus::history::Version| {
-            installed_seed_facts(&shipped, &source, &prior, installed)
+            installed_seed_facts(&shipped, source, &prior, installed)
         };
         match stage_reinstall(tonk, session, &uninstall, &install, &record, &[]).await {
             Ok(moves) => {
@@ -5257,7 +5358,7 @@ pub(super) async fn install_fresh_seed(
     library: &str,
     own: &[super::claim::RawClaim],
 ) -> Result<(), RepositoryError> {
-    install_fresh_from(tonk, key, branch, STANDARD_LIBRARY_URL, library, own).await
+    install_fresh_from(tonk, key, branch, standard_library_url(), library, own).await
 }
 
 /// Start `branch` of `key` with the standard library and nothing else: a
@@ -5269,9 +5370,10 @@ pub(super) async fn seed_empty_branch(
     key: &str,
     branch: &str,
 ) -> Result<(), RepositoryError> {
-    let library = fetch_library_document(STANDARD_LIBRARY_URL)
+    let source = standard_library_url();
+    let library = fetch_library_document(source)
         .await
-        .map_err(|e| RepositoryError::Internal(format!("fetch '{STANDARD_LIBRARY_URL}': {e}")))?;
+        .map_err(|e| RepositoryError::Internal(format!("fetch '{source}': {e}")))?;
     install_fresh_seed(tonk, key, branch, &library, &[]).await
 }
 
@@ -5287,7 +5389,7 @@ pub(super) async fn install_fresh_from(
     own: &[super::claim::RawClaim],
 ) -> Result<(), RepositoryError> {
     let install = install_claims_for(tonk, source, library).await?;
-    let seed = super::library::version(library).await;
+    let seed = super::library::version_of(source, library).await;
     let reference = tonk.reactor.repository(key).branch(branch);
     // The install commits through the session's handle, not the reactor's
     // commit, so the once-per-process move of a branch an earlier release
@@ -5554,6 +5656,7 @@ async fn uninstall_claims(
     session: &crate::reactor::BranchSession,
     current: &InstalledSeed,
     subject: &dialog_corpus::Entity,
+    successors: super::library::Successors,
 ) -> Result<Vec<super::claim::RawClaim>, RepositoryError> {
     let versions = if current.complete {
         vec![current.version.clone()]
@@ -5572,7 +5675,7 @@ async fn uninstall_claims(
         .into_iter()
         .filter(|seed| lineage(&seed.source) != in_lineage)
     {
-        for claim in declared_by(tonk, &other).await {
+        for claim in declared_by(tonk, &other, successors).await {
             seen.insert(claim_identity(&claim));
         }
     }
@@ -5599,26 +5702,36 @@ async fn uninstall_claims(
 }
 
 /// What the library an install was fetched from declares, as this worker
-/// ships it. Empty when it cannot be read (a seed whose source is offline):
-/// an upgrade of another library then protects less, and goes on.
-async fn declared_by(tonk: &TonkState, seed: &InstalledSeed) -> Vec<super::claim::RawClaim> {
-    let library = match fetch_library_document(&seed.source).await {
+/// ships it: the document `successors` resolves its source to, which is
+/// what that install runs once the same mount has moved it too. Empty when
+/// it cannot be read (a seed whose source is offline): an upgrade of another
+/// library then protects less, and goes on.
+///
+/// The sounder source is what that install actually asserted, read from
+/// the branch's history (its install commit's assertions, as
+/// [`uninstall_claims`] reads them for the install it reverts), since a
+/// document re-read now can differ from what the space holds. It is not
+/// read so yet because an install commit records only what it changed: a
+/// component installed after core holds none of what core asserted first,
+/// though it relies on it, so the history alone protects less than the
+/// document does. Reading both is the change that closes this.
+async fn declared_by(
+    tonk: &TonkState,
+    seed: &InstalledSeed,
+    successors: super::library::Successors,
+) -> Vec<super::claim::RawClaim> {
+    let source = successors.shipped(&seed.source);
+    let library = match fetch_library_document(source).await {
         Ok(library) => library,
         Err(error) => {
-            log!(
-                "seed upgrade: '{}' unreadable, not protected: {error}",
-                seed.source
-            );
+            log!("seed upgrade: '{source}' unreadable, not protected: {error}");
             return Vec::new();
         }
     };
-    match install_claims_for(tonk, &seed.source, &library).await {
+    match install_claims_for(tonk, source, &library).await {
         Ok(claims) => claims.durable,
         Err(error) => {
-            log!(
-                "seed upgrade: '{}' unanalyzable, not protected: {error}",
-                seed.source
-            );
+            log!("seed upgrade: '{source}' unanalyzable, not protected: {error}");
             Vec::new()
         }
     }
@@ -5975,13 +6088,13 @@ pub(super) async fn fetch_library_bytes(url: &str) -> Result<Vec<u8>, TonkWorker
 /// this acquisition only, leaving ordinary library fetches to exercise their
 /// existing failure behavior in that harness.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown", test))]
-async fn fetch_profile_library() -> Result<String, TonkWorkerError> {
-    embedded_standard_library(PROFILE_LIBRARY_URL)
+async fn fetch_profile_library(url: &str) -> Result<String, TonkWorkerError> {
+    embedded_standard_library(url)
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", test)))]
-async fn fetch_profile_library() -> Result<String, TonkWorkerError> {
-    fetch_standard_library(PROFILE_LIBRARY_URL).await
+async fn fetch_profile_library(url: &str) -> Result<String, TonkWorkerError> {
+    fetch_standard_library(url).await
 }
 
 /// A shipped library document that installed components are read from:
@@ -6021,57 +6134,34 @@ pub(super) async fn fetch_standard_library(url: &str) -> Result<String, TonkWork
     test
 ))]
 fn embedded_standard_library(url: &str) -> Result<String, TonkWorkerError> {
+    #[cfg(test)]
+    if let Some(text) = test_library_document(url) {
+        return Ok(text.to_owned());
+    }
+    // Every top-level library document, YAML and notation alike, is
+    // compiled in by `tonk-library`, so a document added to the library
+    // ships to every host without a list here to keep in step with it.
+    url.strip_prefix("/library/")
+        .filter(|file| !file.contains('/'))
+        .and_then(tonk_library::document)
+        .map(str::to_owned)
+        .or_else(|| embedded_language(url))
+        .ok_or_else(|| TonkWorkerError::Internal(format!("no embedded library for '{url}'")))
+}
+
+/// Library documents only tests ship: the probe library, written in YAML
+/// and in the notation, that the seed-upgrade tests move spaces between.
+#[cfg(test)]
+fn test_library_document(url: &str) -> Option<&'static str> {
     match url {
-        STANDARD_LIBRARY_URL => {
-            Ok(include_str!("../../../tonk-core/assets/library/core.yaml").to_owned())
-        }
-        PROFILE_LIBRARY_URL => {
-            Ok(include_str!("../../../tonk-core/assets/library/profile.yaml").to_owned())
-        }
-        // The components a space can install (`library::COMPONENTS`).
-        "/library/code-editor.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/code-editor.yaml").to_owned())
-        }
-        "/library/issue.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/issue.yaml").to_owned())
-        }
-        "/library/meta.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/meta.yaml").to_owned())
-        }
-        "/library/notebook.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/notebook.yaml").to_owned())
-        }
-        "/library/prose-editor.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/prose-editor.yaml").to_owned())
-        }
-        "/library/table.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/table.yaml").to_owned())
-        }
-        "/library/tasks.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/tasks.yaml").to_owned())
-        }
-        "/library/tree-inspector.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/tree-inspector.yaml").to_owned())
-        }
-        "/library/version-control.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/version-control.yaml").to_owned())
-        }
-        "/library/notebook.clj" => {
-            Ok(include_str!("../../../tonk-core/assets/library/notebook.clj").to_owned())
-        }
-        "/library/notebook-views.clj" => {
-            Ok(include_str!("../../../tonk-core/assets/library/notebook-views.clj").to_owned())
-        }
-        "/library/core.clj" => {
-            Ok(include_str!("../../../tonk-core/assets/library/core.clj").to_owned())
-        }
-        other => embedded_language(other)
-            .ok_or_else(|| TonkWorkerError::Internal(format!("no embedded library for '{other}'"))),
+        "/library/probe.yaml" => Some(include_str!("../../tests/fixtures/library/probe.yaml")),
+        "/library/probe.clj" => Some(include_str!("../../tests/fixtures/library/probe.clj")),
+        _ => None,
     }
 }
 
-/// A language (`library::LANGUAGES`): generated, so not listed above;
-/// `tonk-library` bundles every document in a library subdirectory.
+/// A language (`library::LANGUAGES`): generated, in a subdirectory of the
+/// library; `tonk-library` bundles every document there.
 #[cfg(not(all(
     target_arch = "wasm32",
     target_os = "unknown",
@@ -6117,7 +6207,12 @@ mod embedded_library_tests {
     /// it names, as the browser does.
     #[dialog_common::test]
     fn every_notation_document_is_embedded() {
-        for file in ["core.clj", "notebook.clj", "notebook-views.clj", "issue.clj"] {
+        for file in [
+            "core.clj",
+            "notebook.clj",
+            "notebook-views.clj",
+            "issue.clj",
+        ] {
             let url = format!("/library/{file}");
             assert!(
                 super::embedded_standard_library(&url).is_ok(),
@@ -7257,7 +7352,7 @@ pub(crate) async fn reconcile_profile_library_within(
     limit: web_time::Duration,
 ) -> Result<ProfileLibraryOutcome, RepositoryError> {
     use futures_util::future::{Either, select};
-    let acquire = tonk.profile_library.acquire();
+    let acquire = tonk.profile_library.acquire(tonk);
     let deadline = crate::sleep(limit);
     futures_util::pin_mut!(acquire, deadline);
     let prepared = match select(acquire, deadline).await {
@@ -7279,12 +7374,15 @@ pub(crate) async fn reconcile_profile_library_within(
 pub(crate) async fn reconcile_profile_library(
     tonk: &TonkState,
 ) -> Result<ProfileLibraryOutcome, RepositoryError> {
-    let prepared = tonk.profile_library.acquire().await?;
+    let prepared = tonk.profile_library.acquire(tonk).await?;
     reconcile_prepared_profile_library(tonk, prepared).await
 }
 
 /// The version of every commit that installed a library from `source` on
-/// this branch, in changelog order, retired records included.
+/// this branch, in changelog order, retired records included. Either
+/// spelling of a document counts (see [`super::library::document`]): a
+/// lineage moved from a YAML document to its notation port still reverts
+/// what the YAML installed.
 ///
 /// Read from the branch's own history: each install records its version
 /// as a fact on the seed's entity, and a retired record's assertion is
@@ -7325,7 +7423,11 @@ async fn recorded_install_versions(
     }
     Ok(versions
         .into_iter()
-        .filter(|(seed, _)| sources.get(seed).is_some_and(|recorded| recorded == source))
+        .filter(|(seed, _)| {
+            sources.get(seed).is_some_and(|recorded| {
+                super::library::document(recorded) == super::library::document(source)
+            })
+        })
         .map(|(_, version)| version)
         .collect())
 }
@@ -7429,17 +7531,59 @@ pub(crate) async fn retract_local_profile_library(
     Ok(retracted)
 }
 
-/// Parse, analyze, and lower a self-contained profile-library document into
-/// the complete desired assertion set. See [`library_assertions`].
+/// Parse, analyze, and lower a self-contained YAML profile-library document
+/// into the complete desired assertion set, as the shipped
+/// [`PROFILE_LIBRARY_URL`]. See [`library_assertions`].
 async fn prepare_profile_library(
     library: String,
 ) -> Result<PreparedProfileLibrary, RepositoryError> {
     let target = super::library::version(&library).await;
     let assertions = library_assertions(&library, "profile library").await?;
     Ok(PreparedProfileLibrary {
+        url: PROFILE_LIBRARY_URL.to_owned(),
         source: library,
         target,
         assertions,
+    })
+}
+
+/// [`prepare_profile_library`] for the document fetched from `url`, which
+/// may be written in the dialog notation (`.clj`): then it is lowered by
+/// the notation, as a main seed is.
+async fn prepare_profile_library_from(
+    tonk: &TonkState,
+    url: &str,
+    library: String,
+) -> Result<PreparedProfileLibrary, RepositoryError> {
+    if !super::library::is_notation(url) {
+        let mut prepared = prepare_profile_library(library).await?;
+        prepared.url = url.to_owned();
+        return Ok(prepared);
+    }
+    let target = super::library::version_of(url, &library).await;
+    let lowered = notation_library_claims_alone(tonk, url, &library).await?;
+    // GAP: the profile is reconciled by evaluating its YAML document over
+    // the desired claims, and that evaluation is what dispatches the
+    // commands a YAML profile library issues (its routes). A notation
+    // document is not evaluated there, so a command it issues would be
+    // dropped; it is refused instead, until the reconcile dispatches the
+    // lowered commands itself.
+    if !lowered.transient.is_empty() {
+        return Err(RepositoryError::Internal(format!(
+            "{url}: a profile library in the notation issues {} commands, which the profile \
+             reconcile cannot dispatch yet",
+            lowered.transient.len()
+        )));
+    }
+    Ok(PreparedProfileLibrary {
+        url: url.to_owned(),
+        // The reconcile evaluates a YAML document over the desired
+        // claims, and the notation's claims are all in `assertions`: the
+        // document it evaluates is a query that writes nothing, since the
+        // evaluator refuses an empty one.
+        source: NOTATION_PROFILE_DOCUMENT.to_owned(),
+        target,
+        assertions: lowered.durable,
     })
 }
 
@@ -7475,18 +7619,24 @@ async fn library_claims(library: &str, what: &str) -> Result<LibraryClaims, Repo
 }
 
 /// What installing `library`, fetched from `source`, asserts: a main seed on
-/// its own, a component after the core it relies on.
+/// its own, a component after the core it relies on. A document in the
+/// dialog notation (`.clj`) is lowered by the notation, any other as YAML.
 async fn install_claims_for(
     tonk: &TonkState,
     source: &str,
     library: &str,
 ) -> Result<LibraryClaims, RepositoryError> {
     if !super::library::is_component_url(source) {
+        if super::library::is_notation(source) {
+            return notation_library_claims_alone(tonk, source, library).await;
+        }
         return library_claims(library, "space library").await;
     }
-    if source.ends_with(".clj") {
+    if super::library::is_notation(source) {
         return notation_claims(tonk, source, library).await;
     }
+    // A YAML component is analyzed after the YAML core whatever main seed
+    // the space runs: the YAML analyzer reads no notation.
     let core = fetch_library_document(STANDARD_LIBRARY_URL)
         .await
         .map_err(|e| RepositoryError::Internal(format!("fetch '{STANDARD_LIBRARY_URL}': {e}")))?;
@@ -7502,18 +7652,47 @@ async fn notation_claims(
     source: &str,
     library: &str,
 ) -> Result<LibraryClaims, RepositoryError> {
-    use dialog_corpus::Instruction;
-
     const NOTATION_CORE_URL: &str = "/library/core.clj";
     let core = fetch_library_document(NOTATION_CORE_URL)
         .await
         .map_err(|e| RepositoryError::Internal(format!("fetch '{NOTATION_CORE_URL}': {e}")))?;
-    let lowered = tonk_analyzer::notation::notation_library_claims(&core, library, &tonk.operator)
+    lower_notation(tonk, source, &core, library).await
+}
+
+/// What a library written in the dialog notation asserts when it is a
+/// space's main seed or its profile library: the whole document lowered,
+/// with no core before it, since it is the core.
+async fn notation_library_claims_alone(
+    tonk: &TonkState,
+    source: &str,
+    library: &str,
+) -> Result<LibraryClaims, RepositoryError> {
+    lower_notation(tonk, source, "", library).await
+}
+
+/// `library`, read after `core` for its names, lowered by
+/// `tonk_analyzer::notation` to what an install writes.
+async fn lower_notation(
+    tonk: &TonkState,
+    source: &str,
+    core: &str,
+    library: &str,
+) -> Result<LibraryClaims, RepositoryError> {
+    use dialog_corpus::Instruction;
+
+    let lowered = tonk_analyzer::notation::notation_library_claims(core, library, &tonk.operator)
         .await
         .map_err(|error| RepositoryError::Internal(format!("{source}: {error}")))?;
     // The Dialog-DB compiler refuses every view, and the back end lowers
     // a view from its description all the same; any other refusal would
     // install the library without that form, so it is an error.
+    //
+    // GAP: a view form is installed as nothing. How a notation library's
+    // views reach a space and are kept current (the notebook's live in
+    // `notebook-views.clj`, which nothing installs) is an open decision,
+    // to be made with the work that draws pages from notation views. When
+    // it is, the files a view is read from join the library's version
+    // (`library::version_of`), so an edit to them upgrades the space.
     if let Some(form) = lowered
         .forms
         .iter()
@@ -7632,9 +7811,10 @@ async fn library_claims_after(
     })
 }
 
-/// Read every complete installation whose provenance is the exact shipped
-/// profile-library source. Installations from other sources are deliberately
-/// invisible to this operation and are never retired by it.
+/// Read every complete installation whose provenance is the shipped
+/// profile-library document, in either spelling: `profile.yaml`, or its port
+/// to the notation, `profile.clj`. Installations from other sources are
+/// deliberately invisible to this operation and are never retired by it.
 async fn profile_library_installations(
     tonk: &TonkState,
     session: &dialog_reactor::BranchSession,
@@ -7678,7 +7858,10 @@ async fn profile_library_installations(
         profile.extend(
             available
                 .into_iter()
-                .filter(|available| available.source.0 == PROFILE_LIBRARY_URL)
+                .filter(|available| {
+                    super::library::document(&available.source.0)
+                        == super::library::document(PROFILE_LIBRARY_URL)
+                })
                 .map(|available| ProfileInstallation {
                     available,
                     installed: record.clone(),
@@ -7844,6 +8027,24 @@ pub(crate) async fn reconcile_profile_library_from(
     reconcile_prepared_profile_library(tonk, prepared).await
 }
 
+/// The document a profile library written in the notation is reconciled
+/// with: a query over the built-in `concept`, which writes nothing. See
+/// [`prepare_profile_library_from`].
+const NOTATION_PROFILE_DOCUMENT: &str = "concept:\n  this: ?concept\n";
+
+/// [`reconcile_profile_library_from`] for `library` fetched from `source`:
+/// the shipped YAML document, or its port to the notation. Either spelling
+/// takes over the installs the other recorded.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) async fn reconcile_profile_library_from_source(
+    tonk: &TonkState,
+    source: &str,
+    library: String,
+) -> Result<ProfileLibraryOutcome, RepositoryError> {
+    let prepared = prepare_profile_library_from(tonk, source, library).await?;
+    reconcile_prepared_profile_library(tonk, prepared).await
+}
+
 /// Development-only asset update boundary used by hot swap. The supplied
 /// document becomes the worker's acquired input before it is reconciled, so a
 /// later account sweep cannot restore bytes cached before the edit.
@@ -7863,7 +8064,7 @@ pub(super) async fn update_profile_library(
     let tonk = state.read().await;
     let prepared = tonk
         .profile_library
-        .replace_input(library)
+        .replace_input(&tonk, library)
         .await
         .map_err(|error| TonkWorkerError::Internal(error.to_string()))?;
     let outcome = reconcile_prepared_profile_library(&tonk, prepared)
@@ -7885,6 +8086,7 @@ async fn reconcile_prepared_profile_library(
     prepared: PreparedProfileLibrary,
 ) -> Result<ProfileLibraryOutcome, RepositoryError> {
     let PreparedProfileLibrary {
+        url,
         source: library,
         target,
         assertions,
@@ -7921,13 +8123,7 @@ async fn reconcile_prepared_profile_library(
         .map(|installation| installation.installed.this.to_string())
         .unwrap_or_else(|| SEED_NONE.to_owned());
     let record = |minted: &dialog_corpus::history::Version| {
-        seed_record_facts(
-            &target,
-            PROFILE_LIBRARY_URL,
-            &prior,
-            &prior,
-            &encode_seed_version(minted),
-        )
+        seed_record_facts(&target, &url, &prior, &prior, &encode_seed_version(minted))
     };
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     let plan = || -> futures_util::future::LocalBoxFuture<'_, _> {
@@ -11886,7 +12082,7 @@ route!: &foreign-profile-route
             .expect("shipped profile library installs");
         let historical = tonk
             .profile_library
-            .replace_input(HISTORICAL.to_owned())
+            .replace_input(&tonk, HISTORICAL.to_owned())
             .await
             .expect("development input prepares");
         reconcile_prepared_profile_library(&tonk, historical)
@@ -11897,7 +12093,7 @@ route!: &foreign-profile-route
 
         assert!(
             tonk.profile_library
-                .replace_input("concept!: [".to_owned())
+                .replace_input(&tonk, "concept!: [".to_owned())
                 .await
                 .is_err(),
             "malformed development input is rejected"
@@ -17323,7 +17519,7 @@ concept!: &writer-app
     }
 
     async fn component(tonk: &TonkState, key: &str, source: &str) -> Option<InstalledSeed> {
-        read_installed_seed_in(tonk, &content(tonk, key).await, source)
+        read_installed_seed_in(tonk, &content(tonk, key).await, lineage(source))
             .await
             .expect("the seed records read")
     }
@@ -18267,6 +18463,738 @@ attribute!: &probe/next
                 "nothing of the library is left on {concept}"
             );
         }
+    }
+
+    /// The probe library in YAML, and its port to the notation (see the
+    /// fixtures' own notes): the same identities, less `probe/legacy`.
+    const PROBE_SOURCE: &str = "/library/probe.yaml";
+    const PROBE_NOTATION_SOURCE: &str = "/library/probe.clj";
+
+    /// Successors that move the notebook component to its notation port.
+    const NOTEBOOK_TO_NOTATION: super::super::library::Successors =
+        super::super::library::Successors(&[("/library/notebook.yaml", "/library/notebook.clj")]);
+
+    /// Successors that move the probe library to its notation port.
+    const PROBE_TO_NOTATION: super::super::library::Successors =
+        super::super::library::Successors(&[(PROBE_SOURCE, PROBE_NOTATION_SOURCE)]);
+
+    /// Every live claim of `attribute`, on any entity.
+    async fn live_of(
+        tonk: &TonkState,
+        session: &crate::reactor::BranchSession,
+        attribute: &str,
+    ) -> std::collections::HashSet<Triple> {
+        use dialog_corpus::Selector;
+        use futures_util::StreamExt as _;
+
+        let stream = session
+            .handle()
+            .claims()
+            .select(Selector::new().the(attribute.parse().expect("an attribute")))
+            .perform(&tonk.operator)
+            .await
+            .expect("the claims read");
+        tokio::pin!(stream);
+        let mut claims = std::collections::HashSet::new();
+        while let Some(found) = stream.next().await {
+            let found = found.expect("a claim").to_owned().expect("a claim");
+            claims.insert((
+                found.the.to_string(),
+                found.of.to_string(),
+                format!("{:?}", found.is),
+            ));
+        }
+        claims
+    }
+
+    /// The live rules on a branch: each rule entity, with the head it
+    /// concludes (`dialog.rule/derives` or `dialog.rule/induces`).
+    async fn live_rules(
+        tonk: &TonkState,
+        session: &crate::reactor::BranchSession,
+    ) -> std::collections::BTreeSet<(String, String)> {
+        let mut rules = std::collections::BTreeSet::new();
+        for attribute in ["dialog.rule/derives", "dialog.rule/induces"] {
+            for (_, rule, head) in live_of(tonk, session, attribute).await {
+                rules.insert((rule, head));
+            }
+        }
+        rules
+    }
+
+    /// The install records of one lineage, live on the branch.
+    async fn lineage_records(
+        tonk: &TonkState,
+        session: &crate::reactor::BranchSession,
+        source: &str,
+    ) -> Vec<InstalledSeed> {
+        installed_seeds(tonk, session)
+            .await
+            .expect("the seed records read")
+            .into_iter()
+            .filter(|seed| lineage(&seed.source) == lineage(source))
+            .collect()
+    }
+
+    /// What `source` installs, as triples.
+    async fn declared_claims(tonk: &TonkState, source: &str) -> std::collections::HashSet<Triple> {
+        let library = fetch_library_document(source)
+            .await
+            .unwrap_or_else(|error| panic!("{source} ships: {error}"));
+        install_claims_for(tonk, source, &library)
+            .await
+            .unwrap_or_else(|error| panic!("{source} lowers: {error}"))
+            .durable
+            .iter()
+            .map(claim_identity)
+            .collect()
+    }
+
+    /// The YAML and the notation spellings of one document are one lineage;
+    /// the main seed's and the profile's spellings stay in theirs, and two
+    /// components never share one.
+    #[dialog_common::test]
+    fn the_two_spellings_of_a_document_are_one_lineage() {
+        assert_eq!(
+            lineage("/library/notebook.yaml"),
+            lineage("/library/notebook.clj")
+        );
+        assert_ne!(
+            lineage("/library/notebook.yaml"),
+            lineage("/library/issue.yaml")
+        );
+        assert_ne!(
+            lineage("/library/notebook.clj"),
+            lineage("/library/issue.clj")
+        );
+        assert_eq!(lineage("/library/core.yaml"), "main");
+        assert_eq!(lineage("/library/core.clj"), "main");
+        assert_eq!(lineage("/library/probe.clj"), "main");
+        assert_eq!(
+            lineage("/library/language/rust.yaml"),
+            lineage("/library/language/rust.clj")
+        );
+        let library = super::super::library::document;
+        assert_eq!(
+            library("/library/profile.yaml"),
+            library("/library/profile.clj")
+        );
+        assert_ne!(
+            library("/library/profile.yaml"),
+            library("/library/core.yaml")
+        );
+    }
+
+    /// A successor is followed to its end, a source without one is itself,
+    /// and a cycle in the table ends.
+    #[dialog_common::test]
+    fn a_source_resolves_through_its_successors() {
+        use super::super::library::Successors;
+        assert_eq!(
+            Successors(&[]).shipped("/library/core.yaml"),
+            "/library/core.yaml"
+        );
+        assert_eq!(
+            NOTEBOOK_TO_NOTATION.shipped("/library/notebook.yaml"),
+            "/library/notebook.clj"
+        );
+        assert_eq!(
+            NOTEBOOK_TO_NOTATION.shipped("/library/issue.yaml"),
+            "/library/issue.yaml"
+        );
+        let chain = Successors(&[("a", "b"), ("b", "c")]);
+        assert_eq!(chain.shipped("a"), "c");
+        let cycle = Successors(&[("a", "b"), ("b", "a")]);
+        assert!(["a", "b"].contains(&cycle.shipped("a")));
+        assert_eq!(
+            Successors::SHIPPED.0.len(),
+            super::super::library::SUCCESSORS.len()
+        );
+    }
+
+    /// A space that installed the notebook from YAML and wrote a notebook
+    /// with it moves to the notation port on its next mount: one install of
+    /// the lineage stays, recorded from the port; nothing the YAML install
+    /// wrote and no other library declares is left, its rules included, so
+    /// no rule of the old library fires beside the new one's; every fact
+    /// the space wrote stays; and the mount after finds it current.
+    #[dialog_common::test]
+    async fn a_space_on_the_yaml_notebook_moves_to_its_notation_port() {
+        const NOTEBOOK: &str = "notebook:probe";
+        let tonk = test_state().await;
+        let (key, _) = new_space(&tonk, CORE, "Moving").await;
+        assert!(
+            install_component(&tonk, &key, CONTENT_BRANCH, NOTEBOOK_SOURCE)
+                .await
+                .expect("the YAML notebook installs")
+        );
+        let yaml = component(&tonk, &key, NOTEBOOK_SOURCE)
+            .await
+            .expect("the YAML install is recorded");
+        assert_eq!(yaml.source, NOTEBOOK_SOURCE);
+
+        author(
+            &tonk,
+            &key,
+            &tonk_inspector::notation::create_notation(
+                NOTEBOOK,
+                "Groceries",
+                "# Groceries\n\nmilk\n\neggs",
+            )
+            .expect("the create notation builds"),
+        )
+        .await;
+        let (_, blocks) = read_notebook(&tonk, &key, NOTEBOOK).await;
+        let mut entities: Vec<String> = blocks.values().cloned().collect();
+        entities.push(NOTEBOOK.to_owned());
+        entities.sort();
+        let entities: Vec<&str> = entities.iter().map(String::as_str).collect();
+        assert!(entities.len() > 1, "the notebook holds blocks: {blocks:?}");
+        let written = state_of(&tonk, &key, &entities).await;
+
+        let session = content(&tonk, &key).await;
+        let yaml_installed = install_claims(&tonk, &key, &yaml).await;
+        let yaml_rules: std::collections::BTreeSet<(String, String)> = live_rules(&tonk, &session)
+            .await
+            .into_iter()
+            .filter(|(rule, _)| yaml_installed.iter().any(|(_, of, _)| of == rule))
+            .collect();
+        assert!(!yaml_rules.is_empty(), "the YAML notebook installs rules");
+
+        assert!(
+            upgrade_seed_with(&tonk, &key, NOTEBOOK_TO_NOTATION)
+                .await
+                .expect("the mount upgrades"),
+            "the mount moves the notebook"
+        );
+
+        let session = content(&tonk, &key).await;
+        let records = lineage_records(&tonk, &session, NOTEBOOK_SOURCE).await;
+        assert_eq!(records.len(), 1, "one install of the notebook stays");
+        assert_eq!(records[0].source, NOTEBOOK_NOTATION_SOURCE);
+        assert!(records[0].complete);
+        assert_eq!(
+            running(&tonk, &key).await.source,
+            STANDARD_LIBRARY_URL,
+            "the main seed is not moved"
+        );
+
+        let kept: std::collections::HashSet<Triple> =
+            declared_claims(&tonk, NOTEBOOK_NOTATION_SOURCE)
+                .await
+                .union(&declared_claims(&tonk, STANDARD_LIBRARY_URL).await)
+                .cloned()
+                .collect();
+        let mut left = Vec::new();
+        for claim in yaml_installed.difference(&kept) {
+            if holds(&tonk, &key, claim).await {
+                left.push(claim.clone());
+            }
+        }
+        left.sort();
+        assert_eq!(left, Vec::<Triple>::new(), "the YAML install is withdrawn");
+        let notation_rules: std::collections::HashSet<String> = kept
+            .iter()
+            .filter(|(the, _, _)| the.starts_with("dialog.rule/"))
+            .map(|(_, of, _)| of.clone())
+            .collect();
+        for (rule, head) in &yaml_rules {
+            if !notation_rules.contains(rule) {
+                assert!(
+                    !live_rules(&tonk, &session)
+                        .await
+                        .contains(&(rule.clone(), head.clone())),
+                    "the YAML rule {rule} concluding {head} is withdrawn"
+                );
+            }
+        }
+
+        assert_eq!(
+            state_of(&tonk, &key, &entities).await,
+            written,
+            "every fact the space wrote stays"
+        );
+
+        assert!(
+            !upgrade_seed_with(&tonk, &key, NOTEBOOK_TO_NOTATION)
+                .await
+                .expect("the next mount reads"),
+            "the next mount finds the space current"
+        );
+        assert!(
+            !install_component(&tonk, &key, CONTENT_BRANCH, NOTEBOOK_NOTATION_SOURCE)
+                .await
+                .expect("installing the port again reads"),
+            "installing the port the space moved to does nothing"
+        );
+    }
+
+    /// A space whose main seed is a YAML library moves to its notation port
+    /// as a component does: one main install stays, recorded from the port,
+    /// what only the YAML declared is gone, the rule concluding a concept
+    /// both declare is the port's alone, and the space's own facts stay.
+    #[dialog_common::test]
+    async fn a_main_seed_moves_to_its_notation_port() {
+        let tonk = test_state().await;
+        let (key, subject) = empty_space(&tonk, "Probe").await;
+        let yaml = fetch_library_document(PROBE_SOURCE)
+            .await
+            .expect("the probe ships");
+        let own = repository_name_claims(&subject, "Probe", None).expect("the name encodes");
+        install_fresh_from(&tonk, &key, CONTENT_BRANCH, PROBE_SOURCE, &yaml, &own)
+            .await
+            .expect("the YAML probe installs");
+        author(
+            &tonk,
+            &key,
+            "probe/item!:\n  this: id:probe/one\n  label: \"red\"\n\nprobe/legacy!:\n  this: id:probe/one\n  note: \"kept\"\n",
+        )
+        .await;
+        let written = state_of(&tonk, &key, &["id:probe/one"]).await;
+        assert_eq!(written.len(), 2, "{written:?}");
+        let before = running(&tonk, &key).await;
+        assert_eq!(before.source, PROBE_SOURCE);
+        let yaml_installed = install_claims(&tonk, &key, &before).await;
+
+        assert!(
+            upgrade_seed_with(&tonk, &key, PROBE_TO_NOTATION)
+                .await
+                .expect("the mount upgrades")
+        );
+
+        let session = content(&tonk, &key).await;
+        let records = lineage_records(&tonk, &session, PROBE_SOURCE).await;
+        assert_eq!(records.len(), 1, "one main install stays");
+        assert_eq!(records[0].source, PROBE_NOTATION_SOURCE);
+        let kept = declared_claims(&tonk, PROBE_NOTATION_SOURCE).await;
+        assert!(!kept.is_empty(), "the port installs");
+        for claim in &kept {
+            assert!(holds(&tonk, &key, claim).await, "the port's {claim:?}");
+        }
+        for claim in yaml_installed.difference(&kept) {
+            assert!(
+                !holds(&tonk, &key, claim).await,
+                "the YAML's own {claim:?} is withdrawn"
+            );
+        }
+        let rules = live_rules(&tonk, &session).await;
+        let heads: Vec<&String> = rules.iter().map(|(_, head)| head).collect();
+        let mut unique = heads.clone();
+        unique.dedup();
+        assert_eq!(heads.len(), unique.len(), "one rule a head: {rules:?}");
+        assert_eq!(rules.len(), 1, "the port's one rule: {rules:?}");
+
+        assert_eq!(
+            state_of(&tonk, &key, &["id:probe/one"]).await,
+            written,
+            "the space's facts stay, the one only the YAML declared among them"
+        );
+        assert!(
+            !space_names(&tonk, &key, &subject).await.is_empty(),
+            "the space keeps its name"
+        );
+        assert!(
+            !upgrade_seed_with(&tonk, &key, PROBE_TO_NOTATION)
+                .await
+                .expect("the next mount reads")
+        );
+    }
+
+    /// A main seed recorded the way releases before complete installs
+    /// recorded one moves too: the uninstall walks every install the YAML
+    /// lineage recorded, not only the last.
+    #[dialog_common::test]
+    async fn a_main_seed_recorded_by_an_earlier_release_moves_to_its_port() {
+        let tonk = test_state().await;
+        let yaml = fetch_library_document(PROBE_SOURCE)
+            .await
+            .expect("the probe ships");
+        // The probe declares no `tonk/repository`, so the space's name does
+        // not ride the install as it did for releases from before.
+        let (key, _) = empty_space(&tonk, "Probe").await;
+        let seed = seed_version(&yaml);
+        super::super::evaluate::evaluate_body_recording(
+            &tonk,
+            &key,
+            CONTENT_BRANCH,
+            yaml.clone(),
+            &|minted| {
+                seed_record_facts(
+                    &seed,
+                    PROBE_SOURCE,
+                    SEED_NONE,
+                    SEED_NONE,
+                    &encode_seed_version(minted),
+                )
+            },
+        )
+        .await
+        .expect("the YAML probe installs");
+        assert!(!running(&tonk, &key).await.complete);
+        let only_yaml = declared_claims(&tonk, PROBE_SOURCE)
+            .await
+            .difference(&declared_claims(&tonk, PROBE_NOTATION_SOURCE).await)
+            .cloned()
+            .collect::<Vec<_>>();
+        assert!(!only_yaml.is_empty());
+
+        assert!(
+            upgrade_seed_with(&tonk, &key, PROBE_TO_NOTATION)
+                .await
+                .expect("the mount upgrades")
+        );
+        let moved = running(&tonk, &key).await;
+        assert_eq!(moved.source, PROBE_NOTATION_SOURCE);
+        assert!(moved.complete);
+        assert_eq!(legacy_records(&tonk, &key).await, 0);
+        for claim in &only_yaml {
+            assert!(!holds(&tonk, &key, claim).await, "{claim:?} is withdrawn");
+        }
+    }
+
+    /// A successor that does not ship fails the mount with an error, and
+    /// leaves the space where it was: the same record, the same head.
+    #[dialog_common::test]
+    async fn a_successor_that_does_not_ship_leaves_the_space_alone() {
+        use super::super::library::Successors;
+        let tonk = test_state().await;
+        let (key, _) = new_space(&tonk, CORE, "Stays").await;
+        assert!(
+            install_component(&tonk, &key, CONTENT_BRANCH, NOTEBOOK_SOURCE)
+                .await
+                .expect("the YAML notebook installs")
+        );
+        let before = component(&tonk, &key, NOTEBOOK_SOURCE)
+            .await
+            .expect("recorded");
+        let head = content(&tonk, &key).await.handle().revision();
+
+        const MISSING: Successors =
+            Successors(&[("/library/notebook.yaml", "/library/notebook-missing.clj")]);
+        assert!(upgrade_seed_with(&tonk, &key, MISSING).await.is_err());
+
+        let after = component(&tonk, &key, NOTEBOOK_SOURCE)
+            .await
+            .expect("still recorded");
+        assert_eq!(after.source, before.source);
+        assert_eq!(after.seed, before.seed);
+        assert_eq!(content(&tonk, &key).await.handle().revision(), head);
+    }
+
+    /// Per definition, what a YAML document declares and its notation port
+    /// does not declare as the same entity: a name (`id:<name>`) bound to
+    /// another entity or to none, an attribute stored under another entity
+    /// or not at all, and an entity the YAML pins (writes claims on by a
+    /// name of its own, not one derived from what it declares) the port
+    /// writes nothing on. Each line names the definition and both sides.
+    async fn identity_mismatches(tonk: &TonkState, yaml: &str, notation: &str) -> Vec<String> {
+        use std::collections::{BTreeMap, BTreeSet};
+        type Claims = BTreeMap<String, BTreeSet<(String, String)>>;
+        let by_entity = |claims: std::collections::HashSet<Triple>| {
+            let mut out = Claims::new();
+            for (the, of, is) in claims {
+                out.entry(of).or_default().insert((the, is));
+            }
+            out
+        };
+        let entity_of = |shown: &str| {
+            shown
+                .trim_start_matches("Entity(")
+                .trim_end_matches(')')
+                .to_owned()
+        };
+        let names = |claims: &Claims| -> BTreeMap<String, String> {
+            claims
+                .iter()
+                .filter_map(|(entity, held)| {
+                    let name = entity.strip_prefix("id:")?;
+                    held.iter().find_map(|(the, is)| {
+                        (the == "db.name/referent").then(|| (name.to_owned(), entity_of(is)))
+                    })
+                })
+                .collect()
+        };
+        let attributes = |claims: &Claims| -> BTreeMap<String, String> {
+            claims
+                .iter()
+                .filter_map(|(entity, held)| {
+                    held.iter().find_map(|(the, is)| {
+                        (the == "db.attribute/id").then(|| (is.clone(), entity.clone()))
+                    })
+                })
+                .collect()
+        };
+        let rules = |claims: &Claims| -> BTreeSet<String> {
+            claims
+                .iter()
+                .filter(|(_, held)| held.iter().any(|(the, _)| the.starts_with("dialog.rule/")))
+                .map(|(entity, _)| entity.clone())
+                .collect()
+        };
+
+        let yaml_claims = by_entity(declared_claims(tonk, yaml).await);
+        let notation_claims = by_entity(declared_claims(tonk, notation).await);
+        let (yaml_names, notation_names) = (names(&yaml_claims), names(&notation_claims));
+        let (yaml_attributes, notation_attributes) =
+            (attributes(&yaml_claims), attributes(&notation_claims));
+
+        let mut mismatches = Vec::new();
+        for (name, entity) in &yaml_names {
+            match notation_names.get(name) {
+                Some(theirs) if theirs == entity => {}
+                Some(theirs) => mismatches.push(format!(
+                    "name {name}: YAML binds {entity}, the notation {theirs}"
+                )),
+                None => mismatches.push(format!(
+                    "name {name}: YAML binds {entity}, the notation binds nothing"
+                )),
+            }
+        }
+        for (relation, entity) in &yaml_attributes {
+            match notation_attributes.get(relation) {
+                Some(theirs) if theirs == entity => {}
+                Some(theirs) => mismatches.push(format!(
+                    "attribute {relation}: YAML stores {entity}, the notation {theirs}"
+                )),
+                None => mismatches.push(format!(
+                    "attribute {relation}: YAML stores {entity}, the notation stores none"
+                )),
+            }
+        }
+        // What is derived from a declaration (a name's anchor, an
+        // attribute's or a concept's entity, a rule) is compared above
+        // or need not match; every other entity the YAML writes on is one
+        // it pins.
+        let derived: BTreeSet<String> = yaml_names
+            .values()
+            .cloned()
+            .chain(yaml_attributes.values().cloned())
+            .chain(rules(&yaml_claims))
+            .collect();
+        for entity in yaml_claims.keys() {
+            if entity.starts_with("id:") || derived.contains(entity) {
+                continue;
+            }
+            if !notation_claims.contains_key(entity) {
+                mismatches.push(format!(
+                    "pinned {entity}: YAML writes on it, the notation writes nothing"
+                ));
+            }
+        }
+        mismatches
+    }
+
+    /// Every pair [`super::super::library::SUCCESSORS`] lists keeps every
+    /// identity its YAML declared, so a space it moves keeps reading its
+    /// stored facts. The ports not yet listed are printed, to say what
+    /// stands between each and listing it.
+    #[dialog_common::test]
+    async fn a_listed_successor_keeps_every_identity() {
+        let tonk = test_state().await;
+        let mut pairs: Vec<(&str, &str)> = super::super::library::SUCCESSORS.to_vec();
+        for port in [
+            ("/library/notebook.yaml", "/library/notebook.clj"),
+            ("/library/issue.yaml", "/library/issue.clj"),
+        ] {
+            if !pairs.contains(&port) {
+                pairs.push(port);
+            }
+        }
+        for (yaml, notation) in pairs {
+            let mismatches = identity_mismatches(&tonk, yaml, notation).await;
+            println!(
+                "## {yaml} -> {notation}: {} mismatches\n{}",
+                mismatches.len(),
+                mismatches.join("\n")
+            );
+            if super::super::library::SUCCESSORS.contains(&(yaml, notation)) {
+                assert_eq!(
+                    mismatches,
+                    Vec::<String>::new(),
+                    "{yaml} is listed with a successor that does not keep its identities"
+                );
+            }
+        }
+    }
+
+    /// The identity check finds what it is for: a document agrees with
+    /// itself, and the probe's port is found to drop exactly the concept it
+    /// drops.
+    #[dialog_common::test]
+    async fn the_identity_check_tells_a_faithful_port_from_an_unfaithful_one() {
+        let tonk = test_state().await;
+        let faithful =
+            identity_mismatches(&tonk, PROBE_NOTATION_SOURCE, PROBE_NOTATION_SOURCE).await;
+        assert_eq!(faithful, Vec::<String>::new());
+        let probe = identity_mismatches(&tonk, PROBE_SOURCE, PROBE_NOTATION_SOURCE).await;
+        assert!(
+            probe.iter().all(|line| line.contains("probe/legacy")),
+            "only what the port drops: {probe:?}"
+        );
+        assert!(
+            probe.iter().any(|line| line.contains("legacy-note")),
+            "the dropped attribute is named: {probe:?}"
+        );
+    }
+
+    /// A profile that installed the YAML profile library moves to its port
+    /// in the notation: one installation stays, recorded from the port,
+    /// what only the YAML declared is withdrawn, and a fact the profile
+    /// wrote stays.
+    #[dialog_common::test]
+    async fn a_profile_on_the_yaml_library_moves_to_its_notation_port() {
+        const YAML: &str = "/library/profile.yaml";
+        const NOTATION: &str = "/library/profile.clj";
+        let tonk = test_state().await;
+        let yaml = fetch_library_document(PROBE_SOURCE)
+            .await
+            .expect("the probe ships");
+        let notation = fetch_library_document(PROBE_NOTATION_SOURCE)
+            .await
+            .expect("the port ships");
+        reconcile_profile_library_from_source(&tonk, YAML, yaml.clone())
+            .await
+            .expect("the YAML profile library installs");
+        let session = tonk
+            .reactor
+            .profile_repository()
+            .branch(&tonk.active_branch)
+            .acquire(&tonk.operator)
+            .await
+            .expect("the profile branch opens");
+        let before = profile_library_installations(&tonk, &session)
+            .await
+            .expect("the installations read");
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].available.source.0, YAML);
+
+        tonk.reactor
+            .profile_repository()
+            .branch(&tonk.active_branch)
+            .transaction()
+            .assert(super::super::claim::RawClaim {
+                the: "xyz.example.probe/label".parse().expect("an attribute"),
+                of: "id:probe/mine".parse().expect("an entity"),
+                is: dialog_corpus::Value::String("mine".to_owned()),
+                policy: dialog_corpus::Cardinality::One,
+            })
+            .commit()
+            .perform(&tonk.operator)
+            .await
+            .expect("the profile's own fact commits");
+
+        let only_yaml: Vec<super::super::claim::RawClaim> = library_assertions(&yaml, "probe")
+            .await
+            .expect("the YAML lowers")
+            .into_iter()
+            .filter(|claim| {
+                claim.the.to_string().contains("legacy") || claim.of.to_string().contains("legacy")
+            })
+            .collect();
+        assert!(!only_yaml.is_empty(), "the YAML declares probe/legacy");
+
+        let outcome = reconcile_profile_library_from_source(&tonk, NOTATION, notation)
+            .await
+            .expect("the port reconciles");
+        assert!(
+            matches!(outcome, ProfileLibraryOutcome::Repaired { .. }),
+            "{outcome:?}"
+        );
+
+        let session = tonk
+            .reactor
+            .profile_repository()
+            .branch(&tonk.active_branch)
+            .acquire(&tonk.operator)
+            .await
+            .expect("the profile branch opens");
+        let after = profile_library_installations(&tonk, &session)
+            .await
+            .expect("the installations read");
+        assert_eq!(after.len(), 1, "one installation stays");
+        assert_eq!(after[0].available.source.0, NOTATION);
+        for claim in &only_yaml {
+            let live = live_claims(&tonk, &session, &[claim.of.to_string().as_str()])
+                .await
+                .expect("the claims read");
+            assert!(
+                !live
+                    .iter()
+                    .any(|held| claim_identity(held) == claim_identity(claim)),
+                "{:?} is withdrawn",
+                claim_identity(claim)
+            );
+        }
+        let mine = live_claims(&tonk, &session, &["id:probe/mine"])
+            .await
+            .expect("the claims read");
+        assert_eq!(mine.len(), 1, "the profile's own fact stays");
+    }
+
+    /// A notation document's version is the hash of its text: an edit to
+    /// it moves the version and a mount installs it, the same text keeps
+    /// it, and an edit to another document leaves it.
+    #[dialog_common::test]
+    async fn an_edit_to_a_notation_document_upgrades_the_space() {
+        let tonk = test_state().await;
+        let shipped = fetch_library_document(NOTEBOOK_NOTATION_SOURCE)
+            .await
+            .expect("the port ships");
+        let version = super::super::library::version_of(NOTEBOOK_NOTATION_SOURCE, &shipped).await;
+        assert_eq!(
+            version,
+            super::super::library::version_of(NOTEBOOK_NOTATION_SOURCE, &shipped).await
+        );
+        let edited = format!("{shipped}\n; an edit\n");
+        assert_ne!(
+            version,
+            super::super::library::version_of(NOTEBOOK_NOTATION_SOURCE, &edited).await
+        );
+
+        let (key, _) = new_space(&tonk, CORE, "Edited").await;
+        assert!(
+            install_component(&tonk, &key, CONTENT_BRANCH, NOTEBOOK_NOTATION_SOURCE)
+                .await
+                .expect("the port installs")
+        );
+        let installed = component(&tonk, &key, NOTEBOOK_NOTATION_SOURCE)
+            .await
+            .expect("recorded");
+        assert_eq!(installed.seed.to_string(), version);
+
+        // An edit elsewhere in the library: the mount finds the notebook
+        // current, since its own text did not change.
+        let session = content(&tonk, &key).await;
+        assert!(
+            !upgrade_components(&tonk, &key, &session)
+                .await
+                .expect("the mount reads"),
+            "an unchanged notation document is current"
+        );
+        let views = fetch_library_document("/library/notebook-views.clj")
+            .await
+            .expect("the views ship");
+        assert_eq!(
+            version,
+            super::super::library::version_of(NOTEBOOK_NOTATION_SOURCE, &shipped).await,
+            "the version reads nothing but the document ({} bytes of views beside it)",
+            views.len()
+        );
+
+        assert!(
+            install_seed(&tonk, &key, &session, installed, edited.clone())
+                .await
+                .expect("the edit installs"),
+            "an edited notation document upgrades the space"
+        );
+        let moved = component(&tonk, &key, NOTEBOOK_NOTATION_SOURCE)
+            .await
+            .expect("recorded");
+        assert_eq!(
+            moved.seed.to_string(),
+            super::super::library::version_of(NOTEBOOK_NOTATION_SOURCE, &edited).await
+        );
+        assert_eq!(moved.source, NOTEBOOK_NOTATION_SOURCE);
     }
 }
 

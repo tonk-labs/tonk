@@ -1366,8 +1366,14 @@ impl SpaceWriter {
         let initialized = async {
             let state = peer.state.read().await;
             let own = repository::repository_name_claims(space, name, None)?;
-            let library = include_str!("../../../../tonk-core/assets/library/core.yaml");
-            repository::install_fresh_seed(&state, space.repo_key(), BRANCH, library, &own).await?;
+            // The main seed a new space gets, as a browser seeds one: the
+            // shipped core, or the successor listed for it.
+            let source = repository::standard_library_url();
+            let library = repository::fetch_standard_library(source)
+                .await
+                .map_err(|e| anyhow::anyhow!("fetch '{source}': {e}"))?;
+            repository::install_fresh_seed(&state, space.repo_key(), BRANCH, &library, &own)
+                .await?;
             drop(state);
             let request = Request::builder()
                 .method(Method::POST)
