@@ -1,7 +1,8 @@
 name = "tonk-mcp-worker-local"
 main = "build/worker/shim.mjs"
 compatibility_date = "2026-01-01"
-compatibility_flags = ["nodejs_compat"]
+# The host fetches its access service's public OAuth and space endpoints.
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 
 # Built with `worker-build --release` beforehand (see the crate docs);
 # wrangler serves `build/` as it is.
@@ -16,6 +17,14 @@ class_name = "SpaceWriterObject"
 [[migrations]]
 tag = "v1-space-writer"
 new_sqlite_classes = ["SpaceWriterObject"]
+
+[[durable_objects.bindings]]
+name = "GUEST_CHAT"
+class_name = "GuestChat"
+
+[[migrations]]
+tag = "v2-guest-chat"
+new_sqlite_classes = ["GuestChat"]
 
 [vars]
 # The access service the writers sync with (`tonk-access-local` locally);

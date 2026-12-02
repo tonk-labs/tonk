@@ -1120,6 +1120,11 @@ impl SpaceWriter {
         let granted = match request.access.as_deref() {
             None => None,
             Some(access) => {
+                let access = match access {
+                    "offered" if offer.write => "write",
+                    "offered" => "read",
+                    requested => requested,
+                };
                 let level = match access {
                     "read" => Level::Read,
                     "write" => Level::ReadWrite,

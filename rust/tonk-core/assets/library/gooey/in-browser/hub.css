@@ -1,4 +1,5 @@
-/* Vendored from tonk-labs/gooey in-browser/hub.css at a7a9c88d697b9fba2644c560d3db2cb24fdc708d. */
+/* Vendored from tonk-labs/gooey in-browser/hub.css at 564250d.
+ * Local adaptation: exclude checkboxes from text-field styling. */
 /* =============================================================================
    hub.css — the hub at tonk.network: your spaces, their links, your account
    -----------------------------------------------------------------------------
@@ -6,11 +7,12 @@
    address and shows only itself. Everything else a person does with Tonk in a
    browser starts here (HUB.md has the rules).
 
-   One column on the page's ground. Two sheets of paper: the account, opened
-   from your name, and your spaces. Each sheet starts with Tonk's line, which
+   The browser hub starts with an account card and a 480px agent-connections
+   card, the starter page's width. Settings and spaces follow at full width.
+   The cards stack on a narrow screen. Each sheet starts with Tonk's line, which
    names the sheet and, after a change, holds the receipt with undo. A space
-   is a row: pressing it opens the space, and its chevron unfolds its links in
-   place.
+   is a row: pressing it unfolds its links and settings in place. The panel's
+   open ↗ action opens the space in a new tab.
 
    Load it after ../tonk-look.css, which sets the --tonk-* values on .tonk-hub.
    The hub follows the system: every value comes through those names, in light
@@ -62,6 +64,46 @@
 .hub-me .hub-ic, .hub-toggle .hub-ic { margin-right: -3px; transition: transform 200ms var(--tonk-ease-open); }
 .hub-me[aria-expanded="true"] .hub-ic, .hub-toggle[aria-expanded="true"] .hub-ic { transform: rotate(180deg); }
 
+/* The signed-in browser keeps setup within reach after the first connection.
+   These cards are absent from the desktop hub, which also loads this sheet. */
+.hub-overview { display: grid; grid-template-columns: minmax(0, 1fr) 480px; align-items: start; gap: 16px; margin-bottom: 16px; }
+.hub-overview > .hub-sheet { min-width: 0; margin-top: 0; }
+.hub-overview > .hub-sheet + .hub-sheet { margin-top: 0; }
+.hub-overview .hub-line { position: static; }
+.hub-account-summary-body { display: grid; justify-items: start; gap: 12px; padding: 16px; }
+.hub-account-name { overflow-wrap: anywhere; font: 500 var(--tonk-size-name)/var(--tonk-leading-sentence) var(--tonk-font-label); }
+.hub-account-summary .hub-me { height: var(--tonk-height-control); margin: 0 0 0 -10px; font: 600 var(--tonk-size-label)/var(--tonk-leading-label) var(--tonk-font-label); letter-spacing: 0.02em; white-space: normal; text-align: left; }
+.hub-connections-list { list-style: none; margin: 0; padding: 0 16px; }
+.hub-connection + .hub-connection { border-top: 1px solid var(--tonk-rule-soft); }
+.hub-connection-row { display: flex; align-items: center; gap: 12px; min-height: var(--tonk-height-row); }
+.hub-connection-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.hub-connection-row > .hub-btn { flex: none; margin-right: -10px; }
+.hub-connection-detail { padding: 0 0 12px 22px; }
+/* the spaces an agent is in, with its role in each flush right: the word ends
+   where manage and remove end above and below it */
+.hub-reach { list-style: none; margin: 4px 0 0; padding: 0; }
+.hub-reach > li { display: flex; align-items: baseline; gap: 12px; padding: 4px 0; }
+.hub-reach-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.hub-reach .hub-role { flex: none; width: auto; color: var(--tonk-text-soft); text-align: right; }
+.hub-connection-detail > .hub-btn { display: block; margin: 4px -10px 0 auto; }
+.hub-connect-entry { border-top: 1px solid var(--tonk-rule-soft); }
+.hub-connect-heading { padding: 12px 16px; }
+.hub-connect-toggle { max-width: 100%; white-space: normal; text-align: left; }
+/* once an agent is connected, adding another isn't the page's main action: a plain
+   button, its word on the 16px line with the rows above it */
+.hub-connect-toggle:not(.hub-btn--main) { margin-left: -10px; }
+.hub-connect-entry[data-open] .hub-connect-heading { padding-bottom: 0; }
+.hub-connect-entry[data-open] .hub-connect-toggle { display: flex; justify-content: space-between; width: calc(100% + 20px); max-width: none; margin-inline: -10px; font-size: var(--tonk-size-heading); }
+.hub-connect-toggle .hub-ic { transform: rotate(180deg); }
+.hub-connect-entry .hub-start { padding-top: 8px; }
+.hub-connect-acts { display: flex; }
+.hub-connect-entry .hub-err { margin: 0; }
+.hub-connect-entry .hub-help-q > .hub-help-h .hub-ic { transform: rotate(-90deg); }
+.hub-connect-entry .hub-help-q[data-open] > .hub-help-h .hub-ic { transform: none; }
+@media (max-width: 711px) {
+  .hub-overview { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* ── a sheet, and Tonk's line at its top ─────────────────────────────────── */
 .hub-sheet { border-radius: var(--tonk-radius-sheet); background: var(--tonk-sheet); box-shadow: var(--tonk-shadow); }
 .hub-sheet + .hub-sheet { margin-top: 16px; }
@@ -80,15 +122,18 @@
 /* ── spaces: a row each, opening in place ───────────────────────────────── */
 .hub-rows { list-style: none; margin: 0; padding: 0; }
 .hub-row + .hub-row { border-top: 1px solid var(--tonk-rule-soft); }
-/* the row opens the space, at its own address; the chevron beside it is a button
-   of its own, the height of the row, that unfolds the space's links */
+/* the whole row is one button that unfolds the space's links and settings;
+   the chevron marks the same action and adds no second tab stop */
 /* a row's wash comes and goes at once, with no change of state: one that eased
    in would trail the pointer a row behind as it runs down the list */
 .hub-row-line { display: flex; }
+.hub-row-line.hub-toggle { width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
 /* the chevron's field starts 12px past the role, as the role starts 12px past
    the count, so its wash never touches the word */
-.hub-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: var(--tonk-height-row); padding: 6px 12px 6px 16px; color: inherit; text-decoration: none; }
-.hub-toggle { flex: none; width: 44px; display: flex; align-items: center; justify-content: flex-end; padding: 0 16px 0 0; border: 0; background: none; cursor: pointer; }
+.hub-row-main, .hub-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: var(--tonk-height-row); padding: 6px 12px 6px 16px; color: inherit; text-decoration: none; }
+.hub-chevron { flex: none; width: 44px; display: flex; align-items: center; justify-content: flex-end; padding: 0 16px 0 0; }
+/* The desktop also reads this sheet and keeps its separate view link and toggle. */
+.hub-toggle:not(.hub-row-line) { flex: none; width: 44px; display: flex; align-items: center; justify-content: flex-end; padding: 0 16px 0 0; border: 0; background: none; cursor: pointer; }
 .hub-name { flex: 1; min-width: 0; overflow: hidden; font: 500 var(--tonk-size-name)/var(--tonk-leading-label) var(--tonk-font-label); text-overflow: ellipsis; white-space: nowrap; }
 .hub-meta { flex: none; display: flex; gap: 12px; color: var(--tonk-text-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* the role stands in a column of its own, as wide as its longest word, so the
@@ -103,7 +148,7 @@
    the last row's washes take the sheet's bottom corners themselves */
 .hub-rows:last-child > .hub-row:last-child:not([data-open]) > .hub-row-line { border-radius: 0 0 var(--tonk-radius-sheet) var(--tonk-radius-sheet); }
 .hub-rows:last-child > .hub-row:last-child:not([data-open]) .hub-open { border-bottom-left-radius: var(--tonk-radius-sheet); }
-.hub-rows:last-child > .hub-row:last-child:not([data-open]) .hub-toggle { border-bottom-right-radius: var(--tonk-radius-sheet); }
+.hub-rows:last-child > .hub-row:last-child:not([data-open]) .hub-toggle:not(.hub-row-line) { border-bottom-right-radius: var(--tonk-radius-sheet); }
 /* open, the row shows the space's whole name */
 .hub-row[data-open] .hub-name { white-space: normal; overflow-wrap: anywhere; }
 .hub-body { padding: 0 16px 16px 38px; }
@@ -112,8 +157,8 @@
    inert. The clip's 4px above keeps a high-contrast outline whole */
 .hub-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 160ms var(--tonk-ease-open); }
 .hub-fold-in { min-height: 0; margin-top: -4px; padding-top: 4px; overflow: clip; visibility: hidden; opacity: 0; transition: opacity 120ms ease-out, visibility 0s linear 160ms; }
-:is(.hub-row, .hub-help, .hub-help-q)[data-open] > .hub-fold { grid-template-rows: 1fr; transition-duration: 240ms; }
-:is(.hub-row, .hub-help, .hub-help-q)[data-open] > .hub-fold > .hub-fold-in { visibility: visible; opacity: 1; transition: opacity 200ms ease-out, visibility 0s; }
+:is(.hub-row, .hub-help, .hub-help-q, .hub-connect-entry)[data-open] > .hub-fold { grid-template-rows: 1fr; transition-duration: 240ms; }
+:is(.hub-row, .hub-help, .hub-help-q, .hub-connect-entry)[data-open] > .hub-fold > .hub-fold-in { visibility: visible; opacity: 1; transition: opacity 200ms ease-out, visibility 0s; }
 /* a form or a question appearing in place */
 .hub-enter { animation: hub-in 200ms var(--tonk-ease-open); }
 @keyframes hub-in { from { opacity: 0; transform: translateY(-4px); } }
@@ -159,6 +204,10 @@
 .hub-own > .hub-linkform, .hub-own > .hub-ask { flex-basis: 100%; }
 .hub-own > .hub-linkform { margin-top: 0; padding-top: 6px; border-top: 0; }
 .hub-own > .hub-ask { margin-top: 2px; }
+.hub-launch { text-decoration: none; }
+/* the arrow's ink sits 5px inside its box: a word space from "open", and the
+   button's own 10px at its end */
+.hub-launch .hub-ic { margin: 0 -5px 0 -7px; }
 .hub-tag, .hub-bot { display: inline-block; padding: 0 3px; border-radius: var(--tonk-radius-tag); background: var(--tonk-wash-strong); font: 500 var(--tonk-size-tag)/var(--tonk-leading-tag) var(--tonk-font-label); letter-spacing: 0.02em; vertical-align: 1px; }
 
 /* ── buttons: solid ink is the main action and nothing else ─────────────── */
@@ -348,7 +397,7 @@
 
 /* a touch screen draws at the size it hits, like in-agent's buttons */
 @media (pointer: coarse) {
-  .hub-btn { height: 44px; }
+  .hub-btn, .hub-account-summary .hub-me { height: 44px; }
   .hub-btn::before { inset: 0; }
   .hub-line { min-height: 60px; padding-block: 8px; }   /* a 44px button, 8px in on each side */
   .hub-lf-acts .hub-btn { min-height: 44px; }
@@ -358,7 +407,7 @@
 /* ── a phone ────────────────────────────────────────────────────────────── */
 @media (max-width: 560px) {
   .tonk-hub { padding-top: 20px; }
-  .hub-open { flex-wrap: wrap; row-gap: 0; }
+  .hub-row-main, .hub-open { flex-wrap: wrap; row-gap: 0; }
   .hub-name { flex-basis: calc(100% - 22px); }
   .hub-meta { flex-basis: 100%; padding-left: 22px; }
   .hub-body { padding-left: 16px; }

@@ -1692,7 +1692,7 @@ mod tests {
             Some("delete-local"),
             "a space founded here with no provider is deleted locally",
         );
-        assert_eq!(text_of(&local, "[data-space-remove-open]"), "delete");
+        assert_eq!(text_of(&local, "[data-space-remove-open]"), "delete space");
         assert!(
             local
                 .query_selector("[data-space-remove-open][disabled]")
@@ -1712,7 +1712,7 @@ mod tests {
             Some("leave"),
             "a space another account provides is left",
         );
-        assert_eq!(text_of(&invited, "[data-space-remove-open]"), "leave");
+        assert_eq!(text_of(&invited, "[data-space-remove-open]"), "leave space");
 
         let hosted = space_remove_host(&[
             ("data-space-name", "mine"),
@@ -1819,7 +1819,7 @@ mod tests {
         fire(form.unchecked_ref(), "submit");
         assert!(host.has_attribute("busy"));
         assert_eq!(form.get_attribute("aria-busy").as_deref(), Some("true"));
-        assert_eq!(text_of(&host, "[data-space-remove-submit]"), "leaving…");
+        assert_eq!(text_of(&host, "[data-space-remove-submit]"), "leaving");
         assert!(
             host.query_selector("[data-space-remove-submit][disabled]")
                 .unwrap()
@@ -1861,7 +1861,7 @@ mod tests {
         );
         host.set_attribute("data-space-founded", "1").unwrap();
         fire(form.unchecked_ref(), "submit");
-        assert_eq!(text_of(&host, "[data-space-remove-submit]"), "deleting…");
+        assert_eq!(text_of(&host, "[data-space-remove-submit]"), "deleting");
         settle_until(|| claims.length() == 2).await;
         finish
             .call2(&fixture, &"removed".into(), &"".into())

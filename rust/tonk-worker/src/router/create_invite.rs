@@ -181,8 +181,29 @@ pub(super) async fn mint_invite(
     // A link that replaces an open one lists in its place, so a reset
     // default passlink stays the default. Read before the guard below:
     // listing takes the state itself.
-    let (place, role, expires_at) = match request.replaces.as_deref() {
-        None => (None, request.role, request.expires_at),
+    if request.is_default
+        && (request.role != PasslinkRole::Write
+            || request.expires_at.is_some()
+            || request.recipient_root.is_some())
+    {
+        return Err(TonkWorkerError::Router(
+            "The default passlink must be an open write link without an expiry.".into(),
+        ));
+    }
+    let (place, role, expires_at, is_default) = match request.replaces.as_deref() {
+        None => {
+            if request.is_default {
+                let Json(rows) =
+                    super::revoke_invite::list(State(state.clone()), Path(repo_name.clone()))
+                        .await?;
+                if rows.iter().any(|row| row.is_default) {
+                    return Err(TonkWorkerError::Conflict(
+                        "This space already has a default passlink.".into(),
+                    ));
+                }
+            }
+            (None, request.role, request.expires_at, request.is_default)
+        }
         Some(target) => {
             let Json(listed) =
                 super::revoke_invite::list(State(state.clone()), Path(repo_name.clone())).await?;
@@ -196,7 +217,12 @@ pub(super) async fn mint_invite(
                         "the link {target} to replace is not an open link of this space"
                     ))
                 })?;
-            (Some(replaced.place()), replaced.role, replaced.expires_at)
+            (
+                Some(replaced.place()),
+                replaced.role,
+                replaced.expires_at,
+                replaced.is_default,
+            )
         }
     };
 
@@ -366,7 +392,12 @@ pub(super) async fn mint_invite(
     .await
     .map_err(|e| TonkWorkerError::Internal(format!("failed to assemble invite: {e}")))?;
 
-    record_invite(&tonk, &repo_name, &invite, place).await?;
+    if is_default && invite.chain.expiration().is_some() {
+        return Err(TonkWorkerError::Forbidden(
+            "A default passlink requires space access without an expiry.".into(),
+        ));
+    }
+    record_invite(&tonk, &repo_name, &invite, place, is_default).await?;
 
     // An open invite's grant waits in the space as the ephemeral key's
     // ticket, and the link names only the space and the key's seed, on
@@ -486,7 +517,7 @@ pub(super) async fn hosted_passlink(
         .ok_or_else(|| {
             TonkWorkerError::Conflict("The space did not accept the passlink ticket.".into())
         })?;
-    record_invite(tonk, space.as_ref(), &invite, None).await?;
+    record_invite(tonk, space.as_ref(), &invite, None, false).await?;
     Url::parse(&link).map_err(|error| TonkWorkerError::Internal(error.to_string()))
 }
 
@@ -495,6 +526,7 @@ async fn record_invite(
     repo_name: &str,
     invite: &Invite,
     place: Option<u64>,
+    is_default: bool,
 ) -> Result<(), TonkWorkerError> {
     // Record the invitation on the repo's content branch: the durable
     // half of the invite. The content branch syncs across replicas, so
@@ -522,6 +554,7 @@ async fn record_invite(
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or_default();
     let minted = InvitationMinted::new(&invitation, minted_at);
+    let default_link = is_default.then(|| tonk_schema::SpaceDefaultPasslink::new(&invitation));
     let listed = place.map(|place| InvitationListed::new(&invitation, place));
     let mut transaction = tonk
         .reactor
@@ -531,6 +564,9 @@ async fn record_invite(
         .assert(invitation)
         .assert(execution)
         .assert(minted);
+    if let Some(default_link) = default_link {
+        transaction = transaction.assert(default_link);
+    }
     if let Some(listed) = listed {
         transaction = transaction.assert(listed);
     }
@@ -1267,11 +1303,17 @@ mod tests {
         };
         let invite = format!("/api/repository/{key}/invite");
 
-        let (status, _) = call("POST", invite.clone(), "{}".into()).await;
+        let (status, _) = call(
+            "POST",
+            invite.clone(),
+            serde_json::json!({"isDefault":true}).to_string(),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
         let first = rows().await;
         assert_eq!(first.len(), 1);
         let default = first[0].clone();
+        assert!(default.is_default);
         let (status, _) = call("POST", invite.clone(), "{}".into()).await;
         assert_eq!(status, StatusCode::OK);
         let before = rows().await;
@@ -1293,10 +1335,12 @@ mod tests {
 
         let listed = rows().await;
         assert_eq!(listed.len(), 3);
+        assert_eq!(listed.iter().filter(|row| row.is_default).count(), 1);
         let replacing = listed
             .iter()
             .position(|row| row.target_cid != default.target_cid && row.target_cid != second)
             .expect("the replacing link is listed");
+        assert!(listed[replacing].is_default);
         assert_eq!(
             listed[replacing].listed_at, default.minted_at,
             "the replacing link takes the default's place"

@@ -400,3 +400,47 @@ test('a tell can open Tonk through the agent app, and stays as it is', async () 
     await shown.close();
   }
 });
+
+test('direct join receipt leaves the named space and confirms the result', async () => {
+  const args = { space: AGENT.did, id: 'leave-1', leave: SPACE };
+  const shown = await showCard({
+    template: 'join',
+    result: { structuredContent: { space: SPACE, name: 'Family trip', access: 'read' } },
+    answers: {
+      tonk_leave_space: { structuredContent: { card: { answers: [
+        { tool: 'tonk_proposal_apply', arguments: args },
+      ] } } },
+      tonk_proposal_apply: strip('left Family trip', true),
+    },
+  });
+  try {
+    const frame = shown.card();
+    await frame.getByText('joined Family trip with read access', { exact: true }).waitFor();
+    await frame.getByRole('button', { name: 'leave', exact: true }).click();
+    await frame.getByText('left Family trip', { exact: true }).waitFor();
+    assert.deepEqual(shown.calls, [
+      { name: 'tonk_leave_space', arguments: { space: SPACE } },
+      { name: 'tonk_proposal_apply', arguments: args },
+    ]);
+    assert.equal(await frame.getByRole('button', { name: 'leave', exact: true }).count(), 0);
+  } finally {
+    await shown.close();
+  }
+});
+
+test('guest receipt leaves this chat with one tool call', async () => {
+  const shown = await showCard({
+    template: 'join',
+    result: { structuredContent: { guest: true, space: SPACE, name: 'Family trip', access: 'write' } },
+    answers: { tonk_leave_space: { structuredContent: { space: SPACE, left: true } } },
+  });
+  try {
+    const frame = shown.card();
+    await frame.getByText('joined Family trip with write access', { exact: true }).waitFor();
+    await frame.getByRole('button', { name: 'leave', exact: true }).click();
+    await frame.getByText('left Family trip', { exact: true }).waitFor();
+    assert.deepEqual(shown.calls, [{ name: 'tonk_leave_space', arguments: { space: SPACE } }]);
+  } finally {
+    await shown.close();
+  }
+});
