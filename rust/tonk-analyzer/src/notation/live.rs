@@ -94,6 +94,7 @@ fn analyzed(documents: &[&str], call: &str) -> Result<dialog_notation::Syntax, S
     let trees = parse(&text).map_err(|error| error.to_string())?;
     let analysis = Analyzer::new()
         .map_err(|error| error.to_string())?
+        .with_policies(dialog_html::policies())
         .analyze(&trees);
     if let Some(refused) = analysis
         .diagnostics

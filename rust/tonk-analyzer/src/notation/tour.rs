@@ -122,7 +122,9 @@ pub struct Stage {
 
 /// An analyzer that holds the definitions of `context`.
 fn analyzer_after(context: &[String]) -> Result<Analyzer, String> {
-    let mut analyzer = Analyzer::new().map_err(|error| error.to_string())?;
+    let mut analyzer = Analyzer::new()
+        .map_err(|error| error.to_string())?
+        .with_policies(dialog_html::policies());
     for text in context {
         // Form by form, so a cell above that is refused on purpose does
         // not take its neighbours' definitions with it.

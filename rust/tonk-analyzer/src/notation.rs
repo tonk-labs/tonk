@@ -170,7 +170,9 @@ pub async fn notation_library_claims<Env: QueryEnv>(
     // refused by the Dialog-DB compiler and still declared.
     let text: String = parts.iter().map(|(_, part)| *part).collect();
     let checked = check_forms(
-        &mut Analyzer::new().map_err(|error| error.to_string())?,
+        &mut Analyzer::new()
+            .map_err(|error| error.to_string())?
+            .with_policies(dialog_html::policies()),
         &text,
     );
     let mut refused: BTreeMap<usize, String> = BTreeMap::new();
@@ -343,7 +345,7 @@ pub fn declaration_claims(concept: &Concept, changes: &mut Changes) -> Result<()
                 .is_some_and(|descriptor| descriptor.to_uri() == uri)
         });
         let label = line
-            .and_then(|line| line.label.clone())
+            .and_then(|line| line.parameter_name.clone())
             .unwrap_or_else(|| name.to_string());
         let mut attribute =
             serde_json::to_value(field.descriptor()).map_err(|error| error.to_string())?;

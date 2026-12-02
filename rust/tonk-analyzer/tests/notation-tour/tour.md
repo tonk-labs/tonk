@@ -204,12 +204,12 @@ A value can be a record or a list, and a query takes it apart by shape. An open 
 (select (tour.note ?n about: {:author ?who :tags [?first ?second] :pinned true}))
 ```
 
-The empty set is written `{:}` (and the empty map `{}`). It is stored as the empty list, so the answer reads it back as `[]`, and a pattern `{:}` finds it.
+The empty set is written `#{}` (and the empty map `{}`). It is stored as the empty list, so the answer reads it back as `[]`, and a pattern `#{}` finds it.
 
 ```notation
-(assert (tour.note note:3 about: {:author "Lin" :tags {:}}))
+(assert (tour.note note:3 about: {:author "Lin" :tags #{}}))
 
-(select (tour.note ?n about: {:author ?who :tags {:}}))
+(select (tour.note ?n about: {:author ?who :tags #{}}))
 ```
 
 ## Views
