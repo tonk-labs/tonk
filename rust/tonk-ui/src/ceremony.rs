@@ -51,6 +51,12 @@ pub(crate) async fn run_account_ceremony(
     crate::custody_relay::mediate_now(
         "createPasskey",
         tonk_worker_api::CustodyIntent::CreateAccount(tonk_worker_api::AccountCreation {
+            space: web_sys::window()
+                .and_then(|window| window.location().pathname().ok())
+                .and_then(|path| {
+                    let key = path.strip_prefix("/space/")?.split('/').next()?;
+                    js_sys::decode_uri_component(key).ok()?.as_string()
+                }),
             email: email.to_owned(),
             display_name: Some(display_name.to_owned()),
             device_name: crate::device_name::current(),

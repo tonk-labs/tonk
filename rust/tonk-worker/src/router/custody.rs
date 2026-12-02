@@ -1355,9 +1355,14 @@ async fn create(
     let dialog_credentials::Signer::Ed25519(root) = root;
 
     let account_did = root.did();
-    let tonk = super::profiles::for_account(state.clone(), &account_did, source)
-        .await
-        .map_err(|error| format!("the account profile could not be selected: {error}"))?;
+    let tonk = super::profiles::for_account_in_space(
+        state.clone(),
+        &account_did,
+        source,
+        creation.space.as_deref(),
+    )
+    .await
+    .map_err(|error| format!("the account profile could not be selected: {error}"))?;
     log!(
         "custody: account profile disposition {:?}",
         tonk.disposition()
