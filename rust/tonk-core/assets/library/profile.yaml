@@ -1055,7 +1055,7 @@ view!:
               <nav class="hub-directory" aria-label="Directory of {name}">
                 <h4>Space directory</h4>
                 <a class="hub-btn hub-launch" href="/space/{subject}" target="_blank" rel="noopener" aria-label="open {name} in a new tab">Space home<svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5h6v6M5 11l6-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-                <div data-directory-items></div>
+                <space-directory data-directory-items data-space={subject} data-target="_blank"></space-directory>
               </nav>
               <space-links data-space={subject} data-name={name}></space-links>
               <space-actions class="hub-own">
@@ -6365,6 +6365,156 @@ element!: &space-actions
 # provider this account registered as means the hosted copy goes too.
 # The click prepares the row's dialog for that verb and opens it; the
 # dialog's form submits the `space/remove` command the view bound.
+# A space's routes and documents as a nested list of links: the literal
+# routes, the titled documents under each entity route, and the published
+# models under More views. The hub row shows it with links opening new
+# tabs (`data-target`). A page that names the current path
+# (`data-current`) has it marked with `aria-current` and announced as a
+# bubbling `located` event.
+element!: &space-directory
+  description: Lists a space's routes and titled documents as links, marking the current one.
+  method:
+    esc: |
+      (self, text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+    api: |
+      (self, path, body) => {
+        const origin = window.tonk?.context?.origin ?? window.location.origin;
+        const init = body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+        // A read that hangs must not hold the row: it fails, and says so.
+        init.signal = AbortSignal.timeout(30000);
+        return window.fetch(`${origin}${path}`, init).then(async (response) => {
+          const text = await response.text();
+          if (!response.ok) {
+            let message = text;
+            try { message = JSON.parse(text)?.error?.message ?? text; } catch (_) {}
+            throw new Error(message || String(response.status));
+          }
+          return text ? JSON.parse(text) : null;
+        });
+      }
+    # The addresses made in this tab, by invite target.
+    query-fields: |
+      (self, fields) => self.api(`/api/repository/${encodeURIComponent(self.dataset.space)}/branch/${encodeURIComponent(self.dataset.branch || 'main')}/query`, {
+        predicate: { with: fields },
+        terms: Object.fromEntries(['this', ...Object.keys(fields)].map(name => [name, { '?': { name } }]))
+      })
+    # Share the in-flight route read between the directory and link form.
+    directory-data: |
+      (self) => {
+        const field = (the, as, optional) => ({ the, as, cardinality:'one', ...(optional ? { optional:true } : {}) });
+        return self._directoryData ??= Promise.all([
+          self.queryFields({ path:field('xyz.tonk.route/path', 'Text'), concept:field('xyz.tonk.route/concept', 'Entity') }),
+          self.queryFields({ directory:field('xyz.tonk.view/directory', 'Text'), name:field('dialog.meta/name', 'Text', true) })
+        ]).finally(() => { self._directoryData = null; });
+      }
+    directory-html: |
+      (self, routes, views, documents, names = []) => {
+        const esc = value => self.esc(value);
+        const base = '/space/' + encodeURIComponent(self.dataset.space);
+        const target = self.dataset.target ? ` target="${esc(self.dataset.target)}" rel="noopener"` : '';
+        const link = (path, label) => `<a href="${esc(base + path)}"${target}>${esc(label)}</a>`;
+        const sections = new Map();
+        const section = path => {
+          if (!sections.has(path)) sections.set(path, { children:new Map() });
+          return sections.get(path);
+        };
+        const literal = path => path.startsWith('/') && path.slice(1).split('/').every(part =>
+          part && part !== '.' && part !== '..' && !/[{}?#%\\\x00-\x1f]/.test(part));
+        const encoded = path => path.split('/').map(encodeURIComponent).join('/');
+        for (const { fields:{ path, concept } } of routes) {
+          if (literal(path)) section(path).landing = true;
+          const match = path.match(/^(.*)\/\{\*?entity\}$/);
+          if (!match || !literal(match[1]) || !documents.has(concept)) continue;
+          const group = section(match[1]);
+          for (const row of documents.get(concept)) {
+            if (!row.this || row.this === '.' || row.this === '..') continue;
+            group.children.set(encoded(match[1]) + '/' + encodeURIComponent(row.this), row.fields.title || row.this);
+          }
+        }
+        const byName = ([a], [b]) => a.localeCompare(b);
+        const list = items => items.length ? '<ul>' + items.map(item => '<li>' + item + '</li>').join('') + '</ul>' : '';
+        const readable = slug => slug.split('/').map(part => {
+          const words = part.replace(/[-_]+/g, ' ');
+          return words.charAt(0).toUpperCase() + words.slice(1);
+        }).join(' / ');
+        const aliases = new Map();
+        for (const row of [...names].sort((a,b) => a.this.length - b.this.length || a.this.localeCompare(b.this))) {
+          if (row.this.startsWith('id:') && !aliases.has(row.fields.target)) aliases.set(row.fields.target, row.this.slice(3));
+        }
+        const groups = [...sections].sort(byName).map(([path, group]) => {
+          const name = readable(path.slice(1));
+          const children = [...group.children].sort((a,b) => a[1].localeCompare(b[1]) || byName(a,b));
+          return (group.landing ? link(encoded(path), name) : esc(name)) + list(children.map(([url,title]) => link(url,title)));
+        });
+        const models = routes.some(row => row.fields.path === '/{*model}' && row.fields.concept === 'tonk:directory/route')
+          ? views.filter(row => row.this && row.this !== 'tonk:_' && row.this !== '.' && row.this !== '..')
+            .map(row => {
+              const slug = aliases.get(row.this) || (/^(?:tonk|id):/.test(row.this) && row.this.split(':')[1]);
+              return [row.fields.name || (slug && readable(slug)), row.this];
+            }).filter(([name]) => name).sort(byName) : [];
+        return list(groups) + (models.length ? '<details><summary>More views</summary>' +
+          list(models.map(([name,model]) => link('/' + encodeURIComponent(model),name))) + '</details>' : '');
+      }
+    load: |
+      async (self) => {
+        const panel = self;
+        if (!self.dataset.space) return;
+        const generation = self._directoryGeneration = (self._directoryGeneration || 0) + 1;
+        panel.setAttribute('aria-busy','true');
+        try {
+          const [routes, views] = await self.directoryData();
+          const dynamic = new Set(routes.filter(row => /\/\{\*?entity\}$/.test(row.fields.path)).map(row => row.fields.concept));
+          const documents = new Map();
+          let partial = false;
+          if (dynamic.size) {
+            const sources = await self.queryFields({ relation:{ the:'xyz.tonk.route-directory/title-relation', as:'Text', cardinality:'one' } });
+            const relations = new Map(sources.map(row => [row.this,row.fields.relation]));
+            // Notebooks installed before the directory declaration.
+            if (!relations.has('tonk:notebook/route')) relations.set('tonk:notebook/route','xyz.tonk.notebook/title');
+            await Promise.all([...dynamic].filter(model => relations.has(model)).map(async model => {
+              try {
+                documents.set(model, await self.queryFields({ title:{ the:relations.get(model), as:'Text', cardinality:'one' } }));
+              } catch (_) { partial = true; }
+            }));
+          }
+          const names = views.length && routes.some(row => row.fields.concept === 'tonk:directory/route')
+            ? await self.queryFields({ target:{ the:'db.name/referent', as:'Entity', cardinality:'one' } }).catch(() => [])
+            : [];
+          if (generation === self._directoryGeneration) {
+            panel.innerHTML = self.directoryHtml(routes,views,documents,names) +
+              (partial ? '<p role="status">Some documents could not be loaded. Reopen the directory to retry.</p>' : '');
+            self.mark();
+          }
+        } catch (_) {
+          if (generation === self._directoryGeneration) panel.innerHTML = '<p role="status">Directory unavailable. Reopen to retry.</p>';
+        } finally {
+          if (generation === self._directoryGeneration) panel.removeAttribute('aria-busy');
+        }
+      }
+    # Mark the link for `data-current` (a decoded path inside the space,
+    # `/` for its home), open the group that holds it, and say where it is.
+    mark: |
+      (self) => {
+        const base = '/space/' + encodeURIComponent(self.dataset.space);
+        const current = self.dataset.current;
+        let found = null;
+        for (const a of self.querySelectorAll('a[href]')) {
+          let path = a.getAttribute('href').slice(base.length) || '/';
+          try { path = decodeURIComponent(path); } catch (_) {}
+          if (current != null && path === current && !found) { found = a; a.setAttribute('aria-current', 'page'); }
+          else a.removeAttribute('aria-current');
+        }
+        for (const details of self.querySelectorAll('details')) if (found && details.contains(found)) details.open = true;
+        self.dispatchEvent(new CustomEvent('located', { bubbles:true, detail:{ link:found } }));
+      }
+    connected: |
+      (self) => { if (self.hasAttribute('data-auto') && !self.childElementCount) self.load(); }
+    attribute-changed: |
+      (self, name) => {
+        if (name === 'data-current') self.mark();
+        if ((name === 'data-space' || name === 'data-branch') && self.hasAttribute('data-auto')) self.load();
+      }
+
 # A space's links, in its open hub row: what the worker records for the
 # space (`/invites`), who joined through each (the roster's
 # `xyz.tonk.membership/invitation`) and the agent grants on it
@@ -6425,100 +6575,9 @@ element!: &space-links
         }
         return [...paths].map(([path, name]) => ({ path, name }));
       }
-    query-fields: |
-      (self, fields) => self.api(`/api/repository/${encodeURIComponent(self.dataset.space)}/branch/main/query`, {
-        predicate: { with: fields },
-        terms: Object.fromEntries(['this', ...Object.keys(fields)].map(name => [name, { '?': { name } }]))
-      })
-    # Share the in-flight route read between the directory and link form.
-    directory-data: |
-      (self) => {
-        const field = (the, as, optional) => ({ the, as, cardinality:'one', ...(optional ? { optional:true } : {}) });
-        return self._directoryData ??= Promise.all([
-          self.queryFields({ path:field('xyz.tonk.route/path', 'Text'), concept:field('xyz.tonk.route/concept', 'Entity') }),
-          self.queryFields({ directory:field('xyz.tonk.view/directory', 'Text'), name:field('dialog.meta/name', 'Text', true) })
-        ]).finally(() => { self._directoryData = null; });
-      }
-    directory-html: |
-      (self, routes, views, documents, names = []) => {
-        const esc = value => self.esc(value);
-        const base = '/space/' + encodeURIComponent(self.dataset.space);
-        const link = (path, label) => `<a href="${esc(base + path)}" target="_blank" rel="noopener">${esc(label)}</a>`;
-        const sections = new Map();
-        const section = path => {
-          if (!sections.has(path)) sections.set(path, { children:new Map() });
-          return sections.get(path);
-        };
-        const literal = path => path.startsWith('/') && path.slice(1).split('/').every(part =>
-          part && part !== '.' && part !== '..' && !/[{}?#%\\\x00-\x1f]/.test(part));
-        const encoded = path => path.split('/').map(encodeURIComponent).join('/');
-        for (const { fields:{ path, concept } } of routes) {
-          if (literal(path)) section(path).landing = true;
-          const match = path.match(/^(.*)\/\{\*?entity\}$/);
-          if (!match || !literal(match[1]) || !documents.has(concept)) continue;
-          const group = section(match[1]);
-          for (const row of documents.get(concept)) {
-            if (!row.this || row.this === '.' || row.this === '..') continue;
-            group.children.set(encoded(match[1]) + '/' + encodeURIComponent(row.this), row.fields.title || row.this);
-          }
-        }
-        const byName = ([a], [b]) => a.localeCompare(b);
-        const list = items => items.length ? '<ul>' + items.map(item => '<li>' + item + '</li>').join('') + '</ul>' : '';
-        const readable = slug => slug.split('/').map(part => {
-          const words = part.replace(/[-_]+/g, ' ');
-          return words.charAt(0).toUpperCase() + words.slice(1);
-        }).join(' / ');
-        const aliases = new Map();
-        for (const row of [...names].sort((a,b) => a.this.length - b.this.length || a.this.localeCompare(b.this))) {
-          if (row.this.startsWith('id:') && !aliases.has(row.fields.target)) aliases.set(row.fields.target, row.this.slice(3));
-        }
-        const groups = [...sections].sort(byName).map(([path, group]) => {
-          const name = readable(path.slice(1));
-          const children = [...group.children].sort((a,b) => a[1].localeCompare(b[1]) || byName(a,b));
-          return (group.landing ? link(encoded(path), name) : esc(name)) + list(children.map(([url,title]) => link(url,title)));
-        });
-        const models = routes.some(row => row.fields.path === '/{*model}' && row.fields.concept === 'tonk:directory/route')
-          ? views.filter(row => row.this && row.this !== 'tonk:_' && row.this !== '.' && row.this !== '..')
-            .map(row => {
-              const slug = aliases.get(row.this) || (/^(?:tonk|id):/.test(row.this) && row.this.split(':')[1]);
-              return [row.fields.name || (slug && readable(slug)), row.this];
-            }).filter(([name]) => name).sort(byName) : [];
-        return list(groups) + (models.length ? '<details><summary>More views</summary>' +
-          list(models.map(([name,model]) => link('/' + encodeURIComponent(model),name))) + '</details>' : '');
-      }
-    load-directory: |
-      async (self) => {
-        const panel = self.closest('.hub-row')?.querySelector('[data-directory-items]');
-        if (!panel) return;
-        const generation = self._directoryGeneration = (self._directoryGeneration || 0) + 1;
-        panel.setAttribute('aria-busy','true');
-        try {
-          const [routes, views] = await self.directoryData();
-          const dynamic = new Set(routes.filter(row => /\/\{\*?entity\}$/.test(row.fields.path)).map(row => row.fields.concept));
-          const documents = new Map();
-          let partial = false;
-          if (dynamic.size) {
-            const sources = await self.queryFields({ relation:{ the:'xyz.tonk.route-directory/title-relation', as:'Text', cardinality:'one' } });
-            const relations = new Map(sources.map(row => [row.this,row.fields.relation]));
-            // Notebooks installed before the directory declaration.
-            if (!relations.has('tonk:notebook/route')) relations.set('tonk:notebook/route','xyz.tonk.notebook/title');
-            await Promise.all([...dynamic].filter(model => relations.has(model)).map(async model => {
-              try {
-                documents.set(model, await self.queryFields({ title:{ the:relations.get(model), as:'Text', cardinality:'one' } }));
-              } catch (_) { partial = true; }
-            }));
-          }
-          const names = views.length && routes.some(row => row.fields.concept === 'tonk:directory/route')
-            ? await self.queryFields({ target:{ the:'db.name/referent', as:'Entity', cardinality:'one' } }).catch(() => [])
-            : [];
-          if (generation === self._directoryGeneration) panel.innerHTML = self.directoryHtml(routes,views,documents,names) +
-            (partial ? '<p role="status">Some documents could not be loaded. Reopen the directory to retry.</p>' : '');
-        } catch (_) {
-          if (generation === self._directoryGeneration) panel.innerHTML = '<p role="status">Directory unavailable. Reopen to retry.</p>';
-        } finally {
-          if (generation === self._directoryGeneration) panel.removeAttribute('aria-busy');
-        }
-      }
+    # The space's directory, beside this element in the open row.
+    directory: |
+      (self) => self.closest('.hub-row')?.querySelector('space-directory')
     # Read everything the rows say, then draw them. A failed read says so;
     # it never reads as a space with no links.
     load: |
@@ -6530,7 +6589,7 @@ element!: &space-links
         const field = (the, as, optional) => ({ the, as, cardinality: 'one', ...(optional ? { optional: true } : {}) });
         try {
         const [role, views] = await Promise.all([self.api(`${base}/invite`).catch(() => undefined),
-          self.directoryData().then(([routes, dirs]) => self.views(routes, dirs)).catch(() => null)]);
+          Promise.resolve().then(() => self.directory().directoryData()).then(([routes, dirs]) => self.views(routes, dirs)).catch(() => null)]);
         self._shareRole = role;
         self._views = views;
         if (self._linkKind === 'pass' && !role) self._linkKind = 'view';
@@ -6901,7 +6960,7 @@ element!: &space-links
     # closed row keeps what it read.
     opened: |
       (self) => {
-        self.loadDirectory();
+        self.directory()?.load();
         if (self._rows || self._loading) return;
         self.load();
       }

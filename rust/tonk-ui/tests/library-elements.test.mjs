@@ -380,8 +380,8 @@ test('the hub indexes literal routes, titled documents and agent-authored direct
     { this: 'concept:unnamed', fields: {} },
   ];
   const names = [{ this: 'id:work-items', fields: { target: 'concept:opaque' } }];
-  const self = { dataset: { space: 'space-key' }, esc: value => method('space-links', 'esc')(null, value) };
-  const html = method('space-links', 'directory-html')(self, routes, views, docs, names);
+  const self = { dataset: { space: 'space-key', target: '_blank' }, hasAttribute: () => false, esc: value => method('space-directory', 'esc')(null, value) };
+  const html = method('space-directory', 'directory-html')(self, routes, views, docs, names);
   assert.match(html, /href="\/space\/space-key\/notes"/);
   assert.match(html, /href="\/space\/space-key\/notes\/id%3Anotes%2Ftwo" target="_blank" rel="noopener">A &lt;draft&gt;/);
   assert.ok(html.indexOf('A &lt;draft&gt;') < html.indexOf('Z draft'));
