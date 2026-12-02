@@ -374,14 +374,21 @@ test('the hub indexes literal routes, titled documents and agent-authored direct
     { this: 'id:notes/one', fields: { title: 'Z draft' } },
     { this: 'id:notes/two', fields: { title: 'A <draft>' } },
   ]]]);
-  const views = [{ this: 'did:key:zModel', fields: { name: 'Agent board' } }];
+  const views = [
+    { this: 'did:key:zModel', fields: { name: 'Agent board' } },
+    { this: 'concept:opaque', fields: {} },
+    { this: 'concept:unnamed', fields: {} },
+  ];
+  const names = [{ this: 'id:work-items', fields: { target: 'concept:opaque' } }];
   const self = { dataset: { space: 'space-key' }, esc: value => method('space-links', 'esc')(null, value) };
-  const html = method('space-links', 'directory-html')(self, routes, views, docs);
+  const html = method('space-links', 'directory-html')(self, routes, views, docs, names);
   assert.match(html, /href="\/space\/space-key\/notes"/);
   assert.match(html, /href="\/space\/space-key\/notes\/id%3Anotes%2Ftwo" target="_blank" rel="noopener">A &lt;draft&gt;/);
   assert.ok(html.indexOf('A &lt;draft&gt;') < html.indexOf('Z draft'));
   assert.match(html, /href="\/space\/space-key\/did%3Akey%3AzModel"[^>]*>Agent board/);
-  assert.doesNotMatch(html, /unpublished|escape|\{\*?entity\}/);
+  assert.match(html, /concept%3Aopaque[^>]*>Work items<\/a>/);
+  assert.match(html, /\/notes"[^>]*>Notes<\/a>/);
+  assert.doesNotMatch(html, /unnamed|unpublished|escape|\{\*?entity\}/);
 });
 
 test('copying the setup prompt confirms only in the button and keeps manual fallback feedback', async () => {

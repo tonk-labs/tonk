@@ -6418,7 +6418,7 @@ element!: &space-links
         ]).finally(() => { self._directoryData = null; });
       }
     directory-html: |
-      (self, routes, views, documents) => {
+      (self, routes, views, documents, names = []) => {
         const esc = value => self.esc(value);
         const base = '/space/' + encodeURIComponent(self.dataset.space);
         const link = (path, label) => `<a href="${esc(base + path)}" target="_blank" rel="noopener">${esc(label)}</a>`;
@@ -6442,14 +6442,25 @@ element!: &space-links
         }
         const byName = ([a], [b]) => a.localeCompare(b);
         const list = items => items.length ? '<ul>' + items.map(item => '<li>' + item + '</li>').join('') + '</ul>' : '';
+        const readable = slug => slug.split('/').map(part => {
+          const words = part.replace(/[-_]+/g, ' ');
+          return words.charAt(0).toUpperCase() + words.slice(1);
+        }).join(' / ');
+        const aliases = new Map();
+        for (const row of [...names].sort((a,b) => a.this.length - b.this.length || a.this.localeCompare(b.this))) {
+          if (row.this.startsWith('id:') && !aliases.has(row.fields.target)) aliases.set(row.fields.target, row.this.slice(3));
+        }
         const groups = [...sections].sort(byName).map(([path, group]) => {
-          const name = path.slice(1);
+          const name = readable(path.slice(1));
           const children = [...group.children].sort((a,b) => a[1].localeCompare(b[1]) || byName(a,b));
           return (group.landing ? link(encoded(path), name) : esc(name)) + list(children.map(([url,title]) => link(url,title)));
         });
         const models = routes.some(row => row.fields.path === '/{*model}' && row.fields.concept === 'tonk:directory/route')
           ? views.filter(row => row.this && row.this !== 'tonk:_' && row.this !== '.' && row.this !== '..')
-            .map(row => [row.fields.name || row.this, row.this]).sort(byName) : [];
+            .map(row => {
+              const slug = aliases.get(row.this) || (/^(?:tonk|id):/.test(row.this) && row.this.split(':')[1]);
+              return [row.fields.name || (slug && readable(slug)), row.this];
+            }).filter(([name]) => name).sort(byName) : [];
         return list(groups) + (models.length ? '<details><summary>More views</summary>' +
           list(models.map(([name,model]) => link('/' + encodeURIComponent(model),name))) + '</details>' : '');
       }
@@ -6475,7 +6486,10 @@ element!: &space-links
               } catch (_) { partial = true; }
             }));
           }
-          if (generation === self._directoryGeneration) panel.innerHTML = self.directoryHtml(routes,views,documents) +
+          const names = views.length && routes.some(row => row.fields.concept === 'tonk:directory/route')
+            ? await self.queryFields({ target:{ the:'db.name/referent', as:'Entity', cardinality:'one' } }).catch(() => [])
+            : [];
+          if (generation === self._directoryGeneration) panel.innerHTML = self.directoryHtml(routes,views,documents,names) +
             (partial ? '<p role="status">Some documents could not be loaded. Reopen the directory to retry.</p>' : '');
         } catch (_) {
           if (generation === self._directoryGeneration) panel.innerHTML = '<p role="status">Directory unavailable. Reopen to retry.</p>';
