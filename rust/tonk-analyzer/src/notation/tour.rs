@@ -935,14 +935,8 @@ impl LiveCell {
     /// an edit that could not be applied; what moved after that; nothing
     /// when nothing the view reads moved.
     pub async fn poll<E: Reader>(&mut self, env: &E) -> Result<Option<serde_json::Value>, String> {
-        // The driver's poll lays the view's rules on the overlay its
-        // frames read through, and also keeps a patch tree nothing reads.
-        // FRAME-POLL: remove this call once `frame` stands alone. An error
-        // is told in the author's terms, a derived attribute by the name
-        // it was written with.
-        if let Err(error) = self.driven.poll(env).await {
-            return Err(self.driven.told(&error));
-        }
+        // An error is told in the author's terms, a derived attribute by
+        // the name it was written with.
         let frame = match self.driven.frame(env).await {
             Ok(frame) => frame,
             Err(error) => return Err(self.driven.told(&error)),

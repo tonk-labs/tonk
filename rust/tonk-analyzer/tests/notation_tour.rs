@@ -351,3 +351,90 @@ async fn the_tour_card_is_kept_as_ops_a_page_applies() {
         "nothing else is taken out: {moved:#?}"
     );
 }
+
+/// A fact kept in `session:`, on the branch's overlay and never
+/// committed, reaches a watched view through its frames alone.
+#[dialog_common::test]
+async fn a_session_fact_reaches_a_watched_view() {
+    let (operator, profile) = test_session_with_peer().await;
+    let repo = test_repo(&operator, &profile).await;
+    let branch = repo
+        .branch("main")
+        .open()
+        .perform(&operator)
+        .await
+        .expect("a branch");
+    let concept = r#"(concept (flag ?f label: ?label)
+  (xyz.tonk.flag/label of: ?f is: ?label as: :text in: :session cardinality: :one))"#
+        .to_owned();
+    let view = r#"(query (flag/badge ?f is: ?badge)
+  (flag ?f label: ?label)
+  (view ?badge [:b ?label]))
+
+(select (flag/badge flag:1 is: ?badge))"#
+        .to_owned();
+    let defined = evaluate_on_branch(
+        &branch,
+        &Cell {
+            source: concept.clone(),
+            context: vec![],
+        },
+        &operator,
+    )
+    .await;
+    assert!(defined.error.is_none(), "{:?}", defined.error);
+    assert!(
+        defined.forms.iter().all(|form| form.refused.is_none()),
+        "the concept is declared: {:?}",
+        defined
+            .forms
+            .iter()
+            .map(|form| &form.refused)
+            .collect::<Vec<_>>()
+    );
+    let mut live = watch_cell(
+        &branch,
+        &Cell {
+            source: view.clone(),
+            context: vec![concept.clone()],
+        },
+    )
+    .expect("the badge is watched");
+    let first = ops(live.poll(&operator).await.expect("the first frame"));
+    assert_eq!(
+        first.first(),
+        Some(&serde_json::json!({ "op": "begin", "version": 2 }))
+    );
+    let written = evaluate_on_branch(
+        &branch,
+        &Cell {
+            source: r#"(assert (flag flag:1 label: "kept for the session"))"#.to_owned(),
+            context: vec![concept.clone(), view.clone()],
+        },
+        &operator,
+    )
+    .await;
+    assert!(written.error.is_none(), "{:?}", written.error);
+    assert!(
+        written.forms.iter().all(|form| form.refused.is_none()),
+        "the flag is written: {:?}",
+        written
+            .forms
+            .iter()
+            .map(|form| &form.refused)
+            .collect::<Vec<_>>()
+    );
+    let mut moved = Vec::new();
+    for _ in 0..10 {
+        moved.extend(ops(live.poll(&operator).await.expect("a frame")));
+        if !moved.is_empty() {
+            break;
+        }
+    }
+    assert!(
+        moved
+            .iter()
+            .any(|op| op["op"] == "create" && op["node"]["text"] == "kept for the session"),
+        "the session fact is drawn: {moved:#?}"
+    );
+}
