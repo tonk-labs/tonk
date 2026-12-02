@@ -10098,6 +10098,62 @@ mod notebook_sequence_tests {
         assert_eq!(entries.len(), 2, "the other blocks stay: {entries:#?}");
     }
 
+    /// The `at` values of every row `query` returns, sorted: a field read
+    /// under `pick: :all` comes back as a list, any other as one value.
+    async fn ats(state: &AppState, repo: &str, query: &str) -> Vec<String> {
+        let mut ats: Vec<String> = rows(state, repo, query)
+            .await
+            .iter()
+            .filter_map(|row| row.get("at"))
+            .flat_map(|at| match at {
+                serde_json::Value::Array(items) => items.clone(),
+                other => vec![other.clone()],
+            })
+            .filter_map(|at| at.as_str().map(str::to_owned))
+            .collect();
+        ats.sort();
+        ats.dedup();
+        ats
+    }
+
+    /// A block entered twice in one notebook is positioned at its FIRST
+    /// entry there: the later entry is stray. Read under the default
+    /// `last` pick, the position would otherwise be the later one.
+    ///
+    /// Stray is per notebook. An entry in ANOTHER notebook under an
+    /// earlier key makes neither of this notebook's entries stray.
+    #[dialog_common::test]
+    async fn it_positions_a_twice_entered_block_at_its_first_entry_per_notebook() {
+        let (state, key) = notebook_space("test-notebook-stray-entry").await;
+        let repo = key.as_str();
+        seed(&state, repo, DUPLICATE_FIRST).await;
+
+        let stray = "block/stray-entry:\n  this: id:notebook/scratch/1\n  at: ?at\n";
+        let position = "block/position:\n  this: id:notebook/scratch/1\n  at: ?at\n";
+        assert_eq!(
+            ats(&state, repo, stray).await,
+            vec!["NZ".to_owned()],
+            "the later entry is stray"
+        );
+        assert_eq!(
+            ats(&state, repo, position).await,
+            vec!["N1".to_owned()],
+            "the block sits at its first entry, not the stray one"
+        );
+
+        seed(
+            &state,
+            repo,
+            "notebook/blocks!:\n  this: id:notebook/other\n  block: {A1: id:notebook/scratch/1}\n",
+        )
+        .await;
+        assert_eq!(
+            ats(&state, repo, stray).await,
+            vec!["NZ".to_owned()],
+            "an earlier entry in another notebook makes no entry of this one stray"
+        );
+    }
+
     /// A block inserted after a twice-entered block lands after the entry
     /// the PAGE shows, which is the first one in key order.
     ///
@@ -10136,6 +10192,132 @@ mod notebook_sequence_tests {
         assert!(
             "N1" < keys[0].as_str() && keys[0].as_str() < "N5",
             "the new block sits between the first block's shown entry and the second block: {entries:#?}"
+        );
+    }
+
+    /// `notebook`'s document as `(key, source)` in key order: every entry
+    /// of its sequence, with the source of the block it holds.
+    async fn document_of(state: &AppState, repo: &str, notebook: &str) -> Vec<(String, String)> {
+        let sources: std::collections::BTreeMap<String, String> = rows(
+            state,
+            repo,
+            &format!("notebook/block:\n  this: ?this\n  notebook: {notebook}\n  source: ?source\n"),
+        )
+        .await
+        .iter()
+        .filter_map(|row| {
+            Some((
+                row.get("this")?.as_str()?.to_owned(),
+                row.get("source")?.as_str()?.to_owned(),
+            ))
+        })
+        .collect();
+        rows(
+            state,
+            repo,
+            &format!("notebook/blocks:\n  this: {notebook}\n  block: {{?key: ?block}}\n"),
+        )
+        .await
+        .first()
+        .and_then(|row| row.get("block"))
+        .and_then(|entries| entries.as_object())
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|(key, block)| {
+                    let source = sources.get(block.as_str()?)?;
+                    Some((key.clone(), source.clone()))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Runs of inserts land in document order, one entry per new block:
+    /// a run between two placed blocks, a run at the tail in the same
+    /// commit, and a block inserted into an empty notebook, whose anchor
+    /// is the document edge. Writing the same insert again leaves the
+    /// document as it was.
+    #[dialog_common::test]
+    async fn it_places_runs_of_inserts_in_document_order() {
+        let (state, key) = notebook_space("test-notebook-insert-runs").await;
+        let repo = key.as_str();
+        // What `insert_notation` writes for two paragraphs typed between
+        // the first and second blocks, and two appended after the last.
+        let runs = r#"block/insert!:
+  this: ?b1
+  notebook: id:notebook/scratch
+  source: "middle two"
+  next: id:notebook/scratch/2
+  prev: id:notebook/scratch/1
+
+block/insert!:
+  this: ?b0
+  notebook: id:notebook/scratch
+  source: "middle one"
+  next: ?b1
+  prev: id:notebook/scratch/1
+
+block/insert!:
+  this: ?b3
+  notebook: id:notebook/scratch
+  source: "tail two"
+  next: case:none
+  prev: id:notebook/scratch/3
+
+block/insert!:
+  this: ?b2
+  notebook: id:notebook/scratch
+  source: "tail one"
+  next: ?b3
+  prev: id:notebook/scratch/3
+"#;
+        seed(&state, repo, runs).await;
+        let document = document_of(&state, repo, "id:notebook/scratch").await;
+        // The keys themselves, for comparing one build's rules with
+        // another's: they are what a commit stores.
+        eprintln!("notebook keys after the runs: {document:?}");
+        let sources: Vec<&str> = document
+            .iter()
+            .map(|(_, source)| source.as_str())
+            .map(|source| source.lines().next().unwrap_or_default())
+            .collect();
+        assert_eq!(
+            sources,
+            vec![
+                "# Scratch",
+                "middle one",
+                "middle two",
+                "```dialog-yaml",
+                "Query cells run on their own, because a query has no effect. Cells that assert are recognized and held: they need a checkpoint to land in, which is not built yet.",
+                "tail one",
+                "tail two",
+            ],
+            "each run sits where it was typed, in order: {document:#?}"
+        );
+
+        seed(&state, repo, runs).await;
+        assert_eq!(
+            document_of(&state, repo, "id:notebook/scratch").await,
+            document,
+            "the same inserts written again change nothing"
+        );
+
+        seed(
+            &state,
+            repo,
+            "block/insert!:\n  this: ?b0\n  notebook: id:notebook/empty\n  source: \"first\"\n  next: case:none\n  prev: tonk:notebook/edge\n",
+        )
+        .await;
+        let empty = document_of(&state, repo, "id:notebook/empty").await;
+        eprintln!("notebook keys in the empty notebook: {empty:?}");
+        assert_eq!(
+            empty
+                .iter()
+                .map(|(_, source)| source.as_str())
+                .collect::<Vec<_>>(),
+            vec!["first"],
+            "a block inserted into an empty notebook is placed: {empty:#?}"
         );
     }
 }
@@ -17551,6 +17733,194 @@ attribute!: &probe/next
                 "nothing of the library is left on {concept}"
             );
         }
+    }
+
+    /// The rules `library` installs as the notebook component, by entity.
+    async fn notebook_rules(library: &str) -> std::collections::BTreeSet<String> {
+        install_claims_for(NOTEBOOK_SOURCE, library)
+            .await
+            .expect("the component analyzes")
+            .durable
+            .iter()
+            .filter(|claim| claim.the.to_string() == "dialog.rule/source")
+            .map(|claim| claim.of.to_string())
+            .collect()
+    }
+
+    /// Whether the branch holds any claim on `entity` under `attribute`.
+    async fn holds_any(tonk: &TonkState, key: &str, entity: &str, attribute: &str) -> bool {
+        about(tonk, key, entity)
+            .await
+            .iter()
+            .any(|(the, _)| the == attribute)
+    }
+
+    /// A notebook written into a space: three blocks under `N1`, `N5` and
+    /// `N9`, apart from the library's own scratch notebook.
+    const UPGRADED_NOTEBOOK: &str = "id:notebook/upgrade";
+    const UPGRADED_BLOCKS: [&str; 3] = [
+        "id:notebook/upgrade/1",
+        "id:notebook/upgrade/2",
+        "id:notebook/upgrade/3",
+    ];
+
+    /// Every claim on the written notebook and its blocks, sorted.
+    async fn written_notebook(tonk: &TonkState, key: &str) -> Vec<(String, String, String)> {
+        let mut claims = Vec::new();
+        for entity in std::iter::once(UPGRADED_NOTEBOOK).chain(UPGRADED_BLOCKS) {
+            for (the, is) in about(tonk, key, entity).await {
+                claims.push((entity.to_owned(), the, is));
+            }
+        }
+        claims.sort();
+        claims
+    }
+
+    /// The notebook component moves from `old` to `new` the way a mount
+    /// moves it, and the space comes out running `new` alone with its
+    /// notebook as it was:
+    ///
+    /// - every rule `old` installs and `new` does not is withdrawn;
+    /// - every rule `new` declares is installed;
+    /// - the notebook's blocks, entries, keys and sources are unchanged;
+    /// - an insert written after the upgrade lands where it was typed.
+    async fn upgrade_notebook_component(old: &str, new: &str) {
+        let tonk = test_state().await;
+        let (key, _) = new_space(&tonk, CORE, "Notebook").await;
+        install_fresh_from(&tonk, &key, CONTENT_BRANCH, NOTEBOOK_SOURCE, old, &[])
+            .await
+            .expect("the old component installs");
+        let mut written = String::new();
+        for (block, at) in UPGRADED_BLOCKS.iter().zip(["N1", "N5", "N9"]) {
+            written.push_str(&format!(
+                "notebook/blocks!:\n  this: {UPGRADED_NOTEBOOK}\n  block: {{{at}: {block}}}\n\n\
+                 notebook/block!:\n  this: {block}\n  notebook: {UPGRADED_NOTEBOOK}\n  source: \"Block {at}.\"\n\n"
+            ));
+        }
+        author(&tonk, &key, &written).await;
+
+        let old_rules = notebook_rules(old).await;
+        let new_rules = notebook_rules(new).await;
+        assert!(!old_rules.is_empty(), "the old component declares rules");
+        let withdrawn: Vec<&String> = old_rules.difference(&new_rules).collect();
+        assert!(
+            !withdrawn.is_empty(),
+            "the new component changes at least one rule"
+        );
+        for rule in &old_rules {
+            assert!(
+                holds_any(&tonk, &key, rule, "dialog.rule/source").await,
+                "the old rule {rule} is installed before the upgrade"
+            );
+        }
+        let before = written_notebook(&tonk, &key).await;
+        assert_eq!(before.len(), 9, "the notebook was written: {before:#?}");
+
+        let installed = component(&tonk, &key, NOTEBOOK_SOURCE)
+            .await
+            .expect("the component is installed");
+        let session = content(&tonk, &key).await;
+        assert!(
+            install_seed(&tonk, &key, &session, installed, new.to_owned())
+                .await
+                .expect("the upgrade commits"),
+            "the component moves to the new version"
+        );
+
+        for rule in withdrawn {
+            assert!(
+                !holds_any(&tonk, &key, rule, "dialog.rule/source").await,
+                "the rule {rule} only the old component declares is withdrawn"
+            );
+        }
+        for rule in &new_rules {
+            assert!(
+                holds_any(&tonk, &key, rule, "dialog.rule/source").await,
+                "the new component's rule {rule} is installed"
+            );
+        }
+        assert_eq!(
+            written_notebook(&tonk, &key).await,
+            before,
+            "the upgrade leaves the notebook's blocks and entries as they were"
+        );
+
+        author(
+            &tonk,
+            &key,
+            &format!(
+                "block/insert!:\n  this: ?b0\n  notebook: {UPGRADED_NOTEBOOK}\n  source: \"Typed after the upgrade.\"\n  next: {}\n  prev: {}\n",
+                UPGRADED_BLOCKS[1], UPGRADED_BLOCKS[0]
+            ),
+        )
+        .await;
+        let entries: Vec<String> = about(&tonk, &key, UPGRADED_NOTEBOOK)
+            .await
+            .into_iter()
+            .filter_map(|(the, _)| the.strip_prefix("xyz.tonk.notebook/").map(str::to_owned))
+            .filter(|name| name != "title")
+            .collect();
+        let between: Vec<&String> = entries
+            .iter()
+            .filter(|at| "N1" < at.as_str() && at.as_str() < "N5")
+            .collect();
+        assert_eq!(
+            (entries.len(), between.len()),
+            (4, 1),
+            "the insert takes one entry between the blocks it was typed between: {entries:?}"
+        );
+    }
+
+    /// `library` with one rule changed and nothing else: the retitle rule
+    /// also names the command it reads. A rule is its body, so this is a
+    /// new rule, while it concludes what the old one did. (A rule's
+    /// description is not part of what it is: changing only that installs
+    /// the same rule.)
+    fn with_a_changed_rule(library: &str) -> String {
+        let reads = "    - assert: notebook/retitle\n      where:\n        subject: ?this\n";
+        assert_eq!(
+            library.matches(reads).count(),
+            1,
+            "the retitle rule reads its command once"
+        );
+        library.replace(
+            reads,
+            "    - assert: notebook/retitle\n      where:\n        this: ?retitle\n        subject: ?this\n",
+        )
+    }
+
+    /// A space that installed the notebook component moves to a version
+    /// that changes a rule, keeping its notebook and placing new blocks.
+    /// The changed rule stands in for any change of the library's rules.
+    #[dialog_common::test]
+    async fn upgrading_the_notebook_component_moves_its_rules_and_keeps_its_notebook() {
+        let shipped = fetch_library_document(NOTEBOOK_SOURCE)
+            .await
+            .expect("the component is shipped");
+        upgrade_notebook_component(&shipped, &with_a_changed_rule(&shipped)).await;
+    }
+
+    /// The notebook component as main shipped it before its rules were
+    /// reshaped: the stray-entry check joined a block's two entries on one
+    /// notebook, and an inserted block's position was part of
+    /// `block/position`'s recursion.
+    const NOTEBOOK_BEFORE_RULE_SHAPE: &str =
+        include_str!("../../tests/fixtures/notebook-before-rule-shape.yaml");
+
+    /// A space that installed the notebook with the rules main shipped
+    /// before the reshape moves to the reshaped rules: the old-only rules
+    /// are withdrawn, the reshaped ones installed, the notebook kept as it
+    /// was, and an insert typed after the upgrade lands where it was typed.
+    #[dialog_common::test]
+    async fn upgrading_the_notebook_from_the_rules_before_the_reshape_keeps_its_notebook() {
+        let shipped = fetch_library_document(NOTEBOOK_SOURCE)
+            .await
+            .expect("the component is shipped");
+        assert_ne!(
+            shipped, NOTEBOOK_BEFORE_RULE_SHAPE,
+            "the shipped notebook is the reshaped one"
+        );
+        upgrade_notebook_component(NOTEBOOK_BEFORE_RULE_SHAPE, &shipped).await;
     }
 }
 
