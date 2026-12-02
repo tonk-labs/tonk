@@ -463,7 +463,7 @@ fn wire_watch(
         let _ = live.set_attribute("data-patches", "0");
         let _ = live.set_inner_html("<em>watching…</em>");
         let _ = host.append_child(&live);
-        install_frames(&live, &live_body);
+        install_frames(&live);
         let Ok(query) = js_sys::JSON::parse(&live_body) else {
             return;
         };
@@ -485,12 +485,11 @@ fn wire_watch(
 
 /// The version of the ops this page applies, dialog-html's
 /// `wire::VERSION`. A stream that begins in another is refused whole.
-const WIRE_VERSION: u64 = 2;
+const WIRE_VERSION: u64 = 3;
 
-/// The property an element's bound events are kept on, as JSON text:
-/// never an attribute, so the view's own attributes and CSS do not see
-/// them.
-const EVENTS: &str = "__notationEvents";
+/// The property an element's bindings are kept on, as JSON text: never
+/// an attribute, so the view's own attributes and CSS do not see them.
+const BINDINGS: &str = "__notationBindings";
 
 /// What a live view's page holds: each node the worker made, by its id,
 /// and the event kinds the view's root listens for.
@@ -499,34 +498,26 @@ struct Drawn {
     nodes: HashMap<u64, web_sys::Node>,
     listening: HashSet<String>,
     /// Set when a stream began in a version this page does not know: no
-    /// op is applied until the next `begin`.
+    /// op is applied until the next `Begin`.
     refused: bool,
+    /// The id the worker keeps the view under, from its frames: what a
+    /// fired event is posted to.
+    live: Option<u64>,
 }
 
-/// What a live view needs to apply its frames and post its events: the
-/// view's root, what it holds, and the cells a posted command is read
-/// after (the view cell's context, then the view cell).
+/// What a live view needs to apply its frames and post its events.
 #[derive(Clone)]
 struct LiveView {
     root: Element,
     drawn: Rc<RefCell<Drawn>>,
-    context: Rc<Vec<serde_json::Value>>,
 }
 
 /// The host delivers each frame to the consumer's `reset` (a frame with
 /// a kind it does not know is delivered whole), and errors to `error`.
-fn install_frames(live: &Element, live_body: &str) {
-    let Ok(body) = serde_json::from_str::<serde_json::Value>(live_body) else {
-        return;
-    };
-    let cell = &body["notation_live"];
-    let mut context: Vec<serde_json::Value> =
-        cell["context"].as_array().cloned().unwrap_or_default();
-    context.push(cell["source"].clone());
+fn install_frames(live: &Element) {
     let view = LiveView {
         root: live.clone(),
         drawn: Rc::new(RefCell::new(Drawn::default())),
-        context: Rc::new(context),
     };
     let reset = Closure::wrap(Box::new(move |frame: JsValue, _opts: JsValue| {
         let text = js_sys::JSON::stringify(&frame)
@@ -571,6 +562,9 @@ fn apply_frame(view: &LiveView, frame: &serde_json::Value) {
     if let Some(took) = frame.get("took_ms").and_then(|t| t.as_f64()) {
         let _ = live.set_attribute("data-last-ms", &format!("{took:.2}"));
     }
+    if let Some(id) = frame.get("live").and_then(|id| id.as_u64()) {
+        view.drawn.borrow_mut().live = Some(id);
+    }
     let Some(ops) = frame.get("ops").and_then(|ops| ops.as_array()) else {
         return;
     };
@@ -586,16 +580,16 @@ fn apply_frame(view: &LiveView, frame: &serde_json::Value) {
     bump(live, "data-patches", applied);
 }
 
-/// One op of dialog-html's wire contract: `begin` forgets every node and
-/// empties the root; `create` makes a detached node; `set` gives a node
-/// new content, not its children; `place` puts a node under its parent
-/// (the root where none) before a sibling (last where none); `remove`
-/// takes a node out and forgets what it dropped.
+/// One op of dialog-html's wire contract, as dialog-html serializes it:
+/// `Begin` forgets every node and empties the root; `Create` makes a
+/// detached node; `Set` gives a node new content, not its children;
+/// `Place` puts a node under its parent (the root where none) before a
+/// sibling (last where none); `Remove` takes a node out and forgets what
+/// it dropped.
 fn apply_op(view: &LiveView, op: &serde_json::Value) -> Option<()> {
     let live = &view.root;
-    let kind = op.get("op")?.as_str()?;
-    if kind == "begin" {
-        let version = op.get("version")?.as_u64()?;
+    if let Some(begin) = op.get("Begin") {
+        let version = begin.get("version")?.as_u64()?;
         let mut drawn = view.drawn.borrow_mut();
         drawn.nodes.clear();
         live.set_inner_html("");
@@ -614,66 +608,67 @@ fn apply_op(view: &LiveView, op: &serde_json::Value) -> Option<()> {
     if view.drawn.borrow().refused {
         return None;
     }
-    let id = op.get("id")?.as_u64()?;
-    match kind {
-        "create" => {
-            let document = window()?.document()?;
-            let node = op.get("node")?;
-            let made: web_sys::Node = match node.get("text") {
-                Some(text) => document.create_text_node(text.as_str()?).into(),
-                None => {
-                    let element = document.create_element(node.get("tag")?.as_str()?).ok()?;
-                    set_attributes(&element, node, false)?;
-                    bind_events(view, &element, node);
-                    element.into()
-                }
-            };
-            view.drawn.borrow_mut().nodes.insert(id, made);
-        }
-        "set" => {
-            let node = op.get("node")?;
-            let held = view.drawn.borrow().nodes.get(&id)?.clone();
-            match node.get("text") {
-                Some(text) => held.set_text_content(Some(text.as_str()?)),
-                None => {
-                    let element: Element = held.dyn_into().ok()?;
-                    set_attributes(&element, node, true)?;
-                    bind_events(view, &element, node);
-                }
+    if let Some(create) = op.get("Create") {
+        let id = create.get("id")?.as_u64()?;
+        let node = create.get("node")?;
+        let document = window()?.document()?;
+        let made: web_sys::Node = match (node.get("Text"), node.get("Element")) {
+            (Some(text), _) => document.create_text_node(text.as_str()?).into(),
+            (None, Some(element)) => {
+                let made = document
+                    .create_element(element.get("tag")?.as_str()?)
+                    .ok()?;
+                set_attributes(&made, element, false)?;
+                bind_events(view, &made, element);
+                made.into()
             }
-        }
-        "place" => {
-            let drawn = view.drawn.borrow();
-            let node = drawn.nodes.get(&id)?;
-            let parent: web_sys::Node = match op.get("parent")?.as_u64() {
-                Some(parent) => drawn.nodes.get(&parent)?.clone(),
-                None => live.clone().into(),
-            };
-            let before = match op.get("before")?.as_u64() {
-                Some(before) => Some(drawn.nodes.get(&before)?.clone()),
-                None => None,
-            };
-            parent.insert_before(node, before.as_ref()).ok()?;
-        }
-        "remove" => {
-            let mut drawn = view.drawn.borrow_mut();
-            if let Some(node) = drawn.nodes.get(&id)
-                && let Some(parent) = node.parent_node()
-            {
-                parent.remove_child(node).ok()?;
+            (None, None) => return None,
+        };
+        view.drawn.borrow_mut().nodes.insert(id, made);
+    } else if let Some(set) = op.get("Set") {
+        let id = set.get("id")?.as_u64()?;
+        let node = set.get("node")?;
+        let held = view.drawn.borrow().nodes.get(&id)?.clone();
+        match (node.get("Text"), node.get("Element")) {
+            (Some(text), _) => held.set_text_content(Some(text.as_str()?)),
+            (None, Some(element)) => {
+                let made: Element = held.dyn_into().ok()?;
+                set_attributes(&made, element, true)?;
+                bind_events(view, &made, element);
             }
-            for dropped in op.get("dropped")?.as_array()? {
-                drawn.nodes.remove(&dropped.as_u64()?);
-            }
+            (None, None) => return None,
         }
-        _ => return None,
+    } else if let Some(place) = op.get("Place") {
+        let drawn = view.drawn.borrow();
+        let node = drawn.nodes.get(&place.get("id")?.as_u64()?)?;
+        let parent: web_sys::Node = match place.get("parent")?.as_u64() {
+            Some(parent) => drawn.nodes.get(&parent)?.clone(),
+            None => live.clone().into(),
+        };
+        let before = match place.get("before")?.as_u64() {
+            Some(before) => Some(drawn.nodes.get(&before)?.clone()),
+            None => None,
+        };
+        parent.insert_before(node, before.as_ref()).ok()?;
+    } else if let Some(remove) = op.get("Remove") {
+        let mut drawn = view.drawn.borrow_mut();
+        if let Some(node) = drawn.nodes.get(&remove.get("id")?.as_u64()?)
+            && let Some(parent) = node.parent_node()
+        {
+            parent.remove_child(node).ok()?;
+        }
+        for dropped in remove.get("dropped")?.as_array()? {
+            drawn.nodes.remove(&dropped.as_u64()?);
+        }
+    } else {
+        return None;
     }
     Some(())
 }
 
 /// An element's attributes as the op lists them: each with a value set
 /// with `setAttribute`, each with none removed, and no other touched. On
-/// a `set`, a form control nobody is in also has its live property set,
+/// a `Set`, a form control nobody is in also has its live property set,
 /// since once someone has typed, ticked or chosen, the attribute no
 /// longer drives what they see.
 fn set_attributes(element: &Element, node: &serde_json::Value, set: bool) -> Option<()> {
@@ -714,21 +709,21 @@ fn set_attributes(element: &Element, node: &serde_json::Value, set: bool) -> Opt
     Some(())
 }
 
-/// Keep an element's bound events on it, the ones it had replaced, and
-/// have the view's root listen for each kind of them.
+/// Keep an element's bindings on it, the ones it had replaced, and have
+/// the view's root listen for each kind of them.
 fn bind_events(view: &LiveView, element: &Element, node: &serde_json::Value) {
-    let events = node
+    let bindings = node
         .get("events")
         .and_then(|events| events.as_array())
         .cloned()
         .unwrap_or_default();
     let _ = js_sys::Reflect::set(
         element,
-        &EVENTS.into(),
-        &JsValue::from_str(&serde_json::Value::Array(events.clone()).to_string()),
+        &BINDINGS.into(),
+        &JsValue::from_str(&serde_json::Value::Array(bindings.clone()).to_string()),
     );
-    for event in &events {
-        let Some(kind) = event.get("kind").and_then(|kind| kind.as_str()) else {
+    for binding in &bindings {
+        let Some(kind) = binding.get("kind").and_then(|kind| kind.as_str()) else {
             continue;
         };
         if view.drawn.borrow_mut().listening.insert(kind.to_owned()) {
@@ -738,20 +733,14 @@ fn bind_events(view: &LiveView, element: &Element, node: &serde_json::Value) {
 }
 
 /// The view's root listens for `kind`: when it fires on or in an element
-/// the view bound an event of that kind on, it posts that event's
-/// command, its fields filled from the row or from the live event, as a
-/// notation cell read after the view cell. What it writes comes back to
-/// the view as the worker's ops.
-///
-/// INTERIM-EVENTS: the event is posted in tonk's own shape, as notation
-/// text built here and evaluated with the notebook's cells. It goes when
-/// dialog-html's wire contract carries events: the page then sends back
-/// only the binding id the worker issued and what it read off the event,
-/// and the worker builds the command (see `posted` in tonk-analyzer's
-/// `notation/tour.rs`).
+/// the view bound an event of that kind on, the page reads off the event
+/// what the binding asks, and nothing else, and posts the binding's id
+/// with what it read to the worker that keeps the view, which builds the
+/// command. The page is given no command and no row value. What the
+/// command writes comes back as the worker's ops.
 fn listen(view: &LiveView, kind: &str) {
     let root = view.root.clone();
-    let context = view.context.clone();
+    let drawn = view.drawn.clone();
     let kind_owned = kind.to_owned();
     let listener = Closure::wrap(Box::new(move |event: Event| {
         let kind = kind_owned.as_str();
@@ -762,8 +751,8 @@ fn listen(view: &LiveView, kind: &str) {
             return;
         };
         let bound = loop {
-            if let Some(bound) = bound_event(&target, kind) {
-                break Some((target.clone(), bound));
+            if let Some(binding) = binding_of(&target, kind) {
+                break Some((target.clone(), binding));
             }
             if target.is_same_node(Some(&root)) {
                 break None;
@@ -773,21 +762,35 @@ fn listen(view: &LiveView, kind: &str) {
                 None => break None,
             }
         };
-        let Some((element, bound)) = bound else {
+        let Some((element, binding)) = bound else {
             return;
         };
-        if kind == "submit" {
+        if binding["prevent_default"].as_bool() == Some(true) {
             event.prevent_default();
         }
-        let Some(text) = command_text(&bound, &event, &element) else {
+        if binding["stop_propagation"].as_bool() == Some(true) {
+            event.stop_propagation();
+        }
+        let Some(live) = drawn.borrow().live else {
             return;
         };
-        let _ = root.set_attribute("data-posted", &text);
+        let data: Vec<serde_json::Value> = binding["reads"]
+            .as_array()
+            .map(|reads| {
+                reads
+                    .iter()
+                    .map(|read| read_off(read, &event, &element))
+                    .collect()
+            })
+            .unwrap_or_default();
         let request = serde_json::json!({
-            "source": text,
-            "context": *context,
+            "notation_fired": {
+                "live": live,
+                "fired": { "binding": binding["binding"], "data": data },
+            }
         })
         .to_string();
+        let _ = root.set_attribute("data-posted", &request);
         let root = root.clone();
         spawn_local(async move {
             if let Err(error) =
@@ -805,48 +808,77 @@ fn listen(view: &LiveView, kind: &str) {
     listener.forget();
 }
 
-/// The event of `kind` the view bound on `element`, if it bound one.
-fn bound_event(element: &Element, kind: &str) -> Option<serde_json::Value> {
-    let text = js_sys::Reflect::get(element, &EVENTS.into())
+/// The binding of `kind` the view gave `element`, if it gave one.
+fn binding_of(element: &Element, kind: &str) -> Option<serde_json::Value> {
+    let text = js_sys::Reflect::get(element, &BINDINGS.into())
         .ok()?
         .as_string()?;
-    let events: Vec<serde_json::Value> = serde_json::from_str(&text).ok()?;
-    events
+    let bindings: Vec<serde_json::Value> = serde_json::from_str(&text).ok()?;
+    bindings
         .into_iter()
-        .find(|event| event.get("kind").and_then(|k| k.as_str()) == Some(kind))
+        .find(|binding| binding.get("kind").and_then(|k| k.as_str()) == Some(kind))
 }
 
-/// `(assert (command label: value ...))` for a bound event that fired.
-fn command_text(bound: &serde_json::Value, event: &Event, element: &Element) -> Option<String> {
-    let command = bound["command"].as_str()?;
-    let mut out = format!("(assert ({command}");
-    for field in bound["fields"].as_array()? {
-        let label = field.get(0)?.as_str()?;
-        let given = field.get(1)?;
-        let value = if let Some(notation) = given["notation"].as_str() {
-            notation.to_owned()
-        } else {
-            let steps = given["path"].as_array()?;
-            let mut current: JsValue = event.clone().into();
-            for (at, step) in steps.iter().enumerate() {
-                let step = step.as_str()?;
-                current = if at == 0 && step == "currentTarget" {
-                    element.clone().into()
-                } else {
-                    js_sys::Reflect::get(&current, &JsValue::from_str(step)).ok()?
-                };
-            }
-            match current.as_f64() {
-                Some(number) => number.to_string(),
-                None => {
-                    serde_json::Value::String(current.as_string().unwrap_or_default()).to_string()
+/// One read of a binding, off the event that fired, as dialog-html's
+/// `Datum`: a text, a number or a boolean as it is, `undefined` or
+/// `null` as `Absent`, anything else as `Unreadable`. The reads are a
+/// closed set; one this page does not know reads as `Unreadable`.
+fn read_off(read: &serde_json::Value, event: &Event, element: &Element) -> serde_json::Value {
+    let get = |of: &JsValue, name: &str| -> JsValue {
+        js_sys::Reflect::get(of, &JsValue::from_str(name)).unwrap_or(JsValue::UNDEFINED)
+    };
+    let event_value: JsValue = event.clone().into();
+    let property = |of: JsValue, which: &serde_json::Value| -> JsValue {
+        match which.as_str() {
+            Some("Value") => get(&of, "value"),
+            Some("Checked") => get(&of, "checked"),
+            _ => JsValue::UNDEFINED,
+        }
+    };
+    let value = match read {
+        serde_json::Value::String(name) => match name.as_str() {
+            "Key" => get(&event_value, "key"),
+            "Time" => get(&event_value, "timeStamp"),
+            "Submitter" => get(&get(&event_value, "submitter"), "value"),
+            _ => return serde_json::json!("Unreadable"),
+        },
+        serde_json::Value::Object(map) => {
+            if let Some(which) = map.get("Target") {
+                property(get(&event_value, "target"), which)
+            } else if let Some(which) = map.get("Current") {
+                property(element.clone().into(), which)
+            } else if let Some(name) = map.get("Control").and_then(|name| name.as_str()) {
+                let control = get(&get(&element.clone().into(), "elements"), name);
+                get(&control, "value")
+            } else if let Some(steps) = map.get("Detail").and_then(|steps| steps.as_array()) {
+                let mut current = get(&event_value, "detail");
+                for step in steps {
+                    let Some(step) = step.as_str() else {
+                        return serde_json::json!("Unreadable");
+                    };
+                    if current.is_undefined() || current.is_null() {
+                        break;
+                    }
+                    current = get(&current, step);
                 }
+                current
+            } else {
+                return serde_json::json!("Unreadable");
             }
-        };
-        out.push_str(&format!(" {label}: {value}"));
+        }
+        _ => return serde_json::json!("Unreadable"),
+    };
+    if value.is_undefined() || value.is_null() {
+        serde_json::json!("Absent")
+    } else if let Some(flag) = value.as_bool() {
+        serde_json::json!({ "Boolean": flag })
+    } else if let Some(number) = value.as_f64() {
+        serde_json::json!({ "Number": number })
+    } else if let Some(text) = value.as_string() {
+        serde_json::json!({ "Text": text })
+    } else {
+        serde_json::json!("Unreadable")
     }
-    out.push_str("))");
-    Some(out)
 }
 
 /// Register a notation cell's editor with the notebook's language server:

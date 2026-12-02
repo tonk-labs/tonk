@@ -363,8 +363,14 @@ async fn query_on_branch(
             .acquire(&tonk.operator)
             .await
             .map_err(reactor_to_error)?;
-        let frames = super::notation_tour::live_frames(tonk.clone(), &session, cell)
-            .map_err(TonkWorkerError::Router)?;
+        let frames = super::notation_tour::live_frames(
+            tonk.clone(),
+            session,
+            branch.repository.name().to_owned(),
+            branch.name.to_owned(),
+            cell,
+        )
+        .map_err(TonkWorkerError::Router)?;
         return Ok(sse_response(UnboundedReceiverStream::new(frames)));
     }
     let wire: Query = serde_json::from_slice(&bytes)

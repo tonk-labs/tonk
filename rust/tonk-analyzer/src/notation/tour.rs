@@ -26,8 +26,10 @@
 
 use std::collections::BTreeMap;
 
+/// What a watched view's page sends back when a bound event fires.
+pub use dialog_html::Fired;
+use dialog_html::HtmlMount;
 use dialog_html::wire::{WireHost, WireOp};
-use dialog_html::{HtmlMount, HtmlNode};
 pub use dialog_notation::apply::Stage as Staged;
 use dialog_notation::apply::{self, Did, DocumentReport, Installation, Writer};
 use dialog_notation::live::Live;
@@ -435,23 +437,27 @@ impl Prepared {
 /// pipeline gave. Nothing is read from a branch yet: [`Prepared::stage`]
 /// runs the cell's writes, reading each `when` as it goes.
 pub fn prepare(cell: &Cell) -> Prepared {
+    match analyzer_after(&cell.context) {
+        Ok(analyzer) => prepare_after(analyzer, &cell.source),
+        Err(error) => Prepared {
+            answer: Answer {
+                error: Some(error),
+                ..Answer::default()
+            },
+            forms: Vec::new(),
+            checked: None,
+            kept: Vec::new(),
+            report: DocumentReport::default(),
+            done: true,
+        },
+    }
+}
+
+/// [`prepare`] with the analyzer as the cells above left it: a text checked
+/// against definitions already read, as a live view checks the command a
+/// click posts.
+fn prepare_after(mut analyzer: Analyzer, text: &str) -> Prepared {
     let mut answer = Answer::default();
-    let done = |answer: Answer, forms: Vec<FormOutcome>| Prepared {
-        answer,
-        forms,
-        checked: None,
-        kept: Vec::new(),
-        report: DocumentReport::default(),
-        done: true,
-    };
-    let mut analyzer = match analyzer_after(&cell.context) {
-        Ok(analyzer) => analyzer,
-        Err(error) => {
-            answer.error = Some(error);
-            return done(answer, Vec::new());
-        }
-    };
-    let text = cell.source.as_str();
     let parsed = parse_document(text);
     let mut read = String::new();
     for tree in &parsed.trees {
@@ -900,6 +906,10 @@ pub struct LiveCell {
     /// `None` until the first frame, and again after an edit either could
     /// not apply, so the next frame starts the page over.
     drawn: Option<(Mount, HtmlMount<WireHost>)>,
+    /// The analyzer as the cell's context and the cell left it: what a
+    /// click's command is checked against, without reading the cells
+    /// again.
+    analyzer: Analyzer,
 }
 
 /// Watch the first view `cell` selects, after its context, on `branch`.
@@ -928,6 +938,7 @@ pub fn watch_cell(branch: &Branch, cell: &Cell) -> Result<LiveCell, String> {
         driven,
         places,
         drawn: None,
+        analyzer,
     })
 }
 
@@ -969,8 +980,22 @@ impl LiveCell {
         }
         Ok(Some(serde_json::json!({
             "kind": "notation-view",
-            "ops": ops.iter().map(op_json).collect::<Vec<_>>(),
+            "ops": ops,
         })))
+    }
+
+    /// The cell a fired event posts, checked and ready to stage: the
+    /// command built through the view's mount, from the binding as it
+    /// stands and the row as it is now, checked against the definitions
+    /// the view was watched after. A click on an element a frame has
+    /// removed is refused as stale, an id never issued as unknown.
+    pub fn fired(&self, fired: &dialog_html::Fired) -> Result<Prepared, String> {
+        let (_, html) = self.drawn.as_ref().ok_or("the view is not drawn yet")?;
+        let command = html.fired(fired).map_err(|refused| refused.to_string())?;
+        Ok(prepare_after(
+            self.analyzer.clone(),
+            &command_text(&command)?,
+        ))
     }
 
     /// A new mount and page tree drawn from `frame`, which holds every
@@ -993,63 +1018,35 @@ impl LiveCell {
     }
 }
 
-/// One op as the page applies it: dialog-html's contract, with each
-/// event as [`posted`] says it, so the page fills a command from
-/// notation text and never decodes a value.
-fn op_json(op: &WireOp) -> serde_json::Value {
-    match op {
-        WireOp::Begin { version } => serde_json::json!({ "op": "begin", "version": version }),
-        WireOp::Create { id, node } => {
-            serde_json::json!({ "op": "create", "id": id, "node": node_json(node) })
-        }
-        WireOp::Set { id, node } => {
-            serde_json::json!({ "op": "set", "id": id, "node": node_json(node) })
-        }
-        WireOp::Place { id, parent, before } => {
-            serde_json::json!({ "op": "place", "id": id, "parent": parent, "before": before })
-        }
-        WireOp::Remove { id, dropped } => {
-            serde_json::json!({ "op": "remove", "id": id, "dropped": dropped })
-        }
-    }
-}
-
-fn node_json(node: &HtmlNode) -> serde_json::Value {
-    match node {
-        HtmlNode::Text(text) => serde_json::json!({ "text": text }),
-        HtmlNode::Element {
-            tag,
-            attributes,
-            events,
-        } => serde_json::json!({
-            "tag": tag,
-            "attributes": attributes,
-            "events": events.iter().map(posted).collect::<Vec<_>>(),
-        }),
-    }
-}
-
-/// An event bound on an instance, as the page posts it: its kind, the
-/// command and each field, a value of the row written in the notation,
-/// or a path into the live event the page reads when it fires.
-///
-/// INTERIM-EVENTS: tonk's own event shape, kept until dialog-html's wire
-/// contract carries events itself (a binding id the worker issues, the
-/// page sending back only that id and what it read off the event, the
-/// worker building the command). Then this and the page's
-/// `bound_event`/`command_text` go.
-fn posted(event: &dialog_notation::Posted) -> serde_json::Value {
-    use dialog_notation::Given;
-    let fields: Vec<serde_json::Value> = event
-        .fields
-        .iter()
-        .map(|(label, given)| match given {
-            Given::Value(value) => {
-                serde_json::json!([label, { "notation": Syntax::Constant(value.clone()).to_string() }])
+/// The text of the command a fired event builds, `(assert (name label:
+/// value ...))`, for the analyzer to check as a cell: each row value and
+/// each value written in the binding as itself, each read as the value it
+/// is (a text, a number, a boolean), and a field with no value left out.
+/// It is written here, where the view is kept, never on the page.
+fn command_text(command: &dialog_html::Command) -> Result<String, String> {
+    use dialog_html::{Datum, Field};
+    let mut out = format!("(assert ({}", command.name);
+    for (label, field) in &command.fields {
+        let value = match field {
+            Field::Value(value) => value.clone(),
+            Field::Read(Datum::Text(text)) => dialog_corpus::Value::String(text.clone()),
+            Field::Read(Datum::Boolean(flag)) => dialog_corpus::Value::Boolean(*flag),
+            Field::Read(Datum::Number(number))
+                if number.fract() == 0.0 && number.abs() < 9_007_199_254_740_992.0 =>
+            {
+                dialog_corpus::Value::SignedInt(*number as i128)
             }
-            Given::Written(text) => serde_json::json!([label, { "notation": text }]),
-            Given::Path(steps) => serde_json::json!([label, { "path": steps }]),
-        })
-        .collect();
-    serde_json::json!({ "kind": event.kind, "command": event.command, "fields": fields })
+            Field::Read(Datum::Number(number)) => dialog_corpus::Value::Float(*number),
+            Field::Read(Datum::Absent) => continue,
+            Field::Read(Datum::Unreadable) => {
+                return Err(format!(
+                    "`{label}:` of `{}` read something that is not a text, a number or a boolean",
+                    command.name
+                ));
+            }
+        };
+        out.push_str(&format!(" {label}: {}", Syntax::Constant(value)));
+    }
+    out.push_str("))");
+    Ok(out)
 }

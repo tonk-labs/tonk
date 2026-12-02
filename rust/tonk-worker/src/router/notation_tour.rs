@@ -18,7 +18,7 @@ use ::axum::http::HeaderMap;
 use ::axum::http::header::CONTENT_TYPE as CONTENT_TYPE_HEADER;
 use ::axum::response::{IntoResponse as _, Response};
 use bytes::Bytes;
-use tonk_analyzer::notation::tour::{Cell, prepare};
+use tonk_analyzer::notation::tour::{Answer, Cell, Prepared, prepare};
 
 use super::AppState;
 use crate::TonkWorkerError;
@@ -35,7 +35,8 @@ pub(super) fn is_cell(headers: &HeaderMap) -> bool {
         .is_some_and(|value| value.starts_with(CONTENT_TYPE))
 }
 
-/// Evaluate one notation cell on `repo`'s `branch`.
+/// Evaluate one notation cell on `repo`'s `branch`, or apply an event a
+/// watched view's page fired (`{"notation_fired": {"live", "fired"}}`).
 pub(super) async fn evaluate(
     state: &AppState,
     repo: &str,
@@ -43,6 +44,9 @@ pub(super) async fn evaluate(
     transact: bool,
     body: &Bytes,
 ) -> Result<Response, TonkWorkerError> {
+    if let Some(fired) = fired_request(body) {
+        return fire(fired).await;
+    }
     let cell: Cell = serde_json::from_slice(body)
         .map_err(|error| TonkWorkerError::Router(format!("a notation cell: {error}")))?;
     let tonk = state.read().await.clone();
@@ -56,17 +60,30 @@ pub(super) async fn evaluate(
         .acquire(&tonk.operator)
         .await
         .map_err(|error| TonkWorkerError::NotFound(error.to_string()))?;
+    let answer = run_cell(&tonk, &session, repo, branch, prepare(&cell), transact).await;
+    Ok(Json(answer).into_response())
+}
+
+/// Stage a checked cell into the branch's stack and, where it writes and
+/// `transact` says so, commit it, under the writer lock `/evaluate` and
+/// every reactor commit take: a cell's commit is a commit like any other.
+/// What it committed is announced as `/evaluate` announces a commit.
+async fn run_cell(
+    tonk: &crate::worker::TonkState,
+    session: &crate::reactor::BranchSession,
+    repo: &str,
+    branch: &str,
+    mut prepared: Prepared,
+    transact: bool,
+) -> Answer {
     let started = web_time::Instant::now();
     let (answer, effect) = {
-        // The same writer lock `/evaluate` and every reactor commit take,
-        // and the same stack: a cell's commit is a commit like any other.
         let _committing = session.transactor().lock().await;
         let handle = session.handle().clone();
         let _ = handle.refresh(&tonk.operator).await;
         // dialog-notation's driver stages the cell into the stack's
         // transaction, each `when` read through what the forms before it
         // staged; a dry run drops it uncommitted.
-        let mut prepared = prepare(&cell);
         let stack = session.state.stack();
         match prepared.stage(stack.transaction(), &tonk.operator).await {
             Some(transaction) if transact && prepared.writes() => {
@@ -113,7 +130,63 @@ pub(super) async fn evaluate(
         tonk.sync_queue.mark_dirty(repo, super::sync::now_millis());
         let _ = effect;
     }
-    Ok(Json(answer).into_response())
+    answer
+}
+
+/// An event a watched view's page fired: the view it was drawn by (the
+/// id its stream's frames carry as `live`) and what the page sent back.
+#[derive(serde::Deserialize)]
+struct FiredRequest {
+    live: u64,
+    fired: tonk_analyzer::notation::tour::Fired,
+}
+
+fn fired_request(body: &[u8]) -> Option<FiredRequest> {
+    #[derive(serde::Deserialize)]
+    struct Body {
+        notation_fired: FiredRequest,
+    }
+    serde_json::from_slice::<Body>(body)
+        .ok()
+        .map(|body| body.notation_fired)
+}
+
+/// What a fired event asks of the loop that keeps its view, and where the
+/// loop answers.
+type Firing = (
+    tonk_analyzer::notation::tour::Fired,
+    tokio::sync::oneshot::Sender<Result<Answer, String>>,
+);
+
+thread_local! {
+    /// Each watched view's loop, by the id its frames carry: where a
+    /// fired event is sent. A loop takes its entry out when it ends.
+    static LIVE_VIEWS: std::cell::RefCell<std::collections::HashMap<u64, tokio::sync::mpsc::UnboundedSender<Firing>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    static NEXT_LIVE: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
+/// Hand a fired event to the loop that keeps its view, and answer what
+/// the command it built did. A view no loop keeps any more is told so.
+async fn fire(request: FiredRequest) -> Result<Response, TonkWorkerError> {
+    let loop_of = LIVE_VIEWS.with(|views| views.borrow().get(&request.live).cloned());
+    let Some(loop_of) = loop_of else {
+        return Err(TonkWorkerError::NotFound(format!(
+            "no watched view {} is kept here",
+            request.live
+        )));
+    };
+    let (reply, answered) = tokio::sync::oneshot::channel();
+    loop_of
+        .send((request.fired, reply))
+        .map_err(|_| TonkWorkerError::NotFound("the watched view has ended".into()))?;
+    match answered.await {
+        Ok(Ok(answer)) => Ok(Json(answer).into_response()),
+        Ok(Err(refused)) => Err(TonkWorkerError::Router(refused)),
+        Err(_) => Err(TonkWorkerError::NotFound(
+            "the watched view has ended".into(),
+        )),
+    }
 }
 
 /// A "Watch live" subscription's body: `{"notation_live": {source,
@@ -130,65 +203,108 @@ pub(super) fn live_request(body: &[u8]) -> Option<Cell> {
 
 /// The frames of a watched view cell: the first draws the view whole,
 /// and each later one is what moved, sent when the branch settles after
-/// a commit, a pull or an overlay change. The stream ends when the page
-/// lets go of it.
+/// a commit, a pull or an overlay change. Each frame carries the view's
+/// id as `live`, for the events its page fires. The stream ends when the
+/// page lets go of it.
 pub(super) fn live_frames(
     tonk: crate::worker::TonkState,
-    session: &crate::reactor::BranchSession,
+    session: crate::reactor::BranchSession,
+    repo: String,
+    branch: String,
     cell: Cell,
 ) -> Result<tokio::sync::mpsc::UnboundedReceiver<Bytes>, String> {
     let mut live = tonk_analyzer::notation::tour::watch_cell(session.handle(), &cell)?;
     let settled = session.state.settled();
     let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
+    let (firing, fired) = tokio::sync::mpsc::unbounded_channel::<Firing>();
+    let id = NEXT_LIVE.with(|next| {
+        let id = next.get();
+        next.set(id + 1);
+        id
+    });
+    LIVE_VIEWS.with(|views| views.borrow_mut().insert(id, firing));
     spawn_live(async move {
         let watching = Watching {
             live: &mut live,
-            env: &tonk.operator,
+            tonk: &tonk,
+            session: &session,
+            repo: &repo,
+            branch: &branch,
         };
-        run_live(watching, settled, sender).await
+        run_live(watching, id, settled, sender, fired).await;
+        LIVE_VIEWS.with(|views| views.borrow_mut().remove(&id));
     });
     Ok(receiver)
 }
 
-/// What the live loop draws from: a watched view, or in a test a stand-in.
+/// What the live loop keeps: a watched view, or in a test a stand-in.
 trait Frames {
     /// What moved since the last call, as one frame; `None` when nothing
     /// did.
     async fn frame(&mut self) -> Result<Option<serde_json::Value>, String>;
+
+    /// Apply an event the view's page fired: build its command through
+    /// the view's mount and commit it as a cell is committed.
+    async fn fire(&mut self, fired: tonk_analyzer::notation::tour::Fired)
+    -> Result<Answer, String>;
 }
 
-/// A watched view cell, read through `env`.
-struct Watching<'a, E> {
+/// A watched view cell on a branch session.
+struct Watching<'a> {
     live: &'a mut tonk_analyzer::notation::tour::LiveCell,
-    env: &'a E,
+    tonk: &'a crate::worker::TonkState,
+    session: &'a crate::reactor::BranchSession,
+    repo: &'a str,
+    branch: &'a str,
 }
 
-impl<E: tonk_analyzer::notation::tour::Reader> Frames for Watching<'_, E> {
+impl Frames for Watching<'_> {
     async fn frame(&mut self) -> Result<Option<serde_json::Value>, String> {
-        self.live.poll(self.env).await
+        self.live.poll(&self.tonk.operator).await
+    }
+
+    async fn fire(
+        &mut self,
+        fired: tonk_analyzer::notation::tour::Fired,
+    ) -> Result<Answer, String> {
+        let prepared = self.live.fired(&fired)?;
+        Ok(run_cell(
+            self.tonk,
+            self.session,
+            self.repo,
+            self.branch,
+            prepared,
+            true,
+        )
+        .await)
     }
 }
 
 /// Keep `live` current on `sender`: a frame now, then one each time the
-/// branch settles, until the page lets go or the view fails.
+/// branch settles, until the page lets go or the view fails; and apply
+/// each event its page fires, as it arrives.
 ///
 /// The settle is marked seen before the frame is built, so one that
 /// lands while it is built wakes the loop again at once: no commit waits
 /// for another to be drawn. Every way the branch moves settles it (the
-/// cell's own route, `/evaluate`, `/transact`, a pull, an overlay stamp),
-/// as the branch's ordinary subscriptions rely on, so there is no
-/// fallback tick.
+/// cell's own route, `/evaluate`, `/transact`, a pull, an overlay stamp,
+/// an event applied here), as the branch's ordinary subscriptions rely
+/// on, so there is no fallback tick.
 async fn run_live(
     mut live: impl Frames,
+    id: u64,
     mut settled: tokio::sync::watch::Receiver<u64>,
     sender: tokio::sync::mpsc::UnboundedSender<Bytes>,
+    mut fired: tokio::sync::mpsc::UnboundedReceiver<Firing>,
 ) {
+    use futures_util::future::{Either, select};
     loop {
         settled.borrow_and_update();
         let started = web_time::Instant::now();
         match live.frame().await {
             Ok(Some(mut frame)) => {
                 frame["took_ms"] = serde_json::json!(started.elapsed().as_secs_f64() * 1000.0);
+                frame["live"] = serde_json::json!(id);
                 if sender.send(Bytes::from(frame.to_string())).is_err() {
                     return;
                 }
@@ -200,14 +316,22 @@ async fn run_live(
                 return;
             }
         }
-        let next = std::pin::pin!(settled.changed());
-        let closed = std::pin::pin!(sender.closed());
-        match futures_util::future::select(next, closed).await {
-            // The branch settled: build the next frame.
-            futures_util::future::Either::Left((Ok(()), _)) => {}
-            // The branch is gone, or the page let go.
-            futures_util::future::Either::Left((Err(_), _))
-            | futures_util::future::Either::Right(_) => return,
+        // Wait for the branch to settle, an event to fire, or the page to
+        // let go. An event's commit settles the branch, so its frame is
+        // the next one built.
+        loop {
+            let next = std::pin::pin!(settled.changed());
+            let closed = std::pin::pin!(sender.closed());
+            let event = std::pin::pin!(fired.recv());
+            match select(select(next, closed), event).await {
+                Either::Left((Either::Left((Ok(()), _)), _)) => break,
+                Either::Left((Either::Left((Err(_), _)), _))
+                | Either::Left((Either::Right(_), _))
+                | Either::Right((None, _)) => return,
+                Either::Right((Some((event, reply)), _)) => {
+                    let _ = reply.send(live.fire(event).await);
+                }
+            }
         }
     }
 }
@@ -261,15 +385,71 @@ mod tests {
         out
     }
 
+    /// A frame's ops, as dialog-html serializes them.
+    fn ops(frame: &Bytes) -> Vec<dialog_html::wire::WireOp> {
+        let frame: serde_json::Value = serde_json::from_slice(frame).expect("a frame is JSON");
+        serde_json::from_value(frame["ops"].clone()).unwrap_or_default()
+    }
+
     /// The texts a frame's ops create.
     fn texts(frame: &Bytes) -> Vec<String> {
-        let frame: serde_json::Value = serde_json::from_slice(frame).expect("a frame is JSON");
-        frame["ops"]
-            .as_array()
+        ops(frame)
             .into_iter()
-            .flatten()
-            .filter(|op| op["op"] == "create")
-            .filter_map(|op| op["node"]["text"].as_str().map(str::to_owned))
+            .filter_map(|op| match op {
+                dialog_html::wire::WireOp::Create {
+                    node: dialog_html::HtmlNode::Text(text),
+                    ..
+                } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The click binding of the element a frame places the text `text`
+    /// under.
+    fn click_of(frame: &Bytes, text: &str) -> Option<u32> {
+        use dialog_html::HtmlNode;
+        use dialog_html::wire::WireOp;
+        let ops = ops(frame);
+        let node = ops.iter().find_map(|op| match op {
+            WireOp::Create {
+                id,
+                node: HtmlNode::Text(written),
+            } if written == text => Some(*id),
+            _ => None,
+        })?;
+        let parent = ops.iter().find_map(|op| match op {
+            WireOp::Place { id, parent, .. } if *id == node => *parent,
+            _ => None,
+        })?;
+        ops.iter().find_map(|op| match op {
+            WireOp::Create {
+                id,
+                node: HtmlNode::Element { events, .. },
+            } if *id == parent => events
+                .iter()
+                .find(|event| event.kind == "click")
+                .map(|event| event.binding),
+            _ => None,
+        })
+    }
+
+    /// The `class` a frame sets on any element.
+    fn classes(frame: &Bytes) -> Vec<String> {
+        use dialog_html::HtmlNode;
+        use dialog_html::wire::WireOp;
+        ops(frame)
+            .into_iter()
+            .filter_map(|op| match op {
+                WireOp::Set {
+                    node: HtmlNode::Element { attributes, .. },
+                    ..
+                } => attributes
+                    .into_iter()
+                    .find(|(name, _)| name == "class")
+                    .and_then(|(_, value)| value),
+                _ => None,
+            })
             .collect()
     }
 
@@ -336,6 +516,7 @@ mod tests {
             ),
             context: context(at + 1),
         };
+        let (firing, fired) = tokio::sync::mpsc::unbounded_channel::<super::Firing>();
         let page = async {
             let first = next(&mut receiver, web_time::Duration::from_secs(10))
                 .await
@@ -352,6 +533,7 @@ mod tests {
                 .expect("a frame after the commit");
             let waited = settled_at.elapsed();
             assert!(texts(&frame).contains(&"Fix tap".to_owned()), "{frame:?}");
+            let tap = click_of(&frame, "Fix tap").expect("the new item binds a click");
             assert!(
                 waited < web_time::Duration::from_millis(100),
                 "the frame waited {waited:?} after the branch settled"
@@ -371,13 +553,45 @@ mod tests {
                 drawn.extend(texts(&frame));
             }
             assert!(drawn.contains(&"Oil hinge".to_owned()), "{drawn:?}");
+
+            // A click the page fires: the loop builds the command from the
+            // binding and the row as it is, commits it, and the item's
+            // class comes back as a change of the same element.
+            let (reply, answered) = tokio::sync::oneshot::channel::<
+                Result<tonk_analyzer::notation::tour::Answer, String>,
+            >();
+            firing
+                .send((
+                    tonk_analyzer::notation::tour::Fired {
+                        binding: tap,
+                        data: vec![],
+                    },
+                    reply,
+                ))
+                .expect("the loop takes events");
+            let answer = answered
+                .await
+                .expect("the loop answers")
+                .expect("the click builds a command");
+            assert!(answer.wrote, "{:?}", answer.error);
+            let mut changed = Vec::new();
+            while !changed.contains(&"done".to_owned()) {
+                let frame = next(&mut receiver, web_time::Duration::from_secs(5))
+                    .await
+                    .unwrap_or_else(|| panic!("the click is drawn: {changed:?}"));
+                changed.extend(classes(&frame));
+            }
             drop(receiver);
         };
+        let did = repository.did();
         let watching = super::Watching {
             live: &mut live,
-            env: &tonk.operator,
+            tonk: &tonk,
+            session: &session,
+            repo: did.repo_key(),
+            branch: "main",
         };
-        futures_util::future::join(run_live(watching, settled, sender), page).await;
+        futures_util::future::join(run_live(watching, 1, settled, sender, fired), page).await;
     }
 
     /// A stand-in view: each frame is its count; building the second
@@ -395,6 +609,13 @@ mod tests {
                 self.branch.send_modify(|count| *count += 1);
             }
             Ok(Some(serde_json::json!({ "built": self.built })))
+        }
+
+        async fn fire(
+            &mut self,
+            _: tonk_analyzer::notation::tour::Fired,
+        ) -> Result<tonk_analyzer::notation::tour::Answer, String> {
+            Err("a stand-in binds no event".into())
         }
     }
 
@@ -435,6 +656,7 @@ mod tests {
             );
             drop(receiver);
         };
-        futures_util::future::join(run_live(landing, settled, sender), page).await;
+        let (_firing, fired) = tokio::sync::mpsc::unbounded_channel::<super::Firing>();
+        futures_util::future::join(run_live(landing, 1, settled, sender, fired), page).await;
     }
 }

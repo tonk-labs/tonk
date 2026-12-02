@@ -268,7 +268,7 @@ fn ops(frame: Option<serde_json::Value>) -> Vec<serde_json::Value> {
 
 /// The tour's watched card, as a page draws it: the first frame begins
 /// the stream in dialog-html's contract and draws the card whole, each
-/// item binding its click to the command it posts; a to-do added after
+/// item binding its click by an id, not the command it posts; a to-do added after
 /// lands as its own item, the stream not begun again.
 #[dialog_common::test]
 async fn the_tour_card_is_kept_as_ops_a_page_applies() {
@@ -301,22 +301,28 @@ async fn the_tour_card_is_kept_as_ops_a_page_applies() {
     let first = ops(live.poll(&operator).await.expect("the first frame"));
     assert_eq!(
         first.first(),
-        Some(&serde_json::json!({ "op": "begin", "version": 2 })),
+        Some(&serde_json::json!({ "Begin": { "version": dialog_html::wire::VERSION } })),
         "{first:#?}"
     );
     let items: Vec<&serde_json::Value> = first
         .iter()
-        .filter(|op| op["op"] == "create" && op["node"]["tag"] == "li")
+        .filter(|op| op["Create"]["node"]["Element"]["tag"] == "li")
         .collect();
     assert!(!items.is_empty(), "the card draws its items: {first:#?}");
     for item in &items {
-        let events = item["node"]["events"].as_array().expect("events");
+        let events = item["Create"]["node"]["Element"]["events"]
+            .as_array()
+            .expect("events");
         assert_eq!(events.len(), 1, "{item:#?}");
         assert_eq!(events[0]["kind"], "click");
-        assert_eq!(events[0]["command"], "todo/complete");
         assert!(
-            events[0]["fields"][0][1]["notation"].is_string(),
-            "a field is sent as notation text: {item:#?}"
+            events[0]["binding"].is_u64(),
+            "an id the mount issued: {item:#?}"
+        );
+        assert_eq!(events[0]["reads"], serde_json::json!([]), "{item:#?}");
+        assert!(
+            !item.to_string().contains("todo/complete"),
+            "the page is not given the command: {item:#?}"
         );
     }
 
@@ -337,17 +343,17 @@ async fn the_tour_card_is_kept_as_ops_a_page_applies() {
         }
     }
     assert!(
-        moved.iter().all(|op| op["op"] != "begin"),
+        moved.iter().all(|op| op.get("Begin").is_none()),
         "the stream goes on: {moved:#?}"
     );
     assert!(
         moved
             .iter()
-            .any(|op| op["op"] == "create" && op["node"]["text"] == "Make tea"),
+            .any(|op| op["Create"]["node"]["Text"] == "Make tea"),
         "the new to-do is drawn: {moved:#?}"
     );
     assert!(
-        moved.iter().all(|op| op["op"] != "remove"),
+        moved.iter().all(|op| op.get("Remove").is_none()),
         "nothing else is taken out: {moved:#?}"
     );
 }
@@ -407,7 +413,7 @@ async fn a_session_declared_fact_written_on_the_branch_is_drawn() {
     let first = ops(live.poll(&operator).await.expect("the first frame"));
     assert_eq!(
         first.first(),
-        Some(&serde_json::json!({ "op": "begin", "version": 2 }))
+        Some(&serde_json::json!({ "Begin": { "version": dialog_html::wire::VERSION } }))
     );
     let committed = branch.revision();
     let written = evaluate_on_branch(
@@ -439,7 +445,7 @@ async fn a_session_declared_fact_written_on_the_branch_is_drawn() {
     assert!(
         moved
             .iter()
-            .any(|op| op["op"] == "create" && op["node"]["text"] == "kept for the session"),
+            .any(|op| op["Create"]["node"]["Text"] == "kept for the session"),
         "the session fact is drawn: {moved:#?}"
     );
     assert_ne!(
