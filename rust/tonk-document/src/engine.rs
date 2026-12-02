@@ -12,7 +12,8 @@
 //! so every document is created and loaded with
 //! [`TextEncoding::Utf16CodeUnit`] to agree with the elements.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
 
 use automerge::transaction::{CommitOptions, Transactable};
 use automerge::{
@@ -288,6 +289,20 @@ pub struct Document {
     format: Format,
 }
 
+// Keep at most 4 MiB of serialized cell data for writers editing the same
+// observed version. Eviction only costs a fork. Never use this for resolving
+// heads: the receiving document must establish reachability first.
+struct EditBase {
+    format: Format,
+    heads: Vec<String>,
+    bytes: Arc<Vec<u8>>,
+}
+
+const EDIT_BASE_COUNT: usize = 16;
+const EDIT_BASE_BYTES: usize = 256 * 1024;
+const EDIT_BASE_HEADS: usize = 32;
+static EDIT_BASES: Mutex<VecDeque<EditBase>> = Mutex::new(VecDeque::new());
+
 impl std::fmt::Debug for Document {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Document")
@@ -436,6 +451,33 @@ impl Document {
             return Err(DocumentError::WrongShape("a tonk document"));
         };
         Ok(Self { doc, format })
+    }
+
+    /// Retain the original cell buffer when it is exactly the requested
+    /// version. Additional queued changes must never enter a historical fork.
+    pub(crate) fn load_for_edit(
+        bytes: Vec<u8>,
+        requested: Option<&[String]>,
+    ) -> Result<Self, DocumentError> {
+        let mut document = Self::load(&bytes)?;
+        if let Some(heads) = requested
+            && heads.len() <= EDIT_BASE_HEADS
+            && bytes.capacity() <= EDIT_BASE_BYTES
+            && document.store_heads() == heads
+            && document.doc.get_missing_deps(&[]).is_empty()
+            && let Ok(mut cache) = EDIT_BASES.lock()
+            && !cache.iter().any(|entry| entry.heads == heads)
+        {
+            if cache.len() == EDIT_BASE_COUNT {
+                cache.pop_front();
+            }
+            cache.push_back(EditBase {
+                format: document.format,
+                heads: heads.to_vec(),
+                bytes: Arc::new(bytes),
+            });
+        }
+        Ok(document)
     }
 
     /// The document's shape.
@@ -732,9 +774,16 @@ impl Document {
         }
         // A stale request needs its original base's operation counter to
         // produce the same change hash on every replica and on replay.
-        let mut fork = Self {
-            doc: self.doc.fork_at(&parse_heads(&base)?)?,
-            format: self.format,
+        // normalize above already validated these heads against this document.
+        let cached = EDIT_BASES.lock().ok().and_then(|cache| {
+            cache
+                .iter()
+                .find(|entry| entry.format == self.format && entry.heads == base)
+                .map(|entry| entry.bytes.clone())
+        });
+        let mut fork = match cached {
+            Some(bytes) => Self::load(&bytes)?,
+            None => self.at_heads(&base)?,
         };
         fork.doc.set_actor(actor);
         let line = fork.edit_all(&base, &stamp, edits)?;
@@ -1224,6 +1273,46 @@ mod tests {
         );
         assert_eq!(doc.doc.get_actor(), &actor);
         assert_eq!(doc.store_heads(), heads);
+    }
+
+    #[dialog_common::test]
+    fn a_cached_edit_base_preserves_hashes_and_requires_local_history() {
+        let mut doc = Document::from_text("Shared paragraph for cached edits").unwrap();
+        let base = doc.store_heads();
+        let seed = doc.save();
+        doc.edit_all(&base, &stamp(), &[text_edit("Concurrent edit")])
+            .unwrap();
+        let advanced = doc.save();
+        let request = EditRequest {
+            id: "same gesture".into(),
+            time: 42,
+        };
+        let edits = [Edit::Splice {
+            at: 0,
+            delete: 0,
+            text: "Start ".into(),
+        }];
+        let expected = doc.edit_request(&base, &stamp(), &edits, &request).unwrap();
+
+        Document::load_for_edit(seed, Some(&base)).unwrap();
+        let mut replica = Document::load(&advanced).unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                replica
+                    .edit_request(&base, &stamp(), &edits, &request)
+                    .unwrap(),
+                expected
+            );
+            assert_eq!(replica.store_heads(), doc.store_heads());
+        }
+        let heads = replica.store_heads();
+        let mut reopened = Document::load(&replica.save()).unwrap();
+        assert_eq!(reopened.text(&heads).unwrap(), doc.text(&heads).unwrap());
+        let mut outside = Document::from_text("Separate branch history").unwrap();
+        assert!(matches!(
+            outside.edit_request(&base, &stamp(), &edits, &request),
+            Err(DocumentError::MissingChanges(_))
+        ));
     }
 
     #[dialog_common::test]

@@ -182,8 +182,15 @@ where
 pub async fn load<T: Transport + ?Sized>(
     transport: &T,
 ) -> Result<Option<(Document, Version)>, CellError> {
+    load_for_edit(transport, None).await
+}
+
+pub(crate) async fn load_for_edit<T: Transport + ?Sized>(
+    transport: &T,
+    requested: Option<&[String]>,
+) -> Result<Option<(Document, Version)>, CellError> {
     match transport.resolve().await? {
-        Some((bytes, version)) => Ok(Some((Document::load(&bytes)?, version))),
+        Some((bytes, version)) => Ok(Some((Document::load_for_edit(bytes, requested)?, version))),
         None => Ok(None),
     }
 }

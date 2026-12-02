@@ -1127,10 +1127,11 @@ async fn write_within<Env: DocumentEnv>(
 
     for _ in 0..RETRY_LIMIT {
         // Reload each round: the cell is shared with other sessions.
-        let (mut document, version) = match cell::load(&local_cell).await? {
-            Some((document, version)) => (document, Some(version)),
-            None => (Document::genesis(format)?, None),
-        };
+        let (mut document, version) =
+            match cell::load_for_edit(&local_cell, request.and(base)).await? {
+                Some((document, version)) => (document, Some(version)),
+                None => (Document::genesis(format)?, None),
+            };
         let (claimed, effective) = heads_or_genesis(branch, entity, format, env).await?;
 
         // Bytes first. The edit is applied once; later rounds only retry
