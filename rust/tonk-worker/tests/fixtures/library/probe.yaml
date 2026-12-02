@@ -1,0 +1,43 @@
+# A library written twice, here in YAML and in probe.clj in the notation,
+# with the same identities: the same concepts, the same attributes. The
+# seed-upgrade tests install it as a space's main seed or as its profile
+# library, then move the space from this document to the other one.
+#
+# `probe/legacy` is declared here only: what the YAML installed and the
+# notation no longer declares must be gone after the move.
+
+concept!: &probe/item
+  description: A probe item.
+  with:
+    label:
+      description: The item's label.
+      the: xyz.example.probe/label
+      as: text
+      cardinality: :one
+
+concept!: &probe/tagged
+  description: An item its label tags.
+  with:
+    tag:
+      description: The tag.
+      the: xyz.example.probe/tagged
+      as: text
+      cardinality: :one
+
+concept!: &probe/legacy
+  description: Declared by the YAML only.
+  with:
+    note:
+      description: A note.
+      the: xyz.example.probe/legacy-note
+      as: text
+      cardinality: :one
+
+rule!:
+  description: An item's label tags it.
+  assert: probe/tagged
+  when:
+    - assert: probe/item
+      where:
+        this: ?this
+        label: ?tag

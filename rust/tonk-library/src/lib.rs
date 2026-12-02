@@ -19,6 +19,19 @@ pub const ROOT: &str = "tonk-library:///";
 /// The files library documents include, by path relative to [`ROOT`].
 const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 
+/// The top-level library documents, YAML and notation, by file name.
+const DOCUMENTS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/documents.rs"));
+
+/// The top-level library document named `file` (`core.yaml`,
+/// `notebook.clj`), as compiled into this binary. `None` for any other
+/// name, a path into a subdirectory among them.
+pub fn document(file: &str) -> Option<&'static str> {
+    DOCUMENTS
+        .iter()
+        .find(|(name, _)| *name == file)
+        .map(|(_, text)| *text)
+}
+
 /// The location of the bundled library document named `file`.
 pub fn location(file: &str) -> Url {
     Url::parse(ROOT)
@@ -78,6 +91,32 @@ mod tests {
         for reference in ["./missing.js", "/etc/passwd", "file:///table/connected.js"] {
             let uri = base.join(reference).unwrap();
             assert_eq!(find(FIXTURE, &uri), None, "{reference}");
+        }
+    }
+
+    /// Every top-level document is compiled in, notation documents
+    /// among them, and nothing else is served as one.
+    #[dialog_common::test]
+    fn it_compiles_in_every_top_level_document() {
+        for file in [
+            "core.yaml",
+            "profile.yaml",
+            "core.clj",
+            "notebook.clj",
+            "issue.clj",
+        ] {
+            assert!(
+                document(file).is_some_and(|text| !text.is_empty()),
+                "{file}"
+            );
+        }
+        for file in [
+            "missing.yaml",
+            "table/connected.js",
+            "../core.yaml",
+            "language",
+        ] {
+            assert!(document(file).is_none(), "{file}");
         }
     }
 

@@ -6111,6 +6111,36 @@ mod embedded_library_tests {
             );
         }
     }
+
+    /// Every library document is embedded, notation (`.clj`) documents
+    /// among them, so a host without the served library installs any one
+    /// it names, as the browser does.
+    #[dialog_common::test]
+    fn every_notation_document_is_embedded() {
+        for file in ["core.clj", "notebook.clj", "notebook-views.clj", "issue.clj"] {
+            let url = format!("/library/{file}");
+            assert!(
+                super::embedded_standard_library(&url).is_ok(),
+                "{url} ships but is not embedded"
+            );
+        }
+    }
+
+    /// A document that does not ship is an error, not an empty library.
+    #[dialog_common::test]
+    fn a_missing_document_is_an_error() {
+        for url in [
+            "/library/missing.clj",
+            "/library/../core.yaml",
+            "core.yaml",
+            "/library/language",
+        ] {
+            assert!(
+                super::embedded_standard_library(url).is_err(),
+                "{url} is not a library document"
+            );
+        }
+    }
 }
 
 /// Build the notation document asserting the repository's own

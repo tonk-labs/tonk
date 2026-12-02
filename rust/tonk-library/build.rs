@@ -18,6 +18,12 @@
 //!
 //! The output is `bundled.rs`: `(path, bytes)` pairs keyed by the path
 //! relative to the library directory, read by `src/lib.rs`.
+//!
+//! Beside it, `documents.rs` holds the top-level library documents
+//! themselves, YAML and notation (`.clj`) alike, keyed by file name: the
+//! documents a host without the served directory seeds and installs
+//! from. They are kept apart from what documents include, so an include
+//! still reaches only an included file.
 
 use std::path::{Path, PathBuf};
 
@@ -98,6 +104,20 @@ fn main() {
         }
     }
 
+    let mut documents_rs = String::new();
+    for document in documents_in(&directory) {
+        println!("cargo:rerun-if-changed={}", document.display());
+        let name = document
+            .file_name()
+            .expect("a document has a file name")
+            .to_string_lossy()
+            .into_owned();
+        documents_rs.push_str(&format!(
+            "    ({name:?}, include_str!({:?})),\n",
+            document.display().to_string()
+        ));
+    }
+
     let mut entries = String::new();
     for (relative, path) in bundled {
         entries.push_str(&format!(
@@ -107,6 +127,24 @@ fn main() {
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo"));
     write(&out.join("bundled.rs"), &format!("&[\n{entries}]\n"));
+    write(&out.join("documents.rs"), &format!("&[\n{documents_rs}]\n"));
+}
+
+/// The library documents directly in `directory`, YAML and notation,
+/// sorted.
+fn documents_in(directory: &Path) -> Vec<PathBuf> {
+    let mut documents: Vec<PathBuf> = std::fs::read_dir(directory)
+        .expect("a library directory is readable")
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|extension| extension == "yaml" || extension == "clj")
+        })
+        .collect();
+    documents.sort();
+    documents
 }
 
 /// The `.yaml` documents directly in `directory`, sorted.
