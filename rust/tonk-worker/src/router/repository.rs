@@ -18558,10 +18558,10 @@ attribute!: &probe/next
     }
 
     /// `library` with one rule changed and nothing else: the retitle rule
-    /// also names the command it reads. A rule is its body, so this is a
-    /// new rule, while it concludes what the old one did. (A rule's
-    /// description is not part of what it is: changing only that installs
-    /// the same rule.)
+    /// also reads that what it renames has a block. A rule is its body, so
+    /// this is a new rule. (A rule's description is not part of what it
+    /// is, nor is a variable its body binds and never uses: changing only
+    /// either installs the same rule.)
     fn with_a_changed_rule(library: &str) -> String {
         let reads = "    - assert: notebook/retitle\n      where:\n        subject: ?this\n";
         assert_eq!(
@@ -18571,7 +18571,7 @@ attribute!: &probe/next
         );
         library.replace(
             reads,
-            "    - assert: notebook/retitle\n      where:\n        this: ?retitle\n        subject: ?this\n",
+            &format!("    - assert: notebook/blocks\n      where:\n        this: ?this\n{reads}"),
         )
     }
 
