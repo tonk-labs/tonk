@@ -1,4 +1,4 @@
-; Copied from Dialog's rust/dialog-notation/tests/fixtures/notebook-views.clj at f47de1ea95c9cbfdb89d791979a8a38d218c4309
+; Copied from Dialog's rust/dialog-notation/tests/fixtures/notebook-views.clj at 242d65b1334e3fe85190b2dda38ef7501cb433e4
 ; (branch feat/notation-poc). Change it there and copy it again.
 
 ; The notebook's views, restated as queries whose answer is markup, as
