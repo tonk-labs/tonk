@@ -9,7 +9,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
-use tonk_analyzer::notation::tour::{Cell, evaluate_on_branch};
+use tonk_analyzer::notation::tour::{Cell, evaluate_on_branch, watch_cell};
 
 const TOUR: &str = include_str!("notation-tour/tour.md");
 
@@ -257,4 +257,97 @@ fn tour_seed(notebook: &str, tour: &str) -> String {
         .map(str::to_owned),
     );
     doc.join("\n")
+}
+
+/// Every op of a live frame, or none for a poll where nothing moved.
+fn ops(frame: Option<serde_json::Value>) -> Vec<serde_json::Value> {
+    frame
+        .and_then(|frame| frame["ops"].as_array().cloned())
+        .unwrap_or_default()
+}
+
+/// The tour's watched card, as a page draws it: the first frame begins
+/// the stream in dialog-html's contract and draws the card whole, each
+/// item binding its click to the command it posts; a to-do added after
+/// lands as its own item, the stream not begun again.
+#[dialog_common::test]
+async fn the_tour_card_is_kept_as_ops_a_page_applies() {
+    let (operator, profile) = test_session_with_peer().await;
+    let repo = test_repo(&operator, &profile).await;
+    let branch = repo
+        .branch("main")
+        .open()
+        .perform(&operator)
+        .await
+        .expect("a branch");
+    let cells = cells(TOUR);
+    let at = cells
+        .iter()
+        .position(|cell| cell.contains("(select (list/card list:home is: ?card))"))
+        .expect("the tour has a view cell");
+    for (before, source) in cells[..=at].iter().enumerate() {
+        let cell = Cell {
+            source: source.clone(),
+            context: cells[..before].to_vec(),
+        };
+        evaluate_on_branch(&branch, &cell, &operator).await;
+    }
+    let view = Cell {
+        source: cells[at].clone(),
+        context: cells[..at].to_vec(),
+    };
+    let mut live = watch_cell(&branch, &view).expect("the card is watched");
+
+    let first = ops(live.poll(&operator).await.expect("the first frame"));
+    assert_eq!(
+        first.first(),
+        Some(&serde_json::json!({ "op": "begin", "version": 2 })),
+        "{first:#?}"
+    );
+    let items: Vec<&serde_json::Value> = first
+        .iter()
+        .filter(|op| op["op"] == "create" && op["node"]["tag"] == "li")
+        .collect();
+    assert!(!items.is_empty(), "the card draws its items: {first:#?}");
+    for item in &items {
+        let events = item["node"]["events"].as_array().expect("events");
+        assert_eq!(events.len(), 1, "{item:#?}");
+        assert_eq!(events[0]["kind"], "click");
+        assert_eq!(events[0]["command"], "todo/complete");
+        assert!(
+            events[0]["fields"][0][1]["notation"].is_string(),
+            "a field is sent as notation text: {item:#?}"
+        );
+    }
+
+    let mut context = cells[..at].to_vec();
+    context.push(cells[at].clone());
+    let added = Cell {
+        source: r#"(assert (todo todo:tea title: "Make tea" state: :open list: list:home))"#
+            .to_owned(),
+        context,
+    };
+    let answer = evaluate_on_branch(&branch, &added, &operator).await;
+    assert!(answer.error.is_none(), "{:?}", answer.error);
+    let mut moved = Vec::new();
+    for _ in 0..10 {
+        moved.extend(ops(live.poll(&operator).await.expect("a frame")));
+        if !moved.is_empty() {
+            break;
+        }
+    }
+    assert!(
+        moved.iter().all(|op| op["op"] != "begin"),
+        "the stream goes on: {moved:#?}"
+    );
+    assert!(
+        moved
+            .iter()
+            .any(|op| op["op"] == "create" && op["node"]["text"] == "Make tea"),
+        "the new to-do is drawn: {moved:#?}"
+    );
+    assert!(
+        moved.iter().all(|op| op["op"] != "remove"),
+        "nothing else is taken out: {moved:#?}"
+    );
 }

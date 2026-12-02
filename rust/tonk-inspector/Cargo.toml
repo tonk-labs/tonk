@@ -38,6 +38,9 @@ web-sys = { workspace = true, features = [
     "Headers",
     "HtmlCollection",
     "HtmlElement",
+    "HtmlInputElement",
+    "HtmlOptionElement",
+    "HtmlTextAreaElement",
     "KeyboardEvent",
     "Location",
     "MutationObserver",
@@ -50,6 +53,7 @@ web-sys = { workspace = true, features = [
     "RequestMode",
     "Response",
     "Selection",
+    "Text",
     "Window",
 ] }
 

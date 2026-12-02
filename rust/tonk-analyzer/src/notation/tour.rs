@@ -26,10 +26,14 @@
 
 use std::collections::BTreeMap;
 
+use dialog_html::wire::{WireHost, WireOp};
+use dialog_html::{HtmlMount, HtmlNode};
 pub use dialog_notation::apply::Stage as Staged;
 use dialog_notation::apply::{self, Did, DocumentReport, Installation, Writer};
 use dialog_notation::live::{Live, Reader};
 use dialog_notation::store::Read;
+use dialog_notation::view::mount::{Frame, Mount};
+use dialog_notation::view::places::Places;
 use dialog_notation::{
     Analyzer, Checked, Declaration, Rendered, Severity, Step, Syntax, check_forms, parse_document,
 };
@@ -883,11 +887,17 @@ fn said(value: &dialog_corpus::Value) -> String {
 }
 
 /// A view cell kept current: the driver's watch over the view the cell
-/// selects, its first frame the whole view as HTML and every later one
-/// the driver's patches. What a "Watch live" cell streams.
+/// selects, drawn by dialog-html's mount as ops a page applies (its
+/// `wire` contract). The first frame begins the stream and draws the
+/// view whole; every later one is what moved. What a "Watch live" cell
+/// streams.
 pub struct LiveCell {
     driven: dialog_notation::live::Watched,
-    first: bool,
+    places: Places,
+    /// The view's rows as the page holds them, and the page's tree:
+    /// `None` until the first frame, and again after an edit either could
+    /// not apply, so the next frame starts the page over.
+    drawn: Option<(Mount, HtmlMount<WireHost>)>,
 }
 
 /// Watch the first view `cell` selects, after its context, on `branch`.
@@ -907,151 +917,123 @@ pub fn watch_cell(branch: &Branch, cell: &Cell) -> Result<LiveCell, String> {
             _ => None,
         })
         .ok_or("the cell selects no view")?;
+    let places = Places::of(&plan).map_err(|error| error.to_string())?;
     let given = plan.given.clone();
     let driven = Live::new(branch.clone())
         .watch(plan, given)
         .map_err(|error| error.to_string())?;
     Ok(LiveCell {
         driven,
-        first: true,
+        places,
+        drawn: None,
     })
 }
 
 impl LiveCell {
-    /// What moved since the last poll, as one frame: the whole view as
-    /// marked HTML on the first poll, the driver's patches after, and
-    /// nothing when nothing the view reads moved.
+    /// What moved since the last poll, as one frame of ops: the stream
+    /// begun and the view drawn whole on the first poll, and again after
+    /// an edit that could not be applied; what moved after that; nothing
+    /// when nothing the view reads moved.
     pub async fn poll<E: Reader>(&mut self, env: &E) -> Result<Option<serde_json::Value>, String> {
-        // An error is told in the author's terms, a derived attribute by
-        // the name it was written with.
-        let patches = match self.driven.poll(env).await {
-            Ok(patches) => patches,
+        // The driver's poll lays the view's rules on the overlay its
+        // frames read through. An error is told in the author's terms, a
+        // derived attribute by the name it was written with.
+        if let Err(error) = self.driven.poll(env).await {
+            return Err(self.driven.told(&error));
+        }
+        let frame = match self.driven.frame(env).await {
+            Ok(frame) => frame,
             Err(error) => return Err(self.driven.told(&error)),
         };
-        if self.first {
-            self.first = false;
-            let html: String = self
-                .driven
-                .tree()
-                .roots
-                .iter()
-                .map(|root| marked(root, 0))
-                .collect();
-            return Ok(Some(serde_json::json!({
-                "kind": "notation-view",
-                "first": true,
-                "html": html,
-            })));
-        }
-        if patches.is_empty() {
-            return Ok(None);
-        }
-        let patches: Vec<serde_json::Value> = patches.iter().filter_map(patch_json).collect();
-        Ok(Some(serde_json::json!({
-            "kind": "notation-view",
-            "patches": patches,
-        })))
-    }
-}
-
-/// A key as the page matches it: the same text on an instance's
-/// `data-nk` and in an address.
-fn key_text(key: &[dialog_corpus::Value]) -> String {
-    format!("{key:?}")
-}
-
-fn address(at: &dialog_notation::Address) -> serde_json::Value {
-    serde_json::Value::Array(
-        at.iter()
-            .map(|(slot, key)| serde_json::json!([slot, key_text(key)]))
-            .collect(),
-    )
-}
-
-fn patch_json(patch: &dialog_notation::Patch) -> Option<serde_json::Value> {
-    use dialog_notation::Patch;
-    Some(match patch {
-        Patch::Insert {
-            parent,
-            slot,
-            index,
-            instance,
-        } => serde_json::json!({
-            "op": "insert",
-            "parent": address(parent),
-            "slot": slot,
-            "index": index,
-            "html": marked(instance, *slot),
-        }),
-        Patch::Remove { at } => serde_json::json!({ "op": "remove", "at": address(at) }),
-        Patch::SetText { at, slot, text } => {
-            serde_json::json!({ "op": "text", "at": address(at), "slot": slot, "text": text })
-        }
-        Patch::SetAttribute { at, name, value } => serde_json::json!({
-            "op": "attribute", "at": address(at), "name": name, "value": value,
-        }),
-        Patch::SetEvent { at, event, .. } => serde_json::json!({
-            "op": "attribute",
-            "at": address(at),
-            "name": format!("data-notation-on-{}", event.kind),
-            "value": posted(event).to_string(),
-        }),
-    })
-}
-
-/// An instance as HTML a page can patch: the instance carries the slot
-/// of its parent it stands in (`data-ns`) and its key (`data-nk`), and
-/// each slot of it opens with a comment naming it (`t<n>` for a text,
-/// `s<n>` for instances).
-fn marked(shown: &dialog_notation::Shown, slot: usize) -> String {
-    use dialog_notation::Content;
-    use dialog_notation::view::Slot;
-    let Content::Element {
-        tag,
-        attributes,
-        events,
-        slots,
-    } = &shown.content;
-    let mut out = format!(
-        "<{tag} data-ns=\"{slot}\" data-nk=\"{}\"",
-        escape(&key_text(&shown.key))
-    );
-    for (name, value) in attributes {
-        out.push_str(&format!(" {name}=\"{}\"", escape(value)));
-    }
-    for event in events {
-        out.push_str(&format!(
-            " data-notation-on-{}=\"{}\"",
-            event.kind,
-            escape(&posted(event).to_string())
-        ));
-    }
-    out.push('>');
-    for (at, inner) in slots.iter().enumerate() {
-        match inner {
-            Slot::Text(text) => out.push_str(&format!("<!--t{at}-->{}", escape(text))),
-            Slot::Instances(list) => {
-                out.push_str(&format!("<!--s{at}-->"));
-                for child in list {
-                    out.push_str(&marked(child, at));
+        let ops = match self.drawn.as_mut() {
+            None => self.draw(frame)?,
+            Some((mount, html)) => {
+                let applied = match mount.apply(frame) {
+                    Ok(edits) => html.apply(&edits).is_ok(),
+                    Err(_) => false,
+                };
+                if applied {
+                    html.host_mut().take()
+                } else {
+                    // What the page holds is no longer what the mount
+                    // does: start it over from every chain as the engine
+                    // holds it now.
+                    let snapshot = self
+                        .driven
+                        .snapshot()
+                        .map_err(|error| self.driven.told(&error))?;
+                    self.draw(snapshot)?
                 }
             }
+        };
+        if ops.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::json!({
+            "kind": "notation-view",
+            "ops": ops.iter().map(op_json).collect::<Vec<_>>(),
+        })))
+    }
+
+    /// A new mount and page tree drawn from `frame`, which holds every
+    /// chain whole: its ops begin a new stream.
+    fn draw(&mut self, frame: Frame) -> Result<Vec<WireOp>, String> {
+        self.drawn = None;
+        let chains = self
+            .driven
+            .chains()
+            .map(<[_]>::to_vec)
+            .map_err(|error| error.to_string())?;
+        let mut mount = Mount::new(chains).map_err(|error| error.to_string())?;
+        let mut html = HtmlMount::new(WireHost::new(), self.places.clone())
+            .map_err(|error| error.to_string())?;
+        let edits = mount.apply(frame).map_err(|error| error.to_string())?;
+        html.apply(&edits).map_err(|error| error.to_string())?;
+        let ops = html.host_mut().take();
+        self.drawn = Some((mount, html));
+        Ok(ops)
+    }
+}
+
+/// One op as the page applies it: dialog-html's contract, with each
+/// event as [`posted`] says it, so the page fills a command from
+/// notation text and never decodes a value.
+fn op_json(op: &WireOp) -> serde_json::Value {
+    match op {
+        WireOp::Begin { version } => serde_json::json!({ "op": "begin", "version": version }),
+        WireOp::Create { id, node } => {
+            serde_json::json!({ "op": "create", "id": id, "node": node_json(node) })
+        }
+        WireOp::Set { id, node } => {
+            serde_json::json!({ "op": "set", "id": id, "node": node_json(node) })
+        }
+        WireOp::Place { id, parent, before } => {
+            serde_json::json!({ "op": "place", "id": id, "parent": parent, "before": before })
+        }
+        WireOp::Remove { id, dropped } => {
+            serde_json::json!({ "op": "remove", "id": id, "dropped": dropped })
         }
     }
-    out.push_str(&format!("</{tag}>"));
-    out
 }
 
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+fn node_json(node: &HtmlNode) -> serde_json::Value {
+    match node {
+        HtmlNode::Text(text) => serde_json::json!({ "text": text }),
+        HtmlNode::Element {
+            tag,
+            attributes,
+            events,
+        } => serde_json::json!({
+            "tag": tag,
+            "attributes": attributes,
+            "events": events.iter().map(posted).collect::<Vec<_>>(),
+        }),
+    }
 }
 
-/// An event bound on an instance, as the page posts it: the command and
-/// each field, a value of the row written in the notation, or a path
-/// into the live event the page reads when it fires.
+/// An event bound on an instance, as the page posts it: its kind, the
+/// command and each field, a value of the row written in the notation,
+/// or a path into the live event the page reads when it fires.
 fn posted(event: &dialog_notation::Posted) -> serde_json::Value {
     use dialog_notation::Given;
     let fields: Vec<serde_json::Value> = event
@@ -1065,5 +1047,5 @@ fn posted(event: &dialog_notation::Posted) -> serde_json::Value {
             Given::Path(steps) => serde_json::json!([label, { "path": steps }]),
         })
         .collect();
-    serde_json::json!({ "command": event.command, "fields": fields })
+    serde_json::json!({ "kind": event.kind, "command": event.command, "fields": fields })
 }

@@ -951,6 +951,7 @@ dependencies = [
  "dialog-corpus",
  "dialog-notation",
  "js-sys",
+ "serde",
  "thiserror 2.0.18",
  "wasm-bindgen",
  "web-sys",
@@ -1017,6 +1018,7 @@ dependencies = [
  "dialog-repository",
  "dialog-search-tree",
  "merkle-reference",
+ "serde",
  "serde_json",
  "thiserror 2.0.18",
 ]

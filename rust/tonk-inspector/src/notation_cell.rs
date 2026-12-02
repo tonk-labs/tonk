@@ -16,6 +16,7 @@
 //! file, its `mod` line and the two hooks in `notebook.rs` to remove it.
 
 use std::cell::{Cell as Flag, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use serde::Deserialize;
@@ -482,11 +483,51 @@ fn wire_watch(
     closures.borrow_mut().push(click);
 }
 
+/// The version of the ops this page applies, dialog-html's
+/// `wire::VERSION`. A stream that begins in another is refused whole.
+const WIRE_VERSION: u64 = 2;
+
+/// The property an element's bound events are kept on, as JSON text:
+/// never an attribute, so the view's own attributes and CSS do not see
+/// them.
+const EVENTS: &str = "__notationEvents";
+
+/// What a live view's page holds: each node the worker made, by its id,
+/// and the event kinds the view's root listens for.
+#[derive(Default)]
+struct Drawn {
+    nodes: HashMap<u64, web_sys::Node>,
+    listening: HashSet<String>,
+    /// Set when a stream began in a version this page does not know: no
+    /// op is applied until the next `begin`.
+    refused: bool,
+}
+
+/// What a live view needs to apply its frames and post its events: the
+/// view's root, what it holds, and the cells a posted command is read
+/// after (the view cell's context, then the view cell).
+#[derive(Clone)]
+struct LiveView {
+    root: Element,
+    drawn: Rc<RefCell<Drawn>>,
+    context: Rc<Vec<serde_json::Value>>,
+}
+
 /// The host delivers each frame to the consumer's `reset` (a frame with
 /// a kind it does not know is delivered whole), and errors to `error`.
 fn install_frames(live: &Element, live_body: &str) {
-    install_events(live, live_body);
-    let target = live.clone();
+    let Ok(body) = serde_json::from_str::<serde_json::Value>(live_body) else {
+        return;
+    };
+    let cell = &body["notation_live"];
+    let mut context: Vec<serde_json::Value> =
+        cell["context"].as_array().cloned().unwrap_or_default();
+    context.push(cell["source"].clone());
+    let view = LiveView {
+        root: live.clone(),
+        drawn: Rc::new(RefCell::new(Drawn::default())),
+        context: Rc::new(context),
+    };
     let reset = Closure::wrap(Box::new(move |frame: JsValue, _opts: JsValue| {
         let text = js_sys::JSON::stringify(&frame)
             .ok()
@@ -495,7 +536,7 @@ fn install_frames(live: &Element, live_body: &str) {
         let Ok(frame) = serde_json::from_str::<serde_json::Value>(&text) else {
             return;
         };
-        apply_frame(&target, &frame);
+        apply_frame(&view, &frame);
     }) as Box<dyn FnMut(JsValue, JsValue)>);
     let target = live.clone();
     let error = Closure::wrap(Box::new(move |detail: JsValue, _opts: JsValue| {
@@ -520,9 +561,9 @@ fn bump(live: &Element, name: &str, by: u64) {
     let _ = live.set_attribute(name, &(now + by).to_string());
 }
 
-/// Apply one frame of the driver: the first is the view whole, the rest
-/// are patches, each applied where its address says.
-fn apply_frame(live: &Element, frame: &serde_json::Value) {
+/// Apply one frame of the worker's ops, in order.
+fn apply_frame(view: &LiveView, frame: &serde_json::Value) {
+    let live = &view.root;
     if let Some(error) = frame.get("error").and_then(|e| e.as_str()) {
         let _ = live.set_attribute("data-error", error);
         return;
@@ -530,198 +571,242 @@ fn apply_frame(live: &Element, frame: &serde_json::Value) {
     if let Some(took) = frame.get("took_ms").and_then(|t| t.as_f64()) {
         let _ = live.set_attribute("data-last-ms", &format!("{took:.2}"));
     }
-    if frame.get("first").and_then(|f| f.as_bool()) == Some(true) {
-        live.set_inner_html(
-            frame
-                .get("html")
-                .and_then(|h| h.as_str())
-                .unwrap_or_default(),
-        );
-        bump(live, "data-frames", 1);
-        return;
-    }
-    let Some(patches) = frame.get("patches").and_then(|p| p.as_array()) else {
+    let Some(ops) = frame.get("ops").and_then(|ops| ops.as_array()) else {
         return;
     };
     let mut applied = 0;
-    for patch in patches {
-        if apply_patch(live, patch).is_some() {
+    for op in ops {
+        if apply_op(view, op).is_some() {
             applied += 1;
         } else {
-            let _ = live.set_attribute("data-missed", &patch.to_string());
+            let _ = live.set_attribute("data-missed", &op.to_string());
         }
     }
     bump(live, "data-frames", 1);
     bump(live, "data-patches", applied);
 }
 
-/// The instance an address names, from the live view's root.
-fn find(live: &Element, at: &serde_json::Value) -> Option<Element> {
-    let mut current = live.clone();
-    for step in at.as_array()? {
-        let slot = step.get(0)?.as_u64()?.to_string();
-        let key = step.get(1)?.as_str()?;
-        let children = current.children();
-        let mut next = None;
-        for index in 0..children.length() {
-            let child = children.item(index)?;
-            if child.get_attribute("data-ns").as_deref() == Some(slot.as_str())
-                && child.get_attribute("data-nk").as_deref() == Some(key)
-            {
-                next = Some(child);
-                break;
-            }
+/// One op of dialog-html's wire contract: `begin` forgets every node and
+/// empties the root; `create` makes a detached node; `set` gives a node
+/// new content, not its children; `place` puts a node under its parent
+/// (the root where none) before a sibling (last where none); `remove`
+/// takes a node out and forgets what it dropped.
+fn apply_op(view: &LiveView, op: &serde_json::Value) -> Option<()> {
+    let live = &view.root;
+    let kind = op.get("op")?.as_str()?;
+    if kind == "begin" {
+        let version = op.get("version")?.as_u64()?;
+        let mut drawn = view.drawn.borrow_mut();
+        drawn.nodes.clear();
+        live.set_inner_html("");
+        drawn.refused = version != WIRE_VERSION;
+        if drawn.refused {
+            let _ = live.set_attribute(
+                "data-error",
+                &format!(
+                    "the view's ops are in version {version}, and this page applies {WIRE_VERSION}"
+                ),
+            );
+            return None;
         }
-        current = next?;
+        return Some(());
     }
-    Some(current)
-}
-
-/// The comment that opens slot `marker` (`s2`, `t0`) of `element`.
-fn marker(element: &Element, marker: &str) -> Option<web_sys::Node> {
-    let nodes = element.child_nodes();
-    for index in 0..nodes.length() {
-        let node = nodes.item(index)?;
-        if node.node_type() == web_sys::Node::COMMENT_NODE
-            && node.node_value().as_deref() == Some(marker)
-        {
-            return Some(node);
-        }
+    if view.drawn.borrow().refused {
+        return None;
     }
-    None
-}
-
-fn apply_patch(live: &Element, patch: &serde_json::Value) -> Option<()> {
-    match patch.get("op")?.as_str()? {
-        "insert" => {
-            let parent = find(live, patch.get("parent")?)?;
-            let slot = patch.get("slot")?.as_u64()?;
-            let index = patch.get("index")?.as_u64()? as u32;
-            let html = patch.get("html")?.as_str()?;
+    let id = op.get("id")?.as_u64()?;
+    match kind {
+        "create" => {
             let document = window()?.document()?;
-            let holder = document.create_element("div").ok()?;
-            holder.set_inner_html(html);
-            let element: web_sys::Node = holder.first_element_child()?.into();
-            // The instances already in the slot, in order.
-            let children = parent.children();
-            let mut siblings = Vec::new();
-            for at in 0..children.length() {
-                let child = children.item(at)?;
-                if child.get_attribute("data-ns").as_deref() == Some(slot.to_string().as_str()) {
-                    siblings.push(child);
+            let node = op.get("node")?;
+            let made: web_sys::Node = match node.get("text") {
+                Some(text) => document.create_text_node(text.as_str()?).into(),
+                None => {
+                    let element = document.create_element(node.get("tag")?.as_str()?).ok()?;
+                    set_attributes(&element, node, false)?;
+                    bind_events(view, &element, node);
+                    element.into()
                 }
-            }
-            if let Some(before) = siblings.get(index as usize) {
-                parent.insert_before(&element, Some(before)).ok()?;
-            } else if let Some(last) = siblings.last() {
-                parent
-                    .insert_before(&element, last.next_sibling().as_ref())
-                    .ok()?;
-            } else if let Some(open) = marker(&parent, &format!("s{slot}")) {
-                parent
-                    .insert_before(&element, open.next_sibling().as_ref())
-                    .ok()?;
-            } else {
-                parent.append_child(&element).ok()?;
-            }
+            };
+            view.drawn.borrow_mut().nodes.insert(id, made);
         }
-        "remove" => find(live, patch.get("at")?)?.remove(),
-        "text" => {
-            let element = find(live, patch.get("at")?)?;
-            let slot = patch.get("slot")?.as_u64()?;
-            let text = patch.get("text")?.as_str()?;
-            let open = marker(&element, &format!("t{slot}"))?;
-            match open.next_sibling() {
-                Some(node) if node.node_type() == web_sys::Node::TEXT_NODE => {
-                    node.set_node_value(Some(text));
-                }
-                next => {
-                    let node = window()?.document()?.create_text_node(text);
-                    element.insert_before(&node, next.as_ref()).ok()?;
+        "set" => {
+            let node = op.get("node")?;
+            let held = view.drawn.borrow().nodes.get(&id)?.clone();
+            match node.get("text") {
+                Some(text) => held.set_text_content(Some(text.as_str()?)),
+                None => {
+                    let element: Element = held.dyn_into().ok()?;
+                    set_attributes(&element, node, true)?;
+                    bind_events(view, &element, node);
                 }
             }
         }
-        "attribute" => {
-            let element = find(live, patch.get("at")?)?;
-            element
-                .set_attribute(patch.get("name")?.as_str()?, patch.get("value")?.as_str()?)
-                .ok()?;
+        "place" => {
+            let drawn = view.drawn.borrow();
+            let node = drawn.nodes.get(&id)?;
+            let parent: web_sys::Node = match op.get("parent")?.as_u64() {
+                Some(parent) => drawn.nodes.get(&parent)?.clone(),
+                None => live.clone().into(),
+            };
+            let before = match op.get("before")?.as_u64() {
+                Some(before) => Some(drawn.nodes.get(&before)?.clone()),
+                None => None,
+            };
+            parent.insert_before(node, before.as_ref()).ok()?;
+        }
+        "remove" => {
+            let mut drawn = view.drawn.borrow_mut();
+            if let Some(node) = drawn.nodes.get(&id)
+                && let Some(parent) = node.parent_node()
+            {
+                parent.remove_child(node).ok()?;
+            }
+            for dropped in op.get("dropped")?.as_array()? {
+                drawn.nodes.remove(&dropped.as_u64()?);
+            }
         }
         _ => return None,
     }
     Some(())
 }
 
-/// Events of the live view: a click (or change, or submit) on an
-/// element the view bound an event on posts that event's command, its
-/// fields filled from the row or from the live event, as a notation cell
-/// whose context is the view cell's own. What it writes comes back to the
-/// view as the driver's patches.
-fn install_events(live: &Element, live_body: &str) {
-    let Ok(body) = serde_json::from_str::<serde_json::Value>(live_body) else {
-        return;
-    };
-    let cell = &body["notation_live"];
-    let mut context: Vec<serde_json::Value> =
-        cell["context"].as_array().cloned().unwrap_or_default();
-    context.push(cell["source"].clone());
-    for kind in ["click", "change", "submit"] {
-        let root = live.clone();
-        let context = context.clone();
-        let listener = Closure::wrap(Box::new(move |event: Event| {
-            let Some(mut target) = event
-                .target()
-                .and_then(|target| target.dyn_into::<Element>().ok())
-            else {
-                return;
-            };
-            let attribute = format!("data-notation-on-{kind}");
-            let bound = loop {
-                if let Some(bound) = target.get_attribute(&attribute) {
-                    break Some((target.clone(), bound));
-                }
-                if target.is_same_node(Some(&root)) {
-                    break None;
-                }
-                match target.parent_element() {
-                    Some(parent) => target = parent,
-                    None => break None,
-                }
-            };
-            let Some((element, bound)) = bound else {
-                return;
-            };
-            if kind == "submit" {
-                event.prevent_default();
-            }
-            let Ok(bound) = serde_json::from_str::<serde_json::Value>(&bound) else {
-                return;
-            };
-            let Some(text) = command_text(&bound, &event, &element) else {
-                return;
-            };
-            let _ = root.set_attribute("data-posted", &text);
-            let request = serde_json::json!({
-                "source": text,
-                "context": context,
-            })
-            .to_string();
-            let root = root.clone();
-            spawn_local(async move {
-                if let Err(error) =
-                    tonk_host::consumer::evaluate_as(&root, &request, CONTENT_TYPE, true).await
-                {
-                    let _ = root.set_attribute("data-error", &error.message);
-                }
-            });
-        }) as Box<dyn FnMut(Event)>);
-        let _ = live.add_event_listener_with_callback_and_bool(
-            kind,
-            listener.as_ref().unchecked_ref(),
-            true,
-        );
-        listener.forget();
+/// An element's attributes as the op lists them: each with a value set
+/// with `setAttribute`, each with none removed, and no other touched. On
+/// a `set`, a form control nobody is in also has its live property set,
+/// since once someone has typed, ticked or chosen, the attribute no
+/// longer drives what they see.
+fn set_attributes(element: &Element, node: &serde_json::Value, set: bool) -> Option<()> {
+    let attributes = node.get("attributes")?.as_array()?;
+    for attribute in attributes {
+        let name = attribute.get(0)?.as_str()?;
+        match attribute.get(1)?.as_str() {
+            Some(value) => element.set_attribute(name, value).ok()?,
+            None => element.remove_attribute(name).ok()?,
+        }
     }
+    let focused = window()?
+        .document()?
+        .active_element()
+        .is_some_and(|active| active.contains(Some(element)));
+    if !set || focused {
+        return Some(());
+    }
+    for attribute in attributes {
+        let name = attribute.get(0)?.as_str()?;
+        let value = attribute.get(1)?.as_str();
+        if let Some(input) = element.dyn_ref::<web_sys::HtmlInputElement>() {
+            match name {
+                "value" => input.set_value(value.unwrap_or_default()),
+                "checked" => input.set_checked(value.is_some()),
+                _ => {}
+            }
+        } else if let Some(area) = element.dyn_ref::<web_sys::HtmlTextAreaElement>() {
+            if name == "value" {
+                area.set_value(value.unwrap_or_default());
+            }
+        } else if let Some(option) = element.dyn_ref::<web_sys::HtmlOptionElement>()
+            && name == "selected"
+        {
+            option.set_selected(value.is_some());
+        }
+    }
+    Some(())
+}
+
+/// Keep an element's bound events on it, the ones it had replaced, and
+/// have the view's root listen for each kind of them.
+fn bind_events(view: &LiveView, element: &Element, node: &serde_json::Value) {
+    let events = node
+        .get("events")
+        .and_then(|events| events.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let _ = js_sys::Reflect::set(
+        element,
+        &EVENTS.into(),
+        &JsValue::from_str(&serde_json::Value::Array(events.clone()).to_string()),
+    );
+    for event in &events {
+        let Some(kind) = event.get("kind").and_then(|kind| kind.as_str()) else {
+            continue;
+        };
+        if view.drawn.borrow_mut().listening.insert(kind.to_owned()) {
+            listen(view, kind);
+        }
+    }
+}
+
+/// The view's root listens for `kind`: when it fires on or in an element
+/// the view bound an event of that kind on, it posts that event's
+/// command, its fields filled from the row or from the live event, as a
+/// notation cell read after the view cell. What it writes comes back to
+/// the view as the worker's ops.
+fn listen(view: &LiveView, kind: &str) {
+    let root = view.root.clone();
+    let context = view.context.clone();
+    let kind_owned = kind.to_owned();
+    let listener = Closure::wrap(Box::new(move |event: Event| {
+        let kind = kind_owned.as_str();
+        let Some(mut target) = event
+            .target()
+            .and_then(|target| target.dyn_into::<Element>().ok())
+        else {
+            return;
+        };
+        let bound = loop {
+            if let Some(bound) = bound_event(&target, kind) {
+                break Some((target.clone(), bound));
+            }
+            if target.is_same_node(Some(&root)) {
+                break None;
+            }
+            match target.parent_element() {
+                Some(parent) => target = parent,
+                None => break None,
+            }
+        };
+        let Some((element, bound)) = bound else {
+            return;
+        };
+        if kind == "submit" {
+            event.prevent_default();
+        }
+        let Some(text) = command_text(&bound, &event, &element) else {
+            return;
+        };
+        let _ = root.set_attribute("data-posted", &text);
+        let request = serde_json::json!({
+            "source": text,
+            "context": *context,
+        })
+        .to_string();
+        let root = root.clone();
+        spawn_local(async move {
+            if let Err(error) =
+                tonk_host::consumer::evaluate_as(&root, &request, CONTENT_TYPE, true).await
+            {
+                let _ = root.set_attribute("data-error", &error.message);
+            }
+        });
+    }) as Box<dyn FnMut(Event)>);
+    let _ = view.root.add_event_listener_with_callback_and_bool(
+        kind,
+        listener.as_ref().unchecked_ref(),
+        true,
+    );
+    listener.forget();
+}
+
+/// The event of `kind` the view bound on `element`, if it bound one.
+fn bound_event(element: &Element, kind: &str) -> Option<serde_json::Value> {
+    let text = js_sys::Reflect::get(element, &EVENTS.into())
+        .ok()?
+        .as_string()?;
+    let events: Vec<serde_json::Value> = serde_json::from_str(&text).ok()?;
+    events
+        .into_iter()
+        .find(|event| event.get("kind").and_then(|k| k.as_str()) == Some(kind))
 }
 
 /// `(assert (command label: value ...))` for a bound event that fired.
