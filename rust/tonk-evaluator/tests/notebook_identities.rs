@@ -348,9 +348,14 @@ fn set(items: &[&str]) -> BTreeSet<String> {
 /// used once are the same rule, and a keyed head binds its key directly,
 /// with no `==` of its own. The notation writes a retract of a removed
 /// block's own facts naming its fields, so it is one rule over the
-/// concept, as the YAML's is. Seventeen rules on each side; fourteen are
-/// one rule, compared by entity, and each of the other three pairs with
-/// the other side's rule for its head:
+/// concept, as the YAML's is. Twenty-two rules on each side (the position
+/// rules of tonk#1393 on both); eleven are one rule, compared by entity.
+/// Seven write the block sequence and conclude into `notebook/blocks`,
+/// which the YAML keys by position and the notation declares of
+/// cardinality many by position: its concept moved, so those seven pair
+/// with no rule of the other side's head. The stray-entry check reads the
+/// sequence and differs in its cardinalities alone. Each of the other
+/// three pairs with the other side's rule for its head:
 ///
 /// - one where the YAML binds a collection's key with `==` as a premise
 ///   of its own, a placed block's position, where the notation binds it
@@ -379,6 +384,7 @@ async fn the_notebook_keeps_its_unpinned_concepts_and_moves_most_rules() {
                 "block/chain",
                 "block/edit",
                 "block/insert",
+                "block/inserted-position",
                 "block/move",
                 "block/place",
                 "block/position",
@@ -386,12 +392,16 @@ async fn the_notebook_keeps_its_unpinned_concepts_and_moves_most_rules() {
                 "block/stray-entry",
                 "notebook",
                 "notebook/block",
-                "notebook/blocks",
                 "notebook/named",
                 "notebook/retitle",
             ]),
+            // `notebook/blocks`: the YAML keys the sequence by position
+            // (`as: {[position]: entity}`), the fixture declares it
+            // `cardinality: :many by: :position`, another attribute
+            // descriptor and so another concept entity.
             moved: set(&[
                 "notebook-save",
+                "notebook/blocks",
                 "notebook/index-route",
                 "notebook/retitled",
                 "notebook/route",
@@ -414,7 +424,9 @@ async fn the_notebook_keeps_its_unpinned_concepts_and_moves_most_rules() {
 
     let (ours, theirs) = (attributes(&yaml), attributes(&notation));
     let fated = fate(&ours, &theirs);
-    assert_eq!(fated.moved, BTreeSet::new());
+    // The sequence's keyed attribute: keyed by position in the YAML, of
+    // cardinality many by position in the fixture (see `notebook/blocks`).
+    assert_eq!(fated.moved, set(&["xyz.tonk.notebook/[position]"]));
     assert_eq!(fated.yaml_only, BTreeSet::new());
     // `element/method`'s keyed attribute: the YAML declares the methods
     // in core's `element`, which `notebook.yaml` reads and does not declare.
@@ -440,12 +452,12 @@ async fn the_notebook_keeps_its_unpinned_concepts_and_moves_most_rules() {
     );
 
     let (ours, theirs) = (rules(&yaml), rules(&notation));
-    assert_eq!((ours.len(), theirs.len()), (17, 17));
+    assert_eq!((ours.len(), theirs.len()), (22, 22));
     let one: BTreeSet<&String> = ours
         .keys()
         .filter(|rule| theirs.contains_key(*rule))
         .collect();
-    assert_eq!(one.len(), 14, "rules stored as one: {one:?}");
+    assert_eq!(one.len(), 11, "rules stored as one: {one:?}");
     for rule in &one {
         assert_eq!(ours[*rule], theirs[*rule], "one entity, one stored source");
     }
@@ -517,10 +529,17 @@ async fn the_notebook_keeps_its_unpinned_concepts_and_moves_most_rules() {
             ("a key bound with ==", 1),
             ("a sized type the notation leaves unsized", 1),
             ("a concept named as a symbol, a cardinality for a type", 1),
+            // The stray-entry check reads the sequence, of cardinality
+            // many by position in the fixture: its cardinalities differ
+            // (2 in the YAML, 6 in the notation) and nothing else the
+            // categories name.
+            ("something else", 1),
         ])
     );
-    // Every rule pairs with one of the other notation's for its head.
-    assert_eq!((unpaired_yaml, unpaired_notation), (0, 0));
+    // The seven rules that write the sequence conclude into
+    // `notebook/blocks`, whose concept moved (see above), so they pair
+    // with no rule of the other side's head. Every other rule pairs.
+    assert_eq!((unpaired_yaml, unpaired_notation), (7, 7));
 }
 
 const CORE_CLJ: &str = include_str!("../../tonk-core/assets/library/core.clj");

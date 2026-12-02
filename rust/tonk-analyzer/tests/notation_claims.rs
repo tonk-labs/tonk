@@ -759,15 +759,24 @@ async fn it_measures_the_notebook_in_two_notations() -> anyhow::Result<()> {
     // methods through a concept of their own, `element/method`, keyed by
     // name. Its 8 claims (the concept, its keyed attribute, their names
     // and descriptions) have no YAML counterpart; core's `element` holds
+    // Moved at dialog 242d65b13 with tonk main's notebook (tonk#1393) on both
+    // sides: the YAML gains the reshaped position rules (390 claims to 443),
+    // and the fixture the same rules. `notebook/blocks` and its keyed
+    // attribute are stored under other entities (the YAML keys the sequence
+    // by position, the fixture declares it of cardinality many by position),
+    // and so are the seven rules that write the sequence and the stray-entry
+    // check that reads it. Rules hold most of the difference: of their 163
+    // claims, 59 are written differently and 19 not at all, and 100 of the
+    // 146 claims only the notation writes are rules'.
     // the methods beside three other collections.
     assert_eq!(
         as_it_is,
         Headline {
-            yaml: 390,
-            identical: 292,
-            differently: 51,
-            not_at_all: 47,
-            only_notation: 89,
+            yaml: 443,
+            identical: 289,
+            differently: 91,
+            not_at_all: 63,
+            only_notation: 146,
         }
     );
     // At b423dd78 and since the adjustment changes nothing: what it adjusted is how
@@ -775,11 +784,11 @@ async fn it_measures_the_notebook_in_two_notations() -> anyhow::Result<()> {
     assert_eq!(
         read_one,
         Headline {
-            yaml: 390,
-            identical: 292,
-            differently: 51,
-            not_at_all: 47,
-            only_notation: 89,
+            yaml: 443,
+            identical: 289,
+            differently: 91,
+            not_at_all: 63,
+            only_notation: 146,
         }
     );
     Ok(())
