@@ -4778,7 +4778,81 @@ view!:
            The branch panel tells that, so it hides the other one. */
         body:has(.branch-missing) .space-unknown:not(.branch-missing) { display: none; }
         tonk-view:has(> tonk-display[data-state="no-model"]) > tonk-site,
-        tonk-view:has(> tonk-display[data-state="no-model"]) > tonk-fab { display: none; }
+        tonk-view:has(> tonk-display[data-state="no-model"]) > space-nav { display: none; }
+        /* The space's own navigation replaces the floating bar. It has two
+           modes to compare: a tray (a strip on top whose sheet lists the
+           space's documents, one open at a time) and an outline (a rail
+           down the side that keeps the whole space in view). */
+        :root { --space-nav-strip:44px; --space-nav-rail:256px; }
+        :root[data-space-nav="tray"] tonk-site[data-space-preview] > iframe {
+          margin-top:var(--space-nav-strip); height:calc(100dvh - var(--space-nav-strip)) !important; }
+        :root[data-space-nav="outline"] tonk-site[data-space-preview] > iframe {
+          margin-inline-start:var(--space-nav-rail); width:calc(100% - var(--space-nav-rail)) !important; }
+        :root[data-space-nav="outline-closed"] tonk-site[data-space-preview] > iframe {
+          margin-top:var(--space-nav-strip); height:calc(100dvh - var(--space-nav-strip)) !important; }
+        space-nav { --nav-page:#e8e6e4; --nav-card:#f7f6f5; --nav-ink:#38182a; --nav-soft:#5b4953;
+          --nav-rule:rgba(56,24,42,.18); --nav-wash:rgba(56,24,42,.08);
+          font:13px/1.45 'IBM Plex Sans',system-ui,sans-serif; color:var(--nav-ink); }
+        :root.wa-dark space-nav { --nav-page:#161313; --nav-card:#1b1718; --nav-ink:#e2dfdd;
+          --nav-soft:#c8c3bf; --nav-rule:rgba(226,223,221,.2); --nav-wash:rgba(226,223,221,.1); }
+        space-nav a { color:inherit; }
+        space-nav button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+        space-nav :focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
+        space-nav .nav-strip { position:fixed; inset:0 0 auto 0; z-index:5; height:var(--space-nav-strip);
+          display:flex; align-items:center; gap:2px; padding:0 8px; box-sizing:border-box;
+          background:var(--nav-card); border-bottom:1px solid var(--nav-rule); }
+        space-nav .nav-strip > * { min-height:32px; display:inline-flex; align-items:center; padding:0 8px;
+          border-radius:4px; white-space:nowrap; text-decoration:none; }
+        space-nav .nav-strip > :is(a,button):hover { background:var(--nav-wash); }
+        space-nav .nav-sep { padding:0; color:var(--nav-soft); }
+        space-nav .nav-space { font-weight:600; }
+        space-nav .nav-here { min-width:0; overflow:hidden; text-overflow:ellipsis; display:block; line-height:32px; }
+        space-nav .nav-group { color:var(--nav-soft); }
+        space-nav .nav-fill { flex:1; padding:0; }
+        space-nav .nav-mode { color:var(--nav-soft); font-size:12px; }
+        space-nav .nav-sheet { position:fixed; z-index:6; overflow:auto; box-sizing:border-box;
+          background:var(--nav-card); padding:12px 14px 16px; }
+        space-nav .nav-sheet h2 { margin:0 0 6px; font-size:11px; font-weight:600; letter-spacing:.06em;
+          text-transform:uppercase; color:var(--nav-soft); }
+        space-nav[data-mode="tray"] .nav-sheet { top:calc(var(--space-nav-strip) + 6px); left:8px;
+          width:min(360px, calc(100vw - 16px)); max-height:calc(100dvh - var(--space-nav-strip) - 20px);
+          border:1px solid var(--nav-rule); border-radius:6px; box-shadow:0 12px 32px rgba(0,0,0,.18); }
+        space-nav[data-mode="tray"]:not([data-open]) .nav-sheet { display:none; }
+        space-nav[data-mode="outline"] .nav-sheet { top:0; bottom:0; left:0; width:var(--space-nav-rail);
+          border-inline-end:1px solid var(--nav-rule); padding-top:8px; }
+        space-nav[data-mode="outline"]:not([data-closed]) .nav-strip { display:none; }
+        space-nav[data-mode="outline"][data-closed] .nav-sheet { display:none; }
+        space-nav .nav-rail-head { display:flex; align-items:center; gap:4px; margin:0 -6px 10px; }
+        space-nav .nav-rail-head > * { min-height:32px; display:inline-flex; align-items:center; padding:0 6px;
+          border-radius:4px; text-decoration:none; }
+        space-nav .nav-rail-head > :is(a,button):hover { background:var(--nav-wash); }
+        space-nav .nav-rail-head .nav-space { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; display:block; line-height:32px; }
+        space-nav[data-mode="tray"] .nav-rail-head { display:none; }
+        space-nav space-directory ul { list-style:none; margin:0; padding:0; }
+        space-nav space-directory ul ul { margin:2px 0 6px 6px; padding-inline-start:8px;
+          border-inline-start:1px solid var(--nav-rule); }
+        space-nav space-directory li { margin:0; color:var(--nav-soft); overflow-wrap:anywhere; }
+        space-nav space-directory > ul > li { padding:4px 0 2px; }
+        space-nav space-directory a { display:block; padding:4px 8px; margin:0 -8px; border-radius:4px;
+          color:var(--nav-ink); text-decoration:none; }
+        space-nav space-directory ul ul a { margin-inline-start:0; }
+        space-nav space-directory a:hover { background:var(--nav-wash); }
+        space-nav space-directory a[aria-current] { background:var(--nav-ink); color:var(--nav-card); font-weight:600; }
+        space-nav space-directory details { margin:10px 0 0; padding:0; border:0; border-radius:0; background:none; }
+        space-nav space-directory details > summary { display:list-item; list-style:revert; margin:0; padding:4px 0;
+          border:0; background:none; cursor:pointer; color:var(--nav-soft); }
+        space-nav space-directory details > summary::after { content:none; }
+        space-nav space-directory [role=status] { color:var(--nav-soft); margin:6px 0; }
+        @media (max-width:720px) {
+          :root[data-space-nav="outline"] tonk-site[data-space-preview] > iframe {
+            margin-inline-start:0; width:100% !important;
+            margin-top:var(--space-nav-strip); height:calc(100dvh - var(--space-nav-strip)) !important; }
+          space-nav[data-mode="outline"] .nav-strip { display:flex !important; }
+          space-nav[data-mode="outline"]:not([data-open]) .nav-sheet { display:none; }
+          space-nav[data-mode="outline"][data-open] .nav-sheet { display:block; }
+          space-nav[data-mode="outline"] .nav-sheet { top:var(--space-nav-strip); width:min(300px, 86vw);
+            box-shadow:0 12px 32px rgba(0,0,0,.2); }
+        }
       </style>
       <tonk-site data-space-preview with="{space-branch}@{space-repo}" allow="{space-branch}@{space-repo}" path={rest}></tonk-site>
       <tonk-display with="{profile-branch}@profile:tonk" entity={this} model=tonk:space/missing-branch>
@@ -4790,9 +4864,7 @@ view!:
         <span slot="empty" hidden></span>
         <span slot="loading" hidden></span>
       </tonk-display>
-      <tonk-fab with="{profile-branch}@profile:tonk" space={space-repo}>
-        <command-palette slot="command" space={space-repo} branch={space-branch} profile="{profile-branch}@profile:tonk"></command-palette>
-      </tonk-fab>
+      <space-nav data-space={space-repo} data-branch={space-branch} data-current={rest}></space-nav>
       <hub-preferences hidden data-visit={space-repo}></hub-preferences>
       <tonk-display with="{space-branch}@{space-repo}" entity={space-repo} model=tonk:repository view=title>
         <!-- `no-model` is now the absent-space panel below, which sets its
@@ -6368,9 +6440,9 @@ element!: &space-actions
 # A space's routes and documents as a nested list of links: the literal
 # routes, the titled documents under each entity route, and the published
 # models under More views. The hub row shows it with links opening new
-# tabs (`data-target`). A page that names the current path
-# (`data-current`) has it marked with `aria-current` and announced as a
-# bubbling `located` event.
+# tabs (`data-target`); a space's own navigation (`space-nav`) shows it in
+# place and names the current path (`data-current`), which it marks with
+# `aria-current` and announces as a bubbling `located` event.
 element!: &space-directory
   description: Lists a space's routes and titled documents as links, marking the current one.
   method:
@@ -6452,6 +6524,9 @@ element!: &space-directory
               const slug = aliases.get(row.this) || (/^(?:tonk|id):/.test(row.this) && row.this.split(':')[1]);
               return [row.fields.name || (slug && readable(slug)), row.this];
             }).filter(([name]) => name).sort(byName) : [];
+        // A space's own navigation lists its home first; the hub row has
+        // its own Space home link.
+        if (self.hasAttribute('data-home')) groups.unshift(link('', 'Home'));
         return list(groups) + (models.length ? '<details><summary>More views</summary>' +
           list(models.map(([name,model]) => link('/' + encodeURIComponent(model),name))) + '</details>' : '');
       }
@@ -6513,6 +6588,190 @@ element!: &space-directory
       (self, name) => {
         if (name === 'data-current') self.mark();
         if ((name === 'data-space' || name === 'data-branch') && self.hasAttribute('data-auto')) self.load();
+      }
+
+# A space's own navigation, in place of the floating bar. It shows where
+# the person is (the space, the group and the document the current path
+# names, as the space's directory lists them) and how to get elsewhere in
+# the space without the hub. Two modes, so they can be compared:
+#
+# - `tray`: the space is a container of documents opened one at a time. A
+#   strip on top names the space and the open document; the space's name
+#   opens a sheet listing everything else in it.
+# - `outline`: the space is one unit with places in it. A rail down the
+#   side lists the whole directory with the current place marked, so moving
+#   between places keeps the rest in view. It folds to the strip.
+#
+# The mode is kept on the profile (`xyz.tonk.hub/space-nav`), for the comparison.
+element!: &space-nav
+  description: A space's in-place navigation, as a tray or an outline of its directory.
+  method:
+    esc: |
+      (self, text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+    mode: |
+      (self) => window.__tonkSpaceNav === 'outline' ? 'outline' : 'tray'
+    # The guest has an opaque origin, so no localStorage: the mode lives on
+    # the profile, as the hub's sort order does (`hub-preferences`).
+    save-mode: |
+      async (self, mode) => {
+        window.__tonkSpaceNav = mode;
+        try {
+          await window.tonk.ready;
+          await window.tonk.transact({ claims: [{ op: 'assert', application: {
+            predicate: { kind: 'durable', concept: { with: {
+              value: { the: 'xyz.tonk.hub/space-nav', as: 'Text', cardinality: 'one' } } } },
+            parameters: { this: 'tonk:hub', value: mode } } }] }, { with: 'main@profile:tonk' });
+        } catch (error) { console.warn('Could not save the space navigation mode', error); }
+      }
+    load-mode: |
+      async (self) => {
+        if (window.__tonkSpaceNav) return;
+        try {
+          await window.tonk.ready;
+          const found = await window.tonk.query({ predicate: { with: {
+            mode: { the: 'xyz.tonk.hub/space-nav', as: 'Text', cardinality: 'one' } } },
+            terms: { this: 'tonk:hub', mode: { '?': { name: 'mode' } } } }, { with: 'main@profile:tonk' });
+          const mode = (found.rows ?? found)[0]?.fields?.mode;
+          if (!mode || window.__tonkSpaceNav) return;
+          window.__tonkSpaceNav = mode;
+          if (self.isConnected) self.apply();
+        } catch (_) {}
+      }
+    current: |
+      (self) => '/' + String(self.dataset.current || '').replace(/^\/+/, '')
+    build: |
+      (self) => {
+        const esc = value => self.esc(value);
+        const space = self.dataset.space || '';
+        const home = '/space/' + encodeURIComponent(space);
+        self.innerHTML = `
+          <nav class="nav-strip" aria-label="Where you are">
+            <a href="/" aria-label="All spaces" title="All spaces">&#8592;</a>
+            <button type="button" class="nav-space" data-nav-toggle aria-expanded="false" aria-controls="space-nav-sheet"><span data-nav-name>${esc(self._name || 'space')}</span>&#8201;&#9662;</button>
+            <span class="nav-sep" aria-hidden="true">/</span>
+            <span class="nav-here" data-nav-here aria-live="polite"></span>
+            <span class="nav-fill"></span>
+            <button type="button" class="nav-mode" data-nav-mode></button>
+          </nav>
+          <div class="nav-sheet" id="space-nav-sheet">
+            <div class="nav-rail-head">
+              <a href="/" aria-label="All spaces" title="All spaces">&#8592;</a>
+              <a class="nav-space" href="${esc(home)}" data-nav-name>${esc(self._name || 'space')}</a>
+              <button type="button" class="nav-mode" data-nav-mode></button>
+              <button type="button" data-nav-fold aria-label="Fold the outline" title="Fold the outline">&#171;</button>
+            </div>
+            <h2>In this space</h2>
+            <space-directory data-auto data-home></space-directory>
+          </div>`;
+        const directory = self.querySelector('space-directory');
+        directory.dataset.space = space;
+        directory.dataset.branch = self.dataset.branch || 'main';
+        directory.dataset.current = self.current();
+      }
+    apply: |
+      (self) => {
+        const mode = self.mode();
+        self.dataset.mode = mode;
+        const narrow = matchMedia('(max-width:720px)').matches;
+        const root = document.documentElement;
+        root.dataset.spaceNav = mode === 'outline' && (self.hasAttribute('data-closed') || narrow) ? 'outline-closed' : mode;
+        const toggle = self.querySelector('[data-nav-toggle]');
+        toggle?.setAttribute('aria-expanded', self.hasAttribute('data-open') ? 'true' : 'false');
+        for (const button of self.querySelectorAll('[data-nav-mode]')) button.textContent = mode === 'tray' ? 'outline' : 'tray';
+      }
+    # The space's name, from its own repository. Right after a load the
+    # replica may not answer yet, so it asks a few times before giving up.
+    name: |
+      async (self) => {
+        const space = self.dataset.space;
+        if (!space) return;
+        await customElements.whenDefined('space-directory');
+        for (let attempt = 0; attempt < 6 && self.dataset.space === space; attempt++) {
+          try {
+            const rows = await self.querySelector('space-directory').queryFields({ name:{ the:'xyz.tonk.repo/name', as:'Text', cardinality:'one' } });
+            const name = rows.find(row => row.this === space)?.fields?.name;
+            if (name) {
+              self._name = name;
+              for (const el of self.querySelectorAll('[data-nav-name]')) el.textContent = name;
+              return;
+            }
+          } catch (_) {}
+          await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+        }
+      }
+    # Name the place the directory found for the current path: its group,
+    # then itself. A path the directory does not list is named by its path.
+    locate: |
+      (self, link) => {
+        const here = self.querySelector('[data-nav-here]');
+        if (!here) return;
+        const current = self.current();
+        const group = link?.closest('ul')?.closest('li');
+        const groupLink = group && group.firstElementChild?.matches?.('a') ? group.firstElementChild : null;
+        const groupName = group ? (groupLink?.textContent ?? group.firstChild?.textContent ?? '').trim() : '';
+        const name = link ? link.textContent.trim() : current === '/' ? 'Home'
+          : decodeURIComponent(current.slice(1)).replace(/[-_]+/g, ' ');
+        here.innerHTML = groupName && groupName !== name
+          ? `<span class="nav-group">${self.esc(groupName)} / </span>${self.esc(name)}` : self.esc(name);
+        here.title = here.textContent;
+      }
+    connected: |
+      (self) => {
+        if (!self.__wired) {
+          self.__wired = true;
+          self.addEventListener('located', event => self.locate(event.detail?.link));
+          self.addEventListener('click', event => {
+            if (event.target.closest('[data-nav-toggle]')) {
+              self.toggleAttribute('data-open');
+              if (self.dataset.mode === 'outline' && !matchMedia('(max-width:720px)').matches) {
+                self.removeAttribute('data-closed');
+                self.removeAttribute('data-open');
+              }
+              self.apply();
+            } else if (event.target.closest('[data-nav-mode]')) {
+              self.saveMode(self.mode() === 'tray' ? 'outline' : 'tray');
+              self.removeAttribute('data-open');
+              self.removeAttribute('data-closed');
+              self.apply();
+            } else if (event.target.closest('[data-nav-fold]')) {
+              self.setAttribute('data-closed', '');
+              self.removeAttribute('data-open');
+              self.apply();
+            } else if (event.target.closest('space-directory a[href]')) {
+              self.removeAttribute('data-open');
+              self.apply();
+            }
+          });
+          self.__outside = event => {
+            if (self.hasAttribute('data-open') && !self.contains(event.target)) { self.removeAttribute('data-open'); self.apply(); }
+          };
+          self.__key = event => {
+            if (event.key === 'Escape' && self.hasAttribute('data-open')) {
+              self.removeAttribute('data-open'); self.apply(); self.querySelector('[data-nav-toggle]')?.focus();
+            }
+          };
+          self.__resize = () => self.apply();
+        }
+        document.addEventListener('pointerdown', self.__outside);
+        document.addEventListener('keydown', self.__key);
+        window.addEventListener('resize', self.__resize);
+        if (!self.childElementCount) { self.build(); self.name(); }
+        self.apply();
+        self.loadMode();
+      }
+    disconnected: |
+      (self) => {
+        document.removeEventListener('pointerdown', self.__outside);
+        document.removeEventListener('keydown', self.__key);
+        window.removeEventListener('resize', self.__resize);
+        delete document.documentElement.dataset.spaceNav;
+      }
+    attribute-changed: |
+      (self, name) => {
+        const directory = self.querySelector('space-directory');
+        if (!directory) return;
+        if (name === 'data-current') directory.dataset.current = self.current();
+        if (name === 'data-space' || name === 'data-branch') { self._name = null; self.build(); self.apply(); self.name(); }
       }
 
 # A space's links, in its open hub row: what the worker records for the
