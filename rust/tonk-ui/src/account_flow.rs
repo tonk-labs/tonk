@@ -3349,7 +3349,6 @@ pub(crate) mod tests {
         enter_hub(&driver).await?;
         let row = format!(".space-card[data-space-subject='{key}']");
         click(&driver, &format!("{row} .hub-toggle")).await?;
-        let open = format!("{row} .hub-launch");
         let document = format!("{row} .hub-directory a[href$='/notebook/id%3Anotebook%2Fscratch']");
         let scratch = wait_for_displayed(&driver, &document).await?;
         assert_eq!(scratch.text().await?, "Scratch");
@@ -3386,15 +3385,12 @@ pub(crate) mod tests {
         assert_eq!(driver.current_url().await?.path(), "/");
         driver.execute("window.open = () => null", vec![]).await?;
         enter_hub(&driver).await?;
-        click(&driver, &open).await?;
+        click(&driver, &document).await?;
         driver.enter_default_frame().await?;
-        wait_for_displayed(&driver, "dialog.tonk-open[open] .tonk-open__cancel")
-            .await?
-            .click()
-            .await?;
-        assert_eq!(driver.current_url().await?.path(), "/");
-        enter_hub(&driver).await?;
-        wait_for_displayed(&driver, &format!("{row} .hub-toggle[aria-expanded=true]")).await?;
+        await_url_containing(&driver, destination.path()).await?;
+        assert_eq!(driver.current_url().await?, destination);
+        wait_for_space_view_displayed(&driver, "tonk-notebook[title='Scratch']").await?;
+        assert_eq!(driver.windows().await?.len(), 1);
         driver.quit().await?;
         Ok(())
     }
