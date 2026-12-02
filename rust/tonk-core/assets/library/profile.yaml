@@ -869,17 +869,39 @@ view!:
       .tonk-hub tonk-dialog[appearance="hub"] .m-go { background:var(--tonk-main); color:var(--tonk-main-text); }
       .tonk-hub tonk-dialog[appearance="hub"] .m-go:is(:hover, :focus-visible) { outline:none; background:var(--tonk-main-hover); }
       .tonk-hub tonk-dialog[appearance="hub"] :is(.m-cancel, .m-go):active { scale:.96; }
-      /* The links sit on the name column, as the row's details do; the
-         open row has no address or note above them, so the first link
-         takes no rule under the row line. */
-      .hub-directory { margin:0 0 16px; padding-bottom:12px; border-bottom:1px solid var(--tonk-rule-soft); }
-      .hub-directory h4 { margin:0 0 6px; font:inherit; font-weight:600; }
-      .hub-directory .hub-launch { margin-inline-start:-10px; }
+      /* Keep the account and connection names on one baseline, with their
+         secondary actions aligned underneath. */
+      @media (min-width:712px) {
+        .tonk-hub .hub-overview { grid-template-columns:minmax(0, 2fr) minmax(0, 3fr); align-items:stretch; }
+      }
+      .tonk-hub .hub-account-summary-body { padding:0 16px 8px; gap:0; }
+      .hub-account-summary-body .hub-account-name { display:flex; align-items:center; min-height:var(--tonk-height-row); }
+      .hub-account-summary-body > a { margin-inline-start:-10px; }
+      .tonk-hub .hub-connections-list > li { margin-inline-start:0; }
+      .hub-page:has(account-settings[data-linked="true"]) .hub-connections > [data-start-toggle] {
+        margin:0 6px 8px; }
+      .hub-directory { display:grid; grid-template-columns:minmax(0, 1fr) auto;
+        align-items:center; gap:8px 12px; padding-block:4px 16px; margin-bottom:16px;
+        border-bottom:1px solid var(--tonk-rule-soft); }
+      .hub-directory h4 { margin:0; font:inherit; font-weight:600; }
+      .hub-directory .hub-launch { margin-inline-end:-10px; }
+      .hub-directory [data-directory-items] { grid-column:1 / -1; min-width:0; }
       .hub-directory ul { list-style:none; padding:0; margin:0; }
-      .hub-directory ul ul { border-inline-start:1px solid var(--tonk-rule-soft); margin:2px 0 6px 5px; padding-inline-start:14px; }
-      .hub-directory li, .hub-directory summary { margin:0; padding-block:2px; }
-      .hub-directory a { color:inherit; overflow-wrap:anywhere; }
-      .hub-directory summary { cursor:pointer; }
+      .hub-directory li { margin:0; min-width:0; overflow-wrap:anywhere; }
+      .hub-directory [data-directory-items] > ul, .hub-directory details > ul {
+        display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap:8px 16px; }
+      .hub-directory [data-directory-items] > ul > li { padding:10px 12px;
+        border-radius:var(--tonk-radius-control); background:var(--tonk-wash); font-weight:600; }
+      .hub-directory ul ul { margin-block-start:4px; border-inline-start:1px solid var(--tonk-rule-soft);
+        padding-inline-start:12px; font-weight:400; }
+      .hub-directory li a { display:inline-block; padding-block:4px; color:inherit;
+        text-decoration:underline; text-decoration-color:var(--tonk-rule-soft); text-underline-offset:3px; }
+      .hub-directory li a:is(:hover,:focus-visible) { text-decoration-color:currentColor; }
+      .hub-directory details { margin:8px 0 0; padding:0; border:0; border-radius:0; background:transparent; }
+      .hub-directory details > summary { display:list-item; list-style:revert; margin:0; padding:8px 0;
+        border:0; background:transparent; color:var(--tonk-text-soft); cursor:pointer; }
+      .hub-directory details > summary::after { content:none; }
+      .hub-directory details > ul { padding-inline-start:16px; gap:0 16px; }
       .hub-directory [role=status] { margin:4px 0; }
       [data-start-feedback]:empty { display:none; }
       space-links { display:block; }
