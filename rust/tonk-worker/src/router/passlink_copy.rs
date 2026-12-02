@@ -115,7 +115,7 @@ pub async fn read(
             row.target_cid == target
                 && row.kind == InvitationKind::Open
                 && row.status == "active"
-                && row.expires_at.is_none_or(|end| end as u64 > now)
+                && row.expires_at.is_none_or(|end| end > now)
         })
         .ok_or_else(missing)?;
     let tonk = state.read().await.clone();
