@@ -30,7 +30,9 @@ use dialog_html::wire::{WireHost, WireOp};
 use dialog_html::{HtmlMount, HtmlNode};
 pub use dialog_notation::apply::Stage as Staged;
 use dialog_notation::apply::{self, Did, DocumentReport, Installation, Writer};
-use dialog_notation::live::{Live, Reader};
+use dialog_notation::live::Live;
+/// What a cell reads the branch through: the worker's operator.
+pub use dialog_notation::live::Reader;
 use dialog_notation::store::Read;
 use dialog_notation::view::mount::{Frame, Mount};
 use dialog_notation::view::places::Places;

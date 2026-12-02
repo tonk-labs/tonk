@@ -59,6 +59,10 @@ pub struct BranchState {
     /// call that found nothing to move does not set it.
     ///
     /// [`BranchReference::migrate_once`]: crate::BranchReference::migrate_once
+    /// Counts each settle that polled: one a write, a pull or an overlay
+    /// change scheduled. A reader that keeps something current from the
+    /// branch outside its subscriptions waits on it ([`Self::settled`]).
+    settled: tokio::sync::watch::Sender<u64>,
     migration_claimed: std::sync::atomic::AtomicBool,
     /// Whether that migration is running now: claimed, found needed, and
     /// not yet finished. A page asking whether to show an upgrade notice
@@ -106,6 +110,7 @@ impl BranchState {
             provided: std::sync::atomic::AtomicBool::new(false),
             listeners: Mutex::new(Vec::new()),
             transactor: tokio::sync::Mutex::new(()),
+            settled: tokio::sync::watch::channel(0).0,
             migration_claimed: std::sync::atomic::AtomicBool::new(false),
             migrating: std::sync::atomic::AtomicBool::new(false),
             rules_upgrade_claimed: std::sync::atomic::AtomicBool::new(false),
@@ -402,6 +407,7 @@ impl BranchState {
     /// is named with what it serves.
     pub async fn settle<Env: SettleProvider>(&self, env: &Env) {
         const SLOW: web_time::Duration = web_time::Duration::from_millis(500);
+        let scheduled = self.stack.poll_scheduled();
         let started = web_time::Instant::now();
         if let Err(error) = self.stack.settle(env).await {
             dialog_common::log!(
@@ -419,6 +425,17 @@ impl BranchState {
             );
         }
         self.deliver();
+        if scheduled {
+            self.settled.send_modify(|count| *count += 1);
+        }
+    }
+
+    /// A receiver told of each settle that polled the branch: after a
+    /// commit, a pull or an overlay change has been delivered to the
+    /// branch's subscriptions. What moved is for the reader to read; this
+    /// says only that something may have.
+    pub fn settled(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.settled.subscribe()
     }
 
     /// Drop every session-overlay fact recorded for entities that
