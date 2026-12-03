@@ -148,3 +148,26 @@ test('the device error line is written once for a repeated answer', () => {
   assert.equal(writes, 2);
   assert.equal(error.hidden, true);
 });
+
+test('agent approval opens the passkey once, and a cancellation permits a retry', () => {
+  const steps = [], requests = [];
+  const cancelled = {hidden: true};
+  const self = {
+    agentRequest: () => 'one', agentChosen: () => null,
+    querySelector: selector => selector === '[data-agent-name]' ? {value: 'Test agent'} : cancelled,
+    querySelectorAll: () => [{dataset: {key: 'space'}, querySelector: () => ({dataset: {access: 'read'}})}],
+    agentStep: step => steps.push(step), agentPhase() {},
+    api: (path, body) => { requests.push({path, body}); return Promise.resolve(); },
+  };
+  method('agent-approve')(self);
+  method('agent-approve')(self);
+  assert.deepEqual(steps, ['working']);
+  assert.deepEqual(requests, [{path: '/api/agent/session', body: {
+    name: 'Test agent', request: 'one', spaces: [{key: 'space', access: 'read'}],
+  }}]);
+  method('agent-ceremony')(self, 'refused', '');
+  assert.equal(cancelled.hidden, false);
+  method('agent-approve')(self);
+  assert.deepEqual(steps, ['working', 'spaces', 'working']);
+  assert.equal(requests.length, 2);
+});

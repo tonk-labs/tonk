@@ -39,6 +39,41 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    #[dialog_common::test]
+    async fn it_applies_the_space_theme_only_inside_the_nested_space_view(
+        env: TestEnvironment,
+    ) -> Result<()> {
+        let driver = env.driver().await?;
+        let key = create_space(&driver, "Theme boundary").await?;
+        goto(&driver, env.tonk_web.as_str()).await?;
+        enter_hub(&driver).await?;
+        let installed = "return !!document.querySelector('[data-tonk-space-css]')";
+        assert_eq!(driver.execute(installed, vec![]).await?.json(), false);
+        goto(
+            &driver,
+            env.tonk_web.join(&format!("space/{key}"))?.as_str(),
+        )
+        .await?;
+        wait_for_space_view_displayed(&driver, ".blank-canvas").await?;
+        assert_eq!(driver.execute(installed, vec![]).await?.json(), true);
+        let fonts = driver
+            .execute(
+                "const heading = document.body.appendChild(document.createElement('h1'));
+             const font = getComputedStyle(heading).fontFamily; heading.remove(); return font;",
+                vec![],
+            )
+            .await?;
+        assert!(
+            fonts
+                .json()
+                .as_str()
+                .is_some_and(|font| font.contains("Gestalte")),
+            "{fonts:?}"
+        );
+        driver.quit().await?;
+        Ok(())
+    }
+
     /// Going home from a space swaps the space chrome for the Hub inside the
     /// same guest frame. The site display must see the route change before
     /// the space chrome nested in it does: otherwise the chrome loses its
@@ -54,7 +89,7 @@ pub(crate) mod tests {
         create_space(&driver, "Navigation test").await?;
         goto(&driver, env.tonk_web.as_str()).await?;
         enter_hub(&driver).await?;
-        wait_for_displayed(&driver, ".space-card a.hub-open").await?;
+        wait_for_displayed(&driver, ".space-card .hub-row-line.hub-toggle").await?;
 
         let origin = driver
             .execute(
@@ -101,11 +136,12 @@ pub(crate) mod tests {
 
         for _ in 0..8 {
             enter_guest(&driver).await?;
-            driver
-                .find(By::Css(".space-card a.hub-open"))
-                .await?
-                .click()
-                .await?;
+            // This checks same-document route transitions. The hub's open
+            // action now requests a new tab, so navigate explicitly here.
+            driver.execute(
+                "window.tonk.navigate(document.querySelector('.space-card .hub-launch').getAttribute('href'))",
+                Vec::new(),
+            ).await?;
             driver.enter_default_frame().await?;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
             while !driver.current_url().await?.path().starts_with("/space/") {
@@ -120,7 +156,7 @@ pub(crate) mod tests {
             driver.enter_default_frame().await?;
             driver.execute("history.back()", Vec::new()).await?;
             enter_hub(&driver).await?;
-            wait_for_displayed(&driver, ".space-card a.hub-open").await?;
+            wait_for_displayed(&driver, ".space-card .hub-row-line.hub-toggle").await?;
         }
 
         enter_guest(&driver).await?;
@@ -2002,7 +2038,15 @@ pub(crate) mod tests {
 
         // Setup: acknowledge that it cannot be revoked, then ask for it.
         open_hub_settings(&first, &env).await?;
-        click(&first, "[data-recovery-ack]").await?;
+        let ack = wait_for_displayed(&first, "[data-recovery-ack]").await?;
+        let rect = ack.rect().await?;
+        assert_eq!(rect.width, rect.height, "expected a square checkbox");
+        assert!((16.0..=24.0).contains(&rect.width));
+        let setup = wait_for_displayed(&first, "[data-add-recovery-phrase]").await?;
+        assert!(!setup.is_enabled().await?);
+        click(&first, ".recovery-ack span").await?;
+        assert!(ack.is_selected().await?);
+        assert!(setup.is_enabled().await?);
         click(&first, "[data-add-recovery-phrase]").await?;
 
         // The words show in the top document, never in the guest.
@@ -2022,11 +2066,11 @@ pub(crate) mod tests {
             "a recovery phrase is twelve words: {words:?}"
         );
 
-        // The card is a centred dialog, like the login ceremony, not a
-        // corner card.
+        // The card is the same task sheet as every other dialog: a modal
+        // page with the sheet centred on it, not a corner card.
         let geometry = first
             .execute(
-                "const dialog = document.querySelector('[data-phrase-dialog] [role=dialog]');
+                "const dialog = document.querySelector('dialog[data-phrase-dialog] .tc-card.fabb-task');
                  if (!dialog) return null;
                  const rect = dialog.getBoundingClientRect();
                  const frame = document.querySelector('[data-phrase-dialog]');
@@ -2063,10 +2107,15 @@ pub(crate) mod tests {
                 Vec::new(),
             )
             .await?;
-        assert_eq!(
-            copied.json().as_str(),
-            Some(words.join(" ").as_str()),
-            "copy puts the twelve words on the clipboard"
+        let copied = copied.json().as_str().context("clipboard omitted text")?;
+        let expected: Vec<_> = words
+            .iter()
+            .enumerate()
+            .map(|(index, word)| format!("{}. {word}", index + 1))
+            .collect();
+        assert!(
+            copied.lines().eq(expected.iter().map(String::as_str)),
+            "clipboard should contain twelve numbered words in display order"
         );
         click(&first, "#tonk-phrase-written").await?;
         wait_for_displayed(&first, "#tonk-phrase-check-0").await?;
@@ -2112,17 +2161,21 @@ pub(crate) mod tests {
             .execute(
                 "const field = document.querySelector('#tonk-register-phrase');
                  const rect = field.getBoundingClientRect();
-                 return { width: rect.width, height: rect.height };",
+                 const style = getComputedStyle(field);
+                 const content = field.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+                 return { width: rect.width, lines: content / parseFloat(style.lineHeight) };",
                 Vec::new(),
             )
             .await?;
         let size = size.json();
         assert!(
-            size["height"].as_f64().unwrap_or(0.0) >= 120.0
+            size["lines"].as_f64().unwrap_or(0.0) >= 4.0
                 && size["width"].as_f64().unwrap_or(0.0) >= 300.0,
             "the phrase field has room for twelve words: {size}"
         );
-        field.send_keys(words.join(" ")).await?;
+        wait_for_text_containing(&second, "#tonk-register-word-count", "0 of 12").await?;
+        field.send_keys(copied).await?;
+        wait_for_text_containing(&second, "#tonk-register-word-count", "12 of 12").await?;
         click(&second, "#tonk-register-phrase-login").await?;
 
         let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
@@ -2148,6 +2201,333 @@ pub(crate) mod tests {
 
         first.quit().await?;
         second.quit().await?;
+        Ok(())
+    }
+
+    /// Signing in on a browser that has never seen the account, the
+    /// spaces take as long as the account's sync to arrive, and the Hub
+    /// says they are on their way (BUG-351). A person who clicks back to
+    /// their spaces meanwhile sees that notice, never "No spaces yet",
+    /// and never the page's default view: that click used to land the
+    /// tab on a notation dump of its site, because the browser had
+    /// withdrawn its own library ahead of the account's and drew the
+    /// half-made branch. Once the spaces arrive, the notice goes.
+    ///
+    /// The second browser's service worker is throttled to a slow 3G
+    /// link, so the sync takes long enough to click during it, as it does
+    /// for an account with real content.
+    /// In a dark scheme the sign-in page wears the hub's and settings'
+    /// dark paper and ink, not the light task page gooey keeps (a light
+    /// page between a dark hub and dark settings), and its inline link
+    /// reads as ink rather than the light fallback, dark plum on the dark
+    /// sheet.
+    // Storybook LIFE-32: account dialogs wear settings' palette in both schemes.
+    #[dialog_common::test]
+    async fn it_draws_the_sign_in_page_in_the_schemes_the_hub_does(
+        env: TestEnvironment,
+    ) -> Result<()> {
+        let driver = env.driver().await?;
+        for dark in [true, false] {
+            ChromeDevTools::new(driver.handle.clone())
+                .execute_cdp_with_params(
+                    "Emulation.setEmulatedMedia",
+                    serde_json::json!({ "features": [
+                        { "name": "prefers-color-scheme", "value": if dark { "dark" } else { "light" } },
+                    ] }),
+                )
+                .await?;
+            wait_for_service_worker(&driver).await?;
+            raise_cluster_from_hub(&driver, &env).await?;
+            wait_for_displayed(&driver, "#tonk-register .fabb-page").await?;
+            let page = driver
+                .execute(
+                    r#"const style = (el) => el && getComputedStyle(el);
+                       const page = style(document.querySelector('#tonk-register .fabb-page'));
+                       const link = style(document.querySelector('#tonk-register .fabb-inline-action'));
+                       return { background: page.backgroundColor, color: page.color, link: link?.color };"#,
+                    Vec::new(),
+                )
+                .await?
+                .json()
+                .clone();
+            // tonk-look.css's ground and ink, which the hub wears too.
+            let (ground, ink) = if dark {
+                ("rgb(24, 13, 18)", "rgb(247, 246, 245)")
+            } else {
+                ("rgb(232, 230, 228)", "rgb(56, 24, 42)")
+            };
+            anyhow::ensure!(
+                page["background"] == ground && page["color"] == ink,
+                "the sign-in page in the {} scheme must wear the hub's ground and ink: {page}",
+                if dark { "dark" } else { "light" }
+            );
+            anyhow::ensure!(
+                page["link"] == ink,
+                "its inline link must be ink, not a fallback from the other scheme: {page}"
+            );
+        }
+        driver.quit().await?;
+        Ok(())
+    }
+
+    // Storybook LIFE-31: a first sign-in says the spaces are arriving and never draws a half-synced page.
+    #[dialog_common::test]
+    async fn it_shows_the_account_arriving_after_a_first_sign_in(
+        env: TestEnvironment,
+    ) -> Result<()> {
+        const EMAIL: &str = "account-arriving@example.com";
+        const SPACES: usize = 3;
+
+        let first = driver_with_prf(&env).await?;
+        sign_up(&first, &env, EMAIL).await?;
+        for index in 0..SPACES {
+            create_space_awaiting_remote(&first, &format!("Arriving {index}"), true).await?;
+        }
+        let words = set_up_recovery_phrase(&first, &env).await?;
+
+        let second = env.driver().await?;
+        wait_for_service_worker(&second).await?;
+        raise_cluster_from_hub(&second, &env).await?;
+        click(&second, "#tonk-register-phrase-switch").await?;
+        wait_for_displayed(&second, "#tonk-register-phrase")
+            .await?
+            .send_keys(words.join(" "))
+            .await?;
+        throttle_service_workers(&second).await?;
+        click(&second, "#tonk-register-phrase-login").await?;
+
+        // What the Hub shows, read afresh on every look: the guest is
+        // re-entered each time, as a navigation may replace it. A look
+        // that cannot read the guest (mid-navigation) reads as
+        // `unreadable` and is waited through; the default view drawn is
+        // the one failure.
+        let look = async |driver: &WebDriver| -> Result<serde_json::Value> {
+            let read = async {
+                // The guest renders at an opaque origin, so where the tab
+                // is comes from the top document.
+                driver.enter_default_frame().await?;
+                let path = driver.current_url().await?.path().to_owned();
+                enter_guest(driver).await?;
+                let mut seen = driver
+                        .execute(
+                            r#"const shown = (el) => !!el && el.checkVisibility();
+                               const dumps = [...document.querySelectorAll('[data-tonk-display-default-notice], tonk-notation')]
+                                 .map((el) => {
+                                   const host = el.closest('tonk-display');
+                                   return `${el.localName} model=${host?.getAttribute('model')} entity=${host?.getAttribute('entity')}: ${el.textContent.trim().slice(0, 160)}`;
+                                 });
+                               return {
+                                 dump: dumps.length > 0,
+                                 dumps,
+                                 notice: shown(document.querySelector('[data-account-linking]')),
+                                 empty: [...document.querySelectorAll('[data-spaces-sheet] .hub-empty:not(.hub-failed)')].some(shown),
+                                 spaces: document.querySelectorAll('[data-spaces-sheet] [data-id]').length,
+                                 home: [...document.querySelectorAll('a[href="/"]')].some(shown),
+                               };"#,
+                            Vec::new(),
+                        )
+                        .await?
+                        .json()
+                        .clone();
+                seen["path"] = serde_json::Value::String(path);
+                anyhow::Ok(seen)
+            };
+            let seen = match read.await {
+                Ok(seen) => seen,
+                Err(error) => return Ok(serde_json::json!({ "unreadable": error.to_string() })),
+            };
+            anyhow::ensure!(
+                seen["dump"] == false,
+                "the page drew its default view while the account arrived: {seen}"
+            );
+            Ok(seen)
+        };
+        let until = |seconds| tokio::time::Instant::now() + Duration::from_secs(seconds);
+
+        // Signed in, the account is on its way: the notice says so.
+        let deadline = until(60);
+        loop {
+            let seen = look(&second).await?;
+            if seen["notice"] == true && seen["home"] == true {
+                break;
+            }
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                "the Hub never said the account was arriving: {seen}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+
+        // Back and forth between the spaces and settings while they are
+        // still on their way: the clicks the bug report made, through the
+        // whole sync rather than at one moment in it, since the window in
+        // which the page used to break opens a little after sign-in and
+        // lasts until the account's library lands. Whichever link the page
+        // shows at this size is clicked (`close` or the spaces tab back,
+        // the account menu's settings link out).
+        let navigate = async |driver: &WebDriver, selector: &str| -> Result<bool> {
+            enter_guest(driver).await?;
+            Ok(driver
+                .execute(
+                    r#"const link = [...document.querySelectorAll(arguments[0])].find((el) => el.checkVisibility());
+                       link?.click();
+                       return !!link;"#,
+                    vec![serde_json::json!(selector)],
+                )
+                .await?
+                .json()
+                == &serde_json::Value::Bool(true))
+        };
+        let mut waited = false;
+        let mut last_click = tokio::time::Instant::now() - Duration::from_secs(10);
+        let deadline = until(120);
+        loop {
+            let seen = look(&second).await?;
+            if seen["spaces"].as_u64() == Some(SPACES as u64) {
+                break;
+            }
+            if seen["path"] == "/" && seen["notice"] == true {
+                anyhow::ensure!(
+                    seen["empty"] == false,
+                    "with the spaces on their way the Hub says so, and not that there are none: {seen}"
+                );
+                waited = true;
+            }
+            if last_click.elapsed() >= Duration::from_millis(1500) {
+                let to = if seen["path"] == "/" {
+                    r#"a[href="/settings"]"#
+                } else {
+                    r#"a[href="/"]"#
+                };
+                if navigate(&second, to).await.unwrap_or(false) {
+                    last_click = tokio::time::Instant::now();
+                }
+            }
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                "the account's spaces never arrived: {seen}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        anyhow::ensure!(
+            waited,
+            "the sync ended before the click landed, so the waiting Hub was never seen"
+        );
+
+        // They are here: the notice goes.
+        let deadline = until(30);
+        loop {
+            let seen = look(&second).await?;
+            if seen["notice"] == false {
+                break;
+            }
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                "the arriving notice stayed after the spaces arrived: {seen}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+
+        first.quit().await?;
+        second.quit().await?;
+        Ok(())
+    }
+
+    /// Set up a recovery phrase from settings and return its twelve words,
+    /// the way `it_sets_up_a_recovery_phrase_and_signs_in_with_it_in_a_fresh_browser`
+    /// does without its checks on the dialog itself.
+    async fn set_up_recovery_phrase(
+        driver: &WebDriver,
+        env: &TestEnvironment,
+    ) -> Result<Vec<String>> {
+        open_hub_settings(driver, env).await?;
+        click(driver, ".recovery-ack span").await?;
+        click(driver, "[data-add-recovery-phrase]").await?;
+        driver.enter_default_frame().await?;
+        wait_for_displayed(driver, "#tonk-phrase-words").await?;
+        let words: Vec<String> = driver
+            .execute(
+                "return [...document.querySelectorAll('#tonk-phrase-words li')]
+                   .map((li) => li.textContent.replace(/^\\s*\\d+\\.\\s*/, '').trim());",
+                Vec::new(),
+            )
+            .await?
+            .convert()?;
+        anyhow::ensure!(
+            words.len() == 12,
+            "a recovery phrase is twelve words: {words:?}"
+        );
+        click(driver, "#tonk-phrase-written").await?;
+        wait_for_displayed(driver, "#tonk-phrase-check-0").await?;
+        driver
+            .execute(
+                "const words = arguments[0];
+                 for (const label of document.querySelectorAll('#tonk-phrase-checks label')) {
+                   const position = Number(label.textContent.match(/word (\\d+)/)[1]);
+                   const input = label.querySelector('input');
+                   input.value = words[position - 1];
+                   input.dispatchEvent(new Event('input', { bubbles: true }));
+                 }",
+                vec![serde_json::json!(words)],
+            )
+            .await?;
+        click(driver, "#tonk-custody-continue").await?;
+        wait_for_text_containing(driver, "#tonk-custody-text", "recovery phrase is saved").await?;
+        Ok(words)
+    }
+
+    /// Throttle every service worker the browser runs to a slow 3G link.
+    ///
+    /// Throttling the page does not reach its service worker, which is
+    /// what syncs the account, so each worker target is attached from the
+    /// page's DevTools session and throttled through it.
+    async fn throttle_service_workers(driver: &WebDriver) -> Result<()> {
+        let devtools = ChromeDevTools::new(driver.handle.clone());
+        let targets = devtools.execute_cdp("Target.getTargets").await?;
+        let workers: Vec<String> = targets["targetInfos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|target| target["type"] == "service_worker")
+            .filter_map(|target| target["targetId"].as_str().map(str::to_owned))
+            .collect();
+        anyhow::ensure!(
+            !workers.is_empty(),
+            "no service worker to throttle: {targets}"
+        );
+        for target in workers {
+            let attached = devtools
+                .execute_cdp_with_params(
+                    "Target.attachToTarget",
+                    serde_json::json!({ "targetId": target, "flatten": false }),
+                )
+                .await?;
+            let session = attached["sessionId"]
+                .as_str()
+                .context("attaching a service worker named no session")?
+                .to_owned();
+            let commands = [
+                serde_json::json!({ "id": 1, "method": "Network.enable", "params": {} }),
+                serde_json::json!({
+                    "id": 2,
+                    "method": "Network.emulateNetworkConditions",
+                    "params": {
+                        "offline": false,
+                        "latency": 563,
+                        "downloadThroughput": 180 * 1024,
+                        "uploadThroughput": 84 * 1024,
+                    },
+                }),
+            ];
+            for command in commands {
+                devtools
+                    .execute_cdp_with_params(
+                        "Target.sendMessageToTarget",
+                        serde_json::json!({ "sessionId": session, "message": command.to_string() }),
+                    )
+                    .await?;
+            }
+        }
         Ok(())
     }
 
@@ -2806,6 +3186,18 @@ pub(crate) mod tests {
 
         wait_for_displayed(&driver, "[data-start-sheet]").await?;
 
+        click(&driver, "[aria-controls=help-body]").await?;
+        click(&driver, "[aria-controls=help-connect]").await?;
+        let offsets = driver
+            .execute(
+                r#"const answer = document.querySelector('#help-connect p').getBoundingClientRect();
+                   return [...document.querySelectorAll('.hub-help-q h3 button span')]
+                     .map(label => Math.round(label.getBoundingClientRect().left - answer.left));"#,
+                Vec::new(),
+            )
+            .await?;
+        assert_eq!(offsets.json(), &serde_json::json!([0, 0, 0, 0, 0, 0]));
+
         driver.set_window_rect(0, 0, 1200, 900).await?;
         let desktop = driver
             .execute(
@@ -2898,19 +3290,22 @@ pub(crate) mod tests {
 
         for width in [1200, 500] {
             driver.set_window_rect(0, 0, width, 844).await?;
-            let layout = driver.execute(
-                r#"const card = document.querySelector(arguments[0]);
-                   const link = card.querySelector('.hub-open').getBoundingClientRect();
-                   const action = card.querySelector('.hub-toggle').getBoundingClientRect();
+            let layout = driver
+                .execute(
+                    r#"const card = document.querySelector(arguments[0]);
+                   const row = card.querySelector('.hub-row-line.hub-toggle');
+                   const main = row.querySelector('.hub-row-main').getBoundingClientRect();
+                   const chevron = row.querySelector('.hub-chevron').getBoundingClientRect();
                    return {
                      toolbar: !!document.querySelector('.collection-heading, .collection-search'),
                      overflow: document.documentElement.scrollWidth > innerWidth,
-                     separate: !card.querySelector('a button'),
-                     beside: action.left >= link.right && action.top >= link.top && action.bottom <= link.bottom,
-                     rowHeight: Math.round(link.height),
+                     separate: !row.querySelector('a, button'),
+                     beside: chevron.left >= main.right,
+                     rowHeight: Math.round(row.getBoundingClientRect().height),
                    };"#,
-                vec![serde_json::json!(card)],
-            ).await?;
+                    vec![serde_json::json!(card)],
+                )
+                .await?;
             let layout = layout.json();
             assert_eq!(layout["toolbar"], false);
             assert_eq!(layout["overflow"], false);
@@ -2927,6 +3322,58 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    #[dialog_common::test]
+    async fn it_opens_a_hub_space_in_an_isolated_tab_and_preserves_the_row(
+        env: TestEnvironment,
+    ) -> Result<()> {
+        let driver = driver_with_prf(&env).await?;
+        goto(&driver, env.tonk_web.as_str()).await?;
+        let key = create_space(&driver, "Tab destination").await?;
+        goto(&driver, env.tonk_web.as_str()).await?;
+        let hub = driver.window().await?;
+        enter_hub(&driver).await?;
+        let row = format!(".space-card[data-space-subject='{key}']");
+        click(&driver, &format!("{row} .hub-toggle")).await?;
+        let open = format!("{row} .hub-launch");
+        click(&driver, &open).await?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        let tab = loop {
+            if let Some(tab) = driver.windows().await?.into_iter().find(|tab| *tab != hub) {
+                break tab;
+            }
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                "no space tab opened"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        driver.switch_to_window(tab).await?;
+        await_url_containing(&driver, &format!("/space/{key}")).await?;
+        assert_eq!(
+            driver
+                .execute("return window.opener === null", vec![])
+                .await?
+                .json(),
+            true
+        );
+        driver.close_window().await?;
+        driver.switch_to_window(hub).await?;
+        assert_eq!(driver.current_url().await?.path(), "/");
+        driver.execute("window.open = () => null", vec![]).await?;
+        enter_hub(&driver).await?;
+        click(&driver, &open).await?;
+        driver.enter_default_frame().await?;
+        wait_for_displayed(&driver, "dialog.tonk-open[open] .tonk-open__cancel")
+            .await?
+            .click()
+            .await?;
+        assert_eq!(driver.current_url().await?.path(), "/");
+        enter_hub(&driver).await?;
+        wait_for_displayed(&driver, &format!("{row} .hub-toggle[aria-expanded=true]")).await?;
+        driver.quit().await?;
+        Ok(())
+    }
+
     /// A bare `/join` stays put and takes a pasted link from any host. The
     /// paste joins in place: a link that is not one is refused on the
     /// page, and one that does not redeem shows the join's failure, with
@@ -2937,10 +3384,15 @@ pub(crate) mod tests {
         wait_for_service_worker(&driver).await?;
 
         goto(&driver, env.tonk_web.join("join")?.as_str()).await?;
-        // The page renders in the sealed guest frame.
+        // The guest can lay out its input before the top-level loading overlay clears.
+        element(&driver, "#tonk-boot")
+            .await?
+            .wait_until()
+            .not_displayed()
+            .await?;
         enter_guest(&driver).await?;
-        let input = element(&driver, "join-paste input[name=link]").await?;
-
+        let input = wait_for_displayed(&driver, "join-paste input[name=link]").await?;
+        input.click().await?;
         input.send_keys("not a link").await?;
         element(&driver, "join-paste button[type=submit]")
             .await?
@@ -2954,7 +3406,7 @@ pub(crate) mod tests {
         let link = format!(
             "https://sync.invalid.test/space/did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK#{seed}"
         );
-        let input = element(&driver, "join-paste input[name=link]").await?;
+        let input = wait_for_displayed(&driver, "join-paste input[name=link]").await?;
         input.clear().await?;
         input.send_keys(&link).await?;
         element(&driver, "join-paste button[type=submit]")
@@ -3848,8 +4300,16 @@ pub(crate) mod tests {
             Some("Copy of Original space")
         );
         click(&driver, &format!("{form} [data-space-create-submit]")).await?;
+        wait_for_text_containing(&driver, "[data-hub-receipt]", "made Copy of Original space")
+            .await?;
+        let copied = await_new_space(&driver, &before).await?;
+        enter_hub(&driver).await?;
+        wait_for_displayed(
+            &driver,
+            &format!(".hub-row[data-space-subject='{copied}'][data-open] .hub-launch"),
+        )
+        .await?;
         driver.enter_default_frame().await?;
-        await_url_containing(&driver, "/space/").await?;
         let after = space_keys(&driver).await?;
         let created: Vec<_> = after.iter().filter(|key| !before.contains(key)).collect();
         assert_eq!(
@@ -3859,7 +4319,11 @@ pub(crate) mod tests {
         );
         assert_ne!(created[0], &source);
         assert!(after.contains(&source), "the original must remain");
-        assert!(driver.current_url().await?.path().contains(created[0]));
+        assert_eq!(
+            driver.current_url().await?.path(),
+            "/",
+            "duplicating keeps the hub open"
+        );
         driver.quit().await?;
         Ok(())
     }
@@ -4296,6 +4760,120 @@ pub(crate) mod tests {
             gate.json()
         );
 
+        driver.quit().await?;
+        Ok(())
+    }
+
+    #[dialog_common::test]
+    async fn it_pins_and_sorts_spaces_in_the_hub(env: TestEnvironment) -> Result<()> {
+        let driver = env.driver().await?;
+        let zebra = create_space(&driver, "Zebra").await?;
+        goto(&driver, env.tonk_web.as_str()).await?;
+        create_space(&driver, "Atlas").await?;
+        goto(&driver, env.tonk_web.as_str()).await?;
+        enter_hub(&driver).await?;
+        let first = "hub-collection > .space-card:first-of-type .hub-name";
+        wait_for_text(&driver, first, "Atlas").await?;
+        let card = format!(".space-card[data-space-subject$='{zebra}']");
+        click(&driver, &format!("{card} .hub-toggle")).await?;
+        click(&driver, &format!("{card} [data-space-pin]")).await?;
+        wait_for_text(&driver, &format!("{card}[data-pinned] .hub-name"), "Zebra")
+            .await
+            .context("pin click did not reflect in the Zebra card")?;
+        wait_for_text(&driver, first, "Zebra")
+            .await
+            .context("pinned Zebra did not move to the top")?;
+        goto(&driver, env.tonk_web.as_str()).await?;
+        enter_hub(&driver).await?;
+        wait_for_text(&driver, first, "Zebra")
+            .await
+            .context("pin order did not survive reloading the hub")?;
+        click(&driver, &format!("{card} .hub-toggle")).await?;
+        wait_for_text(&driver, &format!("{card} [data-space-pin]"), "unpin space").await?;
+        click(&driver, &format!("{card} [data-space-pin]")).await?;
+        wait_for_text(&driver, first, "Atlas").await?;
+
+        // Open directly so visit tracking cannot rely on clicking a hub row.
+        let visit_started = driver
+            .execute("return Date.now();", Vec::new())
+            .await?
+            .json()
+            .as_u64()
+            .context("browser did not return a visit timestamp")?;
+        goto(
+            &driver,
+            env.tonk_web.join(&format!("space/{zebra}"))?.as_str(),
+        )
+        .await?;
+        enter_space_view(&driver).await?;
+        // Frame attachment can precede the visit transaction. Stay on the
+        // direct route until its new timestamp is observable on profile main.
+        driver.enter_default_frame().await?;
+        let subject = if zebra.starts_with("did:") {
+            zebra.clone()
+        } else {
+            format!("did:key:{zebra}")
+        };
+        let visit = await_subscription(
+            &driver,
+            "/api/repository/profile:tonk/branch/main/query",
+            serde_json::json!({
+                "predicate": {"with": {
+                    "opened": {"the": "xyz.tonk.hub/opened", "as": "Float", "cardinality": "one"}
+                }},
+                "terms": {"this": subject, "opened": {"?": {"name": "opened"}}}
+            }),
+            &format!(
+                "return (frame.conclusions || frame.asserted || []).some(row => row.fields?.opened >= {visit_started});"
+            ),
+            30_000,
+        )
+        .await;
+        if let Err(error) = visit {
+            let diagnostics = match enter_guest(&driver).await {
+                Ok(()) => driver
+                    .execute(
+                        r#"const marker = document.querySelector('hub-preferences[data-visit]');
+                           const sibling = marker?.nextElementSibling;
+                           const display = document.querySelector("tonk-display[model='tonk:repository'][view='title']");
+                           return {
+                             marker: Boolean(marker),
+                             upgraded: typeof marker?.save === 'function',
+                             siblingTag: sibling?.localName,
+                             siblingState: sibling?.dataset.state,
+                             titleState: display?.dataset.state,
+                             entityMatches: Boolean(marker?.dataset.visit && display?.getAttribute('entity') === marker.dataset.visit),
+                             attempted: Boolean(marker?.dataset.visit && window.__tonkVisitedSpace === marker.dataset.visit),
+                           };"#,
+                        Vec::new(),
+                    )
+                    .await
+                    .map(|result| result.json().to_string())
+                    .unwrap_or_else(|_| "unavailable".into()),
+                Err(_) => "guest frame unavailable".into(),
+            };
+            return Err(error.context(format!(
+                "waiting for a new Zebra direct visit on profile main; guest: {diagnostics}"
+            )));
+        }
+        goto(&driver, env.tonk_web.as_str()).await?;
+        enter_hub(&driver).await?;
+        let sort = wait_for_displayed(&driver, "[data-space-sort]").await?;
+        thirtyfour::components::SelectElement::new(&sort)
+            .await?
+            .select_by_value("recent")
+            .await
+            .context("select recently opened in the hub")?;
+        wait_for_displayed(&driver, "[data-space-sort]:enabled").await?;
+        wait_for_text(&driver, first, "Zebra")
+            .await
+            .context("direct visit did not make Zebra the most recently opened space")?;
+        goto(&driver, env.tonk_web.as_str()).await?;
+        enter_hub(&driver).await?;
+        wait_for_text(&driver, first, "Zebra")
+            .await
+            .context("recent sort did not survive reloading the hub")?;
+        wait_for_text(&driver, &format!("{card} [data-space-opened]"), "just now").await?;
         driver.quit().await?;
         Ok(())
     }
@@ -6420,11 +6998,15 @@ pub(crate) mod tests {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         };
-        click(
-            driver,
-            &format!(".hub-row[data-space-subject='{key}'] a.hub-open"),
-        )
-        .await?;
+        // Setup continues in this tab; the visible open action uses a new one.
+        driver
+            .execute(
+                "window.tonk.navigate(document.querySelector(arguments[0]).getAttribute('href'))",
+                vec![serde_json::json!(format!(
+                    ".hub-row[data-space-subject='{key}'] .hub-launch"
+                ))],
+            )
+            .await?;
         // Back to the top document: everything after this — the space
         // page, the bar, the cluster — lives there.
         driver.enter_default_frame().await?;
@@ -6959,8 +7541,8 @@ pub(crate) mod tests {
     }
 
     /// A space's open hub row lists its links the way desktop does: `new
-    /// link` makes an open link and hands it to the clipboard, the first
-    /// open link is the default and resets in place (a new one, then the old
+    /// link` makes an open link and hands it to the clipboard, the
+    /// designated link is the default and resets in place (a new one, then the old
     /// one revoked), and any other link is removed. Each change leaves a
     /// receipt in the spaces line.
     #[dialog_common::test]
@@ -6969,64 +7551,21 @@ pub(crate) mod tests {
     ) -> Result<()> {
         let driver = driver_with_prf(&env).await?;
         sign_up(&driver, &env, "linker@example.com").await?;
-        // A space with no remote refuses to mint; this test is about the list.
-        let key = create_space_awaiting_remote(&driver, "Linked Space", true).await?;
         goto(&driver, env.tonk_web.as_str()).await?;
+        let before = space_keys(&driver).await?;
+        watch_guest_clipboard(&driver).await?;
+        enter_hub(&driver).await?;
+        open_hub_create(&driver).await?;
+        let form = "space-create[data-inline] form";
+        wait_for_displayed(&driver, &format!("{form} input[name=name]"))
+            .await?
+            .send_keys("Linked Space")
+            .await?;
+        click(&driver, &format!("{form} [data-space-create-submit]")).await?;
+        driver.enter_default_frame().await?;
+        let key = await_new_space(&driver, &before).await?;
         enter_hub(&driver).await?;
         let row = format!(".space-card[data-space-subject='{key}']");
-        // The chevron answers once `hub-collection` has wired its press, which
-        // can land after the row first draws: press until the row opens.
-        let toggle = format!("{row} .hub-toggle");
-        wait_for_displayed(&driver, &toggle).await?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            click(&driver, &toggle).await?;
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            let expanded = element(&driver, &toggle)
-                .await?
-                .attr("aria-expanded")
-                .await?;
-            if expanded.as_deref() == Some("true") {
-                break;
-            }
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "the row's chevron never opened it (aria-expanded={expanded:?})"
-            );
-        }
-        if let Err(error) =
-            wait_for_displayed(&driver, &format!("{row} space-links [data-link-new]")).await
-        {
-            enter_guest(&driver).await?;
-            let state = driver
-                .execute(
-                    "const row = document.querySelector(arguments[0]); \
-                     const links = row?.querySelector('space-links'); \
-                     return { defined: !!customElements.get('space-links'), \
-                       upgraded: !!links && typeof links.render === 'function', \
-                       links: links ? links.outerHTML.slice(0, 1500) : null, \
-                       body: row?.querySelector('.hub-body')?.outerHTML.slice(0, 1500) ?? null, \
-                       open: row?.hasAttribute('data-open') };",
-                    vec![serde_json::json!(row)],
-                )
-                .await
-                .map(|value| value.json().to_string())
-                .unwrap_or_else(|inspect| format!("unable to inspect the row: {inspect}"));
-            return Err(error).context(format!("open row state: {state}"));
-        }
-
-        // The clipboard hook and its reader leave WebDriver in the top
-        // document; the hub lives in the guest frame, so go back in.
-        watch_guest_clipboard(&driver).await?;
-        enter_guest(&driver).await?;
-        driver
-            .execute(
-                "window.__sawLinks = !!document.querySelector('space-links');",
-                Vec::new(),
-            )
-            .await?;
-        click(&driver, &format!("{row} space-links [data-link-new]")).await?;
-        click(&driver, &format!("{row} space-links [data-link-submit]")).await?;
         wait_for_displayed(&driver, &format!("{row} .hub-link [data-link-ask='reset']")).await?;
         let first = guest_copied_text(&driver).await?;
         enter_guest(&driver).await?;
@@ -7034,7 +7573,7 @@ pub(crate) mod tests {
             first.contains(&format!("/space/{key}")) && first.contains('#'),
             "new link must hand the clipboard a ticket link into the space, got {first:?}",
         );
-        wait_for_text_containing(&driver, "[data-hub-receipt]", "made a passlink for").await?;
+        wait_for_text_containing(&driver, "[data-hub-receipt]", "made Linked Space").await?;
         wait_for_displayed(&driver, &format!("{row} .hub-link [data-link-copy]")).await?;
 
         // A second open link is not the default: it is removed, not reset.
@@ -8321,6 +8860,40 @@ pub(crate) mod tests {
     }
 
     #[cfg(feature = "connection-invites")]
+    async fn exercise_hub_agent_setup(browser: &WebDriver) -> Result<()> {
+        enter_hub(browser).await?;
+        wait_for_displayed(browser, "[data-start-toggle]")
+            .await?
+            .click()
+            .await?;
+        let prompt = wait_for_displayed(browser, "[data-start-prompt]").await?;
+        assert!(prompt.text().await?.contains("https://tonk.network/mcp"));
+        click(browser, "[aria-controls=help-body]").await?;
+        click(browser, "[aria-controls=help-connect]").await?;
+        wait_for_displayed(browser, "#help-connect p").await?;
+        for control in ["help-connect", "help-body"] {
+            browser
+                .active_element()
+                .await?
+                .send_keys(Key::Escape)
+                .await?;
+            wait_for_displayed(
+                browser,
+                &format!("[aria-controls='{control}'][aria-expanded=false]:focus"),
+            )
+            .await?;
+        }
+        browser
+            .active_element()
+            .await?
+            .send_keys(Key::Escape)
+            .await?;
+        wait_for_displayed(browser, "[data-start-toggle][aria-expanded=false]:focus").await?;
+        browser.enter_default_frame().await?;
+        Ok(())
+    }
+
+    #[cfg(feature = "connection-invites")]
     #[dialog_common::test]
     async fn it_connects_with_an_ordinary_bearer_after_the_issuer_closes(
         env: TestEnvironment,
@@ -8442,13 +9015,28 @@ pub(crate) mod tests {
             groups[0]["installations"][0]["name"],
             "Codex on work laptop"
         );
-        let revoked = post_json(
+        goto(&browser, env.tonk_web.as_str()).await?;
+        exercise_hub_agent_setup(&browser).await?;
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
+
+        open_hub_settings(&browser, &env).await?;
+        wait_for_displayed(&browser, &format!("[data-connection-ask='{group_id}']"))
+            .await?
+            .click()
+            .await?;
+        click(&browser, &format!("[data-connection-revoke='{group_id}']")).await?;
+        wait_for_text_containing(
             &browser,
-            &format!("/api/account/connections/{group_id}/revoke"),
-            serde_json::json!({}),
+            "[data-connections-note]",
+            "No agent apps are connected",
         )
         .await?;
-        let revoked = successful_body("revoke issued invitation", &revoked);
+        browser.enter_default_frame().await?;
+        let groups = get_json(&browser, "/api/account/connections").await?;
+        let revoked = &successful_body("read removed connection", &groups)[0];
+        assert_eq!(revoked["id"], group_id);
+        assert_eq!(revoked["status"], "revoked");
         assert!(
             revoked["targets"]
                 .as_array()
@@ -8456,6 +9044,11 @@ pub(crate) mod tests {
                 .iter()
                 .all(|target| target["acknowledged"] == true)
         );
+        goto(&browser, env.tonk_web.as_str()).await?;
+        exercise_hub_agent_setup(&browser).await?;
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
+
         browser.quit().await?;
         let denied = run_cli(
             &env,
@@ -9108,6 +9701,11 @@ pub(crate) mod tests {
             shared["installations"][0]["id"],
             shared["installations"][1]["id"]
         );
+        assert_eq!(confirmed.as_array().unwrap().len(), 2);
+        goto(&browser, env.tonk_web.as_str()).await?;
+        exercise_hub_agent_setup(&browser).await?;
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
         let revoked = post_json(
             &browser,
             &format!("/api/account/connections/{first_id}/revoke"),
@@ -9136,6 +9734,8 @@ pub(crate) mod tests {
                 .iter()
                 .all(|target| target["acknowledged"] == false)
         );
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
         browser.quit().await?;
         for holder in [&empty, &retained_profile] {
             let denied = run_cli(

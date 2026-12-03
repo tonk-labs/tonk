@@ -37,6 +37,14 @@ concept!: &space
       the: xyz.tonk.space/subject
       as: entity
   maybe:
+    pinned:
+      description: Whether this space is pinned in the profile's hub.
+      the: xyz.tonk.hub/pinned
+      as: boolean
+    opened:
+      description: When this profile last opened the space, in Unix milliseconds.
+      the: xyz.tonk.hub/opened
+      as: float:64
     owner:
       description: >
         The providing account, when it is the account registered on this
@@ -351,7 +359,7 @@ command!: &tonk/load
 view!:
   this: space
   style:
-    # Tonk's look and the hub, vendored unchanged from gooey (see the
+    # Tonk's look and the hub, vendored from gooey (see the
     # header of each file for the revision). `ui` below draws what the
     # mocks have not reached yet.
     look: !include/text ./gooey/tonk-look.css
@@ -430,6 +438,8 @@ view!:
          mocks have not reached yet, on the older tokens above. */
       .hub-page { position:relative; }
       .hub-page *, .hub-page *::before, .hub-page *::after { box-sizing:border-box; }
+      .hub-help-q .hub-help-toggle { justify-content:flex-start; }
+      .hub-help-a code { background:transparent; padding:0; }
       /* selection is chrome too — ink, never the browser's blue */
       .hub-page ::selection { background:var(--ink); color:var(--on-ink); }
       .hub-page :is(.contacts-collection, .settings,
@@ -642,8 +652,12 @@ view!:
       .hub-page account-settings .recovery-panel:has([data-recovery-phrase-row]) tonk-display[view="recovery-setup"] { display:none; }
       .hub-page account-settings .recovery-panel:has(tonk-display[view="recovery-setup"][data-state="empty"]):not(:has([data-recovery-phrase-row])) .recovery-inactive { display:block; }
       .hub-page account-settings .recovery-ack { display:flex; align-items:flex-start; gap:10px;
-        max-width:60ch; margin:14px 0 0; font:400 15px/1.6 var(--sans); }
-      .hub-page account-settings .recovery-ack input { margin-top:5px; flex:none; }
+        width:fit-content; max-width:100%; margin:14px 0 0; cursor:pointer;
+        font:400 15px/1.6 var(--sans); }
+      .hub-page account-settings .recovery-ack input { appearance:auto; width:18px; height:18px;
+        margin:3px 0 0; flex:none; accent-color:var(--tonk-text); cursor:pointer; }
+      .hub-page account-settings .recovery-ack input:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+      .hub-page account-settings [data-add-recovery-phrase] { margin-block-start:8px; margin-inline-start:-10px; }
       .hub-page account-settings [data-add-recovery-phrase]:disabled { opacity:.5; cursor:default; }
       .hub-page account-settings .panel-action,
       .hub-page account-settings .switch-account { display:flex; align-items:center;
@@ -748,23 +762,29 @@ view!:
          quieter, but still openable — visiting replicates it */
       .hub-row[data-presence="case:seeding"] .hub-name,
       .hub-row[data-presence="case:remote"] .hub-name { color:var(--tonk-text-soft); }
+      hub-preferences { margin-left:auto; }
+      .hub-line:has(hub-preferences) { flex-wrap:wrap; }
+      .tonk-hub .hub-line select[data-space-sort] { margin:0; width:auto; max-width:100%; min-height:36px;
+        padding:0 4px; background:transparent; border:0; color:var(--tonk-text-soft);
+        font:500 var(--tonk-size-label)/var(--tonk-leading-label) var(--tonk-font-label); }
+      [data-spaces-sheet]:is([data-empty],:not([data-list="ready"])) hub-preferences { display:none; }
+      .hub-row [data-space-group] { margin:0; padding:10px 16px 2px; color:var(--tonk-text-soft);
+        font:600 var(--tonk-size-hint)/var(--tonk-leading-label) var(--tonk-font-label); }
+      .hub-row:has(> [data-space-group]:not([hidden])) { border-top:0; }
+      .hub-row [data-space-opened]:empty { display:none; }
       space-actions > :is(space-create, space-remove) { display:contents; }
       space-actions hub-row-task:not([hidden]) { display:block; flex:1 1 100%; }
       space-actions hub-row-task[hidden],
-      space-actions:has(hub-row-task:not([hidden])) :is([data-space-copy-link],[data-space-rename-open],[data-space-duplicate-open],[data-space-remove-open]) { display:none; }
+      space-actions:has(hub-row-task:not([hidden])) :is(.hub-launch,[data-space-pin],[data-space-copy-link],[data-space-rename-open],[data-space-duplicate-open],[data-space-remove-open]) { display:none; }
       space-actions hub-row-task { text-align:right; }
       space-actions hub-row-task :is(form,[role=alert]) { text-align:left; }
       space-actions hub-row-task .space-create-field { display:grid; gap:6px; }
-      space-actions [data-space-duplicate]:not([busy]) [data-duplicating-label],
-      space-actions [data-space-duplicate][busy] [data-duplicate-label] { display:none; }
       space-actions [data-copy-label] { display:none; }
       space-actions [data-space-copy-link]:not([data-copy]) [data-copy-label="idle"],
       space-actions [data-space-copy-link][data-copy="copied"] [data-copy-label="copied"],
       space-actions [data-space-copy-link][data-copy="failed"] [data-copy-label="failed"] { display:inline; }
       /* creation is the action in Tonk's line */
       space-create { display:block; }
-      [data-space-duplicate]:not([busy]) [data-duplicating-label],
-      [data-space-duplicate][busy] [data-duplicate-label] { display:none; }
       .snew { display:flex; align-items:center; justify-content:center; gap:8px;
         width:100%; height:100%; padding:20px; background:var(--ink);
         color:var(--on-ink); box-shadow:0 0 0 1px var(--ink); cursor:pointer; }
@@ -849,6 +869,7 @@ view!:
       /* The links sit on the name column, as the row's details do; the
          open row has no address or note above them, so the first link
          takes no rule under the row line. */
+      [data-start-feedback]:empty { display:none; }
       space-links { display:block; }
       /* While a question about a link is open, `new space` steps back to a
          plain button, so the question's answer is the one solid button. */
@@ -871,13 +892,14 @@ view!:
       [data-spaces-sheet]:not([data-list]) [data-space-count]::before { content:"loading"; }
       [data-spaces-sheet][data-list="failed"] [data-space-count] { display:none; }
       [data-start-sheet] { display:none; }
+      [data-start-toggle][aria-expanded="true"] + [data-start-sheet] { display:block; }
       /* The starter and the spaces sheet are alternate views in the same slot. */
       [data-start-sheet] + [data-spaces-sheet] { margin-top:0; }
       [data-start-feedback]:empty { display:none; }
       .hub-page:has([data-account-link][data-state="empty"]):has([data-spaces-sheet][data-list="ready"][data-empty]):not(:has([data-inline] form:not([hidden]))) {
         --hub-width:480px;
         [data-start-sheet] { display:block; }
-        [data-spaces-sheet], .hub-me .hub-ic, .mobile-nav { display:none; }
+        [data-start-toggle], [data-spaces-sheet], .hub-me .hub-ic, .mobile-nav { display:none; }
       }
       /* an empty list is one quiet line in the sheet */
       .hub-empty:not(.hub-failed) p { color:var(--tonk-text-soft); }
@@ -904,6 +926,16 @@ view!:
       .account-email-notice .resend-status { max-width:32ch; padding:0 10px; color:var(--tonk-text-soft);
         font:400 var(--tonk-size-hint)/var(--tonk-leading-sentence) var(--tonk-font-sentence); }
       .account-email-notice .resend-status:empty { display:none; }
+      /* Signing in on a browser new to the account: the account's spaces
+         are still on their way, so say so, and do not claim there are none. */
+      .account-linking-notice { display:none; align-items:center; gap:12px;
+        margin:0 0 16px; padding:10px 16px; border-radius:var(--tonk-radius-sheet);
+        background:var(--tonk-sheet); color:var(--tonk-text); box-shadow:var(--tonk-shadow);
+        font:400 var(--tonk-size-label)/var(--tonk-leading-label) var(--tonk-font-label); }
+      /* A view keeps its last render when its rows go, so the display's
+         own state says whether the link is still running. */
+      tonk-display[model="tonk:account/linking"][data-state="ready"] .account-linking-notice { display:flex; }
+      .hub-page:has(tonk-display[model="tonk:account/linking"][data-state="ready"]) [data-spaces-sheet] .hub-empty:not(.hub-failed) { display:none; }
       .visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px;
         overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
       @media (max-width:600px) {
@@ -968,40 +1000,32 @@ view!:
           <link rel="stylesheet" with:src="ui">
           <!-- A row each, in a sheet whose line carries the count and
                `new space`. `data-id={this}` designates the repeat row — the
-               WRAPPER, not the link, so the verbs travel with the row while
-               staying outside it: reaching for the action never opens the
-               space. Each per-space consumer carries its OWN subject; the
+               WRAPPER, so the disclosure and its actions travel together. Each per-space consumer carries its OWN subject; the
                routing helpers read an element's own attribute and never walk
                ancestors. -->
-          <div class="hub-row space-card" data-presence={presence} data-space-subject={subject} data-id={this}>
-            <div class="hub-row-line">
-              <!-- The sync disc, then the name. The disc arrives as a case;
-                   `hub-collection` says it in hub.css's words (`data-sync`).
-                   The meta slot (people, role) is left out until the
-                   profile branch records them. -->
-              <a class="hub-open" href="/space/{subject}"><span class="hub-disc" role="img" data-sync-case={sync}></span><span class="hub-name" title="{name}">{name}</span></a>
-              <!-- The chevron: a button of its own, the height of the row,
-                   that unfolds the space's details in place. Pressing the
-                   row itself opens the space. -->
-              <button type="button" class="hub-toggle" aria-expanded="false" aria-controls="body-{subject}"
-                aria-label="links and details of {name}"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-            </div>
-            <!-- What unfolds: the space's details (its links). Not its
-                 address: the row is its link, and `copy link` is in the
-                 menu. The mock's line about the space ("you have admin")
-                 waits for a recorded role. Closed, it stays in the page,
-                 hidden and inert. -->
+          <div class="hub-row space-card" html:data-pinned={pinned} html:data-opened={opened} data-presence={presence} data-space-subject={subject} data-id={this}>
+            <h3 data-space-group hidden></h3>
+            <!-- The complete row is one disclosure button. Opening a space
+                 is a separate link inside its panel, so the hub stays put. -->
+            <button type="button" class="hub-row-line hub-toggle" aria-expanded="false" aria-controls="body-{subject}">
+              <span class="hub-row-main"><span class="hub-disc" role="img" data-sync-case={sync}></span><span class="hub-name" title="{name}">{name}</span><span class="hub-meta" data-space-opened></span></span>
+              <span class="hub-sr">links and settings</span>
+              <span class="hub-chevron"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            </button>
+            <!-- Closed panels retain their content but stay out of the tab order. -->
             <div class="hub-fold"><div class="hub-fold-in"><div class="hub-body" id="body-{subject}" inert>
               <space-links data-space={subject} data-name={name}></space-links>
               <space-actions class="hub-own">
-                  <button class="hub-btn" type="button" data-space-copy-link data-space={subject}><span data-copy-label="idle">copy link</span><span data-copy-label="copied">copied</span><span data-copy-label="failed">couldn't copy</span></button>
+                  <a class="hub-btn hub-launch" href="/space/{subject}" target="_blank" rel="noopener" aria-label="open {name} in a new tab">open<svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5h6v6M5 11l6-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                  <button class="hub-btn" type="button" data-space-pin>pin space</button>
+                  <button class="hub-btn" type="button" data-space-copy-link data-space={subject}><span data-copy-label="idle">copy address</span><span data-copy-label="copied">copied</span><span data-copy-label="failed">couldn't copy</span></button>
                   <button class="hub-btn" type="button" data-space-rename-open>rename</button>
                   <button class="hub-btn" type="button" data-space-duplicate-open>duplicate</button>
                   <space-remove data-space-subject={subject} data-space-name={name}
                     data-space-provider={provider} data-space-founded={founded-at}
                     data-space-owner={owner}>
                     <button class="hub-btn" type="button"
-                      data-space-remove-open disabled>checking&hellip;</button>
+                      data-space-remove-open disabled>checking</button>
                     <hub-row-task hidden role="group" class="hub-ask" data-space-remove-dialog aria-label="confirm leaving space">
                       <form id="remove-{subject}" class="remove-form" data-remove={subject}>
                         Leave {name}? This removes the space and its local data from this
@@ -1010,21 +1034,21 @@ view!:
                       </form>
                       <p class="space-create-error" data-space-remove-error role="alert"></p>
                       <button class="hub-btn" type="button" data-row-cancel>not now</button>
-                      <button class="hub-btn hub-btn--main" type="submit" html:form="remove-{subject}" data-space-remove-submit aria-live="polite">leave space</button>
+                      <button class="hub-btn hub-btn--ring" type="submit" html:form="remove-{subject}" data-space-remove-submit aria-live="polite">leave space</button>
                     </hub-row-task>
                   </space-remove>
                 <space-create data-space-duplicate>
                   <hub-row-task hidden role="group" class="hub-linkform" data-space-create-dialog aria-label="duplicate space">
                     <form id="duplicate-{subject}" class="space-create-form" data-space-create-form>
-                      <p class="space-create-help">Copy the data and app into a new space. Members and shared access won't carry over.</p>
+                      <p class="space-create-help">A copy brings the data, views and instructions. People and links stay behind, so only you are in it.</p>
                       <label class="space-create-field"><span>space name</span><input name="name" type="text" html:value="Copy of {name}" required maxlength="100" autocomplete="off"></label>
                       <input name="description" type="hidden" value="">
-                      <input name="open" type="hidden" value="true">
+                      <input name="open" type="hidden" value="false">
                       <input name="copyFrom" type="hidden" value={subject}>
                       <p class="space-create-error" data-space-create-error role="alert"></p>
                     </form>
                     <button class="hub-btn" type="button" data-row-cancel>not now</button>
-                    <button class="hub-btn hub-btn--main" type="submit" html:form="duplicate-{subject}" data-space-create-submit><span data-duplicate-label>make copy</span><span data-duplicating-label>duplicating…</span></button>
+                    <button class="hub-btn hub-btn--main" type="submit" html:form="duplicate-{subject}" data-space-create-submit>make copy</button>
                   </hub-row-task>
                 </space-create>
                 <hub-row-task hidden role="group" class="hub-linkform" data-space-rename-dialog aria-label="rename space">
@@ -1057,7 +1081,7 @@ view!:
         <a class="space-unknown-mast" href="/" aria-label="Tonk home"><img src="/images/tonk-wordmark.svg" alt=""></a>
         <div class="space-unknown-wall">
           <h1 class="space-unknown-statement">downloading {name}</h1>
-          <p class="space-unknown-narrator">This space is on its way to this device. It opens as soon as enough of it has arrived.</p>
+          <p class="space-unknown-narrator">Syncing this space. It will open automatically.</p>
         </div>
       </div>
 
@@ -1590,13 +1614,17 @@ view!:
            remains in the console/worker status; rendering it here would
            reveal whether the space still exists. The failure names neither
            the space nor who shared it, so the title is the task and the
-           sentence asks whoever shared it. Nothing records an expiry, so
-           #link-expired has no failure to answer. Bind the wall to the
+           sentence asks whoever shared it. A confirmed expiry has its own wall. Bind the wall to the
            failure row: static chrome renders even on an empty frame while
            the join is pending or the entity query is still resolving. -->
-      <section class="fabb-task tonk-task join-closed" data-id={this} aria-labelledby="edge-closed-title">
+      <section class="fabb-task tonk-task join-closed" data-id={this} data-kind={kind} aria-labelledby="edge-closed-title">
         <header class="fabb-task-head"><h1 class="fabb-task-title" id="edge-closed-title" tabindex="-1">join a space</h1></header>
-        <tonk-message kind="error" heading="this passlink was turned off" tabindex="-1">Whoever shared it turned it off, so it can’t be used to join. Ask them for a new one.</tonk-message>
+        <style>
+          .join-closed[data-kind="expired"] [data-link-closed],
+          .join-closed:not([data-kind="expired"]) [data-link-expired] { display:none; }
+        </style>
+        <tonk-message kind="error" heading="this passlink expired" data-link-expired>Ask whoever shared it for a new one.</tonk-message>
+        <tonk-message kind="error" heading="this passlink was turned off" data-link-closed tabindex="-1">Whoever shared it turned it off, so it can’t be used to join. Ask them for a new one.</tonk-message>
         <div class="fabb-actions"><a href="/">your spaces</a></div>
       </section>
 
@@ -2352,13 +2380,13 @@ view!:
           <div class="hub-sec-h"><h3 id="sec-details">your details</h3></div>
           <tonk-display model="tonk:account/name" view="editable"></tonk-display>
           <div class="hub-kv"><span class="hub-kv-l">email</span><span class="hub-kv-text" data-settings-email>{email}</span></div>
-          <p class="hub-note">Your name shows to people and agents in your spaces. It saves when you leave the field.</p>
+          <p class="hub-note">People and agents in your spaces see this name. Changes save when you leave the field.</p>
         </section>
         <section class="hub-sec" aria-labelledby="sec-passkeys">
           <div class="hub-sec-h"><h3 id="sec-passkeys">passkeys</h3><button class="hub-btn" type="button" data-add-passkey data-account="tonk:add-passkey"
             on:add-passkey=tonk:add-passkey>add a passkey</button></div>
           <div class="hub-items passkey-list"><tonk-display model="tonk:account/passkey"></tonk-display></div>
-          <p class="hub-note" data-passkeys-note>A passkey takes the place of a password. It can live on a device, in a browser profile or in a password manager.</p>
+          <p class="hub-note" data-passkeys-note>Your device, browser or password manager stores your passkey.</p>
         </section>
         <!-- One phrase per account, ever: once one exists its row shows
              and the setup is hidden. Setup renders through
@@ -2369,7 +2397,7 @@ view!:
           <div class="hub-sec-h"><h3 id="sec-recovery">recovery phrase</h3></div>
           <div class="hub-items passkey-list"><tonk-display model="recovery:phrase"></tonk-display></div>
           <tonk-display model="tonk:account/active" view="recovery-setup"></tonk-display>
-          <p class="hub-note recovery-inactive">Open the activation link we emailed you, then set up a recovery phrase here.</p>
+          <p class="hub-note recovery-inactive">Confirm your email to set up a recovery phrase.</p>
         </section>
       </div>
     # Deleting the account stands apart, under the sections: a sentence
@@ -2423,11 +2451,10 @@ view!:
     recovery-setup: |
       <recovery-phrase-gate data-recovery-setup>
         <p class="hub-note">
-          Twelve words that sign you in when you have no passkey: on a new device, or for someone
-          you hand them to. Anyone with these words can sign in as you, forever.
+          Use your recovery phrase to sign in without a passkey. Anyone with the phrase can sign in as you.
         </p>
         <label class="recovery-ack"><input type="checkbox" data-recovery-ack>
-          <span>I understand that a recovery phrase can never be revoked or replaced.</span></label>
+          <span>I understand I can’t revoke or replace this phrase.</span></label>
         <button class="hub-btn" type="button" data-add-recovery-phrase
           data-account="tonk:add-recovery-phrase" on:add-recovery-phrase=tonk:add-recovery-phrase
           disabled>set up a recovery phrase</button>
@@ -2449,6 +2476,71 @@ view!:
 # list pass only adjusts adjacent repeated heavy rules; it never reads or
 # mounts a space. Re-running it over the same ordered subjects gives the same
 # CSS variables, including after a fact-driven rerender.
+# A space visit and the hub controls both belong to the enclosing profile.
+element!: &hub-preferences
+  description: Records visits and saves the hub's preferences on profile main.
+  method:
+    save: |
+      async (self, subject, name, type, value) => {
+        await window.tonk.ready;
+        await window.tonk.transact({ claims: [{ op: 'assert', application: {
+          predicate: { kind: 'durable', concept: { with: {
+            value: { the: 'xyz.tonk.hub/' + name, as: type, cardinality: 'one' },
+          } } }, parameters: { this: subject, value },
+        } }] }, { with: 'main@profile:tonk' });
+      }
+    connected: |
+      async (self) => {
+        if (self.hasAttribute('data-visit')) {
+          // A direct link counts too. Wait until the repository resolves so a
+          // missing space or a failed join doesn't become a recent visit.
+          const display = self.nextElementSibling;
+          const visit = () => {
+            if (display?.dataset.state !== 'ready' || !self.isConnected) return;
+            const subject = self.dataset.visit;
+            if (!subject || display.getAttribute('entity') !== subject) return;
+            if (window.__tonkVisitedSpace === subject) return;
+            window.__tonkVisitedSpace = subject;
+            self.save(subject, 'opened', 'Float', Date.now()).catch(error => {
+              if (window.__tonkVisitedSpace === subject) delete window.__tonkVisitedSpace;
+              console.warn('Could not save the space visit', error);
+            });
+          };
+          if (display) {
+            self._observer = new MutationObserver(visit);
+            self._observer.observe(display, { attributes:true, attributeFilter:['data-state', 'entity'] });
+            self._observer.observe(self, { attributes:true, attributeFilter:['data-visit'] });
+            visit();
+          }
+          return;
+        }
+        delete window.__tonkVisitedSpace;
+        const select = self.querySelector('[data-space-sort]');
+        if (!select) return;
+        const sheet = self.closest('[data-spaces-sheet]');
+        const arrange = () => sheet.querySelector('hub-collection')?.arrange?.();
+        const error = () => sheet.querySelector('[data-hub-live]').textContent = 'Couldn’t save the sort order.';
+        select.onchange = async () => {
+          self._changed = true;
+          arrange();
+          select.disabled = true;
+          try { await self.save('tonk:hub', 'sort', 'Text', select.value); }
+          catch (_) { error(); }
+          finally { select.disabled = false; }
+        };
+        try {
+          await window.tonk.ready;
+          const found = await window.tonk.query({ predicate: { with: {
+            sort: { the:'xyz.tonk.hub/sort', as:'Text', cardinality:'one' },
+          } }, terms: { this:'tonk:hub', sort:{ '?':{ name:'sort' } } } }, { with:'main@profile:tonk' });
+          if (!self.isConnected || self._changed) return;
+          select.value = (found.rows ?? found)[0]?.fields?.sort === 'recent' ? 'recent' : 'name';
+          arrange();
+        } catch (error) { console.warn('Could not read the hub sort order', error); }
+      }
+    disconnected: |
+      (self) => self._observer?.disconnect()
+
 element!: &hub-collection
   description: A space-card collection with cached blurred home previews and decorative fallbacks.
   method:
@@ -2555,7 +2647,7 @@ element!: &hub-collection
           }
         }
       }
-    # A row unfolds in place, one at a time: the chevron opens it and a
+    # A row unfolds in place, one at a time: its button opens it and a
     # second press, or Escape, folds it back. Which row is open is kept
     # here, so a re-render that rebuilds the rows keeps it open.
     unfold: |
@@ -2589,11 +2681,53 @@ element!: &hub-collection
           if (open !== row.hasAttribute('data-open')) self.fold(row, open);
         }
       }
+    arrange: |
+      (self) => {
+        const recent = self.closest('[data-spaces-sheet]')?.querySelector('[data-space-sort]')?.value === 'recent';
+        const rows = [...self.querySelectorAll(':scope > .space-card')];
+        const pinned = row => row.hasAttribute('data-pinned');
+        const opened = row => Number(row.dataset.opened) || 0;
+        const label = row => row.querySelector('.hub-name').textContent;
+        self._names ??= new Intl.Collator(undefined, { sensitivity:'base', numeric:true });
+        const sorted = rows.slice().sort((a,b) => pinned(b) - pinned(a) ||
+          (recent && opened(b) - opened(a)) || self._names.compare(label(a), label(b)) ||
+          a.dataset.spaceSubject.localeCompare(b.dataset.spaceSubject));
+        const visible = sorted.filter(row => getComputedStyle(row).display !== 'none');
+        const firstPin = visible.find(pinned);
+        const firstOther = visible.find(row => !pinned(row));
+        let next = null;
+        for (const row of sorted.reverse()) {
+          if (next && row.nextElementSibling !== next) {
+            if (self.moveBefore) self.moveBefore(row, next);
+            else {
+              const focus = row.contains(document.activeElement) && document.activeElement;
+              self.insertBefore(row, next);
+              focus?.focus?.({ preventScroll:true });
+            }
+          }
+          next = row;
+          const group = row.querySelector('[data-space-group]');
+          const heading = firstPin && (row === firstPin ? 'pinned' : row === firstOther ? 'other spaces' : '');
+          group.hidden = !heading;
+          if (heading && group.textContent !== heading) group.textContent = heading;
+          const button = row.querySelector('[data-space-pin]');
+          const verb = pinned(row) ? 'unpin space' : 'pin space';
+          if (button.textContent !== verb) button.textContent = verb;
+          const time = row.querySelector('[data-space-opened]');
+          const timestamp = opened(row);
+          const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60000));
+          const age = !recent ? '' : !timestamp ? 'never opened' : !minutes ? 'just now' :
+            minutes < 60 ? minutes + ' min ago' : minutes < 1440 ? Math.floor(minutes/60) + ' h ago' :
+            Math.floor(minutes/1440) + ' d ago';
+          if (time.textContent !== age) time.textContent = age;
+        }
+      }
     # How many spaces the sheet lists, in Tonk's line: the rows that show,
     # since an agent's own space leaves the list (`hub-discover`).
     count: |
       (self) => {
         const sheet = self.closest('[data-spaces-sheet]');
+        self.arrange();
         const slot = sheet?.querySelector('[data-space-count]');
         // Only a list that answered has a count; loading says so, and a
         // list that didn't load says no number (`hub-discover` list).
@@ -2613,7 +2747,19 @@ element!: &hub-collection
         self.details();
         if (!self.__unfolding) {
           self.__unfolding = true;
-          self.addEventListener('click', (event) => {
+          self.addEventListener('click', async (event) => {
+            const pin = event.target.closest('[data-space-pin]');
+            if (pin) {
+              const row = pin.closest('.space-card');
+              const sheet = self.closest('[data-spaces-sheet]');
+              if (pin.hasAttribute('aria-busy')) return;
+              pin.setAttribute('aria-busy', 'true');
+              try {
+                await sheet.querySelector('hub-preferences').save(row.dataset.spaceSubject, 'pinned', 'Boolean', !row.hasAttribute('data-pinned'));
+              } catch (_) { sheet.querySelector('[data-hub-live]').textContent = 'Couldn’t save the pin.'; }
+              finally { pin.removeAttribute('aria-busy'); }
+              return;
+            }
             const toggle = event.target?.closest?.('.hub-toggle');
             if (!toggle || !self.contains(toggle)) return;
             const row = toggle.closest('.hub-row');
@@ -2622,6 +2768,7 @@ element!: &hub-collection
           });
           self.addEventListener('keydown', (event) => {
             if (event.key !== 'Escape' || event.defaultPrevented) return;
+            if (event.repeat) { event.preventDefault(); return; }
             const row = self.querySelector('.hub-row[data-open]');
             if (!row || event.target?.closest?.('hub-menu, tonk-dialog, hub-row-task')) return;
             event.preventDefault();
@@ -2632,7 +2779,7 @@ element!: &hub-collection
         self._observer?.disconnect();
         const observer = new MutationObserver(() => { self.deal(); self.previews(); self.count(); self.words(); self.details(); });
         observer.observe(self, { childList: true, subtree: true, attributes: true,
-          attributeFilter: ['data-space-subject', 'data-space-thumbnail', 'data-sync-case'] });
+          characterData: true, attributeFilter: ['data-space-subject', 'data-space-thumbnail', 'data-sync-case', 'data-pinned', 'data-opened'] });
         self._observer = observer;
       }
     disconnected: |
@@ -2703,7 +2850,7 @@ element!: &hub-discover
             const row = el('li', 'contact-space', '', spaces);
             const link = el('a', '', space.name || space.subject, row);
             link.href = `/space/${space.subject}`;
-            const access = space.access === 'share' ? 'full access & sharing' : space.access === 'write' ? 'write' : 'read';
+            const access = space.access === 'share' ? 'share' : space.access === 'write' ? 'write' : 'read';
             const via = space.viaLink ? ' · from a passlink' : '';
             el('span', 'contact-access', (space.expiresAt ? `${access} · until ${date(space.expiresAt)}` : access) + via, row);
             // A removal under way or failed, as the worker reports it: the
@@ -2835,9 +2982,9 @@ element!: &hub-discover
         self.querySelector('[data-spaces-line]')?.focus();
       }
     # A receipt in the spaces line, in place of its name: `words` alternate
-    # plain and bold (`['renamed', 'Old', 'to', 'New']`), and ` · by you`
-    # follows. A new receipt replaces the last. `undo`, when a change
-    # gives one, is an async function; no hub change gives one yet.
+    # plain and bold (`['renamed', 'Old', 'to', 'New']`). Only you act here.
+    # A new receipt replaces the last. `undo`, when a change gives one, is
+    # an async function; no hub change gives one yet.
     receipt: |
       (self, words, undo) => {
         const sheet = self.querySelector('[data-spaces-sheet]');
@@ -2849,7 +2996,7 @@ element!: &hub-discover
           bold.textContent = word;
           return bold;
         });
-        slot.replaceChildren(...parts, document.createTextNode(' · by you'));
+        slot.replaceChildren(...parts);
         slot.hidden = false;
         sheet.querySelector('[data-spaces-line]')?.classList.add('hub-sr');
         const button = sheet.querySelector('[data-hub-undo]');
@@ -2967,12 +3114,27 @@ element!: &hub-discover
           await reader?.cancel().catch(() => {});
         }
       }
+    start-setup: |
+      (self, open) => {
+        const toggle = self.querySelector('[data-start-toggle]');
+        toggle.setAttribute('aria-expanded', String(open));
+        if (open) self.querySelector('#start-title').focus();
+        else toggle.focus();
+      }
     start-help: |
       (self, toggle, open) => {
         const fold = toggle.closest('[data-fold]');
         fold.toggleAttribute('data-open', open);
         toggle.setAttribute('aria-expanded', String(open));
         fold.querySelector(':scope > .hub-fold').inert = !open;
+      }
+    setup-endpoint: |
+      (self) => {
+        const origin = window.tonk?.context?.origin;
+        if (!/^https:\/\/tonk-access-service-pr-\d+\.tonk\.workers\.dev$/.test(origin)) return;
+        for (const endpoint of self.querySelectorAll('[data-setup-endpoint]')) {
+          endpoint.textContent = origin + '/mcp';
+        }
       }
     copy-start-prompt: |
       async (self, button) => {
@@ -2981,13 +3143,17 @@ element!: &hub-discover
         try {
           await navigator.clipboard.writeText(prompt.textContent);
           button.setAttribute('data-copied', '');
-          feedback.textContent = 'Prompt copied.';
+          feedback.textContent = '';
+          button.setAttribute('aria-label', 'copied');
           clearTimeout(self._copyPromptTimer);
           self._copyPromptTimer = setTimeout(() => {
             button.removeAttribute('data-copied');
-            feedback.textContent = '';
+            button.removeAttribute('aria-label');
           }, 1500);
         } catch (_) {
+          clearTimeout(self._copyPromptTimer);
+          button.removeAttribute('data-copied');
+          button.removeAttribute('aria-label');
           const range = document.createRange();
           range.selectNodeContents(prompt);
           const selection = window.getSelection();
@@ -3027,6 +3193,7 @@ element!: &hub-discover
       }
     connected: |
       (self) => {
+        self.setupEndpoint();
         self.styled();
         self.agents();
         self.watchList();
@@ -3037,11 +3204,18 @@ element!: &hub-discover
         window.addEventListener('focus', () => { if (self.isConnected) self.agents(); });
         self.addEventListener('keydown', event => {
           if (event.key !== 'Escape' || !event.target.closest('[data-start-sheet]')) return;
+          if (event.repeat) { event.stopPropagation(); return; }
           const fold = event.target.closest('[data-fold][data-open]');
           const toggle = fold?.querySelector(':scope > .hub-help-h > button');
           if (toggle) { event.stopPropagation(); self.startHelp(toggle, false); toggle.focus(); }
+          else if (self.querySelector('[data-start-toggle]').getClientRects().length) {
+            event.stopPropagation();
+            self.startSetup(false);
+          }
         });
         self.addEventListener('click', event => {
+          const setup = event.target.closest?.('[data-start-toggle]');
+          if (setup) { self.startSetup(setup.getAttribute('aria-expanded') !== 'true'); return; }
           const starter = event.target?.closest?.('[data-start-sheet]');
           if (starter) {
             const toggle = event.target.closest('.hub-help-toggle');
@@ -3088,13 +3262,30 @@ element!: &space-create
           return;
         }
         form?.reset();
+        if (self.hasAttribute('data-space-duplicate') && form?.elements?.name) {
+          const source = self.closest('.hub-row')?.querySelector('.hub-name')?.textContent?.trim() || 'space';
+          const names = new Set([...(self.closest('[data-spaces-sheet]')?.querySelectorAll('.hub-row .hub-name') ?? [])]
+            .map(node => node.textContent.trim().toLowerCase()));
+          const limit = form.elements.name.maxLength > 0 ? form.elements.name.maxLength : 100;
+          const base = `Copy of ${source}`.slice(0, limit);
+          let name = base, suffix = 2;
+          while (names.has(name.toLowerCase())) {
+            const ending = ` ${suffix++}`;
+            name = base.slice(0, limit - ending.length) + ending;
+          }
+          form.elements.name.value = name;
+          form.elements.name.removeAttribute('aria-invalid');
+        }
         if (error) error.textContent = '';
         self.removeAttribute('busy');
         for (const control of self.querySelectorAll('[data-space-create-submit]')) {
           control.disabled = false;
         }
         self.querySelector('[data-space-create-dialog]')?.show?.();
-        requestAnimationFrame(() => form?.elements?.name?.focus());
+        requestAnimationFrame(() => {
+          const input = form?.elements?.name;
+          input?.focus(); input?.select();
+        });
       }
     # `not now`: the row closes and focus goes back to `new space`.
     fold: |
@@ -3118,7 +3309,7 @@ element!: &space-create
         const name = form.elements.name;
         const description = form.elements.description;
         const error = self.querySelector('[data-space-create-error]');
-        const inline = self.hasAttribute('data-inline');
+        const inline = self.hasAttribute('data-inline') || self.hasAttribute('data-space-duplicate');
         name.value = name.value.trim();
         if (description) description.value = description.value.trim();
         // A name you already have, in the row's words: the sheet lists them.
@@ -3147,7 +3338,7 @@ element!: &space-create
           // `making` only past 400ms.
           const hub = self.closest('hub-discover');
           self.__waits = [...self.querySelectorAll('[data-space-create-submit]')]
-            .map((control) => hub?.waiting?.(control, 'making') ?? (() => {}));
+            .map((control) => hub?.waiting?.(control, self.hasAttribute('data-space-duplicate') ? 'duplicating' : 'making') ?? (() => {}));
         } else {
           for (const control of self.querySelectorAll('[data-space-create-submit]')) control.disabled = true;
         }
@@ -3214,10 +3405,11 @@ element!: &space-create
               return;
             }
             if (result?.status === 'created') {
-              if (self.hasAttribute('data-inline')) {
+              if (self.hasAttribute('data-inline') || self.hasAttribute('data-space-duplicate')) {
                 // The hub stays: the new space's row opens, with its
                 // default link made and its copy in focus.
-                form.hidden = true;
+                if (self.hasAttribute('data-inline')) form.hidden = true;
+                else self.querySelector('[data-space-create-dialog]')?.close?.();
                 self.closest('hub-discover')?.receipt?.(['made', parameters.name]);
                 self.made(result.detail);
                 return;
@@ -3240,7 +3432,7 @@ element!: &space-create
           for (const control of self.querySelectorAll('[data-space-create-submit]')) control.disabled = false;
         }
       }
-    # After an inline create: wait for the new row, open it, and make its
+    # After a hub create or duplicate: wait for the new row and make its
     # default link. Focus lands on the link's copy, or on `new link` when
     # no link could be made (a space with no account or no remote yet).
     made: |
@@ -3457,6 +3649,9 @@ view!:
         <!-- An account still to be activated says so in a line of its own
              above your spaces, in the page: never a toast over the rows. -->
         <tonk-display model="tonk:account/status" view="notice"></tonk-display>
+        <!-- While this browser brings the account's spaces in after a
+             sign-in, a line says so in place of an empty list. -->
+        <tonk-display model="tonk:account/linking" view="notice"><span slot="empty"></span></tonk-display>
         <hub-discover data-spaces-view collection="spaces">
           <!-- One page for `/` and `/settings`: the sheet and the panel
                are both here, and the bar's `path` picks the one that
@@ -3464,16 +3659,17 @@ view!:
                re-renders nothing here: the bar and the panel follow the
                host's context on their own, and the rows keep their hover
                and their focus across the move. -->
-          <section class="hub-sheet" data-start-sheet aria-labelledby="start-title">
+          <button type="button" class="hub-btn" data-start-toggle aria-expanded="false" aria-controls="agent-setup">connect an agent app</button>
+          <section class="hub-sheet" id="agent-setup" data-start-sheet aria-labelledby="start-title">
               <div class="hub-line"><div class="hub-line-l" id="start-line"><h1 class="hub-line-name" id="start-title" tabindex="-1">connect an agent app</h1></div></div>
               <div class="hub-start">
                 <div class="hub-start-read">
-                  <p>Paste this into Claude, ChatGPT or another agent app you use. Your agent adds Tonk, or tells you where to add it.</p>
-                  <p class="hub-prompt" data-start-prompt>Add Tonk to this app. It’s an MCP server at https://tonk.network/mcp. Add it yourself if you can, or tell me where in this app’s settings to add it. Connecting opens Tonk in my browser. Once it’s connected, tell me what you can do with it.</p>
+                  <p>Paste this prompt into Claude, ChatGPT or another agent app.</p>
+                  <p class="hub-prompt" data-start-prompt>Connect this app to the Tonk MCP server at <span data-setup-endpoint>https://tonk.network/mcp</span>. If I need to add it in settings, show me where. Once connected, tell me what you can do with Tonk.</p>
                 </div>
                 <p class="hub-note" data-start-feedback role="status"></p>
                 <div class="hub-start-acts">
-                  <p class="hub-note">Connecting brings you back here to add an account and choose what your agent can reach.</p>
+                  <p class="hub-note">In your browser, choose an account and the spaces to share.</p>
                   <button type="button" class="hub-btn hub-btn--main hub-copy" data-start-copy aria-describedby="prompt-name"><span data-idle>copy prompt</span><span data-done aria-hidden="true">copied</span></button>
                   <span class="hub-sr" id="prompt-name">the prompt for your agent app</span>
                 </div>
@@ -3485,46 +3681,45 @@ view!:
                   <div class="hub-help-q" data-fold>
                     <h3 class="hub-help-h"><button type="button" class="hub-help-toggle" aria-expanded="false" aria-controls="help-connect"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>my agent can’t connect</span></button></h3>
                     <div class="hub-fold" inert id="help-connect"><div class="hub-fold-in"><div class="hub-help-a">
-                      <p>If your agent can’t add Tonk itself, add it in the app’s settings, usually under connectors. Search for “Tonk Network”, or use the address <code>https://tonk.network/mcp</code>. Then start a new chat.</p>
-                      <p>Connecting opens Tonk in your browser, where you add an account and choose what your agent can reach. If nothing opened, look for a connect or sign-in button in your agent app.</p>
+                      <p>In your app’s connector settings, search for “Tonk Network” or add <code data-setup-endpoint>https://tonk.network/mcp</code>. Then start a new chat.</p>
+                      <p>If Tonk doesn’t open in your browser, select connect or sign in next to the connector.</p>
                     </div></div></div>
                   </div>
                   <div class="hub-help-q" data-fold>
                     <h3 class="hub-help-h"><button type="button" class="hub-help-toggle" aria-expanded="false" aria-controls="help-find"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>my agent can’t find my space</span></button></h3>
                     <div class="hub-fold" inert id="help-find"><div class="hub-fold-in"><div class="hub-help-a">
-                      <p>Your agent reaches only the spaces you’ve given it. Ask it to list them.</p>
-                      <p>To add one, send it the space’s passlink, or give it a role there under connections in your account.</p>
-                      <p>A space that’s only on your device can’t be reached until it syncs. Sync it in the Tonk app first by adding an account.</p>
-                      <p>If a passlink has expired or was removed, ask the person who shared the space for a new one.</p>
+                      <p>Ask your agent to list its spaces.</p>
+                      <p>To share a missing space, give your agent a passlink for it.</p>
+                      <p>If the space is only on your device, add an account in Tonk to sync it first.</p>
+                      <p>If the passlink has expired or was removed, ask for a new one.</p>
                     </div></div></div>
                   </div>
                   <div class="hub-help-q" data-fold>
                     <h3 class="hub-help-h"><button type="button" class="hub-help-toggle" aria-expanded="false" aria-controls="help-write"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>my agent isn’t allowed to write</span></button></h3>
                     <div class="hub-fold" inert id="help-write"><div class="hub-fold-in"><div class="hub-help-a">
-                      <p>An agent has a role in each space it reaches, read or write, and never more than yours.</p>
-                      <p>You chose its role in each space when it connected. To give it write, change its role under connections in your account.</p>
-                      <p>Passlinks have roles baked in. If it joined with a passlink, it has the role the link gives.</p>
+                      <p>Your agent needs write access to edit a space. You can only grant access you have.</p>
+                      <p>If the agent joined with a read-only passlink, share a passlink with write access.</p>
                     </div></div></div>
                   </div>
                   <div class="hub-help-q" data-fold>
-                    <h3 class="hub-help-h"><button type="button" class="hub-help-toggle" aria-expanded="false" aria-controls="help-remove"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>how do I take my agent’s access away?</span></button></h3>
+                    <h3 class="hub-help-h"><button type="button" class="hub-help-toggle" aria-expanded="false" aria-controls="help-remove"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>how do I remove agent access?</span></button></h3>
                     <div class="hub-fold" inert id="help-remove"><div class="hub-fold-in"><div class="hub-help-a">
-                      <p>In your account, under connections, remove it. It loses access to every space at once.</p>
+                      <p>In account settings, open connections. Remove the connection for the agent and space.</p>
                       <p>You can also ask the agent to leave a space.</p>
                     </div></div></div>
                   </div>
                   <div class="hub-help-q" data-fold>
                     <h3 class="hub-help-h"><button type="button" class="hub-help-toggle" aria-expanded="false" aria-controls="help-passkey"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>where is my passkey?</span></button></h3>
                     <div class="hub-fold" inert id="help-passkey"><div class="hub-fold-in"><div class="hub-help-a">
-                      <p>Passkeys are stored in different locations depending on your device settings: password managers (if you use one), operating systems (e.g. Apple’s keychain), and browsers all store passkeys. Typically, passkeys stored in browsers aren’t portable. To use your account on another device, connect it from account settings.</p>
+                      <p>Check the password manager, browser or device where you created the passkey.</p>
 
                     </div></div></div>
                   </div>
                   <div class="hub-help-q" data-fold>
                     <h3 class="hub-help-h"><button type="button" class="hub-help-toggle" aria-expanded="false" aria-controls="help-without"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>can I use tonk without an agent?</span></button></h3>
                     <div class="hub-fold" inert id="help-without"><div class="hub-fold-in"><div class="hub-help-a">
-                      <p>Yes, in a space someone shares with you. Its passlink opens the space in your browser, and you can read or write to it, with or without an account.</p>
-                      <p>You can also <button type="button" class="hub-btn" data-start-create>make a space</button> in this browser. For building spaces by hand, see the <a href="https://github.com/tonk-labs/tonk/blob/stable/README.md">documentation</a> on how to build with Tonk.</p>
+                      <p>Yes. Open a passlink in your browser. The link determines whether you can read or edit the space.</p>
+                      <p>You can also <button type="button" class="hub-btn" data-start-create>make a space</button> in this browser. See the <a href="https://github.com/tonk-labs/tonk/blob/stable/README.md">guide to building spaces</a>.</p>
                     </div></div></div>
                   </div>
                 </div></div></div>
@@ -3541,6 +3736,9 @@ view!:
                 <!-- After a change, the receipt takes the name's place: what
                      changed and by whom (`hub-discover` receipt). -->
                 <div class="hub-line-l"><h2 class="hub-line-name" tabindex="-1" data-spaces-line>spaces <span class="hub-count" data-space-count></span></h2><span class="hub-receipt" tabindex="-1" data-hub-receipt hidden></span> <button class="hub-btn" type="button" data-hub-undo data-wait="undoing" hidden>undo</button></div>
+                <hub-preferences><select class="hub-btn" aria-label="sort spaces" data-space-sort>
+                  <option value="name">alphabetical</option><option value="recent">recently opened</option>
+                </select></hub-preferences>
                 <button class="hub-btn hub-btn--main" type="button" data-new-space data-space-create-open>new space</button>
               </div>
               <form class="hub-new" data-space-create-form novalidate hidden>
@@ -3600,7 +3798,7 @@ view!:
                       <div class="hub-sec-h"><h3 id="sec-conn">connections</h3></div>
                       <p class="hub-note" data-connections-status role="status" aria-live="polite" hidden></p>
                       <ul class="hub-items" data-connections-list></ul>
-                      <p class="hub-note" data-connections-note>An agent app connects from its own settings. Removing one here takes its access away at once.</p>
+                      <p class="hub-note" data-connections-note>Remove a connection to revoke its access.</p>
                     </section>
                     <section class="hub-sec" aria-labelledby="sec-device">
                       <div class="hub-sec-h"><h3 id="sec-device">this device</h3><button class="hub-btn" type="button" data-sign-out-open>sign out on this device</button></div>
@@ -3623,14 +3821,13 @@ view!:
                   account-settings .pane.fabb-page [data-waiting] { pointer-events:none; }
                   /* the hub's lowercase and tracking stay out of a task page */
                   account-settings .fabb-page { text-transform:none; letter-spacing:normal; }
-                  account-settings [data-link-account-cell]:has([data-account-name]) [data-link-account-email] { display:none; }
+                  account-settings :is([data-link-account-cell], [data-agent-account-cell]):has([data-account-name]) [data-link-account-email] { display:none; }
                 </style>
                 <div class="pane fabb-page" data-pane="link" hidden data-link-approval>
                   <header class="fabb-top"><svg class="fabb-logo" viewBox="0 0 202 54" fill="currentColor" role="img" aria-label="Tonk"><path d="M61.4097 26.2461C61.4097 18.671 67.4444 12.5295 74.8889 12.5295C82.3321 12.5295 88.3669 18.671 88.3669 26.2461C88.3669 33.8225 82.3321 39.964 74.8889 39.964C67.4444 39.964 61.4097 33.8225 61.4097 26.2461ZM130.925 0C124.313 0 118.752 1.74144 114.845 5.27674C112.849 7.08238 111.33 9.28375 110.316 11.8062C110.19 9.83541 109.614 7.085 107.631 4.80894C105.309 2.14503 101.749 0.414067 97.0759 0.50055C95.7813 0.528067 94.7524 1.59992 94.7785 2.89585C94.8047 4.17605 95.8494 5.19681 97.1231 5.19681C97.1388 5.19681 97.1558 5.19681 97.1715 5.19681C100.388 5.1326 102.706 6.32108 104.075 7.87252C106.074 10.1381 105.617 13.5882 105.606 13.6708C105.412 14.947 106.285 16.1421 107.56 16.3425C107.683 16.3622 108.675 16.488 109.147 16.0254C108.933 17.3056 108.819 18.6396 108.819 20.0285C108.819 29.3752 105.425 38.6157 100.012 44.0038C95.7001 48.2952 90.4351 50.3721 83.5522 51.1845C93.6894 47.6164 100.961 37.9343 100.961 26.5422C100.961 12.1193 89.3094 0.428481 74.9347 0.428481C60.5614 0.428481 48.9096 12.1193 48.9096 26.5422C48.9096 40.9651 60.5614 52.6573 74.9347 52.6573C75.4243 52.6573 75.9087 52.6403 76.3904 52.614C87.2345 52.483 94.8296 50.5804 100.72 44.7166C106.327 39.1359 109.823 29.649 109.823 20.0285C109.823 8.21583 117.909 0.877927 130.925 0.877927C152.316 0.877927 153.196 12.0748 153.214 13.617C150.903 14.1661 145.751 16.5994 145.751 21.1764V52.3926H153.364C154.142 52.3926 154.225 51.9052 154.225 51.6274V13.6734C154.225 12.2595 153.566 0 130.925 0Z"/><path d="M17.5255 1.03747L14.2306 1.0414C8.87533 1.05188 5.55428 3.49042 3.70984 5.42841C1.35094 7.90495 0 11.3262 0 14.8118C0 21.3818 4.4429 28.4524 15.0566 28.4524V23.0865C7.61079 23.0865 5.36054 18.6288 5.36054 14.8118C5.36054 11.3616 7.42883 6.30241 14.338 6.30241L17.5255 6.3011V47.1116C14.6914 47.1116 13.1232 44.2773 13.1232 41.8047L8.62399 41.8074C8.62399 48.4442 14.3288 52.3202 17.4823 52.3936H23.4895C29.2572 52.3936 33.6228 46.7185 33.6228 32.4581V12.1059H36.0917V23.0865H47.0471V1.03747H17.5255Z"/><path d="M195.242 32.633L188.118 32.5806C190.005 31.59 191.522 30.4172 192.686 29.3126C198.678 23.6297 201.716 14.1166 201.716 1.04073H198.03C198.03 13.0644 195.379 21.6759 190.152 26.6356C187.771 28.8933 183.605 31.5035 177.24 31.2362V1.04073H161.239V35.8053C161.239 43.3083 156.125 44.4889 156.125 44.4889V52.3955H177.24V36.9755C177.24 35.8145 179.356 35.8184 179.356 36.9755C179.356 38.9567 179.351 42.1959 179.351 44.2793C179.351 50.4117 184.599 53.5355 190.909 53.5355C196.451 53.5355 201.763 50.0985 201.915 44.2793C202.014 40.4662 202.94 32.633 195.242 32.633Z"/></svg></header>
                   <section class="fabb-task" data-link-step="ask" aria-labelledby="link-title">
                     <header class="fabb-task-head"><h1 class="fabb-task-title" id="link-title" data-link-heading tabindex="-1">connect a device</h1></header>
                     <div class="fabb-request">
-                      <p>A device asks to use your Tonk account.</p>
                       <dl class="fabb-ledger">
                         <dt>device</dt><dd data-link-name></dd>
                         <!-- The account's name, as the hub's bar shows it; its
@@ -3645,7 +3842,7 @@ view!:
                         <!-- BUG-246: the code the device shows, to compare,
                              goes here as <dt>code</dt><dd><span class="fabb-code">…</span></dd>. -->
                       </dl>
-                      <p class="fabb-note" data-link-explanation>Connect it only if you started it yourself, just now.</p>
+                      <p class="fabb-note" data-link-explanation>Approve only if you just requested this connection.</p>
                       <tonk-message kind="error" heading="not connected" data-link-error tabindex="-1" hidden></tonk-message>
                     </div>
                     <div class="fabb-actions">
@@ -3713,29 +3910,35 @@ view!:
                 <div class="pane fabb-page" data-pane="agent" hidden data-agent-approval data-agent-step="agent">
                   <header class="fabb-top"><svg class="fabb-logo" viewBox="0 0 202 54" fill="currentColor" role="img" aria-label="Tonk"><path d="M61.4097 26.2461C61.4097 18.671 67.4444 12.5295 74.8889 12.5295C82.3321 12.5295 88.3669 18.671 88.3669 26.2461C88.3669 33.8225 82.3321 39.964 74.8889 39.964C67.4444 39.964 61.4097 33.8225 61.4097 26.2461ZM130.925 0C124.313 0 118.752 1.74144 114.845 5.27674C112.849 7.08238 111.33 9.28375 110.316 11.8062C110.19 9.83541 109.614 7.085 107.631 4.80894C105.309 2.14503 101.749 0.414067 97.0759 0.50055C95.7813 0.528067 94.7524 1.59992 94.7785 2.89585C94.8047 4.17605 95.8494 5.19681 97.1231 5.19681C97.1388 5.19681 97.1558 5.19681 97.1715 5.19681C100.388 5.1326 102.706 6.32108 104.075 7.87252C106.074 10.1381 105.617 13.5882 105.606 13.6708C105.412 14.947 106.285 16.1421 107.56 16.3425C107.683 16.3622 108.675 16.488 109.147 16.0254C108.933 17.3056 108.819 18.6396 108.819 20.0285C108.819 29.3752 105.425 38.6157 100.012 44.0038C95.7001 48.2952 90.4351 50.3721 83.5522 51.1845C93.6894 47.6164 100.961 37.9343 100.961 26.5422C100.961 12.1193 89.3094 0.428481 74.9347 0.428481C60.5614 0.428481 48.9096 12.1193 48.9096 26.5422C48.9096 40.9651 60.5614 52.6573 74.9347 52.6573C75.4243 52.6573 75.9087 52.6403 76.3904 52.614C87.2345 52.483 94.8296 50.5804 100.72 44.7166C106.327 39.1359 109.823 29.649 109.823 20.0285C109.823 8.21583 117.909 0.877927 130.925 0.877927C152.316 0.877927 153.196 12.0748 153.214 13.617C150.903 14.1661 145.751 16.5994 145.751 21.1764V52.3926H153.364C154.142 52.3926 154.225 51.9052 154.225 51.6274V13.6734C154.225 12.2595 153.566 0 130.925 0Z"/><path d="M17.5255 1.03747L14.2306 1.0414C8.87533 1.05188 5.55428 3.49042 3.70984 5.42841C1.35094 7.90495 0 11.3262 0 14.8118C0 21.3818 4.4429 28.4524 15.0566 28.4524V23.0865C7.61079 23.0865 5.36054 18.6288 5.36054 14.8118C5.36054 11.3616 7.42883 6.30241 14.338 6.30241L17.5255 6.3011V47.1116C14.6914 47.1116 13.1232 44.2773 13.1232 41.8047L8.62399 41.8074C8.62399 48.4442 14.3288 52.3202 17.4823 52.3936H23.4895C29.2572 52.3936 33.6228 46.7185 33.6228 32.4581V12.1059H36.0917V23.0865H47.0471V1.03747H17.5255Z"/><path d="M195.242 32.633L188.118 32.5806C190.005 31.59 191.522 30.4172 192.686 29.3126C198.678 23.6297 201.716 14.1166 201.716 1.04073H198.03C198.03 13.0644 195.379 21.6759 190.152 26.6356C187.771 28.8933 183.605 31.5035 177.24 31.2362V1.04073H161.239V35.8053C161.239 43.3083 156.125 44.4889 156.125 44.4889V52.3955H177.24V36.9755C177.24 35.8145 179.356 35.8184 179.356 36.9755C179.356 38.9567 179.351 42.1959 179.351 44.2793C179.351 50.4117 184.599 53.5355 190.909 53.5355C196.451 53.5355 201.763 50.0985 201.915 44.2793C202.014 40.4662 202.94 32.633 195.242 32.633Z"/></svg></header>
                   <section class="fabb-task" aria-labelledby="agent-title">
-                    <header class="fabb-task-head"><h1 class="fabb-task-title" id="agent-title" data-agent-title tabindex="-1">connect an app</h1></header>
+                    <header class="fabb-task-head"><span class="fabb-task-step" data-agent-counter>1 of 2</span><h1 class="fabb-task-title" id="agent-title" data-agent-title tabindex="-1">connect an app</h1></header>
                     <div class="fabb-request" data-agent-panel="agent">
-                      <div class="agent-row"><span class="k">app</span><span class="v" data-agent-client>…</span></div>
-                      <div class="agent-row"><span class="k">returns to</span><span class="v" data-agent-host>…</span></div>
+                      <p data-agent-request-intro>An app wants to use Tonk as you, through an agent of its own.</p>
+                      <dl class="fabb-ledger">
+                        <dt>app</dt><dd data-agent-client>…</dd>
+                        <dt>returns to</dt><dd data-agent-host>…</dd>
+                        <dt>your account</dt><dd data-agent-account-cell>
+                          <tonk-display model="state:account-link" view="label"><span slot="empty"></span></tonk-display>
+                          <tonk-display model="tonk:account/registered" view="link-email" data-link-account-email>
+                            <span slot="loading">loading account…</span>
+                            <span slot="no-entity">account email unavailable</span>
+                          </tonk-display>
+                        </dd>
+                      </dl>
                       <p class="fabb-note" data-agent-warning hidden></p>
-                      <div class="agent-label" data-agent-choice hidden>which agent</div>
-                      <div class="agent-options" data-agent-options role="radiogroup" aria-label="which agent" hidden></div>
+                      <fieldset class="fabb-group" data-agent-options hidden>
+                        <legend>which agent</legend>
+                      </fieldset>
                       <label class="fabb-field" data-agent-name-field><span class="k">agent name</span>
                         <input type="text" data-agent-name maxlength="80" autocomplete="off" aria-label="Agent name"></label>
-                      <p class="fabb-note" data-agent-intro>The agent gets a space of its own, where it can always read and write.</p>
-                      <div class="fabb-actions"><button type="button" data-agent-deny>don’t allow</button><button type="button" data-agent-next disabled>choose spaces</button></div>
+                      <p class="fabb-note" data-agent-intro hidden>Connecting again keeps what this agent can already reach.</p>
                     </div>
+                    <div class="fabb-actions" data-agent-panel="agent"><button type="button" data-agent-deny>don’t allow</button><button type="button" data-agent-next disabled>choose spaces</button></div>
                     <div class="fabb-request" data-agent-panel="spaces" hidden>
-                      <div class="agent-spaces" data-agent-spaces role="group" aria-label="what it can reach"><p class="fabb-note">loading your spaces…</p></div>
-                      <p class="fabb-note">You approve each new space in chat.</p>
-                      <p class="fabb-note">Access lasts 90 days. You can remove it any time under your agents.</p>
-                      <div class="fabb-actions"><button type="button" data-agent-back>back</button><button type="button" data-agent-approve>approve with passkey</button></div>
+                      <ul class="fabb-reach" data-agent-spaces aria-label="your spaces"><li class="fabb-reach-message">loading your spaces…</li></ul>
+                      <p class="fabb-note"><span data-agent-share-help hidden>Share lets the agent make passlinks. </span>The agent can read and write in its own space. Access lasts 90 days.</p>
+                      <tonk-message kind="error" heading="passkey cancelled" data-agent-cancelled hidden>You can try again or go back.</tonk-message>
                     </div>
-                    <div class="fabb-request" data-agent-panel="passkey" hidden>
-                      <div data-agent-summary></div>
-                      <p class="fabb-note"><strong>Use your passkey to approve.</strong> Your browser will ask for it now.</p>
-                      <div class="fabb-actions"><button type="button" data-agent-deny>cancel</button></div>
-                    </div>
+                    <div class="fabb-actions" data-agent-panel="spaces" hidden><button type="button" data-agent-back>back</button><button type="button" data-agent-approve>connect agent</button></div>
                     <div class="fabb-request" data-agent-panel="working" hidden>
                       <ol class="fabb-steps" aria-label="connection progress">
                         <li data-agent-phase="passkey">checking your passkey</li>
@@ -3746,14 +3949,9 @@ view!:
                       </ol>
                       <p class="fabb-note" data-agent-wait role="status">Keep this page open. It usually takes 10 to 30 seconds.</p>
                     </div>
-                    <div class="fabb-request" data-agent-panel="done" hidden>
-                      <div data-agent-summary></div>
-                      <p class="fabb-note" data-agent-returning>Returning you to the app…</p>
-                    </div>
-                    <div class="fabb-request" data-agent-panel="error" hidden>
-                      <p class="fabb-note" data-agent-error role="alert"></p>
-                      <div class="fabb-actions"><button type="button" data-agent-close>close</button></div>
-                    </div>
+                    <tonk-message kind="success" data-agent-panel="done" hidden data-agent-returning>Taking you back to the app.</tonk-message>
+                    <tonk-message kind="error" data-agent-panel="error" hidden data-agent-error role="alert"></tonk-message>
+                    <div class="fabb-actions" data-agent-panel="error" hidden><button type="button" data-agent-close>close</button></div>
                   </section>
                 </div>
                 <p class="expl" data-ceremony-status role="status" aria-live="polite" hidden></p>
@@ -3784,7 +3982,6 @@ view!:
             </account-settings>
           </section>
         </main>
-        <footer class="hub-foot">tonk.network</footer>
         <nav class="mobile-nav" aria-label="main navigation">
           <a href="/" data-return-spaces><span class="nav-mark nav-square" aria-hidden="true"></span>spaces</a>
           <space-create>
@@ -3928,7 +4125,7 @@ view!:
               <form class="fabb-request" id="join-paste-form" data-join-paste-form novalidate>
                 <label class="fabb-field">share link<input id="join-paste-link" name="link" type="url" inputmode="url" required autocomplete="off" spellcheck="false" placeholder="https://tonk.network/space/…" aria-describedby="join-paste-hint"></label>
                 <tonk-message kind="error" id="join-paste-error" data-join-paste-error hidden></tonk-message>
-                <p class="fabb-note" id="join-paste-hint">Paste a share link from any Tonk host. The space joins your account here.</p>
+                <p class="fabb-note" id="join-paste-hint">Paste a Tonk share link to join the space.</p>
               </form>
               <div class="fabb-actions"><a href="/">your spaces</a><button type="submit" form="join-paste-form">join</button></div>
             </section>
@@ -4392,6 +4589,7 @@ view!:
       <tonk-fab with="{profile-branch}@profile:tonk" space={space-repo}>
         <command-palette slot="command" space={space-repo} branch={space-branch} profile="{profile-branch}@profile:tonk"></command-palette>
       </tonk-fab>
+      <hub-preferences hidden data-visit={space-repo}></hub-preferences>
       <tonk-display with="{space-branch}@{space-repo}" entity={space-repo} model=tonk:repository view=title>
         <!-- `no-model` is now the absent-space panel below, which sets its
              own title; a second `no-model` child would render alongside it
@@ -4446,7 +4644,7 @@ view!:
                   <tonk-display with="{profile-branch}@profile:tonk" model="state:account-link" view="label" hidden><span slot="empty"></span></tonk-display>
                   <div class="fabb-request">
                     <p data-signed-out-only>Already use this space? Sign in with your account. If you added Tonk to your Home Screen, you may need to sign in again here.</p>
-                    <p class="fabb-note">New to this space? Ask someone in it to send you an invite link from <strong>share</strong>.</p>
+                    <p class="fabb-note">New to this space? Ask a member to send you a link from <strong>share</strong>.</p>
                   </div>
                   <!-- sign in opens the top-page account ceremony. -->
                   <div class="fabb-actions"><a href="/">your spaces</a><space-login data-signed-out-only><button type="button">sign in</button></space-login></div>
@@ -4491,7 +4689,7 @@ view!:
                   <tonk-display with="{profile-branch}@profile:tonk" model="state:account-link" view="label" hidden><span slot="empty"></span></tonk-display>
                   <div class="fabb-request">
                     <p data-signed-out-only>Already use this space? Sign in with your account. If you added Tonk to your Home Screen, you may need to sign in again here.</p>
-                    <p class="fabb-note">New to this space? Opening it takes an invite: ask someone in it to send you a link from <strong>share</strong>.</p>
+                    <p class="fabb-note">New to this space? Ask a member to send you a link from <strong>share</strong>.</p>
                   </div>
                   <!-- sign in opens the top-page account ceremony. -->
                   <div class="fabb-actions"><a href="/">your spaces</a><space-login data-signed-out-only><button type="button">sign in</button></space-login></div>
@@ -4675,6 +4873,17 @@ concept!: &account/linking
       description: Always true while the link runs; dropped when it settles.
       the: xyz.tonk.account/linking
       as: boolean
+
+# What the Hub says in that window, above the spaces: they are on their
+# way. `role="status"` so a screen reader hears it once, not on every frame.
+view!:
+  this: tonk:account/linking
+  show:
+    notice: |
+      <aside class="account-linking-notice" role="status" aria-label="account sync" data-account-linking>
+        <span class="tonk-pulse" aria-hidden="true"></span>
+        <span>Bringing your spaces from your account…</span>
+      </aside>
 
 # Whether THIS DEVICE holds the account's authority on this branch.
 # Overlay-only, published by the worker: the facts on a branch describe
@@ -5795,7 +6004,7 @@ element!: &hub-row-task
         self.addEventListener('keydown', event => {
           if (event.key !== 'Escape') return;
           event.preventDefault();
-          if (!self.closest('[busy]')) self.close();
+          if (!event.repeat && !self.closest('[busy]')) self.close();
         });
       }
 
@@ -5824,13 +6033,20 @@ element!: &space-actions
         const input = form.elements.name;
         const error = self.querySelector('[data-space-rename-error]');
         input.value = input.value.trim();
-        if (!input.value) {
+        const ownRow = self.closest('.hub-row');
+        const rows = self.closest('[data-spaces-sheet]')?.querySelectorAll('.hub-row') ?? [];
+        const taken = [...rows].some(row => row !== ownRow &&
+          row.querySelector('.hub-name')?.textContent.trim().toLowerCase() === input.value.toLowerCase());
+        if (!input.value || taken) {
           event.preventDefault();
           event.stopImmediatePropagation();
-          if (error) error.textContent = 'Enter a name for this space.';
+          if (error) error.textContent = taken
+            ? `You already have a space called ${input.value}.` : 'Give the space a name.';
+          input.setAttribute('aria-invalid', 'true');
           input.focus();
           return;
         }
+        input.removeAttribute('aria-invalid');
         if (self.hasAttribute('busy')) {
           event.preventDefault();
           event.stopImmediatePropagation();
@@ -6048,8 +6264,7 @@ element!: &space-links
       }
     # Desktop's rules (`SpaceAccess.links`): an active open invite is a
     # passlink; a scoped one names its person; a live agent grant on this
-    # space is an agent link. The worker lists invites oldest first, so the
-    # first open one is the default, whatever this tab made since.
+    # space is an agent link. Only the worker’s designated passlink is default.
     rows: |
       (self, subject, invites, members, connections) => {
         const roster = (members ?? []).map((row) => row.fields ?? {});
@@ -6063,11 +6278,9 @@ element!: &space-links
             const used = usedBy(invite);
             rows.push({ kind: 'scoped', target: invite.targetCid, who: named || (used?.length === 1 ? used[0] : 'one person'), used });
           } else {
-            rows.push({ kind: 'open', target: invite.targetCid, role: invite.role ?? 'write', until: invite.expiresAt, used: usedBy(invite) });
+            rows.push({ kind: 'open', default: invite.isDefault === true, target: invite.targetCid, role: invite.role ?? 'write', until: invite.expiresAt, used: usedBy(invite) });
           }
         }
-        const first = rows.find((row) => row.kind === 'open');
-        if (first) first.default = true;
         rows.sort((a, b) => (b.default ? 1 : 0) - (a.default ? 1 : 0));
         for (const agent of connections) {
           if (agent.subject !== subject || !['active', 'partial'].includes(agent.status)) continue;
@@ -6098,6 +6311,9 @@ element!: &space-links
         const cut = url.length - 12;
         return `<p class="hub-link-url" data-whole="${self.esc(url)}"><span>${self.esc(url.slice(0, cut))}</span><span>${self.esc(url.slice(cut))}</span></p>`;
       }
+    # The legacy wire role "admin" grants full control over space access.
+    role-label: |
+      (self, role) => role === 'admin' ? 'share' : role
     link-form: |
       (self) => {
         const view = self._linkKind === 'view';
@@ -6112,14 +6328,14 @@ element!: &space-links
           <div class="hub-lf-row"><span class="hub-lf-label">type</span><div class="hub-opts" role="radiogroup" aria-label="link type">
             ${self._shareRole ? radio('kind', 'pass', 'passlink', 'gives access', !view) : ''}${radio('kind', 'view', 'view', 'shows one view', view)}</div></div>
           ${view ? `<div class="hub-lf-row"><label class="hub-lf-label" for="${id}-view">shows</label><select id="${id}-view" name="view">${(self._views ?? []).map(item => option(item.path, item.name, item.path === self._linkView)).join('')}</select></div>`
-          : `<div class="hub-lf-row"><span class="hub-lf-label">role</span><div class="hub-opts" role="radiogroup" aria-label="role">${roles.map(r => radio('role', r, r, '', role === r)).join('')}</div></div>
+          : `<div class="hub-lf-row"><span class="hub-lf-label">role</span><div class="hub-opts" role="radiogroup" aria-label="role">${roles.map(r => radio('role', r, self.roleLabel(r), r === 'admin' ? 'full space access, including managing members and links' : '', role === r)).join('')}</div></div>
           <div class="hub-lf-row"><label class="hub-lf-label" for="${id}-exp">expires</label><select id="${id}-exp" name="expires">${dates.join('')}</select></div>`}
           ${self._shareRole === null ? '<p class="hub-lf-note">You have read access, so you can only make links to views.</p>' : ''}
-          ${self._shareRole === 'write' && !view ? '<p class="hub-lf-note">You have write access, so a passlink can give at most write.</p>' : ''}
+          ${self._shareRole === 'write' && !view ? '<p class="hub-lf-note">You can share read or write access.</p>' : ''}
           ${(view && !current || self._shareRole === undefined) ? '<p class="hub-lf-note">Link options are loading or unavailable. <button type="button" class="hub-btn" data-link-retry>try again</button></p>' : ''}
           ${view && self._manualView ? self.whole(self._manualView) : ''}
           <div class="hub-lf-acts"><button type="button" class="hub-btn" data-link-cancel>not now</button>
-            <button type="submit" class="hub-btn hub-btn--main" data-link-submit ${(view ? !current : !self._shareRole) ? 'disabled' : ''}>${view ? 'make link to ' + self.esc(current?.name ?? 'view') : 'make passlink with ' + role}</button></div></form>`;
+            <button type="submit" class="hub-btn hub-btn--main" data-link-submit ${(view ? !current : !self._shareRole) ? 'disabled' : ''}>${view ? 'make link to ' + self.esc(current?.name ?? 'view') : 'make passlink with ' + self.roleLabel(role)}</button></div></form>`;
       }
     choose-link: |
       (self, kind, focus) => {
@@ -6132,7 +6348,7 @@ element!: &space-links
     copy-view: |
       async (self, button) => {
         await self.act(button, 'copying', async () => {
-          const url = self.closest('.hub-row')?.querySelector('.hub-open')?.getAttribute('href');
+          const url = self.closest('.hub-row')?.querySelector('.hub-launch')?.getAttribute('href');
           const view = self._views?.find(item => item.path === self._linkView);
           if (!url || !view) return;
           const address = new URL(url.replace(/\/$/, '') + (view.path === '/' ? '' : view.path), window.tonk?.context?.origin ?? window.location.origin).href;
@@ -6155,7 +6371,7 @@ element!: &space-links
           const url = made.get(row.target);
           const what = row.kind === 'agent' ? `agent link <span class="hub-bot">bot</span>`
             : row.kind === 'scoped' ? `passlink for ${esc(row.who)}`
-            : `passlink <span class="hub-link-role">${esc(row.role ?? 'write')}</span>${row.default ? ' <span class="hub-tag">default</span>' : ''}`;
+            : `passlink <span class="hub-link-role">${esc(self.roleLabel(row.role ?? 'write'))}</span>${row.default ? ' <span class="hub-tag">default</span>' : ''}`;
           const gives = row.kind === 'agent' ? `${esc(row.who)} can reach this space`
             : row.kind === 'scoped' ? `only ${esc(row.who)} can join with it` : 'anyone with it can join';
           const until = row.until ? `until ${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(row.until * 1000))}` : '';
@@ -6171,13 +6387,13 @@ element!: &space-links
           return `<li class="hub-link"><div>
               <p class="hub-link-what">${what}</p>
               ${address}
-              <p class="hub-link-meta">${[gives, until, used].filter(Boolean).join(' · ')}</p></div>
+              <p class="hub-link-meta">${[gives, until, used].filter(Boolean).join(', ')}</p></div>
             <div class="hub-link-acts">${acts}</div>${asking}</li>`;
         }).join('');
         const rows = self._rows ?? [];
         const note = self._failed ? 'This space’s links didn’t load. Close and open it to try again.'
           : !self._rows ? ''
-          : !rows.length ? 'No links yet. Make one to bring someone in.'
+          : !rows.length ? ''
           : !rows.some((row) => made.has(row.target)) ? 'Only a link made in this tab can be copied. Reset the default passlink, or make a new link, to get one to copy.'
           : '';
         self.innerHTML = `${items ? `<ul class="hub-links">${items}</ul>` : ''}`
@@ -6269,7 +6485,7 @@ element!: &space-links
       async (self) => {
         for (let tries = 0; tries < 10; tries++) {
           try {
-            await self.mint();
+            await self.mint(null, { isDefault: true });
             // Opening the row started a read; wait for it, then read again.
             while (self._loading) await new Promise((resolve) => setTimeout(resolve, 100));
             await self.load();
@@ -6475,7 +6691,7 @@ element!: &space-remove
         }
         const opener = self.querySelector('[data-space-remove-open]');
         if (!opener) return;
-        opener.textContent = action === 'leave' ? 'leave' : 'delete';
+        opener.textContent = action === 'leave' ? 'leave space' : 'delete space';
         opener.removeAttribute('disabled');
       }
     prepare: |
@@ -6502,9 +6718,11 @@ element!: &space-remove
         self.querySelector('[data-space-remove-dialog]')?.setAttribute('aria-label', heading);
         const form = self.querySelector('form[data-remove]');
         if (form) form.textContent = copy;
+        const safe = self.querySelector('[data-row-cancel]');
+        if (safe) safe.textContent = action === 'leave' ? 'stay in space' : 'keep space';
         const button = self.querySelector('[data-space-remove-submit]');
         if (button) button.textContent = self.hasAttribute('busy')
-          ? (action === 'leave' ? 'leaving…' : 'deleting…') : submit;
+          ? (action === 'leave' ? 'leaving' : 'deleting') : submit;
       }
     submit: |
       async (self, form) => {
@@ -6517,7 +6735,7 @@ element!: &space-remove
         if (error) error.textContent = '';
         if (button) {
           button.disabled = true;
-          button.textContent = action === 'leave' ? 'leaving…' : 'deleting…';
+          button.textContent = action === 'leave' ? 'leaving' : 'deleting';
         }
         try {
           await window.tonk.ready;
@@ -6844,7 +7062,7 @@ element!: &account-settings
           if (!current()) return;
           const section = self.querySelector('[data-agent-connections]');
           if (section) section.hidden = error.status === 404;
-          self.connectionsStatus('Your connections didn’t load. Close your account settings and open them again to try again.');
+          self.connectionsStatus('Connections didn’t load. Reopen account settings to try again.');
         });
       }
     # Each agent connection: its name with the `bot` tag, the app, the
@@ -6861,8 +7079,8 @@ element!: &account-settings
         // With none, the note says how one connects.
         const note = self.querySelector('[data-connections-note]');
         const text = list.children.length
-          ? 'An agent app connects from its own settings. Removing one here takes its access away at once.'
-          : 'No agent apps are connected. An agent app connects from its own settings: add Tonk in Claude or ChatGPT, then approve it with your passkey.';
+          ? 'Remove a connection to revoke its access.'
+          : 'No agent apps are connected. Add Tonk in your agent app’s settings, then approve the connection.';
         if (note && note.textContent !== text) note.textContent = text;
       }
     connection-record: |
@@ -7223,10 +7441,12 @@ element!: &account-settings
         if (pane.dataset.agentStep !== step) pane.dataset.agentStep = step;
         for (const panel of pane.querySelectorAll('[data-agent-panel]')) panel.hidden = panel.dataset.agentPanel !== step;
         const client = self._agentClient ?? 'an app';
+        const counter = pane.querySelector('[data-agent-counter]');
+        counter.hidden = !['agent', 'spaces'].includes(step);
+        counter.textContent = step === 'spaces' ? '2 of 2' : '1 of 2';
         const title = {
           agent: `connect ${client}`,
           spaces: `what ${client} can reach`,
-          passkey: `approving ${client}`,
           working: `connecting ${client}`,
           done: `${client} connected`,
           error: `connect ${client}`,
@@ -7280,7 +7500,8 @@ element!: &account-settings
     # A refusal the page can still recover from shows on the step it came
     # from; one that ends the request shows as its own step.
     agent-error: |
-      (self, text) => {
+      (self, text, heading = 'not connected') => {
+        self.querySelector('[data-agent-error]').setAttribute('heading', heading);
         self.text('[data-agent-error]', text);
         if (text) self.agentStep('error');
       }
@@ -7304,9 +7525,10 @@ element!: &account-settings
           const host = described?.redirect_host || described?.redirect_uri || '';
           self._agentClient = client;
           self.agentStep('agent');
+          self.text('[data-agent-request-intro]', `${client} wants to use Tonk as you, through an agent of its own.`);
           self.text('[data-agent-client]', client);
           self.text('[data-agent-host]', host);
-          self.text('[data-agent-returning]', `Returning you to ${client}…`);
+          self.text('[data-agent-returning]', `The agent is connected. Taking you back to ${client}.`);
           const name = self.querySelector('[data-agent-name]');
           if (name && !name.value) name.value = client;
           const loopback = host === 'localhost' || host === '[::1]' || /^127\./.test(host);
@@ -7315,14 +7537,16 @@ element!: &account-settings
             warning.textContent = loopback ? `${host} is this computer. Approve only if you just started ${client} here yourself.` : '';
             warning.hidden = !loopback;
           }
-          self.agentChoices(described?.agents ?? [], client);
+          self.agentChoices(described?.agents ?? []);
           const next = self.querySelector('[data-agent-next]');
           if (next) next.disabled = false;
           self.agentSpaces(described?.spaces);
         }, (error) => {
-          self.agentError(error.status === 404 || error.status === 410
-            ? 'This connection request expired. Nothing was granted. Start connecting again from your app.'
-            : `This request can't be answered: ${self.agentReason(error)}`);
+          if (error.status === 404 || error.status === 410) {
+            self.agentError('Nothing was granted. Start connecting again from your app.', 'this request expired');
+          } else {
+            self.agentError(`This request can't be answered: ${self.agentReason(error)}`);
+          }
         });
         return true;
       }
@@ -7330,150 +7554,149 @@ element!: &account-settings
     # the same provider's apps, so Claude and ChatGPT never share one. The
     # first is chosen; a new agent is always on offer too.
     agent-choices: |
-      (self, agents, client) => {
-        const label = self.querySelector('[data-agent-choice]');
+      (self, agents) => {
         const options = self.querySelector('[data-agent-options]');
-        if (!label || !options) return;
-        options.replaceChildren();
-        const choices = [...agents.map((agent) => ({ key: agent.key, text: agent.name || 'Unnamed agent' })), { key: '', text: `a new agent for ${client}` }];
+        options.querySelectorAll('label').forEach(label => label.remove());
+        const choices = [...agents.map(agent => ({ key: agent.key, text: agent.name || 'Unnamed agent' })), { key: '', text: 'a new agent' }];
         for (const [index, choice] of choices.entries()) {
-          const option = document.createElement('button');
-          option.type = 'button';
-          option.className = 'agent-opt';
-          option.setAttribute('role', 'radio');
-          option.setAttribute('aria-checked', String(index === 0));
-          option.dataset.agentKey = choice.key;
-          const disc = document.createElement('span');
-          disc.className = 'agent-disc';
-          disc.setAttribute('aria-hidden', 'true');
-          option.append(disc, document.createTextNode(choice.text));
-          options.append(option);
+          const label = document.createElement('label');
+          label.className = 'fabb-choice';
+          const radio = document.createElement('input');
+          radio.type = 'radio';
+          radio.name = 'connect-agent';
+          radio.dataset.agentKey = choice.key;
+          radio.checked = index === 0;
+          const name = document.createElement('span');
+          name.textContent = choice.text;
+          if (choice.key) {
+            const tag = document.createElement('span');
+            tag.className = 'fabb-bot';
+            tag.textContent = 'bot';
+            name.append(tag);
+          }
+          label.append(radio, name);
+          options.append(label);
         }
-        label.hidden = options.hidden = agents.length === 0;
-        self.agentPick(options.firstElementChild);
+        options.hidden = agents.length === 0;
+        self.agentPick();
       }
     agent-pick: |
-      (self, option) => {
-        if (!option) return;
-        for (const other of self.querySelectorAll('.agent-opt')) other.setAttribute('aria-checked', String(other === option));
-        const fresh = option.dataset.agentKey === '';
+      (self) => {
+        const fresh = !self.agentChosen();
         const field = self.querySelector('[data-agent-name-field]');
         if (field) field.hidden = !fresh;
-        self.text('[data-agent-intro]', fresh
-          ? 'The agent gets a space of its own, where it can always read and write.'
-          : `Connecting ${self._agentClient ?? 'the app'} again keeps what its agent can already reach. ChatGPT and Claude never share an agent.`);
+        self.querySelector('[data-agent-intro]').hidden = fresh;
       }
     agent-chosen: |
       (self) => {
         const options = self.querySelector('[data-agent-options]');
         if (!options || options.hidden) return '';
-        return options.querySelector('[aria-checked="true"]')?.dataset.agentKey ?? '';
+        return options.querySelector('input:checked')?.dataset.agentKey ?? '';
       }
     agent-next: |
       (self) => {
         const field = self.querySelector('[data-agent-name]');
         if (!self.agentChosen() && !(field?.value ?? '').trim()) { field?.focus(); return; }
+        self.agentCount();
         self.agentStep('spaces');
       }
     # One row per space in the account's directory, a three-way choice per
     # row; a space recorded local-only shows but cannot be chosen, since a
     # hosted agent reaches a space through its sync remote. Right after
     # signing in the account's directory is still arriving, so an empty
-    # list is read again for a while before it is shown as empty.
+    # list is shown immediately and refreshed while the request is pending.
     agent-spaces: |
       async (self, listed, attempt = 0) => {
-        const list = self.querySelector('[data-agent-spaces]');
+        const list = self.querySelector('ul[data-agent-spaces]');
         const request = self.agentRequest();
         if (!list || !request) return;
         if (!listed) {
           try { listed = (await self.api(`/api/agent/request/${encodeURIComponent(request)}`))?.spaces; } catch { listed = null; }
         }
-        const rows = (listed ?? []).map(({ key, name, synced }) => ({ key, label: name || key, synced: !!synced }));
-        if (!self.isConnected) return;
-        if (!rows.length && attempt < 60) {
-          setTimeout(() => self.agentSpaces(null, attempt + 1), 2000);
-          return;
+        if (!self.isConnected || self.agentRequest() !== request || self._agentAsked === request) return;
+        if (!listed?.length && attempt < 60) {
+          setTimeout(() => {
+            if (self.isConnected && self.agentRequest() === request && self._agentAsked !== request) {
+              self.agentSpaces(null, attempt + 1);
+            }
+          }, 2000);
         }
+        const rows = (listed ?? []).map(({ key, name, synced }) => ({ key, label: name || key, synced: !!synced }));
+        const shareHelp = self.querySelector('[data-agent-share-help]');
+        if (shareHelp) shareHelp.hidden = !rows.some(row => row.synced);
         rows.sort((a, b) => a.label.localeCompare(b.label));
-        const chosen = new Map([...list.querySelectorAll('.agent-space')].map((row) => [row.dataset.key, row.querySelector('[aria-checked="true"]')?.dataset.access]));
+        const chosen = new Map([...list.querySelectorAll('[data-key]')].map((row) => [row.dataset.key, row.querySelector('input:checked')?.dataset.access]));
         list.replaceChildren();
         if (!rows.length) {
-          const empty = document.createElement('p');
-          empty.className = 'agent-exp';
-          empty.textContent = 'You have no spaces to share yet. The agent still gets its own.';
+          const empty = document.createElement('li');
+          empty.className = 'fabb-note fabb-reach-message';
+          empty.textContent = Array.isArray(listed) ? 'You have no spaces to share yet.' : 'Your spaces could not be loaded.';
           list.append(empty);
         }
         for (const row of rows) {
-          const line = document.createElement('div');
-          line.className = 'agent-space';
+          const line = document.createElement('li');
           line.dataset.key = row.key;
           line.dataset.testid = `space-access-${row.key}`;
-          if (!row.synced) line.classList.add('off');
+          const disc = document.createElement('span');
+          disc.className = 'fabb-disc';
+          disc.setAttribute('role', 'img');
+          disc.setAttribute('aria-label', row.synced ? 'synced' : 'local only');
           const name = document.createElement('span');
-          name.className = 'agent-space-name';
+          name.className = 'fabb-reach-name';
           name.textContent = row.label;
-          const group = document.createElement('div');
-          group.className = 'agent-seg';
-          group.setAttribute('role', 'radiogroup');
-          group.setAttribute('aria-label', row.label);
-          const current = chosen.get(row.key) ?? 'none';
-          for (const [access, text] of [['none', 'none'], ['read', 'read'], ['write', 'read & write'], ['share', 'full access & sharing']]) {
-            const option = document.createElement('button');
-            option.type = 'button';
-            option.setAttribute('role', 'radio');
-            option.setAttribute('aria-checked', String(access === current));
-            option.dataset.access = access;
-            option.textContent = text;
-            option.disabled = !row.synced;
-            group.append(option);
-          }
-          line.append(name, group);
-          if (!row.synced) {
-            const why = document.createElement('small');
-            why.className = 'agent-space-why';
-            why.textContent = 'Not synced. Sync it to share it with an agent.';
-            line.append(why);
+          line.append(disc, name);
+          if (row.synced) {
+            const group = document.createElement('div');
+            group.className = 'fabb-roles';
+            group.setAttribute('role', 'radiogroup');
+            group.setAttribute('aria-label', row.label);
+            const current = chosen.get(row.key) ?? 'none';
+            for (const access of ['none', 'read', 'write', 'share']) {
+              const label = document.createElement('label');
+              const radio = document.createElement('input');
+              radio.type = 'radio';
+              radio.name = `space-access-${row.key}`;
+              radio.dataset.access = access;
+              radio.checked = access === current;
+              label.append(radio, access);
+              group.append(label);
+            }
+            line.append(group);
+          } else {
+            disc.dataset.state = 'hollow';
+            const state = document.createElement('span');
+            state.className = 'fabb-reach-state';
+            state.textContent = 'local only';
+            const why = document.createElement('p');
+            why.className = 'fabb-reach-why';
+            why.textContent = 'Sync it in the Tonk app to share it with an agent.';
+            line.append(state, why);
           }
           list.append(line);
         }
+        self.agentCount();
       }
-    agent-access: |
-      (self, option) => {
-        for (const other of option.parentElement.children) other.setAttribute('aria-checked', String(other === option));
+    agent-count: |
+      (self) => {
+        const count = self.querySelectorAll('[data-agent-spaces] input:checked:not([data-access="none"])').length;
+        const zero = self.agentChosen() ? 'reconnect agent' : 'connect to its own space';
+        self.text('[data-agent-approve]', count ? `connect to ${count} ${count === 1 ? 'space' : 'spaces'}` : zero);
       }
     agent-approve: |
       (self) => {
         const request = self.agentRequest();
-        if (!request) return;
+        if (!request || self._agentAsked === request) return;
         const name = (self.querySelector('[data-agent-name]')?.value ?? '').trim();
         const agent = self.agentChosen();
-        const spaces = [...self.querySelectorAll('.agent-space')]
-          .map((row) => ({ key: row.dataset.key, access: row.querySelector('[aria-checked="true"]:not(:disabled)')?.dataset.access }))
+        const spaces = [...self.querySelectorAll('[data-agent-spaces] [data-key]')]
+          .map((row) => ({ key: row.dataset.key, access: row.querySelector('input:checked')?.dataset.access }))
           .filter((space) => ['read', 'write', 'share'].includes(space.access));
-        const summaries = self.querySelectorAll('[data-agent-summary]');
-        for (const summary of summaries) {
-          summary.replaceChildren();
-          const rows = spaces.length ? spaces : [{ none: true }];
-          for (const space of rows) {
-            const row = document.createElement('div');
-            row.className = 'agent-row';
-            const k = document.createElement('span');
-            k.className = 'k';
-            const v = document.createElement('span');
-            v.className = 'v';
-            if (space.none) { k.textContent = 'can reach'; v.textContent = 'its own space'; }
-            else {
-              k.textContent = self.querySelector(`.agent-space[data-key="${CSS.escape(space.key)}"] .agent-space-name`)?.textContent ?? space.key;
-              v.textContent = space.access === 'share' ? 'full space access, including making passlinks' : space.access === 'write' ? 'read & write' : 'read';
-            }
-            row.append(k, v);
-            summary.append(row);
-          }
-        }
-        self.agentStep('passkey');
+        self.querySelector('[data-agent-cancelled]').hidden = true;
         self._agentAsked = request;
         self._agentReusing = Boolean(agent);
         self._agentSpaces = spaces.length;
+        self.agentStep('working');
+        self.agentPhase('passkey', spaces.length);
         // The worker asks this page's top document for the passkey; the
         // ceremony row reports how it goes, and the top page goes on to
         // the app's callback when it is done.
@@ -7484,7 +7707,7 @@ element!: &account-settings
       (self) => {
         const request = self.agentRequest();
         if (!request) return;
-        for (const button of self.querySelectorAll('[data-agent-approval] button')) button.disabled = true;
+        for (const button of self.querySelectorAll('[data-agent-panel]:not([hidden]) button')) button.disabled = true;
         self.api('/api/agent/deny', { request }).then((response) => {
           window.tonk?.navigate?.(response.redirect);
         }).catch((error) => self.agentError(self.agentReason(error)));
@@ -7510,10 +7733,15 @@ element!: &account-settings
         // Done waits here: the worker answers the top page's passkey
         // handoff with the app's callback, and this page goes with it.
         else if (state === 'done') self.agentStep('done');
-        else if (state === 'refused') self.agentStep('spaces');
-        else if (state === 'failed') self.agentError(/expired|another browser/i.test(detail)
-          ? 'This connection request expired. Nothing was granted. Start connecting again from your app.'
-          : `Connecting the agent did not finish: ${detail}`);
+        else if (state === 'refused') {
+          self._agentAsked = null;
+          self.agentStep('spaces');
+          self.querySelector('[data-agent-cancelled]').hidden = false;
+        }
+        else if (state === 'failed') {
+          if (/expired|another browser/i.test(detail)) self.agentError('Nothing was granted. Start connecting again from your app.', 'this request expired');
+          else self.agentError(`Connecting the agent did not finish: ${detail}`);
+        }
       }
     # Opening the account sheet puts focus on your name, once per opening,
     # except on a touch screen, where a keyboard would cover the sheet.
@@ -7797,8 +8025,8 @@ element!: &account-settings
         const note = self.querySelector('[data-passkeys-note]');
         const count = self.querySelectorAll('.passkey-list .hub-item').length;
         const text = count === 1
-          ? 'This is your only passkey, so it can’t be removed. Add another first.'
-          : 'A passkey takes the place of a password. It can live on a device, in a browser profile or in a password manager.';
+          ? 'This is your only passkey. Add another for a second way to sign in.'
+          : 'Your device, browser or password manager stores your passkey.';
         if (note && note.textContent !== text) note.textContent = text;
       }
     # The name saves when you leave the field or press Enter. Empty, it
@@ -8139,10 +8367,6 @@ element!: &account-settings
             self.agentStep('agent');
           } else if (hit('[data-agent-close]')) {
             window.tonk?.navigate?.('/');
-          } else if (hit('.agent-opt')) {
-            self.agentPick(event.target.closest('.agent-opt'));
-          } else if (hit('.agent-seg [role="radio"]')) {
-            self.agentAccess(event.target.closest('[role="radio"]'));
           }
         });
         // The name saves when you leave the field: its own form, sent.
@@ -8150,6 +8374,8 @@ element!: &account-settings
           if (event.target.matches?.('[data-settings-name]')) event.target.dataset.was ??= event.target.value.trim();
         });
         self.addEventListener('change', (event) => {
+          if (event.target.matches?.('[data-agent-key]')) self.agentPick();
+          if (event.target.matches?.('[data-agent-spaces] input')) self.agentCount();
           if (event.target.matches?.('[data-settings-name]')) event.target.form?.requestSubmit();
         });
         // The name's error clears as it is typed.
@@ -8757,6 +8983,9 @@ element!: &command-palette
         self.__keys = null;
         self.__asked = null;
         if (self.__list) self.__list.remove();
+        if (self.__following) self.__following.cancel().catch(() => {});
+        self.__following = null;
+        self.clear();
       }
     summon: |
       (self) => {
@@ -8823,6 +9052,15 @@ element!: &command-palette
             tonk-fab > ol.command-suggestions .kind { font-size: 12px; opacity: .7; }
             tonk-fab > ol.command-suggestions .text::before { content: '“'; opacity: .6; }
             tonk-fab > ol.command-suggestions .text::after { content: '”'; opacity: .6; }
+            tonk-fab > .command-status-line { display: flex; flex-wrap: wrap; align-items: baseline;
+              column-gap: 10px; margin: 0; min-height: 44px; box-sizing: border-box; padding: 11px 20px;
+              font: 400 17px/1.3 'IBM Plex Sans Condensed', 'Arial Narrow', sans-serif; cursor: pointer;
+              box-shadow: inset 0 1px 0 color-mix(in srgb, currentColor 22%, transparent); }
+            tonk-fab > .command-status-line .said { font-weight: 600; }
+            tonk-fab > .command-status-line .case { opacity: .75; }
+            tonk-fab > .command-status-line[data-case="failed"] .case,
+            tonk-fab > .command-status-line[data-case="aborted"] .case,
+            tonk-fab > .command-status-line[data-case="unhandled"] .case { opacity: 1; }
           </style>
           <span class="prompt" aria-hidden="true">&rsaquo;</span>
           <input type="text" role="combobox" aria-autocomplete="both" aria-controls="command-suggestions"
@@ -9229,10 +9467,377 @@ element!: &command-palette
         // Leave command mode first: a command's outcome may be the bar
         // opening one of its own panels (a site request).
         self.dismiss();
+        // Name this run, and stamp it with when it was run and which
+        // command it is: that asks the branch's stack to keep its life on
+        // this entity in `session:` (see `invocation` in this file), which
+        // `follow` shows in the bar.
+        const id = `urn:uuid:${crypto.randomUUID()}`;
+        const claim = JSON.parse(JSON.stringify(proposal.claim));
+        for (const entry of claim.claims || []) {
+          const application = entry.application || {};
+          const concept = ((application.predicate || {}).concept) || {};
+          concept.with = {
+            ...(concept.with || {}),
+            'invoked-at': { the: 'xyz.tonk.command/invoked-at', as: 'Float' },
+            'invoked-concept': { the: 'xyz.tonk.command/concept', as: 'Entity' },
+          };
+          application.parameters = {
+            ...(application.parameters || {}),
+            this: id,
+            'invoked-at': Date.now(),
+            'invoked-concept': proposal.command,
+          };
+        }
+        const said = (proposal.display || []).map((segment) => segment.text).join(' ').trim()
+          || proposal.input || 'command';
+        self.report(said, { case: 'case:sent' });
         try {
-          await window.tonk.transact(proposal.claim, { with: proposal.branch });
+          await window.tonk.transact(claim, { with: proposal.branch });
           self.remember(proposal);
         } catch (error) {
           console.error('<command-palette> run failed', error);
+          self.report(said, { case: 'case:failed', why: 'it could not be sent' });
+          return;
+        }
+        self.follow(said, id, proposal.branch);
+      }
+    follow: |
+      async (self, said, id, branch) => {
+        // Watch this run's invocation until it ends. A newer run takes over
+        // the line, and stops this one.
+        if (self.__following) self.__following.cancel().catch(() => {});
+        const field = (name, as, optional) => ({
+          the: `xyz.tonk.invocation/${name}`, as, cardinality: 'one', in: 'session:',
+          ...(optional ? { optional: true } : {}) });
+        // The words for the state a provider last reported, when it has any.
+        const status = async (state) => {
+          if (!state) return '';
+          const found = await window.tonk.query({
+            predicate: { with: { status: { the: 'xyz.tonk.state/status', as: 'Text', cardinality: 'one', in: 'session:' } } },
+            terms: { this: state, status: { '?': { name: 'status' } } },
+          }, { with: branch }).catch(() => null);
+          const row = (Array.isArray(found) ? found : (found && found.rows) || [])[0];
+          return (row && (row.fields || {}).status) || '';
+        };
+        // Where an invocation got to. A failure says so whatever else came;
+        // an answer or an output (a command a rule handled has only that)
+        // is done; dialog's unhandled is last, since a rule-handled command
+        // is unhandled too.
+        const caseOf = (fields) => {
+          if (fields.failed) return 'case:failed';
+          if (fields.answered || fields.output) return 'case:done';
+          if (fields.unhandled) return 'case:unhandled';
+          return 'case:active';
+        };
+        let reader;
+        try {
+          reader = window.tonk.subscribe({
+            predicate: { with: {
+              invoked: field('invoked', 'Float'),
+              answered: field('answered', 'Entity', true),
+              failed: field('failed', 'Text', true),
+              unhandled: field('unhandled', 'Boolean', true),
+              state: field('state', 'Entity', true),
+              output: field('output', 'Entity', true),
+            } },
+            terms: { this: id, invoked: { '?': { name: 'invoked' } },
+              ...Object.fromEntries(['answered', 'failed', 'unhandled', 'state', 'output']
+                .map((name) => [name, { '?': { name } }])) },
+          }, { with: branch }).getReader();
+          self.__following = reader;
+          self.report(said, { case: 'case:active' });
+          while (self.__following === reader) {
+            const { value, done } = await reader.read();
+            if (done) return;
+            const row = (value || []).find((found) => found.this === id) || (value || [])[0];
+            if (!row) continue;
+            const fields = row.fields || {};
+            const now = caseOf(fields);
+            if (now === 'case:active') {
+              self.report(said, { case: now, why: await status(fields.state) });
+              continue;
+            }
+            self.report(said, { case: now, why: now === 'case:failed' ? String(fields.failed) : '' });
+            return;
+          }
+        } catch (error) {
+          console.warn('<command-palette> not followed', error);
+        } finally {
+          if (reader) reader.cancel().catch(() => {});
+          if (self.__following === reader) self.__following = null;
         }
       }
+    report: |
+      (self, said, { case: now, why = '' }) => {
+        // One line in the bar for the latest run: what was said and where it
+        // got to. A success clears itself shortly after; anything else stays
+        // until it is clicked or the next run replaces it.
+        const fab = self.closest('tonk-fab');
+        if (!fab) return;
+        let line = self.__status;
+        if (!line || !line.isConnected) {
+          line = document.createElement('p');
+          line.className = 'command-status-line';
+          line.setAttribute('slot', 'command-status');
+          line.setAttribute('role', 'status');
+          line.setAttribute('aria-live', 'polite');
+          line.addEventListener('click', () => self.clear());
+          fab.append(line);
+          self.__status = line;
+        }
+        const words = {
+          'case:sent': 'sending…',
+          'case:active': 'working…',
+          'case:done': 'done',
+          'case:failed': 'failed',
+          'case:aborted': 'stopped before it finished',
+          'case:unhandled': 'nothing handled it',
+        };
+        line.dataset.case = now.replace(/^case:/, '');
+        line.textContent = '';
+        const verb = document.createElement('span');
+        verb.className = 'said';
+        verb.textContent = said;
+        const where = document.createElement('span');
+        where.className = 'case';
+        where.textContent = why && now !== 'case:done' ? (now === 'case:active' ? why : `${words[now]}: ${why}`) : words[now] || now;
+        line.append(verb, where);
+        fab.setAttribute('data-command-status', line.dataset.case);
+        clearTimeout(self.__clearing);
+        if (now === 'case:done') self.__clearing = setTimeout(() => self.clear(), 2500);
+      }
+    clear: |
+      (self) => {
+        clearTimeout(self.__clearing);
+        if (self.__status) self.__status.remove();
+        self.__status = null;
+        const fab = self.closest('tonk-fab');
+        if (fab) fab.removeAttribute('data-command-status');
+      }
+
+# invocation-schema:begin
+#
+# Invocations: what became of a command someone ran. Declared identically
+# in `core.yaml` and `profile.yaml`, because a command lands on the branch
+# it was sent to, a space's or the profile's. `rust/tonk-schema/src/
+# invocation.rs` follows this.
+#
+# A command lands in its stack's `control:` layer for one tick, and dialog
+# writes each change in its life there as a `dialog.command/*` row of the
+# command's entity, again for one tick: `answered`, `failed` or
+# `unhandled` once the providers ran, and `progress` when a provider
+# reports some. Nothing keeps them. An invoker that wants to follow a
+# command (the command palette) gives it an entity of its own and stamps
+# it with `xyz.tonk.command/invoked-at` and `xyz.tonk.command/concept`; the
+# rules below copy that command's life into the stack's `session:` layer,
+# where it stays for the session. Never committed, never synced.
+
+# What a followed command carries as it lands: when it was run and which
+# command it is.
+concept!: &command/invoked
+  this: tonk:command/invoked
+  description: A followed command as it lands, in `control:` for one tick.
+  with:
+    at:
+      description: When the invoker ran it, in milliseconds since the epoch, by its own clock.
+      the: xyz.tonk.command/invoked-at
+      as: float:64
+    concept:
+      description: The concept of the command that was run.
+      the: xyz.tonk.command/concept
+      as: entity
+
+# dialog's rows for a command's life, each in `control:` for one tick.
+concept!: &command/answered
+  this: tonk:command/answered
+  description: A provider answered the command; dialog's row, for one tick.
+  with:
+    by:
+      description: The concept whose provider answered it.
+      the: dialog.command/answered
+      as: entity
+      pick: :all
+
+concept!: &command/failed
+  this: tonk:command/failed
+  description: A provider failed the command; dialog's row, for one tick.
+  with:
+    reason:
+      description: Why it failed, in the provider's words.
+      the: dialog.command/failed
+      as: text
+      pick: :all
+
+concept!: &command/unhandled
+  this: tonk:command/unhandled
+  description: No provider claimed the command; dialog's row, for one tick.
+  with:
+    unhandled:
+      description: Always true.
+      the: dialog.command/unhandled
+      as: boolean
+
+concept!: &command/progress
+  this: tonk:command/progress
+  description: A provider said what the command is doing; dialog's row, for one tick.
+  with:
+    state:
+      description: The state it is in, an entity with a `status`.
+      the: dialog.command/progress
+      as: entity
+
+# The invocation: the followed command's life, kept in `session:`.
+concept!: &invocation
+  this: tonk:invocation
+  description: |
+    A command someone ran and follows, on the command's own entity, kept
+    in the stack's `session:` layer for the session.
+  with:
+    invoked:
+      description: When the invoker ran it, in milliseconds since the epoch.
+      the: xyz.tonk.invocation/invoked
+      as: float:64
+      in: "session:"
+    of:
+      description: The concept of the command that was run, whose `status` view renders it.
+      the: xyz.tonk.invocation/of
+      as: entity
+      in: "session:"
+
+concept!: &invocation/answered
+  this: tonk:invocation/answered
+  description: The invocation's command was answered.
+  with:
+    answered:
+      description: The concept whose provider answered it.
+      the: xyz.tonk.invocation/answered
+      as: entity
+      in: "session:"
+
+concept!: &invocation/failed
+  this: tonk:invocation/failed
+  description: The invocation's command failed.
+  with:
+    failed:
+      description: Why it failed, in words a person can be shown.
+      the: xyz.tonk.invocation/failed
+      as: text
+      in: "session:"
+
+concept!: &invocation/unhandled
+  this: tonk:invocation/unhandled
+  description: |
+    No provider claimed the invocation's command. A command a rule handled
+    as it landed is unhandled too, as dialog sees it, and has an `output`
+    its rule wrote.
+  with:
+    unhandled:
+      description: Always true.
+      the: xyz.tonk.invocation/unhandled
+      as: boolean
+      in: "session:"
+
+concept!: &invocation/state
+  this: tonk:invocation/state
+  description: What the invocation's command is doing, as its provider last said.
+  with:
+    state:
+      description: A state entity with a `status`.
+      the: xyz.tonk.invocation/state
+      as: entity
+      in: "session:"
+
+concept!: &invocation/output
+  this: tonk:invocation/output
+  description: What the invocation's command produced, written by its provider or the rule that handled it.
+  with:
+    output:
+      description: The entity the command made or acted on.
+      the: xyz.tonk.invocation/output
+      as: entity
+      in: "session:"
+
+concept!: &state
+  this: tonk:state
+  description: |
+    Something a command can be doing, and the words for it: a provider's
+    progress, such as `status:creating-space`. Kept in `session:`.
+  with:
+    status:
+      description: What it is, in words a person can be shown.
+      the: xyz.tonk.state/status
+      as: text
+      in: "session:"
+
+view!:
+  this: tonk:state
+  show:
+    label: |
+      {status}
+
+concept!: &state/reported
+  this: tonk:state/reported
+  description: |
+    The words a provider gave for a state as it reported it, in
+    `control:` for one tick beside the command's `progress`.
+  with:
+    reported:
+      description: What the state is, in words a person can be shown.
+      the: xyz.tonk.state/reported
+      as: text
+
+rule!:
+  description: A followed command that lands starts its invocation.
+  assert!: invocation
+  when:
+    - assert: command/invoked
+      where: { this: ?this, at: ?invoked, concept: ?of }
+
+rule!:
+  description: A followed command a provider answered says so.
+  assert!: invocation/answered
+  when:
+    - assert: command/answered
+      where: { this: ?this, by: ?answered }
+    - assert: invocation
+      where: { this: ?this, invoked: ?invoked, of: ?of }
+
+rule!:
+  description: A followed command a provider failed says why.
+  assert!: invocation/failed
+  when:
+    - assert: command/failed
+      where: { this: ?this, reason: ?failed }
+    - assert: invocation
+      where: { this: ?this, invoked: ?invoked, of: ?of }
+
+rule!:
+  description: A followed command no provider claimed says so.
+  assert!: invocation/unhandled
+  when:
+    - assert: command/unhandled
+      where: { this: ?this, unhandled: ?unhandled }
+    - assert: invocation
+      where: { this: ?this, invoked: ?invoked, of: ?of }
+
+rule!:
+  description: A followed command keeps the state its provider last reported.
+  assert!: invocation/state
+  when:
+    - assert: command/progress
+      where: { this: ?this, state: ?state }
+    - assert: invocation
+      where: { this: ?this, invoked: ?invoked, of: ?of }
+
+rule!:
+  description: A state a provider reported keeps its words for the session.
+  assert!: state
+  when:
+    - assert: state/reported
+      where: { this: ?this, reported: ?status }
+
+# A command's `status` view, when it declares one, renders its invocation
+# (`view!: this: <command>` with `show: status:`). Whoever lists
+# invocations draws the generic line from the rows above.
+
+# invocation-schema:end

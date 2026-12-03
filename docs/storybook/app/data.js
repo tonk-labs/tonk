@@ -761,6 +761,14 @@ window.STORYBOOK_DATA = {
       "variants": "List/empty; inline/file method source; attribute defaults; re-authoring one method or one default; notation; write flags."
     },
     {
+      "evidence": "Log and restore integration tests; process journey history_checkout_persists_selection_and_keeps_main_intact covers dry-run, persistent selection, query/write/export/status, preserved main and rejected switch.",
+      "gaps": "Termination between branch creation and selection; disk-full retention; concurrent switch after planning.",
+      "group": "Authoring, data, rendering, and transfer",
+      "id": "DATA-13",
+      "title": "Inspect history and check out a saved revision on a new local branch.",
+      "variants": "Revision/concept/entity filters; JSON; dry-run; saved/missing snapshot; current revision; branch list/switch; restart."
+    },
+    {
       "evidence": "Parser/unit and process coverage.",
       "gaps": "Snapshot of every help route, width/color/broken pipe, hidden-command discoverability.",
       "group": "CLI setup and maintenance",
@@ -863,6 +871,14 @@ window.STORYBOOK_DATA = {
       "id": "UI-05",
       "title": "Recover from service-worker or deployment failure; inspect /doctor and copy an agent debug bundle.",
       "variants": "Missing env, wrong origins/DIDs, worker exception, stale cache, no controller, unavailable clipboard."
+    },
+    {
+      "evidence": "Route tests through /transact + /query with the palette's claim shape: a followed rename is answered, a refused one fails with why, a later command keeps the first, an unstamped command leaves no invocation; schema tests that core.yaml and profile.yaml declare the same invocation block and every attribute; markup test for the bar's status slot; library lowering test for tasks.yaml; a manual Playwright run against the PR preview (WEB-19).",
+      "gaps": "No committed real-browser test drives the palette's status line or /console/tasks; invocations never expire and a worker restart forgets them rather than marking them aborted; commands run on the profile are not listed in a space's console.",
+      "group": "Browser shell and runtime",
+      "id": "UI-06",
+      "title": "Run a command from the command palette and see what became of it: the bar says it is working, then done, failed with why, or that nothing handled it; a space with the tasks component lists its recent commands at /console/tasks.",
+      "variants": "Provider succeeds/fails/reports progress; rule-handled (notebook retitle); nothing handles it; palette on a space page or the hub."
     }
   ],
   "schemaVersion": 1,
@@ -1266,6 +1282,24 @@ window.STORYBOOK_DATA = {
       "surface": "browser"
     },
     {
+      "area": "Spaces",
+      "artifact": "app/screens/web-19-command-status.png",
+      "capture": "running product",
+      "id": "WEB-19",
+      "journey_ids": [
+        "UI-06"
+      ],
+      "name": "Command status in the bar",
+      "source_paths": [
+        "rust/tonk-core/assets/library/profile.yaml",
+        "rust/tonk-fab/src/markup.rs",
+        "rust/tonk-worker/src/router/command.rs"
+      ],
+      "status": "captured",
+      "summary": "A command run from the command palette reports in the bar where it got to; a refused one says why instead of vanishing.",
+      "surface": "browser"
+    },
+    {
       "area": "Discovery",
       "artifact": "app/screens/cli-01-help.png",
       "capture": "captured CLI output",
@@ -1439,7 +1473,8 @@ window.STORYBOOK_DATA = {
         "DATA-06",
         "DATA-08",
         "DATA-09",
-        "DATA-12"
+        "DATA-12",
+        "DATA-13"
       ],
       "name": "Concepts, views, and data verbs",
       "source_paths": [
@@ -1449,11 +1484,14 @@ window.STORYBOOK_DATA = {
         "rust/tonk-cli/src/data_ops.rs",
         "rust/tonk-cli/src/elements.rs",
         "rust/tonk-cli/src/render.rs",
+        "rust/tonk-cli/src/log.rs",
+        "rust/tonk-cli/src/restore.rs",
+        "rust/tonk-cli/src/branches.rs",
         "rust/tonk-display/src/registry.rs",
         "rust/tonk-render/src/page/orchestrate.rs"
       ],
       "status": "captured",
-      "summary": "Schema-derived commands expose stable view anchors and entities, then render every matching presentation in browser-equivalent order and frame mode.",
+      "summary": "Schema-derived commands expose stable view anchors and entities, then render every matching presentation in browser-equivalent order and frame mode. History inspection and local historical checkout share this CLI surface; the existing capture predates those commands.",
       "surface": "cli"
     },
     {
@@ -1758,6 +1796,22 @@ window.STORYBOOK_DATA = {
       "id": "LIFE-30",
       "priority": "P1",
       "result": "Focused regressions: it_replaces_obsolete_device_grants_and_repairs_a_repeat, it_repairs_obsolete_grants_when_following_an_existing_root, it_retracts_a_device_grant_added_after_the_branch_was_cached. it_keeps_the_current_device_grant_after_account_hydration also passes against a real local access service: old grant revoked, fresh grant installed, first-hydration and already-hydrated cases, bidirectional remote edits without restart. Live passkey and native callback with this patch remain unverified."
+    },
+    {
+      "claim": "A first sign-in on a browser new to the account says the spaces are arriving, and never draws a half-synced page (Remain in flight, BUG-351).",
+      "device": "fresh-browser + slow link",
+      "file": "verification/accounts.md",
+      "id": "LIFE-31",
+      "priority": "P1",
+      "result": "Browser: it_shows_the_account_arriving_after_a_first_sign_in passes against the dev build and fails without the worker fix with the reported No \\ui\\ view for tonk:site dump. Worker: a_first_contact_never_sends_profile_main_without_its_library, a_profile_stream_waits_out_a_hydration, the_last_navigation_during_a_hydration_wins. CI unverified at the time of writing."
+    },
+    {
+      "claim": "Account dialogs wear settings' palette and sheet in light and dark (Settings presentation decision).",
+      "device": "fresh-browser + both schemes",
+      "file": "verification/accounts.md",
+      "id": "LIFE-32",
+      "priority": "P2",
+      "result": "Browser: it_draws_the_sign_in_page_in_the_schemes_the_hub_does (ground, ink and inline-link ink in both schemes); it_sets_up_a_recovery_phrase_and_signs_in_with_it_in_a_fresh_browser (the phrase card is a centred task sheet). Static: style-boundaries.test.mjs. Dialogs captured in both schemes on the dev build."
     },
     {
       "claim": "Linked browser approves a waiting CLI end to end (Simple case).",
@@ -2400,6 +2454,22 @@ window.STORYBOOK_DATA = {
       "result": "—"
     },
     {
+      "claim": "Historical checkout preserves the original branch and subsequent commands follow the selection (Inventory).",
+      "device": "cli + restart",
+      "file": "verification/cli-spaces-ui.md",
+      "id": "DATA-13",
+      "priority": "P1",
+      "result": "Automated coverage: history_checkout_persists_selection_and_keeps_main_intact and restore integration tests. Process termination during create/switch and storage faults remain unverified."
+    },
+    {
+      "claim": "Writers on one replica each land instead of failing one another: every local writer waits for its branch's turn (Interactions with other systems).",
+      "device": "two-process",
+      "file": "verification/cli-spaces-ui.md",
+      "id": "DATA-14",
+      "priority": "P1",
+      "result": "Automated coverage: concurrent_writers::it_lands_every_concurrent_eval and concurrent_writers::it_lands_a_long_eval_against_back_to_back_short_ones (real binary, separate processes); account_queue::it_waits_for_the_account_branch_while_another_process_writes_it for the account repository's branch; the writers run in-process (TONK_DAEMON=0) and through the profile's daemon (…_through_the_daemon), and concurrent_writers::it_runs_space_commands_through_the_daemon_by_default, …_here_when_the_daemon_is_off, …_leaves_when_idle_unless_leased and …_hands_over_to_a_daemon_of_a_newer_build pin the daemon's path and lifecycle; sync::…::eval_queues_its_push_and_a_later_command_reports_it_failed pins background push. Writers outside the queue remain unverified."
+    },
+    {
       "claim": "Carry/account migrations are idempotent and crash-recoverable (Inventory).",
       "device": "restart",
       "file": "verification/cli-spaces-ui.md",
@@ -2523,7 +2593,7 @@ window.STORYBOOK_DATA = {
   "verificationResults": {
     "blocked": 0,
     "fail": 0,
-    "other": 15,
+    "other": 19,
     "pass": 3,
     "unrun": 107
   },

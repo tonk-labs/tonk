@@ -46,14 +46,14 @@ const PEER = {
 // A guest with a bridge: it opens the bridge, then reports a size.
 const SPEAKS = [{ hello: true }, { wait: 300 }, { type: 'tonk-view-size', height: 180 }];
 
-async function shown({ peer = PEER, guest = SPEAKS, access = granted, extra, context, runtimeFails } = {}) {
+async function shown({ peer = PEER, guest = SPEAKS, access = granted, extra, context, runtimeFails, frames = false } = {}) {
   const provider = await standIn({ peer, guest, runtimeFails });
   const client = standInClient(access);
   const view = await showView({
     client,
     result: result({ remote: `${provider.origin}/ucan/`, ...extra }),
     resource: await relayResource(provider.origin),
-    frames: false,
+    frames,
     shared: false,
     context,
   });
@@ -249,6 +249,20 @@ test('a slow page that speaks is never marked failed', async () => {
   }
 });
 
+test('a guest that speaks but never sizes offers retry and recovers on a late size', async () => {
+  const card = await shown({ guest: [{ hello: true }] });
+  try {
+    const frame = await card.relay();
+    await until(frame, () => document.querySelector('.tonk-failed .tonk-link'), null, 22_000);
+    const guest = frame.childFrames()[0];
+    await guest.evaluate(() => parent.postMessage({ type: 'tonk-view-size', height: 160 }, '*'));
+    await until(frame, () => !document.querySelector('.tonk-failed'));
+    assert.equal(await frame.evaluate(() => document.querySelector('.tonk-view').offsetHeight), 160);
+  } finally {
+    await card.close();
+  }
+});
+
 test('access the space refuses fails the view with its reason', async () => {
   const card = await shown({
     access: { isError: true, content: [{ type: 'text', text: 'This connection does not reach that space.' }] },
@@ -308,7 +322,7 @@ test('the full-screen button asks the agent app, and full screen fills the card 
       'open in tonk ↗',
     );
     await frame.click('#out');
-    await until(frame, () => true);
+    await card.view.waitForRequest('ui/open-link');
     const opened = (await card.view.asked()).filter((ask) => ask.method === 'ui/open-link');
     assert.deepEqual(opened, [
       { method: 'ui/open-link', url: `${card.provider.origin}/space/${SPACE}` },
@@ -338,6 +352,39 @@ test('docked, the card fills its frame and does not offer Tonk', async () => {
     const frame = await card.relay();
     await until(frame, () => document.querySelector('#card').classList.contains('tonk--fill'));
     assert.equal(await frame.evaluate(() => document.querySelector('#out').hidden), true);
+  } finally {
+    await card.close();
+  }
+});
+
+test('space links resolve against the current guest route', async () => {
+  const card = await shown({ guest: SPEAKS, extra: { path: '/notes/one' } });
+  try {
+    const guest = await guestOf(card);
+    await until(guest, () => window.heard.some((m) => m.type === 'ready'));
+    const { context, links } = await guest.evaluate(() => ({
+      context: window.heard.find((m) => m.type === 'ready').context,
+      links: ['/', '/operations', 'two'].map((href) => {
+        const anchor = document.createElement('a');
+        anchor.href = href;
+        return anchor.href;
+      }),
+    }));
+    const base = new URL(context.path, context.origin);
+    assert.deepEqual(links, ['/', '/operations', 'two'].map((href) => new URL(href, base).href));
+  } finally {
+    await card.close();
+  }
+});
+
+test('an unanswered provider frame stays hidden until the fallback guest loads', async () => {
+  const card = await shown({ frames: true });
+  try {
+    const relay = await card.relay();
+    await until(relay, () => document.querySelector('iframe').src.endsWith('/view-frame'));
+    assert.equal(await relay.locator('iframe').isVisible(), false);
+    await until(relay, () => !document.querySelector('.tonk-well').hasAttribute('aria-busy'));
+    assert.equal(await relay.locator('iframe').isVisible(), true);
   } finally {
     await card.close();
   }
@@ -389,6 +436,12 @@ test("Tonk's line and the view follow the agent app's theme", async () => {
     await until(guest, () => window.heard.some((m) => m?.type === 'tonk-mount'));
     const mounted = await guest.evaluate(() => window.heard.find((m) => m?.type === 'tonk-mount'));
     assert.equal(mounted.theme, 'dark');
+    await until(guest, () => window.heard.some((m) => m?.__tonkRuntime === 'inject'));
+    const injectedTheme = await guest.evaluate(() => ({
+      marked: !!document.querySelector('base[data-tonk-space]'),
+      css: window.heard.find((m) => m?.__tonkRuntime === 'inject').spaceCss,
+    }));
+    assert.deepEqual(injectedTheme, { marked: true, css: 'body { color: purple; }' });
     await card.view.changeContext({ theme: 'light' });
     await until(frame, () => document.documentElement.dataset.theme === 'light');
     await until(guest, () => window.heard.some((m) => m?.type === 'tonk-theme' && m.theme === 'light'));
@@ -465,7 +518,7 @@ test('the whole space is a card that opens it in Tonk, with no view and no peer'
       arrow: 'open in tonk ↗',
     });
     await frame.click('#handoff .tonk-btn');
-    await until(frame, () => true);
+    await card.view.waitForRequest('ui/open-link');
     const opened = (await card.view.asked()).filter((ask) => ask.method === 'ui/open-link');
     assert.deepEqual(opened, [{ method: 'ui/open-link', url: link }]);
     assert.ok(!card.provider.served.some((path) => path.startsWith('/view-peer/')), 'no peer starts');
@@ -488,7 +541,7 @@ test('a strip is one line with a link that opens the view in the browser', async
       'img',
     );
     await frame.click('#strip .tonk-link');
-    await until(frame, () => true);
+    await card.view.waitForRequest('ui/open-link');
     const opened = (await card.view.asked()).filter((ask) => ask.method === 'ui/open-link');
     assert.deepEqual(opened, [{ method: 'ui/open-link', url: link }]);
     assert.ok(!card.provider.served.some((path) => path.startsWith('/view-peer/')), 'no peer starts');
@@ -566,5 +619,23 @@ test('inline, a view drops the heading it marks; full screen it keeps it', async
     assert.equal(await shownHeading(), 'block');
   } finally {
     await browser.close();
+  }
+});
+
+test('a confirmed view write announces one receipt and updates agent context', async () => {
+  const receipt = { revision_before: { tree: 'a' }, revision_after: { tree: 'b' }, commits: { claims: 2 } };
+  const page = await shown({
+    peer: { ...PEER, '/transact': { body: receipt } },
+    guest: [...SPEAKS, { port: { v: 1, type: 'transact', id: 'one', request: { claims: [] } } }],
+  });
+  try {
+    await page.view.waitForRequest('ui/update-model-context');
+    const frame = await page.relay();
+    assert.equal(await frame.locator('#line .tonk-receipt').textContent(), 'you edited Packing list');
+    const updates = (await page.view.asked()).filter(request => request.method === 'ui/update-model-context');
+    assert.equal(updates.length, 1);
+    assert.ok(updates[0].params.content[0].text.includes(SPACE));
+  } finally {
+    await page.close();
   }
 });

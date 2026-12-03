@@ -952,6 +952,12 @@ fn authorize_url(origin: &RequestOrigin, handle: &str) -> Result<url::Url, TonkW
         .map_err(failure)
 }
 
+fn other_browser() -> TonkWorkerError {
+    TonkWorkerError::Forbidden(
+        "Continue in the browser where you opened the connection link. To use this browser, open the original connection link from your app here, or start a new connection from the app.".into(),
+    )
+}
+
 /// An authorization server refusal, worded for the page. A request that
 /// is no longer pending has most likely expired while signing in.
 fn refused(error: super::http::HttpError) -> TonkWorkerError {
@@ -959,14 +965,10 @@ fn refused(error: super::http::HttpError) -> TonkWorkerError {
     match error {
         HttpError::Upstream(failure) if failure.status == 404 || failure.status == 410 => {
             TonkWorkerError::NotFound(
-                "this connection request has expired. Start connecting again from your app."
-                    .into(),
+                "this connection request has expired. Start connecting again from your app.".into(),
             )
         }
-        HttpError::Upstream(failure) if failure.status == 403 => TonkWorkerError::Forbidden(
-            "this connection was started in another browser. Start connecting again from your app here."
-                .into(),
-        ),
+        HttpError::Upstream(failure) if failure.status == 403 => other_browser(),
         error => TonkWorkerError::Internal(format!("the authorization server: {error}")),
     }
 }
@@ -978,7 +980,11 @@ async fn describe_request(
     let response = super::http::get(&authorize_url(origin, handle)?)
         .await
         .map_err(refused)?;
-    serde_json::from_slice(&response.body).map_err(failure)
+    let described: serde_json::Value = serde_json::from_slice(&response.body).map_err(failure)?;
+    if described["can_answer"] == false {
+        return Err(other_browser());
+    }
+    Ok(described)
 }
 
 /// Answer a pending request and return the callback to send the browser

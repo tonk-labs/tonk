@@ -51,6 +51,7 @@ const TREE_INSPECTOR_LIBRARY: &str =
     include_str!("../../tonk-core/assets/library/tree-inspector.yaml");
 const VERSION_CONTROL_LIBRARY: &str =
     include_str!("../../tonk-core/assets/library/version-control.yaml");
+const TASKS_LIBRARY: &str = include_str!("../../tonk-core/assets/library/tasks.yaml");
 
 /// Lower a library document the same way the seed does, asserting it
 /// parses, analyzes with no running system, and lowers to claims. Like
@@ -867,7 +868,7 @@ fn it_builds_a_responsive_hub_collection_with_a_settings_route() {
         "<button class=\"hub-btn hub-btn--main\" type=\"button\" data-new-space data-space-create-open>new space</button>",
         "<hub-collection class=\"hub-rows\"",
         "<div class=\"hub-row space-card\"",
-        "<a class=\"hub-open\" href=\"/space/{subject}\">",
+        "<button type=\"button\" class=\"hub-row-line hub-toggle\" aria-expanded=\"false\" aria-controls=\"body-{subject}\">",
         "<span class=\"hub-name\" title=\"{name}\">{name}</span>",
         "with=\"main@profile:tonk\"",
         "<nav class=\"mobile-nav\"",
@@ -963,7 +964,7 @@ fn it_deals_stable_weighted_frames_from_space_identity() {
         "data-space-subject",
         "const stepDown = { 15: 7, 7: 3, 3: 1, 1: 1 }",
         "--fr-r-mobile",
-        "attributeFilter: ['data-space-subject', 'data-space-thumbnail', 'data-sync-case']",
+        "attributeFilter: ['data-space-subject', 'data-space-thumbnail', 'data-sync-case', 'data-pinned', 'data-opened']",
     ] {
         assert!(
             collection.contains(contract),
@@ -1266,7 +1267,7 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
     assert!(PROFILE_LIBRARY.contains("self.receipt(['changed your name to', name]);"));
     assert!(
         PROFILE_LIBRARY
-            .contains("'This is your only passkey, so it can’t be removed. Add another first.'")
+            .contains("'This is your only passkey. Add another for a second way to sign in.'")
     );
 }
 
@@ -1341,6 +1342,31 @@ fn it_keeps_ready_agent_invites_to_one_primary_action() {
 }
 
 #[dialog_common::test]
+fn agent_consent_uses_the_task_sheet_for_both_steps() {
+    let sheet = PROFILE_LIBRARY
+        .split_once("data-pane=\"agent\" hidden data-agent-approval")
+        .expect("agent approval pane")
+        .1
+        .split_once("</section>")
+        .expect("end of the task sheet")
+        .0;
+    for part in [
+        "class=\"fabb-task-step\" data-agent-counter",
+        "<dl class=\"fabb-ledger\">",
+        "<dt>your account</dt>",
+        "<fieldset class=\"fabb-group\" data-agent-options",
+        "<ul class=\"fabb-reach\" data-agent-spaces",
+        "class=\"fabb-actions\" data-agent-panel=\"agent\"",
+        "class=\"fabb-actions\" data-agent-panel=\"spaces\"",
+    ] {
+        assert!(
+            sheet.contains(part),
+            "missing consent sheet component {part}"
+        );
+    }
+}
+
+#[dialog_common::test]
 fn it_renders_join_refusals_as_neutral_edge_walls() {
     let failure = PROFILE_LIBRARY
         .split("view!:\n  this: tonk:join/failure")
@@ -1360,10 +1386,11 @@ fn it_renders_join_refusals_as_neutral_edge_walls() {
         );
     }
     // The mock's #link-off: a revoked link reads as turned off, not
-    // expired (nothing records an expiry).
+    // expired. The worker can also report a confirmed expiry.
     assert!(failure.contains("heading=\"this passlink was turned off\""));
     assert!(failure.contains("so it can’t be used to join. Ask them for a new one."));
-    assert!(!failure.contains("link expired"));
+    assert!(failure.contains("heading=\"this passlink expired\""));
+    assert!(failure.contains("data-kind={kind}"));
     // A wall is never a dead end for someone signed in (PAGES.md).
     assert!(failure.contains("<a href=\"/\">your spaces</a>"));
     assert!(!failure.contains("edge-field edge-field--settled"));
@@ -1554,6 +1581,12 @@ async fn it_lowers_the_prose_editor_library() {
 #[dialog_common::test]
 async fn it_lowers_the_issue_library() {
     assert_component_library_lowers("issue library (issue.yaml)", "issue.yaml", ISSUE_LIBRARY)
+        .await;
+}
+
+#[dialog_common::test]
+async fn it_lowers_the_tasks_library() {
+    assert_component_library_lowers("tasks library (tasks.yaml)", "tasks.yaml", TASKS_LIBRARY)
         .await;
 }
 
@@ -2191,7 +2224,7 @@ fn it_derives_each_hub_rows_sync_disc_and_no_unrecorded_role() {
     for absent in [
         "concept!: &space/role",
         "data-role-case",
-        "class=\"hub-meta\"",
+        "class=\"hub-role\"",
     ] {
         assert!(
             !PROFILE_LIBRARY.contains(absent),
@@ -2213,15 +2246,14 @@ fn it_derives_each_hub_rows_sync_disc_and_no_unrecorded_role() {
     );
 }
 
-/// A hub row is a link that opens the space; a chevron beside it, a button
-/// of its own, unfolds the space's details in place. Closed, the details
-/// stay in the page, inert and out of the tab order.
+/// A hub row unfolds its details in place; the separate open link requests
+/// a new tab. Closed details stay in the page, inert and out of the tab order.
 #[dialog_common::test]
-fn it_opens_a_hub_space_from_its_row_and_unfolds_details_with_a_chevron() {
+fn it_unfolds_a_hub_row_and_opens_its_space_separately() {
     for contract in [
-        "<a class=\"hub-open\" href=\"/space/{subject}\">",
-        "<button type=\"button\" class=\"hub-toggle\" aria-expanded=\"false\" aria-controls=\"body-{subject}\"",
-        "aria-label=\"links and details of {name}\"",
+        "<button type=\"button\" class=\"hub-row-line hub-toggle\" aria-expanded=\"false\" aria-controls=\"body-{subject}\">",
+        "<a class=\"hub-btn hub-launch\" href=\"/space/{subject}\" target=\"_blank\" rel=\"noopener\"",
+        "aria-label=\"open {name} in a new tab\"",
         "<div class=\"hub-body\" id=\"body-{subject}\" inert>",
     ] {
         assert!(
@@ -2229,7 +2261,7 @@ fn it_opens_a_hub_space_from_its_row_and_unfolds_details_with_a_chevron() {
             "the hub row must carry `{contract}`",
         );
     }
-    // The address is not repeated in the open row: the row is its link.
+    // The panel has a named open link, without repeating the raw address.
     assert!(!PROFILE_LIBRARY.contains("data-space-address"));
     let collection = PROFILE_LIBRARY
         .split("element!: &hub-collection")
@@ -2241,7 +2273,7 @@ fn it_opens_a_hub_space_from_its_row_and_unfolds_details_with_a_chevron() {
         "if (other !== row) self.fold(other, false);",
         // closed details leave the tab order
         "if (body) body.inert = !open;",
-        // Escape folds the open row and hands focus back to its chevron
+        // Escape folds the open row and hands focus back to its button
         "row.querySelector('.hub-toggle')?.focus();",
         // a keyboard press lands at once
         "page.setAttribute('data-still', '');",
@@ -2291,7 +2323,7 @@ fn it_gives_a_receipt_in_the_spaces_line_after_a_change() {
         "<span class=\"hub-receipt\" tabindex=\"-1\" data-hub-receipt hidden></span>",
         "<button class=\"hub-btn\" type=\"button\" data-hub-undo data-wait=\"undoing\" hidden>undo</button>",
         "<div class=\"hub-sr\" role=\"status\" aria-live=\"polite\" data-hub-live></div>",
-        "document.createTextNode(' · by you')",
+        "slot.replaceChildren(...parts);",
         "sheet.querySelector('[data-spaces-line]')?.classList.add('hub-sr');",
         "self.fail('Couldn’t undo that, so the change stays.', pending.run, 'undoing');",
         "self.closest('hub-discover')?.follow?.(id, 'repository-rename', 'renamed',",
@@ -2306,9 +2338,7 @@ fn it_gives_a_receipt_in_the_spaces_line_after_a_change() {
 }
 
 /// An open hub row lists the space's links from what the worker records,
-/// with desktop's rules: the first open link is the default and resets in
-/// place; any other link is removed. No link records a role or an expiry,
-/// so the rows say neither.
+/// using the designated default flag to distinguish reset from removal.
 #[dialog_common::test]
 fn it_lists_a_spaces_links_in_its_open_hub_row() {
     for contract in [
@@ -2317,13 +2347,12 @@ fn it_lists_a_spaces_links_in_its_open_hub_row() {
         "self.api(`${base}/invites`)",
         "member: field('xyz.tonk.membership/member', 'Entity'),",
         "self.api('/api/account/connections')",
-        // The default is the oldest open link, whatever this tab made.
-        "const first = rows.find((row) => row.kind === 'open');",
+        // The service identifies the default independently of list order.
+        "default: invite.isDefault === true",
         "/invites/${encodeURIComponent(target)}/revoke",
         "/api/account/connections/${encodeURIComponent(target)}/revoke",
         "'keep the link', 'reset passlink', true]",
         "new ClipboardItem({ 'text/plain': pending.then(",
-        "'No links yet. Make one to bring someone in.'",
     ] {
         assert!(
             PROFILE_LIBRARY.contains(contract),
@@ -2348,7 +2377,7 @@ fn it_makes_a_new_space_from_an_inline_row_under_the_line() {
         "(inline ? 'Give the space a name.' : 'Enter a name for this space.')",
         ": `You already have a space called ${name.value}.`;",
         // `make space` keeps focus and says `making` only past 400ms.
-        ".map((control) => hub?.waiting?.(control, 'making') ?? (() => {}));",
+        ".map((control) => hub?.waiting?.(control, self.hasAttribute('data-space-duplicate') ? 'duplicating' : 'making') ?? (() => {}));",
         // An error clears as the name is typed.
         "if (error?.textContent) error.textContent = '';",
         "self.closest('hub-discover')?.receipt?.(['made', parameters.name]);",
@@ -2428,7 +2457,7 @@ fn it_draws_a_devices_request_as_the_connect_a_device_task() {
         "<dd data-link-account-cell>\n                          <tonk-display model=\"state:account-link\" view=\"label\">"
     ));
     assert!(PROFILE_LIBRARY.contains(
-        "account-settings [data-link-account-cell]:has([data-account-name]) [data-link-account-email] { display:none; }"
+        "account-settings :is([data-link-account-cell], [data-agent-account-cell]):has([data-account-name]) [data-link-account-email] { display:none; }"
     ));
     // the connected step names the device it connected
     assert!(pane.contains(

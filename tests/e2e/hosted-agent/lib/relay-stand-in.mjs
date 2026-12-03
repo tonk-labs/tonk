@@ -40,7 +40,7 @@ export async function relayResource(origin) {
     contents: [
       {
         text: html,
-        _meta: { ui: { csp: { connectDomains: domains, resourceDomains: [origin] } } },
+        _meta: { ui: { csp: { connectDomains: domains, resourceDomains: [origin], frameDomains: [origin] } } },
       },
     ],
   };
@@ -126,7 +126,7 @@ export async function standIn({ peer = {}, guest = null, runtimeFails = 0 } = {}
         runtimeFailures--;
         return send(503, 'text/plain', 'not now');
       }
-      return send(200, 'application/json', '{"wasm":"","wa":""}');
+      return send(200, 'application/json', '{"wasm":"","wa":"","spaceCss":"body { color: purple; }"}');
     }
     if (pathname === '/worker-guest')
       return send(200, 'text/html', guest ? GUEST(guest) : '<!doctype html><p>silent');
