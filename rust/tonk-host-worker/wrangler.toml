@@ -26,6 +26,17 @@ class_name = "GuestChat"
 tag = "v2-guest-chat"
 new_sqlite_classes = ["GuestChat"]
 
+# One MCP Events subscription each (`mention.created`): what it watches,
+# the connection it reads as, and the memos it has delivered. Offered only
+# where `MCP_EVENTS` is `on`.
+[[durable_objects.bindings]]
+name = "EVENT_SUBSCRIPTION"
+class_name = "EventSubscriptionObject"
+
+[[migrations]]
+tag = "v3-event-subscription"
+new_sqlite_classes = ["EventSubscriptionObject"]
+
 [vars]
 # The access service the writers sync with (`tonk-access-local` locally);
 # the peer syncs at /ucan/.
