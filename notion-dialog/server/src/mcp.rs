@@ -81,7 +81,10 @@ pub async fn handle(app: &App, message: Json) -> Option<Json> {
             if !commands::catalog().iter().any(|c| c.name == name) {
                 return Some(err(&id, -32602, &format!("unknown tool {name}")));
             }
-            match commands::run(app, name, args).await {
+            match crate::model::ORIGIN
+                .scope("mcp".to_string(), commands::run(app, name, args))
+                .await
+            {
                 Ok(result) => ok(
                     &id,
                     json!({
