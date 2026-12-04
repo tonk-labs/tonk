@@ -18,6 +18,11 @@ use crate::order;
 use crate::schema::*;
 use crate::store::{Attrs, Change, Store, entity};
 
+tokio::task_local! {
+    /// Who is running the current command, for change events.
+    pub static ORIGIN: String;
+}
+
 pub fn now_ms() -> i128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -343,8 +348,13 @@ impl App {
         history.1.clear();
     }
 
+    /// Tell listeners a command changed the workspace, and who ran it
+    /// (a browser tab's client id, or `mcp`).
     pub fn notify(&self, command: &str) {
-        let _ = self.events.send(json!({ "command": command }).to_string());
+        let origin = ORIGIN.try_with(Clone::clone).unwrap_or_default();
+        let _ = self
+            .events
+            .send(json!({ "command": command, "origin": origin }).to_string());
     }
 
     pub async fn undo(&self) -> Result<Json> {

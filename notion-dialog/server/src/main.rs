@@ -164,7 +164,17 @@ async fn api(
             }
         }
     };
-    match commands::run(&ctx.app, &command, args).await {
+    let origin = headers
+        .get("x-client")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("web")
+        .chars()
+        .take(64)
+        .collect::<String>();
+    match model::ORIGIN
+        .scope(origin, commands::run(&ctx.app, &command, args))
+        .await
+    {
         Ok(result) => json_response(StatusCode::OK, json!({ "result": result })),
         Err(e) => json_response(
             StatusCode::BAD_REQUEST,

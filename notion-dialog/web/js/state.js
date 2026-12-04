@@ -1,0 +1,115 @@
+// Shared app state and navigation.
+
+import { call, write, flush, flushSync, reportError } from './api.js';
+import { slug } from './util.js';
+
+export const state = {
+  sidebar: null,
+  pageId: null,
+  peekId: null,
+  info: new Map(), // id -> { id, title, icon, type }
+  expanded: new Set(load('expanded', [])),
+  openToggles: new Set(load('toggles', [])),
+};
+
+function load(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+}
+
+export function save(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+
+export function persistSets() {
+  save('expanded', [...state.expanded]);
+  save('toggles', [...state.openToggles]);
+}
+
+export function remember(item) {
+  if (!item?.id) return;
+  const prev = state.info.get(item.id) || {};
+  state.info.set(item.id, { ...prev, ...Object.fromEntries(Object.entries({ id: item.id, title: item.title ?? item.text, icon: item.icon, type: item.type }).filter(([, v]) => v !== undefined)) });
+}
+
+export function rememberTree(nodes) {
+  for (const n of nodes || []) {
+    remember(n);
+    rememberTree(n.children);
+  }
+}
+
+// Navigation -----------------------------------------------------------
+
+const routeListeners = new Set();
+export function onRoute(fn) { routeListeners.add(fn); }
+
+export function parseLocation() {
+  const seg = decodeURIComponent(location.pathname.replace(/^\/+/, '').split('/')[0] || '');
+  const id = seg ? seg.slice(seg.lastIndexOf('-') + 1) : null;
+  const peek = new URLSearchParams(location.search).get('p');
+  return { id, peek };
+}
+
+export async function navigate(id, { replace = false, peek = null } = {}) {
+  await flush();
+  const info = state.info.get(id) || { id };
+  const url = `/${slug(info)}${peek ? `?p=${peek}` : ''}`;
+  if (replace) history.replaceState({}, '', url);
+  else history.pushState({}, '', url);
+  if (id) save('last-page', id);
+  emitRoute();
+}
+
+export function setPeek(id) {
+  const { id: page } = parseLocation();
+  const info = state.info.get(page) || { id: page };
+  const url = `/${slug(info)}${id ? `?p=${id}` : ''}`;
+  history.pushState({}, '', url);
+  emitRoute();
+}
+
+export function emitRoute() {
+  const loc = parseLocation();
+  state.pageId = loc.id;
+  state.peekId = loc.peek;
+  for (const fn of routeListeners) fn(loc);
+}
+
+window.addEventListener('popstate', () => emitRoute());
+
+// Sidebar data ------------------------------------------------------------
+
+const sidebarListeners = new Set();
+export function onSidebar(fn) { sidebarListeners.add(fn); }
+
+export async function refreshSidebar() {
+  try {
+    state.sidebar = await call('get_workspace');
+    rememberTree(state.sidebar.pages);
+    rememberTree(state.sidebar.favorites);
+    for (const fn of sidebarListeners) fn(state.sidebar);
+  } catch (e) {
+    reportError(e);
+  }
+}
+
+// Find a node in the sidebar tree.
+export function findInTree(id, nodes = state.sidebar?.pages || []) {
+  for (const n of nodes) {
+    if (n.id === id) return n;
+    const f = findInTree(id, n.children);
+    if (f) return f;
+  }
+  return null;
+}
+
+// Commands that change things, with a toast on failure.
+export async function act(command, args) {
+  try {
+    flushSync();
+    return await write(command, args);
+  } catch (e) {
+    reportError(e);
+    throw e;
+  }
+}
