@@ -111,7 +111,7 @@ class PageView {
     const p = this.page;
     const titleFocused = this.titleEl && document.activeElement === this.titleEl;
     const readOnly = p.locked || p.trashed;
-    this.root.className = `page ${p.full_width ? 'full-width' : ''} ${p.small_text ? 'small-text' : ''} ${p.font && p.font !== 'default' ? `font-${p.font}` : ''}`;
+    this.root.className = `page ${p.type === 'database' ? 'db-page' : ''} ${p.full_width ? 'full-width' : ''} ${p.small_text ? 'small-text' : ''} ${p.font && p.font !== 'default' ? `font-${p.font}` : ''}`;
     if (!this.inner) {
       this.inner = h('div', { class: 'page-inner' });
       this.root.append(this.inner);
@@ -301,8 +301,9 @@ class PageView {
       for (const prop of p.properties) {
         if (prop.type === 'title') continue;
         const value = p.values?.[prop.id];
-        const valueEl = h('div', { class: `prop-value ${db.isEmpty(value) ? 'empty' : ''} ${db.isReadOnly(prop) || readOnly ? 'readonly' : ''}` });
-        valueEl.append(db.isEmpty(value) && !db.isReadOnly(prop) ? 'Empty' : db.renderValue(prop, value, p.refs || {}, { full: true }));
+        const blank = db.isEmpty(value) && prop.type !== 'checkbox';
+        const valueEl = h('div', { class: `prop-value ${blank ? 'empty' : ''} ${db.isReadOnly(prop) || readOnly ? 'readonly' : ''}` });
+        valueEl.append(blank && !db.isReadOnly(prop) ? 'Empty' : db.renderValue(prop, value, p.refs || {}, { full: true }));
         if (!db.isReadOnly(prop) && !readOnly) {
           valueEl.addEventListener('click', () => db.editValue(valueEl, p.database, { id: p.id, values: p.values }, prop, () => this.refresh()));
         }
