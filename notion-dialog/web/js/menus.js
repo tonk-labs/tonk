@@ -50,6 +50,7 @@ export function popover(anchor, content, opts = {}) {
   const backdrop = opts.modal !== false ? h('div', { class: `backdrop ${opts.dim ? 'dim' : ''}` }) : null;
   const el = h('div', { class: `pop ${opts.class || ''}` }, content);
   if (opts.width) el.style.width = `${opts.width}px`;
+  let lastRect = anchor instanceof Element ? anchor.getBoundingClientRect() : null;
   const entry = {
     el,
     closed: false,
@@ -63,7 +64,13 @@ export function popover(anchor, content, opts = {}) {
       document.removeEventListener('keydown', onKey, true);
       opts.onClose?.();
     },
-    reposition() { if (anchor) place(el, anchor, opts); },
+    // An element anchor can be re-rendered away while the popover is open;
+    // fall back to where it last was.
+    reposition() {
+      if (!anchor) return;
+      if (anchor instanceof Element && anchor.isConnected) lastRect = anchor.getBoundingClientRect();
+      place(el, anchor instanceof Element ? lastRect : anchor, opts);
+    },
   };
   const onKey = (e) => {
     if (stack[stack.length - 1] !== entry) return;
