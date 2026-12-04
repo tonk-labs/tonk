@@ -15,7 +15,7 @@ const GETTING_STARTED: &str = r#"👋 Welcome! This workspace is stored in a **d
 - [ ] Highlight any text and use the menu that pops up to **style** *your* ~~writing~~ `however` <span color="red">you</span> like
 - [ ] See the `⋮⋮` to the left of this checkbox on hover? Click and drag to move this line
 - [ ] Click the `+ New page` button at the bottom of your sidebar to add a new page
-- [ ] Click `Templates` in your sidebar to get started with pre-built pages
+- [ ] Click `Connect an agent` in your sidebar to let an agent work in this workspace too
 
 > [!toggle] This is a toggle block. Click the little triangle to see more useful tips!
     Markdown shortcuts work too: type `# ` for a heading, `- ` for a list, `[] ` for a to-do, `> ` for a quote.
