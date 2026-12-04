@@ -1,0 +1,102 @@
+//! Every attribute the app writes to dialog. One place, so the data is
+//! legible to anyone reading the repository directly.
+
+pub const WORKSPACE: &str = "workspace";
+
+pub const WS_NAME: &str = "notion.workspace/name";
+pub const WS_ICON: &str = "notion.workspace/icon";
+
+pub const TYPE: &str = "notion.block/type";
+pub const PARENT: &str = "notion.block/parent";
+pub const ORDER: &str = "notion.block/order";
+pub const TEXT: &str = "notion.block/text";
+pub const CHECKED: &str = "notion.block/checked";
+pub const LANGUAGE: &str = "notion.block/language";
+pub const ICON: &str = "notion.block/icon";
+pub const URL: &str = "notion.block/url";
+pub const COLOR: &str = "notion.block/color";
+pub const CAPTION: &str = "notion.block/caption";
+pub const TRASHED: &str = "notion.block/trashed";
+pub const CREATED: &str = "notion.block/created";
+pub const EDITED: &str = "notion.block/edited";
+
+pub const COVER: &str = "notion.page/cover";
+pub const COVER_POSITION: &str = "notion.page/cover-position";
+pub const FULL_WIDTH: &str = "notion.page/full-width";
+pub const SMALL_TEXT: &str = "notion.page/small-text";
+pub const FONT: &str = "notion.page/font";
+pub const FAVORITE: &str = "notion.page/favorite";
+pub const LOCKED: &str = "notion.page/locked";
+
+pub const DB_INLINE: &str = "notion.database/inline";
+
+pub const PROP_DATABASE: &str = "notion.property/database";
+pub const PROP_NAME: &str = "notion.property/name";
+pub const PROP_TYPE: &str = "notion.property/type";
+pub const PROP_ORDER: &str = "notion.property/order";
+pub const PROP_OPTIONS: &str = "notion.property/options";
+pub const PROP_FORMAT: &str = "notion.property/format";
+pub const PROP_RELATION: &str = "notion.property/relation";
+pub const PROP_FORMULA: &str = "notion.property/formula";
+
+pub const VIEW_DATABASE: &str = "notion.view/database";
+pub const VIEW_NAME: &str = "notion.view/name";
+pub const VIEW_TYPE: &str = "notion.view/type";
+pub const VIEW_ORDER: &str = "notion.view/order";
+pub const VIEW_CONFIG: &str = "notion.view/config";
+
+pub const CELL_PREFIX: &str = "notion.cell/";
+
+pub const COMMENT_TARGET: &str = "notion.comment/target";
+pub const COMMENT_TEXT: &str = "notion.comment/text";
+pub const COMMENT_CREATED: &str = "notion.comment/created";
+pub const COMMENT_RESOLVED: &str = "notion.comment/resolved";
+
+pub const BLOCK_TYPES: &[&str] = &[
+    "paragraph",
+    "heading_1",
+    "heading_2",
+    "heading_3",
+    "bulleted_list",
+    "numbered_list",
+    "to_do",
+    "toggle",
+    "quote",
+    "callout",
+    "divider",
+    "code",
+    "image",
+    "bookmark",
+    "equation",
+    "table_of_contents",
+    "page",
+    "database",
+];
+
+pub const PROPERTY_TYPES: &[&str] = &[
+    "title",
+    "text",
+    "number",
+    "select",
+    "multi_select",
+    "status",
+    "date",
+    "checkbox",
+    "url",
+    "email",
+    "phone",
+    "relation",
+    "formula",
+    "created_time",
+    "last_edited_time",
+];
+
+pub const VIEW_TYPES: &[&str] = &["table", "board", "list", "gallery", "calendar"];
+
+pub const COLORS: &[&str] = &[
+    "default", "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red",
+];
+
+pub fn cell(property: &str) -> String {
+    format!("{CELL_PREFIX}{property}")
+}
