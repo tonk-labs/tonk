@@ -95,6 +95,11 @@ pub fn matches(prop: &Property, value: &Json, filter: &Json) -> bool {
         "is_not_empty" => return !is_empty(value),
         _ => {}
     }
+    // A filter still waiting for its value keeps every row, as an
+    // incomplete filter does in the UI.
+    if prop.kind != "checkbox" && is_empty(arg) {
+        return true;
+    }
     match prop.kind.as_str() {
         "checkbox" => {
             let want = match arg {
@@ -239,6 +244,25 @@ mod tests {
             formula: None,
             relation: None,
         }
+    }
+
+    #[test]
+    fn it_keeps_every_row_while_a_filter_has_no_value() {
+        assert!(matches(
+            &prop("select"),
+            &json!("Low"),
+            &json!({"op": "equals", "value": ""})
+        ));
+        assert!(matches(
+            &prop("text"),
+            &json!(null),
+            &json!({"op": "contains"})
+        ));
+        assert!(!matches(
+            &prop("select"),
+            &json!("Low"),
+            &json!({"op": "equals", "value": "High"})
+        ));
     }
 
     #[test]

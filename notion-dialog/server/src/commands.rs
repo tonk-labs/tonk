@@ -737,6 +737,18 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(rows["rows"][0]["title"], "B");
+        let status = schema["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "Status")
+            .unwrap()["id"]
+            .clone();
+        assert_eq!(
+            rows["rows"][0]["values"][status.as_str().unwrap()],
+            "Not started",
+            "a new row's status starts at the first to-do option"
+        );
         let double = schema["properties"]
             .as_array()
             .unwrap()

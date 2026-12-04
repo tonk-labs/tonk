@@ -1829,7 +1829,26 @@ impl App {
         if let Some(icon) = args.get("icon").and_then(Json::as_str) {
             changes.push(set(&id, ICON, Value::String(icon.into()))?);
         }
-        let values = args.get("values").cloned().unwrap_or(json!({}));
+        let mut values = args.get("values").cloned().unwrap_or(json!({}));
+        // A status starts at its first to-do option unless one is given.
+        for prop in self.properties(db).await? {
+            let given = values.as_object().is_some_and(|v| {
+                v.keys()
+                    .any(|k| *k == prop.id || k.eq_ignore_ascii_case(&prop.name))
+            });
+            if prop.kind != "status" || given {
+                continue;
+            }
+            let first = prop
+                .options
+                .iter()
+                .find(|o| o["group"].as_str().unwrap_or("todo") == "todo")
+                .or_else(|| prop.options.first())
+                .and_then(|o| o["name"].as_str());
+            if let (Some(name), Some(map)) = (first, values.as_object_mut()) {
+                map.insert(prop.id.clone(), json!(name));
+            }
+        }
         let (vals, opts) = self.value_changes(db, &id, &values).await?;
         changes.extend(vals);
         changes.extend(opts);
