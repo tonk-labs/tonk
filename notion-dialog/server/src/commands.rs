@@ -1,0 +1,796 @@
+//! The one command set. The web UI calls these over `POST /api/<name>`
+//! and MCP clients call the same commands as tools, so anything the UI
+//! does an agent can do.
+
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value as Json, json};
+
+use crate::markdown;
+use crate::model::{App, BlockSpec, Plan};
+use crate::schema::{BLOCK_TYPES, COLORS, PROPERTY_TYPES, VIEW_TYPES, WORKSPACE};
+
+pub struct Command {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub description: String,
+    pub schema: Json,
+    pub read_only: bool,
+    pub destructive: bool,
+}
+
+fn obj(props: Json, required: &[&str]) -> Json {
+    json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
+}
+
+fn block_spec_schema() -> Json {
+    json!({
+        "type": "object",
+        "description": "A block to insert. `children` nest under it (list items, toggle contents, sub-bullets).",
+        "properties": {
+            "id": { "type": "string", "description": "Optional id to give the block (a-z, 0-9, -, _); generated when omitted." },
+            "type": { "type": "string", "enum": BLOCK_TYPES.iter().filter(|t| **t != "database").collect::<Vec<_>>() },
+            "text": { "type": "string", "description": "Inline markdown: **bold**, *italic*, ~~strike~~, `code`, [link](url), <u>underline</u>, <span color=\"red\">color</span>, page mention [Title](page:<id>). For a page block this is its title." },
+            "checked": { "type": "boolean", "description": "to_do only." },
+            "language": { "type": "string", "description": "code only, e.g. rust, javascript, python." },
+            "icon": { "type": "string", "description": "Emoji: callout icon, or a page's icon." },
+            "url": { "type": "string", "description": "image or bookmark URL." },
+            "caption": { "type": "string", "description": "image caption." },
+            "color": { "type": "string", "enum": block_colors() },
+            "children": { "type": "array", "items": { "type": "object" } }
+        },
+        "required": ["type"]
+    })
+}
+
+fn block_colors() -> Vec<String> {
+    let mut out: Vec<String> = COLORS.iter().map(|c| c.to_string()).collect();
+    out.extend(COLORS[1..].iter().map(|c| format!("{c}_background")));
+    out
+}
+
+fn filter_schema() -> Json {
+    json!({
+        "type": "array",
+        "description": "Filters: [{property, op, value}]. property is a name or id. ops: equals, not_equals, contains, not_contains, starts_with, ends_with, gt, gte, lt, lte, before, after, on_or_before, on_or_after, is_empty, is_not_empty. Dates take YYYY-MM-DD or today/tomorrow/yesterday/one_week_ago/one_week_from_now. A list value for select/status means 'is any of'.",
+        "items": { "type": "object", "properties": {
+            "property": { "type": "string" }, "op": { "type": "string" }, "value": {}
+        }, "required": ["property", "op"] }
+    })
+}
+
+fn sort_schema() -> Json {
+    json!({
+        "type": "array",
+        "description": "Sorts, first is primary: [{property, direction: asc|desc}].",
+        "items": { "type": "object", "properties": {
+            "property": { "type": "string" }, "direction": { "type": "string", "enum": ["asc", "desc"] }
+        }, "required": ["property"] }
+    })
+}
+
+fn property_spec_schema() -> Json {
+    json!({
+        "type": "object",
+        "properties": {
+            "name": { "type": "string" },
+            "type": { "type": "string", "enum": PROPERTY_TYPES },
+            "options": { "type": "array", "description": "select, multi_select, status: [{name, color, group?}] or plain names. Status groups: todo, in_progress, complete.", "items": {} },
+            "format": { "type": "string", "description": "number only: number, number_with_commas, percent, dollar, euro, pound, yen." },
+            "formula": { "type": "string", "description": "formula only, e.g. prop(\"Price\") * prop(\"Qty\"). Functions: if, concat, length, lower, upper, contains, replace, round, floor, ceil, abs, min, max, sum, sqrt, pow, empty, format, toNumber, now, today, dateBetween(a, b, unit), year, month, day." },
+            "relation": { "type": "string", "description": "relation only: id of the database whose rows this links to." }
+        },
+        "required": ["type"]
+    })
+}
+
+fn view_config_schema() -> Json {
+    json!({
+        "type": "object",
+        "description": "View settings, merged into the current ones (null removes a key): filters, filter_mode (and|or), sorts, group_by (property id: board), date_property (property id: calendar), hidden (property ids not shown), order (property ids in column order), widths ({property id: px}), wrap (bool), card_preview (none|cover|content: gallery), card_size (small|medium|large), show_empty_groups (bool), group_order (option names).",
+        "properties": {
+            "filters": filter_schema(),
+            "filter_mode": { "type": "string", "enum": ["and", "or"] },
+            "sorts": sort_schema(),
+            "group_by": { "type": ["string", "null"] },
+            "date_property": { "type": ["string", "null"] },
+            "hidden": { "type": "array", "items": { "type": "string" } },
+            "order": { "type": "array", "items": { "type": "string" } },
+            "widths": { "type": "object" },
+            "wrap": { "type": "boolean" },
+            "card_preview": { "type": "string", "enum": ["none", "cover", "content"] },
+            "card_size": { "type": "string", "enum": ["small", "medium", "large"] },
+            "show_empty_groups": { "type": "boolean" },
+            "group_order": { "type": "array", "items": { "type": "string" } }
+        }
+    })
+}
+
+pub fn catalog() -> Vec<Command> {
+    let id = |what: &str| json!({ "type": "string", "description": what });
+    let where_ = |props: &mut Json| {
+        props["after"] = json!({ "type": "string", "description": "Place after this sibling id. Default: at the end." });
+        props["before"] =
+            json!({ "type": "string", "description": "Place before this sibling id." });
+    };
+    let mut create_page = json!({
+        "parent": id("Page (or block) to create it in; omit for the top of the workspace."),
+        "title": { "type": "string" },
+        "icon": { "type": "string", "description": "An emoji." },
+        "cover": { "type": "string", "description": "Image URL, or a gradient name: gradient_1..gradient_8, solid_red, solid_yellow, solid_blue, solid_beige." },
+        "content": { "type": "string", "description": "Page body as markdown (see get_page format=markdown for the dialect)." },
+        "blocks": { "type": "array", "items": block_spec_schema(), "description": "Page body as structured blocks, instead of content." },
+        "id": id("Optional id for the new page.")
+    });
+    where_(&mut create_page);
+    let mut insert = json!({
+        "parent": id("Page or block to insert into. A block's children render nested (inside a toggle, under a list item)."),
+        "blocks": { "type": "array", "items": block_spec_schema() }
+    });
+    where_(&mut insert);
+    let mut append = json!({
+        "parent": id("Page or block to append to."),
+        "markdown": { "type": "string" }
+    });
+    where_(&mut append);
+    let mut move_ = json!({
+        "ids": { "type": "array", "items": { "type": "string" }, "description": "Blocks or pages to move, in order." },
+        "parent": id("New parent: a page, a block, a database (for pages becoming rows), or \"workspace\" for the top level.")
+    });
+    where_(&mut move_);
+    let mut create_db = json!({
+        "parent": id("Page to create it in; omit for the top of the workspace."),
+        "title": { "type": "string" },
+        "icon": { "type": "string" },
+        "inline": { "type": "boolean", "description": "Show the database inside the parent page's content (true) or as its own page (false, default)." },
+        "properties": { "type": "array", "items": property_spec_schema(), "description": "Properties besides the title (called Name unless a {type: title, name} entry renames it)." },
+        "view": { "type": "string", "enum": VIEW_TYPES, "description": "First view. Default table." },
+        "id": id("Optional id for the database.")
+    });
+    where_(&mut create_db);
+    let mut create_row = json!({
+        "database": id("Database id."),
+        "title": { "type": "string" },
+        "icon": { "type": "string" },
+        "values": { "type": "object", "description": "Property values keyed by property name or id. text: string; number: number; select/status: option name (new select options are added); multi_select: list of names; date: \"YYYY-MM-DD\" or {start, end}; checkbox: bool; url/email/phone: string; relation: list of row ids." },
+        "content": { "type": "string", "description": "Row page body as markdown." },
+        "id": id("Optional id for the row.")
+    });
+    where_(&mut create_row);
+
+    let page_fields = json!({
+        "id": id("Page or database id."),
+        "title": { "type": "string" },
+        "icon": { "type": ["string", "null"], "description": "Emoji, or null to remove." },
+        "cover": { "type": ["string", "null"], "description": "Image URL or gradient name, or null to remove." },
+        "cover_position": { "type": "number", "description": "Vertical focus of the cover, 0-100." },
+        "full_width": { "type": "boolean" },
+        "small_text": { "type": "boolean" },
+        "font": { "type": "string", "enum": ["default", "serif", "mono"] },
+        "favorite": { "type": "boolean" },
+        "locked": { "type": "boolean" },
+        "inline": { "type": "boolean", "description": "Databases only." }
+    });
+
+    let cmds = vec![
+        ("get_workspace", "Get workspace", "The sidebar: workspace name, favorites, and every page and database as a nested tree (database rows are left out). Start here to find page ids.".to_string(), obj(json!({}), &[]), true, false),
+        ("get_page", "Get page", "A page with its content. format=json gives the block tree (ids, types, inline-markdown text, children); format=markdown gives the body as markdown. Also returns breadcrumbs, cover, icon, layout flags, comments, backlinks, and, for a database row, its properties and values.".into(),
+            obj(json!({ "id": id("Page id."), "format": { "type": "string", "enum": ["json", "markdown"], "default": "json" } }), &["id"]), true, false),
+        ("get_block", "Get block", "One block with its nested children, and the page containing it.".into(), obj(json!({ "id": id("Block id.") }), &["id"]), true, false),
+        ("search", "Search", "Find pages whose title or content contains the query (case-insensitive). An empty query lists recently edited pages.".into(),
+            obj(json!({ "query": { "type": "string" }, "limit": { "type": "integer", "default": 20 } }), &["query"]), true, false),
+        ("list_trash", "List trash", "Pages and databases in the trash.".into(), obj(json!({}), &[]), true, false),
+        ("get_database", "Get database", "A database's schema: properties (with ids, types, options) and views (with filters, sorts, grouping).".into(), obj(json!({ "id": id("Database id.") }), &["id"]), true, false),
+        ("query_database", "Query database", "Rows of a database with all property values, filtered and sorted by a view (default: the first view) or by filters and sorts given here, which replace the view's.".into(),
+            obj(json!({ "id": id("Database id."), "view": id("View id or name."), "filters": filter_schema(), "filter_mode": { "type": "string", "enum": ["and", "or"] }, "sorts": sort_schema(), "search": { "type": "string", "description": "Only rows whose values contain this text." } }), &["id"]), true, false),
+        ("list_comments", "List comments", "Comments on a page and on its blocks.".into(), obj(json!({ "page": id("Page id.") }), &["page"]), true, false),
+
+        ("create_page", "Create page", "Create a page, optionally with a body given as markdown (content) or blocks. A page inside another page also appears as a block in its content and under it in the sidebar.".into(), obj(create_page, &[]), false, false),
+        ("update_page", "Update page", "Change a page's or database's title, icon, cover, layout (full_width, small_text, font), favorite or locked state. Only the fields given change.".into(), obj(page_fields, &["id"]), false, false),
+        ("insert_blocks", "Insert blocks", "Insert blocks into a page or under a block.".into(), obj(insert, &["parent", "blocks"]), false, false),
+        ("append_markdown", "Append markdown", "Parse markdown into blocks and insert them into a page or block (at the end unless after/before is given).".into(), obj(append, &["parent", "markdown"]), false, false),
+        ("replace_page_content", "Replace page content", "Replace every content block of a page with the markdown given. Child pages and databases in the page are kept.".into(),
+            obj(json!({ "id": id("Page id."), "markdown": { "type": "string" } }), &["id", "markdown"]), false, true),
+        ("update_block", "Update block", "Change a block's text, type (turn into), checked state, language, icon, url, caption or color. Only the fields given change.".into(),
+            obj(json!({
+                "id": id("Block id."),
+                "type": { "type": "string", "enum": BLOCK_TYPES.iter().filter(|t| **t != "database").collect::<Vec<_>>() },
+                "text": { "type": "string", "description": "Inline markdown." },
+                "checked": { "type": "boolean" },
+                "language": { "type": "string" },
+                "icon": { "type": ["string", "null"] },
+                "url": { "type": ["string", "null"] },
+                "caption": { "type": ["string", "null"] },
+                "color": { "type": ["string", "null"], "description": "default, gray, brown, orange, yellow, green, blue, purple, pink, red, or any of those with _background" }
+            }), &["id"]), false, false),
+        ("move_blocks", "Move blocks", "Move blocks or pages to a new parent and position: reorder, indent (move under the previous sibling), outdent, or move a page to another page.".into(), obj(move_, &["ids", "parent"]), false, false),
+        ("delete_blocks", "Delete blocks", "Delete content blocks and everything nested in them. Use trash_page for pages so they can be restored.".into(),
+            obj(json!({ "ids": { "type": "array", "items": { "type": "string" } } }), &["ids"]), false, true),
+        ("duplicate", "Duplicate", "Copy a block, page or database (with its content, properties, views and rows) right after the original.".into(), obj(json!({ "id": id("Block, page or database id.") }), &["id"]), false, false),
+        ("trash_page", "Move to trash", "Move a page or database to the trash. Its sub-pages go with it.".into(), obj(json!({ "id": id("Page or database id.") }), &["id"]), false, false),
+        ("restore_page", "Restore from trash", "Bring a page back from the trash, to its old place or the top of the workspace.".into(), obj(json!({ "id": id("Page id.") }), &["id"]), false, false),
+        ("delete_forever", "Delete forever", "Permanently delete a page that is in the trash, and everything in it.".into(), obj(json!({ "id": id("Page id.") }), &["id"]), false, true),
+
+        ("create_database", "Create database", "Create a database (a collection of pages with properties) as its own page or inline in a page.".into(), obj(create_db, &[]), false, false),
+        ("add_property", "Add property", "Add a property (column) to a database.".into(), {
+            let mut p = property_spec_schema();
+            p["properties"]["database"] = id("Database id.");
+            p["properties"]["after"] = id("Property id to place it after.");
+            p["required"] = json!(["database", "type"]);
+            p
+        }, false, false),
+        ("update_property", "Update property", "Rename a property, change its type (values are converted), replace its options (an option with `previous` renames that option in every row), or move it after another property.".into(), {
+            let mut p = property_spec_schema();
+            p["properties"]["database"] = id("Database id.");
+            p["properties"]["property"] = id("Property id or name.");
+            p["properties"]["after"] = json!({ "type": ["string", "null"], "description": "Property id to move it after; null moves it first." });
+            p["required"] = json!(["database", "property"]);
+            p
+        }, false, false),
+        ("delete_property", "Delete property", "Delete a property and its values from every row.".into(),
+            obj(json!({ "database": id("Database id."), "property": id("Property id or name.") }), &["database", "property"]), false, true),
+        ("create_row", "Create row", "Add a row (a page) to a database with property values.".into(), obj(create_row, &["database"]), false, false),
+        ("update_row", "Update row", "Set property values on a database row. Keys are property names or ids; null clears a value.".into(),
+            obj(json!({ "id": id("Row id."), "values": { "type": "object" } }), &["id", "values"]), false, false),
+        ("add_view", "Add view", "Add a view (table, board, list, gallery, calendar) to a database.".into(),
+            obj(json!({ "database": id("Database id."), "type": { "type": "string", "enum": VIEW_TYPES }, "name": { "type": "string" }, "config": view_config_schema() }), &["database", "type"]), false, false),
+        ("update_view", "Update view", "Rename a view, change its type, or change its filters, sorts, grouping, hidden properties and layout.".into(),
+            obj(json!({ "id": id("View id."), "name": { "type": "string" }, "type": { "type": "string", "enum": VIEW_TYPES }, "config": view_config_schema() }), &["id"]), false, false),
+        ("delete_view", "Delete view", "Delete a view. A database keeps at least one.".into(), obj(json!({ "id": id("View id.") }), &["id"]), false, true),
+
+        ("add_comment", "Add comment", "Comment on a page or a block.".into(), obj(json!({ "target": id("Page or block id."), "text": { "type": "string" } }), &["target", "text"]), false, false),
+        ("update_comment", "Update comment", "Edit, resolve or delete a comment.".into(),
+            obj(json!({ "id": id("Comment id."), "text": { "type": "string" }, "resolved": { "type": "boolean" }, "delete": { "type": "boolean" } }), &["id"]), false, false),
+        ("update_workspace", "Update workspace", "Rename the workspace or change its icon.".into(),
+            obj(json!({ "name": { "type": "string" }, "icon": { "type": ["string", "null"] } }), &[]), false, false),
+        ("undo", "Undo", "Undo the last change (from the UI or an agent).".into(), obj(json!({}), &[]), false, false),
+        ("redo", "Redo", "Redo the last undone change.".into(), obj(json!({}), &[]), false, false),
+        ("batch", "Batch", "Run several write commands in order as one undo step: [{command, args}]. Each sees the writes of the ones before it.".into(),
+            obj(json!({ "commands": { "type": "array", "items": { "type": "object", "properties": { "command": { "type": "string" }, "args": { "type": "object" } }, "required": ["command"] } } }), &["commands"]), false, false),
+    ];
+    cmds.into_iter()
+        .map(
+            |(name, title, description, schema, read_only, destructive)| Command {
+                name,
+                title,
+                description,
+                schema,
+                read_only,
+                destructive,
+            },
+        )
+        .collect()
+}
+
+fn str_arg<'a>(args: &'a Json, key: &str) -> Result<&'a str> {
+    args.get(key)
+        .and_then(Json::as_str)
+        .ok_or_else(|| anyhow!("missing string argument `{key}`"))
+}
+
+fn opt<'a>(args: &'a Json, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(Json::as_str)
+}
+
+fn ids_arg(args: &Json) -> Result<Vec<String>> {
+    match args.get("ids") {
+        Some(Json::Array(a)) => Ok(a
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()),
+        Some(Json::String(s)) => Ok(vec![s.clone()]),
+        _ => bail!("missing argument `ids` (a list of ids)"),
+    }
+}
+
+/// Run `name`. Reads answer directly; writes commit to dialog.
+pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
+    let args = if args.is_null() { json!({}) } else { args };
+    match name {
+        "get_workspace" => app.sidebar().await,
+        "get_page" => {
+            let id = str_arg(&args, "id")?;
+            let markdown = opt(&args, "format") == Some("markdown");
+            let mut page = app.get_page(id, true).await?;
+            if markdown {
+                if let Some(blocks) = page.get("blocks").and_then(Json::as_array) {
+                    page["markdown"] = json!(markdown::export(blocks));
+                }
+                if let Some(obj) = page.as_object_mut() {
+                    obj.remove("blocks");
+                }
+            }
+            Ok(page)
+        }
+        "get_block" => {
+            let id = str_arg(&args, "id")?;
+            let attrs = app.attrs(id).await?;
+            if attrs.is_empty() {
+                bail!("no block {id}");
+            }
+            let mut block = App::block_json(id, &attrs);
+            block["children"] = json!(app.block_tree(id).await?);
+            block["page"] = json!(app.container(id).await?);
+            Ok(block)
+        }
+        "search" => {
+            let limit = args.get("limit").and_then(Json::as_u64).unwrap_or(20) as usize;
+            app.search(opt(&args, "query").unwrap_or(""), limit).await
+        }
+        "list_trash" => app.trash().await,
+        "get_database" => app.get_database(str_arg(&args, "id")?).await,
+        "query_database" => app.query_database(str_arg(&args, "id")?, &args).await,
+        "list_comments" => app.comments_for(str_arg(&args, "page")?).await,
+        "undo" => app.undo().await,
+        "redo" => app.redo().await,
+        "batch" => {
+            let Some(list) = args.get("commands").and_then(Json::as_array) else {
+                bail!("missing argument `commands`");
+            };
+            let mut forward = Vec::new();
+            let mut inverse = Vec::new();
+            let mut results = Vec::new();
+            for item in list {
+                let cmd = str_arg(item, "command")?;
+                if matches!(cmd, "batch" | "undo" | "redo") || is_read(cmd) {
+                    bail!("{cmd} cannot run inside a batch");
+                }
+                let plan = plan(app, cmd, item.get("args").cloned().unwrap_or(json!({})))
+                    .await
+                    .map_err(|e| anyhow!("{cmd}: {e}"))?;
+                results.push(plan.result.clone());
+                let (f, i) = app.commit_plan(plan.changes).await?;
+                forward.extend(f);
+                inverse.splice(0..0, i);
+            }
+            app.record(forward, inverse, None).await;
+            app.notify("batch");
+            Ok(json!({ "results": results }))
+        }
+        _ => {
+            if !catalog().iter().any(|c| c.name == name) {
+                bail!("unknown command {name}");
+            }
+            let plan = plan(app, name, args).await?;
+            app.apply(name, plan).await
+        }
+    }
+}
+
+fn is_read(name: &str) -> bool {
+    catalog().iter().any(|c| c.name == name && c.read_only)
+}
+
+/// Plan a write command: the changes it makes and what it answers.
+pub async fn plan(app: &App, name: &str, args: Json) -> Result<Plan> {
+    match name {
+        "create_page" => {
+            let parent = opt(&args, "parent").unwrap_or(WORKSPACE).to_string();
+            let mut spec = BlockSpec::from_json(&json!({
+                "type": "page",
+                "id": args.get("id"),
+                "text": opt(&args, "title").unwrap_or(""),
+                "icon": args.get("icon"),
+            }))?;
+            spec.children = if let Some(md) = opt(&args, "content") {
+                markdown::import(md)
+            } else if let Some(Json::Array(blocks)) = args.get("blocks") {
+                blocks
+                    .iter()
+                    .map(BlockSpec::from_json)
+                    .collect::<Result<_>>()?
+            } else {
+                Vec::new()
+            };
+            let mut plan = app
+                .plan_insert(&parent, opt(&args, "after"), opt(&args, "before"), &[spec])
+                .await?;
+            let id = plan.result["ids"][0]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            if let Some(cover) = opt(&args, "cover") {
+                let extra = app.plan_cover(&id, cover)?;
+                plan.changes.extend(extra);
+            }
+            plan.result = json!({ "id": id });
+            Ok(plan)
+        }
+        "update_page" => app.plan_update_block(str_arg(&args, "id")?, &args).await,
+        "insert_blocks" => {
+            let Some(Json::Array(blocks)) = args.get("blocks") else {
+                bail!("missing argument `blocks`");
+            };
+            let specs: Vec<BlockSpec> = blocks
+                .iter()
+                .map(BlockSpec::from_json)
+                .collect::<Result<_>>()?;
+            app.plan_insert(
+                str_arg(&args, "parent")?,
+                opt(&args, "after"),
+                opt(&args, "before"),
+                &specs,
+            )
+            .await
+        }
+        "append_markdown" => {
+            let specs = markdown::import(str_arg(&args, "markdown")?);
+            if specs.is_empty() {
+                bail!("the markdown has no blocks");
+            }
+            app.plan_insert(
+                str_arg(&args, "parent")?,
+                opt(&args, "after"),
+                opt(&args, "before"),
+                &specs,
+            )
+            .await
+        }
+        "replace_page_content" => {
+            let id = str_arg(&args, "id")?;
+            let keep = ["page", "database"];
+            let old: Vec<String> = app
+                .children(id)
+                .await?
+                .into_iter()
+                .filter(|(_, a)| {
+                    !matches!(a.get(crate::schema::TYPE), Some(dialog_corpus::Value::String(t)) if keep.contains(&t.as_str()))
+                })
+                .map(|(cid, _)| cid)
+                .collect();
+            let mut plan = if old.is_empty() {
+                Plan::new(Vec::new(), json!({}))
+            } else {
+                app.plan_delete(&old).await?
+            };
+            let specs = markdown::import(str_arg(&args, "markdown")?);
+            if !specs.is_empty() {
+                let insert = app.plan_insert(id, None, None, &specs).await?;
+                plan.changes.extend(insert.changes);
+                plan.result = insert.result;
+            }
+            Ok(plan)
+        }
+        "update_block" => app.plan_update_block(str_arg(&args, "id")?, &args).await,
+        "move_blocks" => {
+            app.plan_move(
+                &ids_arg(&args)?,
+                str_arg(&args, "parent")?,
+                opt(&args, "after"),
+                opt(&args, "before"),
+            )
+            .await
+        }
+        "delete_blocks" => app.plan_delete(&ids_arg(&args)?).await,
+        "duplicate" => app.plan_duplicate(str_arg(&args, "id")?).await,
+        "trash_page" => app.plan_trash(str_arg(&args, "id")?, true).await,
+        "restore_page" => app.plan_trash(str_arg(&args, "id")?, false).await,
+        "delete_forever" => {
+            let id = str_arg(&args, "id")?;
+            let attrs = app.attrs(id).await?;
+            if !matches!(
+                attrs.get(crate::schema::TRASHED),
+                Some(dialog_corpus::Value::Boolean(true))
+            ) {
+                bail!("{id} is not in the trash; trash_page it first");
+            }
+            app.plan_delete(&[id.to_string()]).await
+        }
+        "create_database" => app.plan_create_database(&args).await,
+        "add_property" => {
+            app.plan_add_property(str_arg(&args, "database")?, &args)
+                .await
+        }
+        "update_property" => {
+            app.plan_update_property(
+                str_arg(&args, "database")?,
+                str_arg(&args, "property")?,
+                &args,
+            )
+            .await
+        }
+        "delete_property" => {
+            app.plan_delete_property(str_arg(&args, "database")?, str_arg(&args, "property")?)
+                .await
+        }
+        "create_row" => {
+            let db = str_arg(&args, "database")?;
+            let mut plan = app.plan_create_row(db, &args).await?;
+            if let Some(md) = opt(&args, "content") {
+                let specs = markdown::import(md);
+                let row = plan.result["id"].as_str().unwrap_or_default().to_string();
+                let mut ids = Vec::new();
+                let keys = crate::order::sequence(None, None, specs.len());
+                let now = crate::model::now_ms();
+                for (spec, key) in specs.iter().zip(keys) {
+                    app.spec_changes_pub(spec, &row, key, now, &mut ids, &mut plan.changes)?;
+                }
+            }
+            Ok(plan)
+        }
+        "update_row" => {
+            let values = args
+                .get("values")
+                .cloned()
+                .ok_or_else(|| anyhow!("missing argument `values`"))?;
+            app.plan_update_row(str_arg(&args, "id")?, &values).await
+        }
+        "add_view" => app.plan_add_view(str_arg(&args, "database")?, &args).await,
+        "update_view" => app.plan_update_view(str_arg(&args, "id")?, &args).await,
+        "delete_view" => app.plan_delete_view(str_arg(&args, "id")?).await,
+        "add_comment" => {
+            app.plan_add_comment(str_arg(&args, "target")?, str_arg(&args, "text")?)
+                .await
+        }
+        "update_comment" => app.plan_update_comment(str_arg(&args, "id")?, &args).await,
+        "update_workspace" => app.plan_workspace(&args).await,
+        other => bail!("{other} is not a write command"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+
+    async fn app() -> App {
+        let dir =
+            std::env::temp_dir().join(format!("notion-dialog-test-{}", crate::model::new_id()));
+        App::new(Store::open(dir.to_str().unwrap()).await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn it_dispatches_every_catalog_command() {
+        let app = app().await;
+        for command in catalog() {
+            let err = run(&app, command.name, json!({}))
+                .await
+                .err()
+                .map(|e| e.to_string());
+            if let Some(err) = err {
+                assert!(
+                    !err.contains("unknown command") && !err.contains("is not a write command"),
+                    "{} is listed but not handled: {err}",
+                    command.name
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn it_writes_pages_as_markdown_and_undoes() {
+        let app = app().await;
+        let page = run(
+            &app,
+            "create_page",
+            json!({ "title": "Plan", "content": "# Goals\n- [ ] ship\n    - tests\n" }),
+        )
+        .await
+        .unwrap();
+        let id = page["id"].as_str().unwrap();
+        let md = run(&app, "get_page", json!({ "id": id, "format": "markdown" }))
+            .await
+            .unwrap();
+        assert_eq!(md["markdown"], "# Goals\n\n- [ ] ship\n    - tests\n");
+
+        let json_page = run(&app, "get_page", json!({ "id": id })).await.unwrap();
+        let heading = json_page["blocks"][0]["id"].as_str().unwrap().to_string();
+        run(
+            &app,
+            "update_block",
+            json!({ "id": heading, "text": "Aims" }),
+        )
+        .await
+        .unwrap();
+        run(
+            &app,
+            "update_block",
+            json!({ "id": heading, "text": "Aims!" }),
+        )
+        .await
+        .unwrap();
+        run(&app, "undo", json!({})).await.unwrap();
+        let block = run(&app, "get_block", json!({ "id": heading }))
+            .await
+            .unwrap();
+        assert_eq!(
+            block["text"], "Goals",
+            "typing into one block undoes as one step"
+        );
+        run(&app, "redo", json!({})).await.unwrap();
+        let block = run(&app, "get_block", json!({ "id": heading }))
+            .await
+            .unwrap();
+        assert_eq!(block["text"], "Aims!");
+    }
+
+    #[tokio::test]
+    async fn it_batches_dependent_commands_as_one_undo_step() {
+        let app = app().await;
+        let page = run(
+            &app,
+            "create_page",
+            json!({ "title": "P", "content": "one\ntwo\n" }),
+        )
+        .await
+        .unwrap();
+        let id = page["id"].as_str().unwrap();
+        let blocks = run(&app, "get_page", json!({ "id": id })).await.unwrap()["blocks"].clone();
+        let (one, two) = (
+            blocks[0]["id"].as_str().unwrap(),
+            blocks[1]["id"].as_str().unwrap(),
+        );
+        run(
+            &app,
+            "batch",
+            json!({ "commands": [
+                { "command": "insert_blocks", "args": { "parent": one, "blocks": [{ "id": "kid-1", "type": "paragraph", "text": "child" }] } },
+                { "command": "update_block", "args": { "id": "kid-1", "text": "child!" } },
+                { "command": "move_blocks", "args": { "ids": [two], "parent": one } }
+            ] }),
+        )
+        .await
+        .unwrap();
+        let md = run(&app, "get_page", json!({ "id": id, "format": "markdown" }))
+            .await
+            .unwrap();
+        assert_eq!(md["markdown"], "one\n    child!\n    two\n");
+        run(&app, "undo", json!({})).await.unwrap();
+        let md = run(&app, "get_page", json!({ "id": id, "format": "markdown" }))
+            .await
+            .unwrap();
+        assert_eq!(md["markdown"], "one\n\ntwo\n");
+    }
+
+    #[tokio::test]
+    async fn it_trashes_restores_and_deletes_pages() {
+        let app = app().await;
+        let parent = run(&app, "create_page", json!({ "title": "Parent" }))
+            .await
+            .unwrap();
+        let pid = parent["id"].as_str().unwrap();
+        let child = run(
+            &app,
+            "create_page",
+            json!({ "title": "Child", "parent": pid }),
+        )
+        .await
+        .unwrap();
+        let cid = child["id"].as_str().unwrap();
+        run(&app, "trash_page", json!({ "id": pid })).await.unwrap();
+        let ws = run(&app, "get_workspace", json!({})).await.unwrap();
+        assert_eq!(ws["pages"].as_array().unwrap().len(), 0);
+        let found = run(&app, "search", json!({ "query": "child" }))
+            .await
+            .unwrap();
+        assert_eq!(
+            found.as_array().unwrap().len(),
+            0,
+            "pages under a trashed page are hidden"
+        );
+        run(&app, "restore_page", json!({ "id": pid }))
+            .await
+            .unwrap();
+        let ws = run(&app, "get_workspace", json!({})).await.unwrap();
+        assert_eq!(ws["pages"][0]["children"][0]["id"], cid);
+        assert!(
+            run(&app, "delete_forever", json!({ "id": pid }))
+                .await
+                .is_err()
+        );
+        run(&app, "trash_page", json!({ "id": pid })).await.unwrap();
+        run(&app, "delete_forever", json!({ "id": pid }))
+            .await
+            .unwrap();
+        assert!(app.attrs(cid).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn it_keeps_database_rows_and_views_consistent() {
+        let app = app().await;
+        let db = run(
+            &app,
+            "create_database",
+            json!({ "title": "Tasks", "properties": [{ "name": "Status", "type": "status" }, { "name": "Tags", "type": "multi_select" }, { "name": "Points", "type": "number" }, { "name": "Double", "type": "formula", "formula": "prop(\"Points\") * 2" }] }),
+        )
+        .await
+        .unwrap();
+        let db = db["id"].as_str().unwrap();
+        run(&app, "create_row", json!({ "database": db, "title": "A", "values": { "Status": "Done", "Tags": ["x", "y"], "Points": 3 } })).await.unwrap();
+        run(
+            &app,
+            "create_row",
+            json!({ "database": db, "title": "B", "values": { "Points": "7" } }),
+        )
+        .await
+        .unwrap();
+        assert!(
+            run(
+                &app,
+                "create_row",
+                json!({ "database": db, "values": { "Status": "Bogus" } })
+            )
+            .await
+            .is_err()
+        );
+
+        let schema = run(&app, "get_database", json!({ "id": db }))
+            .await
+            .unwrap();
+        let tags = schema["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "Tags")
+            .unwrap()
+            .clone();
+        assert_eq!(
+            tags["options"].as_array().unwrap().len(),
+            2,
+            "new tags became options"
+        );
+
+        let rows = run(
+            &app,
+            "query_database",
+            json!({ "id": db, "sorts": [{ "property": "Points", "direction": "desc" }] }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rows["rows"][0]["title"], "B");
+        let double = schema["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "Double")
+            .unwrap()["id"]
+            .clone();
+        assert_eq!(
+            rows["rows"][0]["values"][double.as_str().unwrap()].as_f64(),
+            Some(14.0)
+        );
+
+        run(&app, "update_property", json!({ "database": db, "property": "Tags", "options": [{ "name": "ex", "previous": "x" }, { "name": "y" }] })).await.unwrap();
+        let rows = run(&app, "query_database", json!({ "id": db, "filters": [{ "property": "Tags", "op": "contains", "value": "ex" }] })).await.unwrap();
+        assert_eq!(
+            rows["rows"].as_array().unwrap().len(),
+            1,
+            "renaming an option renames its values"
+        );
+
+        let view = run(&app, "add_view", json!({ "database": db, "type": "board" }))
+            .await
+            .unwrap();
+        let schema = run(&app, "get_database", json!({ "id": db }))
+            .await
+            .unwrap();
+        let board = schema["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == view["id"])
+            .unwrap()
+            .clone();
+        assert!(
+            board["config"]["group_by"].is_string(),
+            "a board groups by status"
+        );
+
+        let copy = run(&app, "duplicate", json!({ "id": db })).await.unwrap();
+        let copied = run(&app, "query_database", json!({ "id": copy["id"] }))
+            .await
+            .unwrap();
+        assert_eq!(copied["rows"].as_array().unwrap().len(), 2);
+        let points = copied["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "Points")
+            .unwrap()["id"]
+            .clone();
+        assert_eq!(
+            copied["rows"][0]["values"][points.as_str().unwrap()].as_f64(),
+            Some(3.0),
+            "cells follow the copied properties"
+        );
+    }
+}
