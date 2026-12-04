@@ -1,0 +1,140 @@
+// Entry point: routing, live updates and global shortcuts.
+
+import { connectEvents, onChange, setErrorHandler, flush, write } from './api.js';
+import { mod } from './util.js';
+import { state, onRoute, emitRoute, navigate, refreshSidebar, parseLocation, save } from './state.js';
+import { toast, anyOpen, closeAll } from './menus.js';
+import { initSidebar, highlightActive, revealInTree, createPage } from './sidebar.js';
+import { openSearch } from './dialogs.js';
+import { mountPage, renderTopbar } from './page.js';
+import { syncPeek, peekView } from './peek.js';
+
+let main = null;
+let mainId = null;
+
+setErrorHandler((e) => {
+  console.error(e);
+  toast(String(e?.message || e));
+});
+
+async function showPage(id) {
+  if (id === mainId && main) return;
+  mainId = id;
+  main?.destroy();
+  main = null;
+  const host = document.getElementById('page');
+  host.textContent = '';
+  document.getElementById('scroller').scrollTop = 0;
+  const view = await mountPage(host, id, {
+    onLoad: (page, v) => {
+      if (mainId !== id) return;
+      main = v;
+      renderTopbar(page, v);
+      if (page) {
+        revealInTree(page.breadcrumbs || []);
+        save('last-page', page.id);
+      }
+      highlightActive();
+    },
+  });
+  main = view;
+  if (location.hash.length > 1) setTimeout(() => main?.focusBlock(location.hash.slice(1)), 50);
+}
+
+onRoute(async (loc) => {
+  if (!loc.id) {
+    const last = (() => { try { return JSON.parse(localStorage.getItem('last-page')); } catch { return null; } })();
+    const known = (id) => id && JSON.stringify(state.sidebar?.pages || []).includes(`"${id}"`);
+    const target = known(last) ? last : state.sidebar?.pages?.[0]?.id;
+    if (target) navigate(target, { replace: true });
+    else {
+      renderTopbar(null);
+      document.getElementById('page').textContent = '';
+    }
+    return;
+  }
+  await showPage(loc.id);
+  syncPeek(loc.peek);
+});
+
+// Live updates from other tabs and from agents over MCP.
+let refreshTimer = null;
+let agentTimer = null;
+onChange((ev) => {
+  if (ev.mine) return;
+  if (ev.origin === 'mcp') {
+    const el = document.getElementById('agent-status');
+    if (el) {
+      el.hidden = false;
+      clearTimeout(agentTimer);
+      agentTimer = setTimeout(() => { el.hidden = true; }, 2500);
+    }
+  }
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(refreshAll, 120);
+});
+
+async function refreshAll() {
+  await refreshSidebar();
+  await main?.refresh();
+  await peekView()?.refresh();
+}
+
+async function undoRedo(kind) {
+  await flush();
+  try {
+    const r = await write(kind);
+    if (!(r.undone || r.redone)) toast(kind === 'undo' ? 'Nothing to undo' : 'Nothing to redo');
+  } catch (e) {
+    toast(String(e.message || e));
+  }
+  await refreshAll();
+}
+
+document.addEventListener('app-undo', () => undoRedo('undo'));
+document.addEventListener('focus-block', (e) => main?.focusBlock(e.detail));
+document.addEventListener('sidebar-toggled', () => main?.page && renderTopbar(main.page, main));
+
+document.addEventListener('keydown', (e) => {
+  const m = mod(e);
+  const k = e.key.toLowerCase();
+  const ae = document.activeElement;
+  const nativeField = ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
+  if (m && (k === 'k' || k === 'p') && !e.shiftKey) {
+    if (k === 'k' && ae?.isContentEditable && !window.getSelection().isCollapsed) return;
+    e.preventDefault();
+    closeAll();
+    openSearch();
+    return;
+  }
+  if (m && k === 'z' && !nativeField && !anyOpen()) {
+    e.preventDefault();
+    undoRedo(e.shiftKey ? 'redo' : 'undo');
+    return;
+  }
+  if (m && k === 'y' && !nativeField && !anyOpen()) {
+    e.preventDefault();
+    undoRedo('redo');
+    return;
+  }
+  if (m && e.altKey && k === 'n') { e.preventDefault(); createPage(); return; }
+  if (m && e.shiftKey && k === 'l') {
+    e.preventDefault();
+    const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'light' : 'dark';
+    localStorage.setItem('theme', dark ? 'light' : 'dark');
+    return;
+  }
+  if (m && e.key === '[') { e.preventDefault(); history.back(); return; }
+  if (m && e.key === ']') { e.preventDefault(); history.forward(); }
+}, true);
+
+async function start() {
+  initSidebar();
+  connectEvents((ok) => document.body.classList.toggle('offline', !ok));
+  await refreshSidebar();
+  emitRoute();
+}
+
+start();
+void parseLocation;
