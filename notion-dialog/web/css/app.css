@@ -1068,3 +1068,12 @@ span.comment-mark { background: rgba(255, 212, 0, 0.14); border-bottom: 2px soli
   .sidebar, .topbar, .gutter, .page-head-actions { display: none !important; }
   body { overflow: visible; } .scroller { overflow: visible; }
 }
+
+/* Full-page databases use the whole width, like Notion. */
+.page.db-page .page-inner { max-width: none; padding: 0 96px; }
+@media (max-width: 900px) { .page.db-page .page-inner { padding: 0 24px; } }
+.page.db-page .page-icon { margin-top: 40px; }
+.page.db-page .no-icon .page-head-actions { margin-top: 40px; }
+.g-props > *, .card-props > * { align-self: flex-start; max-width: 100%; }
+.pop > .toolbar { position: static; box-shadow: none; }
+.pop:has(> .toolbar) { min-width: 0; }
