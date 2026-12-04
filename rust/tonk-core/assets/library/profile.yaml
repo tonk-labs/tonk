@@ -1055,7 +1055,7 @@ view!:
               <nav class="hub-directory" aria-label="Directory of {name}">
                 <h4>Space directory</h4>
                 <a class="hub-btn hub-launch" href="/space/{subject}" target="_blank" rel="noopener" aria-label="open {name} in a new tab">Space home<svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5h6v6M5 11l6-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-                <div data-directory-items></div>
+                <space-directory data-directory-items data-space={subject} data-target="_blank"></space-directory>
               </nav>
               <space-links data-space={subject} data-name={name}></space-links>
               <space-actions class="hub-own">
@@ -4778,7 +4778,81 @@ view!:
            The branch panel tells that, so it hides the other one. */
         body:has(.branch-missing) .space-unknown:not(.branch-missing) { display: none; }
         tonk-view:has(> tonk-display[data-state="no-model"]) > tonk-site,
-        tonk-view:has(> tonk-display[data-state="no-model"]) > tonk-fab { display: none; }
+        tonk-view:has(> tonk-display[data-state="no-model"]) > space-nav { display: none; }
+        /* The space's own navigation replaces the floating bar. It has two
+           modes to compare: a tray (a strip on top whose sheet lists the
+           space's documents, one open at a time) and an outline (a rail
+           down the side that keeps the whole space in view). */
+        :root { --space-nav-strip:44px; --space-nav-rail:256px; }
+        :root[data-space-nav="tray"] tonk-site[data-space-preview] > iframe {
+          margin-top:var(--space-nav-strip); height:calc(100dvh - var(--space-nav-strip)) !important; }
+        :root[data-space-nav="outline"] tonk-site[data-space-preview] > iframe {
+          margin-inline-start:var(--space-nav-rail); width:calc(100% - var(--space-nav-rail)) !important; }
+        :root[data-space-nav="outline-closed"] tonk-site[data-space-preview] > iframe {
+          margin-top:var(--space-nav-strip); height:calc(100dvh - var(--space-nav-strip)) !important; }
+        space-nav { --nav-page:#e8e6e4; --nav-card:#f7f6f5; --nav-ink:#38182a; --nav-soft:#5b4953;
+          --nav-rule:rgba(56,24,42,.18); --nav-wash:rgba(56,24,42,.08);
+          font:13px/1.45 'IBM Plex Sans',system-ui,sans-serif; color:var(--nav-ink); }
+        :root.wa-dark space-nav { --nav-page:#161313; --nav-card:#1b1718; --nav-ink:#e2dfdd;
+          --nav-soft:#c8c3bf; --nav-rule:rgba(226,223,221,.2); --nav-wash:rgba(226,223,221,.1); }
+        space-nav a { color:inherit; }
+        space-nav button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+        space-nav :focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
+        space-nav .nav-strip { position:fixed; inset:0 0 auto 0; z-index:5; height:var(--space-nav-strip);
+          display:flex; align-items:center; gap:2px; padding:0 8px; box-sizing:border-box;
+          background:var(--nav-card); border-bottom:1px solid var(--nav-rule); }
+        space-nav .nav-strip > * { min-height:32px; display:inline-flex; align-items:center; padding:0 8px;
+          border-radius:4px; white-space:nowrap; text-decoration:none; }
+        space-nav .nav-strip > :is(a,button):hover { background:var(--nav-wash); }
+        space-nav .nav-sep { padding:0; color:var(--nav-soft); }
+        space-nav .nav-space { font-weight:600; }
+        space-nav .nav-here { min-width:0; overflow:hidden; text-overflow:ellipsis; display:block; line-height:32px; }
+        space-nav .nav-group { color:var(--nav-soft); }
+        space-nav .nav-fill { flex:1; padding:0; }
+        space-nav .nav-mode { color:var(--nav-soft); font-size:12px; }
+        space-nav .nav-sheet { position:fixed; z-index:6; overflow:auto; box-sizing:border-box;
+          background:var(--nav-card); padding:12px 14px 16px; }
+        space-nav .nav-sheet h2 { margin:0 0 6px; font-size:11px; font-weight:600; letter-spacing:.06em;
+          text-transform:uppercase; color:var(--nav-soft); }
+        space-nav[data-mode="tray"] .nav-sheet { top:calc(var(--space-nav-strip) + 6px); left:8px;
+          width:min(360px, calc(100vw - 16px)); max-height:calc(100dvh - var(--space-nav-strip) - 20px);
+          border:1px solid var(--nav-rule); border-radius:6px; box-shadow:0 12px 32px rgba(0,0,0,.18); }
+        space-nav[data-mode="tray"]:not([data-open]) .nav-sheet { display:none; }
+        space-nav[data-mode="outline"] .nav-sheet { top:0; bottom:0; left:0; width:var(--space-nav-rail);
+          border-inline-end:1px solid var(--nav-rule); padding-top:8px; }
+        space-nav[data-mode="outline"]:not([data-closed]) .nav-strip { display:none; }
+        space-nav[data-mode="outline"][data-closed] .nav-sheet { display:none; }
+        space-nav .nav-rail-head { display:flex; align-items:center; gap:4px; margin:0 -6px 10px; }
+        space-nav .nav-rail-head > * { min-height:32px; display:inline-flex; align-items:center; padding:0 6px;
+          border-radius:4px; text-decoration:none; }
+        space-nav .nav-rail-head > :is(a,button):hover { background:var(--nav-wash); }
+        space-nav .nav-rail-head .nav-space { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; display:block; line-height:32px; }
+        space-nav[data-mode="tray"] .nav-rail-head { display:none; }
+        space-nav space-directory ul { list-style:none; margin:0; padding:0; }
+        space-nav space-directory ul ul { margin:2px 0 6px 6px; padding-inline-start:8px;
+          border-inline-start:1px solid var(--nav-rule); }
+        space-nav space-directory li { margin:0; color:var(--nav-soft); overflow-wrap:anywhere; }
+        space-nav space-directory > ul > li { padding:4px 0 2px; }
+        space-nav space-directory a { display:block; padding:4px 8px; margin:0 -8px; border-radius:4px;
+          color:var(--nav-ink); text-decoration:none; }
+        space-nav space-directory ul ul a { margin-inline-start:0; }
+        space-nav space-directory a:hover { background:var(--nav-wash); }
+        space-nav space-directory a[aria-current] { background:var(--nav-ink); color:var(--nav-card); font-weight:600; }
+        space-nav space-directory details { margin:10px 0 0; padding:0; border:0; border-radius:0; background:none; }
+        space-nav space-directory details > summary { display:list-item; list-style:revert; margin:0; padding:4px 0;
+          border:0; background:none; cursor:pointer; color:var(--nav-soft); }
+        space-nav space-directory details > summary::after { content:none; }
+        space-nav space-directory [role=status] { color:var(--nav-soft); margin:6px 0; }
+        @media (max-width:720px) {
+          :root[data-space-nav="outline"] tonk-site[data-space-preview] > iframe {
+            margin-inline-start:0; width:100% !important;
+            margin-top:var(--space-nav-strip); height:calc(100dvh - var(--space-nav-strip)) !important; }
+          space-nav[data-mode="outline"] .nav-strip { display:flex !important; }
+          space-nav[data-mode="outline"]:not([data-open]) .nav-sheet { display:none; }
+          space-nav[data-mode="outline"][data-open] .nav-sheet { display:block; }
+          space-nav[data-mode="outline"] .nav-sheet { top:var(--space-nav-strip); width:min(300px, 86vw);
+            box-shadow:0 12px 32px rgba(0,0,0,.2); }
+        }
       </style>
       <tonk-site data-space-preview with="{space-branch}@{space-repo}" allow="{space-branch}@{space-repo}" path={rest}></tonk-site>
       <tonk-display with="{profile-branch}@profile:tonk" entity={this} model=tonk:space/missing-branch>
@@ -4790,9 +4864,7 @@ view!:
         <span slot="empty" hidden></span>
         <span slot="loading" hidden></span>
       </tonk-display>
-      <tonk-fab with="{profile-branch}@profile:tonk" space={space-repo}>
-        <command-palette slot="command" space={space-repo} branch={space-branch} profile="{profile-branch}@profile:tonk"></command-palette>
-      </tonk-fab>
+      <space-nav data-space={space-repo} data-branch={space-branch} data-current={rest}></space-nav>
       <hub-preferences hidden data-visit={space-repo}></hub-preferences>
       <tonk-display with="{space-branch}@{space-repo}" entity={space-repo} model=tonk:repository view=title>
         <!-- `no-model` is now the absent-space panel below, which sets its
@@ -6365,6 +6437,343 @@ element!: &space-actions
 # provider this account registered as means the hosted copy goes too.
 # The click prepares the row's dialog for that verb and opens it; the
 # dialog's form submits the `space/remove` command the view bound.
+# A space's routes and documents as a nested list of links: the literal
+# routes, the titled documents under each entity route, and the published
+# models under More views. The hub row shows it with links opening new
+# tabs (`data-target`); a space's own navigation (`space-nav`) shows it in
+# place and names the current path (`data-current`), which it marks with
+# `aria-current` and announces as a bubbling `located` event.
+element!: &space-directory
+  description: Lists a space's routes and titled documents as links, marking the current one.
+  method:
+    esc: |
+      (self, text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+    api: |
+      (self, path, body) => {
+        const origin = window.tonk?.context?.origin ?? window.location.origin;
+        const init = body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+        // A read that hangs must not hold the row: it fails, and says so.
+        init.signal = AbortSignal.timeout(30000);
+        return window.fetch(`${origin}${path}`, init).then(async (response) => {
+          const text = await response.text();
+          if (!response.ok) {
+            let message = text;
+            try { message = JSON.parse(text)?.error?.message ?? text; } catch (_) {}
+            throw new Error(message || String(response.status));
+          }
+          return text ? JSON.parse(text) : null;
+        });
+      }
+    # The addresses made in this tab, by invite target.
+    query-fields: |
+      (self, fields) => self.api(`/api/repository/${encodeURIComponent(self.dataset.space)}/branch/${encodeURIComponent(self.dataset.branch || 'main')}/query`, {
+        predicate: { with: fields },
+        terms: Object.fromEntries(['this', ...Object.keys(fields)].map(name => [name, { '?': { name } }]))
+      })
+    # Share the in-flight route read between the directory and link form.
+    directory-data: |
+      (self) => {
+        const field = (the, as, optional) => ({ the, as, cardinality:'one', ...(optional ? { optional:true } : {}) });
+        return self._directoryData ??= Promise.all([
+          self.queryFields({ path:field('xyz.tonk.route/path', 'Text'), concept:field('xyz.tonk.route/concept', 'Entity') }),
+          self.queryFields({ directory:field('xyz.tonk.view/directory', 'Text'), name:field('dialog.meta/name', 'Text', true) })
+        ]).finally(() => { self._directoryData = null; });
+      }
+    directory-html: |
+      (self, routes, views, documents, names = []) => {
+        const esc = value => self.esc(value);
+        const base = '/space/' + encodeURIComponent(self.dataset.space);
+        const target = self.dataset.target ? ` target="${esc(self.dataset.target)}" rel="noopener"` : '';
+        const link = (path, label) => `<a href="${esc(base + path)}"${target}>${esc(label)}</a>`;
+        const sections = new Map();
+        const section = path => {
+          if (!sections.has(path)) sections.set(path, { children:new Map() });
+          return sections.get(path);
+        };
+        const literal = path => path.startsWith('/') && path.slice(1).split('/').every(part =>
+          part && part !== '.' && part !== '..' && !/[{}?#%\\\x00-\x1f]/.test(part));
+        const encoded = path => path.split('/').map(encodeURIComponent).join('/');
+        for (const { fields:{ path, concept } } of routes) {
+          if (literal(path)) section(path).landing = true;
+          const match = path.match(/^(.*)\/\{\*?entity\}$/);
+          if (!match || !literal(match[1]) || !documents.has(concept)) continue;
+          const group = section(match[1]);
+          for (const row of documents.get(concept)) {
+            if (!row.this || row.this === '.' || row.this === '..') continue;
+            group.children.set(encoded(match[1]) + '/' + encodeURIComponent(row.this), row.fields.title || row.this);
+          }
+        }
+        const byName = ([a], [b]) => a.localeCompare(b);
+        const list = items => items.length ? '<ul>' + items.map(item => '<li>' + item + '</li>').join('') + '</ul>' : '';
+        const readable = slug => slug.split('/').map(part => {
+          const words = part.replace(/[-_]+/g, ' ');
+          return words.charAt(0).toUpperCase() + words.slice(1);
+        }).join(' / ');
+        const aliases = new Map();
+        for (const row of [...names].sort((a,b) => a.this.length - b.this.length || a.this.localeCompare(b.this))) {
+          if (row.this.startsWith('id:') && !aliases.has(row.fields.target)) aliases.set(row.fields.target, row.this.slice(3));
+        }
+        const groups = [...sections].sort(byName).map(([path, group]) => {
+          const name = readable(path.slice(1));
+          const children = [...group.children].sort((a,b) => a[1].localeCompare(b[1]) || byName(a,b));
+          return (group.landing ? link(encoded(path), name) : esc(name)) + list(children.map(([url,title]) => link(url,title)));
+        });
+        const models = routes.some(row => row.fields.path === '/{*model}' && row.fields.concept === 'tonk:directory/route')
+          ? views.filter(row => row.this && row.this !== 'tonk:_' && row.this !== '.' && row.this !== '..')
+            .map(row => {
+              const slug = aliases.get(row.this) || (/^(?:tonk|id):/.test(row.this) && row.this.split(':')[1]);
+              return [row.fields.name || (slug && readable(slug)), row.this];
+            }).filter(([name]) => name).sort(byName) : [];
+        // A space's own navigation lists its home first; the hub row has
+        // its own Space home link.
+        if (self.hasAttribute('data-home')) groups.unshift(link('', 'Home'));
+        return list(groups) + (models.length ? '<details><summary>More views</summary>' +
+          list(models.map(([name,model]) => link('/' + encodeURIComponent(model),name))) + '</details>' : '');
+      }
+    load: |
+      async (self) => {
+        const panel = self;
+        if (!self.dataset.space) return;
+        const generation = self._directoryGeneration = (self._directoryGeneration || 0) + 1;
+        panel.setAttribute('aria-busy','true');
+        try {
+          const [routes, views] = await self.directoryData();
+          const dynamic = new Set(routes.filter(row => /\/\{\*?entity\}$/.test(row.fields.path)).map(row => row.fields.concept));
+          const documents = new Map();
+          let partial = false;
+          if (dynamic.size) {
+            const sources = await self.queryFields({ relation:{ the:'xyz.tonk.route-directory/title-relation', as:'Text', cardinality:'one' } });
+            const relations = new Map(sources.map(row => [row.this,row.fields.relation]));
+            // Notebooks installed before the directory declaration.
+            if (!relations.has('tonk:notebook/route')) relations.set('tonk:notebook/route','xyz.tonk.notebook/title');
+            await Promise.all([...dynamic].filter(model => relations.has(model)).map(async model => {
+              try {
+                documents.set(model, await self.queryFields({ title:{ the:relations.get(model), as:'Text', cardinality:'one' } }));
+              } catch (_) { partial = true; }
+            }));
+          }
+          const names = views.length && routes.some(row => row.fields.concept === 'tonk:directory/route')
+            ? await self.queryFields({ target:{ the:'db.name/referent', as:'Entity', cardinality:'one' } }).catch(() => [])
+            : [];
+          if (generation === self._directoryGeneration) {
+            panel.innerHTML = self.directoryHtml(routes,views,documents,names) +
+              (partial ? '<p role="status">Some documents could not be loaded. Reopen the directory to retry.</p>' : '');
+            self.mark();
+          }
+        } catch (_) {
+          if (generation === self._directoryGeneration) panel.innerHTML = '<p role="status">Directory unavailable. Reopen to retry.</p>';
+        } finally {
+          if (generation === self._directoryGeneration) panel.removeAttribute('aria-busy');
+        }
+      }
+    # Mark the link for `data-current` (a decoded path inside the space,
+    # `/` for its home), open the group that holds it, and say where it is.
+    mark: |
+      (self) => {
+        const base = '/space/' + encodeURIComponent(self.dataset.space);
+        const current = self.dataset.current;
+        let found = null;
+        for (const a of self.querySelectorAll('a[href]')) {
+          let path = a.getAttribute('href').slice(base.length) || '/';
+          try { path = decodeURIComponent(path); } catch (_) {}
+          if (current != null && path === current && !found) { found = a; a.setAttribute('aria-current', 'page'); }
+          else a.removeAttribute('aria-current');
+        }
+        for (const details of self.querySelectorAll('details')) if (found && details.contains(found)) details.open = true;
+        self.dispatchEvent(new CustomEvent('located', { bubbles:true, detail:{ link:found } }));
+      }
+    connected: |
+      (self) => { if (self.hasAttribute('data-auto') && !self.childElementCount) self.load(); }
+    attribute-changed: |
+      (self, name) => {
+        if (name === 'data-current') self.mark();
+        if ((name === 'data-space' || name === 'data-branch') && self.hasAttribute('data-auto')) self.load();
+      }
+
+# A space's own navigation, in place of the floating bar. It shows where
+# the person is (the space, the group and the document the current path
+# names, as the space's directory lists them) and how to get elsewhere in
+# the space without the hub. Two modes, so they can be compared:
+#
+# - `tray`: the space is a container of documents opened one at a time. A
+#   strip on top names the space and the open document; the space's name
+#   opens a sheet listing everything else in it.
+# - `outline`: the space is one unit with places in it. A rail down the
+#   side lists the whole directory with the current place marked, so moving
+#   between places keeps the rest in view. It folds to the strip.
+#
+# The mode is kept on the profile (`xyz.tonk.hub/space-nav`), for the comparison.
+element!: &space-nav
+  description: A space's in-place navigation, as a tray or an outline of its directory.
+  method:
+    esc: |
+      (self, text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+    mode: |
+      (self) => window.__tonkSpaceNav === 'outline' ? 'outline' : 'tray'
+    # The guest has an opaque origin, so no localStorage: the mode lives on
+    # the profile, as the hub's sort order does (`hub-preferences`).
+    save-mode: |
+      async (self, mode) => {
+        window.__tonkSpaceNav = mode;
+        try {
+          await window.tonk.ready;
+          await window.tonk.transact({ claims: [{ op: 'assert', application: {
+            predicate: { kind: 'durable', concept: { with: {
+              value: { the: 'xyz.tonk.hub/space-nav', as: 'Text', cardinality: 'one' } } } },
+            parameters: { this: 'tonk:hub', value: mode } } }] }, { with: 'main@profile:tonk' });
+        } catch (error) { console.warn('Could not save the space navigation mode', error); }
+      }
+    load-mode: |
+      async (self) => {
+        if (window.__tonkSpaceNav) return;
+        try {
+          await window.tonk.ready;
+          const found = await window.tonk.query({ predicate: { with: {
+            mode: { the: 'xyz.tonk.hub/space-nav', as: 'Text', cardinality: 'one' } } },
+            terms: { this: 'tonk:hub', mode: { '?': { name: 'mode' } } } }, { with: 'main@profile:tonk' });
+          const mode = (found.rows ?? found)[0]?.fields?.mode;
+          if (!mode || window.__tonkSpaceNav) return;
+          window.__tonkSpaceNav = mode;
+          if (self.isConnected) self.apply();
+        } catch (_) {}
+      }
+    current: |
+      (self) => '/' + String(self.dataset.current || '').replace(/^\/+/, '')
+    build: |
+      (self) => {
+        const esc = value => self.esc(value);
+        const space = self.dataset.space || '';
+        const home = '/space/' + encodeURIComponent(space);
+        self.innerHTML = `
+          <nav class="nav-strip" aria-label="Where you are">
+            <a href="/" aria-label="All spaces" title="All spaces">&#8592;</a>
+            <button type="button" class="nav-space" data-nav-toggle aria-expanded="false" aria-controls="space-nav-sheet"><span data-nav-name>${esc(self._name || 'space')}</span>&#8201;&#9662;</button>
+            <span class="nav-sep" aria-hidden="true">/</span>
+            <span class="nav-here" data-nav-here aria-live="polite"></span>
+            <span class="nav-fill"></span>
+            <button type="button" class="nav-mode" data-nav-mode></button>
+          </nav>
+          <div class="nav-sheet" id="space-nav-sheet">
+            <div class="nav-rail-head">
+              <a href="/" aria-label="All spaces" title="All spaces">&#8592;</a>
+              <a class="nav-space" href="${esc(home)}" data-nav-name>${esc(self._name || 'space')}</a>
+              <button type="button" class="nav-mode" data-nav-mode></button>
+              <button type="button" data-nav-fold aria-label="Fold the outline" title="Fold the outline">&#171;</button>
+            </div>
+            <h2>In this space</h2>
+            <space-directory data-auto data-home></space-directory>
+          </div>`;
+        const directory = self.querySelector('space-directory');
+        directory.dataset.space = space;
+        directory.dataset.branch = self.dataset.branch || 'main';
+        directory.dataset.current = self.current();
+      }
+    apply: |
+      (self) => {
+        const mode = self.mode();
+        self.dataset.mode = mode;
+        const narrow = matchMedia('(max-width:720px)').matches;
+        const root = document.documentElement;
+        root.dataset.spaceNav = mode === 'outline' && (self.hasAttribute('data-closed') || narrow) ? 'outline-closed' : mode;
+        const toggle = self.querySelector('[data-nav-toggle]');
+        toggle?.setAttribute('aria-expanded', self.hasAttribute('data-open') ? 'true' : 'false');
+        for (const button of self.querySelectorAll('[data-nav-mode]')) button.textContent = mode === 'tray' ? 'outline' : 'tray';
+      }
+    # The space's name, from its own repository. Right after a load the
+    # replica may not answer yet, so it asks a few times before giving up.
+    name: |
+      async (self) => {
+        const space = self.dataset.space;
+        if (!space) return;
+        await customElements.whenDefined('space-directory');
+        for (let attempt = 0; attempt < 6 && self.dataset.space === space; attempt++) {
+          try {
+            const rows = await self.querySelector('space-directory').queryFields({ name:{ the:'xyz.tonk.repo/name', as:'Text', cardinality:'one' } });
+            const name = rows.find(row => row.this === space)?.fields?.name;
+            if (name) {
+              self._name = name;
+              for (const el of self.querySelectorAll('[data-nav-name]')) el.textContent = name;
+              return;
+            }
+          } catch (_) {}
+          await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+        }
+      }
+    # Name the place the directory found for the current path: its group,
+    # then itself. A path the directory does not list is named by its path.
+    locate: |
+      (self, link) => {
+        const here = self.querySelector('[data-nav-here]');
+        if (!here) return;
+        const current = self.current();
+        const group = link?.closest('ul')?.closest('li');
+        const groupLink = group && group.firstElementChild?.matches?.('a') ? group.firstElementChild : null;
+        const groupName = group ? (groupLink?.textContent ?? group.firstChild?.textContent ?? '').trim() : '';
+        const name = link ? link.textContent.trim() : current === '/' ? 'Home'
+          : decodeURIComponent(current.slice(1)).replace(/[-_]+/g, ' ');
+        here.innerHTML = groupName && groupName !== name
+          ? `<span class="nav-group">${self.esc(groupName)} / </span>${self.esc(name)}` : self.esc(name);
+        here.title = here.textContent;
+      }
+    connected: |
+      (self) => {
+        if (!self.__wired) {
+          self.__wired = true;
+          self.addEventListener('located', event => self.locate(event.detail?.link));
+          self.addEventListener('click', event => {
+            if (event.target.closest('[data-nav-toggle]')) {
+              self.toggleAttribute('data-open');
+              if (self.dataset.mode === 'outline' && !matchMedia('(max-width:720px)').matches) {
+                self.removeAttribute('data-closed');
+                self.removeAttribute('data-open');
+              }
+              self.apply();
+            } else if (event.target.closest('[data-nav-mode]')) {
+              self.saveMode(self.mode() === 'tray' ? 'outline' : 'tray');
+              self.removeAttribute('data-open');
+              self.removeAttribute('data-closed');
+              self.apply();
+            } else if (event.target.closest('[data-nav-fold]')) {
+              self.setAttribute('data-closed', '');
+              self.removeAttribute('data-open');
+              self.apply();
+            } else if (event.target.closest('space-directory a[href]')) {
+              self.removeAttribute('data-open');
+              self.apply();
+            }
+          });
+          self.__outside = event => {
+            if (self.hasAttribute('data-open') && !self.contains(event.target)) { self.removeAttribute('data-open'); self.apply(); }
+          };
+          self.__key = event => {
+            if (event.key === 'Escape' && self.hasAttribute('data-open')) {
+              self.removeAttribute('data-open'); self.apply(); self.querySelector('[data-nav-toggle]')?.focus();
+            }
+          };
+          self.__resize = () => self.apply();
+        }
+        document.addEventListener('pointerdown', self.__outside);
+        document.addEventListener('keydown', self.__key);
+        window.addEventListener('resize', self.__resize);
+        if (!self.childElementCount) { self.build(); self.name(); }
+        self.apply();
+        self.loadMode();
+      }
+    disconnected: |
+      (self) => {
+        document.removeEventListener('pointerdown', self.__outside);
+        document.removeEventListener('keydown', self.__key);
+        window.removeEventListener('resize', self.__resize);
+        delete document.documentElement.dataset.spaceNav;
+      }
+    attribute-changed: |
+      (self, name) => {
+        const directory = self.querySelector('space-directory');
+        if (!directory) return;
+        if (name === 'data-current') directory.dataset.current = self.current();
+        if (name === 'data-space' || name === 'data-branch') { self._name = null; self.build(); self.apply(); self.name(); }
+      }
+
 # A space's links, in its open hub row: what the worker records for the
 # space (`/invites`), who joined through each (the roster's
 # `xyz.tonk.membership/invitation`) and the agent grants on it
@@ -6425,100 +6834,9 @@ element!: &space-links
         }
         return [...paths].map(([path, name]) => ({ path, name }));
       }
-    query-fields: |
-      (self, fields) => self.api(`/api/repository/${encodeURIComponent(self.dataset.space)}/branch/main/query`, {
-        predicate: { with: fields },
-        terms: Object.fromEntries(['this', ...Object.keys(fields)].map(name => [name, { '?': { name } }]))
-      })
-    # Share the in-flight route read between the directory and link form.
-    directory-data: |
-      (self) => {
-        const field = (the, as, optional) => ({ the, as, cardinality:'one', ...(optional ? { optional:true } : {}) });
-        return self._directoryData ??= Promise.all([
-          self.queryFields({ path:field('xyz.tonk.route/path', 'Text'), concept:field('xyz.tonk.route/concept', 'Entity') }),
-          self.queryFields({ directory:field('xyz.tonk.view/directory', 'Text'), name:field('dialog.meta/name', 'Text', true) })
-        ]).finally(() => { self._directoryData = null; });
-      }
-    directory-html: |
-      (self, routes, views, documents, names = []) => {
-        const esc = value => self.esc(value);
-        const base = '/space/' + encodeURIComponent(self.dataset.space);
-        const link = (path, label) => `<a href="${esc(base + path)}" target="_blank" rel="noopener">${esc(label)}</a>`;
-        const sections = new Map();
-        const section = path => {
-          if (!sections.has(path)) sections.set(path, { children:new Map() });
-          return sections.get(path);
-        };
-        const literal = path => path.startsWith('/') && path.slice(1).split('/').every(part =>
-          part && part !== '.' && part !== '..' && !/[{}?#%\\\x00-\x1f]/.test(part));
-        const encoded = path => path.split('/').map(encodeURIComponent).join('/');
-        for (const { fields:{ path, concept } } of routes) {
-          if (literal(path)) section(path).landing = true;
-          const match = path.match(/^(.*)\/\{\*?entity\}$/);
-          if (!match || !literal(match[1]) || !documents.has(concept)) continue;
-          const group = section(match[1]);
-          for (const row of documents.get(concept)) {
-            if (!row.this || row.this === '.' || row.this === '..') continue;
-            group.children.set(encoded(match[1]) + '/' + encodeURIComponent(row.this), row.fields.title || row.this);
-          }
-        }
-        const byName = ([a], [b]) => a.localeCompare(b);
-        const list = items => items.length ? '<ul>' + items.map(item => '<li>' + item + '</li>').join('') + '</ul>' : '';
-        const readable = slug => slug.split('/').map(part => {
-          const words = part.replace(/[-_]+/g, ' ');
-          return words.charAt(0).toUpperCase() + words.slice(1);
-        }).join(' / ');
-        const aliases = new Map();
-        for (const row of [...names].sort((a,b) => a.this.length - b.this.length || a.this.localeCompare(b.this))) {
-          if (row.this.startsWith('id:') && !aliases.has(row.fields.target)) aliases.set(row.fields.target, row.this.slice(3));
-        }
-        const groups = [...sections].sort(byName).map(([path, group]) => {
-          const name = readable(path.slice(1));
-          const children = [...group.children].sort((a,b) => a[1].localeCompare(b[1]) || byName(a,b));
-          return (group.landing ? link(encoded(path), name) : esc(name)) + list(children.map(([url,title]) => link(url,title)));
-        });
-        const models = routes.some(row => row.fields.path === '/{*model}' && row.fields.concept === 'tonk:directory/route')
-          ? views.filter(row => row.this && row.this !== 'tonk:_' && row.this !== '.' && row.this !== '..')
-            .map(row => {
-              const slug = aliases.get(row.this) || (/^(?:tonk|id):/.test(row.this) && row.this.split(':')[1]);
-              return [row.fields.name || (slug && readable(slug)), row.this];
-            }).filter(([name]) => name).sort(byName) : [];
-        return list(groups) + (models.length ? '<details><summary>More views</summary>' +
-          list(models.map(([name,model]) => link('/' + encodeURIComponent(model),name))) + '</details>' : '');
-      }
-    load-directory: |
-      async (self) => {
-        const panel = self.closest('.hub-row')?.querySelector('[data-directory-items]');
-        if (!panel) return;
-        const generation = self._directoryGeneration = (self._directoryGeneration || 0) + 1;
-        panel.setAttribute('aria-busy','true');
-        try {
-          const [routes, views] = await self.directoryData();
-          const dynamic = new Set(routes.filter(row => /\/\{\*?entity\}$/.test(row.fields.path)).map(row => row.fields.concept));
-          const documents = new Map();
-          let partial = false;
-          if (dynamic.size) {
-            const sources = await self.queryFields({ relation:{ the:'xyz.tonk.route-directory/title-relation', as:'Text', cardinality:'one' } });
-            const relations = new Map(sources.map(row => [row.this,row.fields.relation]));
-            // Notebooks installed before the directory declaration.
-            if (!relations.has('tonk:notebook/route')) relations.set('tonk:notebook/route','xyz.tonk.notebook/title');
-            await Promise.all([...dynamic].filter(model => relations.has(model)).map(async model => {
-              try {
-                documents.set(model, await self.queryFields({ title:{ the:relations.get(model), as:'Text', cardinality:'one' } }));
-              } catch (_) { partial = true; }
-            }));
-          }
-          const names = views.length && routes.some(row => row.fields.concept === 'tonk:directory/route')
-            ? await self.queryFields({ target:{ the:'db.name/referent', as:'Entity', cardinality:'one' } }).catch(() => [])
-            : [];
-          if (generation === self._directoryGeneration) panel.innerHTML = self.directoryHtml(routes,views,documents,names) +
-            (partial ? '<p role="status">Some documents could not be loaded. Reopen the directory to retry.</p>' : '');
-        } catch (_) {
-          if (generation === self._directoryGeneration) panel.innerHTML = '<p role="status">Directory unavailable. Reopen to retry.</p>';
-        } finally {
-          if (generation === self._directoryGeneration) panel.removeAttribute('aria-busy');
-        }
-      }
+    # The space's directory, beside this element in the open row.
+    directory: |
+      (self) => self.closest('.hub-row')?.querySelector('space-directory')
     # Read everything the rows say, then draw them. A failed read says so;
     # it never reads as a space with no links.
     load: |
@@ -6530,7 +6848,7 @@ element!: &space-links
         const field = (the, as, optional) => ({ the, as, cardinality: 'one', ...(optional ? { optional: true } : {}) });
         try {
         const [role, views] = await Promise.all([self.api(`${base}/invite`).catch(() => undefined),
-          self.directoryData().then(([routes, dirs]) => self.views(routes, dirs)).catch(() => null)]);
+          Promise.resolve().then(() => self.directory().directoryData()).then(([routes, dirs]) => self.views(routes, dirs)).catch(() => null)]);
         self._shareRole = role;
         self._views = views;
         if (self._linkKind === 'pass' && !role) self._linkKind = 'view';
@@ -6901,7 +7219,7 @@ element!: &space-links
     # closed row keeps what it read.
     opened: |
       (self) => {
-        self.loadDirectory();
+        self.directory()?.load();
         if (self._rows || self._loading) return;
         self.load();
       }
