@@ -503,6 +503,9 @@ pub async fn list(
             TonkWorkerError::Internal(format!("invitation place query failed: {error:?}"))
         })?;
 
+    let copies = super::passlink_copy::records(&tonk, &subject)
+        .await
+        .unwrap_or_default();
     let mut rows = proved_invitations(session.handle(), &tonk, &subject)
         .await?
         .into_iter()
@@ -519,6 +522,7 @@ pub async fn list(
                 .then(|| invitation.audience.0.to_string().parse().ok())
                 .flatten();
             InvitationSummary {
+                recoverable: copies.iter().any(|copy| copy.this == invitation.this),
                 is_default: defaults.iter().any(|row| {
                     row.this == invitation.subject.0 && row.default_passlink.0 == invitation.this
                 }),
@@ -569,6 +573,7 @@ mod order_tests {
 
     fn row(target: &str, minted_at: Option<u64>) -> InvitationSummary {
         InvitationSummary {
+            recoverable: false,
             is_default: false,
             role: tonk_worker_api::PasslinkRole::Write,
             expires_at: None,

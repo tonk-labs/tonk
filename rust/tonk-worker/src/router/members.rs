@@ -110,6 +110,8 @@ pub(super) async fn retract_member_rows(
         .repository(repo)
         .branch(CONTENT_BRANCH)
         .transaction()
+        .retract(tonk_schema::RosterAccount::new(&membership, true))
+        .retract(tonk_schema::RosterAccount::new(&membership, false))
         .retract(membership.clone());
 
     let roles: Vec<MemberRole> = branch

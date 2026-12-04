@@ -1754,7 +1754,7 @@ self.onfetch = event => {
     // approval page (with its cookie) must reach the browser untouched.
     if (
         path === "/authorize" || path.startsWith("/authorize/") ||
-        path === "/token" || path === "/register" ||
+        path.startsWith("/mcp/lend/") || path === "/token" || path === "/register" ||
         path.startsWith("/.well-known/oauth-")
     ) {
         return;

@@ -526,8 +526,10 @@ async fn perform(
             navigate_reply(&target)
         }
         tonk_worker_api::CustodyIntent::AuthorizeAgent(authorization) => {
-            let target = super::agent_session::authorize(&state, &custodian, authorization).await?;
-            navigate_reply(&target)
+            match super::agent_session::authorize(&state, &custodian, authorization).await? {
+                Some(target) => navigate_reply(&target),
+                None => Ok(js_sys::Object::new().into()),
+            }
         }
         tonk_worker_api::CustodyIntent::RevokeAgent(request) => {
             super::agents::withdraw::authorize(&state, &custodian, request).await
@@ -997,7 +999,6 @@ async fn complete_login(
         tonk.disposition()
     );
     let profile_changed = tonk.disposition() != super::profiles::AccountProfileDisposition::Current;
-    let signed_out = tonk.signed_out().map(str::to_owned);
     let device = tonk.profile.credential().signer().clone();
     let ceremony =
         tonk_identity::ceremony::link_device(root.clone(), device.did(), link.device_name.clone())
@@ -1106,10 +1107,6 @@ async fn complete_login(
         }
         if let Err(error) = crate::router::account::finish_link(&deferred).await {
             log!("login: the account link did not finish: {error}");
-        }
-        // What was made while signed out joins the account signed back in to.
-        if let Some(signed_out) = &signed_out {
-            crate::router::rotation::carry_from(&deferred, signed_out).await;
         }
         stamp_account_linking(&deferred, account_entity, false).await;
         // The page has what it needs; the push follows now rather than
@@ -1358,9 +1355,14 @@ async fn create(
     let dialog_credentials::Signer::Ed25519(root) = root;
 
     let account_did = root.did();
-    let tonk = super::profiles::for_account(state.clone(), &account_did, source)
-        .await
-        .map_err(|error| format!("the account profile could not be selected: {error}"))?;
+    let tonk = super::profiles::for_account_in_space(
+        state.clone(),
+        &account_did,
+        source,
+        creation.space.as_deref(),
+    )
+    .await
+    .map_err(|error| format!("the account profile could not be selected: {error}"))?;
     log!(
         "custody: account profile disposition {:?}",
         tonk.disposition()

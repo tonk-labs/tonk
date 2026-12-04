@@ -336,10 +336,6 @@ async fn finish(
     super::account::finish_link(state)
         .await
         .map_err(|error| format!("the account did not finish linking: {error}"))?;
-    // What was made while signed out joins the account signed back in to.
-    if let Some(signed_out) = tonk.signed_out() {
-        super::rotation::carry_from(state, signed_out).await;
-    }
     if let Err(error) = super::account_state::push_account_main(state).await {
         log!("sign-in-via: the push behind the link did not land: {error}");
     }
@@ -697,7 +693,6 @@ mod store_tests {
     #[dialog_common::test]
     async fn it_restores_the_retained_account_branch_and_local_directory_on_relogin() {
         let (app, state, _lsp) = crate::api_router_with_state(test_state_without_root().await);
-        let space = crate::router::tests::put_repo(&app, "unsynced-space").await;
         let (encoded, _) = delivery_for(75, &state.read().await.profile.did()).await;
         let original = state.read().await.active_branch.clone();
         let selected = adopt(&state, None, decode_delivery(&encoded).unwrap())
@@ -706,6 +701,8 @@ mod store_tests {
         assert_eq!(selected.active_branch, original);
         record_linked_branch(&selected).await;
         drop(selected);
+        // This is an account-local space retained across logout and login.
+        let space = crate::router::tests::put_repo(&app, "unsynced-space").await;
 
         for request in ["return-1", "return-2"] {
             super::super::profiles::sign_out(&state, None)
