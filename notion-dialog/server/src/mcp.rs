@@ -18,7 +18,7 @@ edit single blocks with update_block, insert_blocks, move_blocks and delete_bloc
 - Block text is inline markdown: **bold**, *italic*, ~~strike~~, `code`, [link](url), <u>underline</u>, \
 <span color=\"red\">colored</span>, and page mentions [Title](page:<id>).\n\
 - Databases: get_database for the schema, query_database for rows (filters/sorts by property name), \
-create_row and update_row with values keyed by property name.\n\
+create_row and update_row with values keyed by property name. Rows you read are keyed by property name too.\n\
 - undo reverts the last change, whoever made it.";
 
 pub fn tools() -> Json {
@@ -85,14 +85,17 @@ pub async fn handle(app: &App, message: Json) -> Option<Json> {
                 .scope("mcp".to_string(), commands::run(app, name, args))
                 .await
             {
-                Ok(result) => ok(
-                    &id,
-                    json!({
-                        "content": [{ "type": "text", "text": serde_json::to_string_pretty(&result).unwrap_or_default() }],
-                        "structuredContent": if result.is_object() { result.clone() } else { json!({ "result": result }) },
-                        "isError": false
-                    }),
-                ),
+                Ok(mut result) => {
+                    name_values(&mut result);
+                    ok(
+                        &id,
+                        json!({
+                            "content": [{ "type": "text", "text": serde_json::to_string_pretty(&result).unwrap_or_default() }],
+                            "structuredContent": if result.is_object() { result.clone() } else { json!({ "result": result }) },
+                            "isError": false
+                        }),
+                    )
+                }
                 Err(e) => ok(
                     &id,
                     json!({
@@ -106,4 +109,70 @@ pub async fn handle(app: &App, message: Json) -> Option<Json> {
         "prompts/list" => ok(&id, json!({ "prompts": [] })),
         _ => err(&id, -32601, &format!("method {method} not found")),
     })
+}
+
+/// Agents read row values by property name, the way they write them; the
+/// interface keys them by property id. Rewrites `values` and `rows[].values`
+/// of a result that lists its `properties`. A name two properties share keeps
+/// the id, so no value is lost.
+fn name_values(result: &mut Json) {
+    let Some(props) = result.get("properties").and_then(Json::as_array) else {
+        return;
+    };
+    let mut counts = std::collections::HashMap::<&str, usize>::new();
+    for p in props {
+        if let Some(name) = p.get("name").and_then(Json::as_str) {
+            *counts.entry(name).or_default() += 1;
+        }
+    }
+    let names: std::collections::HashMap<String, String> = props
+        .iter()
+        .filter_map(|p| {
+            let id = p.get("id")?.as_str()?;
+            let name = p.get("name")?.as_str()?;
+            (counts[name] == 1).then(|| (id.to_string(), name.to_string()))
+        })
+        .collect();
+    let rename = |values: &mut Json| {
+        if let Some(map) = values.as_object_mut() {
+            *map = std::mem::take(map)
+                .into_iter()
+                .map(|(k, v)| (names.get(&k).cloned().unwrap_or(k), v))
+                .collect();
+        }
+    };
+    if let Some(values) = result.get_mut("values") {
+        rename(values);
+    }
+    if let Some(rows) = result.get_mut("rows").and_then(Json::as_array_mut) {
+        for row in rows {
+            if let Some(values) = row.get_mut("values") {
+                rename(values);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_keys_row_values_by_property_name() {
+        let mut result = json!({
+            "properties": [
+                { "id": "p1", "name": "Status" },
+                { "id": "p2", "name": "Tag" },
+                { "id": "p3", "name": "Tag" }
+            ],
+            "rows": [{ "values": { "p1": "Done", "p2": "a", "p3": "b" } }],
+            "values": { "p1": "Done" }
+        });
+        name_values(&mut result);
+        assert_eq!(
+            result["rows"][0]["values"],
+            json!({ "Status": "Done", "p2": "a", "p3": "b" })
+        );
+        assert_eq!(result["values"], json!({ "Status": "Done" }));
+    }
 }
