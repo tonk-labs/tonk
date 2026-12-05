@@ -100,6 +100,8 @@ class PageView {
         reload: () => this.refresh(),
         onTitleFocus: (end) => this.focusTitle(end),
         onComments: () => this.refresh(),
+        onBlockComments: (id, anchor) => this.openBlockThread(id, anchor),
+        onEdit: () => this.markEdited(),
       });
       if (!p.title && !(p.blocks || []).length && !p.locked) setTimeout(() => this.focusTitle(), 0);
     }
@@ -329,46 +331,96 @@ class PageView {
     return d;
   }
 
+  // One comment, with resolve / edit / delete. `after` runs once it changed.
+  commentRow(c, readOnly, after) {
+    const p = this.page;
+    const onBlock = c.target !== p.id;
+    const done = async (args) => { await act('update_comment', { id: c.id, ...args }); await this.refresh(); after?.(); };
+    return h('div', { class: `comment ${c.resolved ? 'resolved' : ''}`, dataset: { comment: c.id } },
+      h('div', { class: 'avatar' }, 'Y'),
+      h('div', { style: { flex: 1, minWidth: 0 } },
+        h('div', {}, h('span', { class: 'who' }, 'You'), h('span', { class: 'meta' }, relTime(c.created)),
+          onBlock && c.resolved ? h('span', { class: 'meta', style: { cursor: 'pointer' }, onclick: () => document.dispatchEvent(new CustomEvent('focus-block', { detail: c.target })) }, 'on a block') : null),
+        h('div', { class: 'body' }, c.text)),
+      readOnly ? null : h('div', { class: 'c-actions' },
+        h('button', { onclick: () => done({ resolved: !c.resolved }) }, c.resolved ? 'Re-open' : 'Resolve'),
+        h('button', { onclick: async (e) => {
+          const text = await prompt(e.currentTarget, { value: c.text, button: 'Save', width: 340 });
+          if (text) await done({ text });
+        } }, 'Edit'),
+        h('button', { onclick: () => done({ delete: true }) }, 'Delete')));
+  }
+
+  // An input that adds a comment on `target`.
+  commentInput(target, { onAdded, onEscape } = {}) {
+    const input = h('input', { placeholder: target === this.page.id ? 'Add a comment…' : 'Reply…' });
+    input.addEventListener('keydown', async (e) => {
+      if (e.key === 'Enter' && input.value.trim()) {
+        const text = input.value.trim();
+        input.value = '';
+        await act('add_comment', { target, text });
+        await onAdded?.();
+      } else if (e.key === 'Escape') {
+        onEscape?.(e);
+      }
+    });
+    return h('div', { class: 'comment-input' }, h('div', { class: 'avatar' }, 'Y'), input);
+  }
+
+  // Page-level comments, plus block comments that were resolved (open
+  // block comments live beside their block).
   renderComments() {
     const p = this.page;
     const box = h('div', { class: 'comments' });
     const readOnly = p.locked || p.trashed;
-    for (const c of p.comments || []) {
-      const onBlock = c.target !== p.id;
-      const el = h('div', { class: `comment ${c.resolved ? 'resolved' : ''}`, dataset: { comment: c.id } },
-        h('div', { class: 'avatar' }, 'Y'),
-        h('div', { style: { flex: 1, minWidth: 0 } },
-          h('div', {}, h('span', { class: 'who' }, 'You'), h('span', { class: 'meta' }, relTime(c.created)),
-            onBlock ? h('span', { class: 'meta', style: { cursor: 'pointer' }, onclick: () => document.dispatchEvent(new CustomEvent('focus-block', { detail: c.target })) }, 'on a block') : null),
-          h('div', { class: 'body' }, c.text)),
-        readOnly ? null : h('div', { class: 'c-actions' },
-          h('button', { onclick: async () => { await act('update_comment', { id: c.id, resolved: !c.resolved }); this.refresh(); } }, c.resolved ? 'Re-open' : 'Resolve'),
-          h('button', { onclick: async (e) => {
-            const text = await prompt(e.currentTarget, { value: c.text, button: 'Save', width: 340 });
-            if (text) { await act('update_comment', { id: c.id, text }); this.refresh(); }
-          } }, 'Edit'),
-          h('button', { onclick: async () => { await act('update_comment', { id: c.id, delete: true }); this.refresh(); } }, 'Delete')));
-      box.append(el);
+    const all = p.comments || [];
+    const resolved = all.filter((c) => c.resolved).length;
+    const shown = all.filter((c) => (c.target === p.id && !c.resolved) || (c.resolved && this.showResolved));
+    for (const c of shown) box.append(this.commentRow(c, readOnly));
+    if (resolved) {
+      box.append(h('button', { class: 'show-resolved', onclick: () => { this.showResolved = !this.showResolved; this.renderHead(); } },
+        this.showResolved ? 'Hide resolved comments' : `Show ${resolved} resolved comment${resolved === 1 ? '' : 's'}`));
     }
-    if (!readOnly && ((p.comments || []).length || this.showCommentInput)) {
-      const input = h('input', { placeholder: 'Add a comment…' });
-      input.addEventListener('keydown', async (e) => {
-        if (e.key === 'Enter' && input.value.trim()) {
-          const text = input.value.trim();
-          input.value = '';
-          await act('add_comment', { target: p.id, text });
+    if (!readOnly && (shown.length || this.showCommentInput)) {
+      box.append(this.commentInput(p.id, {
+        onAdded: async () => {
           this.showCommentInput = false;
           await this.refresh();
           this.inner.querySelector('.comment-input input')?.focus();
-        } else if (e.key === 'Escape') {
-          this.showCommentInput = false;
-          input.blur();
-          this.renderHead();
-        }
-      });
-      box.append(h('div', { class: 'comment-input' }, h('div', { class: 'avatar' }, 'Y'), input));
+        },
+        onEscape: () => { this.showCommentInput = false; this.renderHead(); },
+      }));
     }
     return box;
+  }
+
+  // The open comments on block `id`, in a popover by its margin bubble.
+  openBlockThread(id, anchor) {
+    const readOnly = this.page.locked || this.page.trashed;
+    const list = h('div', { class: 'thread' });
+    const bubble = () => this.body.querySelector(`.block[data-id="${CSS.escape(id)}"] > .block-comments`) || anchor;
+    const pop = popover(bubble, list, { class: 'thread-pop', align: 'end', width: 380 });
+    const fill = () => {
+      const open = (this.page.comments || []).filter((c) => c.target === id && !c.resolved);
+      if (!open.length) return pop.close();
+      list.textContent = '';
+      for (const c of open) list.append(this.commentRow(c, readOnly, fill));
+      if (!readOnly) {
+        list.append(this.commentInput(id, { onAdded: async () => { await this.refresh(); fill(); list.querySelector('input')?.focus(); } }));
+      }
+      pop.reposition();
+    };
+    fill();
+    setTimeout(() => list.querySelector('input')?.focus(), 0);
+  }
+
+  // Shows "Edited just now" without refetching the page.
+  markEdited() {
+    if (!this.page) return;
+    this.page.edited = Date.now();
+    if (this.opts.peek) return;
+    const label = document.querySelector('#topbar .edited');
+    if (label) { label.textContent = 'Edited just now'; label.title = fmtDateTime(this.page.edited); }
   }
 
   focusCommentInput() {

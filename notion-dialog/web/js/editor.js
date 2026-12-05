@@ -214,7 +214,9 @@ export class Editor {
     if (!cmds.length) return null;
     try {
       flushSync();
-      return await writeAll(cmds);
+      const out = await writeAll(cmds);
+      this.opts.onEdit?.();
+      return out;
     } catch (e) {
       reportError(e);
       this.opts.reload?.();
@@ -375,6 +377,15 @@ export class Editor {
       }
       this.renderList(b.children, kids, depth + 1);
       if (b.children.length || kids.childNodes.length) el.append(kids);
+    }
+    const open = (this.page.comments || []).filter((c) => c.target === b.id && !c.resolved).length;
+    if (open && this.opts.onBlockComments) {
+      const bubble = h('button', {
+        class: 'block-comments', title: 'Open comments',
+        onmousedown: (e) => e.preventDefault(),
+        onclick: (e) => { e.stopPropagation(); this.opts.onBlockComments(b.id, bubble); },
+      }, icon('comment', 14), String(open));
+      el.append(bubble);
     }
     return el;
   }
@@ -713,7 +724,7 @@ export class Editor {
     if (cap) {
       const b = this.get(cap.closest('.block').dataset.id);
       b.caption = cap.textContent;
-      queueUpdate('update_block', `${b.id}:caption`, { id: b.id, caption: b.caption });
+      this.queue('update_block', `${b.id}:caption`, { id: b.id, caption: b.caption });
       return;
     }
     const c = this.ctxOf(e.target);
@@ -721,7 +732,7 @@ export class Editor {
     const { t, b } = c;
     if (b.type === 'code') {
       b.text = t.textContent.replace(/​/g, '');
-      queueUpdate('update_block', b.id, { id: b.id, text: b.text });
+      this.queue('update_block', b.id, { id: b.id, text: b.text });
       return;
     }
     if (e.inputType === 'insertText' && e.data?.endsWith(' ') && this.markdownShortcut(b, t)) return;
@@ -729,7 +740,7 @@ export class Editor {
     if (b.type === 'paragraph' && t.textContent === '---') return this.makeDivider(b);
     if (b.type !== 'code' && t.textContent === '```') return this.applyShortcut(b, t, 'code', 3);
     b.text = htmlToMd(t);
-    queueUpdate('update_block', b.id, { id: b.id, text: b.text });
+    this.queue('update_block', b.id, { id: b.id, text: b.text });
     if (/^heading_/.test(b.type)) this.refreshTocs();
     if (e.inputType === 'insertText' && e.data === '/') this.openSlash(b, t);
     else if (e.inputType === 'insertText' && e.data === '@') this.openMention(b, t);
@@ -1053,7 +1064,13 @@ export class Editor {
     const b = this.get(t.closest('.block').dataset.id);
     if (!b) return;
     b.text = htmlToMd(t);
-    queueUpdate('update_block', b.id, { id: b.id, text: b.text });
+    this.queue('update_block', b.id, { id: b.id, text: b.text });
+  }
+
+  // A debounced block update; the page shows it as edited at once.
+  queue(command, key, args) {
+    queueUpdate(command, key, args);
+    this.opts.onEdit?.();
   }
 
   onSelectionChange() {
@@ -1329,7 +1346,7 @@ export class Editor {
     s.pop.close();
     s.t.focus();
     setCaret(s.t, tmp.textContent.length);
-    queueUpdate('update_block', s.b.id, { id: s.b.id, text: s.b.text });
+    this.queue('update_block', s.b.id, { id: s.b.id, text: s.b.text });
   }
 
   // ------------------------------------------------------------------
