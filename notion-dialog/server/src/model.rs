@@ -800,6 +800,21 @@ impl App {
         Ok(s(&attrs, TYPE).unwrap_or_default())
     }
 
+    /// Changes that mark each of `parents`, and the page containing it, as
+    /// just edited, writing each entity once. The workspace root is skipped.
+    async fn touch_all(&self, parents: &[String], now: i128) -> Result<Vec<Change>> {
+        let mut seen = HashSet::new();
+        for parent in parents.iter().filter(|p| p.as_str() != WORKSPACE) {
+            seen.insert(parent.clone());
+            if let Some(page) = self.container(parent).await? {
+                seen.insert(page);
+            }
+        }
+        seen.iter()
+            .map(|id| set(id, EDITED, Value::SignedInt(now)))
+            .collect()
+    }
+
     /// Changes that mark the page containing `id` as just edited.
     async fn touch(&self, id: &str, now: i128) -> Result<Vec<Change>> {
         let mut out = vec![set(id, EDITED, Value::SignedInt(now))?];
@@ -1015,7 +1030,13 @@ impl App {
         let skip: HashSet<String> = ids.iter().cloned().collect();
         let keys = self.slot(parent, after, before, ids.len(), &skip).await?;
         let now = now_ms();
-        let mut changes = Vec::new();
+        let mut parents = vec![parent.to_string()];
+        for id in ids {
+            if let Some(old) = parent_of(&self.exists(id).await?) {
+                parents.push(old);
+            }
+        }
+        let mut changes = self.touch_all(&parents, now).await?;
         for (id, key) in ids.iter().zip(keys) {
             changes.push(set(id, PARENT, Value::Entity(entity(parent)?))?);
             changes.push(set(id, ORDER, Value::String(key))?);
@@ -1147,6 +1168,7 @@ impl App {
         }
         let new_root = map[id].clone();
         changes.push(set(&new_root, ORDER, Value::String(key[0].clone()))?);
+        changes.extend(self.touch_all(&[parent], now).await?);
         if matches!(s(&attrs, TYPE).as_deref(), Some("page" | "database")) {
             let title = s(&attrs, TEXT).unwrap_or_default();
             let title = if title.is_empty() {

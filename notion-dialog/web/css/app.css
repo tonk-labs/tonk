@@ -1077,3 +1077,12 @@ span.comment-mark { background: rgba(255, 212, 0, 0.14); border-bottom: 2px soli
 .g-props > *, .card-props > * { align-self: flex-start; max-width: 100%; }
 .pop > .toolbar { position: static; box-shadow: none; }
 .pop:has(> .toolbar) { min-width: 0; }
+.block-comments {
+  position: absolute; top: 2px; right: -52px; display: flex; align-items: center; gap: 3px; height: 24px; padding: 0 6px;
+  border-radius: 4px; font-size: 12px; color: var(--text-2); user-select: none;
+}
+.block-comments:hover { background: var(--hover); color: var(--text); }
+.thread-pop .thread { padding: 6px 12px; max-height: 60vh; overflow-y: auto; }
+@media (max-width: 900px) { .block-comments { right: 0; } }
+.comments .show-resolved { font-size: 12px; color: var(--text-3); padding: 2px 0; }
+.comments .show-resolved:hover { color: var(--text-2); }
