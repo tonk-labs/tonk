@@ -604,6 +604,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn it_marks_pages_edited_when_blocks_are_duplicated_or_moved() {
+        let app = app().await;
+        let edited = |page: Json| page["edited"].as_i64().unwrap();
+        let a = run(
+            &app,
+            "create_page",
+            json!({ "title": "A", "content": "one\n" }),
+        )
+        .await
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let b = run(&app, "create_page", json!({ "title": "B" }))
+            .await
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let page_a = run(&app, "get_page", json!({ "id": a })).await.unwrap();
+        let block = page_a["blocks"][0]["id"].as_str().unwrap().to_string();
+        let before_a = edited(page_a);
+        let before_b = edited(run(&app, "get_page", json!({ "id": b })).await.unwrap());
+
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        run(&app, "duplicate", json!({ "id": block }))
+            .await
+            .unwrap();
+        let after_dup = edited(run(&app, "get_page", json!({ "id": a })).await.unwrap());
+        assert!(after_dup > before_a, "duplicating a block edits its page");
+
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        run(&app, "move_blocks", json!({ "ids": [block], "parent": b }))
+            .await
+            .unwrap();
+        let after_move_a = edited(run(&app, "get_page", json!({ "id": a })).await.unwrap());
+        let after_move_b = edited(run(&app, "get_page", json!({ "id": b })).await.unwrap());
+        assert!(
+            after_move_a > after_dup,
+            "moving a block out edits the page it left"
+        );
+        assert!(
+            after_move_b > before_b,
+            "moving a block in edits the page it joined"
+        );
+    }
+
+    #[tokio::test]
     async fn it_batches_dependent_commands_as_one_undo_step() {
         let app = app().await;
         let page = run(

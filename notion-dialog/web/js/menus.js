@@ -50,7 +50,10 @@ export function popover(anchor, content, opts = {}) {
   const backdrop = opts.modal !== false ? h('div', { class: `backdrop ${opts.dim ? 'dim' : ''}` }) : null;
   const el = h('div', { class: `pop ${opts.class || ''}` }, content);
   if (opts.width) el.style.width = `${opts.width}px`;
-  let lastRect = anchor instanceof Element ? anchor.getBoundingClientRect() : null;
+  // `anchor` is an element, a rect, or a function answering either (looked
+  // up again on every reposition, for anchors that get re-rendered).
+  const resolve = () => (typeof anchor === 'function' ? anchor() : anchor);
+  let lastRect = resolve() instanceof Element ? resolve().getBoundingClientRect() : null;
   const entry = {
     el,
     closed: false,
@@ -67,9 +70,10 @@ export function popover(anchor, content, opts = {}) {
     // An element anchor can be re-rendered away while the popover is open;
     // fall back to where it last was.
     reposition() {
-      if (!anchor) return;
-      if (anchor instanceof Element && anchor.isConnected) lastRect = anchor.getBoundingClientRect();
-      place(el, anchor instanceof Element ? lastRect : anchor, opts);
+      const a = resolve();
+      if (!a) return;
+      if (a instanceof Element && a.isConnected) lastRect = a.getBoundingClientRect();
+      place(el, a instanceof Element ? lastRect : a, opts);
     },
   };
   const onKey = (e) => {
@@ -88,7 +92,7 @@ export function popover(anchor, content, opts = {}) {
   layer().append(el);
   stack.push(entry);
   document.addEventListener('keydown', onKey, true);
-  if (anchor) place(el, anchor, opts);
+  entry.reposition();
   return entry;
 }
 
