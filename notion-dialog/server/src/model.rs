@@ -15,6 +15,7 @@ use serde_json::{Map, Value as Json, json};
 use tokio::sync::{Mutex, broadcast};
 
 mod history;
+mod passage_search;
 mod succession;
 
 use crate::order;
