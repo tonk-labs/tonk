@@ -38,7 +38,10 @@ async function showPage(id) {
     },
   });
   main = view;
-  if (location.hash.length > 1) setTimeout(() => main?.focusBlock(location.hash.slice(1)), 50);
+  const entry = history.state;
+  if (entry?.caret) view.editor?.focus(entry.caret.id, entry.caret.start, entry.caret.end);
+  else if (location.hash.length > 1) view.focusBlock(location.hash.slice(1));
+  if (entry?.scroll != null) document.getElementById('scroller').scrollTop = entry.scroll;
 }
 
 onRoute(async (loc) => {
@@ -96,6 +99,7 @@ document.addEventListener('focus-block', (e) => main?.focusBlock(e.detail));
 document.addEventListener('sidebar-toggled', () => main?.page && renderTopbar(main.page, main));
 
 document.addEventListener('keydown', (e) => {
+    if (e.target.closest?.('.revision-view')) return;
   const m = mod(e);
   const k = e.key.toLowerCase();
   const ae = document.activeElement;

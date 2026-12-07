@@ -151,6 +151,26 @@ impl Store {
         Ok(facts.iter().map(|fact| id_of(&fact.of)).collect())
     }
 
+    /// Read the durable claim history for the blocks in this workspace.
+    pub async fn block_history(
+        &self,
+    ) -> Result<
+        Vec<(
+            dialog_corpus::history::Version,
+            dialog_corpus::history::Record,
+        )>,
+    > {
+        use dialog_corpus::history::HistorySelector;
+        let history = self.branch.history(self.session.as_ref());
+        Ok(history
+            .select(HistorySelector::All)
+            .try_filter(|(_, record)| {
+                std::future::ready(record.claim().the.as_str().starts_with("notion.block/"))
+            })
+            .try_collect()
+            .await?)
+    }
+
     /// Apply `changes` as one dialog commit.
     pub async fn commit(&self, changes: Vec<Change>) -> Result<()> {
         if changes.is_empty() {

@@ -14,6 +14,9 @@ use futures_util::future::BoxFuture;
 use serde_json::{Map, Value as Json, json};
 use tokio::sync::{Mutex, broadcast};
 
+mod history;
+mod succession;
+
 use crate::order;
 use crate::schema::*;
 use crate::store::{Attrs, Change, Store, entity};
@@ -39,6 +42,33 @@ pub fn new_id() -> String {
         id.push(ALNUM[rand::random_range(0..ALNUM.len())] as char);
     }
     id
+}
+
+fn semantic_scores(query: String, texts: Vec<String>) -> Result<Vec<f64>> {
+    use std::process::{Command, Stdio};
+    if std::env::var_os("NOTION_MINILM_DIR").is_none() {
+        bail!("Semantic matching requires NOTION_MINILM_DIR");
+    }
+    let mut child = Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../experiments/semantic_scores.py"
+        ))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let count = texts.len();
+    let sent = serde_json::to_writer(child.stdin.take().unwrap(), &(query, texts));
+    let output = child.wait_with_output()?;
+    sent?;
+    if !output.status.success() {
+        bail!("Local embedding model failed");
+    }
+    let scores: Vec<f64> = serde_json::from_slice(&output.stdout)?;
+    if scores.len() != count {
+        bail!("Local model returned an unexpected number of scores");
+    }
+    Ok(scores)
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -206,6 +236,7 @@ struct UndoEntry {
 
 pub struct App {
     pub store: Store,
+    pub(crate) command_write: Mutex<()>,
     pub events: broadcast::Sender<String>,
     history: Mutex<(Vec<UndoEntry>, Vec<UndoEntry>)>,
 }
@@ -250,6 +281,7 @@ impl App {
         let (events, _) = broadcast::channel(256);
         Self {
             store,
+            command_write: Mutex::new(()),
             events,
             history: Mutex::new((Vec::new(), Vec::new())),
         }
@@ -632,7 +664,105 @@ impl App {
         })
     }
 
-    pub async fn search(&self, query: &str, limit: usize) -> Result<Json> {
+    pub async fn related_passages(&self, page: &str, draft: &str, semantic: bool) -> Result<Json> {
+        use std::collections::BTreeSet;
+        fn terms(text: &str) -> BTreeSet<String> {
+            const STOP: &str = "about after again also before being could does each from have into just more most only other over should some than that their them then there these they this those through under very want what when where which while will with would your";
+            text.split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.chars().count() >= 4)
+                .map(str::to_lowercase)
+                .filter(|w| !STOP.split_whitespace().any(|s| s == w))
+                .collect()
+        }
+        fn mentions(text: &str) -> BTreeSet<&str> {
+            text.split("](page:")
+                .skip(1)
+                .filter_map(|tail| tail.split_once(')').map(|(id, _)| id))
+                .filter(|id| valid_id(id))
+                .collect()
+        }
+        let words = terms(&plain(draft));
+        let refs = mentions(draft);
+        let mut hits = Vec::new();
+        let mut candidates = Vec::new();
+        let mut texts = Vec::new();
+        if draft.trim().is_empty() || (!semantic && refs.is_empty() && words.len() < 2) {
+            return Ok(json!([]));
+        }
+        for (id, value) in self.store.scan(TEXT).await? {
+            let Value::String(raw) = value else { continue };
+            let text = plain(&raw);
+            let matched: Vec<_> = terms(&text).intersection(&words).cloned().collect();
+            let direct = refs.contains(id.as_str());
+            let shared = !refs.is_disjoint(&mentions(&raw));
+            let semantic_only = !direct && !shared && matched.len() < 2;
+            if semantic_only && !semantic {
+                continue;
+            }
+            let chain = self.ancestry(&id).await?;
+            if chain.first().and_then(|(_, a)| parent_of(a)).as_deref() != Some(WORKSPACE)
+                || chain.iter().any(|(_, a)| b(a, TRASHED))
+            {
+                continue;
+            }
+            let Some((owner, attrs)) = chain
+                .iter()
+                .rev()
+                .find(|(_, a)| matches!(s(a, TYPE).as_deref(), Some("page" | "database")))
+            else {
+                continue;
+            };
+            if owner == page {
+                continue;
+            }
+            let mut entry = json!({
+                "id": owner, "block": id, "title": plain(&s(attrs, TEXT).unwrap_or_default()),
+                "excerpt": text.chars().take(240).collect::<String>()
+            });
+            if semantic_only {
+                if owner != &id && !text.trim().is_empty() {
+                    texts.push(text);
+                    candidates.push((id, entry));
+                }
+                continue;
+            }
+            let reason = if direct {
+                "Mentioned here".to_string()
+            } else if shared {
+                "Links to the same page".to_string()
+            } else {
+                format!(
+                    "Shared words: {}",
+                    matched
+                        .iter()
+                        .take(4)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            entry["reason"] = json!(reason);
+            hits.push(((direct, shared, matched.len(), 0), id, entry));
+        }
+        if !candidates.is_empty() {
+            let query = plain(draft);
+            let scores =
+                tokio::task::spawn_blocking(move || semantic_scores(query, texts)).await??;
+            for ((id, mut entry), score) in candidates.into_iter().zip(scores) {
+                if score >= 0.30 {
+                    entry["reason"] = json!(format!("Semantic similarity · {score:.3}"));
+                    hits.push(((false, false, 0, (score * 1_000_000.0) as i32), id, entry));
+                }
+            }
+        }
+        hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let mut results: Vec<_> = hits.into_iter().take(3).map(|(_, _, hit)| hit).collect();
+        self.follow_supersedes(draft, page, &mut results).await?;
+        results.truncate(3);
+        Ok(json!(results))
+    }
+
+    pub async fn search(&self, query: &str, limit: usize, page_root: Option<&str>) -> Result<Json> {
         let needle = query.to_lowercase();
         let mut hits: BTreeMap<String, (i32, Json)> = BTreeMap::new();
         for (id, value) in self.store.scan(TEXT).await? {
@@ -662,6 +792,13 @@ impl App {
             }
             let pattrs = self.store.attrs(&page).await?;
             let chain = self.ancestry(&page).await?;
+            if let Some(root) = page_root {
+                if !chain.iter().any(|(id, attrs)| {
+                    id == root && matches!(s(attrs, TYPE).as_deref(), Some("page" | "database"))
+                }) {
+                    continue;
+                }
+            }
             let path: Vec<String> = chain
                 .iter()
                 .rev()
