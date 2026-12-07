@@ -283,12 +283,19 @@ svg.icon { width: 16px; height: 16px; flex: 0 0 auto; fill: currentColor; displa
   -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
   mask-image: linear-gradient(#000 45%, transparent);
 }
-.crumbs, .topbar-right, .topbar .open-sidebar {
+.crumbs, .topbar-right, .topbar .open-sidebar, .topbar-nav {
   background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-shine), var(--shadow-card);
   border-radius: var(--r-pill); height: 38px; padding: 0 4px;
 }
 .topbar .open-sidebar { width: 38px; padding: 0; color: var(--text); }
+.topbar-nav { display: flex; align-items: center; flex: 0 0 auto; }
+.topbar-nav .tb-btn { width: 34px; color: var(--text); }
+.topbar-nav .tb-btn + .tb-btn { position: relative; }
+.topbar-nav .tb-btn + .tb-btn::before {
+  content: ""; position: absolute; left: -0.5px; top: 8px; bottom: 8px; width: 1px; background: var(--border-strong);
+}
+.topbar-nav .tb-btn:disabled { color: var(--text-3); cursor: default; background: none; transform: none; }
 .crumbs { display: flex; align-items: center; min-width: 0; flex: 0 1 auto; font-size: 14px; overflow: hidden; }
 .crumbs:empty { display: none; }
 .crumb {
@@ -1147,7 +1154,7 @@ h2 + .setting, :not(.setting) + .setting { border-top-left-radius: var(--r-md); 
     --glass: var(--bg-sidebar);
     --glass-thick: var(--bg-elevated);
   }
-  .pop, .toolbar, .modal, .toast, .cover-controls, .crumbs, .topbar-right, .topbar .open-sidebar, .backdrop.dim, .topbar::before,
+  .pop, .toolbar, .modal, .toast, .cover-controls, .crumbs, .topbar-right, .topbar .open-sidebar, .topbar-nav, .backdrop.dim, .topbar::before,
   .t-cell .open-btn, .board-card .card-menu button {
     -webkit-backdrop-filter: none; backdrop-filter: none;
   }
