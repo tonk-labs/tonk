@@ -182,6 +182,8 @@ pub fn catalog() -> Vec<Command> {
         ("get_block", "Get block", "One block with its nested children, and the page containing it.".into(), obj(json!({ "id": id("Block id.") }), &["id"]), true, false),
         ("search", "Search", "Find pages whose title or content contains the query (case-insensitive). Use page_root to search only that page and its descendants. An empty query lists recently edited pages within the scope.".into(),
             obj(json!({ "query": { "type": "string" }, "limit": { "type": "integer", "default": 20 }, "page_root": id("Optional root page or database id. Omit to search the whole workspace.") }), &["query"]), true, false),
+        ("search_passages", "Search passages", "Search visible block text and attached comments under a page or database. Give up to four short keyword queries, one per topic. Returns up to four ranked, quoted passages per query with page, block and optional comment IDs; read get_page for surrounding context.".into(),
+            obj(json!({ "page_root": id("Root page or database"), "queries": {"type":"array","minItems":1,"maxItems":4,"items":{"type":"string","maxLength":256}} }), &["page_root","queries"]), true, false),
         ("related_passages", "Related passages", "Find visible passages on other pages that mention the same page or share terms with draft text.".into(),
             obj(json!({ "id": id("Current page id."), "text": { "type": "string", "description": "Draft passage in inline markdown." }, "semantic": { "type": "boolean", "description": "Include local embedding matches when the server has a model configured." } }), &["id", "text"]), true, false),
         ("list_trash", "List trash", "Pages and databases in the trash.".into(), obj(json!({}), &[]), true, false),
@@ -339,6 +341,11 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
                 .map(|_| str_arg(&args, "page_root"))
                 .transpose()?;
             app.search(opt(&args, "query").unwrap_or(""), limit, root)
+                .await
+        }
+        "search_passages" => {
+            let queries: Vec<String> = serde_json::from_value(args["queries"].clone())?;
+            app.search_passages(str_arg(&args, "page_root")?, &queries)
                 .await
         }
         "related_passages" => {
@@ -895,6 +902,62 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|b| b["id"] == "extra")
+        );
+    }
+
+    #[tokio::test]
+    async fn passage_search_scopes_blocks_and_comments_before_ranking() {
+        let app = app().await;
+        for id in ["root", "outside"] {
+            run(&app, "create_page", json!({"id":id, "title":id}))
+                .await
+                .unwrap();
+        }
+        run(
+            &app,
+            "create_page",
+            json!({"id":"child","parent":"root","blocks":[
+            {"id":"first","type":"paragraph","text":"Open policy paragraph"},
+            {"id":"other","type":"paragraph","text":"Open policy appendix"}]}),
+        )
+        .await
+        .unwrap();
+        for target in ["first", "outside"] {
+            run(
+                &app,
+                "add_comment",
+                json!({"target":target,"text":"Review paused"}),
+            )
+            .await
+            .unwrap();
+        }
+        let args = json!({"page_root":"root","queries":["policy","paused"]});
+        let found = run(&app, "search_passages", args.clone()).await.unwrap();
+        assert_eq!(found[0]["results"].as_array().unwrap().len(), 2);
+        let comments = found[1]["results"].as_array().unwrap();
+        assert_eq!(comments.len(), 1);
+        assert!(comments[0]["comment"].is_string());
+        assert_eq!(comments[0]["page"], "child");
+        assert_eq!(comments[0]["block"], "first");
+        run(&app, "trash_page", json!({"id":"child"}))
+            .await
+            .unwrap();
+        for group in run(&app, "search_passages", args)
+            .await
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            assert_eq!(group["results"], json!([]));
+        }
+        assert!(
+            run(
+                &app,
+                "search_passages",
+                json!({"page_root":"root","queries":[]})
+            )
+            .await
+            .is_err()
         );
     }
 
