@@ -147,8 +147,7 @@ invocation. Link indexes count from 0 at the space's grant.
 - **Refusal:** `CommandEscalation { claimed, authorized }`.
 - **Today:** `UPSTREAM_ERROR` 502.
 - **Expected:**
-  - Code `ACCESS_INSUFFICIENT`. The name is open; it must differ from
-    `ACCESS_DENIED`.
+  - Code `COMMAND_ESCALATION`.
   - Failing link: the narrowest link with `cmd == authorized`.
   - Board F's command column shows `/use/get` on that row and the struck
     `/put/...` on the request.
@@ -269,6 +268,31 @@ invocation. Link indexes count from 0 at the space's grant.
   persists past the stall threshold, the proactive report offer from task 4
   applies.
 - **Tests:** the existing L3 test.
+
+### S19. Joining reports the wrong cause
+
+- **Setup:** join a space with a valid, unexpired passlink while this
+  browser's session grant has expired (S1's setup), or with the server's
+  clock ahead (S4).
+- **Refusal:** `Expired`, from a link that is not the passlink's.
+- **Today:** `classify_authorization` (`tonk-worker/src/router/join.rs:1517`)
+  turns any `Expired` into `PASSLINK_EXPIRED`, "This passlink expired. Ask
+  for a new one." The person asks for a new link, gets one, and fails the
+  same way. Similarly, `UnprovenSubject` becomes "This invite was issued
+  to a different identity" (line 1521), whatever the cause. The FAB's link
+  task then matches `/expired/` against the detail text
+  (`tonk-core/assets/library/profile.yaml:8148`).
+- **Expected:**
+  - `PASSLINK_EXPIRED` only when the failing link is the passlink's own
+    grant (matched by `locate`) or the signed passlink deadline
+    (`join.rs:929`).
+  - Otherwise the same codes and mark as sync: `CREDENTIAL_EXPIRED` with
+    the failing link, and "renew session" when it is the session.
+  - The UI decides from the code and the failing link, never from the text.
+- **Tests:**
+  - L3: a join with an expired session link is not `PASSLINK_EXPIRED`.
+  - L3: a join with an expired passlink grant is.
+  - L5: the link task no longer matches on text.
 
 ## Coverage the report must give an agent
 

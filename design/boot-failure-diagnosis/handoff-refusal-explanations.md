@@ -83,7 +83,10 @@ requests.
    - Give expiry and "not valid yet" their own codes, and carry the
      `AuthorizeError` on `TonkWorkerError::Upstream`.
    - Record it in the journal with this browser's time.
-   - Write the L3 tests for S1, S2, S4, S5, S8, S10, S13 and S17 first.
+   - Write the L3 tests for S1, S2, S4, S5, S8, S10, S13, S17 and S19
+     first.
+   - Fix the join path's classification too (S19); it is the same
+     collapse with a wrong message attached.
 2. **Step 2, dialog:** carry the presented chain with a refusal, and add
    `locate`.
    - L1 tests from every scenario that names a link, plus S3 (two links
@@ -96,13 +99,16 @@ requests.
      `.claude/rules/versioning-and-changelog.md`).
 3. **Step 4, tonk:** one resolver from DID to label.
    - Names come from the spaces this replica holds.
-   - If not found: on the screen, a short key plus its role in the chain,
-     with the full DID on hover and copy. In a report, the full `did:key:…`.
+   - If not found: on the screen, the principal's role in the chain plus
+     the start of its `did:key`, which expands to the full DID. In a
+     report, always the full `did:key:…`.
    - Never invent a name.
 4. **Step 5:** arguments shown by name. Values only for allowlisted fields;
    bytes as size and hash.
-5. **Step 6, tonk UI:** board F for refusals with a chain, D's wording for
-   those without, and "report this" (board G).
+5. **Step 6, tonk UI:** a mark per failure kind and a one-line reason,
+   wherever a space is unusable or its writes fail. It expands to board F
+   for refusals with a chain; those without one keep D's wording. Then
+   "report this" (board G).
    - Sending needs the reports space and its command, which are not built
      (see "Related, not yours" below).
    - Until they are, "report this" can produce the bundle and say where it
@@ -112,6 +118,17 @@ Step 3 (the server names the failing link: a wire change in dialog) waits
 until S3-style ambiguity shows up in real reports.
 
 ## Decided: do not reopen
+
+The plan's "Decided" section is the record. In short:
+
+- Step 2 attaches the presented chain to the refusal error.
+- The refusal shows wherever a space is unusable or its writes fail, as a
+  mark per failure kind plus a one-line reason, expandable to board F. It
+  replaces today's join and access messages (see S19: they are sometimes
+  wrong).
+- An unnamed principal shows its role plus the start of its `did:key`,
+  which expands to the full DID.
+- Command escalation is `COMMAND_ESCALATION`.
 
 - Reports carry full DIDs and no names. A reader resolves names against the
   spaces they can see; a DID that resolves to nothing stays a full
@@ -123,14 +140,8 @@ until S3-style ambiguity shows up in real reports.
 
 ## Open: ask the maintainer before deciding
 
-- **Step 2's design.** A summary on the error, which this plan favours, or
-  a `tracing` event at refusal, recorded by the journal?
-- **Screen density.** Board F in full on every refusal, or a headline with
-  the action, and the full chain behind a "why" toggle?
-- **On-screen fallback for unnamed principals.** Short key plus role, which
-  the plan has, or the full `did:key:…` as in reports? The maintainer
-  answered for reports; the screen was raised and not yet answered.
-- **The code name for S8** (`ACCESS_INSUFFICIENT` is a placeholder).
+- Anything not settled in the plan's "Decided" section, including step 3
+  (whether the server should name the failing link).
 
 ## Related, not yours unless asked
 

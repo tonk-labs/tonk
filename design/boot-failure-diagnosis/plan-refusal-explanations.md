@@ -121,11 +121,7 @@ Each step is useful without the next.
 
 ## Open questions
 
-1. **Step 2's surface.** Is a summary on the error the right place, or
-   should dialog emit a `tracing` event at refusal that the journal records,
-   leaving errors as they are? The event is less invasive, but the UI would
-   then have to match a log record to an error.
-2. **Step 3.** Wait for evidence of ambiguous links before changing the
+1. **Step 3.** Wait for evidence of ambiguous links before changing the
    wire?
 
 ## Decided
@@ -135,3 +131,20 @@ Each step is useful without the next.
   they can see, with the same resolver as step 4. A DID that resolves to
   nothing is shown as the full `did:key:…`, never shortened, so it can be
   searched for and pasted into a test.
+- **Step 2 attaches (2026-12-07, maintainer).** The refusal error carries
+  the presented chain. A log record alone was rejected: the screen needs
+  the chain when it renders, not from a log afterwards.
+- **Where it shows (2026-12-07, maintainer).** Wherever a space is
+  unusable or its writes are failing, not only on the "can't access this
+  space" screen. It starts minimal: one mark per kind of failure (board D's
+  marks become the icons) and a one-line reason. It expands to the full
+  chain of board F. The same mark and line replace today's join and access
+  messages, which pick their wording from a collapsed code and are
+  sometimes wrong (S19).
+- **Unnamed principals on screen (2026-12-07, maintainer).** Their role in
+  the chain plus the start of their `did:key`, which expands to the full
+  DID (and copies it).
+- **The code for command escalation (2026-12-07).** `COMMAND_ESCALATION`,
+  the name dialog already uses for this refusal (`CommandEscalation`):
+  the grant covers a narrower command than the one requested, for example
+  `/use/get` presented for `/use/put/memory/cell`.
