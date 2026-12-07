@@ -57,7 +57,8 @@ let histPos = Number.isInteger(history.state?.pos) ? history.state.pos : 0;
 let histMax = Math.max(histPos, Number(sessionStorage.getItem('hist-max')) || 0);
 if (!Number.isInteger(history.state?.pos)) history.replaceState({ ...history.state, pos: histPos }, '');
 
-function push(url) {
+function push(url, caret = null) {
+  history.replaceState({ ...history.state, scroll: document.getElementById('scroller').scrollTop, caret }, '');
   histPos += 1;
   histMax = histPos;
   try { sessionStorage.setItem('hist-max', String(histMax)); } catch {}
@@ -67,12 +68,12 @@ function push(url) {
 export function canGoBack() { return histPos > 0; }
 export function canGoForward() { return histPos < histMax; }
 
-export async function navigate(id, { replace = false, peek = null } = {}) {
+export async function navigate(id, { replace = false, peek = null, block = null, caret = null } = {}) {
   await flush();
   const info = state.info.get(id) || { id };
-  const url = `/${slug(info)}${peek ? `?p=${peek}` : ''}`;
+  const url = `/${slug(info)}${peek ? `?p=${peek}` : ''}${block ? '#' + encodeURIComponent(block) : ''}`;
   if (replace) history.replaceState({ pos: histPos }, '', url);
-  else push(url);
+  else push(url, caret);
   if (id) save('last-page', id);
   emitRoute();
 }

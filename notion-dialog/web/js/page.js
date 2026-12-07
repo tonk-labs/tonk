@@ -6,6 +6,8 @@ import { h, icon, pageIcon, titleOf, relTime, fmtDateTime, coverStyle, MOD, PROP
 import { state, navigate, refreshSidebar, act, remember, findInTree, canGoBack, canGoForward } from './state.js';
 import { menu, popover, prompt, toast, confirmDialog } from './menus.js';
 import { emojiPicker, randomEmoji } from './emoji.js';
+import { passageContext } from './context.js';
+import { showPageHistory } from './history.js';
 import { Editor } from './editor.js';
 import { movePicker, copyLink } from './dialogs.js';
 import { trashPage } from './sidebar.js';
@@ -68,11 +70,13 @@ class PageView {
     this.page = page;
     this.renderHead();
     if (this.editor) this.editor.update(page);
+    this.context?.update();
     this.db?.refresh?.();
     this.opts.onLoad?.(page, this);
   }
 
   destroy() {
+    this.context?.destroy();
     this.editor?.destroy();
     this.db?.destroy?.();
   }
@@ -103,6 +107,10 @@ class PageView {
         onBlockComments: (id, anchor) => this.openBlockThread(id, anchor),
         onEdit: () => this.markEdited(),
       });
+      if (!this.opts.peek && !p.trashed) {
+        this.context = passageContext(p, this.editor);
+        this.root.append(this.context.panel);
+      }
       if (!p.title && !(p.blocks || []).length && !p.locked) setTimeout(() => this.focusTitle(), 0);
     }
   }
@@ -457,8 +465,8 @@ export function renderTopbar(page, view) {
     bar.append(h('button', { class: 'tb-btn icon-only open-sidebar', title: `Open sidebar (${MOD}\\)`, onclick: () => import('./sidebar.js').then((s) => s.toggleSidebar()) }, icon('menu')));
   }
   bar.append(h('div', { class: 'topbar-nav' },
-    h('button', { class: 'tb-btn icon-only nav-back', title: `Back (${MOD}[)`, 'aria-label': 'Back', onclick: () => canGoBack() && history.back() }, icon('chevronLeft', 18)),
-    h('button', { class: 'tb-btn icon-only nav-forward', title: `Forward (${MOD}])`, 'aria-label': 'Forward', onclick: () => canGoForward() && history.forward() }, icon('chevronRight', 18))));
+    h('button', { class: 'tb-btn icon-only nav-back', title: `Back (${MOD}[)`, 'aria-label': 'Back', onclick: async () => { await flush(); if (canGoBack()) history.back(); } }, icon('chevronLeft', 18)),
+    h('button', { class: 'tb-btn icon-only nav-forward', title: `Forward (${MOD}])`, 'aria-label': 'Forward', onclick: async () => { await flush(); if (canGoForward()) history.forward(); } }, icon('chevronRight', 18))));
   updateNavButtons();
   const crumbs = h('div', { class: 'crumbs' });
   if (page) {
@@ -514,6 +522,7 @@ function pageMenu(anchor, page, view) {
     toggle('Lock page', 'locked', 'lock'),
     { separator: true },
     { label: 'Undo', icon: 'undo', hint: `${MOD}Z`, action: () => document.dispatchEvent(new CustomEvent('app-undo')) },
+    ...(page.type === 'page' ? [{ label: 'Version history', icon: 'clock', action: () => showPageHistory(page, async () => { await refreshSidebar(); await view.refresh(); }) }] : []),
     { label: 'Export as Markdown', icon: 'download', action: () => exportMarkdown(page) },
   ];
   const pop = menu(anchor, items, {

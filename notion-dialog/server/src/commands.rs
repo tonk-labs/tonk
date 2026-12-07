@@ -175,9 +175,15 @@ pub fn catalog() -> Vec<Command> {
         ("get_workspace", "Get workspace", "The sidebar: workspace name, favorites, and every page and database as a nested tree (database rows are left out). Start here to find page ids.".to_string(), obj(json!({}), &[]), true, false),
         ("get_page", "Get page", "A page with its content. format=json gives the block tree (ids, types, inline-markdown text, children); format=markdown gives the body as markdown. Also returns breadcrumbs, cover, icon, layout flags, comments, backlinks, and, for a database row, its properties and values.".into(),
             obj(json!({ "id": id("Page id."), "format": { "type": "string", "enum": ["json", "markdown"], "default": "json" } }), &["id"]), true, false),
+        ("page_history", "Page version history", "List saved versions of a page title and body, newest first, with recorded page edit times in Unix milliseconds. Supply a revision from this list to read its Markdown.".into(),
+            obj(json!({ "id": id("Page id."), "revision": { "type": "string", "description": "Revision returned for this page." }, "format": { "type":"string", "enum":["markdown","blocks"], "default":"markdown" } }), &["id"]), true, false),
+        ("restore_page_version", "Restore page version", "Restore an earlier page title and content blocks as one undoable edit. Child pages and databases keep their own content. Pass the latest revision you saw to protect against intervening edits.".into(),
+            obj(json!({ "id": id("Page id."), "revision": id("Content revision to restore."), "expected_revision": id("Current page content revision returned by page_history.") }), &["id","revision","expected_revision"]), false, false),
         ("get_block", "Get block", "One block with its nested children, and the page containing it.".into(), obj(json!({ "id": id("Block id.") }), &["id"]), true, false),
-        ("search", "Search", "Find pages whose title or content contains the query (case-insensitive). An empty query lists recently edited pages.".into(),
-            obj(json!({ "query": { "type": "string" }, "limit": { "type": "integer", "default": 20 } }), &["query"]), true, false),
+        ("search", "Search", "Find pages whose title or content contains the query (case-insensitive). Use page_root to search only that page and its descendants. An empty query lists recently edited pages within the scope.".into(),
+            obj(json!({ "query": { "type": "string" }, "limit": { "type": "integer", "default": 20 }, "page_root": id("Optional root page or database id. Omit to search the whole workspace.") }), &["query"]), true, false),
+        ("related_passages", "Related passages", "Find visible passages on other pages that mention the same page or share terms with draft text.".into(),
+            obj(json!({ "id": id("Current page id."), "text": { "type": "string", "description": "Draft passage in inline markdown." }, "semantic": { "type": "boolean", "description": "Include local embedding matches when the server has a model configured." } }), &["id", "text"]), true, false),
         ("list_trash", "List trash", "Pages and databases in the trash.".into(), obj(json!({}), &[]), true, false),
         ("get_database", "Get database", "A database's schema: properties (with ids, types, options) and views (with filters, sorts, grouping).".into(), obj(json!({ "id": id("Database id.") }), &["id"]), true, false),
         ("query_database", "Query database", "Rows of a database with all property values, filtered and sorted by a view (default: the first view) or by filters and sorts given here, which replace the view's.".into(),
@@ -285,6 +291,12 @@ fn ids_arg(args: &Json) -> Result<Vec<String>> {
 /// Run `name`. Reads answer directly; writes commit to dialog.
 pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
     let args = if args.is_null() { json!({}) } else { args };
+    // Keep a write's reads, revision checks, commit and undo record together.
+    let _write = if is_read(name) {
+        None
+    } else {
+        Some(app.command_write.lock().await)
+    };
     match name {
         "get_workspace" => app.sidebar().await,
         "get_page" => {
@@ -301,6 +313,14 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
             }
             Ok(page)
         }
+        "page_history" => {
+            app.page_history(
+                str_arg(&args, "id")?,
+                opt(&args, "revision"),
+                opt(&args, "format") == Some("blocks"),
+            )
+            .await
+        }
         "get_block" => {
             let id = str_arg(&args, "id")?;
             let attrs = app.attrs(id).await?;
@@ -314,7 +334,22 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
         }
         "search" => {
             let limit = args.get("limit").and_then(Json::as_u64).unwrap_or(20) as usize;
-            app.search(opt(&args, "query").unwrap_or(""), limit).await
+            let root = args
+                .get("page_root")
+                .map(|_| str_arg(&args, "page_root"))
+                .transpose()?;
+            app.search(opt(&args, "query").unwrap_or(""), limit, root)
+                .await
+        }
+        "related_passages" => {
+            app.related_passages(
+                str_arg(&args, "id")?,
+                str_arg(&args, "text")?,
+                args["semantic"]
+                    .as_bool()
+                    .unwrap_or_else(|| std::env::var_os("NOTION_MINILM_DIR").is_some()),
+            )
+            .await
         }
         "list_trash" => app.trash().await,
         "get_database" => app.get_database(str_arg(&args, "id")?).await,
@@ -422,6 +457,14 @@ pub async fn plan(app: &App, name: &str, args: Json) -> Result<Plan> {
                 opt(&args, "after"),
                 opt(&args, "before"),
                 &specs,
+            )
+            .await
+        }
+        "restore_page_version" => {
+            app.plan_restore_version(
+                str_arg(&args, "id")?,
+                str_arg(&args, "revision")?,
+                str_arg(&args, "expected_revision")?,
             )
             .await
         }
@@ -536,6 +579,56 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("notion-dialog-test-{}", crate::model::new_id()));
         App::new(Store::open(dir.to_str().unwrap()).await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn copied_offer_follows_only_a_live_supersedes_edge() {
+        let app = app().await;
+        for (id, content) in [
+            ("first", "Ten days."),
+            ("second", "Two weeks."),
+            ("flyer", "Copied from [First](page:first)."),
+            (
+                "pitch",
+                "Are violet trials still ten days?\n\nAdapted from [Flyer](page:flyer).",
+            ),
+        ] {
+            run(
+                &app,
+                "create_page",
+                json!({"id":id,"title":id,"content":content}),
+            )
+            .await
+            .unwrap();
+        }
+        run(&app,"create_database",json!({"id":"register","title":"Terms","properties":[{"name":"Source passage","type":"url"}]})).await.unwrap();
+        run(&app,"add_property",json!({"database":"register","name":"Supersedes","type":"relation","relation":"register"})).await.unwrap();
+        let mut blocks = Vec::new();
+        for (id, source) in [("older", "first"), ("newer", "second")] {
+            let page = app.get_page(source, true).await.unwrap();
+            let block = page["blocks"][0]["id"].as_str().unwrap();
+            blocks.push(block.to_owned());
+            run(&app,"create_row",json!({"database":"register","id":id,"title":id,"values":{"Source passage":format!("http://localhost/page-{source}#{block}")}})).await.unwrap();
+        }
+        let probe = "Are violet trials still ten days?";
+        let lookup = || app.related_passages("desk", probe, false);
+        assert_eq!(lookup().await.unwrap()[0]["id"], "pitch");
+        run(
+            &app,
+            "update_row",
+            json!({"id":"newer","values":{"Supersedes":["older"]}}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(lookup().await.unwrap()[0]["block"], blocks[1]);
+        run(
+            &app,
+            "update_row",
+            json!({"id":"newer","values":{"Supersedes":[]}}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(lookup().await.unwrap()[0]["id"], "pitch");
     }
 
     #[tokio::test]
@@ -687,6 +780,167 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(md["markdown"], "one\n\ntwo\n");
+    }
+
+    #[tokio::test]
+    async fn page_history_reads_committed_text_and_structure() {
+        let app = app().await;
+        run(&app, "create_page", json!({"id":"slip","title":"Intake","blocks":[{"id":"rule","type":"heading_2","text":"Hold"},{"id":"wait","type":"paragraph","text":"17 hours"}]})).await.unwrap();
+        run(&app, "update_block", json!({"id":"wait","text":"11 hours"}))
+            .await
+            .unwrap();
+        run(&app, "move_blocks", json!({"ids":["wait"],"parent":"rule"}))
+            .await
+            .unwrap();
+        run(&app, "create_page", json!({"title":"Unrelated change"}))
+            .await
+            .unwrap();
+        app.clear_history().await;
+        let list = run(&app, "page_history", json!({"id":"slip"}))
+            .await
+            .unwrap();
+        let versions = list["versions"].as_array().unwrap();
+        assert_eq!(versions.len(), 3);
+        for (v, expected) in versions.iter().zip([
+            "## Hold\n    11 hours\n",
+            "## Hold\n\n11 hours\n",
+            "## Hold\n\n17 hours\n",
+        ]) {
+            let result = run(
+                &app,
+                "page_history",
+                json!({"id":"slip","revision":v["revision"]}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(result["markdown"], expected);
+        }
+        assert!(
+            run(
+                &app,
+                "page_history",
+                json!({"id":"slip","revision":"unknown"})
+            )
+            .await
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn restoring_content_creates_an_undoable_version() {
+        let app = app().await;
+        run(&app,"create_page",json!({"id":"slip","title":"Original","blocks":[{"id":"wait","type":"paragraph","text":"17 hours"},{"id":"step","type":"to_do","text":"Rinse","checked":true}]})).await.unwrap();
+        let history = || run(&app, "page_history", json!({"id":"slip"}));
+        let first = history().await.unwrap()["versions"][0]["revision"].clone();
+        run(
+            &app,
+            "update_page",
+            json!({"id":"slip","title":"New title"}),
+        )
+        .await
+        .unwrap();
+        run(&app, "update_block", json!({"id":"wait","text":"11 hours"}))
+            .await
+            .unwrap();
+        run(&app, "delete_blocks", json!({"ids":["step"]}))
+            .await
+            .unwrap();
+        run(
+            &app,
+            "create_page",
+            json!({"id":"child","parent":"slip","title":"Independent"}),
+        )
+        .await
+        .unwrap();
+        run(&app,"insert_blocks",json!({"parent":"slip","blocks":[{"id":"extra","type":"paragraph","text":"New instruction"}]})).await.unwrap();
+        let versions = history().await.unwrap()["versions"].clone();
+        let restore = |expected: &Json| {
+            run(
+                &app,
+                "restore_page_version",
+                json!({"id":"slip","revision":first,"expected_revision":expected}),
+            )
+        };
+        assert!(restore(&first).await.is_err());
+        restore(&versions[0]["revision"]).await.unwrap();
+        let page = run(&app, "get_page", json!({"id":"slip"})).await.unwrap();
+        assert_eq!(page["title"], "Original");
+        let blocks = page["blocks"].as_array().unwrap();
+        assert!(
+            blocks
+                .iter()
+                .any(|b| b["id"] == "wait" && b["text"] == "17 hours")
+        );
+        assert!(
+            blocks
+                .iter()
+                .any(|b| b["id"] == "step" && b["checked"] == true)
+        );
+        assert!(
+            blocks
+                .iter()
+                .any(|b| b["id"] == "child" && b["text"] == "Independent")
+        );
+        assert!(!blocks.iter().any(|b| b["id"] == "extra"));
+        assert_eq!(
+            history().await.unwrap()["versions"][1]["revision"],
+            versions[0]["revision"]
+        );
+        run(&app, "undo", json!({})).await.unwrap();
+        let restored = run(&app, "get_page", json!({"id":"slip"})).await.unwrap();
+        assert_eq!(restored["title"], "New title");
+        assert!(
+            restored["blocks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|b| b["id"] == "extra")
+        );
+    }
+
+    #[tokio::test]
+    async fn search_scopes_matches_before_limiting_results() {
+        let app = app().await;
+        for (id, parent, title) in [
+            ("root", None, "Root"),
+            ("child", Some("root"), "Child"),
+            ("leaf", Some("child"), "Leaf"),
+            ("other", None, "Needle"),
+        ] {
+            run(
+                &app,
+                "create_page",
+                json!({"id":id, "title":title, "parent":parent, "content":"needle"}),
+            )
+            .await
+            .unwrap();
+        }
+        let search = |args| run(&app, "search", args);
+        let scoped = search(json!({"query":"needle","page_root":"child"}))
+            .await
+            .unwrap();
+        let mut ids: Vec<_> = scoped
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["child", "leaf"]);
+        let limited = search(json!({"query":"needle","page_root":"leaf","limit":1}))
+            .await
+            .unwrap();
+        assert_eq!(limited[0]["id"], "leaf");
+        let all = search(json!({"query":"needle","limit":1})).await.unwrap();
+        assert_eq!(all[0]["id"], "other");
+        assert!(search(json!({"query":"", "page_root":123})).await.is_err());
+        run(&app, "trash_page", json!({"id":"root"})).await.unwrap();
+        assert_eq!(
+            search(json!({"query":"", "page_root":"child"}))
+                .await
+                .unwrap(),
+            json!([])
+        );
     }
 
     #[tokio::test]

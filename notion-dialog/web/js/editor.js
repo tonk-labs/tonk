@@ -1551,6 +1551,7 @@ export class Editor {
   }
 
   onDocKey(e) {
+    if (e.target.closest?.('.revision-view')) return;
     if (!this.selected.size || e.defaultPrevented) return;
     if (topPopover()) return;
     const ae = document.activeElement;
@@ -1676,7 +1677,7 @@ export class Editor {
   // Gutter and drag
 
   onHover(e) {
-    if (this.dragging || this.readOnly) return;
+    if (this.dragging || this.readOnly || this.gutter.contains(e.target)) return;
     let el = e.target.closest?.('.block');
     if (!el || !this.el.contains(el)) {
       const r = this.el.getBoundingClientRect();
@@ -1695,7 +1696,7 @@ export class Editor {
     let top = r.top - wr.top + (txt ? txt.offsetTop + (lh - 24) / 2 + 3 : Math.min(4, r.height / 2 - 12));
     if (b?.type === 'database') top = r.top - wr.top + 4;
     this.gutter.style.top = `${top}px`;
-    this.gutter.style.left = `${r.left - wr.left - 50}px`;
+    this.gutter.style.left = `${r.left - wr.left}px`;
     this.gutter.classList.add('show');
   }
 
