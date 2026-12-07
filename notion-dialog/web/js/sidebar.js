@@ -80,8 +80,8 @@ function render(data) {
       h('button', { class: 'sb-icon-btn', title: 'New page', onclick: () => createPage() }, icon('compose'))),
     h('div', { class: 'sb-nav' },
       h('button', { class: 'sb-item', onclick: openSearch }, icon('search'), 'Search', h('span', { class: 'kbd' }, `${MOD}K`)),
-      h('button', { class: 'sb-item', onclick: () => openSettings('general') }, icon('settings'), 'Settings'),
-      h('button', { class: 'sb-item', onclick: () => openSettings('agents') }, icon('agent'), 'Connect an agent')),
+      h('button', { class: 'sb-item', onclick: () => openSettings('general') }, icon('gear'), 'Settings'),
+      h('button', { class: 'sb-item', onclick: () => openSettings('agents') }, icon('bot'), 'Connect an agent')),
   );
   const scroll = h('div', { class: 'sb-scroll' });
   if (data.favorites.length) {
@@ -238,7 +238,7 @@ export function pageMenu(anchor, node, row) {
     { label: 'Duplicate', icon: 'duplicate', hint: `${MOD}D`, action: async () => { const r = await act('duplicate', { id: node.id }); await refreshSidebar(); navigate(r.id); } },
     { label: 'Rename', icon: 'compose', action: () => rename(row || anchor, node) },
     { label: 'Move to', icon: 'move', hint: `${MOD}⇧P`, action: () => movePicker(row || anchor, node) },
-    { label: 'Change icon', icon: 'select', action: () => emojiPicker(row || anchor, async (e) => { await act('update_page', { id: node.id, icon: e }); refreshSidebar(); }) },
+    { label: 'Change icon', icon: 'smile', action: () => emojiPicker(row || anchor, async (e) => { await act('update_page', { id: node.id, icon: e }); refreshSidebar(); }) },
     { separator: true },
     { label: 'Move to Trash', icon: 'trash', danger: true, action: () => trashPage(node) },
   ], { onClose: () => row?.classList.remove('menu-open'), width: 240 });
@@ -269,10 +269,10 @@ function workspaceMenu(anchor) {
       const v = await prompt(anchor, { value: ws.name, button: 'Rename' });
       if (v) { await act('update_workspace', { name: v }); refreshSidebar(); }
     } },
-    { label: 'Change workspace icon', icon: 'select', action: () => emojiPicker(anchor, async (e) => { await act('update_workspace', { icon: e }); refreshSidebar(); }) },
+    { label: 'Change workspace icon', icon: 'smile', action: () => emojiPicker(anchor, async (e) => { await act('update_workspace', { icon: e }); refreshSidebar(); }) },
     { separator: true },
-    { label: 'Settings', icon: 'settings', action: () => openSettings('general') },
-    { label: 'Connect an agent (MCP)', icon: 'agent', action: () => openSettings('agents') },
+    { label: 'Settings', icon: 'gear', action: () => openSettings('general') },
+    { label: 'Connect an agent (MCP)', icon: 'bot', action: () => openSettings('agents') },
   ], { width: 260 });
 }
 

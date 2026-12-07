@@ -827,7 +827,7 @@ class DatabaseView {
       items.push({ label: 'Wrap all columns', icon: 'wrap', check: !!cfg.wrap, keepOpen: true, action: () => this.setConfig({ wrap: !cfg.wrap }) });
     }
     items.push({ separator: true });
-    items.push({ label: 'Edit properties', icon: 'settings', action: () => this.propertiesPanel(anchor) });
+    items.push({ label: 'Edit properties', icon: 'gear', action: () => this.propertiesPanel(anchor) });
     items.push({ label: 'Open as full page', icon: 'expand', action: () => navigate(this.id) });
     items.push({ label: 'Delete view', icon: 'trash', danger: true, disabled: this.db.views.length <= 1, action: async () => { await act('delete_view', { id: v.id }); localStorage.removeItem(this.viewKey); this.refresh(); } });
     menu(anchor, items, { width: 280, align: 'end' });
