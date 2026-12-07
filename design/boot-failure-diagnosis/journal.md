@@ -386,3 +386,26 @@ and creates an issue linking to it.
 **Decided.** The destination: a reports space, delegated to our service
 DIDs, with a report command whose provider stores a blob and creates an
 issue. How sending is authorized is not decided.
+
+## 2026-12-07, Designing: explaining a refused request
+
+**Asked.** Show why a request was refused as the chain it travelled, with
+the command and its arguments, how the command narrowed at each hop, each
+grant's window against the moment of the request, and a fallback for
+principals with no name. Make the screen reportable.
+
+**Learned.**
+
+- I had said the refusal does not name the failing link. Too strong: the
+  values it carries (expiration, command, audience, certificate) match one
+  link in almost every case, if the client still has the chain it sent.
+- The client does have it when the answer arrives, and drops it: `exchange`
+  in dialog-remote-ucan returns the refusal without the invocation.
+- The worker then drops the refusal itself: an expired session reaches the
+  page as `UPSTREAM_ERROR` 502.
+- A separate time-window board read as disconnected. Windows belong on the
+  chain's rows, against one line for the moment of the request.
+
+**Decided.** The data plan in
+[plan-refusal-explanations.md](plan-refusal-explanations.md). Sketches F
+(whole refusal) and G (report) on the canvas.
