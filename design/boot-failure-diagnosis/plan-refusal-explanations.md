@@ -121,13 +121,17 @@ Each step is useful without the next.
 
 ## Open questions
 
-1. **Names in reports.** Board G sends keys and leaves names out, since
-   names are user data and the reader can resolve keys against spaces they
-   can see. Is that right for the team's own reports, where names would save
-   time?
-2. **Step 2's surface.** Is a summary on the error the right place, or
+1. **Step 2's surface.** Is a summary on the error the right place, or
    should dialog emit a `tracing` event at refusal that the journal records,
    leaving errors as they are? The event is less invasive, but the UI would
    then have to match a log record to an error.
-3. **Step 3.** Wait for evidence of ambiguous links before changing the
+2. **Step 3.** Wait for evidence of ambiguous links before changing the
    wire?
+
+## Decided
+
+- **Names in reports (2026-12-07, maintainer).** A report carries full
+  DIDs and no names. Whoever reads it resolves each DID against the spaces
+  they can see, with the same resolver as step 4. A DID that resolves to
+  nothing is shown as the full `did:key:…`, never shortened, so it can be
+  searched for and pasted into a test.
