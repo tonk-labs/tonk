@@ -40,7 +40,10 @@ which has all of the design work):
    `design-report-contents.md`: where reports go (a reports space) and what
    they may carry (an allowlist).
 6. The sketches: https://claude.ai/artifact/EXrgpfEtGPBcHkzE8HRFRw
-   - **F** is the target screen. **G** is the report.
+   - **H** is where a refusal shows first: the hub's sync disc and the
+     space header become the refusal's mark and one line, which open into
+     a short chain.
+   - **F** is the full view behind it. **G** is the report.
    - **A** (expired), **B** (revoked), **D** (one mark per refusal kind)
      and **E** (phone) are earlier boards that F builds on.
    - **C** is superseded by F.
