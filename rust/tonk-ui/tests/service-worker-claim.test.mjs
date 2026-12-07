@@ -89,6 +89,11 @@ function loadServiceWorker({
     },
   });
   const source = readFileSync(SERVICE_WORKER, "utf8").replace(
+    // A classic script cannot import; the journal is exercised in
+    // diagnostics.test.mjs and service-worker.test.mjs.
+    /^import \{ createJournal \} from "\.\/diagnostics\.mjs";$/m,
+    "const createJournal = () => ({ record() {}, async read() { return []; }, async flush() {} });",
+  ).replace(
     /^import init, \{ activate \} from "\.\/worker\.js";$/m,
     "const init = async () => {}; const activate = async () => ({ onactivate: async () => {}, onupdatefound: async () => recordRetirement(), onfetch: async () => recordDataFetch() });",
   );

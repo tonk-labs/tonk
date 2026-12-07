@@ -1,4 +1,5 @@
 import init, { activate } from "./worker.js";
+import { createJournal } from "./diagnostics.mjs";
 
 // ---- Build identity --------------------------------------------------
 //
@@ -32,6 +33,39 @@ const PAGE_BUILD = "dev";
 
 const log = (...args) => console.log("[Tonk Service Worker]", ...args);
 
+// ---- Diagnostics journal ---------------------------------------------
+//
+// What this worker did, kept in IndexedDB so it outlives the worker
+// (design/boot-failure-diagnosis.md). Every console line goes in, and the
+// Wasm worker's tracing layer records spans through `tonkDiagnostics`,
+// which is the one name the two sides share. Kept in this glue rather
+// than the Wasm so that a Wasm that never starts is still recorded.
+const journal = createJournal();
+const diagnose = record => journal.record({ source: "worker", ...record });
+self.tonkDiagnostics = { record: diagnose };
+diagnose({
+    kind: "event",
+    name: "worker.start",
+    fields: { build: BUILD_ID, page: PAGE_BUILD, worker_wasm: WORKER_WASM_HASH },
+});
+
+// The source revisions of this build, from the `version.json` deployed
+// with it. Recorded on activation, and only when the file still describes
+// this build: a deploy between this worker's install and now has replaced
+// it, and a commit for another build would mislead.
+async function recordSourceRevisions() {
+    if (BUILD_ID === "dev") return;
+    try {
+        const response = await fetch("/version.json", { cache: "no-store" });
+        const version = response.ok ? await response.json() : null;
+        diagnose(version?.build === BUILD_ID
+            ? { kind: "build", name: "build.source", fields: { build: BUILD_ID, commit: version.commit, dialog: version.dialog } }
+            : { kind: "build", name: "build.source", level: "warn", fields: { build: BUILD_ID, outcome: "superseded", reason: `deployed build is ${version?.build ?? "unreadable"}` } });
+    } catch (error) {
+        diagnose({ kind: "build", name: "build.source", level: "warn", fields: { build: BUILD_ID, outcome: "unreadable", error: String(error?.message || error) } });
+    }
+}
+
 // ---- Introspection -------------------------------------------------
 //
 // Everything the worker logs is captured into a bounded ring, and
@@ -55,11 +89,26 @@ const ringify = level => {
             .join(" ");
         logRing.push({ t: Date.now(), level, message: message.slice(0, 2000) });
         if (logRing.length > LOG_RING_CAPACITY) logRing.shift();
+        diagnose({ kind: "log", level, message });
         original(...args);
     };
 };
 ["log", "warn", "error"].forEach(ringify);
+self.addEventListener("error", event => {
+    diagnose({
+        kind: "error",
+        level: "error",
+        name: "error",
+        message: String(event.error?.stack || event.message),
+    });
+});
 self.addEventListener("unhandledrejection", event => {
+    diagnose({
+        kind: "error",
+        level: "error",
+        name: "unhandledrejection",
+        message: String(event.reason?.stack || event.reason),
+    });
     logRing.push({
         t: Date.now(),
         level: "error",
@@ -952,6 +1001,7 @@ async function activateWorker() {
         workerHealth.state = "initializing";
         workerHealth.attempts += 1;
         workerHealth.lastAttemptAt = now;
+        diagnose({ kind: "event", name: "worker.init", fields: { build: BUILD_ID, attempt: workerHealth.attempts } });
         tonkServiceWorkerResolves = workerWasmModule()
             .then(async module_or_path => {
                 if (WORKER_WASM_HASH === "dev") {
@@ -971,12 +1021,25 @@ async function activateWorker() {
             .then(worker => {
                 workerHealth.state = "ok";
                 workerHealth.error = null;
+                diagnose({
+                    kind: "span",
+                    name: "worker.init",
+                    ms: Date.now() - now,
+                    fields: { build: BUILD_ID, worker_wasm: workerHealth.workerWasm, outcome: "ok", attempt: workerHealth.attempts },
+                });
                 return worker;
             })
             .catch(error => {
                 workerHealth.state = "failed";
                 workerHealth.workerWasm = null;
                 workerHealth.error = String(error?.message || error).slice(0, 2000);
+                diagnose({
+                    kind: "span",
+                    name: "worker.init",
+                    level: "error",
+                    ms: Date.now() - now,
+                    fields: { build: BUILD_ID, outcome: "failed", error: workerHealth.error, attempt: workerHealth.attempts },
+                });
                 // Un-memoize so a later fetch retries instead of
                 // replaying this rejection for the worker's lifetime.
                 tonkServiceWorkerResolves = null;
@@ -994,6 +1057,7 @@ async function activateWorker() {
 }
 
 self.oninstall = event => {
+    diagnose({ kind: "event", name: "worker.install", fields: { build: BUILD_ID } });
     event.waitUntil((async () => {
         // A first page must not wait for the whole offline graph. Pin only the
         // worker's glue-bound Wasm, then assemble the graph under later
@@ -1122,6 +1186,8 @@ async function awaitOverlayHandoff() {
 }
 
 self.onactivate = event => {
+    diagnose({ kind: "event", name: "worker.activate", fields: { build: BUILD_ID } });
+    recordSourceRevisions();
     // Activation replaces this registration's active worker for clients that
     // it already controlled, and those documents receive `controllerchange`.
     // Do not call `clients.claim()` here: an explicit claim is reserved for an

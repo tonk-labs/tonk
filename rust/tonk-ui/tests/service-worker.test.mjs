@@ -14,10 +14,22 @@
 import { test, describe, before, mock } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+
+// The worker's journal import, pointed at the real module: the worker is
+// loaded from a data: URL, where "./diagnostics.mjs" resolves to nothing.
+const DIAGNOSTICS_URL = pathToFileURL(
+  join(HERE, "..", "assets", "diagnostics.mjs"),
+).href;
+function withRealJournal(source) {
+  return source.replace(
+    /^import \{ createJournal \} from "\.\/diagnostics\.mjs";$/m,
+    `import { createJournal } from ${JSON.stringify(DIAGNOSTICS_URL)};`,
+  );
+}
 const SW_PATH = join(HERE, "..", "assets", "service_worker.js");
 const CACHE_RS_PATH = join(HERE, "..", "..", "tonk-worker", "src", "cache.rs");
 // Ceiling for "the background fill got as far as requesting the shell". Only a
@@ -90,7 +102,7 @@ async function loadServiceWorker({ fetchImpl, registration } = {}) {
   const fetchFn = fetchImpl ?? (async () => new Response("", { status: 404 }));
 
   // Strip the wasm-glue import; everything under test is below it.
-  const body = source.replace(
+  const body = withRealJournal(source).replace(
     /^import init, \{ activate \} from "\.\/worker\.js";$/m,
     "const init = async () => {}; const activate = async () => ({});",
   );
@@ -158,7 +170,7 @@ async function loadWith({
       `const NAVIGATION_NETWORK_MS = ${navigationNetworkMs};`,
     );
   }
-  const body = patched
+  let body = patched
     .replace(/^const BUILD_ID = .*$/m, `const BUILD_ID = "${buildId}";`)
     .replace(/^const WORKER_WASM_HASH = .*$/m, `const WORKER_WASM_HASH = "${wasmHash}";`)
     .replace(
@@ -173,6 +185,7 @@ async function loadWith({
       /^import init, \{ activate \} from "\.\/worker\.js";$/m,
       `const init = async () => {}; const activate = ${activateSource};`,
     );
+  body = withRealJournal(body);
   const withExports =
     body +
     `\n// isolated test module ${loadSerial++}\nexport { ${exports.join(", ")} };\n`;
@@ -2459,6 +2472,39 @@ describe("the failure page", () => {
     assert.match(html, /&lt;img/);
   });
 
+});
+
+describe("the diagnostics journal", () => {
+  test("a worker whose Wasm fails to start still records why", async () => {
+    // The failure the journal exists for: nothing in the Wasm runs, so
+    // the glue has to say what happened, and keep it past this worker.
+    withGlobals();
+    const mod = await loadWith({
+      wasmHash: "dev",
+      exports: ["activateWorker", "journal"],
+    });
+    // No Wasm is served here, so the start fails fetching it: one of the
+    // ways a worker never starts.
+    let reason;
+    await assert.rejects(mod.activateWorker(), (error) => {
+      reason = String(error?.message || error);
+      return true;
+    });
+    const records = await mod.journal.read();
+    const failed = records.find(
+      (record) => record.name === "worker.init" && record.kind === "span",
+    );
+    assert.ok(failed, "the failed start is a span in the journal");
+    assert.equal(failed.source, "worker");
+    assert.equal(failed.level, "error");
+    assert.equal(failed.fields.outcome, "failed");
+    assert.equal(failed.fields.error, reason);
+    assert.ok(Number.isFinite(failed.ms));
+    assert.ok(
+      records.some((record) => record.name === "worker.start" && record.fields.build === "testbuild"),
+      "the build that ran is recorded before anything else",
+    );
+  });
 });
 
 describe("retiring on a waiting successor", () => {
