@@ -350,8 +350,29 @@ grep -q "^const PAGE_BUILD = \"$PAGE_BUILD\";$" "$SW_TMP" || {
     exit 1
 }
 
-printf '{ "build": "%s", "page": "%s", "serviceWorker": "%s", "workerWasm": "%s", "assetManifest": "%s" }\n' \
-    "$BUILD_ID" "$PAGE_BUILD" "$SW_HASH" "$WASM_HASH" "$MANIFEST_HASH" > "$VERSION_TMP"
+# The source revisions this build was made from, for diagnostics: a report
+# names the build it ran, and this file says which commits that build is.
+# They go here and nowhere in the hashed graph, so a commit that changes no
+# artifact still yields the same build and installs no new worker. A
+# sandboxed build (nix) has no `.git` and passes them in; a local build reads
+# them from the checkout the script sits in.
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SOURCE_COMMIT=${TONK_SOURCE_COMMIT:-$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || true)}
+CARGO_LOCK=${TONK_CARGO_LOCK:-$SCRIPT_DIR/../../../Cargo.lock}
+DIALOG_COMMIT=
+if [ -f "$CARGO_LOCK" ]; then
+    DIALOG_COMMIT=$(sed -n 's|^source = "git+https://github.com/dialog-db/dialog-db[^#]*#\([0-9a-f]\{40\}\)"$|\1|p' "$CARGO_LOCK" \
+        | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')
+fi
+case "$SOURCE_COMMIT" in
+    *[!0-9a-z-]* | "") SOURCE_COMMIT=unknown ;;
+esac
+case "$DIALOG_COMMIT" in
+    *[!0-9a-f]* | "") DIALOG_COMMIT=unknown ;;
+esac
+
+printf '{ "build": "%s", "page": "%s", "serviceWorker": "%s", "workerWasm": "%s", "assetManifest": "%s", "commit": "%s", "dialog": "%s" }\n' \
+    "$BUILD_ID" "$PAGE_BUILD" "$SW_HASH" "$WASM_HASH" "$MANIFEST_HASH" "$SOURCE_COMMIT" "$DIALOG_COMMIT" > "$VERSION_TMP"
 
 # All outputs are complete and validated before publication. POSIX cannot
 # rename four files as one operation, so retain originals and roll back every
@@ -378,4 +399,4 @@ grep -q "\"build\": \"$BUILD_ID\"" "$MANIFEST"
 grep -q "\"build\": \"$BUILD_ID\"" "$VERSION"
 COMMITTED=1
 
-echo "stamp-service-worker: build=$BUILD_ID page=$PAGE_BUILD sw=$SW_HASH wasm=$WASM_HASH manifest=$MANIFEST_HASH"
+echo "stamp-service-worker: build=$BUILD_ID page=$PAGE_BUILD sw=$SW_HASH wasm=$WASM_HASH manifest=$MANIFEST_HASH commit=$SOURCE_COMMIT dialog=$DIALOG_COMMIT"

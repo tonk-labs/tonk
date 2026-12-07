@@ -797,8 +797,12 @@
                   --manifest-path rust/tonk-guest/Cargo.toml --bin guest
               '';
               TONK_POSTHOG_KEY = posthogKey;
+              # The sandbox has no `.git`: hand the stamp the revisions a
+              # diagnostic report names (`version.json`'s commit and dialog).
               postFixup = ''
-                ${./rust/tonk-ui/scripts/stamp-service-worker.sh} "$out"
+                TONK_SOURCE_COMMIT=${self.rev or self.dirtyRev or "unknown"} \
+                TONK_CARGO_LOCK=${./Cargo.lock} \
+                  ${./rust/tonk-ui/scripts/stamp-service-worker.sh} "$out"
               '';
             }).overrideAttrs
               (old: {

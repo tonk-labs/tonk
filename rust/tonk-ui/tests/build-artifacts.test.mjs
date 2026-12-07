@@ -300,6 +300,61 @@ test("the built document and worker carry the same immutable build id", () => {
   }
 });
 
+test("version.json names the source revisions, and they leave the build unchanged", () => {
+  const dist = fixtureDist();
+  const stamp = (env) => {
+    const result = spawnSync("sh", [STAMP, dist], {
+      encoding: "utf8",
+      env: { ...process.env, ...env },
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    return JSON.parse(readFileSync(join(dist, "version.json"), "utf8"));
+  };
+  try {
+    const lock = join(dist, "..", `${dist.split("/").pop()}.lock`);
+    writeFileSync(
+      lock,
+      [
+        'name = "dialog-common"',
+        'source = "git+https://github.com/dialog-db/dialog-db.git?rev=875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b#875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b"',
+        'name = "dialog-repository"',
+        'source = "git+https://github.com/dialog-db/dialog-db.git?rev=875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b#875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b"',
+        "",
+      ].join("\n"),
+    );
+    try {
+      const first = stamp({
+        TONK_SOURCE_COMMIT: "a".repeat(40),
+        TONK_CARGO_LOCK: lock,
+      });
+      assert.equal(first.commit, "a".repeat(40));
+      assert.equal(first.dialog, "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b");
+
+      const second = stamp({
+        TONK_SOURCE_COMMIT: "b".repeat(40),
+        TONK_CARGO_LOCK: lock,
+      });
+      assert.equal(second.commit, "b".repeat(40));
+      assert.equal(
+        second.build,
+        first.build,
+        "a commit that changes no artifact must not install a new worker",
+      );
+
+      const unknown = stamp({
+        TONK_SOURCE_COMMIT: "not a commit; rm -rf",
+        TONK_CARGO_LOCK: join(dist, "missing.lock"),
+      });
+      assert.equal(unknown.commit, "unknown");
+      assert.equal(unknown.dialog, "unknown");
+    } finally {
+      rmSync(lock, { force: true });
+    }
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+  }
+});
+
 test("a catchable publish failure restores the complete previous generation", () => {
   const dist = fixtureDist();
   try {
