@@ -87,9 +87,9 @@ export function openSettings(tab = 'general') {
   const nav = h('div', { class: 'settings-nav' });
   const body = h('div', { class: 'settings-body' });
   const tabs = [
-    { id: 'general', label: 'General', icon: 'settings' },
+    { id: 'general', label: 'General', icon: 'gear' },
     { id: 'appearance', label: 'Appearance', icon: 'eye' },
-    { id: 'agents', label: 'Agents and MCP', icon: 'agent' },
+    { id: 'agents', label: 'Agents and MCP', icon: 'bot' },
   ];
   const show = (id) => {
     nav.textContent = '';

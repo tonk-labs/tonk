@@ -137,7 +137,7 @@ class PageView {
     }
     if (!readOnly) {
       headInner.append(h('div', { class: 'page-head-actions' },
-        p.icon ? null : h('button', { onclick: () => this.set({ icon: randomEmoji() }) }, icon('select'), 'Add icon'),
+        p.icon ? null : h('button', { onclick: () => this.set({ icon: randomEmoji() }) }, icon('smile'), 'Add icon'),
         p.cover ? null : h('button', { onclick: () => this.set({ cover: GRADIENTS[Math.floor(Math.random() * 8)], cover_position: 50 }) }, icon('image'), 'Add cover'),
         h('button', { onclick: () => this.focusCommentInput() }, icon('comment'), 'Add comment')));
     }
