@@ -36,15 +36,17 @@ function initResizer() {
   r.addEventListener('mousedown', (e) => {
     e.preventDefault();
     r.classList.add('dragging');
+    const left = document.getElementById('sidebar').getBoundingClientRect().left;
+    const width = (ev) => Math.max(200, Math.min(480, ev.clientX - left));
     const move = (ev) => {
-      const w = Math.max(200, Math.min(480, ev.clientX));
+      const w = width(ev);
       document.documentElement.style.setProperty('--sidebar-width', `${w}px`);
     };
     const up = (ev) => {
       r.classList.remove('dragging');
       window.removeEventListener('mousemove', move);
       window.removeEventListener('mouseup', up);
-      try { localStorage.setItem('sidebar-width', String(Math.max(200, Math.min(480, ev.clientX)))); } catch {}
+      try { localStorage.setItem('sidebar-width', String(width(ev))); } catch {}
     };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
