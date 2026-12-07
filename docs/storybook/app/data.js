@@ -2462,6 +2462,14 @@ window.STORYBOOK_DATA = {
       "result": "Automated coverage: history_checkout_persists_selection_and_keeps_main_intact and restore integration tests. Process termination during create/switch and storage faults remain unverified."
     },
     {
+      "claim": "Writers on one replica each land instead of failing one another: every local writer waits for its branch's turn (Interactions with other systems).",
+      "device": "two-process",
+      "file": "verification/cli-spaces-ui.md",
+      "id": "DATA-14",
+      "priority": "P1",
+      "result": "Automated coverage: concurrent_writers::it_lands_every_concurrent_eval and concurrent_writers::it_lands_a_long_eval_against_back_to_back_short_ones (real binary, separate processes); account_queue::it_waits_for_the_account_branch_while_another_process_writes_it for the account repository's branch; the writers run in-process (TONK_DAEMON=0) and through the profile's daemon (…_through_the_daemon), and concurrent_writers::it_runs_space_commands_through_the_daemon_by_default, …_here_when_the_daemon_is_off, …_leaves_when_idle_unless_leased and …_hands_over_to_a_daemon_of_a_newer_build pin the daemon's path and lifecycle; sync::…::eval_queues_its_push_and_a_later_command_reports_it_failed pins background push. Writers outside the queue remain unverified."
+    },
+    {
       "claim": "Carry/account migrations are idempotent and crash-recoverable (Inventory).",
       "device": "restart",
       "file": "verification/cli-spaces-ui.md",
@@ -2585,7 +2593,7 @@ window.STORYBOOK_DATA = {
   "verificationResults": {
     "blocked": 0,
     "fail": 0,
-    "other": 18,
+    "other": 19,
     "pass": 3,
     "unrun": 107
   },

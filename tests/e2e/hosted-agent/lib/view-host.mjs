@@ -196,6 +196,9 @@ export async function showView({
     logged: (text) => log.filter((line) => line.includes(text)),
     /** What the card asked the agent app for: open-link, display modes. */
     asked: () => sandbox.evaluate(() => window.asked),
+    waitForRequest: (method) => sandbox.waitForFunction(
+      (name) => window.asked.some((request) => request.method === name), method,
+    ),
     /** Change the host context, as a host does when its theme changes. */
     changeContext: (patch) => sandbox.evaluate((p) => window.changeContext(p), patch),
     /** The view's own document: the relay, where Tonk's line is. */

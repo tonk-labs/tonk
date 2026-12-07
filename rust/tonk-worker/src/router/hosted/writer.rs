@@ -383,7 +383,7 @@ impl SpaceWriter {
         if let Err(error) = pushed {
             // A push can fail after its publish reached the remote, when
             // only the answer was lost: then the write did land.
-            let landed = self.landed(&peer).await;
+            let landed = error.confirm_landed(self.landed(&peer)).await;
             steps.lap("landed");
             if landed {
                 return Response::from_parts(parts, Body::from(body));
@@ -913,6 +913,12 @@ impl SyncFailure {
         }
     }
 
+    /// A matching head can confirm a push after a lost response. An explicit
+    /// access refusal is final, even if the two heads already matched.
+    async fn confirm_landed(&self, check: impl std::future::Future<Output = bool>) -> bool {
+        self.refusal().is_none() && check.await
+    }
+
     /// The writer's answer: `403` and the refusal's code when access was
     /// refused, `502` and `code` otherwise.
     fn answer(&self, code: &str) -> Response<Body> {
@@ -1114,6 +1120,11 @@ impl SpaceWriter {
         let granted = match request.access.as_deref() {
             None => None,
             Some(access) => {
+                let access = match access {
+                    "offered" if offer.write => "write",
+                    "offered" => "read",
+                    requested => requested,
+                };
                 let level = match access {
                     "read" => Level::Read,
                     "write" => Level::ReadWrite,
@@ -1161,7 +1172,7 @@ impl SpaceWriter {
                 .map_err(|error| error.to_string())?;
         }
         if let Err(error) = self.push(&peer).await {
-            if self.landed(&peer).await {
+            if error.confirm_landed(self.landed(&peer)).await {
                 return Ok(());
             }
             if let Err(reopen) = self.reopen().await {
@@ -1280,7 +1291,7 @@ impl SpaceWriter {
         // A leave whose push failed must not take effect later: unless it
         // landed, discard it by reopening, as a failed write does.
         if let Err(error) = self.push(&peer).await {
-            if self.landed(&peer).await {
+            if error.confirm_landed(self.landed(&peer)).await {
                 return Ok(dropped);
             }
             if let Err(reopen) = self.reopen().await {

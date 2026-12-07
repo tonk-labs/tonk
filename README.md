@@ -57,7 +57,8 @@ shared with you.
 Connect an agent to `https://tonk.network/mcp`. Sign in to Tonk and choose
 which spaces the agent can read or write. For example, an agent with write
 access can update a task that teammates see on their board.
-[Add Tonk to Claude](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Tonk&connectorUrl=https%3A%2F%2Ftonk.network%2Fmcp)
+[Add Tonk to Claude](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Tonk&connectorUrl=https%3A%2F%2Ftonk.network%2Fmcp),
+[Add Tonk to ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b071327388c8191b89de064de4d7d02),
 or follow the [MCP setup guide](https://tonk-labs.github.io/docs/mcp.html).
 
 ## Desktop

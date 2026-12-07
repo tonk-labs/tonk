@@ -992,7 +992,7 @@ fn watch_phrase_count(host: &Element) {
             .ok()
             .and_then(|value| value.as_string())
             .unwrap_or_default();
-        let total = words.split_whitespace().count();
+        let total = tonk_identity::phrase::entered_words(&words).count();
         count.set_text_content(Some(&format!("{total} of 12")));
         let _ = count.toggle_attribute_with_force("data-full", total == 12);
     });

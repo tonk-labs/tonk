@@ -499,7 +499,12 @@ fn run_recovery_phrase_card(intent: tonk_worker_api::CustodyIntent, credential_i
     on_click(&host, "#tonk-phrase-written", move || {
         show_phrase_confirmation(&confirm_asked);
     });
-    let copied_words = words.join(" ");
+    let copied_words = words
+        .iter()
+        .enumerate()
+        .map(|(i, word)| format!("{}. {word}", i + 1))
+        .collect::<Vec<_>>()
+        .join("\n");
     on_click(&host, "#tonk-phrase-copy", move || {
         copy_words(&copied_words);
     });

@@ -260,22 +260,49 @@ pub async fn push(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
 }
 
 /// Pull from the site's upstream into the active branch.
+///
+/// The fetch, the rebase of local changes onto what was fetched, and the
+/// download all run with no turn held, so local writers keep committing
+/// while a pull talks to the remote. Only the swap of the head takes the
+/// branch's turn: it publishes the merged head if the head is still the
+/// one the merge was made on, and when a writer moved it in between, the
+/// pull is prepared again over the head that writer left.
 pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
     let session = site
         .branch()
         .await
         .map_err(|e| SyncError::Io(format!("acquire branch: {e}")))?;
     let branch = session.handle();
-    let before = branch.revision();
-    let merged = run_remote(
-        "pull active branch",
-        upstream_target(branch),
+    let mut attempt = 0;
+    let (before, merged) = loop {
+        attempt += 1;
         branch
-            .pull(dialog_repository::Download::MinimalRanges)
-            .perform(&site.operator),
-        map_pull_error,
-    )
-    .await?;
+            .refresh(&site.operator)
+            .await
+            .map_err(|e| SyncError::Io(format!("refresh branch: {e}")))?;
+        let before = branch.revision();
+        let prepared = run_remote(
+            "pull active branch",
+            upstream_target(branch),
+            branch
+                .pull(dialog_repository::Download::MinimalRanges)
+                .prepare(&site.operator),
+            map_pull_error,
+        )
+        .await?;
+        let turn = site
+            .active_turn()
+            .await
+            .map_err(|e| SyncError::Io(format!("{e:#}")))?;
+        match prepared.commit(&site.operator).await {
+            Ok(merged) => break (before, merged),
+            Err(error) if attempt < crate::queue::OUTSIDE_ATTEMPTS && lost_swap(&error) => {
+                drop(turn);
+                tokio::time::sleep(crate::queue::backoff(attempt)).await;
+            }
+            Err(error) => return Err(map_pull_error(error)),
+        }
+    };
     let meta = site
         .repository
         .branch(crate::remote::META_BRANCH)
@@ -284,14 +311,33 @@ pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
         .await
         .map_err(|error| SyncError::Io(format!("open meta branch: {error}")))?;
     if tonk_account::peer::upstream(&meta).is_some() {
-        run_remote(
-            "pull metadata",
-            upstream_target(&meta),
-            meta.pull(dialog_repository::Download::MinimalRanges)
-                .perform(&site.operator),
-            map_pull_error,
-        )
-        .await?;
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            meta.refresh(&site.operator)
+                .await
+                .map_err(|e| SyncError::Io(format!("refresh meta branch: {e}")))?;
+            let prepared = run_remote(
+                "pull metadata",
+                upstream_target(&meta),
+                meta.pull(dialog_repository::Download::MinimalRanges)
+                    .prepare(&site.operator),
+                map_pull_error,
+            )
+            .await?;
+            let turn = site
+                .turn(crate::remote::META_BRANCH)
+                .await
+                .map_err(|e| SyncError::Io(format!("failed to wait for the meta branch: {e}")))?;
+            match prepared.commit(&site.operator).await {
+                Ok(_) => break,
+                Err(error) if attempt < crate::queue::OUTSIDE_ATTEMPTS && lost_swap(&error) => {
+                    drop(turn);
+                    tokio::time::sleep(crate::queue::backoff(attempt)).await;
+                }
+                Err(error) => return Err(map_pull_error(error)),
+            }
+        }
     }
     let after = branch.revision();
     Ok(SyncOutcome {
@@ -302,6 +348,19 @@ pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
         // signal, more reliable than revision comparison.
         advanced: merged.is_some(),
     })
+}
+
+/// Whether a pull's swap lost to a writer that moved the head after the
+/// merge was prepared, so preparing it again over the new head can land it.
+fn lost_swap(error: &PullError) -> bool {
+    use dialog_repository::PublishError;
+    match error {
+        PullError::Publish(PublishError::VersionMismatch { .. }) => true,
+        other => {
+            let message = other.to_string();
+            message.contains("Version mismatch") || message.contains(".lock held")
+        }
+    }
 }
 
 /// Classify the site's active branch against its upstream without

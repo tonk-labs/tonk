@@ -133,7 +133,7 @@ pub(crate) fn registry_account(store: &SpaceStore) -> Result<Option<Option<Activ
     if !store.account_dir().exists() {
         return Ok(None);
     }
-    let _guard = shared_remote_guard(store)?;
+    let _guard = shared_remote_guard_now(store)?;
     for entry in std::fs::read_dir(store.account_dir())? {
         let entry = entry?;
         let name = entry.file_name();
@@ -190,13 +190,101 @@ pub struct ActiveAccount {
 /// Held shared lock covering active-state read through remote dispatch.
 pub struct AccountSessionReadGuard {
     _file: File,
+    _local: Local,
     store: SpaceStore,
 }
 
 /// Held exclusive lock covering one account lifecycle transition.
 pub struct AccountSessionWriteGuard {
     _file: File,
+    _local: Local,
     store: SpaceStore,
+}
+
+/// This process's side of the account-session lock.
+///
+/// The file lock orders processes. Within one process — the daemon, where
+/// many commands run as tasks on one thread — a task must not block that
+/// thread on a file lock another of its tasks holds, so takers first wait
+/// here, asynchronously, and only then lock the file, off the thread.
+/// Readers are preferred: a task holding the shared lock may take it again
+/// (a remote call inside a remote call) without queueing behind a writer.
+struct LocalLock {
+    state: std::sync::Mutex<(usize, bool)>,
+    changed: tokio::sync::Notify,
+}
+
+/// One hold on a [`LocalLock`], released when dropped.
+struct Local {
+    lock: std::sync::Arc<LocalLock>,
+    exclusive: bool,
+}
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        {
+            let mut state = self.lock.state.lock().expect("account lock state");
+            if self.exclusive {
+                state.1 = false;
+            } else {
+                state.0 -= 1;
+            }
+        }
+        self.lock.changed.notify_waiters();
+    }
+}
+
+fn local_lock(path: &std::path::Path) -> std::sync::Arc<LocalLock> {
+    static LOCKS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<LocalLock>>>,
+    > = std::sync::OnceLock::new();
+    LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .expect("account lock registry")
+        .entry(path.to_owned())
+        .or_insert_with(|| {
+            std::sync::Arc::new(LocalLock {
+                state: std::sync::Mutex::new((0, false)),
+                changed: tokio::sync::Notify::new(),
+            })
+        })
+        .clone()
+}
+
+impl LocalLock {
+    fn try_take(self: &std::sync::Arc<Self>, exclusive: bool) -> Option<Local> {
+        let mut state = self.state.lock().expect("account lock state");
+        let free = if exclusive {
+            state.0 == 0 && !state.1
+        } else {
+            !state.1
+        };
+        if !free {
+            return None;
+        }
+        if exclusive {
+            state.1 = true;
+        } else {
+            state.0 += 1;
+        }
+        Some(Local {
+            lock: self.clone(),
+            exclusive,
+        })
+    }
+
+    async fn take(self: &std::sync::Arc<Self>, exclusive: bool) -> Local {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if let Some(local) = self.try_take(exclusive) {
+                return local;
+            }
+            changed.await;
+        }
+    }
 }
 
 /// Exclusive token retained from durable activation staging through final
@@ -220,24 +308,66 @@ fn lock_file(store: &SpaceStore) -> Result<File> {
         .context("failed to open the account-session lock")
 }
 
+fn lock_path(store: &SpaceStore) -> PathBuf {
+    store.account_dir().join(LOCK_FILE)
+}
+
+/// Lock `file` off the async thread: another process may hold it.
+async fn lock_file_blocking(file: File, exclusive: bool) -> Result<File> {
+    tokio::task::spawn_blocking(move || {
+        if exclusive {
+            file.lock()
+        } else {
+            file.lock_shared()
+        }
+        .map(|()| file)
+    })
+    .await
+    .context("the account-session lock task failed")?
+    .with_context(|| {
+        format!(
+            "failed to acquire the account-session {} lock",
+            if exclusive { "write" } else { "read" }
+        )
+    })
+}
+
 /// Acquire the cross-process shared remote-dispatch guard.
-pub fn shared_remote_guard(store: &SpaceStore) -> Result<AccountSessionReadGuard> {
+pub async fn shared_remote_guard(store: &SpaceStore) -> Result<AccountSessionReadGuard> {
     let file = lock_file(store)?;
-    file.lock_shared()
+    let local = local_lock(&lock_path(store)).take(false).await;
+    let file = lock_file_blocking(file, false).await?;
+    Ok(AccountSessionReadGuard {
+        _file: file,
+        _local: local,
+        store: store.clone(),
+    })
+}
+
+/// [`shared_remote_guard`] for a caller that cannot wait: fails at once
+/// when a task of this process is changing the account.
+pub fn shared_remote_guard_now(store: &SpaceStore) -> Result<AccountSessionReadGuard> {
+    let file = lock_file(store)?;
+    let local = local_lock(&lock_path(store))
+        .try_take(false)
+        .context("the account is being changed; try again")?;
+    crate::invocation::lock(&file, false)
         .context("failed to acquire the account-session read lock")?;
     Ok(AccountSessionReadGuard {
         _file: file,
+        _local: local,
         store: store.clone(),
     })
 }
 
 /// Acquire the cross-process exclusive account-transition guard.
-pub fn exclusive_transition_guard(store: &SpaceStore) -> Result<AccountSessionWriteGuard> {
+pub async fn exclusive_transition_guard(store: &SpaceStore) -> Result<AccountSessionWriteGuard> {
     let file = lock_file(store)?;
-    file.lock()
-        .context("failed to acquire the account-session write lock")?;
+    let local = local_lock(&lock_path(store)).take(true).await;
+    let file = lock_file_blocking(file, true).await?;
     Ok(AccountSessionWriteGuard {
         _file: file,
+        _local: local,
         store: store.clone(),
     })
 }
@@ -425,7 +555,7 @@ pub async fn snapshot(
     operator: &Peer<NativeSpace, Session>,
     store: &SpaceStore,
 ) -> Result<AccountSessionState> {
-    let guard = exclusive_transition_guard(store)?;
+    let guard = exclusive_transition_guard(store).await?;
     ensure_initialized(profile, operator, &guard).await?;
     load_raw(profile, operator, store)
         .await?
@@ -441,7 +571,7 @@ pub(crate) async fn replace_with_checkpoint(
     replacement: &ActiveAccount,
     mut checkpoint: impl FnMut(usize) -> Result<()>,
 ) -> Result<()> {
-    let guard = exclusive_transition_guard(store)?;
+    let guard = exclusive_transition_guard(store).await?;
     ensure_initialized(profile, operator, &guard).await?;
     let mut state = load_raw(profile, operator, store)
         .await?
@@ -489,7 +619,7 @@ pub async fn stage_activation(
     store: &SpaceStore,
     account: ActiveAccount,
 ) -> Result<AccountActivationGuard> {
-    let guard = exclusive_transition_guard(store)?;
+    let guard = exclusive_transition_guard(store).await?;
     ensure_initialized(profile, operator, &guard).await?;
     let mut state = load_raw(profile, operator, store)
         .await?
@@ -570,7 +700,7 @@ pub async fn logout_transition_for_store(
     operator: &Peer<NativeSpace, Session>,
     store: &SpaceStore,
 ) -> Result<Vec<ActiveAccount>> {
-    let guard = exclusive_transition_guard(store)?;
+    let guard = exclusive_transition_guard(store).await?;
     ensure_initialized(profile, operator, &guard).await?;
     let mut state = load_raw(profile, operator, store)
         .await?
@@ -604,7 +734,7 @@ pub(crate) async fn install_for_integration_test(
     state: &AccountSessionState,
 ) -> Result<()> {
     let store = operator.store();
-    let _guard = exclusive_transition_guard(store)?;
+    let _guard = exclusive_transition_guard(store).await?;
     save_raw(profile, operator.local(), store, state).await
 }
 
@@ -762,7 +892,7 @@ mod tests {
             inspect_local(&store).expect_err("contradictory state must not be reported as active");
         assert!(error.to_string().contains("active and pending"));
 
-        let guard = shared_remote_guard(&store).unwrap();
+        let guard = shared_remote_guard(&store).await.unwrap();
         let error = load_guarded(&profile, &operator, &guard)
             .await
             .expect_err("contradictory state must not authorize a remote request");

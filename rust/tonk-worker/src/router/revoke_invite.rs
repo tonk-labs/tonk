@@ -444,6 +444,20 @@ pub async fn list(
         })?;
     let subject = repository.did();
 
+    let defaults: Vec<tonk_schema::SpaceDefaultPasslink> = session
+        .handle()
+        .query()
+        .select(Query::<tonk_schema::SpaceDefaultPasslink> {
+            this: Term::var("space"),
+            default_passlink: Term::var("link"),
+        })
+        .perform(&tonk.operator)
+        .try_vec()
+        .await
+        .map_err(|error| {
+            TonkWorkerError::Internal(format!("default passlink query failed: {error:?}"))
+        })?;
+
     let executions: Vec<InvitationExecution> = session
         .handle()
         .query()
@@ -505,6 +519,9 @@ pub async fn list(
                 .then(|| invitation.audience.0.to_string().parse().ok())
                 .flatten();
             InvitationSummary {
+                is_default: defaults.iter().any(|row| {
+                    row.this == invitation.subject.0 && row.default_passlink.0 == invitation.this
+                }),
                 role: match path.ability().as_str() {
                     "/" => tonk_worker_api::PasslinkRole::Admin,
                     "/use/get" => tonk_worker_api::PasslinkRole::Read,
@@ -552,6 +569,7 @@ mod order_tests {
 
     fn row(target: &str, minted_at: Option<u64>) -> InvitationSummary {
         InvitationSummary {
+            is_default: false,
             role: tonk_worker_api::PasslinkRole::Write,
             expires_at: None,
             target_cid: target.into(),
