@@ -136,8 +136,8 @@ Each step is useful without the next.
   the chain when it renders, not from a log afterwards.
 - **Where it shows (2026-12-07, maintainer).** Wherever a space is
   unusable or its writes are failing, not only on the "can't access this
-  space" screen. It starts minimal: one mark per kind of failure (board D's
-  marks become the icons) and a one-line reason. It expands to the full
+  space" screen. It starts minimal: board D's mark for its kind of failure (a
+  small drawing of the chain and where it broke, not an icon) and a one-line reason. It expands to the full
   chain of board F. The same mark and line replace today's join and access
   messages, which pick their wording from a collapsed code and are
   sometimes wrong (S19).
@@ -148,3 +148,5 @@ Each step is useful without the next.
   the name dialog already uses for this refusal (`CommandEscalation`):
   the grant covers a narrower command than the one requested, for example
   `/use/get` presented for `/use/put/memory/cell`.
+- **Wording (2026-12-07, maintainer).** A lapsed grant "expired"; never
+  "ran out".
