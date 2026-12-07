@@ -3,7 +3,7 @@
 
 import { call, queueUpdate, flush, newId } from './api.js';
 import { h, icon, pageIcon, titleOf, relTime, fmtDateTime, coverStyle, MOD, PROP_ICONS } from './util.js';
-import { state, navigate, refreshSidebar, act, remember, findInTree } from './state.js';
+import { state, navigate, refreshSidebar, act, remember, findInTree, canGoBack, canGoForward } from './state.js';
 import { menu, popover, prompt, toast, confirmDialog } from './menus.js';
 import { emojiPicker, randomEmoji } from './emoji.js';
 import { Editor } from './editor.js';
@@ -456,6 +456,10 @@ export function renderTopbar(page, view) {
   if (collapsed) {
     bar.append(h('button', { class: 'tb-btn icon-only open-sidebar', title: `Open sidebar (${MOD}\\)`, onclick: () => import('./sidebar.js').then((s) => s.toggleSidebar()) }, icon('menu')));
   }
+  bar.append(h('div', { class: 'topbar-nav' },
+    h('button', { class: 'tb-btn icon-only nav-back', title: `Back (${MOD}[)`, 'aria-label': 'Back', onclick: () => canGoBack() && history.back() }, icon('chevronLeft', 18)),
+    h('button', { class: 'tb-btn icon-only nav-forward', title: `Forward (${MOD}])`, 'aria-label': 'Forward', onclick: () => canGoForward() && history.forward() }, icon('chevronRight', 18))));
+  updateNavButtons();
   const crumbs = h('div', { class: 'crumbs' });
   if (page) {
     const list = page.breadcrumbs || [];
@@ -476,6 +480,14 @@ export function renderTopbar(page, view) {
     page ? h('button', { class: 'tb-btn icon-only', title: 'Style, export, and more…', onclick: (e) => pageMenu(e.currentTarget, page, view) }, icon('dots')) : null);
   bar.append(crumbs, right);
 }
+
+function updateNavButtons() {
+  const back = document.querySelector('#topbar .nav-back');
+  const fwd = document.querySelector('#topbar .nav-forward');
+  if (back) back.disabled = !canGoBack();
+  if (fwd) fwd.disabled = !canGoForward();
+}
+document.addEventListener('history-changed', updateNavButtons);
 
 function pageMenu(anchor, page, view) {
   const fontBtn = (font, label, sample) => h('button', {

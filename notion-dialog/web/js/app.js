@@ -2,7 +2,7 @@
 
 import { connectEvents, onChange, setErrorHandler, flush, write } from './api.js';
 import { mod } from './util.js';
-import { state, onRoute, emitRoute, navigate, refreshSidebar, parseLocation, save } from './state.js';
+import { state, onRoute, emitRoute, navigate, refreshSidebar, parseLocation, save, canGoBack, canGoForward } from './state.js';
 import { toast, anyOpen, closeAll } from './menus.js';
 import { initSidebar, highlightActive, revealInTree, createPage } from './sidebar.js';
 import { openSearch } from './dialogs.js';
@@ -125,8 +125,8 @@ document.addEventListener('keydown', (e) => {
     localStorage.setItem('theme', dark ? 'light' : 'dark');
     return;
   }
-  if (m && e.key === '[') { e.preventDefault(); history.back(); return; }
-  if (m && e.key === ']') { e.preventDefault(); history.forward(); }
+  if (m && e.key === '[') { e.preventDefault(); if (canGoBack()) history.back(); return; }
+  if (m && e.key === ']') { e.preventDefault(); if (canGoForward()) history.forward(); }
 }, true);
 
 async function start() {

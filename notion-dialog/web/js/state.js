@@ -50,12 +50,29 @@ export function parseLocation() {
   return { id, peek };
 }
 
+// Each history entry records its position, so the topbar can tell whether
+// Back or Forward stays inside the app. `histMax` is the furthest entry
+// reachable with Forward; it lives in sessionStorage to survive a reload.
+let histPos = Number.isInteger(history.state?.pos) ? history.state.pos : 0;
+let histMax = Math.max(histPos, Number(sessionStorage.getItem('hist-max')) || 0);
+if (!Number.isInteger(history.state?.pos)) history.replaceState({ ...history.state, pos: histPos }, '');
+
+function push(url) {
+  histPos += 1;
+  histMax = histPos;
+  try { sessionStorage.setItem('hist-max', String(histMax)); } catch {}
+  history.pushState({ pos: histPos }, '', url);
+}
+
+export function canGoBack() { return histPos > 0; }
+export function canGoForward() { return histPos < histMax; }
+
 export async function navigate(id, { replace = false, peek = null } = {}) {
   await flush();
   const info = state.info.get(id) || { id };
   const url = `/${slug(info)}${peek ? `?p=${peek}` : ''}`;
-  if (replace) history.replaceState({}, '', url);
-  else history.pushState({}, '', url);
+  if (replace) history.replaceState({ pos: histPos }, '', url);
+  else push(url);
   if (id) save('last-page', id);
   emitRoute();
 }
@@ -64,7 +81,7 @@ export function setPeek(id) {
   const { id: page } = parseLocation();
   const info = state.info.get(page) || { id: page };
   const url = `/${slug(info)}${id ? `?p=${id}` : ''}`;
-  history.pushState({}, '', url);
+  push(url);
   emitRoute();
 }
 
@@ -73,9 +90,13 @@ export function emitRoute() {
   state.pageId = loc.id;
   state.peekId = loc.peek;
   for (const fn of routeListeners) fn(loc);
+  document.dispatchEvent(new CustomEvent('history-changed'));
 }
 
-window.addEventListener('popstate', () => emitRoute());
+window.addEventListener('popstate', (e) => {
+  if (Number.isInteger(e.state?.pos)) histPos = e.state.pos;
+  emitRoute();
+});
 
 // Sidebar data ------------------------------------------------------------
 
