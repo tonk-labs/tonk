@@ -28,7 +28,7 @@ const MIN_W = 80;
 const STAMPS = ['👍', '❤️', '✅', '❓', '⭐', '🔥', '👀', '🎉', '💡', '⚠️', '👏', '🙌'];
 const COLORS = ['yellow', 'orange', 'red', 'pink', 'purple', 'blue', 'teal', 'green', 'gray', 'white'];
 const DEVICES = { phone: [390, 844], tablet: [834, 1194], desktop: [1280, 800] };
-const BLANK = '<!doctype html><html><head><style>body{margin:0;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif;color:#1d1d1f;background:#fff;padding:32px}</style></head><body><h1 style="margin:0 0 8px;font-size:28px">Untitled</h1><p style="margin:0;color:#6e6e73">Double-click to edit. Select elements to style them.</p></body></html>';
+const BLANK = '<!doctype html><html><head><style>*,*::before,*::after{box-sizing:border-box}body{margin:0;min-height:100vh;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif;color:#1d1d1f;background:#fff;padding:32px}</style></head><body><h1 style="margin:0 0 8px;font-size:28px">Untitled</h1><p style="margin:0;color:#6e6e73">Double-click to edit. Select elements to style them.</p></body></html>';
 
 const plain = {
   toHtml: (md) => (md || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]).replace(/\n/g, '<br>'),
@@ -318,9 +318,10 @@ export function mountBoard(root, host) {
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(it);
     }
-    // Items placed by hand are where they were put. An item placed against
-    // another is pushed down past anything already placed that it would
-    // overlap, so relative placement never stacks one item on another.
+    // Items placed by hand are where they were put, and nothing moves for
+    // them. An item placed against another is pushed down past any other
+    // such item it would overlap, so relative placement never stacks one
+    // item on another.
     const placed = [];
     const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     const settle = (it, p) => {
@@ -334,7 +335,7 @@ export function mountBoard(root, host) {
           }
         }
       }
-      placed.push(box);
+      if (it.anchor) placed.push(box);
       pos.set(it.id, { x: box.x, y: box.y });
       return pos.get(it.id);
     };
@@ -952,6 +953,8 @@ export function mountBoard(root, host) {
           const id = newId();
           const c = centre();
           await addItems([{ id, kind: 'frame', html: BLANK, text: name[0].toUpperCase() + name.slice(1), w, h, x: Math.round(c.x - w / 2), y: Math.round(c.y - h / 2) }]);
+          // The board shows the new frame once it has read it back.
+          await apply({ resync: true });
           design(id);
         },
       }, icon(name, 16), el('span', {}, name[0].toUpperCase() + name.slice(1)), el('span', { class: 'bd-menu-hint' }, `${w} × ${h}`)))));
