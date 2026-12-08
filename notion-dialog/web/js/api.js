@@ -56,7 +56,12 @@ let source;
 export function connectEvents(onStatus) {
   if (source) source.close();
   source = new EventSource('/api/events');
-  source.onopen = () => onStatus?.(true);
+  let opened = false;
+  source.onopen = () => {
+    onStatus?.(true);
+    if (opened) for (const fn of listeners) fn({ command: 'reconnect' });
+    opened = true;
+  };
   source.onerror = () => onStatus?.(false);
   source.onmessage = (e) => {
     let msg;

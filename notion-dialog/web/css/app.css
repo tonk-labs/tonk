@@ -1255,3 +1255,22 @@ h2 + .setting, :not(.setting) + .setting { border-top-left-radius: var(--r-md); 
   .revision-paper { padding: 32px 18px 12vh; }
   .revision-bar { padding-inline: 8px; }
 }
+.canvas-block dialog-canvas { display: block; width: 100%; }
+.canvas-slot { height: var(--canvas-content-height, 22rem); }
+.canvas-surface { position: static; box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--bg); }
+.canvas-surface:modal { position: fixed; inset: auto; }
+.canvas-surface::backdrop { background: var(--canvas-shade, rgb(0 0 0 / 35%)); }
+.canvas-block iframe { display: block; width: 100%; height: 100%; border: 0; }
+.canvas-block details > summary { cursor: pointer; font: 12px/2 system-ui, sans-serif; color: var(--text-2); }
+.page:has(.editor-root.canvas-page) > .page-inner { max-width: none; }
+/* A canvas followed by links to its source pages is still the page's main
+   view. Reserve room below the page title even when the issue list is short. */
+.page.full-width .editor-root > .canvas-block:first-child .canvas-slot,
+.editor-root.canvas-page > .canvas-block .canvas-slot {
+  height: var(--canvas-room, 65dvh);
+}
+.canvas-block details { position: relative; width: 100%; }
+.canvas-block details .code-bar { position: static; opacity: 1; }
+
+.block.t-code.canvas-block > .bc { background: transparent; box-shadow: none; }
+.canvas-block iframe { background: var(--bg); }
