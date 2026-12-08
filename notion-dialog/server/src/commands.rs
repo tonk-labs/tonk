@@ -927,6 +927,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn it_keeps_version_history_current_as_edits_arrive() {
+        let dir =
+            std::env::temp_dir().join(format!("notion-dialog-test-{}", crate::model::new_id()));
+        let dir = dir.to_str().unwrap().to_owned();
+        let app = App::new(Store::open(&dir).await.unwrap());
+        run(&app, "create_page", json!({"id":"slip","title":"Intake","blocks":[{"id":"wait","type":"paragraph","text":"17 hours"}]})).await.unwrap();
+        let first = run(&app, "page_history", json!({"id":"slip"}))
+            .await
+            .unwrap();
+        assert_eq!(first["versions"].as_array().unwrap().len(), 1);
+        // Edits after history was read are picked up.
+        for text in ["11 hours", "9 hours", "8 hours"] {
+            run(&app, "update_block", json!({"id":"wait","text":text}))
+                .await
+                .unwrap();
+        }
+        run(&app, "create_page", json!({"title":"Unrelated"}))
+            .await
+            .unwrap();
+        let caught_up = run(&app, "page_history", json!({"id":"slip"}))
+            .await
+            .unwrap();
+        assert_eq!(caught_up["versions"].as_array().unwrap().len(), 4);
+        drop(app);
+        // The same as reading the whole history afresh.
+        let fresh = App::new(Store::open(&dir).await.unwrap());
+        let full = run(&fresh, "page_history", json!({"id":"slip"}))
+            .await
+            .unwrap();
+        assert_eq!(caught_up, full);
+    }
+
+    #[tokio::test]
     async fn page_history_reads_committed_text_and_structure() {
         let app = app().await;
         run(&app, "create_page", json!({"id":"slip","title":"Intake","blocks":[{"id":"rule","type":"heading_2","text":"Hold"},{"id":"wait","type":"paragraph","text":"17 hours"}]})).await.unwrap();

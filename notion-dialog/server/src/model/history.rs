@@ -83,7 +83,7 @@ impl App {
         let board = super::board::is_board(&self.attrs(id).await?);
         let history = self.store.block_history().await?;
         let mut edges: HashMap<String, Vec<String>> = HashMap::new();
-        for (_, record) in &history {
+        for (_, record) in history.iter() {
             let claim = record.claim();
             if claim.the.as_str() == PARENT
                 && let Value::Entity(parent) = &claim.is
@@ -101,10 +101,13 @@ impl App {
                 pending.extend(edges.remove(&node).unwrap_or_default());
             }
         }
-        let mut records = history
-            .into_iter()
-            .filter(|(_, r)| relevant.contains(&id_of(&r.claim().of)))
-            .peekable();
+        let mut page_records = Vec::new();
+        for (version, record) in history.iter() {
+            if relevant.contains(&id_of(&record.claim().of)) {
+                page_records.push((*version, record.clone()));
+            }
+        }
+        let mut records = page_records.into_iter().peekable();
         let mut nodes: HashMap<String, Attrs> = HashMap::new();
         let mut versions = Vec::new();
         let mut previous = None;

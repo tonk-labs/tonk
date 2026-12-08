@@ -38,6 +38,22 @@ tokio::task_local! {
 
 type MemberSession = Arc<Peer<NativeSpace, Session>>;
 
+/// One history record with the revision that made it.
+pub type HistoryEntry = (
+    dialog_corpus::history::Version,
+    dialog_corpus::history::Record,
+);
+
+/// The workspace's block history as of one head revision.
+struct HistoryCache {
+    head: dialog_corpus::history::Version,
+    records: Arc<Vec<HistoryEntry>>,
+}
+
+/// How far back to walk from a new head to the cached one before reading
+/// the whole history again instead.
+const HISTORY_CATCH_UP: usize = 256;
+
 #[derive(Clone)]
 pub struct Store {
     peer: Arc<Peer<NativeSpace>>,
@@ -45,6 +61,7 @@ pub struct Store {
     members: Arc<Mutex<HashMap<String, MemberSession>>>,
     branch: Arc<Branch>,
     write: Arc<Mutex<()>>,
+    history: Arc<Mutex<Option<HistoryCache>>>,
 }
 
 /// One change to make in a commit.
@@ -107,6 +124,7 @@ impl Store {
             members: Default::default(),
             branch: Arc::new(branch),
             write: Arc::new(Mutex::new(())),
+            history: Default::default(),
         })
     }
 
@@ -216,30 +234,92 @@ impl Store {
     /// including drafting table shapes, in commit order: by causal depth,
     /// each revision's records together. The tree is not in that order once
     /// several members write, since their origins interleave.
-    pub async fn block_history(
-        &self,
-    ) -> Result<
-        Vec<(
-            dialog_corpus::history::Version,
-            dialog_corpus::history::Record,
-        )>,
-    > {
+    ///
+    /// Reading the whole history takes seconds on a big workspace, so the
+    /// result is kept, and when the head has moved only the revisions made
+    /// since are read and added.
+    pub async fn block_history(&self) -> Result<Arc<Vec<HistoryEntry>>> {
         use dialog_corpus::history::HistorySelector;
-        let history = self.branch.history(self.session.as_ref());
-        let mut records: Vec<_> = history
+        let Some(head) = self.branch.revision().map(|r| r.version()) else {
+            return Ok(Arc::new(Vec::new()));
+        };
+        let mut cache = self.history.lock().await;
+        if let Some(cached) = cache.as_ref() {
+            if cached.head == head {
+                return Ok(cached.records.clone());
+            }
+            if let Some(new) = self.revisions_since(head, cached.head).await? {
+                let cached = cache.take().expect("checked above");
+                // Copied only when a reader still holds the old list.
+                let mut records =
+                    Arc::try_unwrap(cached.records).unwrap_or_else(|shared| (*shared).clone());
+                for version in new {
+                    let added: Vec<_> = self
+                        .branch
+                        .history(self.session.as_ref())
+                        .select(HistorySelector::At(version))
+                        .try_filter(|(_, record)| std::future::ready(is_block_record(record)))
+                        .try_collect()
+                        .await?;
+                    records.extend(added);
+                }
+                records.sort_by_key(|(version, _)| version.key_bytes());
+                let records = Arc::new(records);
+                *cache = Some(HistoryCache {
+                    head,
+                    records: records.clone(),
+                });
+                return Ok(records);
+            }
+        }
+        let mut records: Vec<_> = self
+            .branch
+            .history(self.session.as_ref())
             .select(HistorySelector::All)
-            .try_filter(|(_, record)| {
-                let the = record.claim().the.as_str();
-                std::future::ready(
-                    the.starts_with("notion.block/")
-                        || the.starts_with("notion.shape/")
-                        || the.starts_with("notion.board/"),
-                )
-            })
+            .try_filter(|(_, record)| std::future::ready(is_block_record(record)))
             .try_collect()
             .await?;
         records.sort_by_key(|(version, _)| version.key_bytes());
+        let records = Arc::new(records);
+        *cache = Some(HistoryCache {
+            head,
+            records: records.clone(),
+        });
         Ok(records)
+    }
+
+    /// The revisions between `known` (exclusive) and `head` (inclusive), by
+    /// following parents back from `head`; None when `known` is not reached
+    /// within a few hundred revisions.
+    async fn revisions_since(
+        &self,
+        head: dialog_corpus::history::Version,
+        known: dialog_corpus::history::Version,
+    ) -> Result<Option<Vec<dialog_corpus::history::Version>>> {
+        use dialog_corpus::history::History as _;
+        let history = self.branch.history(self.session.as_ref());
+        let mut found = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut pending = vec![head];
+        let mut reached = false;
+        while let Some(version) = pending.pop() {
+            if version == known {
+                reached = true;
+                continue;
+            }
+            if !seen.insert(version) {
+                continue;
+            }
+            if found.len() >= HISTORY_CATCH_UP {
+                return Ok(None);
+            }
+            let Some(record) = history.revision_record(&version).await? else {
+                return Ok(None);
+            };
+            found.push(version);
+            pending.extend(record.parents.iter().copied());
+        }
+        Ok(reached.then_some(found))
     }
 
     /// Apply `changes` as one dialog commit.
@@ -300,4 +380,12 @@ impl Store {
             .await?;
         Ok(())
     }
+}
+
+/// Whether `record` is block, drafting table or board history.
+fn is_block_record(record: &dialog_corpus::history::Record) -> bool {
+    let the = record.claim().the.as_str();
+    the.starts_with("notion.block/")
+        || the.starts_with("notion.shape/")
+        || the.starts_with("notion.board/")
 }

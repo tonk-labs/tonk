@@ -119,6 +119,16 @@ async fn main() -> Result<()> {
     if opts.seed {
         seed::seed_if_empty(&app).await?;
     }
+    // Version history reads the workspace's whole history once, which takes
+    // seconds on a big one; do that now rather than when someone opens it.
+    tokio::spawn({
+        let app = app.clone();
+        async move {
+            if let Err(e) = app.store.block_history().await {
+                eprintln!("reading history ahead failed: {e:#}");
+            }
+        }
+    });
     let auth = Arc::new(Auth::open(&opts.data)?);
     let local = format!("http://127.0.0.1:{}", opts.port);
     let public = opts.public.clone().unwrap_or(local);
