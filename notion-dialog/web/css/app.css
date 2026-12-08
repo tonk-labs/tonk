@@ -527,6 +527,17 @@ svg.icon { width: 16px; height: 16px; flex: 0 0 auto; fill: currentColor; displa
   white-space: pre; overflow-x: auto; outline: none; min-height: 3.5em;
 }
 .block.t-code.wrap pre { white-space: pre-wrap; }
+/* Simple tables: rows are child blocks, the first is the header. Wide
+   tables scroll sideways inside the block rather than widening the page. */
+.block.t-table > .bc { display: block; margin: 6px 0; min-width: 0; }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+.tbl { border-collapse: collapse; font-size: 14px; line-height: 1.5; }
+.tbl .cell { border: 1px solid var(--border-strong); padding: 6px 10px; min-width: 80px; max-width: 360px; vertical-align: top; text-align: left; outline: none; overflow-wrap: anywhere; }
+.tbl th.cell { background: var(--hover); font-weight: 600; }
+.tbl .cell:focus { box-shadow: inset 0 0 0 2px var(--accent); }
+.tbl-add { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 2px 6px; border-radius: var(--r-md); color: var(--text-3); font-size: 13px; opacity: 0; transition: opacity 160ms var(--ease-out); }
+.block.t-table > .bc:hover .tbl-add, .tbl-add:focus-visible { opacity: 1; }
+.tbl-add:hover { background: var(--hover); color: var(--text-2); }
 .code-bar { position: absolute; top: 6px; left: 10px; right: 8px; display: flex; justify-content: space-between; opacity: 0; transition: opacity 160ms var(--ease-out); z-index: 1; }
 .block.t-code > .bc:hover .code-bar, .block.t-code.menu-open .code-bar { opacity: 1; }
 .code-bar button { font-size: 12px; font-weight: 500; color: var(--text-2); padding: 2px 8px; border-radius: var(--r-pill); }

@@ -257,10 +257,17 @@ impl BlockSpec {
         {
             bail!("invalid id {id}: use 3-40 chars of a-z, 0-9, - or _");
         }
+        let cells = value.get("cells").and_then(Json::as_array).map(|cells| {
+            let cells: Vec<String> = cells
+                .iter()
+                .map(|c| c.as_str().map_or_else(|| c.to_string(), str::to_owned))
+                .collect();
+            crate::markdown::table_row(&cells)
+        });
         Ok(Self {
             id,
             kind,
-            text: get("text").or_else(|| get("title")),
+            text: cells.or_else(|| get("text")).or_else(|| get("title")),
             checked: value.get("checked").and_then(Json::as_bool),
             language: get("language"),
             icon: get("icon"),
@@ -611,6 +618,10 @@ impl App {
         }
         if attrs.contains_key(CHECKED) {
             out.insert("checked".into(), json!(b(attrs, CHECKED)));
+        }
+        if s(attrs, TYPE).as_deref() == Some("table_row") {
+            let text = s(attrs, TEXT).unwrap_or_default();
+            out.insert("cells".into(), json!(crate::markdown::table_cells(&text)));
         }
         if s(attrs, TYPE).as_deref() == Some("database") {
             out.insert("inline".into(), json!(b(attrs, DB_INLINE)));
@@ -1163,6 +1174,15 @@ impl App {
             if current == "database" {
                 bail!("a database cannot change type");
             }
+            if current != kind
+                && [current.as_str(), kind]
+                    .iter()
+                    .any(|t| t.starts_with("table"))
+            {
+                bail!(
+                    "tables and their rows cannot change type; insert a table from markdown instead"
+                );
+            }
             changes.push(set(id, TYPE, Value::String(kind.into()))?);
             if kind == "to_do" && !attrs.contains_key(CHECKED) {
                 changes.push(set(id, CHECKED, Value::Boolean(false))?);
@@ -1171,6 +1191,21 @@ impl App {
                 changes.push(set(id, ICON, Value::String("💡".into()))?);
             }
             fields.push("type");
+        }
+        if let Some(cells) = args.get("cells").and_then(Json::as_array) {
+            if s(&attrs, TYPE).as_deref() != Some("table_row") {
+                bail!("only a table_row has cells");
+            }
+            let cells: Vec<String> = cells
+                .iter()
+                .map(|c| c.as_str().map_or_else(|| c.to_string(), str::to_owned))
+                .collect();
+            changes.push(set(
+                id,
+                TEXT,
+                Value::String(crate::markdown::table_row(&cells)),
+            )?);
+            fields.push("cells");
         }
         for (key, attr) in [
             ("text", TEXT),

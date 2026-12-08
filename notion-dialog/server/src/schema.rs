@@ -91,6 +91,8 @@ pub const BLOCK_TYPES: &[&str] = &[
     "bookmark",
     "equation",
     "table_of_contents",
+    "table",
+    "table_row",
     "page",
     "database",
 ];

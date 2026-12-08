@@ -35,6 +35,7 @@ fn block_spec_schema() -> Json {
             "icon": { "type": "string", "description": "Emoji: callout icon, or a page's icon." },
             "url": { "type": "string", "description": "image or bookmark URL." },
             "caption": { "type": "string", "description": "image caption." },
+            "cells": { "type": "array", "items": { "type": "string" }, "description": "table_row only: its cells as inline markdown. A table's children are its table_row blocks; the first is the header." },
             "color": { "type": "string", "enum": block_colors() },
             "children": { "type": "array", "items": { "type": "object" } }
         },
@@ -217,7 +218,7 @@ pub fn catalog() -> Vec<Command> {
         ("append_markdown", "Append markdown", "Parse markdown into blocks and insert them into a page or block (at the end unless after/before is given).".into(), obj(append, &["parent", "markdown"]), false, false),
         ("replace_page_content", "Replace page content", "Replace every content block of a page with the markdown given. Child pages and databases in the page are kept.".into(),
             obj(json!({ "id": id("Page id."), "markdown": { "type": "string" } }), &["id", "markdown"]), false, true),
-        ("update_block", "Update block", "Change a block's text, type (turn into), checked state, language, icon, url, caption or color. Only the fields given change.".into(),
+        ("update_block", "Update block", "Change a block's text, type (turn into), checked state, language, icon, url, caption or color, or a table_row's cells. Only the fields given change.".into(),
             obj(json!({
                 "id": id("Block id."),
                 "type": { "type": "string", "enum": BLOCK_TYPES.iter().filter(|t| **t != "database").collect::<Vec<_>>() },
@@ -227,6 +228,7 @@ pub fn catalog() -> Vec<Command> {
                 "icon": { "type": ["string", "null"] },
                 "url": { "type": ["string", "null"] },
                 "caption": { "type": ["string", "null"] },
+                "cells": { "type": "array", "items": { "type": "string" }, "description": "table_row only: its cells as inline markdown." },
                 "color": { "type": ["string", "null"], "description": "default, gray, brown, orange, yellow, green, blue, purple, pink, red, or any of those with _background" }
             }), &["id"]), false, false),
         ("move_blocks", "Move blocks", "Move blocks or pages to a new parent and position: reorder, indent (move under the previous sibling), outdent, or move a page to another page.".into(), obj(move_, &["ids", "parent"]), false, false),
@@ -678,6 +680,48 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(lookup().await.unwrap()[0]["id"], "pitch");
+    }
+
+    #[tokio::test]
+    async fn it_keeps_a_markdown_table_as_rows_of_cells() {
+        let app = app().await;
+        let md = "| Feature | MCP |\n| --- | --- |\n| Sign in | ✓ |\n| Share | ◐ |\n";
+        run(
+            &app,
+            "create_page",
+            json!({"id":"matrix","title":"Matrix","content":md}),
+        )
+        .await
+        .unwrap();
+        let page = app.get_page("matrix", true).await.unwrap();
+        let table = &page["blocks"][0];
+        assert_eq!(table["type"], "table");
+        let rows = table["children"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1]["cells"], json!(["Sign in", "✓"]));
+        let row = rows[2]["id"].as_str().unwrap();
+        run(
+            &app,
+            "update_block",
+            json!({"id": row, "cells": ["Share", "✓ a|b"]}),
+        )
+        .await
+        .unwrap();
+        let markdown = run(&app, "get_page", json!({"id":"matrix","format":"markdown"}))
+            .await
+            .unwrap();
+        assert!(
+            markdown.to_string().contains("| Share | ✓ a\\\\|b |"),
+            "{markdown}"
+        );
+        let err = run(
+            &app,
+            "update_block",
+            json!({"id": row, "type": "paragraph"}),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("cannot change type"), "{err}");
     }
 
     #[tokio::test]

@@ -276,6 +276,59 @@ export class Editor {
     this.updateCanvasLayout();
   }
 
+  // A table's rows are its children; each row holds its cells. The first
+  // row is the header.
+  renderTable(b) {
+    const ro = this.readOnly;
+    const rows = b.children || [];
+    const cols = Math.max(1, ...rows.map((r) => (r.cells || []).length));
+    const table = h('table', { class: 'tbl' });
+    rows.forEach((r, i) => {
+      const tr = h('tr', { dataset: { row: r.id } });
+      for (let c = 0; c < cols; c++) {
+        const cell = h(i === 0 ? 'th' : 'td', { class: 'cell', contenteditable: ro ? 'false' : 'true', spellcheck: 'true' });
+        cell.innerHTML = mdToHtml((r.cells || [])[c] || '', ctx);
+        tr.append(cell);
+      }
+      table.append(tr);
+    });
+    const wrap = h('div', { class: 'tbl-wrap' }, table);
+    if (ro) return wrap;
+    const add = h('button', { class: 'tbl-add', onclick: () => this.addTableRow(b, cols) }, icon('plus', 12), 'New row');
+    return h('div', {}, wrap, add);
+  }
+
+  addTableRow(b, cols) {
+    const row = this.insertAt(b.id, b.children.length, { type: 'table_row', cells: Array(cols).fill('') }, { focus: false });
+    row.text = tableRow(row.cells);
+    this.blockEl(b.id)?.querySelector(`tr[data-row="${CSS.escape(row.id)}"] .cell`)?.focus();
+  }
+
+  onCellInput(cell) {
+    const tr = cell.closest('tr');
+    const row = this.get(tr.dataset.row);
+    if (!row) return;
+    row.cells = [...tr.children].map((td) => htmlToMd(td));
+    row.text = tableRow(row.cells);
+    this.queue('update_block', `${row.id}:cells`, { id: row.id, cells: row.cells });
+  }
+
+  // Tab and Shift-Tab move between cells; Enter moves down a row.
+  onCellKey(e, cell) {
+    const cells = [...cell.closest('table').querySelectorAll('.cell')];
+    const at = cells.indexOf(cell);
+    const width = cell.parentElement.children.length;
+    let to = null;
+    if (e.key === 'Tab') to = cells[at + (e.shiftKey ? -1 : 1)];
+    else if (e.key === 'Enter' && !e.shiftKey) to = cells[at + width] || cell;
+    else return;
+    e.preventDefault();
+    if (to && to !== cell) {
+      to.focus();
+      setCaret(to, textLength(to));
+    }
+  }
+
   makeTxt(b, extraClass = '') {
     const t = h('div', {
       class: `txt ${extraClass}`,
@@ -381,6 +434,9 @@ export class Editor {
       case 'table_of_contents':
         bc.append(this.renderToc());
         break;
+      case 'table':
+        bc.append(this.renderTable(b));
+        break;
       case 'page':
         bc.append(h('div', { class: 'page-link', onclick: () => navigate(b.id) },
           h('span', { class: 'pl-icon' }, pageIcon({ icon: b.icon, type: 'page' }, 18)),
@@ -399,7 +455,7 @@ export class Editor {
       default:
         bc.append(this.makeTxt(b));
     }
-    if (b.children) {
+    if (b.children && b.type !== 'table') {
       const kids = h('div', { class: 'children' });
       if (b.type === 'toggle' && this.isOpen(b) && !b.children.length && !ro) {
         kids.append(h('div', { class: 'toggle-empty', onclick: () => this.addChild(b) }, 'Empty toggle. Click or drop blocks inside.'));
@@ -749,6 +805,8 @@ export class Editor {
   }
 
   onInput(e) {
+    const cell = e.target.closest?.('.tbl .cell');
+    if (cell && this.el.contains(cell)) return this.onCellInput(cell);
     const cap = e.target.closest?.('figcaption.cap');
     if (cap) {
       const b = this.get(cap.closest('.block').dataset.id);
@@ -842,6 +900,8 @@ export class Editor {
 
   onKey(e) {
     if (e.defaultPrevented || e.isComposing) return;
+    const cell = e.target.closest?.('.tbl .cell');
+    if (cell) return this.onCellKey(e, cell);
     const c = this.ctxOf(e.target);
     if (!c) return;
     const { t, b } = c;
@@ -1554,6 +1614,12 @@ export class Editor {
       else if (b.type === 'page' || b.type === 'database') lines.push(`${pad}[${b.text || 'Untitled'}](page:${b.id})`);
       else if (b.type === 'image') lines.push(`${pad}![${b.caption || ''}](${b.url || ''})`);
       else if (b.type === 'bookmark') lines.push(`${pad}${b.url || ''}`);
+      else if (b.type === 'table') {
+        const rows = (b.children || []).map((r) => r.text || tableRow(r.cells || []));
+        const sep = tableRow(Array((b.children?.[0]?.cells || ['']).length).fill('---'));
+        lines.push(...[rows[0] || '|  |', sep, ...rows.slice(1)].map((l) => pad + l));
+        return;
+      }
       else lines.push(`${pad}${prefix}${b.text || ''}`);
       for (const c of b.children || []) walk(c, depth + 1);
     };
@@ -1867,9 +1933,14 @@ function insertNewline(t) {
   t.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertLineBreak' }));
 }
 
+/** A markdown table row for `cells`, as the server writes it. */
+export function tableRow(cells) {
+  return `| ${cells.map((c) => String(c).replace(/\n/g, ' ').replace(/\|/g, '\\|')).join(' | ')} |`;
+}
+
 export function specOf(b) {
   const s = { id: b.id, type: b.type, text: b.text || '' };
-  for (const k of ['checked', 'language', 'icon', 'url', 'caption', 'color']) if (b[k] !== undefined && b[k] !== null) s[k] = b[k];
+  for (const k of ['checked', 'language', 'icon', 'url', 'caption', 'color', 'cells']) if (b[k] !== undefined && b[k] !== null) s[k] = b[k];
   if (b.children?.length) s.children = b.children.map(specOf);
   return s;
 }
