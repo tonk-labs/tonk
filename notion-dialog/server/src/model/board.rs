@@ -102,6 +102,42 @@ impl App {
         Ok(plan)
     }
 
+    /// Put the items of a saved board version back and remove the rest, as
+    /// one undoable step.
+    pub(crate) async fn plan_restore_board(
+        &self,
+        id: &str,
+        page: &Attrs,
+        saved: &Json,
+    ) -> Result<Plan> {
+        let existing = self.board_items(id).await?;
+        let mut changes: Vec<BoardChange> = Vec::new();
+        let mut keep = HashSet::new();
+        for item in saved["items"].as_array().into_iter().flatten() {
+            let item: Item = serde_json::from_value(item.clone())?;
+            keep.insert(item.id.clone());
+            if existing.iter().any(|(_, i)| *i == item) {
+                continue;
+            }
+            changes.push(BoardChange::Put(Box::new(item)));
+        }
+        for (_, item) in &existing {
+            if !keep.contains(&item.id) {
+                changes.push(BoardChange::Remove(item.id.clone()));
+            }
+        }
+        let mut plan = self.plan_board_changes(id, &existing, changes).await?;
+        if saved["title"].as_str() != s(page, TEXT).as_deref() {
+            plan.changes.push(set(
+                id,
+                TEXT,
+                Value::String(saved["title"].as_str().unwrap_or_default().into()),
+            )?);
+        }
+        plan.result = json!({ "id": id });
+        Ok(plan)
+    }
+
     /// Store the board crate's changes as one undoable step.
     async fn plan_board_changes(
         &self,

@@ -231,7 +231,9 @@ impl Store {
             .try_filter(|(_, record)| {
                 let the = record.claim().the.as_str();
                 std::future::ready(
-                    the.starts_with("notion.block/") || the.starts_with("notion.shape/"),
+                    the.starts_with("notion.block/")
+                        || the.starts_with("notion.shape/")
+                        || the.starts_with("notion.board/"),
                 )
             })
             .try_collect()

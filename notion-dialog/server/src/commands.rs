@@ -1731,6 +1731,82 @@ mod tests {
         assert!(err.to_string().contains("not a board"), "{err}");
     }
 
+    #[tokio::test]
+    async fn it_keeps_board_versions_and_restores_them() {
+        let app = app().await;
+        let board = run(
+            &app,
+            "create_page",
+            json!({ "title": "Plan", "layout": "board" }),
+        )
+        .await
+        .unwrap();
+        let board = board["id"].as_str().unwrap().to_string();
+        run(
+            &app,
+            "add_to_board",
+            json!({ "id": board, "items": [{ "id": "first", "text": "one" }, { "id": "second", "text": "two", "below": "first" }] }),
+        )
+        .await
+        .unwrap();
+        run(
+            &app,
+            "update_board",
+            json!({ "id": board, "updates": [{ "id": "first", "text": "one, edited" }], "remove": ["second"] }),
+        )
+        .await
+        .unwrap();
+
+        let list = run(&app, "page_history", json!({ "id": board }))
+            .await
+            .unwrap();
+        let versions = list["versions"].as_array().unwrap();
+        assert!(versions.len() >= 2, "{list}");
+        let latest = versions[0]["revision"].as_str().unwrap();
+        let earlier = versions[1]["revision"].as_str().unwrap();
+        let old = run(
+            &app,
+            "page_history",
+            json!({ "id": board, "revision": earlier }),
+        )
+        .await
+        .unwrap();
+        let texts: Vec<&str> = old["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            texts,
+            ["one", "two"],
+            "a version is the board's items as they were"
+        );
+
+        run(
+            &app,
+            "restore_page_version",
+            json!({ "id": board, "revision": earlier, "expected_revision": latest }),
+        )
+        .await
+        .unwrap();
+        let now = run(&app, "get_board", json!({ "id": board }))
+            .await
+            .unwrap();
+        let mut texts: Vec<&str> = now["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["text"].as_str().unwrap())
+            .collect();
+        texts.sort();
+        assert_eq!(
+            texts,
+            ["one", "two"],
+            "restoring brings the removed item back and undoes the edit"
+        );
+    }
+
     async fn as_member(app: &App, member: &str, name: &str, args: Json) -> Json {
         crate::store::AUTHOR
             .scope(member.to_string(), run(app, name, args))

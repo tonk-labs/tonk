@@ -52,6 +52,23 @@ fn table_records(id: &str, nodes: &HashMap<String, Attrs>) -> Vec<Json> {
     records.into_iter().map(|(_, r)| r).collect()
 }
 
+/// The items of board `id` as they stood in `nodes`, by item id.
+fn board_items(id: &str, nodes: &HashMap<String, Attrs>) -> Vec<Json> {
+    let mut items: Vec<(String, Json)> = nodes
+        .values()
+        .filter(|attrs| {
+            parent_of(attrs).as_deref() == Some(id)
+                && s(attrs, TYPE).as_deref() == Some("board_item")
+        })
+        .filter_map(|attrs| {
+            let item: Json = serde_json::from_str(&s(attrs, BOARD_ITEM)?).ok()?;
+            Some((s(attrs, BOARD_KEY)?, item))
+        })
+        .collect();
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    items.into_iter().map(|(_, i)| i).collect()
+}
+
 impl App {
     pub async fn page_history(
         &self,
@@ -63,6 +80,7 @@ impl App {
             bail!("no visible page with id {id}");
         }
         let table = super::table::is_table(&self.attrs(id).await?);
+        let board = super::board::is_board(&self.attrs(id).await?);
         let history = self.store.block_history().await?;
         let mut edges: HashMap<String, Vec<String>> = HashMap::new();
         for (_, record) in &history {
@@ -112,7 +130,11 @@ impl App {
             let title = s(page, TEXT).unwrap_or_default();
             // A drafting table's version is its canvas records; a document's
             // is its body as markdown.
-            let (tree, body) = if table {
+            let (tree, body) = if board {
+                let items = board_items(id, &nodes);
+                let body = Json::Array(items.clone()).to_string();
+                (Json::Array(items), body)
+            } else if table {
                 let records = table_records(id, &nodes);
                 let body = Json::Array(records.clone()).to_string();
                 (Json::Array(records), body)
@@ -142,7 +164,9 @@ impl App {
             };
             let mut row = json!({"revision":revision,"edited":int(page,EDITED),"title":content.0,"author":author});
             if requested == Some(&revision) {
-                if table {
+                if board {
+                    row["items"] = tree;
+                } else if table {
                     row["records"] = tree;
                 } else if structured {
                     row["blocks"] = json!(tree);
@@ -186,7 +210,7 @@ impl App {
             return self.plan_restore_table(id, &page, &saved).await;
         }
         if super::board::is_board(&page) {
-            bail!("restoring an earlier version of a board is not supported yet");
+            return self.plan_restore_board(id, &page, &saved).await;
         }
         let now = now_ms();
         let mut retained = HashSet::new();
