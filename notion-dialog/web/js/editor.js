@@ -5,6 +5,7 @@
 
 import { call, queueUpdate, flush, flushSync, newId, hasPending, writeAll, reportError } from './api.js';
 import { h, icon, COLORS, COLOR_NAMES, MOD, mod, titleOf, pageIcon, escapeHtml } from './util.js';
+import { canvasBinding, canvasView } from './canvas.js';
 import { mdToHtml, htmlToMd, escapeMd, getCaret, setCaret, splitAt, caretOnEdgeLine, textLength } from './inline.js';
 import { menu, popover, prompt, toast, topPopover } from './menus.js';
 import { emojiPicker } from './emoji.js';
@@ -34,7 +35,7 @@ const TEXT_TYPES = new Set(['paragraph', 'heading_1', 'heading_2', 'heading_3', 
 const TURN_INTO = ['paragraph', 'heading_1', 'heading_2', 'heading_3', 'bulleted_list', 'numbered_list', 'to_do', 'toggle', 'quote', 'callout', 'code'];
 const CONTINUES = new Set(['bulleted_list', 'numbered_list', 'to_do', 'toggle']);
 const NESTS = new Set(['paragraph', 'bulleted_list', 'numbered_list', 'to_do', 'toggle', 'quote', 'callout']);
-const LANGS = ['plain text', 'bash', 'c', 'c++', 'css', 'diff', 'go', 'html', 'java', 'javascript', 'json', 'kotlin', 'markdown', 'nix', 'python', 'ruby', 'rust', 'shell', 'sql', 'swift', 'toml', 'typescript', 'yaml'];
+const LANGS = ['plain text', 'bash', 'c', 'c++', 'css', 'diff', 'dialog-canvas', 'go', 'html', 'java', 'javascript', 'json', 'kotlin', 'markdown', 'nix', 'python', 'ruby', 'rust', 'shell', 'sql', 'swift', 'toml', 'typescript', 'yaml'];
 const SHORTCUTS = [
   [/^#\s/, 'heading_1'], [/^##\s/, 'heading_2'], [/^###\s/, 'heading_3'],
   [/^[-*+]\s/, 'bulleted_list'], [/^1[.)]\s/, 'numbered_list'], [/^\[\s?\]\s/, 'to_do'], [/^\[x\]\s/i, 'to_do', { checked: true }],
@@ -116,6 +117,11 @@ export class Editor {
   // Apply a fresh copy of the page from the server, keeping the caret and
   // any text not yet sent.
   update(page) {
+    // Keep a running canvas and its local UI state when only its data changed.
+    if (this.el.querySelector('dialog-canvas') &&
+        this.readOnly === !!(page.locked || page.trashed || this.opts.readOnly) &&
+        JSON.stringify(page.blocks) === JSON.stringify(this.page.blocks) &&
+        JSON.stringify(page.comments) === JSON.stringify(this.page.comments)) return;
     const focus = this.caretState();
     const keep = new Map();
     for (const [id, { b }] of this.nodes) if (hasPending(id)) keep.set(id, b.text);
@@ -227,7 +233,18 @@ export class Editor {
   // ------------------------------------------------------------------
   // Rendering
 
+  updateCanvasLayout() {
+    // Child-page links and empty editing lines are common on app pages.
+    // A second canvas, inline database, or authored document block is content.
+    const content = this.page.blocks.filter(b =>
+      b.type !== 'page' && !(b.type === 'database' && !b.inline) &&
+      !(b.type === 'paragraph' && !b.text?.trim() && !b.children?.length));
+    this.el.classList.toggle('canvas-page', content.length === 1 &&
+      content[0].type === 'code' && !!canvasBinding(content[0].language));
+  }
+
   render() {
+    this.updateCanvasLayout();
     const scroll = this.host.closest('.scroller, .peek-scroll');
     const top = scroll?.scrollTop;
     this.el.textContent = '';
@@ -256,6 +273,7 @@ export class Editor {
     let num = 0;
     for (let i = 0; i <= loc.index; i++) num = loc.list[i].type === 'numbered_list' ? num + 1 : 0;
     old.replaceWith(this.renderBlock(b, depth, num));
+    this.updateCanvasLayout();
   }
 
   makeTxt(b, extraClass = '') {
@@ -315,7 +333,18 @@ export class Editor {
         const bar = h('div', { class: 'code-bar' },
           h('button', { onclick: (e) => !ro && this.languageMenu(e.currentTarget, b) }, b.language || 'plain text', icon('chevronDown', 10)),
           h('button', { onclick: () => { navigator.clipboard?.writeText(b.text || ''); toast('Copied code'); } }, 'Copy'));
-        bc.append(bar, pre);
+        const binding = canvasBinding(b.language);
+        if (binding) {
+          el.classList.add('canvas-block');
+          const preview = canvasView(b, binding, ro);
+          const source = h('details', {}, h('summary', {}, 'Canvas source'), bar, pre);
+          source.addEventListener('toggle', () => {
+            if (!source.open && preview.source !== b.text) this.rerender(b.id);
+          });
+          bc.append(preview, source);
+        } else {
+          bc.append(bar, pre);
+        }
         break;
       }
       case 'divider':
@@ -1069,6 +1098,9 @@ export class Editor {
 
   // A debounced block update; the page shows it as edited at once.
   queue(command, key, args) {
+    if (this.nodes.get(args.id)?.parent === this.page.id && this.get(args.id)?.type === 'paragraph') {
+      this.updateCanvasLayout();
+    }
     queueUpdate(command, key, args);
     this.opts.onEdit?.();
   }
