@@ -135,6 +135,7 @@ export function openDesigner(root, node, item, opts) {
     select(doc.body);
     renderLayers();
     paintHistory();
+    for (const ms of [50, 300, 600]) setTimeout(reposition, ms);
   }, { once: true });
 
   function injectStyle() {
@@ -546,7 +547,7 @@ export function openDesigner(root, node, item, opts) {
         row(color('border-color', 'Color'))),
       group('Effects',
         row(field('opacity', 'Opacity', { scrub: true, step: 0.05, unit: '' }), shadowSelect()),
-        row(field('box-shadow', 'Shadow', { wide: true }))),
+        row(field('box-shadow', 'CSS', { wide: true }))),
     ].filter(Boolean));
 
     function group(title, ...kids) {

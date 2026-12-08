@@ -63,6 +63,8 @@ export function mountBoard(root, host) {
   let loaded = false;
 
   const world = el('div', { class: 'bd-world' });
+  // While the view animates, keep the designer's selection box on its element.
+  world.addEventListener('transitionend', () => designer?.reposition());
   const marquee = el('div', { class: 'bd-marquee', hidden: true });
   const empty = el('div', { class: 'bd-empty', hidden: true },
     el('div', { class: 'bd-empty-title' }, 'An empty board'),
@@ -406,7 +408,7 @@ export function mountBoard(root, host) {
     view = { z, x: pad.l + (w - (x1 - x0) * z) / 2 - x0 * z, y: pad.t + (h - (y1 - y0) * z) / 2 - y0 * z };
     world.classList.add('animate');
     applyView();
-    setTimeout(() => world.classList.remove('animate'), 260);
+    setTimeout(() => { world.classList.remove('animate'); designer?.reposition(); }, 260);
   }
 
   /** The bounds of `ns` in board coordinates. */
@@ -647,8 +649,15 @@ export function mountBoard(root, host) {
     for (const b of dock.querySelectorAll('[data-tool]')) b.classList.toggle('on', b.dataset.tool === t);
   }
 
+  // The viewport captures the pointer on pointerdown, so the click and
+  // double-click that follow are aimed at it, not at what is under the
+  // pointer. These find the element by position instead.
+  const hitAt = (e) => document.elementFromPoint(e.clientX, e.clientY) || e.target;
+
   viewport.addEventListener('pointerdown', (e) => {
     if (e.target.closest('[contenteditable="true"]')) return;
+    // Buttons on items (Design, Open, stamps) take their own clicks.
+    if (e.target.closest('.bd-world button') && !designer && !host.readOnly) return;
     if (editing) editing.target.blur();
     closePopover();
     if (designer) {
@@ -800,7 +809,9 @@ export function mountBoard(root, host) {
 
   viewport.addEventListener('dblclick', (e) => {
     if (designer || host.readOnly) return;
-    const node = e.target.closest('.bd-item');
+    const hit = hitAt(e);
+    if (hit.closest('button')) return;
+    const node = hit.closest('.bd-item');
     if (!node) {
       const p = toBoard(e.clientX, e.clientY);
       create({ text: '', x: p.x - 20, y: p.y - 20 });
@@ -808,11 +819,11 @@ export function mountBoard(root, host) {
     }
     const it = items.get(node.dataset.id);
     if (it.kind === 'card') host.open?.(it.target);
-    else if (it.kind === 'frame' && !e.target.closest('.bd-frame-bar')) design(it.id);
-    else if (it.kind === 'section' && !e.target.closest('.bd-section-head')) {
+    else if (it.kind === 'frame' && !hit.closest('.bd-frame-bar')) design(it.id);
+    else if (it.kind === 'section' && !hit.closest('.bd-section-head')) {
       const at = relativeTo(it.id, e.clientX, e.clientY);
       create({ text: '', x: at.x - 20, y: at.y - 20, inside: it.id });
-    } else if (it.kind === 'note' || it.kind === 'text' || e.target.closest('.bd-section-head, .bd-frame-head')) startEdit(it.id);
+    } else if (it.kind === 'note' || it.kind === 'text' || hit.closest('.bd-section-head, .bd-frame-head')) startEdit(it.id);
   });
 
   function onWheel(e, cx, cy) {
