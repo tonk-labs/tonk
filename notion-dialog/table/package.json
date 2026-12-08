@@ -1,0 +1,18 @@
+{
+  "name": "notion-dialog-table",
+  "private": true,
+  "description": "Drafting table canvas for the notion-dialog web client, bundled into web/vendor.",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.jsx --bundle --format=esm --minify --sourcemap --jsx=automatic --loader:.woff2=file --loader:.woff=file --loader:.svg=file --loader:.png=file --loader:.json=file --asset-names=assets/[name]-[hash] --public-path=/vendor/table --outdir=../web/vendor/table --entry-names=table"
+  },
+  "dependencies": {
+    "@tldraw/assets": "5.7.0",
+    "react": "19.2.1",
+    "react-dom": "19.2.1",
+    "tldraw": "5.7.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

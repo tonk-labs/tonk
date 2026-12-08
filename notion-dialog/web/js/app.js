@@ -102,6 +102,11 @@ document.addEventListener('keydown', (e) => {
     if (e.target.closest?.('.revision-view')) return;
   const m = mod(e);
   const k = e.key.toLowerCase();
+  // A drafting table has its own undo, shortcuts and text editing. Keys
+  // reach it from the canvas or from the page body (tldraw listens there),
+  // so leave those to it, apart from opening search.
+  const table = document.querySelector('.drafting-table');
+  if (table && (table.contains(e.target) || e.target === document.body) && !(m && (k === 'k' || k === 'p'))) return;
   const ae = document.activeElement;
   const nativeField = ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
   if (m && (k === 'k' || k === 'p') && !e.shiftKey) {

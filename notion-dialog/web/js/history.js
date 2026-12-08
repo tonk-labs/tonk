@@ -1,6 +1,6 @@
 // A read-only document surface. Align blocks by their stable IDs before comparing words.
 import { call, flush, write } from './api.js';
-import { h, icon, fmtDateTime } from './util.js';
+import { h, icon, fmtDateTime, loadTableModule } from './util.js';
 import { toast } from './menus.js';
 import { mdToHtml } from './inline.js';
 
@@ -112,7 +112,8 @@ function renderBlocks(parent, before, after, compare) {
 }
 
 export async function showPageHistory(page, onRestored) {
-  const dialog = h('dialog', { class: 'revision-view', 'aria-label': 'Version history' });
+  const isTable = page.layout === 'table';
+  const dialog = h('dialog', { class: `revision-view ${isTable ? 'table-history' : ''}`, 'aria-label': 'Version history' });
   const back = h('button', { class: 'tb-btn', onclick: () => dialog.close() }, icon('chevronLeft'), 'Back to editor');
   const step = (label, glyph, delta) => h('button', {
     class: 'tb-btn icon-only', title: label, 'aria-label': label, disabled: true,
@@ -155,12 +156,35 @@ export async function showPageHistory(page, onRestored) {
   const closeOnRoute = () => dialog.close();
   window.addEventListener('popstate', closeOnRoute);
   dialog.addEventListener('close', () => {
+    preview?.destroy();
     window.removeEventListener('popstate', closeOnRoute);
     dialog.remove();
     document.querySelector('.topbar-right button:last-child')?.focus();
   }, { once: true });
 
   let versions = [], index = 0, request = 0;
+  // A drafting table's versions show on a read-only canvas.
+  let preview = null;
+  async function showTable(current, previous, compare) {
+    if (!preview) {
+      const canvas = h('div', { class: 'table-preview' });
+      const head = h('div', { class: 'table-history-head' });
+      paper.replaceChildren(head, canvas);
+      const mod = await loadTableModule();
+      preview = mod.mountPreview(canvas, { call, onOpen: () => {} });
+    }
+    const before = new Map((previous?.records || []).map((r) => [r.id, JSON.stringify(r)]));
+    const changed = compare ? current.records.filter((r) => before.get(r.id) !== JSON.stringify(r)).map((r) => r.id) : [];
+    const added = changed.filter((id) => !before.has(id)).length;
+    const ids = new Set(current.records.map((r) => r.id));
+    const removed = compare ? [...before.keys()].filter((id) => !ids.has(id)).length : 0;
+    const summary = compare
+      ? [previous && previous.title !== current.title && 'Title changed', added && `${added} added`, changed.length - added && `${changed.length - added} changed`, removed && `${removed} removed`].filter(Boolean).join(' · ') || 'No changes'
+      : `${current.records.filter((r) => r.typeName === 'shape').length} shapes`;
+    paper.querySelector('.table-history-head').replaceChildren(
+      h('h1', { class: 'page-title' }, current.title || 'Untitled'), h('span', { class: 'table-history-summary' }, summary));
+    await preview.show(current.records, changed);
+  }
   const cache = new Map();
   function read(v) {
     if (!cache.has(v.revision)) cache.set(v.revision, call('page_history', {
@@ -185,6 +209,11 @@ export async function showPageHistory(page, onRestored) {
     try {
       const [current, previous] = await Promise.all([read(versions[i]), compare ? read(versions[i + 1]) : null]);
       if (ticket !== request || !dialog.open) return;
+      if (isTable) {
+        await showTable(current, previous, compare);
+        restore.disabled = restore.hidden;
+        return;
+      }
       const heading = h('h1', { class: 'page-title' });
       if (previous && previous.title !== current.title) heading.append(...wordChanges(previous.title || 'Untitled', current.title || 'Untitled'));
       else heading.textContent = current.title || 'Untitled';

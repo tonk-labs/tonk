@@ -119,9 +119,22 @@ export const VIEW_ICONS = { table: 'table', board: 'board', list: 'list', galler
 export const COLORS = ['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
 export const COLOR_NAMES = { default: 'Default', gray: 'Gray', brown: 'Brown', orange: 'Orange', yellow: 'Yellow', green: 'Green', blue: 'Blue', purple: 'Purple', pink: 'Pink', red: 'Red' };
 
+// Sidebar rows carry this type when dragged, so a drafting table can take
+// them as reference cards.
+export const PAGE_DRAG = 'application/x-notion-page';
+
+// The drafting table canvas, built separately (npm run build in
+// notion-dialog/table) and loaded on first use.
+export function loadTableModule() {
+  if (!document.getElementById('table-css')) {
+    document.head.append(h('link', { id: 'table-css', rel: 'stylesheet', href: '/vendor/table/table.css' }));
+  }
+  return import('/vendor/table/table.js');
+}
+
 export function pageIcon(item, size = 16) {
   if (item?.icon) return h('span', { class: 'emoji', style: { fontSize: `${size}px`, lineHeight: 1 } }, item.icon);
-  return icon(item?.type === 'database' ? 'database' : 'page', size);
+  return icon(item?.layout === 'table' ? 'board' : item?.type === 'database' ? 'database' : 'page', size);
 }
 
 export function titleOf(item) {

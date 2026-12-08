@@ -7,11 +7,13 @@ import { modal, popover, menu, toast, confirmDialog } from './menus.js';
 
 // Search ----------------------------------------------------------------
 
-export function openSearch() {
+// With `onPick`, choosing a result hands it over instead of opening it.
+export function openSearch(options) {
+  const { onPick = null, placeholder = null } = options instanceof Event ? {} : options || {};
   let results = [];
   let active = 0;
   let seq = 0;
-  const input = h('input', { placeholder: `Search ${state.sidebar?.workspace?.name || 'workspace'}…`, type: 'text' });
+  const input = h('input', { placeholder: placeholder || `Search ${state.sidebar?.workspace?.name || 'workspace'}…`, type: 'text' });
   const list = h('div', { class: 'search-results' });
   const m = modal(h('div', { style: { display: 'flex', flexDirection: 'column', height: '100%' } },
     h('div', { class: 'search-input-row' }, icon('search', 18), input),
@@ -57,6 +59,10 @@ export function openSearch() {
   };
   const open = (r, peek) => {
     m.close();
+    if (onPick) {
+      onPick(r);
+      return;
+    }
     if (peek) {
       import('./peek.js').then((p) => p.openPeek(r.id));
     } else {

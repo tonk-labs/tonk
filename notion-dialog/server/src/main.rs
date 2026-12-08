@@ -266,6 +266,7 @@ async fn static_file(State(ctx): State<Ctx>, uri: axum::http::Uri) -> Response {
                 Some("svg") => "image/svg+xml",
                 Some("png") => "image/png",
                 Some("json") => "application/json",
+                Some("woff2") => "font/woff2",
                 _ => "application/octet-stream",
             };
             (

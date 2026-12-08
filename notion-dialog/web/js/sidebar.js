@@ -1,6 +1,6 @@
 // The left sidebar: workspace, search, favorites, the page tree, trash.
 
-import { h, icon, pageIcon, titleOf, MOD } from './util.js';
+import { h, icon, pageIcon, titleOf, MOD, PAGE_DRAG } from './util.js';
 import { state, navigate, refreshSidebar, persistSets, act, onSidebar, remember } from './state.js';
 import { menu, popover, prompt, toast } from './menus.js';
 import { emojiPicker } from './emoji.js';
@@ -53,13 +53,14 @@ function initResizer() {
   });
 }
 
-export async function createPage(parent = null, { open = true, after = null } = {}) {
+export async function createPage(parent = null, { open = true, after = null, layout = null } = {}) {
   const args = { title: '' };
   if (parent) args.parent = parent;
   if (after) args.after = after;
+  if (layout) args.layout = layout;
   const res = await act('create_page', args);
   if (parent) { state.expanded.add(parent); persistSets(); }
-  remember({ id: res.id, title: '', type: 'page' });
+  remember({ id: res.id, title: '', type: 'page', layout });
   await refreshSidebar();
   if (open) await navigate(res.id);
   return res.id;
@@ -87,7 +88,16 @@ function render(data) {
   if (data.favorites.length) {
     scroll.append(section('Favorites', data.favorites, { fav: true }));
   }
-  scroll.append(section('Private', data.pages, { add: true }));
+  // Drafting tables get their own section wherever they live, so starting
+  // one is a click from anywhere; the page tree keeps to documents.
+  const tables = [];
+  const documents = (nodes) => nodes.filter((n) => {
+    if (n.layout === 'table') { tables.push(n); return false; }
+    return true;
+  }).map((n) => ({ ...n, children: documents(n.children || []) }));
+  const pages = documents(data.pages);
+  scroll.append(section('Drafting tables', tables, { add: () => createPage(null, { layout: 'table' }), addTitle: 'New drafting table', empty: 'No drafting tables yet' }));
+  scroll.append(section('Private', pages, { add: () => createPage() }));
   root.append(scroll,
     h('div', { class: 'sb-footer' },
       h('button', { class: 'sb-item', onclick: (e) => openTrash(e.currentTarget) }, icon('trash'), 'Trash'),
@@ -95,14 +105,14 @@ function render(data) {
   scroll.scrollTop = scrollTop;
 }
 
-function section(title, nodes, { fav = false, add = false } = {}) {
+function section(title, nodes, { fav = false, add = null, addTitle = 'Add a page', empty = 'No pages yet' } = {}) {
   const box = h('div', { class: 'sb-section' });
   const head = h('div', { class: 'sb-section-title' }, title,
     h('span', { class: 'actions' },
-      add ? h('button', { class: 'sb-mini', title: 'Add a page', onclick: () => createPage() }, icon('plus', 14)) : null));
+      add ? h('button', { class: 'sb-mini', title: addTitle, onclick: add }, icon('plus', 14)) : null));
   box.append(head);
   const list = h('div', { class: 'tree' });
-  if (!nodes.length && !fav) list.append(h('div', { class: 'tree-empty', style: { paddingLeft: '10px' } }, 'No pages yet'));
+  if (!nodes.length && !fav) list.append(h('div', { class: 'tree-empty', style: { paddingLeft: '10px' } }, empty));
   for (const n of nodes) list.append(treeNode(n, 0, fav ? 'fav' : 'tree'));
   box.append(list);
   return box;
@@ -111,7 +121,7 @@ function section(title, nodes, { fav = false, add = false } = {}) {
 function treeNode(node, depth, scope) {
   const key = `${scope}:${node.id}`;
   const open = state.expanded.has(key);
-  const hasKids = node.type !== 'database';
+  const hasKids = node.type !== 'database' && node.layout !== 'table';
   const wrap = h('div', { class: 'tree-node' });
   const row = h('div', {
     class: `tree-row ${open ? 'open' : ''} ${state.pageId === node.id ? 'active' : ''}`,
@@ -135,7 +145,7 @@ function treeNode(node, depth, scope) {
     h('span', { class: 'title' }, titleOf(node)),
     h('span', { class: 'row-actions' },
       h('button', { title: 'Delete, duplicate, and more…', onclick: (e) => { e.stopPropagation(); pageMenu(e.currentTarget, node, row); } }, icon('dots', 14)),
-      node.type === 'page'
+      node.type === 'page' && node.layout !== 'table'
         ? h('button', { title: 'Add a page inside', onclick: (e) => { e.stopPropagation(); createPage(node.id); } }, icon('plus', 14))
         : null),
   );
@@ -181,8 +191,9 @@ let dragId = null;
 function attachDnD(row, node) {
   row.addEventListener('dragstart', (e) => {
     dragId = node.id;
-    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.effectAllowed = 'copyMove';
     e.dataTransfer.setData('text/plain', node.id);
+    e.dataTransfer.setData(PAGE_DRAG, node.id);
   });
   row.addEventListener('dragend', () => { dragId = null; clearDrop(); });
   row.addEventListener('dragover', (e) => {

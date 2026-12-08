@@ -1274,3 +1274,28 @@ h2 + .setting, :not(.setting) + .setting { border-top-left-radius: var(--r-md); 
 
 .block.t-code.canvas-block > .bc { background: transparent; box-shadow: none; }
 .canvas-block iframe { background: var(--bg); }
+
+/* Drafting table: the title stays compact and the canvas takes the rest
+   of the pane. */
+.page.table-page { padding-bottom: 16px; }
+.page.table-page .page-icon { margin-top: 20px; font-size: 40px; width: 48px; height: 48px; }
+.page.table-page .page-head-actions { display: none; }
+.table-bar { display: flex; align-items: center; gap: 12px; margin: 4px 0 10px; }
+.table-hint { color: var(--text-2); font-size: 12px; }
+.drafting-table {
+  position: relative; height: calc(100vh - var(--topbar-height) - 200px); min-height: 440px;
+  border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden;
+}
+.drafting-table .tl-container { position: absolute; inset: 0; }
+
+/* Version history of a drafting table: a read-only canvas fills the view. */
+.revision-view.table-history .revision-canvas { overflow: hidden; }
+.revision-view.table-history .revision-paper {
+  max-width: none; height: 100%; margin: 0; padding: 0; box-sizing: border-box;
+  display: flex; flex-direction: column;
+}
+.table-history-head { display: flex; align-items: baseline; gap: 14px; padding: 14px 20px 10px; }
+.table-history-head .page-title { font-size: 22px; margin: 0; }
+.table-history-summary { color: var(--text-2); font-size: 13px; }
+.table-preview { position: relative; flex: 1; min-height: 0; border-top: 1px solid var(--border); }
+.table-preview .tl-container { position: absolute; inset: 0; }

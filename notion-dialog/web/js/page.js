@@ -1,8 +1,8 @@
 // A page: cover, icon, title, row properties, comments, backlinks and the
 // block editor. Also the topbar for the main view.
 
-import { call, queueUpdate, flush, newId } from './api.js';
-import { h, icon, pageIcon, titleOf, relTime, fmtDateTime, coverStyle, MOD, PROP_ICONS } from './util.js';
+import { call, write, queueUpdate, flush, newId } from './api.js';
+import { h, icon, pageIcon, titleOf, relTime, fmtDateTime, coverStyle, MOD, PROP_ICONS, PAGE_DRAG, loadTableModule } from './util.js';
 import { state, navigate, refreshSidebar, act, remember, findInTree, canGoBack, canGoForward } from './state.js';
 import { menu, popover, prompt, toast, confirmDialog } from './menus.js';
 import { emojiPicker, randomEmoji } from './emoji.js';
@@ -70,6 +70,7 @@ class PageView {
     this.page = page;
     this.renderHead();
     if (this.editor) this.editor.update(page);
+    this.table?.refresh().catch((e) => toast(String(e.message || e)));
     this.context?.update();
     this.db?.refresh?.();
     this.opts.onLoad?.(page, this);
@@ -78,6 +79,9 @@ class PageView {
   destroy() {
     this.context?.destroy();
     this.editor?.destroy();
+    this.table?.destroy();
+    this.table = null;
+    this.themeWatch?.disconnect();
     this.db?.destroy?.();
   }
 
@@ -94,7 +98,10 @@ class PageView {
     this.root.append(this.headHost);
     this.host.append(this.root);
     this.renderHead();
-    if (p.type === 'database') {
+    if (p.layout === 'table') {
+      this.inner.append(this.body);
+      this.mountTable();
+    } else if (p.type === 'database') {
       this.inner.append(this.body);
       import('./database.js').then(async (m) => { this.db = await m.mountDatabase(this.body, p.id, { full: true, page: p }); });
     } else {
@@ -115,13 +122,64 @@ class PageView {
     }
   }
 
+  // A drafting table: the canvas fills the page below the title. The
+  // bundle is built separately (npm run build in notion-dialog/table).
+  async mountTable() {
+    const p = this.page;
+    const bar = h('div', { class: 'table-bar' },
+      h('button', { class: 'btn', onclick: () => this.pickForTable() }, icon('plus', 14), 'Add from corpus'),
+      h('span', { class: 'table-hint' }, 'Drag pages from the sidebar onto the table, or search for pages and passages.'));
+    const canvas = h('div', { class: 'drafting-table' });
+    this.body.append(bar, canvas);
+    canvas.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer.types.includes(PAGE_DRAG)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'copy';
+    }, true);
+    canvas.addEventListener('drop', (e) => {
+      const target = e.dataTransfer.getData(PAGE_DRAG);
+      if (!target) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.table?.addRef(target, { x: e.clientX, y: e.clientY });
+    }, true);
+    let mod;
+    try {
+      mod = await loadTableModule();
+    } catch (e) {
+      canvas.append(h('div', { class: 'empty-state', style: { padding: '40px', color: 'var(--text-2)' } },
+        'The drafting table canvas is not built. Run npm install && npm run build in notion-dialog/table.'));
+      return;
+    }
+    if (this.page !== p) return;
+    const dark = () => document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+    this.table = await mod.mountTable(canvas, {
+      id: p.id,
+      call,
+      write,
+      dark: dark(),
+      onOpen: (id) => navigate(id),
+      onError: (e) => toast(String(e.message || e)),
+    });
+    this.themeWatch = new MutationObserver(() => this.table?.setDark(dark()));
+    this.themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
+
+  pickForTable() {
+    import('./dialogs.js').then((d) => d.openSearch({
+      placeholder: 'Put a page or passage on the table…',
+      onPick: (r) => this.table?.addRef(r.block || r.id),
+    }));
+  }
+
   // Everything above the editor; re-rendered on refresh without touching
   // the editor (unless the title is focused).
   renderHead() {
     const p = this.page;
     const titleFocused = this.titleEl && document.activeElement === this.titleEl;
     const readOnly = p.locked || p.trashed;
-    this.root.className = `page ${p.type === 'database' ? 'db-page' : ''} ${p.full_width ? 'full-width' : ''} ${p.small_text ? 'small-text' : ''} ${p.font && p.font !== 'default' ? `font-${p.font}` : ''}`;
+    this.root.className = `page ${p.layout === 'table' ? 'table-page full-width' : ''} ${p.type === 'database' ? 'db-page' : ''} ${p.full_width ? 'full-width' : ''} ${p.small_text ? 'small-text' : ''} ${p.font && p.font !== 'default' ? `font-${p.font}` : ''}`;
     if (!this.inner) {
       this.inner = h('div', { class: 'page-inner' });
       this.root.append(this.inner);
@@ -187,7 +245,7 @@ class PageView {
     t.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        if (this.page.type === 'database') { t.blur(); return; }
+        if (this.page.type === 'database' || !this.editor) { t.blur(); return; }
         const sel = window.getSelection();
         const range = sel.rangeCount ? sel.getRangeAt(0) : null;
         let rest = '';
@@ -522,7 +580,7 @@ function pageMenu(anchor, page, view) {
     toggle('Lock page', 'locked', 'lock'),
     { separator: true },
     { label: 'Undo', icon: 'undo', hint: `${MOD}Z`, action: () => document.dispatchEvent(new CustomEvent('app-undo')) },
-    ...(page.type === 'page' ? [{ label: 'Version history', icon: 'clock', action: () => showPageHistory(page, async () => { await refreshSidebar(); await view.refresh(); }) }] : []),
+    ...(page.type === 'page' ? [{ label: 'Version history', icon: 'clock', action: () => { view.table?.editor?.blur(); showPageHistory(page, async () => { await refreshSidebar(); await view.refresh(); }); } }] : []),
     { label: 'Export as Markdown', icon: 'download', action: () => exportMarkdown(page) },
   ];
   const pop = menu(anchor, items, {
