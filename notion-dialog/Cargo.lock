@@ -2235,6 +2235,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "notion-board"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "notion-dialog"
 version = "0.1.0"
 dependencies = [
