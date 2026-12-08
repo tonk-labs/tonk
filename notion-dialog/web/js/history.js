@@ -129,6 +129,8 @@ export async function showPageHistory(page, onRestored) {
     if (restore.disabled) return;
     const revision = versions[index].revision;
     restore.disabled = true;
+    // Restoring replays history, which takes a few seconds on a big page.
+    restore.textContent = 'Restoring…';
     controls.inert = true;
     rail.inert = true;
     try {
@@ -139,6 +141,7 @@ export async function showPageHistory(page, onRestored) {
     } catch (error) {
       notice.textContent = error.message;
       restore.disabled = false;
+      restore.textContent = 'Restore this version';
     } finally {
       controls.inert = false;
       rail.inert = false;
