@@ -48,3 +48,22 @@ whiteboard that can hold HTML frames, not our own HTML board. tldraw stays
 for this test. Which whiteboard holds mocks (tldraw with a custom HTML shape
 and a licence, or Excalidraw with frames rendered by our canvas runtime) is
 decided when mocks are built.
+
+**Revisited** (Jack, 2026-12-08, after the stand-up demo). Two things
+changed the reading. The backup run (F21) is the first evidence of how an
+agent writes to the table: it bypassed `add_to_table`, wrote tldraw's
+records itself, and its notes overflowed, because only the browser knows
+how big tldraw text is. And Jack named what people do on the table (O5):
+notes, text, cards from the corpus, stamps, sections and groups; no arrows,
+no freehand. The red cell under "Our own HTML board" was the whole
+whiteboard; O5 is a much smaller set, all of which is placing and grouping
+HTML boxes. Mocks (Paper's job) are HTML in every column that can hold them.
+
+**Direction, pending the spike:** our own HTML board. Every item is a
+workspace block with a position and a width; the browser lays it out.
+Notes and text are ordinary blocks (markdown, mentions, tables); cards show
+a corpus item; stamps are small blocks on or beside an item; sections are
+blocks whose children are the items inside them; mocks are HTML frames on
+the sandboxed canvas runtime (F19). The spike tests H11 (agents) and H12
+(cost) next to the tldraw table, on the same material, before tldraw is
+removed.

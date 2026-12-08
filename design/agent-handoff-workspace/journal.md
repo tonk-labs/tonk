@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Built: members as workspace data, a session key per member (H2 confirmed: sessions derived after the branch is open commit fine), invite links and agent bearer tokens (hashes only, outside the workspace), version history naming each author, undo per member. tldraw built as development for the test. | Building. Next: serve on Funnel with `--public-url`; then what reading a table returns to an agent, and shipping. |
-| **Agenda** | H1 and H3 still open, to be answered in the first two-machine session. Undo restores a value over a later edit by someone else to the same field (no conflict check). The canvas for mocks is decided when mocks are built (H10). | Funnel, then the entry point and the shipment. |
+| **Agenda** | H1 and H3 still open, to be answered in the first two-machine session. Undo restores a value over a later edit by someone else to the same field (no conflict check). Canvas: H11 (agents place readable notes and mocks on an HTML board in one pass) and H12 (O5's interactions are a day's work). | The HTML board spike, beside the tldraw table, on the Sign-in triage material; then the decision on removing tldraw. |
 
 Earlier status, kept for the record:
 
@@ -190,3 +190,27 @@ table saving as its editor.
 **Not done.** The paused Ship code is saved outside the repository
 (thread storage, `ship-wip/`), with `handoff.rs`'s table reading kept for the
 entry point.
+
+## 2026-12-08, Designing: the canvas, revisited
+
+**Asked.** After the stand-up demo on the imported Tonk team workspace,
+Jack asked to discuss rolling our own HTML and CSS canvas, akin to Paper.
+The morning's decision (design-canvas.md) had said a whiteboard that can
+hold HTML frames, not our own board, because every whiteboard interaction
+would be ours to build. Asked which interactions the team actually uses.
+Jack: FigJam's basics, notes, cards, text, dropping in corpus items
+(issues, documents, tables), stamps, sections or groups; and the Paper
+side, agents writing high-fidelity mocks (O5).
+
+**Learned.** The backup run (F21): an agent given only the table's link
+read every card and reasoned well, but wrote tldraw records directly and
+its notes overflowed; tldraw measures text in the browser, so no
+server-side writer can size a note. O5 names no arrows and no freehand, so
+the cost row that decided the morning is much smaller than it was written.
+
+**Decided.** Reversed, pending the spike: our own HTML board, items as
+workspace blocks with position and width (design-canvas.md, "Revisited").
+Rests on O5 (an opinion) and on two open hypotheses, H11 and H12; the spike
+tests both beside the tldraw table, which stays until it does.
+
+**Backtracked.** From Building to Designing for the canvas only.
