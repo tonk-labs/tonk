@@ -1345,3 +1345,5 @@ h2 + .setting, :not(.setting) + .setting { border-top-left-radius: var(--r-md); 
 .member-invite .btn { white-space: nowrap; }
 .fresh-credential { outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
 .btn.danger { color: var(--danger); }
+/* A board's past version fills the history view. */
+.table-preview.board-surface { height: auto; min-height: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; }

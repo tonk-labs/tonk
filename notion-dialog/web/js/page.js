@@ -658,7 +658,7 @@ export { newId };
 
 // A corpus item as a board card shows it: its title, and for a database
 // row the values that say where it stands.
-async function boardCard(id) {
+export async function boardCard(id) {
   const p = await call('get_page', { id });
   const meta = [];
   for (const prop of p.properties || []) {

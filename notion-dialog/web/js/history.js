@@ -113,7 +113,8 @@ function renderBlocks(parent, before, after, compare) {
 
 export async function showPageHistory(page, onRestored) {
   const isTable = page.layout === 'table';
-  const dialog = h('dialog', { class: `revision-view ${isTable ? 'table-history' : ''}`, 'aria-label': 'Version history' });
+  const isBoard = page.layout === 'board';
+  const dialog = h('dialog', { class: `revision-view ${isTable || isBoard ? 'table-history' : ''}`, 'aria-label': 'Version history' });
   const back = h('button', { class: 'tb-btn', onclick: () => dialog.close() }, icon('chevronLeft'), 'Back to editor');
   const step = (label, glyph, delta) => h('button', {
     class: 'tb-btn icon-only', title: label, 'aria-label': label, disabled: true,
@@ -157,6 +158,7 @@ export async function showPageHistory(page, onRestored) {
   window.addEventListener('popstate', closeOnRoute);
   dialog.addEventListener('close', () => {
     preview?.destroy();
+    boardPreview?.destroy();
     window.removeEventListener('popstate', closeOnRoute);
     dialog.remove();
     document.querySelector('.topbar-right button:last-child')?.focus();
@@ -185,6 +187,43 @@ export async function showPageHistory(page, onRestored) {
       h('h1', { class: 'page-title' }, current.title || 'Untitled'), h('span', { class: 'table-history-summary' }, summary));
     await preview.show(current.records, changed);
   }
+  // A board's versions show on a read-only board, which animates what
+  // changed between the version shown and the one picked next.
+  let boardPreview = null;
+  async function showBoard(current, previous, compare) {
+    if (!boardPreview) {
+      const surface = h('div', { class: 'board-surface table-preview' });
+      const head = h('div', { class: 'table-history-head' });
+      paper.replaceChildren(head, surface);
+      if (!document.querySelector('link[data-board]')) {
+        document.head.append(h('link', { rel: 'stylesheet', href: '/board/board.css', 'data-board': '' }));
+      }
+      const [{ mountBoard }, { boardCard }, { mdToHtml }] = await Promise.all([
+        import('/board/board.js'), import('./page.js'), import('./inline.js')]);
+      boardPreview = mountBoard(surface, {
+        readOnly: true, call: async () => ({ items: [] }), card: boardCard,
+        md: { toHtml: (text) => mdToHtml(text) }, storageKey: `board-history:${page.id}`,
+      });
+      boardPreview.show(current.items, { animate: false });
+      requestAnimationFrame(() => boardPreview.fit());
+    } else {
+      const before = new Map((previous?.items || []).map((i) => [i.id, JSON.stringify(i)]));
+      boardPreview.show(current.items, {
+        changed: compare ? current.items.filter((i) => before.has(i.id) && before.get(i.id) !== JSON.stringify(i)).map((i) => i.id) : [],
+      });
+    }
+    const before = new Map((previous?.items || []).map((i) => [i.id, JSON.stringify(i)]));
+    const ids = new Set(current.items.map((i) => i.id));
+    const added = compare ? current.items.filter((i) => !before.has(i.id)).length : 0;
+    const edited = compare ? current.items.filter((i) => before.has(i.id) && before.get(i.id) !== JSON.stringify(i)).length : 0;
+    const removed = compare ? [...before.keys()].filter((id) => !ids.has(id)).length : 0;
+    const summary = compare
+      ? [previous && previous.title !== current.title && 'Title changed', added && `${added} added`, edited && `${edited} changed`, removed && `${removed} removed`].filter(Boolean).join(' · ') || 'No changes'
+      : `${current.items.filter((i) => i.kind !== 'stamp').length} items`;
+    paper.querySelector('.table-history-head').replaceChildren(
+      h('h1', { class: 'page-title' }, current.title || 'Untitled'), h('span', { class: 'table-history-summary' }, summary));
+  }
+
   const cache = new Map();
   function read(v) {
     if (!cache.has(v.revision)) cache.set(v.revision, call('page_history', {
@@ -209,6 +248,11 @@ export async function showPageHistory(page, onRestored) {
     try {
       const [current, previous] = await Promise.all([read(versions[i]), compare ? read(versions[i + 1]) : null]);
       if (ticket !== request || !dialog.open) return;
+      if (isBoard) {
+        await showBoard(current, previous, compare);
+        restore.disabled = restore.hidden;
+        return;
+      }
       if (isTable) {
         await showTable(current, previous, compare);
         restore.disabled = restore.hidden;
