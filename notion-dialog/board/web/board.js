@@ -54,6 +54,7 @@ export function mountBoard(root, host) {
   const cards = new Map();
   const selected = new Set();
   let view = JSON.parse(localStorage.getItem(storageKey) || 'null') || { x: 80, y: 80, z: 1 };
+  let viewBeforeDesign = null; // set while a frame is being designed
   let editing = null;
   let pendingEdit = null;
   let dirty = false;
@@ -382,7 +383,8 @@ export function mountBoard(root, host) {
     viewport.style.backgroundPosition = `${view.x}px ${view.y}px`;
     viewport.classList.toggle('far', view.z < 0.4);
     zoomLabel.textContent = `${Math.round(view.z * 100)}%`;
-    localStorage.setItem(storageKey, JSON.stringify(view));
+    // The zoomed-in view of a design session is not the board's view.
+    if (!viewBeforeDesign) localStorage.setItem(storageKey, JSON.stringify(view));
     placeSelbar();
     designer?.reposition();
   }
@@ -615,7 +617,6 @@ export function mountBoard(root, host) {
 
   // ---------------------------------------------------------------- design
 
-  let viewBeforeDesign = null;
   function design(id) {
     const it = items.get(id);
     const n = nodes.get(id);
@@ -631,8 +632,14 @@ export function mountBoard(root, host) {
       wheel: (e, cx, cy) => onWheel(e, cx, cy),
       close: () => {
         designer = null;
-        if (viewBeforeDesign) { view = viewBeforeDesign; world.classList.add('animate'); setTimeout(() => world.classList.remove('animate'), 260); }
         render();
+        if (viewBeforeDesign) {
+          view = viewBeforeDesign;
+          viewBeforeDesign = null;
+          world.classList.add('animate');
+          applyView();
+          setTimeout(() => world.classList.remove('animate'), 260);
+        }
         select([id]);
         viewport.focus({ preventScroll: true });
       },
@@ -960,7 +967,8 @@ export function mountBoard(root, host) {
   }
 
   const unsubscribe = host.subscribe?.(apply);
-  if (!host.readOnly) apply({ resync: true });
+  const firstVisit = !localStorage.getItem(storageKey);
+  if (!host.readOnly) apply({ resync: true }).then(() => { if (firstVisit) requestAnimationFrame(fit); });
   return {
     destroy() { designer?.close(); unsubscribe?.(); resized.disconnect(); closePopover(); root.replaceChildren(); },
     fit, reload: () => apply({ resync: true }), dropCard, show,
