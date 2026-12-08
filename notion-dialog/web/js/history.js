@@ -241,7 +241,7 @@ export async function showPageHistory(page, onRestored) {
       lastDay = day;
       list.append(h('button', { title: time ? fmtDateTime(v.edited) : '', onclick: () => select(i) },
         h('span', {}, time?.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }) || 'Saved version'),
-        h('small', {}, i === 0 ? 'Current version' : `Version ${versions.length - i}`)));
+        h('small', {}, [i === 0 ? 'Current version' : `Version ${versions.length - i}`, v.author?.name].filter(Boolean).join(' · '))));
     });
     await select(0);
   } catch (error) { paper.textContent = error.message; }

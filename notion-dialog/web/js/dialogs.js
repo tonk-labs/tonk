@@ -4,6 +4,7 @@ import { call } from './api.js';
 import { h, icon, pageIcon, titleOf, relTime, escapeHtml, MOD } from './util.js';
 import { state, navigate, refreshSidebar, act, remember } from './state.js';
 import { modal, popover, menu, toast, confirmDialog } from './menus.js';
+import { membersPane, agentsPane } from './members.js';
 
 // Search ----------------------------------------------------------------
 
@@ -95,7 +96,8 @@ export function openSettings(tab = 'general') {
   const tabs = [
     { id: 'general', label: 'General', icon: 'gear' },
     { id: 'appearance', label: 'Appearance', icon: 'eye' },
-    { id: 'agents', label: 'Agents and MCP', icon: 'bot' },
+    { id: 'members', label: 'Members', icon: 'people' },
+    { id: 'agents', label: 'Connect an agent', icon: 'bot' },
   ];
   const show = (id) => {
     nav.textContent = '';
@@ -104,7 +106,8 @@ export function openSettings(tab = 'general') {
     body.textContent = '';
     if (id === 'general') general(body);
     if (id === 'appearance') appearance(body);
-    if (id === 'agents') agents(body);
+    if (id === 'members') membersPane(body);
+    if (id === 'agents') agentsPane(body);
   };
   modal(h('div', { style: { display: 'flex', height: '100%', width: '100%' } }, nav, body), { class: 'settings-modal' });
   show(tab);
@@ -140,31 +143,6 @@ function appearance(body) {
   });
   body.append(h('h2', {}, 'Appearance'),
     h('div', { class: 'setting' }, h('div', {}, h('div', { class: 's-label' }, 'Theme'), h('div', { class: 's-help' }, 'Light, dark, or follow the system.')), sel));
-}
-
-async function agents(body) {
-  const url = `${location.origin}/mcp`;
-  const snippet = (text) => h('div', { class: 'code-snippet' },
-    h('code', {}, text),
-    h('button', { class: 'btn small', onclick: () => { navigator.clipboard?.writeText(text); toast('Copied'); } }, 'Copy'));
-  body.append(
-    h('h2', {}, 'Agents and MCP'),
-    h('p', { style: { fontSize: '14px', color: 'var(--text-2)' } },
-      'This workspace is an MCP server. Everything you can do here an agent can do too: the interface calls the same commands, so agents see what you see, and their edits appear here live.'),
-    h('div', { class: 'setting', style: { display: 'block' } },
-      h('div', { class: 's-label' }, 'Endpoint (streamable HTTP)'), snippet(url)),
-    h('div', { class: 'setting', style: { display: 'block' } },
-      h('div', { class: 's-label' }, 'Claude Code'), snippet(`claude mcp add --transport http pages ${url}`)),
-    h('div', { class: 'setting', style: { display: 'block' } },
-      h('div', { class: 's-label' }, 'Other clients (JSON config)'),
-      snippet(JSON.stringify({ mcpServers: { pages: { type: 'http', url } } }))),
-  );
-  try {
-    const cmds = await fetch('/api/commands').then((r) => r.json());
-    body.append(h('div', { class: 'setting', style: { display: 'block' } },
-      h('div', { class: 's-label' }, `Tools (${cmds.length})`),
-      h('ul', { class: 'tool-list' }, ...cmds.map((c) => h('li', { title: c.description }, h('code', {}, c.name))))));
-  } catch {}
 }
 
 // Trash -----------------------------------------------------------------

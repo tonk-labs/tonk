@@ -11,6 +11,7 @@ export async function call(command, args = {}) {
     headers: { 'content-type': 'application/json', 'x-client': clientId },
     body: JSON.stringify(args),
   });
+  if (res.status === 401) document.dispatchEvent(new CustomEvent('signed-out'));
   let body;
   try {
     body = await res.json();

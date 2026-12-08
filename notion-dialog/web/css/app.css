@@ -1299,3 +1299,22 @@ h2 + .setting, :not(.setting) + .setting { border-top-left-radius: var(--r-md); 
 .table-history-summary { color: var(--text-2); font-size: 13px; }
 .table-preview { position: relative; flex: 1; min-height: 0; border-top: 1px solid var(--border); }
 .table-preview .tl-container { position: absolute; inset: 0; }
+
+/* Members and sign-in */
+.signed-out { display: grid; place-items: center; min-height: 100vh; width: 100%; padding: 24px; background: var(--bg); }
+.signed-out-card { max-width: 420px; padding: 32px; border-radius: var(--r-lg, 12px); background: var(--bg-elevated); box-shadow: var(--shadow-card); }
+.signed-out-card h1 { font-family: var(--font-display); font-size: 22px; margin: 0 0 10px; letter-spacing: -0.02em; }
+.signed-out-card p { color: var(--text-2); font-size: 14px; line-height: 1.5; margin: 0; text-wrap: pretty; }
+.signed-out-card .signed-out-error { color: var(--danger); margin-top: 12px; }
+.settings-lead { font-size: 14px; color: var(--text-2); margin: 0 0 16px; max-width: 60ch; text-wrap: pretty; }
+.settings-sub { font-size: 12px; font-weight: 600; color: var(--text-3); margin: 24px 0 8px; }
+.member-row .member-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.member-row .member-icon { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--hover); color: var(--text-2); flex: 0 0 auto; }
+.member-row.removed .s-label { color: var(--text-3); text-decoration: line-through; }
+.member-you { font-size: 11px; font-weight: 600; color: var(--text-3); margin-left: 8px; }
+.member-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.member-invite { display: flex; gap: 8px; align-items: center; }
+.member-invite input { min-width: 180px; }
+.member-invite .btn { white-space: nowrap; }
+.fresh-credential { outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
+.btn.danger { color: var(--danger); }

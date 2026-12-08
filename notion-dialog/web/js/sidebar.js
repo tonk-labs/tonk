@@ -5,6 +5,7 @@ import { state, navigate, refreshSidebar, persistSets, act, onSidebar, remember 
 import { menu, popover, prompt, toast } from './menus.js';
 import { emojiPicker } from './emoji.js';
 import { openSearch, openSettings, openTrash, movePicker, copyLink } from './dialogs.js';
+import { signOut } from './members.js';
 
 const el = () => document.getElementById('sidebar');
 
@@ -82,6 +83,7 @@ function render(data) {
     h('div', { class: 'sb-nav' },
       h('button', { class: 'sb-item', onclick: openSearch }, icon('search'), 'Search', h('span', { class: 'kbd' }, `${MOD}K`)),
       h('button', { class: 'sb-item', onclick: () => openSettings('general') }, icon('gear'), 'Settings'),
+      h('button', { class: 'sb-item', onclick: () => openSettings('members') }, icon('people'), 'Members'),
       h('button', { class: 'sb-item', onclick: () => openSettings('agents') }, icon('bot'), 'Connect an agent')),
   );
   const scroll = h('div', { class: 'sb-scroll' });
@@ -283,7 +285,10 @@ function workspaceMenu(anchor) {
     { label: 'Change workspace icon', icon: 'smile', action: () => emojiPicker(anchor, async (e) => { await act('update_workspace', { icon: e }); refreshSidebar(); }) },
     { separator: true },
     { label: 'Settings', icon: 'gear', action: () => openSettings('general') },
-    { label: 'Connect an agent (MCP)', icon: 'bot', action: () => openSettings('agents') },
+    { label: 'Members', icon: 'people', action: () => openSettings('members') },
+    { label: 'Connect an agent', icon: 'bot', action: () => openSettings('agents') },
+    { separator: true },
+    { label: `Sign out ${state.me?.name || ''}`.trim(), icon: 'x', action: () => signOut() },
   ], { width: 260 });
 }
 

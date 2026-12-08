@@ -8,6 +8,7 @@ import { initSidebar, highlightActive, revealInTree, createPage } from './sideba
 import { openSearch } from './dialogs.js';
 import { mountPage, renderTopbar } from './page.js';
 import { syncPeek, peekView } from './peek.js';
+import { joinFromLink, whoami, showSignedOut } from './members.js';
 
 let main = null;
 let mainId = null;
@@ -138,7 +139,30 @@ document.addEventListener('keydown', (e) => {
   if (m && e.key === ']') { e.preventDefault(); if (canGoForward()) history.forward(); }
 }, true);
 
+let signedOut = false;
+document.addEventListener('signed-out', () => {
+  if (signedOut) return;
+  signedOut = true;
+  showSignedOut('You were signed out. Open a new invite link to continue.');
+});
+
 async function start() {
+  const joinError = await joinFromLink();
+  let me;
+  try {
+    me = await whoami();
+  } catch (e) {
+    signedOut = true;
+    showSignedOut(null, { title: 'Cannot sign in', help: e.message });
+    return;
+  }
+  if (!me) {
+    signedOut = true;
+    showSignedOut(joinError);
+    return;
+  }
+  state.me = me;
+  if (joinError) toast(joinError);
   initSidebar();
   connectEvents((ok) => document.body.classList.toggle('offline', !ok));
   await refreshSidebar();
