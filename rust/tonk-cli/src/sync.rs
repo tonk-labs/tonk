@@ -259,12 +259,52 @@ pub async fn push(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
     })
 }
 
+/// Re-read the active branch's head into the handle every command on this
+/// site shares, waiting for the branch's turn to read it.
+///
+/// A refresh reads the stored head, then replaces the handle's cached one
+/// with it. Without the turn, a writer can publish between the two, and the
+/// refresh puts the head it read before that write back into the handle:
+/// queries, which read the handle as it is, then miss the write until
+/// something refreshes it again. Under the turn no local writer publishes.
+pub async fn refresh_shared(site: &TonkSite, branch: &Branch) -> Result<(), SyncError> {
+    let _turn = site
+        .active_turn()
+        .await
+        .map_err(|e| SyncError::Io(format!("{e:#}")))?;
+    refresh(site, branch).await
+}
+
+/// [`refresh_shared`] for background sync, which must not wait on a
+/// writer: while one holds the branch's turn the refresh is skipped. The
+/// writer refreshes the handle itself and publishes through it, and a
+/// pull prepared over the head it had loses the swap and runs again.
+pub async fn refresh_unless_writing(site: &TonkSite, branch: &Branch) -> Result<(), SyncError> {
+    let name = crate::branches::active_name(site)
+        .await
+        .map_err(|e| SyncError::Io(format!("{e:#}")))?;
+    let turn = crate::queue::try_take(&site.root, &name)
+        .map_err(|e| SyncError::Io(format!("failed to check branch '{name}' for a writer: {e}")))?;
+    match turn {
+        Some(_turn) => refresh(site, branch).await,
+        None => Ok(()),
+    }
+}
+
+async fn refresh(site: &TonkSite, branch: &Branch) -> Result<(), SyncError> {
+    branch
+        .refresh(&site.operator)
+        .await
+        .map_err(|e| SyncError::Io(format!("refresh branch: {e}")))
+}
+
 /// Pull from the site's upstream into the active branch.
 ///
 /// The fetch, the rebase of local changes onto what was fetched, and the
 /// download all run with no turn held, so local writers keep committing
-/// while a pull talks to the remote. Only the swap of the head takes the
-/// branch's turn: it publishes the merged head if the head is still the
+/// while a pull talks to the remote. Reading the head takes the branch's
+/// turn when no writer holds it ([`refresh_unless_writing`]), and the swap
+/// of the head waits for it: the swap publishes the merged head if the head is still the
 /// one the merge was made on, and when a writer moved it in between, the
 /// pull is prepared again over the head that writer left.
 pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
@@ -276,10 +316,7 @@ pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
     let mut attempt = 0;
     let (before, merged) = loop {
         attempt += 1;
-        branch
-            .refresh(&site.operator)
-            .await
-            .map_err(|e| SyncError::Io(format!("refresh branch: {e}")))?;
+        refresh_unless_writing(site, branch).await?;
         let before = branch.revision();
         let prepared = run_remote(
             "pull active branch",

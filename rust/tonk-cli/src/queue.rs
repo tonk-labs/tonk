@@ -163,17 +163,53 @@ async fn take_at(path: PathBuf) -> io::Result<Turn> {
     Ok(Turn { path, _held: held })
 }
 
+/// Take `branch`'s turn on the replica at `root` only if no other writer
+/// holds it now: `None` when one does. A turn this task already holds is
+/// shared, as with [`take`].
+pub fn try_take(root: &Path, branch: &str) -> io::Result<Option<Turn>> {
+    let path = lock_path(root, branch);
+    let task = holder();
+    let mut registry = holders().lock().expect("queue registry poisoned");
+    if let Some(held) = registry
+        .get(&path)
+        .filter(|(holder, _)| *holder == task)
+        .and_then(|(_, held)| held.upgrade())
+    {
+        return Ok(Some(Turn { path, _held: held }));
+    }
+    let Ok(waiting) = waiting(&path).try_lock_owned() else {
+        return Ok(None);
+    };
+    let file = open(&path)?;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => return Err(error),
+    }
+    let held = Arc::new(Held {
+        file: Some(file),
+        _waiting: waiting,
+    });
+    registry.retain(|_, (_, weak)| weak.strong_count() > 0);
+    registry.insert(path.clone(), (task, Arc::downgrade(&held)));
+    Ok(Some(Turn { path, _held: held }))
+}
+
 fn lock(path: &Path) -> io::Result<File> {
+    let file = open(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
+fn open(path: &Path) -> io::Result<File> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let file = OpenOptions::new()
+    OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(path)?;
-    file.lock()?;
-    Ok(file)
+        .open(path)
 }
 
 /// How long a queued writer pauses after losing to a writer outside the
@@ -225,6 +261,30 @@ mod tests {
             repository_lock_path(root, "did:key:z6Mk", "account-1"),
             Path::new("/r/queue/did%3Akey%3Az6Mk/account-1.lock")
         );
+    }
+
+    #[dialog_common::test]
+    async fn it_declines_a_turn_another_task_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let held = tokio::spawn({
+            let root = root.clone();
+            async move { take(&root, "main").await.unwrap() }
+        })
+        .await
+        .unwrap();
+        let declined = tokio::spawn({
+            let root = root.clone();
+            async move { try_take(&root, "main").unwrap().is_none() }
+        })
+        .await
+        .unwrap();
+        assert!(declined, "a turn another task holds is not taken");
+        drop(held);
+        let taken = tokio::spawn(async move { try_take(&root, "main").unwrap().is_some() })
+            .await
+            .unwrap();
+        assert!(taken, "a free turn is taken");
     }
 
     #[dialog_common::test]
