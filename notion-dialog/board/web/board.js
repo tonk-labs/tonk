@@ -454,7 +454,9 @@ export function mountBoard(root, host) {
     const p = popover.getBoundingClientRect();
     const left = Math.min(Math.max(8, a.left - rr.left + a.width / 2 - p.width / 2), rr.width - p.width - 8);
     const below = a.bottom - rr.top + 8;
-    const top = below + p.height > rr.height - 8 ? a.top - rr.top - p.height - 8 : below;
+    // Keep clear of the dock and zoom bar along the bottom.
+    const floor = rr.height - (dock.getBoundingClientRect().height + 24);
+    const top = below + p.height > floor ? Math.max(8, a.top - rr.top - p.height - 8) : below;
     Object.assign(popover.style, { left: `${left}px`, top: `${top}px` });
     setTimeout(() => document.addEventListener('pointerdown', outside, true));
   }
@@ -468,6 +470,15 @@ export function mountBoard(root, host) {
   }
 
   // ---------------------------------------------------------------- selection
+
+  /** Your stamp `emoji` on item `id`, if you have put one there. */
+  function myStamp(id, emoji) {
+    if (!host.me) return null;
+    for (const it of items.values()) {
+      if (it.kind === 'stamp' && it.parent === id && it.emoji === emoji && it.author === host.me) return it;
+    }
+    return null;
+  }
 
   function paintSelection() {
     for (const [id, n] of nodes) n.classList.toggle('selected', selected.has(id));
@@ -494,8 +505,14 @@ export function mountBoard(root, host) {
     parts.push(el('button', {
       class: 'bd-tool icon', 'data-tip': 'Stamp', 'aria-label': 'Stamp',
       onclick: (e) => openPopover(e.currentTarget, el('div', { class: 'bd-stamp-grid' }, ...STAMPS.map((s) => el('button', {
-        class: 'bd-stamp-pick', 'aria-label': `Stamp ${s}`,
-        onclick: () => { closePopover(); addItems(sel.map((i) => ({ stamp: s, on: i.id }))); },
+        class: `bd-stamp-pick ${sel.every((i) => myStamp(i.id, s)) ? 'on' : ''}`, 'aria-label': `Stamp ${s}`,
+        onclick: () => {
+          closePopover();
+          // Like the stamp on an item: yours toggles, and nobody stamps twice.
+          const have = sel.map((i) => myStamp(i.id, s));
+          if (have.every(Boolean)) update([], have.map((m) => m.id));
+          else addItems(sel.filter((_, k) => !have[k]).map((i) => ({ stamp: s, on: i.id })));
+        },
       }, s)))),
     }, icon('smile', 17)));
     parts.push(sep(),
@@ -889,7 +906,21 @@ export function mountBoard(root, host) {
       else if (k === '?') toggleHelp();
     }
   });
-  viewport.addEventListener('keyup', (e) => {
+  // Buttons around the board (selection bar, popovers, dock) take focus,
+  // or drop it to the page when they close; give it back to the board so
+  // its keys keep working, unless the click started something with its
+  // own focus (an edit, the designer, a dialog).
+  root.addEventListener('click', (e) => {
+    if (!e.target.closest('.bd-selbar, .bd-popover, .bd-dock, .bd-zoombar, .bd-help-btn')) return;
+    setTimeout(() => {
+      const ae = document.activeElement;
+      if (editing || designer || host.readOnly) return;
+      if (ae === document.body || (root.contains(ae) && !ae.matches('input, textarea, select, [contenteditable="true"]'))) {
+        viewport.focus({ preventScroll: true });
+      }
+    });
+  });
+    viewport.addEventListener('keyup', (e) => {
     if (e.key === ' ') { space = false; viewport.classList.remove('panning'); }
   });
 
