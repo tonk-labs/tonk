@@ -253,8 +253,8 @@ export function openDesigner(root, node, item, opts) {
       if (e.key === 'Escape') e.target.blur();
       return;
     }
-    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); history(e.shiftKey ? redo : undo, e.shiftKey ? undo : redo); return; }
-    if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); history(redo, undo); return; }
+    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.stopPropagation(); history(e.shiftKey ? redo : undo, e.shiftKey ? undo : redo); return; }
+    if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); e.stopPropagation(); history(redo, undo); return; }
     if (!sel) return;
     const k = e.key;
     if (k === 'Escape') {
@@ -295,7 +295,9 @@ export function openDesigner(root, node, item, opts) {
       changed();
     }
   }
-  window.addEventListener('keydown', onKey);
+  // Capture, so the designer's undo runs instead of the page's (which
+  // listens on the document and would undo something else).
+  window.addEventListener('keydown', onKey, true);
 
   // ------------------------------------------------------------ editing
 
@@ -464,22 +466,25 @@ export function openDesigner(root, node, item, opts) {
     const positioned = cs.position !== 'static';
     const textual = hasOwnText(e) || isLeafText(e) || TEXT_TAGS.has(e.tagName);
     const valueOf = (prop) => e.style.getPropertyValue(prop) || cs.getPropertyValue(prop);
-    // Set a style property live; `commit` makes it one undo step.
-    let before = null;
+    // Set a style property live; `commit` makes it one undo step. `before`
+    // is the style attribute as it was (null when there was none), or
+    // undefined when nothing is pending.
+    let before;
     const setLive = (prop, value) => {
-      if (before === null) before = e.getAttribute('style');
+      if (before === undefined) before = e.getAttribute('style');
       if (value === '' || value === null) e.style.removeProperty(prop);
       else e.style.setProperty(prop, value);
       reposition();
     };
     const commit = () => {
-      if (before === null) return;
+      if (before === undefined) return;
+      const was = before;
+      before = undefined;
       const after = e.getAttribute('style');
-      if (before === null || after === before) { before = null; return; }
-      if (before) e.setAttribute('style', before); else e.removeAttribute('style');
+      if (after === was) return;
+      if (was) e.setAttribute('style', was); else e.removeAttribute('style');
       checkpoint();
       if (after) e.setAttribute('style', after); else e.removeAttribute('style');
-      before = null;
       changed({ layersToo: false });
     };
     const set = (prop, value) => { setLive(prop, value); commit(); };
@@ -573,6 +578,8 @@ export function openDesigner(root, node, item, opts) {
       };
       const input = el('input', {
         class: 'bd-input', value: read(), spellcheck: 'false',
+        // Typing replaces the value, as in other design tools.
+        onfocus: () => input.select(),
         onchange: () => {
           if (attr) { checkpoint(); e.setAttribute(prop, input.value); changed({ layersToo: false }); return; }
           set(prop, normalise(input.value));
@@ -638,7 +645,7 @@ export function openDesigner(root, node, item, opts) {
       const picker = el('input', { type: 'color', value: /^#[0-9a-f]{6}/i.test(v) ? v.slice(0, 7) : '#000000',
         oninput: () => { setLive(prop, picker.value); text.value = picker.value; swatch.style.background = picker.value; swatch.classList.remove('none'); },
         onchange: () => commit() });
-      const text = el('input', { class: 'bd-input', value: v, spellcheck: 'false',
+      const text = el('input', { class: 'bd-input', value: v, spellcheck: 'false', onfocus: () => text.select(),
         onchange: () => { set(prop, text.value === 'none' ? 'transparent' : text.value); renderInspector(); } });
       return el('label', { class: 'bd-field wide bd-color' }, el('span', { class: 'bd-de-flabel' }, label),
         el('span', { class: 'bd-color-pick' }, swatch, picker), text);
@@ -669,7 +676,7 @@ export function openDesigner(root, node, item, opts) {
     endText();
     await flush();
     closed = true;
-    window.removeEventListener('keydown', onKey);
+    window.removeEventListener('keydown', onKey, true);
     overlay.remove(); topbar.remove(); layers.remove(); inspector.remove();
     root.classList.remove('bd-designing');
     node.classList.remove('designing');
