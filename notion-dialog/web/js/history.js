@@ -146,7 +146,7 @@ export async function showPageHistory(page, onRestored) {
   } }, 'Restore this version');
   const notice = h('div', { role: 'alert' });
   const controls = h('div', {}, restore, older, position, newer);
-  const paper = h('article', { class: 'revision-paper' }, 'Loading versions…');
+  const paper = h('article', { class: 'revision-paper' }, h('div', { class: 'loading' }, 'Loading versions…'));
   const rail = h('aside', { class: 'revision-rail' }, h('h2', {}, 'Version history'),
     h('label', { class: 'revision-toggle' }, check, 'Show changes'), notice, list);
   dialog.append(h('header', { class: 'revision-bar' }, back, controls),

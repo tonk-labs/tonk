@@ -291,6 +291,22 @@ struct UndoEntry {
 type UndoStacks = (Vec<UndoEntry>, Vec<UndoEntry>);
 
 /// The member running the current request (empty outside any).
+/// `changes` with each "edited" time set to now: undoing or redoing is an
+/// edit made now, and putting the old times back would make a page look
+/// older than it is and list its versions out of order.
+fn restamped(changes: &[Change]) -> Vec<Change> {
+    let now = now_ms();
+    changes
+        .iter()
+        .map(|c| match c {
+            Change::Set(e, a, _) if a == EDITED => {
+                Change::Set(e.clone(), a.clone(), Value::SignedInt(now))
+            }
+            c => c.clone(),
+        })
+        .collect()
+}
+
 fn author() -> String {
     crate::store::AUTHOR
         .try_with(Clone::clone)
@@ -464,7 +480,7 @@ impl App {
         let Some(entry) = entry else {
             return Ok(json!({ "undone": false }));
         };
-        self.store.commit(entry.inverse.clone()).await?;
+        self.store.commit(restamped(&entry.inverse)).await?;
         self.history
             .lock()
             .await
@@ -488,7 +504,7 @@ impl App {
         let Some(mut entry) = entry else {
             return Ok(json!({ "redone": false }));
         };
-        self.store.commit(entry.forward.clone()).await?;
+        self.store.commit(restamped(&entry.forward)).await?;
         entry.key = None;
         self.history
             .lock()

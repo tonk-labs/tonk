@@ -815,6 +815,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn it_marks_pages_edited_now_when_undoing_or_redoing() {
+        let app = app().await;
+        let edited = |page: Json| page["edited"].as_i64().unwrap();
+        let id = run(&app, "create_page", json!({ "title": "A" }))
+            .await
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        run(&app, "update_page", json!({ "id": id, "title": "B" }))
+            .await
+            .unwrap();
+        let after_edit = edited(run(&app, "get_page", json!({ "id": id })).await.unwrap());
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        run(&app, "undo", json!({})).await.unwrap();
+        let page = run(&app, "get_page", json!({ "id": id })).await.unwrap();
+        assert_eq!(page["title"], "A");
+        let after_undo = edited(page);
+        assert!(after_undo > after_edit, "undo is an edit made now");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        run(&app, "redo", json!({})).await.unwrap();
+        let after_redo = edited(run(&app, "get_page", json!({ "id": id })).await.unwrap());
+        assert!(after_redo > after_undo, "so is redo");
+    }
+
+    #[tokio::test]
     async fn it_marks_pages_edited_when_blocks_are_duplicated_or_moved() {
         let app = app().await;
         let edited = |page: Json| page["edited"].as_i64().unwrap();
