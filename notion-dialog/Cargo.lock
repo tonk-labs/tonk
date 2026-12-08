@@ -2261,6 +2261,7 @@ dependencies = [
  "dialog-repository",
  "dialog-storage",
  "futures-util",
+ "notion-board",
  "rand 0.9.5",
  "rquickjs",
  "serde",

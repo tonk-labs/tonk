@@ -9,6 +9,7 @@ import { emojiPicker, randomEmoji } from './emoji.js';
 import { passageContext } from './context.js';
 import { showPageHistory } from './history.js';
 import { Editor } from './editor.js';
+import { mdToHtml } from './inline.js';
 import { movePicker, copyLink } from './dialogs.js';
 import { trashPage } from './sidebar.js';
 
@@ -71,6 +72,7 @@ class PageView {
     this.renderHead();
     if (this.editor) this.editor.update(page);
     this.table?.refresh().catch((e) => toast(String(e.message || e)));
+    this.board?.changed({ resync: true, cards: true });
     this.context?.update();
     this.db?.refresh?.();
     this.opts.onLoad?.(page, this);
@@ -81,6 +83,8 @@ class PageView {
     this.editor?.destroy();
     this.table?.destroy();
     this.table = null;
+    this.board?.destroy();
+    this.board = null;
     this.themeWatch?.disconnect();
     this.db?.destroy?.();
   }
@@ -101,6 +105,9 @@ class PageView {
     if (p.layout === 'table') {
       this.inner.append(this.body);
       this.mountTable();
+    } else if (p.layout === 'board') {
+      this.inner.append(this.body);
+      this.mountBoard();
     } else if (p.type === 'database') {
       this.inner.append(this.body);
       import('./database.js').then(async (m) => { this.db = await m.mountDatabase(this.body, p.id, { full: true, page: p }); });
@@ -166,6 +173,52 @@ class PageView {
     this.themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   }
 
+  // A board: notes, cards, stamps, sections and mocks (notion-board).
+  // Changes made elsewhere arrive through refresh(); the board reloads
+  // after its own writes too, since the app skips this client's events.
+  async mountBoard() {
+    const p = this.page;
+    const surface = h('div', { class: 'board-surface' });
+    this.body.append(surface);
+    if (!document.querySelector('link[data-board]')) {
+      document.head.append(h('link', { rel: 'stylesheet', href: '/board/board.css', 'data-board': '' }));
+    }
+    const { mountBoard } = await import('/board/board.js');
+    if (this.page !== p) return;
+    let listener = null;
+    const changed = (change) => listener?.(change);
+    const board = mountBoard(surface, {
+      async call(command, args) {
+        if (command === 'get_board') return call(command, { id: p.id, ...args });
+        const result = await write(command, { id: p.id, ...args });
+        changed({ resync: true });
+        return result;
+      },
+      subscribe(fn) { listener = fn; return () => { listener = null; }; },
+      card: (id) => boardCard(id),
+      md: { toHtml: (text) => mdToHtml(text) },
+      pickCard: () => new Promise((resolve) => import('./dialogs.js').then((d) => d.openSearch({
+        placeholder: 'Put a page or passage on the board…',
+        onPick: (r) => resolve(r.block || r.id),
+      }))),
+      open: (id) => navigate(id),
+      me: state.me?.id,
+      storageKey: `board-view:${p.id}`,
+    });
+    this.board = { ...board, changed };
+    surface.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer.types.includes(PAGE_DRAG)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    });
+    surface.addEventListener('drop', (e) => {
+      const target = e.dataTransfer.getData(PAGE_DRAG);
+      if (!target) return;
+      e.preventDefault();
+      board.dropCard?.(target, e.clientX, e.clientY);
+    });
+  }
+
   pickForTable() {
     import('./dialogs.js').then((d) => d.openSearch({
       placeholder: 'Put a page or passage on the table…',
@@ -179,7 +232,7 @@ class PageView {
     const p = this.page;
     const titleFocused = this.titleEl && document.activeElement === this.titleEl;
     const readOnly = p.locked || p.trashed;
-    this.root.className = `page ${p.layout === 'table' ? 'table-page full-width' : ''} ${p.type === 'database' ? 'db-page' : ''} ${p.full_width ? 'full-width' : ''} ${p.small_text ? 'small-text' : ''} ${p.font && p.font !== 'default' ? `font-${p.font}` : ''}`;
+    this.root.className = `page ${p.layout === 'table' || p.layout === 'board' ? 'table-page full-width' : ''} ${p.type === 'database' ? 'db-page' : ''} ${p.full_width ? 'full-width' : ''} ${p.small_text ? 'small-text' : ''} ${p.font && p.font !== 'default' ? `font-${p.font}` : ''}`;
     if (!this.inner) {
       this.inner = h('div', { class: 'page-inner' });
       this.root.append(this.inner);
@@ -602,3 +655,19 @@ async function exportMarkdown(page) {
 }
 
 export { newId };
+
+// A corpus item as a board card shows it: its title, and for a database
+// row the values that say where it stands.
+async function boardCard(id) {
+  const p = await call('get_page', { id });
+  const meta = [];
+  for (const prop of p.properties || []) {
+    const v = p.values?.[prop.id];
+    if (v == null || v === '' || prop.type === 'title') continue;
+    if (['text', 'status', 'select'].includes(prop.type) && typeof v === 'string') meta.push(v);
+    else if (prop.type === 'person' && v?.name) meta.push(v.name);
+    if (meta.length === 4) break;
+  }
+  if (!meta.length && p.breadcrumbs?.length > 1) meta.push(p.breadcrumbs.at(-2).title);
+  return { id, icon: p.icon || (p.type === 'database' ? '🗃️' : '📄'), title: p.title || 'Untitled', meta: meta.join(' · ') };
+}

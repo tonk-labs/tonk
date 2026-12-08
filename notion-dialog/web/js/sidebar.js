@@ -93,11 +93,14 @@ function render(data) {
   // Drafting tables get their own section wherever they live, so starting
   // one is a click from anywhere; the page tree keeps to documents.
   const tables = [];
+  const boards = [];
   const documents = (nodes) => nodes.filter((n) => {
     if (n.layout === 'table') { tables.push(n); return false; }
+    if (n.layout === 'board') { boards.push(n); return false; }
     return true;
   }).map((n) => ({ ...n, children: documents(n.children || []) }));
   const pages = documents(data.pages);
+  scroll.append(section('Boards', boards, { add: () => createPage(null, { layout: 'board' }), addTitle: 'New board', empty: 'No boards yet' }));
   scroll.append(section('Drafting tables', tables, { add: () => createPage(null, { layout: 'table' }), addTitle: 'New drafting table', empty: 'No drafting tables yet' }));
   scroll.append(section('Private', pages, { add: () => createPage() }));
   root.append(scroll,
@@ -123,7 +126,7 @@ function section(title, nodes, { fav = false, add = null, addTitle = 'Add a page
 function treeNode(node, depth, scope) {
   const key = `${scope}:${node.id}`;
   const open = state.expanded.has(key);
-  const hasKids = node.type !== 'database' && node.layout !== 'table';
+  const hasKids = node.type !== 'database' && !node.layout;
   const wrap = h('div', { class: 'tree-node' });
   const row = h('div', {
     class: `tree-row ${open ? 'open' : ''} ${state.pageId === node.id ? 'active' : ''}`,
@@ -147,7 +150,7 @@ function treeNode(node, depth, scope) {
     h('span', { class: 'title' }, titleOf(node)),
     h('span', { class: 'row-actions' },
       h('button', { title: 'Delete, duplicate, and more…', onclick: (e) => { e.stopPropagation(); pageMenu(e.currentTarget, node, row); } }, icon('dots', 14)),
-      node.type === 'page' && node.layout !== 'table'
+      node.type === 'page' && !node.layout
         ? h('button', { title: 'Add a page inside', onclick: (e) => { e.stopPropagation(); createPage(node.id); } }, icon('plus', 14))
         : null),
   );

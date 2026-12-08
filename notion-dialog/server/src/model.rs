@@ -14,6 +14,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Map, Value as Json, json};
 use tokio::sync::{Mutex, broadcast};
 
+mod board;
 mod history;
 pub mod members;
 mod passage_search;
@@ -595,6 +596,8 @@ impl App {
         });
         if table::is_table(attrs) {
             out["layout"] = json!("table");
+        } else if board::is_board(attrs) {
+            out["layout"] = json!("board");
         }
         out
     }
@@ -685,6 +688,10 @@ impl App {
             page["layout"] = json!("table");
             page["blocks"] = json!([]);
             page["shapes"] = self.table_summary(id).await?;
+        } else if board::is_board(&attrs) {
+            page["layout"] = json!("board");
+            page["blocks"] = json!([]);
+            page["items"] = self.board_summary(id).await?;
         } else if with_blocks && kind == "page" {
             page["blocks"] = json!(self.block_tree(id).await?);
         }
@@ -749,18 +756,19 @@ impl App {
                     // Pages nested inside blocks (a toggle) still count.
                     if !matches!(
                         kind.as_str(),
-                        "divider" | "image" | "bookmark" | "code" | "shape"
+                        "divider" | "image" | "bookmark" | "code" | "shape" | "board_item"
                     ) {
                         out.extend(self.page_tree(&id, depth + 1).await?);
                     }
                     continue;
                 }
                 let mut summary = Self::summary(&id, &attrs);
-                summary["children"] = if kind == "database" || table::is_table(&attrs) {
-                    json!([])
-                } else {
-                    json!(self.page_tree(&id, depth + 1).await?)
-                };
+                summary["children"] =
+                    if kind == "database" || table::is_table(&attrs) || board::is_board(&attrs) {
+                        json!([])
+                    } else {
+                        json!(self.page_tree(&id, depth + 1).await?)
+                    };
                 out.push(summary);
             }
             Ok(out)

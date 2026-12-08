@@ -185,6 +185,9 @@ impl App {
         if super::table::is_table(&page) {
             return self.plan_restore_table(id, &page, &saved).await;
         }
+        if super::board::is_board(&page) {
+            bail!("restoring an earlier version of a board is not supported yet");
+        }
         let now = now_ms();
         let mut retained = HashSet::new();
         let mut pending = vec![(id.to_owned(), &saved["blocks"])];

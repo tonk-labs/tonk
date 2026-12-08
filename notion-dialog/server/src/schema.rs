@@ -28,7 +28,8 @@ pub const FONT: &str = "notion.page/font";
 pub const FAVORITE: &str = "notion.page/favorite";
 pub const LOCKED: &str = "notion.page/locked";
 /// `table` makes a page a drafting table: a canvas whose shapes are its
-/// children instead of content blocks.
+/// children instead of content blocks. `board` makes it a board: HTML
+/// items (notes, cards, stamps, sections, frames) as its children.
 pub const LAYOUT: &str = "notion.page/layout";
 
 /// A drafting table shape (`notion.block/type` = `shape`, parented to the
@@ -38,6 +39,14 @@ pub const LAYOUT: &str = "notion.page/layout";
 pub const SHAPE_KEY: &str = "notion.shape/key";
 pub const SHAPE_RECORD: &str = "notion.shape/record";
 pub const SHAPE_TARGET: &str = "notion.shape/target";
+
+/// A board item (`notion.block/type` = `board_item`, parented to the
+/// board). `key` is the item's id on its board, `item` the item as JSON,
+/// `target` the corpus item a card shows. Its plain text is kept in
+/// `notion.block/text` so search finds it.
+pub const BOARD_KEY: &str = "notion.board/key";
+pub const BOARD_ITEM: &str = "notion.board/item";
+pub const BOARD_TARGET: &str = "notion.board/target";
 
 /// A member: a person or an agent that changes the workspace. Each writes
 /// with its own key, `key`, so history names it as the issuer of what it

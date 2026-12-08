@@ -94,11 +94,17 @@ export function mountBoard(root, host) {
     const { items: list } = await call('get_board', {});
     items.clear();
     for (const it of list) items.set(it.id, it);
-    render();
+    for (const id of [...selected]) if (!items.has(id)) selected.delete(id);
   }
 
-  function apply(change) {
-    if (change.resync) return load();
+  // A change is {put, remove} items, or {resync} to read the board again
+  // (with {cards} to refresh the corpus items cards show as well). The
+  // item being edited is left alone until editing ends.
+  async function apply(change) {
+    if (change.resync) {
+      await load();
+      if (change.cards) cards.clear();
+    }
     for (const it of change.put || []) items.set(it.id, it);
     for (const id of change.remove || []) { items.delete(id); selected.delete(id); }
     if (editing) dirty = true;
@@ -179,7 +185,7 @@ export function mountBoard(root, host) {
     if (stamps.length) {
       node.append(el('div', { class: 'bd-stamps' }, ...stamps.map((s) => el('button', {
         class: `bd-stamp${s.author && s.author === host.me ? ' mine' : ''}`,
-        title: `${s.emoji} ${s.author ? `from ${s.author}` : ''}${s.author === host.me ? ' (click to remove)' : ''}`,
+        title: `${s.emoji} ${s.author ? `from ${s.author_name || s.author}` : ''}${s.author === host.me ? ' (click to remove)' : ''}`,
         onclick: (e) => { e.stopPropagation(); if (s.author === host.me) update([], [s.id]); },
       }, s.emoji))));
     }
@@ -563,7 +569,15 @@ export function mountBoard(root, host) {
     el('button', { class: 'bd-tool', title: 'Fit everything', onclick: fit }, 'Fit'),
   );
 
+  // Put a card for corpus item `target` where it was dropped.
+  async function dropCard(target, clientX, clientY) {
+    const r = viewport.getBoundingClientRect();
+    const x = Math.round((clientX - r.left - view.x) / view.z);
+    const y = Math.round((clientY - r.top - view.y) / view.z);
+    await addItems([{ target, x: x - 150, y: y - 30 }]);
+  }
+
   const unsubscribe = host.subscribe(apply);
-  load();
-  return { destroy() { unsubscribe?.(); resized.disconnect(); root.replaceChildren(); }, fit, reload: load };
+  apply({ resync: true });
+  return { destroy() { unsubscribe?.(); resized.disconnect(); root.replaceChildren(); }, fit, reload: () => apply({ resync: true }), dropCard };
 }

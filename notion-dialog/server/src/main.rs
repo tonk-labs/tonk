@@ -578,12 +578,19 @@ async fn static_file(State(ctx): State<Ctx>, uri: axum::http::Uri) -> Response {
     let safe = !path
         .split('/')
         .any(|seg| seg == ".." || seg.starts_with('.'));
-    let candidate = ctx.web.join(if path.is_empty() || !safe {
-        "index.html"
-    } else {
-        path
+    // The board's script and styles live with its crate.
+    let board = path
+        .strip_prefix("board/")
+        .filter(|_| safe)
+        .map(|rest| ctx.web.join("../board/web").join(rest));
+    let candidate = board.unwrap_or_else(|| {
+        ctx.web.join(if path.is_empty() || !safe {
+            "index.html"
+        } else {
+            path
+        })
     });
-    let file = if candidate.is_file() {
+    let file = if candidate.is_file() || path.starts_with("board/") {
         candidate
     } else {
         ctx.web.join("index.html")

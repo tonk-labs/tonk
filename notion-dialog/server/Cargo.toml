@@ -16,6 +16,7 @@ dialog-peer = { workspace = true }
 dialog-repository = { workspace = true }
 dialog-storage = { workspace = true }
 futures-util = "0.3"
+notion-board = { path = "../board" }
 rand = "0.9"
 rquickjs = "0.11"
 serde = { version = "1", features = ["derive"] }

@@ -120,7 +120,7 @@ pub fn catalog() -> Vec<Command> {
         "cover": { "type": "string", "description": "Image URL, or a gradient name: gradient_1..gradient_8, solid_red, solid_yellow, solid_blue, solid_beige." },
         "content": { "type": "string", "description": "Page body as markdown (see get_page format=markdown for the dialect)." },
         "blocks": { "type": "array", "items": block_spec_schema(), "description": "Page body as structured blocks, instead of content." },
-        "layout": { "type": "string", "enum": ["table"], "description": "table makes a drafting table: a freeform canvas of notes, drawings and cards showing corpus pages, instead of a document." },
+        "layout": { "type": "string", "enum": ["table", "board"], "description": "table makes a drafting table: a freeform canvas of notes, drawings and cards showing corpus pages, instead of a document. board makes a board: notes, text, cards of corpus items, stamps, sections and HTML mocks, placed relative to each other (see add_to_board)." },
         "id": id("Optional id for the new page.")
     });
     where_(&mut create_page);
@@ -276,7 +276,29 @@ pub fn catalog() -> Vec<Command> {
         ("batch", "Batch", "Run several write commands in order as one undo step: [{command, args}]. Each sees the writes of the ones before it.".into(),
             obj(json!({ "commands": { "type": "array", "items": { "type": "object", "properties": { "command": { "type": "string" }, "args": { "type": "object" } }, "required": ["command"] } } }), &["commands"]), false, false),
     ];
+    let board = notion_board::commands()
+        .into_iter()
+        .map(|(name, description, mut schema)| {
+            schema["properties"]["id"] = id("Board id.");
+            let mut required = vec![json!("id")];
+            required.extend(schema["required"].as_array().cloned().unwrap_or_default());
+            schema["required"] = json!(required);
+            let (title, read_only) = match name {
+                "get_board" => ("Get board", true),
+                "add_to_board" => ("Add to board", false),
+                _ => ("Update board", false),
+            };
+            (
+                name,
+                title,
+                description.to_string(),
+                schema,
+                read_only,
+                false,
+            )
+        });
     cmds.into_iter()
+        .chain(board)
         .map(
             |(name, title, description, schema, read_only, destructive)| Command {
                 name,
@@ -389,6 +411,7 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
         }
         "list_trash" => app.trash().await,
         "get_table" => app.get_table(str_arg(&args, "id")?).await,
+        "get_board" => app.get_board(str_arg(&args, "id")?).await,
         "get_database" => app.get_database(str_arg(&args, "id")?).await,
         "query_database" => app.query_database(str_arg(&args, "id")?, &args).await,
         "list_comments" => app.comments_for(str_arg(&args, "page")?).await,
@@ -469,10 +492,10 @@ pub async fn plan(app: &App, name: &str, args: Json) -> Result<Plan> {
             }
             match opt(&args, "layout") {
                 None => {}
-                Some("table") => plan.changes.push(crate::store::Change::Set(
+                Some(layout @ ("table" | "board")) => plan.changes.push(crate::store::Change::Set(
                     crate::store::entity(&id)?,
                     crate::schema::LAYOUT.into(),
-                    dialog_corpus::Value::String("table".into()),
+                    dialog_corpus::Value::String(layout.into()),
                 )),
                 Some(other) => bail!("unknown layout {other}"),
             }
@@ -482,6 +505,8 @@ pub async fn plan(app: &App, name: &str, args: Json) -> Result<Plan> {
         "update_page" => app.plan_update_block(str_arg(&args, "id")?, &args).await,
         "update_table" => app.plan_update_table(str_arg(&args, "id")?, &args).await,
         "add_to_table" => app.plan_add_to_table(str_arg(&args, "id")?, &args).await,
+        "add_to_board" => app.plan_add_to_board(str_arg(&args, "id")?, &args).await,
+        "update_board" => app.plan_update_board(str_arg(&args, "id")?, &args).await,
         "insert_blocks" => {
             let Some(Json::Array(blocks)) = args.get("blocks") else {
                 bail!("missing argument `blocks`");
@@ -1600,6 +1625,110 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn it_keeps_board_items_as_searchable_corpus_data() {
+        use crate::model::members::Kind;
+        let app = app().await;
+        let ada = app.add_member("Ada", Kind::Person, None).await.unwrap();
+        run(
+            &app,
+            "create_page",
+            json!({ "id": "brief", "title": "Invite brief", "content": "Never merge silently." }),
+        )
+        .await
+        .unwrap();
+        let board = run(
+            &app,
+            "create_page",
+            json!({ "title": "Triage", "layout": "board" }),
+        )
+        .await
+        .unwrap();
+        let board = board["id"].as_str().unwrap().to_string();
+
+        let added = as_member(
+            &app,
+            &ada.id,
+            "add_to_board",
+            json!({ "id": board, "items": [
+                { "id": "open", "section": "Open", "items": [{ "id": "card1", "target": "brief" }] },
+                { "id": "note1", "text": "ask **before** merging", "below": "open" },
+                { "stamp": "\u{2b50}", "on": "card1" },
+            ] }),
+        )
+        .await;
+        assert_eq!(added["ids"].as_array().unwrap().len(), 4);
+
+        let got = run(&app, "get_board", json!({ "id": board }))
+            .await
+            .unwrap();
+        let items = got["items"].as_array().unwrap();
+        assert_eq!(items.len(), 4);
+        let stamp = items.iter().find(|i| i["kind"] == "stamp").unwrap();
+        assert_eq!(stamp["parent"], "card1");
+        assert_eq!(stamp["author_name"], "Ada", "a stamp names who placed it");
+        let card = items.iter().find(|i| i["id"] == "card1").unwrap();
+        assert_eq!(card["parent"], "open");
+
+        let page = run(&app, "get_page", json!({ "id": board })).await.unwrap();
+        assert_eq!(page["layout"], "board");
+        assert!(page["blocks"].as_array().unwrap().is_empty());
+        let card = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == "card1")
+            .unwrap();
+        assert_eq!(card["target_title"], "Invite brief");
+
+        let hits = run(&app, "search", json!({ "query": "before merging" }))
+            .await
+            .unwrap();
+        assert_eq!(
+            hits[0]["id"],
+            board.as_str(),
+            "a note's text finds its board"
+        );
+        let tree = run(&app, "get_workspace", json!({}))
+            .await
+            .unwrap()
+            .to_string();
+        assert!(tree.contains(r#""layout":"board""#), "{tree}");
+
+        run(
+            &app,
+            "update_board",
+            json!({ "id": board, "updates": [{ "id": "note1", "text": "ask first" }], "remove": ["open"] }),
+        )
+        .await
+        .unwrap();
+        let got = run(&app, "get_board", json!({ "id": board }))
+            .await
+            .unwrap();
+        let items = got["items"].as_array().unwrap();
+        assert_eq!(
+            items.len(),
+            1,
+            "removing a section removes its cards and their stamps"
+        );
+        assert_eq!(items[0]["text"], "ask first");
+
+        assert!(
+            run(
+                &app,
+                "add_to_board",
+                json!({ "id": board, "items": [{ "target": "missing" }] })
+            )
+            .await
+            .is_err(),
+            "a card needs a corpus item to show"
+        );
+        let err = run(&app, "get_board", json!({ "id": "brief" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("not a board"), "{err}");
     }
 
     async fn as_member(app: &App, member: &str, name: &str, args: Json) -> Json {
