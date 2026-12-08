@@ -126,7 +126,10 @@ browser, 2026-12-08.**
   summary of what is on a table.
 - The canvas is tldraw 5.7.0, bundled by `npm install && npm run build` in
   `notion-dialog/table/` into `web/vendor/table/` (not committed). The
-  assets are self-hosted, so it works offline.
+  assets are self-hosted, so it works offline. For the hosted team test,
+  `npm run build:test` builds it with `NODE_ENV=development`, which tldraw
+  documents as a development environment that needs no licence key; that
+  this test counts as development is Jack's decision (2026-12-08).
 - Reference cards show a live page, database, row or passage, and update
   when the source changes. They can be added with "Add from corpus" or by
   dragging a page from the sidebar. Changes from other tabs and from agents

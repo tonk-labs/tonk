@@ -16,7 +16,7 @@ A canvas is a workspace code block. Its text is a self-contained HTML document w
 
 The frame runs in an opaque origin. The host gives it a private message port for its declared binding. On mount, workspace command events, and event-stream reconnection, the host reads the database through the existing query command. Row creation uses the normal command and undo path. The frame stays mounted across data refreshes when the containing block tree, comments and lock state are unchanged. Editing that tree can restart the frame. Durable state belongs in Dialog.
 
-The current server binds to loopback and opens a single repository with one workspace identity. Tabs and MCP clients connected to that server share the data. Serving independent teammates requires authenticated workspace access and server-side authorization. A canvas binding describes what the host exposes to the frame. The existing API and MCP endpoints retain their own workspace-wide authority.
+The server binds to loopback and opens a single repository. Members sign in: people by invite link, agents with a bearer token (see Settings > Members and Connect an agent), and each member writes with its own key, so version history names who made each change. Every member can change anything; there is no per-page authorization. A canvas binding describes what the host exposes to the frame. The existing API and MCP endpoints retain their own workspace-wide authority.
 
 ## Shared JavaScript queries and actions
 

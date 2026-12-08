@@ -61,3 +61,8 @@ Backtracking moves a topic to an earlier phase and says so in its journal.
   background. Measured against retry, backoff, hybrid, age priority and
   writer branches.
 
+- [A team cannot point its agent at what it worked out, or trace what the agent changed](agent-handoff-workspace.md):
+  **Building** (sign-in and members built; hosting and shipping next). notion-dialog with members:
+  one hosted server writing through a session key per person and per
+  connected agent, so history attributes every change; a drafting table as
+  the live entry point an agent is linked to; ship as a fact on the table.
