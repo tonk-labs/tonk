@@ -171,7 +171,16 @@ pub fn catalog() -> Vec<Command> {
         "inline": { "type": "boolean", "description": "Databases only." }
     });
 
+    let invocation = obj(
+        json!({"database": id("Database id"), "name": id("Stored operation name"), "args": {"type":"object"}}),
+        &["database", "name"],
+    );
     let cmds = vec![
+        ("define_operation", "Define a workspace operation", "Save or replace a named synchronous JavaScript function (db, args) => result on this database. db.rows contains all live rows with values keyed by property name; db.facts(row.id) reads raw Dialog attributes. Queries return JSON. Actions must return db.update(id, values) or db.create(title, values); throw Error to reject.".into(), obj(json!({"database":id("Database id"),"name":id("Lowercase letters, digits, underscores"),"kind":{"enum":["query","action"],"type":"string"},"description":id("Purpose and expected arguments"),"source":id("JavaScript function expression")}), &["database","name","kind","description","source"]), false,false),
+        ("list_operations","List workspace operations","Inspect names, descriptions and JavaScript source for this database.".into(),obj(json!({"database":id("Database id")}), &["database"]),true,false),
+        ("run_query","Run a named query","Evaluate the stored database query and return its JSON result under value.".into(),invocation.clone(),true,false),
+        ("preview_action","Preview a named action","Evaluate the stored action and validate the proposed row change without saving.".into(),invocation.clone(),true,false),
+        ("run_action","Run a named action","Re-evaluate the action against current data and commit its validated row change.".into(),invocation,false,false),
         ("get_workspace", "Get workspace", "The sidebar: workspace name, favorites, and every page and database as a nested tree (database rows are left out). Start here to find page ids.".to_string(), obj(json!({}), &[]), true, false),
         ("get_page", "Get page", "A page with its content. format=json gives the block tree (ids, types, inline-markdown text, children); format=markdown gives the body as markdown. Also returns breadcrumbs, cover, icon, layout flags, comments, backlinks, and, for a database row, its properties and values.".into(),
             obj(json!({ "id": id("Page id."), "format": { "type": "string", "enum": ["json", "markdown"], "default": "json" } }), &["id"]), true, false),
@@ -293,13 +302,21 @@ fn ids_arg(args: &Json) -> Result<Vec<String>> {
 /// Run `name`. Reads answer directly; writes commit to dialog.
 pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
     let args = if args.is_null() { json!({}) } else { args };
-    // Keep a write's reads, revision checks, commit and undo record together.
-    let _write = if is_read(name) {
-        None
+    // Cover the entire read, guard evaluation and commit, including ordinary row writes.
+    let _write = if !is_read(name) {
+        Some(app.command_gate.write().await)
     } else {
-        Some(app.command_write.lock().await)
+        None
+    };
+    let _read = if matches!(name, "run_query" | "preview_action") {
+        Some(app.command_gate.read().await)
+    } else {
+        None
     };
     match name {
+        "list_operations" => crate::workflow::list(app, &args).await,
+        "run_query" => crate::workflow::query(app, &args).await,
+        "preview_action" => Ok(json!({"effect": crate::workflow::action(app,&args).await?.0})),
         "get_workspace" => app.sidebar().await,
         "get_page" => {
             let id = str_arg(&args, "id")?;
@@ -405,6 +422,8 @@ fn is_read(name: &str) -> bool {
 /// Plan a write command: the changes it makes and what it answers.
 pub async fn plan(app: &App, name: &str, args: Json) -> Result<Plan> {
     match name {
+        "define_operation" => crate::workflow::define(app, &args).await,
+        "run_action" => Ok(crate::workflow::action(app, &args).await?.1),
         "create_page" => {
             let parent = opt(&args, "parent").unwrap_or(WORKSPACE).to_string();
             let mut spec = BlockSpec::from_json(&json!({

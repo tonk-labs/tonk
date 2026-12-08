@@ -8,6 +8,7 @@ mod order;
 mod schema;
 mod seed;
 mod store;
+mod workflow;
 
 use std::path::PathBuf;
 use std::sync::Arc;
