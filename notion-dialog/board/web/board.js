@@ -159,7 +159,12 @@ export function mountBoard(root, host) {
     const out = new Map();
     for (const [id, n] of nodes) {
       const b = n.getBoundingClientRect();
-      out.set(id, { x: (b.left - wr.left) / view.z, y: (b.top - wr.top) / view.z, node: n, parent: items.get(id)?.parent || null });
+      out.set(id, {
+        x: (b.left - wr.left) / view.z, y: (b.top - wr.top) / view.z,
+        // Measured now: a node taken off the page measures nothing.
+        w: n.offsetWidth, h: n.offsetHeight,
+        node: n, parent: items.get(id)?.parent || null,
+      });
     }
     return out;
   }
@@ -199,10 +204,12 @@ export function mountBoard(root, host) {
     }
     for (const [id, a] of before) {
       if (after.has(id)) continue;
+      // What was inside a removed section leaves inside its ghost.
+      if (a.parent && before.has(a.parent) && !after.has(a.parent)) continue;
       const ghost = a.node.cloneNode(true);
-      ghost.classList.remove('selected');
+      ghost.classList.remove('selected', 'editing');
       ghost.classList.add('bd-ghost');
-      Object.assign(ghost.style, { left: `${a.x}px`, top: `${a.y}px`, width: `${a.node.offsetWidth}px` });
+      Object.assign(ghost.style, { left: `${a.x}px`, top: `${a.y}px`, width: `${a.w}px`, height: `${a.h}px` });
       world.append(ghost);
       ghost.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.9)' }], { duration: 300, easing: 'ease-in', fill: 'forwards' })
         .finished.then(() => ghost.remove());
