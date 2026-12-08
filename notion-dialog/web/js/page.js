@@ -265,7 +265,7 @@ class PageView {
     } else {
       this.titleEl = h('div', {
         class: 'page-title', contenteditable: readOnly ? 'false' : 'true', spellcheck: 'true',
-        dataset: { placeholder: 'New page' },
+        dataset: { placeholder: p.layout === 'board' ? 'New board' : 'New page' },
       }, p.title || '');
       this.bindTitle(this.titleEl);
       headInner.append(this.titleEl);

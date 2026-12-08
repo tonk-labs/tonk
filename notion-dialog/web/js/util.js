@@ -135,7 +135,8 @@ export function loadTableModule() {
 
 export function pageIcon(item, size = 16) {
   if (item?.icon) return h('span', { class: 'emoji', style: { fontSize: `${size}px`, lineHeight: 1 } }, item.icon);
-  return icon(item?.layout === 'table' ? 'board' : item?.type === 'database' ? 'database' : 'page', size);
+  const name = item?.layout === 'table' ? 'board' : item?.layout === 'board' ? 'gallery' : item?.type === 'database' ? 'database' : 'page';
+  return icon(name, size);
 }
 
 export function titleOf(item) {
