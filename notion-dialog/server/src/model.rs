@@ -5,7 +5,7 @@
 //! and returns the changes to commit, so several plans can land as one
 //! dialog commit (`batch`) and every commit can be undone.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 
 use anyhow::{Result, anyhow, bail};
@@ -450,8 +450,8 @@ impl App {
             return Ok(plan.result);
         }
         let (forward, inverse) = self.commit_plan(plan.changes).await?;
+        self.notify_changes(command, &forward).await;
         self.record(forward, inverse, plan.coalesce).await;
-        self.notify(command);
         Ok(plan.result)
     }
 
@@ -462,10 +462,78 @@ impl App {
     /// Tell listeners a command changed the workspace, and who ran it
     /// (a browser tab's client id, or `mcp`).
     pub fn notify(&self, command: &str) {
-        let origin = ORIGIN.try_with(Clone::clone).unwrap_or_default();
-        let _ = self
-            .events
-            .send(json!({ "command": command, "origin": origin }).to_string());
+        self.send_event(json!({ "command": command }));
+    }
+
+    /// Tell listeners about committed `changes`, and what they reach, so a
+    /// tab reloads only what they could have changed.
+    async fn notify_changes(&self, command: &str, changes: &[Change]) {
+        let mut event = json!({ "command": command });
+        if let Some((pages, tree)) = self.reach(changes).await {
+            event["pages"] = json!(pages);
+            event["tree"] = json!(tree);
+        }
+        self.send_event(event);
+    }
+
+    fn send_event(&self, mut event: Json) {
+        event["origin"] = json!(ORIGIN.try_with(Clone::clone).unwrap_or_default());
+        let _ = self.events.send(event.to_string());
+    }
+
+    /// The pages `changes` show up on, and whether the sidebar could
+    /// change. A block reaches its page; a page or a database also reaches
+    /// the page or database holding it (its title shows there, its rows
+    /// show in its database), and a database the page holding it; a page
+    /// only stamped as edited reaches itself. `None`
+    /// when a changed entity is not under any page, as when it was erased.
+    async fn reach(&self, changes: &[Change]) -> Option<(BTreeSet<String>, bool)> {
+        let mut pages = BTreeSet::new();
+        let mut tree = false;
+        // Each changed entity, and whether more than its edited time changed.
+        let mut ids: BTreeMap<String, bool> = BTreeMap::new();
+        for change in changes {
+            let (Change::Set(e, attr, _) | Change::Unset(e, attr)) = change;
+            *ids.entry(crate::store::id_of(e)).or_default() |= attr != EDITED;
+            tree |= attr == TRASHED
+                || attr == FAVORITE
+                || attr.starts_with("notion.workspace/")
+                || attr.starts_with("notion.member/");
+        }
+        for (id, edited) in ids {
+            if id == WORKSPACE {
+                tree = true;
+                continue;
+            }
+            let (mut at, mut want, mut found) = (Some(id.clone()), 1, 0);
+            while let Some(here) = at.take() {
+                let attrs = self.store.attrs(&here).await.ok()?;
+                let kind = s(&attrs, TYPE);
+                if let Some(kind @ ("page" | "database")) = kind.as_deref() {
+                    if here == id && edited {
+                        tree = true;
+                        want += 1;
+                    }
+                    if kind == "database" {
+                        want += 1;
+                    }
+                    pages.insert(here.clone());
+                    found += 1;
+                    if found >= want {
+                        break;
+                    }
+                }
+                at = parent_of(&attrs)
+                    .or_else(|| eref(&attrs, COMMENT_TARGET))
+                    .or_else(|| eref(&attrs, PROP_DATABASE))
+                    .or_else(|| eref(&attrs, VIEW_DATABASE))
+                    .filter(|next| next != WORKSPACE);
+            }
+            if found == 0 {
+                return None;
+            }
+        }
+        Some((pages, tree))
     }
 
     pub async fn undo(&self) -> Result<Json> {
@@ -480,7 +548,8 @@ impl App {
         let Some(entry) = entry else {
             return Ok(json!({ "undone": false }));
         };
-        self.store.commit(restamped(&entry.inverse)).await?;
+        let changes = restamped(&entry.inverse);
+        self.store.commit(changes.clone()).await?;
         self.history
             .lock()
             .await
@@ -488,7 +557,7 @@ impl App {
             .or_default()
             .1
             .push(entry);
-        self.notify("undo");
+        self.notify_changes("undo", &changes).await;
         Ok(json!({ "undone": true }))
     }
 
@@ -504,7 +573,8 @@ impl App {
         let Some(mut entry) = entry else {
             return Ok(json!({ "redone": false }));
         };
-        self.store.commit(restamped(&entry.forward)).await?;
+        let changes = restamped(&entry.forward);
+        self.store.commit(changes.clone()).await?;
         entry.key = None;
         self.history
             .lock()
@@ -513,7 +583,7 @@ impl App {
             .or_default()
             .0
             .push(entry);
-        self.notify("redo");
+        self.notify_changes("redo", &changes).await;
         Ok(json!({ "redone": true }))
     }
 
@@ -725,7 +795,28 @@ impl App {
                 page["values"] = values;
             }
         }
-        page["comments"] = self.comments_for(id).await?;
+        page["comments"] = match page.get("blocks") {
+            Some(Json::Array(blocks)) if !blocks.is_empty() => {
+                // The tree just read names the blocks comments can be on.
+                fn collect(blocks: &[Json], into: &mut HashSet<String>) {
+                    for block in blocks {
+                        if matches!(block["type"].as_str(), Some("page" | "database")) {
+                            continue;
+                        }
+                        if let Some(id) = block["id"].as_str() {
+                            into.insert(id.to_owned());
+                        }
+                        if let Some(children) = block["children"].as_array() {
+                            collect(children, into);
+                        }
+                    }
+                }
+                let mut targets = HashSet::from([id.to_owned()]);
+                collect(blocks, &mut targets);
+                self.comments_on(&targets).await?
+            }
+            _ => self.comments_for(id).await?,
+        };
         page["backlinks"] = self.backlinks(id).await?;
         Ok(page)
     }
@@ -845,6 +936,31 @@ impl App {
         })
     }
 
+    /// A passage as a related-passage hit: its page, title and excerpt, or
+    /// `None` when it is on `page`, in the trash, or detached.
+    async fn passage_entry(&self, page: &str, id: &str, text: &str) -> Result<Option<Json>> {
+        let chain = self.ancestry(id).await?;
+        if chain.first().and_then(|(_, a)| parent_of(a)).as_deref() != Some(WORKSPACE)
+            || chain.iter().any(|(_, a)| b(a, TRASHED))
+        {
+            return Ok(None);
+        }
+        let Some((owner, attrs)) = chain
+            .iter()
+            .rev()
+            .find(|(_, a)| matches!(s(a, TYPE).as_deref(), Some("page" | "database")))
+        else {
+            return Ok(None);
+        };
+        if owner == page {
+            return Ok(None);
+        }
+        Ok(Some(json!({
+            "id": owner, "block": id, "title": plain(&s(attrs, TEXT).unwrap_or_default()),
+            "excerpt": text.chars().take(240).collect::<String>()
+        })))
+    }
+
     pub async fn related_passages(&self, page: &str, draft: &str, semantic: bool) -> Result<Json> {
         use std::collections::BTreeSet;
         fn terms(text: &str) -> BTreeSet<String> {
@@ -864,46 +980,31 @@ impl App {
         }
         let words = terms(&plain(draft));
         let refs = mentions(draft);
-        let mut hits = Vec::new();
-        let mut candidates = Vec::new();
-        let mut texts = Vec::new();
         if draft.trim().is_empty() || (!semantic && refs.is_empty() && words.len() < 2) {
             return Ok(json!([]));
         }
+        // Rank on the text alone, then look up where passages live (several
+        // reads each) only until three are found that can be shown.
+        let mut lexical = Vec::new();
+        let mut unranked = Vec::new();
         for (id, value) in self.store.scan(TEXT).await? {
             let Value::String(raw) = value else { continue };
             let text = plain(&raw);
-            let matched: Vec<_> = terms(&text).intersection(&words).cloned().collect();
+            // The draft's terms already leave out short and stop words.
+            let matched: BTreeSet<String> = if words.is_empty() {
+                BTreeSet::new()
+            } else {
+                text.split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| w.len() >= 4)
+                    .map(str::to_lowercase)
+                    .filter(|w| words.contains(w))
+                    .collect()
+            };
             let direct = refs.contains(id.as_str());
             let shared = !refs.is_disjoint(&mentions(&raw));
-            let semantic_only = !direct && !shared && matched.len() < 2;
-            if semantic_only && !semantic {
-                continue;
-            }
-            let chain = self.ancestry(&id).await?;
-            if chain.first().and_then(|(_, a)| parent_of(a)).as_deref() != Some(WORKSPACE)
-                || chain.iter().any(|(_, a)| b(a, TRASHED))
-            {
-                continue;
-            }
-            let Some((owner, attrs)) = chain
-                .iter()
-                .rev()
-                .find(|(_, a)| matches!(s(a, TYPE).as_deref(), Some("page" | "database")))
-            else {
-                continue;
-            };
-            if owner == page {
-                continue;
-            }
-            let mut entry = json!({
-                "id": owner, "block": id, "title": plain(&s(attrs, TEXT).unwrap_or_default()),
-                "excerpt": text.chars().take(240).collect::<String>()
-            });
-            if semantic_only {
-                if owner != &id && !text.trim().is_empty() {
-                    texts.push(text);
-                    candidates.push((id, entry));
+            if !direct && !shared && matched.len() < 2 {
+                if semantic {
+                    unranked.push((id, text));
                 }
                 continue;
             }
@@ -922,17 +1023,42 @@ impl App {
                         .join(", ")
                 )
             };
-            entry["reason"] = json!(reason);
-            hits.push(((direct, shared, matched.len(), 0), id, entry));
+            lexical.push(((direct, shared, matched.len()), id, text, reason));
         }
-        if !candidates.is_empty() {
-            let query = plain(draft);
-            let scores =
-                tokio::task::spawn_blocking(move || semantic_scores(query, texts)).await??;
-            for ((id, mut entry), score) in candidates.into_iter().zip(scores) {
-                if score >= 0.30 {
-                    entry["reason"] = json!(format!("Semantic similarity · {score:.3}"));
-                    hits.push(((false, false, 0, (score * 1_000_000.0) as i32), id, entry));
+        lexical.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let mut hits = Vec::new();
+        for ((direct, shared, matched), id, text, reason) in lexical {
+            if hits.len() == 3 {
+                break;
+            }
+            if let Some(mut entry) = self.passage_entry(page, &id, &text).await? {
+                entry["reason"] = json!(reason);
+                hits.push(((direct, shared, matched, 0), id, entry));
+            }
+        }
+        if hits.len() < 3 && !unranked.is_empty() {
+            let mut candidates = Vec::new();
+            let mut texts = Vec::new();
+            for (id, text) in unranked {
+                if text.trim().is_empty() {
+                    continue;
+                }
+                if let Some(entry) = self.passage_entry(page, &id, &text).await?
+                    && entry["id"] != json!(id)
+                {
+                    texts.push(text);
+                    candidates.push((id, entry));
+                }
+            }
+            if !candidates.is_empty() {
+                let query = plain(draft);
+                let scores =
+                    tokio::task::spawn_blocking(move || semantic_scores(query, texts)).await??;
+                for ((id, mut entry), score) in candidates.into_iter().zip(scores) {
+                    if score >= 0.30 {
+                        entry["reason"] = json!(format!("Semantic similarity · {score:.3}"));
+                        hits.push(((false, false, 0, (score * 1_000_000.0) as i32), id, entry));
+                    }
                 }
             }
         }
@@ -1049,8 +1175,7 @@ impl App {
     pub async fn backlinks(&self, id: &str) -> Result<Json> {
         let needle = format!("(page:{id})");
         let mut pages = BTreeMap::new();
-        for (bid, value) in self.store.scan(TEXT).await? {
-            let Value::String(text) = value else { continue };
+        for (bid, text) in self.store.page_links().await? {
             if !text.contains(&needle) {
                 continue;
             }
@@ -2354,28 +2479,39 @@ impl App {
     // ---------------------------------------------------------------
 
     pub async fn comments_for(&self, page: &str) -> Result<Json> {
-        let mut targets = vec![page.to_string()];
+        let mut targets = HashSet::from([page.to_string()]);
         let mut stack = vec![page.to_string()];
         while let Some(p) = stack.pop() {
             for (id, a) in self.children(&p).await? {
                 if !matches!(s(&a, TYPE).as_deref(), Some("page" | "database")) {
-                    targets.push(id.clone());
+                    targets.insert(id.clone());
                     stack.push(id);
                 }
             }
         }
+        self.comments_on(&targets).await
+    }
+
+    /// The comments on any of `targets`, oldest first: one read of every
+    /// comment's target rather than one per block.
+    async fn comments_on(&self, targets: &HashSet<String>) -> Result<Json> {
         let mut out = Vec::new();
-        for target in targets {
-            for cid in self.store.referrers(COMMENT_TARGET, &target).await? {
-                let a = self.store.attrs(&cid).await?;
-                out.push(json!({
-                    "id": cid,
-                    "target": target,
-                    "text": s(&a, COMMENT_TEXT).unwrap_or_default(),
-                    "created": int(&a, COMMENT_CREATED),
-                    "resolved": b(&a, COMMENT_RESOLVED),
-                }));
+        for (cid, target) in self.store.scan(COMMENT_TARGET).await? {
+            let Value::Entity(target) = target else {
+                continue;
+            };
+            let target = crate::store::id_of(&target);
+            if !targets.contains(&target) {
+                continue;
             }
+            let a = self.store.attrs(&cid).await?;
+            out.push(json!({
+                "id": cid,
+                "target": target,
+                "text": s(&a, COMMENT_TEXT).unwrap_or_default(),
+                "created": int(&a, COMMENT_CREATED),
+                "resolved": b(&a, COMMENT_RESOLVED),
+            }));
         }
         out.sort_by_key(|c| c["created"].as_i64().unwrap_or(0));
         Ok(json!(out))

@@ -109,7 +109,7 @@ export function passageContext(page, editor) {
     } finally { busy = false; }
   }
 
-  function sync(invalidate = false) {
+  function sync() {
     const ordered = [];
     function visit(blocks) {
       for (const b of blocks) {
@@ -122,7 +122,7 @@ export function passageContext(page, editor) {
     ordered.forEach((block, i) => {
       present.add(block.id);
       let entry = entries.get(block.id);
-      if (!entry || entry.text !== block.text || invalidate) {
+      if (!entry || entry.text !== block.text) {
         entry = { id: block.id, text: block.text || '', marker: h('button', { type: 'button', 'aria-expanded': 'false' }) };
         entry.marker.onclick = () => open(entry, true);
         entries.set(block.id, entry);
@@ -186,7 +186,7 @@ export function passageContext(page, editor) {
   resize.observe(editor.host.closest('.page'));
   resize.observe(editor.host.previousElementSibling);
   sync();
-  return { panel, update: () => sync(true), destroy() {
+  return { panel, update: () => sync(), destroy() {
     destroyed = true;
     clearTimeout(timer);
     observer.disconnect();

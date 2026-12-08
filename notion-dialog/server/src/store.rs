@@ -62,7 +62,11 @@ pub struct Store {
     branch: Arc<Branch>,
     write: Arc<Mutex<()>>,
     history: Arc<Mutex<Option<HistoryCache>>>,
+    links: Arc<Mutex<Option<HashMap<String, String>>>>,
 }
+
+/// What a block's text holds when it links to a page.
+const PAGE_LINK: &str = "(page:";
 
 /// One change to make in a commit.
 #[derive(Debug, Clone)]
@@ -125,6 +129,7 @@ impl Store {
             branch: Arc::new(branch),
             write: Arc::new(Mutex::new(())),
             history: Default::default(),
+            links: Default::default(),
         })
     }
 
@@ -323,6 +328,46 @@ impl Store {
     }
 
     /// Apply `changes` as one dialog commit.
+    /// The blocks whose text links to a page, with their text. Read from
+    /// the workspace once, then kept current by `commit`.
+    pub async fn page_links(&self) -> Result<Vec<(String, String)>> {
+        let mut links = self.links.lock().await;
+        if links.is_none() {
+            let mut found = HashMap::new();
+            for (id, value) in self.scan(crate::schema::TEXT).await? {
+                if let Value::String(text) = value
+                    && text.contains(PAGE_LINK)
+                {
+                    found.insert(id, text);
+                }
+            }
+            *links = Some(found);
+        }
+        let links = links.as_ref().expect("filled above");
+        Ok(links
+            .iter()
+            .map(|(id, text)| (id.clone(), text.clone()))
+            .collect())
+    }
+
+    async fn note_links(&self, changes: &[Change]) {
+        let mut links = self.links.lock().await;
+        let Some(links) = links.as_mut() else { return };
+        for change in changes {
+            match change {
+                Change::Set(e, the, Value::String(text))
+                    if the == crate::schema::TEXT && text.contains(PAGE_LINK) =>
+                {
+                    links.insert(id_of(e), text.clone());
+                }
+                Change::Set(e, the, _) | Change::Unset(e, the) if the == crate::schema::TEXT => {
+                    links.remove(&id_of(e));
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub async fn commit(&self, changes: Vec<Change>) -> Result<()> {
         if changes.is_empty() {
             return Ok(());
@@ -342,8 +387,8 @@ impl Store {
         let changes = deduped;
         let _guard = self.write.lock().await;
         let mut instructions = Vec::with_capacity(changes.len());
-        for change in changes {
-            match change {
+        for change in &changes {
+            match change.clone() {
                 Change::Set(of, the, is) => instructions.push(Instruction::Assert(
                     Fact {
                         the: relation(&the)?,
@@ -366,18 +411,19 @@ impl Store {
         if instructions.is_empty() {
             return Ok(());
         }
-        let changes: Changes = instructions.into_iter().collect();
+        let instructions: Changes = instructions.into_iter().collect();
         let writer = self.writer().await?;
         // One process owns the repository and serializes its writes under
         // `self.write`, so the head cannot move between pin and publish.
         #[allow(deprecated)]
         self.branch
             .transaction()
-            .integrate(changes)
+            .integrate(instructions)
             .commit()
             .publish()
             .perform(writer.as_ref())
             .await?;
+        self.note_links(&changes).await;
         Ok(())
     }
 }

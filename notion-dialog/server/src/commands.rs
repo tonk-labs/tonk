@@ -927,6 +927,135 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn it_shows_comments_on_the_page_whose_blocks_they_are_on() {
+        let app = app().await;
+        run(&app, "create_page", json!({"id":"outer","title":"Outer","blocks":[{"id":"top","type":"paragraph","text":"top"}]})).await.unwrap();
+        run(&app, "create_page", json!({"id":"inner","parent":"outer","title":"Inner","blocks":[{"id":"list","type":"toggle","text":"list","children":[{"id":"deep","type":"paragraph","text":"deep"}]}]})).await.unwrap();
+        run(
+            &app,
+            "add_comment",
+            json!({"target":"deep","text":"on deep"}),
+        )
+        .await
+        .unwrap();
+        run(
+            &app,
+            "add_comment",
+            json!({"target":"inner","text":"on the page"}),
+        )
+        .await
+        .unwrap();
+        run(&app, "add_comment", json!({"target":"top","text":"on top"}))
+            .await
+            .unwrap();
+        let texts = |comments: &Json| {
+            comments
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["text"].clone())
+                .collect::<Vec<_>>()
+        };
+        let inner = run(&app, "get_page", json!({"id":"inner"})).await.unwrap();
+        assert_eq!(
+            texts(&inner["comments"]),
+            vec![json!("on deep"), json!("on the page")]
+        );
+        let listed = run(&app, "list_comments", json!({"page":"inner"}))
+            .await
+            .unwrap();
+        assert_eq!(texts(&listed), texts(&inner["comments"]));
+        let outer = run(&app, "get_page", json!({"id":"outer"})).await.unwrap();
+        assert_eq!(texts(&outer["comments"]), vec![json!("on top")]);
+    }
+
+    #[tokio::test]
+    async fn it_keeps_backlinks_current_as_mentions_change() {
+        let app = app().await;
+        run(&app, "create_page", json!({"id":"target","title":"Target"}))
+            .await
+            .unwrap();
+        run(&app, "create_page", json!({"id":"source","title":"Source","blocks":[{"id":"line","type":"paragraph","text":"nothing yet"}]})).await.unwrap();
+        let backlinks = async || {
+            let page = run(&app, "get_page", json!({"id":"target"})).await.unwrap();
+            page["backlinks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["id"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(backlinks().await.is_empty());
+        run(
+            &app,
+            "update_block",
+            json!({"id":"line","text":"see [Target](page:target)"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(backlinks().await, vec![json!("source")]);
+        run(
+            &app,
+            "update_block",
+            json!({"id":"line","text":"no longer"}),
+        )
+        .await
+        .unwrap();
+        assert!(backlinks().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn it_names_the_pages_an_edit_reaches_in_its_event() {
+        let app = app().await;
+        run(&app, "create_page", json!({"id":"home","title":"Home"}))
+            .await
+            .unwrap();
+        run(&app, "create_page", json!({"id":"note","parent":"home","title":"Note","blocks":[{"id":"line","type":"paragraph","text":"one"}]})).await.unwrap();
+        let db = run(
+            &app,
+            "create_database",
+            json!({"parent":"home","inline":true,"title":"Tasks"}),
+        )
+        .await
+        .unwrap();
+        let db = db["id"].as_str().unwrap().to_owned();
+        let row = run(&app, "create_row", json!({"database":db,"title":"A"}))
+            .await
+            .unwrap();
+        let row = row["id"].as_str().unwrap().to_owned();
+        let mut events = app.events.subscribe();
+        let mut next = async |command: &str, args: Json| {
+            run(&app, command, args).await.unwrap();
+            let event: Json = serde_json::from_str(&events.recv().await.unwrap()).unwrap();
+            (event["pages"].clone(), event["tree"].clone())
+        };
+        // Typing reaches only its page, and not the sidebar.
+        assert_eq!(
+            next("update_block", json!({"id":"line","text":"two"})).await,
+            (json!(["note"]), json!(false))
+        );
+        // A title shows on the page, in its parent, and in the sidebar.
+        assert_eq!(
+            next("update_page", json!({"id":"note","title":"Notes"})).await,
+            (json!(["home", "note"]), json!(true))
+        );
+        assert_eq!(
+            next("add_comment", json!({"target":"line","text":"why?"}))
+                .await
+                .0,
+            json!(["note"])
+        );
+        // A row shows in its database, which shows on the page holding it.
+        let mut want = vec![db.clone(), row.clone(), "home".to_owned()];
+        want.sort();
+        assert_eq!(
+            next("update_page", json!({"id":row,"title":"B"})).await.0,
+            json!(want)
+        );
+        assert_eq!(next("undo", json!({})).await.0, json!(want));
+    }
+
+    #[tokio::test]
     async fn it_keeps_version_history_current_as_edits_arrive() {
         let dir =
             std::env::temp_dir().join(format!("notion-dialog-test-{}", crate::model::new_id()));

@@ -74,9 +74,37 @@ onChange((ev) => {
       agentTimer = setTimeout(() => { el.hidden = true; }, 2500);
     }
   }
+  // An event names the pages it reached and whether the sidebar could
+  // change; one without them could have changed anything.
+  if (!pending) pending = { pages: new Set(), tree: false };
+  if (Array.isArray(ev.pages) && pending.pages) ev.pages.forEach(id => pending.pages.add(id));
+  else pending.pages = null;
+  pending.tree ||= ev.tree !== false;
   clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(refreshAll, 120);
+  refreshTimer = setTimeout(refreshPending, 120);
 });
+
+// One refresh at a time: events that arrive during one are gathered and
+// refreshed after it, so a burst of edits from others cannot pile up reads.
+let pending = null;
+let refreshing = false;
+async function refreshPending() {
+  if (refreshing || !pending) return;
+  const { pages, tree } = pending;
+  pending = null;
+  refreshing = true;
+  const shows = (id) => id && (!pages || pages.has(id));
+  try {
+    await Promise.all([
+      tree && refreshSidebar(),
+      shows(mainId) && main?.refresh(),
+      shows(state.peekId) && peekView()?.refresh(),
+    ]);
+  } finally {
+    refreshing = false;
+    if (pending) refreshPending();
+  }
+}
 
 // The sidebar reads the whole workspace, which is slow on a big one; the
 // page does not wait for it.

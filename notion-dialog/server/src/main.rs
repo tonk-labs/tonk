@@ -496,18 +496,30 @@ async fn api(
         .chars()
         .take(64)
         .collect::<String>();
-    match model::ORIGIN
+    let started = std::time::Instant::now();
+    let result = model::ORIGIN
         .scope(
             origin,
             crate::store::AUTHOR.scope(me.id, commands::run(&ctx.app, &command, args)),
         )
-        .await
-    {
+        .await;
+    log_request(&command, started.elapsed());
+    match result {
         Ok(result) => json_response(StatusCode::OK, json!({ "result": result })),
         Err(e) => json_response(
             StatusCode::BAD_REQUEST,
             json!({ "error": format!("{e:#}") }),
         ),
+    }
+}
+
+/// Slow requests are logged, so a sluggish session leaves a trace; set
+/// NOTION_DIALOG_TRACE to log every request.
+fn log_request(command: &str, took: std::time::Duration) {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let trace = *TRACE.get_or_init(|| std::env::var_os("NOTION_DIALOG_TRACE").is_some());
+    if trace || took >= std::time::Duration::from_millis(250) {
+        eprintln!("{command} {}ms", took.as_millis());
     }
 }
 
