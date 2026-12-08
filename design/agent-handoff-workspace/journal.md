@@ -5,7 +5,7 @@
 |  | Understanding | Activity |
 |---|---|---|
 | **Status** | Built: members as workspace data, a session key per member (H2 confirmed: sessions derived after the branch is open commit fine), invite links and agent bearer tokens (hashes only, outside the workspace), version history naming each author, undo per member. tldraw built as development for the test. | Building. Next: serve on Funnel with `--public-url`; then what reading a table returns to an agent, and shipping. |
-| **Agenda** | H1 and H3 still open, to be answered in the first two-machine session. Undo restores a value over a later edit by someone else to the same field (no conflict check). Canvas: H11 (agents place readable notes and mocks on an HTML board in one pass) and H12 (O5's interactions are a day's work). | The HTML board spike, beside the tldraw table, on the Sign-in triage material; then the decision on removing tldraw. |
+| **Agenda** | H1 and H3 still open, to be answered in the first two-machine session. Undo restores a value over a later edit by someone else to the same field (no conflict check). Canvas: H11 confirmed (agents place readable notes and mocks on the board in one pass); H12 open (a teammate sorts the triage material on the board without help). | Boards are a page layout beside the drafting table. Next: a teammate sorts "Sign-in triage (board)" (H12); then the decision on removing tldraw. |
 
 Earlier status, kept for the record:
 
@@ -214,3 +214,23 @@ Rests on O5 (an opinion) and on two open hypotheses, H11 and H12; the spike
 tests both beside the tldraw table, which stays until it does.
 
 **Backtracked.** From Building to Designing for the canvas only.
+
+## 2026-12-08, Building: the board in the workspace
+
+**Asked.** Jack asked for the board spike to be integrated into the
+workspace. Then: does H11 hold on the integrated board?
+
+**Learned.** Boards are now a page layout (`layout: board`), their items
+child entities of the page, searchable, with `get_board`, `add_to_board`
+and `update_board` over the API and MCP, and stamps named by member. The
+backup prompt plus a request for a mock, against a fresh copy of the
+Sign-in triage material, confirmed H11 (claims.md): the agent wrote only
+through the board's commands, placed everything relatively, and its mock
+rendered at a fidelity the tldraw run could not reach. Two frictions: the
+3-character minimum on item ids cost one call, and relative placement
+honours "no overlap" over "right of", so a tall note beside a short item
+lands below whatever it would cover. The agent could not see the rendered
+board and said so.
+
+**Decided.** Not yet whether to remove tldraw: that waits on H12, which
+needs a teammate, not an agent.
