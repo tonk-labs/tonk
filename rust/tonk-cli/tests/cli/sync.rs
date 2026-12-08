@@ -766,3 +766,65 @@ mod when_reporting_status {
         Ok(())
     }
 }
+
+/// The daemon pulls in the background beside the commands it runs, on a
+/// thread of its own. A pull re-reads the branch head into the handle every
+/// command shares, and that read must never land over a head a concurrent
+/// write has just published: queries read the handle as it is, so the space
+/// would seem to lose the write until something refreshed the handle again.
+mod when_a_background_pull_runs_beside_writes {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    #[dialog_common::test]
+    async fn it_never_moves_the_shared_head_back_over_a_write() -> Result<()> {
+        const ROUNDS: usize = 60;
+        let test = Arc::new(TestSite::new().await?);
+        test.eval_inline(&format!("{ATTRIBUTE_DECL}{CONCEPT_DECL}"))
+            .await?;
+        let done = Arc::new(AtomicBool::new(false));
+        let pulling = std::thread::spawn({
+            let test = test.clone();
+            let done = done.clone();
+            move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("pull runtime");
+                runtime.block_on(async {
+                    while !done.load(Ordering::SeqCst) {
+                        let _ = sync::pull(&test.site).await;
+                    }
+                });
+            }
+        });
+        let mut regressed = Vec::new();
+        for round in 0..ROUNDS {
+            let outcome = test
+                .eval_inline(&format!(
+                    "task!:\n  title: \"round {round}\"\n  done: false\n"
+                ))
+                .await?;
+            let committed = outcome.response.revision_after.clone();
+            assert!(committed.is_some(), "round {round} committed");
+            for _ in 0..8 {
+                tokio::task::yield_now().await;
+                let session = test.site.branch().await?;
+                if session.handle().revision() != committed {
+                    regressed.push(round);
+                    break;
+                }
+            }
+        }
+        done.store(true, Ordering::SeqCst);
+        pulling.join().expect("pull thread");
+        assert!(
+            regressed.is_empty(),
+            "the shared head moved back after the write in rounds {regressed:?}"
+        );
+        Ok(())
+    }
+}
