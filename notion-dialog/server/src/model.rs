@@ -15,6 +15,7 @@ use serde_json::{Map, Value as Json, json};
 use tokio::sync::{Mutex, broadcast};
 
 mod history;
+pub mod members;
 mod passage_search;
 mod succession;
 mod table;
@@ -278,11 +279,23 @@ struct UndoEntry {
     inverse: Vec<Change>,
 }
 
+/// One member's undo and redo steps.
+type UndoStacks = (Vec<UndoEntry>, Vec<UndoEntry>);
+
+/// The member running the current request (empty outside any).
+fn author() -> String {
+    crate::store::AUTHOR
+        .try_with(Clone::clone)
+        .unwrap_or_default()
+}
+
 pub struct App {
     pub store: Store,
     pub command_gate: tokio::sync::RwLock<()>,
     pub events: broadcast::Sender<String>,
-    history: Mutex<(Vec<UndoEntry>, Vec<UndoEntry>)>,
+    /// Undo and redo stacks per member: undo takes back your own last
+    /// change, never someone else's.
+    history: Mutex<HashMap<String, UndoStacks>>,
 }
 
 /// What a planned mutation commits, and what it answers.
@@ -327,7 +340,7 @@ impl App {
             store,
             command_gate: Default::default(),
             events,
-            history: Mutex::new((Vec::new(), Vec::new())),
+            history: Mutex::new(HashMap::new()),
         }
     }
 
@@ -382,7 +395,7 @@ impl App {
             return;
         }
         let mut history = self.history.lock().await;
-        let (undo, redo) = &mut *history;
+        let (undo, redo) = history.entry(author()).or_default();
         redo.clear();
         let merge = match (undo.last(), &coalesce) {
             (Some(last), Some(key)) => {
@@ -419,9 +432,7 @@ impl App {
     }
 
     pub async fn clear_history(&self) {
-        let mut history = self.history.lock().await;
-        history.0.clear();
-        history.1.clear();
+        self.history.lock().await.clear();
     }
 
     /// Tell listeners a command changed the workspace, and who ran it
@@ -434,24 +445,50 @@ impl App {
     }
 
     pub async fn undo(&self) -> Result<Json> {
-        let entry = self.history.lock().await.0.pop();
+        let entry = self
+            .history
+            .lock()
+            .await
+            .entry(author())
+            .or_default()
+            .0
+            .pop();
         let Some(entry) = entry else {
             return Ok(json!({ "undone": false }));
         };
         self.store.commit(entry.inverse.clone()).await?;
-        self.history.lock().await.1.push(entry);
+        self.history
+            .lock()
+            .await
+            .entry(author())
+            .or_default()
+            .1
+            .push(entry);
         self.notify("undo");
         Ok(json!({ "undone": true }))
     }
 
     pub async fn redo(&self) -> Result<Json> {
-        let entry = self.history.lock().await.1.pop();
+        let entry = self
+            .history
+            .lock()
+            .await
+            .entry(author())
+            .or_default()
+            .1
+            .pop();
         let Some(mut entry) = entry else {
             return Ok(json!({ "redone": false }));
         };
         self.store.commit(entry.forward.clone()).await?;
         entry.key = None;
-        self.history.lock().await.0.push(entry);
+        self.history
+            .lock()
+            .await
+            .entry(author())
+            .or_default()
+            .0
+            .push(entry);
         self.notify("redo");
         Ok(json!({ "redone": true }))
     }
@@ -699,7 +736,10 @@ impl App {
                 let kind = s(&attrs, TYPE).unwrap_or_default();
                 if kind != "page" && kind != "database" {
                     // Pages nested inside blocks (a toggle) still count.
-                    if !matches!(kind.as_str(), "divider" | "image" | "bookmark" | "code" | "shape") {
+                    if !matches!(
+                        kind.as_str(),
+                        "divider" | "image" | "bookmark" | "code" | "shape"
+                    ) {
                         out.extend(self.page_tree(&id, depth + 1).await?);
                     }
                     continue;

@@ -39,6 +39,17 @@ pub const SHAPE_KEY: &str = "notion.shape/key";
 pub const SHAPE_RECORD: &str = "notion.shape/record";
 pub const SHAPE_TARGET: &str = "notion.shape/target";
 
+/// A member: a person or an agent that changes the workspace. Each writes
+/// with its own key, `key`, so history names it as the issuer of what it
+/// wrote. An agent's `owner` is the person who connected it. `removed` is
+/// set when its access is revoked; its past changes stay attributed.
+pub const MEMBER_NAME: &str = "notion.member/name";
+pub const MEMBER_KIND: &str = "notion.member/kind";
+pub const MEMBER_OWNER: &str = "notion.member/owner";
+pub const MEMBER_KEY: &str = "notion.member/key";
+pub const MEMBER_JOINED: &str = "notion.member/joined";
+pub const MEMBER_REMOVED: &str = "notion.member/removed";
+
 pub const DB_INLINE: &str = "notion.database/inline";
 
 pub const PROP_DATABASE: &str = "notion.property/database";

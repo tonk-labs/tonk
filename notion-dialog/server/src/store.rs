@@ -3,8 +3,12 @@
 //! Reads go straight to dialog on every call; nothing is cached here.
 //! Writes are serialized through one lock so two commands never race for
 //! the branch head.
+//!
+//! Each member writes through its own session of the server's peer, a key
+//! derived from the member's id, so the revisions it makes name it as their
+//! issuer. Writes outside any member (seeding) use the server's session.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -26,9 +30,19 @@ pub const PREFIX: &str = "notion.";
 /// cardinality-one: the app always writes under `Pick::Last`.
 pub type Attrs = BTreeMap<String, Value>;
 
+tokio::task_local! {
+    /// The member whose request is running: its writes are made with that
+    /// member's session.
+    pub static AUTHOR: String;
+}
+
+type MemberSession = Arc<Peer<NativeSpace, Session>>;
+
 #[derive(Clone)]
 pub struct Store {
-    session: Arc<Peer<NativeSpace, Session>>,
+    peer: Arc<Peer<NativeSpace>>,
+    session: MemberSession,
+    members: Arc<Mutex<HashMap<String, MemberSession>>>,
     branch: Arc<Branch>,
     write: Arc<Mutex<()>>,
 }
@@ -88,10 +102,57 @@ impl Store {
         let repo = peer.space("workspace").open().perform(&session).await?;
         let branch = repo.branch("main").open().perform(&session).await?;
         Ok(Self {
+            peer: Arc::new(peer),
             session: Arc::new(session),
+            members: Default::default(),
             branch: Arc::new(branch),
             write: Arc::new(Mutex::new(())),
         })
+    }
+
+    /// The session `member` writes with. Its key is derived from the
+    /// server's key and the member id, so it is the same on every start.
+    pub async fn member_session(&self, member: &str) -> Result<MemberSession> {
+        let mut members = self.members.lock().await;
+        if let Some(session) = members.get(member) {
+            return Ok(session.clone());
+        }
+        let session = Arc::new(
+            self.peer
+                .session(format!("member:{member}"))
+                .space(self.peer.state())
+                .allow(Subject::any())
+                .await?,
+        );
+        members.insert(member.to_string(), session.clone());
+        Ok(session)
+    }
+
+    /// The DID of the key `member` writes with: the issuer history records
+    /// for its revisions.
+    pub async fn member_key(&self, member: &str) -> Result<String> {
+        Ok(self.member_session(member).await?.did().to_string())
+    }
+
+    /// The session for the running request's author, or the server's own.
+    async fn writer(&self) -> Result<MemberSession> {
+        match AUTHOR.try_with(Clone::clone) {
+            Ok(member) if !member.is_empty() => self.member_session(&member).await,
+            _ => Ok(self.session.clone()),
+        }
+    }
+
+    /// The DID that issued the revision `version` names, if it is known.
+    pub async fn issuer(
+        &self,
+        version: &dialog_corpus::history::Version,
+    ) -> Result<Option<String>> {
+        use dialog_corpus::history::History as _;
+        let history = self.branch.history(self.session.as_ref());
+        Ok(history
+            .revision_record(version)
+            .await?
+            .map(|record| record.issuer))
     }
 
     async fn select(
@@ -152,7 +213,9 @@ impl Store {
     }
 
     /// Read the durable claim history for the blocks in this workspace,
-    /// including drafting table shapes.
+    /// including drafting table shapes, in commit order: by causal depth,
+    /// each revision's records together. The tree is not in that order once
+    /// several members write, since their origins interleave.
     pub async fn block_history(
         &self,
     ) -> Result<
@@ -163,7 +226,7 @@ impl Store {
     > {
         use dialog_corpus::history::HistorySelector;
         let history = self.branch.history(self.session.as_ref());
-        Ok(history
+        let mut records: Vec<_> = history
             .select(HistorySelector::All)
             .try_filter(|(_, record)| {
                 let the = record.claim().the.as_str();
@@ -172,7 +235,9 @@ impl Store {
                 )
             })
             .try_collect()
-            .await?)
+            .await?;
+        records.sort_by_key(|(version, _)| version.key_bytes());
+        Ok(records)
     }
 
     /// Apply `changes` as one dialog commit.
@@ -220,6 +285,7 @@ impl Store {
             return Ok(());
         }
         let changes: Changes = instructions.into_iter().collect();
+        let writer = self.writer().await?;
         // One process owns the repository and serializes its writes under
         // `self.write`, so the head cannot move between pin and publish.
         #[allow(deprecated)]
@@ -228,7 +294,7 @@ impl Store {
             .integrate(changes)
             .commit()
             .publish()
-            .perform(self.session.as_ref())
+            .perform(writer.as_ref())
             .await?;
         Ok(())
     }

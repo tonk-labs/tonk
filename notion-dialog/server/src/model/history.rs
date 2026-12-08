@@ -90,6 +90,8 @@ impl App {
         let mut nodes: HashMap<String, Attrs> = HashMap::new();
         let mut versions = Vec::new();
         let mut previous = None;
+        // Each origin is one writer: look its member up once.
+        let mut authors: HashMap<_, Json> = HashMap::new();
         while let Some((version, _)) = records.peek() {
             let version = *version;
             while let Some((_, record)) = records.next_if(|(v, _)| *v == version) {
@@ -124,7 +126,21 @@ impl App {
                 continue;
             }
             let revision = version.to_string();
-            let mut row = json!({"revision":revision,"edited":int(page,EDITED),"title":content.0});
+            let author = match authors.get(&version.origin) {
+                Some(a) => a.clone(),
+                None => {
+                    let a = match self.store.issuer(&version).await? {
+                        Some(did) => match self.member_by_key(&did).await? {
+                            Some((id, name)) => json!({"id": id, "name": name}),
+                            None => Json::Null,
+                        },
+                        None => Json::Null,
+                    };
+                    authors.insert(version.origin, a.clone());
+                    a
+                }
+            };
+            let mut row = json!({"revision":revision,"edited":int(page,EDITED),"title":content.0,"author":author});
             if requested == Some(&revision) {
                 if table {
                     row["records"] = tree;

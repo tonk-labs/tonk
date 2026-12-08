@@ -202,6 +202,7 @@ pub fn catalog() -> Vec<Command> {
             obj(json!({ "id": id("Database id."), "view": id("View id or name."), "filters": filter_schema(), "filter_mode": { "type": "string", "enum": ["and", "or"] }, "sorts": sort_schema(), "search": { "type": "string", "description": "Only rows whose values contain this text." } }), &["id"]), true, false),
         ("get_table", "Get drafting table", "Every canvas record (shapes and the bindings between them) of a drafting table, in the canvas's own JSON form. get_page gives a plainer summary of what is on a table.".into(),
             obj(json!({ "id": id("Drafting table id.") }), &["id"]), true, false),
+        ("list_members", "List members", "The people and agents in this workspace: name, kind (person or agent), who connected an agent (owner), the key each writes with, and when they joined or were removed. page_history names the member behind each version.".into(), obj(json!({}), &[]), true, false),
         ("list_comments", "List comments", "Comments on a page and on its blocks.".into(), obj(json!({ "page": id("Page id.") }), &["page"]), true, false),
 
         ("create_page", "Create page", "Create a page, optionally with a body given as markdown (content) or blocks. A page inside another page also appears as a block in its content and under it in the sidebar.".into(), obj(create_page, &[]), false, false),
@@ -389,6 +390,7 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
         "get_database" => app.get_database(str_arg(&args, "id")?).await,
         "query_database" => app.query_database(str_arg(&args, "id")?, &args).await,
         "list_comments" => app.comments_for(str_arg(&args, "page")?).await,
+        "list_members" => app.list_members().await,
         "undo" => app.undo().await,
         "redo" => app.redo().await,
         "batch" => {
@@ -1554,5 +1556,122 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    async fn as_member(app: &App, member: &str, name: &str, args: Json) -> Json {
+        crate::store::AUTHOR
+            .scope(member.to_string(), run(app, name, args))
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn it_attributes_each_version_to_the_member_who_made_it() {
+        use crate::model::members::Kind;
+        let app = app().await;
+        let ada = app.add_member("Ada", Kind::Person, None).await.unwrap();
+        let bot = app
+            .add_member("Ada's agent", Kind::Agent, Some(&ada.id))
+            .await
+            .unwrap();
+        let page = as_member(&app, &ada.id, "create_page", json!({ "title": "Plan" })).await;
+        let id = page["id"].as_str().unwrap().to_string();
+        // Alternate writers, so a history replayed out of commit order
+        // (members' origins interleave in the tree) cannot pass by chance.
+        for (who, title) in [
+            (&bot.id, "Plan 2"),
+            (&ada.id, "Plan 3"),
+            (&bot.id, "Plan 4"),
+        ] {
+            as_member(
+                &app,
+                who,
+                "update_page",
+                json!({ "id": id, "title": title }),
+            )
+            .await;
+        }
+
+        let history = run(&app, "page_history", json!({ "id": id }))
+            .await
+            .unwrap();
+        let authors: Vec<&str> = history["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["author"]["name"].as_str().unwrap_or("?"))
+            .collect();
+        assert_eq!(authors, vec!["Ada's agent", "Ada", "Ada's agent", "Ada"]);
+
+        let members = run(&app, "list_members", json!({})).await.unwrap();
+        let agent = members["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["kind"] == "agent")
+            .unwrap();
+        assert_eq!(agent["owner_name"], "Ada");
+        assert_ne!(
+            members["members"][0]["key"], agent["key"],
+            "each member writes with its own key"
+        );
+    }
+
+    #[tokio::test]
+    async fn it_keeps_a_removed_members_changes_attributed_but_refuses_it() {
+        use crate::model::members::Kind;
+        let app = app().await;
+        let ada = app.add_member("Ada", Kind::Person, None).await.unwrap();
+        let page = as_member(&app, &ada.id, "create_page", json!({ "title": "Kept" })).await;
+        app.remove_member(&ada.id).await.unwrap();
+        assert!(app.member(&ada.id).await.unwrap().is_none());
+        let history = run(&app, "page_history", json!({ "id": page["id"] }))
+            .await
+            .unwrap();
+        assert_eq!(history["versions"][0]["author"]["name"], "Ada");
+    }
+
+    #[tokio::test]
+    async fn it_undoes_only_the_members_own_changes() {
+        use crate::model::members::Kind;
+        let app = app().await;
+        let ada = app.add_member("Ada", Kind::Person, None).await.unwrap();
+        let bot = app
+            .add_member("Ada's agent", Kind::Agent, Some(&ada.id))
+            .await
+            .unwrap();
+        let page = run(&app, "create_page", json!({ "title": "Draft" }))
+            .await
+            .unwrap();
+        let id = page["id"].as_str().unwrap().to_string();
+        as_member(
+            &app,
+            &ada.id,
+            "update_page",
+            json!({ "id": id, "title": "Ada's draft" }),
+        )
+        .await;
+        as_member(
+            &app,
+            &bot.id,
+            "update_page",
+            json!({ "id": id, "icon": "🤖" }),
+        )
+        .await;
+
+        let undone = as_member(&app, &ada.id, "undo", json!({})).await;
+        assert_eq!(undone["undone"], true);
+        let read = run(&app, "get_page", json!({ "id": id })).await.unwrap();
+        assert_eq!(read["title"], "Draft", "Ada's rename is undone");
+        assert_eq!(read["icon"], "🤖", "her agent's change is not");
+
+        let nothing = as_member(&app, &ada.id, "undo", json!({})).await;
+        assert_eq!(nothing["undone"], false, "Ada has nothing else to undo");
+        as_member(&app, &bot.id, "undo", json!({})).await;
+        let read = run(&app, "get_page", json!({ "id": id })).await.unwrap();
+        assert!(
+            read["icon"].is_null() || read["icon"] == "",
+            "the agent undoes its own"
+        );
     }
 }

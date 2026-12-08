@@ -1,3 +1,4 @@
+mod auth;
 mod commands;
 mod filter;
 mod formula;
@@ -24,12 +25,18 @@ use axum::routing::{get, post};
 use futures_util::stream::Stream;
 use serde_json::{Value as Json, json};
 
+use crate::auth::Auth;
 use crate::model::App;
+use crate::model::members::{Kind, Member};
 
 #[derive(Clone)]
 struct Ctx {
     app: Arc<App>,
+    auth: Arc<Auth>,
     web: PathBuf,
+    /// Where members reach the server, e.g. `https://host.example`: used in
+    /// invite links and accepted as a request origin.
+    public: String,
 }
 
 struct Options {
@@ -37,6 +44,9 @@ struct Options {
     port: u16,
     web: PathBuf,
     seed: bool,
+    public: Option<String>,
+    owner: String,
+    sign_in: Option<String>,
 }
 
 fn options() -> Options {
@@ -45,6 +55,9 @@ fn options() -> Options {
         port: 4100,
         web: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web"),
         seed: true,
+        public: None,
+        owner: "Owner".into(),
+        sign_in: None,
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -66,11 +79,28 @@ fn options() -> Options {
                 i += 1;
             }
             "--no-seed" => opts.seed = false,
+            "--public-url" => {
+                opts.public = args.get(i + 1).map(|u| u.trim_end_matches('/').to_string());
+                i += 1;
+            }
+            "--owner" => {
+                opts.owner = args.get(i + 1).cloned().unwrap_or(opts.owner);
+                i += 1;
+            }
+            "--sign-in-link" => {
+                opts.sign_in = args.get(i + 1).cloned();
+                i += 1;
+            }
             "-h" | "--help" => {
                 println!(
-                    "notion-dialog [--data DIR] [--port 4100] [--web DIR] [--no-seed]\n\n\
+                    "notion-dialog [--data DIR] [--port 4100] [--web DIR] [--no-seed]\n\
+                     \x20             [--public-url URL] [--owner NAME] [--sign-in-link NAME]\n\n\
                      A Notion-style workspace stored in a dialog-db repository at DIR.\n\
-                     Web UI at http://127.0.0.1:PORT, MCP at http://127.0.0.1:PORT/mcp."
+                     Web UI at http://127.0.0.1:PORT, MCP at http://127.0.0.1:PORT/mcp.\n\
+                     Members sign in by invite link. On first start the server prints a\n\
+                     link for the owner (named by --owner). --sign-in-link NAME prints a\n\
+                     new link for the person named NAME, adding them if there is none.\n\
+                     --public-url is the address members use (for a tunnel or proxy)."
                 );
                 std::process::exit(0);
             }
@@ -89,8 +119,39 @@ async fn main() -> Result<()> {
     if opts.seed {
         seed::seed_if_empty(&app).await?;
     }
-    let ctx = Ctx { app, web: opts.web };
+    let auth = Arc::new(Auth::open(&opts.data)?);
+    let local = format!("http://127.0.0.1:{}", opts.port);
+    let public = opts.public.clone().unwrap_or(local);
+    let ctx = Ctx {
+        app,
+        auth,
+        web: opts.web,
+        public,
+    };
+    let people = ctx.app.people().await?;
+    let link_for = match (&opts.sign_in, people.is_empty()) {
+        (Some(name), _) => Some(name.clone()),
+        (None, true) => Some(opts.owner.clone()),
+        (None, false) => None,
+    };
+    if let Some(name) = link_for {
+        let member = match people.iter().find(|m| m.name == name) {
+            Some(m) => m.clone(),
+            None => ctx.app.add_member(&name, Kind::Person, None).await?,
+        };
+        let code = ctx.auth.issue_invite(&member.id).await?;
+        println!(
+            "  sign-in link for {}: {}/join#{code}",
+            member.name, ctx.public
+        );
+    }
     let router = Router::new()
+        .route("/auth/me", get(auth_me))
+        .route("/auth/join", post(auth_join))
+        .route("/auth/signout", post(auth_signout))
+        .route("/auth/invite", post(auth_invite))
+        .route("/auth/agent", post(auth_agent))
+        .route("/auth/remove", post(auth_remove))
         .route("/api/commands", get(list_commands))
         .route("/api/events", get(events))
         .route("/api/{command}", post(api))
@@ -108,9 +169,10 @@ async fn main() -> Result<()> {
 
 /// Refuse browser requests from other sites (DNS rebinding, CSRF):
 /// a request carrying an Origin must come from this server.
-fn same_origin(headers: &HeaderMap) -> bool {
+fn same_origin(ctx: &Ctx, headers: &HeaderMap) -> bool {
     match headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()) {
         None => true,
+        Some(origin) if origin == ctx.public => true,
         Some(origin) => {
             let host = origin
                 .trim_start_matches("http://")
@@ -132,6 +194,255 @@ fn json_response(status: StatusCode, body: Json) -> Response {
         .into_response()
 }
 
+const COOKIE: &str = "nd_token";
+
+/// The token a request carries: a bearer header (agents) or the cookie
+/// (browsers).
+fn token(headers: &HeaderMap) -> Option<String> {
+    if let Some(bearer) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+    {
+        return Some(bearer.trim().to_string());
+    }
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|pair| pair.trim().strip_prefix("nd_token=").map(str::to_string))
+}
+
+/// The current member a request comes from, and its token.
+async fn signed_in(ctx: &Ctx, headers: &HeaderMap) -> Option<(Member, String)> {
+    let token = token(headers)?;
+    let id = ctx.auth.member_for(&token).await?;
+    let member = ctx.app.member(&id).await.ok()??;
+    Some((member, token))
+}
+
+fn unauthorized() -> Response {
+    json_response(
+        StatusCode::UNAUTHORIZED,
+        json!({ "error": "sign in with an invite link from a member of this workspace" }),
+    )
+}
+
+/// The signed-in person a member-management request comes from.
+async fn person(ctx: &Ctx, headers: &HeaderMap) -> Result<Member, Box<Response>> {
+    if !same_origin(ctx, headers) {
+        return Err(Box::new(json_response(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "cross-origin request refused" }),
+        )));
+    }
+    match signed_in(ctx, headers).await {
+        Some((m, _)) if m.kind == Kind::Person => Ok(m),
+        Some(_) => Err(Box::new(json_response(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "only people manage members" }),
+        ))),
+        None => Err(Box::new(unauthorized())),
+    }
+}
+
+fn member_json(m: &Member) -> Json {
+    json!({ "id": m.id, "name": m.name, "kind": m.kind.as_str() })
+}
+
+fn body_json(body: &Bytes) -> Json {
+    serde_json::from_slice(body).unwrap_or_else(|_| json!({}))
+}
+
+fn arg<'a>(body: &'a Json, key: &str) -> &'a str {
+    body.get(key).and_then(Json::as_str).unwrap_or("").trim()
+}
+
+fn cookie(ctx: &Ctx, value: &str, max_age: u64) -> String {
+    let secure = if ctx.public.starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    };
+    format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}")
+}
+
+async fn auth_me(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
+    match signed_in(&ctx, &headers).await {
+        Some((m, _)) => json_response(StatusCode::OK, json!({ "member": member_json(&m) })),
+        None => unauthorized(),
+    }
+}
+
+/// Spend an invite code for a cookie. The code travels in the link's
+/// fragment, so it reaches only this request, not server or proxy logs.
+async fn auth_join(State(ctx): State<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    if !same_origin(&ctx, &headers) {
+        return json_response(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "cross-origin request refused" }),
+        );
+    }
+    let body = body_json(&body);
+    let result = async {
+        let Some(id) = ctx.auth.redeem(arg(&body, "code")).await? else {
+            return Ok::<_, anyhow::Error>(None);
+        };
+        let Some(member) = ctx.app.member(&id).await? else {
+            return Ok(None);
+        };
+        let token = ctx.auth.issue_token(&member.id).await?;
+        Ok(Some((member, token)))
+    }
+    .await;
+    match result {
+        Ok(Some((member, token))) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/json".to_string()),
+                (header::SET_COOKIE, cookie(&ctx, &token, 60 * 60 * 24 * 365)),
+            ],
+            json!({ "member": member_json(&member) }).to_string(),
+        )
+            .into_response(),
+        Ok(None) => json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "this invite link has been used or has expired; ask for a new one" }),
+        ),
+        Err(e) => json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": format!("{e:#}") }),
+        ),
+    }
+}
+
+async fn auth_signout(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
+    if let Some(token) = token(&headers) {
+        let _ = ctx.auth.revoke_token(&token).await;
+    }
+    (
+        StatusCode::OK,
+        [(header::SET_COOKIE, cookie(&ctx, "", 0))],
+        "",
+    )
+        .into_response()
+}
+
+/// Invite a person (`name`), or make a new sign-in link for an existing
+/// person (`member`).
+async fn auth_invite(State(ctx): State<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    let me = match person(&ctx, &headers).await {
+        Ok(m) => m,
+        Err(r) => return *r,
+    };
+    let body = body_json(&body);
+    let result = model::ORIGIN
+        .scope(
+            "web".into(),
+            crate::store::AUTHOR.scope(me.id.clone(), async {
+                let member = match arg(&body, "member") {
+                    "" => {
+                        ctx.app
+                            .add_member(arg(&body, "name"), Kind::Person, None)
+                            .await?
+                    }
+                    id => match ctx.app.member(id).await? {
+                        Some(m) if m.kind == Kind::Person => m,
+                        _ => anyhow::bail!("no such person"),
+                    },
+                };
+                let code = ctx.auth.issue_invite(&member.id).await?;
+                Ok::<_, anyhow::Error>(json!({
+                    "member": member_json(&member),
+                    "link": format!("{}/join#{code}", ctx.public),
+                }))
+            }),
+        )
+        .await;
+    match result {
+        Ok(v) => json_response(StatusCode::OK, v),
+        Err(e) => json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": format!("{e:#}") }),
+        ),
+    }
+}
+
+/// Connect an agent owned by the signed-in person: a member of its own,
+/// with a token for its MCP client.
+async fn auth_agent(State(ctx): State<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    let me = match person(&ctx, &headers).await {
+        Ok(m) => m,
+        Err(r) => return *r,
+    };
+    let body = body_json(&body);
+    let result = model::ORIGIN
+        .scope("web".into(), crate::store::AUTHOR.scope(me.id.clone(), async {
+            let member = ctx
+                .app
+                .add_member(arg(&body, "name"), Kind::Agent, Some(&me.id))
+                .await?;
+            let token = ctx.auth.issue_token(&member.id).await?;
+            let server: String = member
+                .name
+                .to_lowercase()
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect();
+            let command = format!(
+                "claude mcp add --transport http {} {}/mcp --header \"Authorization: Bearer {token}\"",
+                server.trim_matches('-'),
+                ctx.public
+            );
+            Ok::<_, anyhow::Error>(json!({
+                "member": member_json(&member),
+                "url": format!("{}/mcp", ctx.public),
+                "token": token,
+                "command": command,
+            }))
+        }))
+        .await;
+    match result {
+        Ok(v) => json_response(StatusCode::OK, v),
+        Err(e) => json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": format!("{e:#}") }),
+        ),
+    }
+}
+
+async fn auth_remove(State(ctx): State<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
+    let me = match person(&ctx, &headers).await {
+        Ok(m) => m,
+        Err(r) => return *r,
+    };
+    let body = body_json(&body);
+    let id = arg(&body, "member").to_string();
+    if id == me.id {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "you cannot remove yourself" }),
+        );
+    }
+    let result = model::ORIGIN
+        .scope(
+            "web".into(),
+            crate::store::AUTHOR.scope(me.id.clone(), async {
+                ctx.app.remove_member(&id).await?;
+                ctx.auth.revoke_member(&id).await
+            }),
+        )
+        .await;
+    match result {
+        Ok(()) => json_response(StatusCode::OK, json!({ "removed": id })),
+        Err(e) => json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": format!("{e:#}") }),
+        ),
+    }
+}
+
 async fn list_commands() -> Response {
     let list: Vec<Json> = commands::catalog()
         .into_iter()
@@ -146,12 +457,15 @@ async fn api(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !same_origin(&headers) {
+    if !same_origin(&ctx, &headers) {
         return json_response(
             StatusCode::FORBIDDEN,
             json!({ "error": "cross-origin request refused" }),
         );
     }
+    let Some((me, _)) = signed_in(&ctx, &headers).await else {
+        return unauthorized();
+    };
     let args: Json = if body.is_empty() {
         json!({})
     } else {
@@ -173,7 +487,10 @@ async fn api(
         .take(64)
         .collect::<String>();
     match model::ORIGIN
-        .scope(origin, commands::run(&ctx.app, &command, args))
+        .scope(
+            origin,
+            crate::store::AUTHOR.scope(me.id, commands::run(&ctx.app, &command, args)),
+        )
         .await
     {
         Ok(result) => json_response(StatusCode::OK, json!({ "result": result })),
@@ -184,9 +501,14 @@ async fn api(
     }
 }
 
-async fn events(
-    State(ctx): State<Ctx>,
-) -> Sse<impl Stream<Item = Result<Event, std::convert::Infallible>>> {
+async fn events(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
+    if signed_in(&ctx, &headers).await.is_none() {
+        return unauthorized();
+    }
+    event_stream(ctx).into_response()
+}
+
+fn event_stream(ctx: Ctx) -> Sse<impl Stream<Item = Result<Event, std::convert::Infallible>>> {
     let rx = ctx.app.events.subscribe();
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         match rx.recv().await {
@@ -201,12 +523,21 @@ async fn events(
 }
 
 async fn mcp_post(State(ctx): State<Ctx>, headers: HeaderMap, body: Bytes) -> Response {
-    if !same_origin(&headers) {
+    if !same_origin(&ctx, &headers) {
         return json_response(
             StatusCode::FORBIDDEN,
             json!({ "error": "cross-origin request refused" }),
         );
     }
+    let Some((me, _)) = signed_in(&ctx, &headers).await else {
+        return unauthorized();
+    };
+    crate::store::AUTHOR
+        .scope(me.id, mcp_messages(ctx, body))
+        .await
+}
+
+async fn mcp_messages(ctx: Ctx, body: Bytes) -> Response {
     let message: Json = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => {
