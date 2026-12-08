@@ -36,6 +36,22 @@ fn blocks(
     result
 }
 
+/// The canvas records of table `id` as they stood in `nodes`, by record id.
+fn table_records(id: &str, nodes: &HashMap<String, Attrs>) -> Vec<Json> {
+    let mut records: Vec<(String, Json)> = nodes
+        .values()
+        .filter(|attrs| {
+            parent_of(attrs).as_deref() == Some(id) && s(attrs, TYPE).as_deref() == Some("shape")
+        })
+        .filter_map(|attrs| {
+            let record: Json = serde_json::from_str(&s(attrs, SHAPE_RECORD)?).ok()?;
+            Some((s(attrs, SHAPE_KEY)?, record))
+        })
+        .collect();
+    records.sort_by(|a, b| a.0.cmp(&b.0));
+    records.into_iter().map(|(_, r)| r).collect()
+}
+
 impl App {
     pub async fn page_history(
         &self,
@@ -46,6 +62,7 @@ impl App {
         if s(&self.attrs(id).await?, TYPE).as_deref() != Some("page") || self.is_hidden(id).await? {
             bail!("no visible page with id {id}");
         }
+        let table = super::table::is_table(&self.attrs(id).await?);
         let history = self.store.block_history().await?;
         let mut edges: HashMap<String, Vec<String>> = HashMap::new();
         for (_, record) in &history {
@@ -91,8 +108,17 @@ impl App {
                 continue;
             }
             let title = s(page, TEXT).unwrap_or_default();
-            let tree = blocks(id, &nodes, &mut HashSet::new());
-            let body = crate::markdown::export(&tree);
+            // A drafting table's version is its canvas records; a document's
+            // is its body as markdown.
+            let (tree, body) = if table {
+                let records = table_records(id, &nodes);
+                let body = Json::Array(records.clone()).to_string();
+                (Json::Array(records), body)
+            } else {
+                let tree = blocks(id, &nodes, &mut HashSet::new());
+                let body = crate::markdown::export(&tree);
+                (json!(tree), body)
+            };
             let content = (title, body);
             if previous.as_ref() == Some(&content) {
                 continue;
@@ -100,7 +126,9 @@ impl App {
             let revision = version.to_string();
             let mut row = json!({"revision":revision,"edited":int(page,EDITED),"title":content.0});
             if requested == Some(&revision) {
-                if structured {
+                if table {
+                    row["records"] = tree;
+                } else if structured {
                     row["blocks"] = json!(tree);
                 } else {
                     row["markdown"] = json!(content.1);
@@ -138,6 +166,9 @@ impl App {
             return Ok(plan);
         }
         let saved = self.page_history(id, Some(revision), true).await?;
+        if super::table::is_table(&page) {
+            return self.plan_restore_table(id, &page, &saved).await;
+        }
         let now = now_ms();
         let mut retained = HashSet::new();
         let mut pending = vec![(id.to_owned(), &saved["blocks"])];

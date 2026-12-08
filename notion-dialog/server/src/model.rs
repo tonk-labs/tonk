@@ -17,6 +17,7 @@ use tokio::sync::{Mutex, broadcast};
 mod history;
 mod passage_search;
 mod succession;
+mod table;
 
 use crate::order;
 use crate::schema::*;
@@ -542,12 +543,16 @@ impl App {
     }
 
     fn summary(id: &str, attrs: &Attrs) -> Json {
-        json!({
+        let mut out = json!({
             "id": id,
             "type": s(attrs, TYPE),
             "title": plain(&s(attrs, TEXT).unwrap_or_default()),
             "icon": s(attrs, ICON),
-        })
+        });
+        if table::is_table(attrs) {
+            out["layout"] = json!("table");
+        }
+        out
     }
 
     pub fn block_json(id: &str, attrs: &Attrs) -> Json {
@@ -628,7 +633,11 @@ impl App {
         if kind != "page" && kind != "database" {
             page["container"] = json!(self.container(id).await?);
         }
-        if with_blocks && kind == "page" {
+        if table::is_table(&attrs) {
+            page["layout"] = json!("table");
+            page["blocks"] = json!([]);
+            page["shapes"] = self.table_summary(id).await?;
+        } else if with_blocks && kind == "page" {
             page["blocks"] = json!(self.block_tree(id).await?);
         }
         if kind == "database" {
@@ -690,13 +699,13 @@ impl App {
                 let kind = s(&attrs, TYPE).unwrap_or_default();
                 if kind != "page" && kind != "database" {
                     // Pages nested inside blocks (a toggle) still count.
-                    if !matches!(kind.as_str(), "divider" | "image" | "bookmark" | "code") {
+                    if !matches!(kind.as_str(), "divider" | "image" | "bookmark" | "code" | "shape") {
                         out.extend(self.page_tree(&id, depth + 1).await?);
                     }
                     continue;
                 }
                 let mut summary = Self::summary(&id, &attrs);
-                summary["children"] = if kind == "database" {
+                summary["children"] = if kind == "database" || table::is_table(&attrs) {
                     json!([])
                 } else {
                     json!(self.page_tree(&id, depth + 1).await?)

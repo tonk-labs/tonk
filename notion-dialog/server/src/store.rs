@@ -151,7 +151,8 @@ impl Store {
         Ok(facts.iter().map(|fact| id_of(&fact.of)).collect())
     }
 
-    /// Read the durable claim history for the blocks in this workspace.
+    /// Read the durable claim history for the blocks in this workspace,
+    /// including drafting table shapes.
     pub async fn block_history(
         &self,
     ) -> Result<
@@ -165,7 +166,10 @@ impl Store {
         Ok(history
             .select(HistorySelector::All)
             .try_filter(|(_, record)| {
-                std::future::ready(record.claim().the.as_str().starts_with("notion.block/"))
+                let the = record.claim().the.as_str();
+                std::future::ready(
+                    the.starts_with("notion.block/") || the.starts_with("notion.shape/"),
+                )
             })
             .try_collect()
             .await?)
