@@ -769,11 +769,13 @@ span.comment-mark { background: rgba(255, 212, 0, 0.14); border-bottom: 2px soli
 .search-foot { display: flex; gap: 16px; padding: 10px 20px; border-top: 0.5px solid var(--border-strong); color: var(--text-3); font-size: 12px; }
 
 .settings-modal { width: min(880px, calc(100vw - 24px)); height: min(640px, 80vh); flex-direction: row; }
-.settings-nav { width: 220px; background: var(--hover); padding: 16px 10px; flex: 0 0 auto; }
-.settings-nav .sn-title { font-size: 11.5px; color: var(--text-3); padding: 4px 10px 6px; font-weight: 600; }
-.settings-nav button { display: flex; gap: 9px; align-items: center; width: 100%; height: 32px; padding: 0 10px; border-radius: var(--r-md); color: var(--text-sidebar); font-weight: 500; }
+.settings-nav { width: 220px; background: var(--bg-sidebar); padding: 16px 10px; flex: 0 0 auto; }
+.settings-nav .sn-title { font-size: 11.5px; color: var(--text-2); padding: 4px 10px 6px; font-weight: 600; }
+.settings-nav button { display: flex; gap: 9px; align-items: center; width: 100%; height: 32px; padding: 0 10px; border-radius: var(--r-md); color: var(--text); font-weight: 500; }
 .settings-nav button:hover { background: var(--hover); }
-.settings-nav button.on { background: var(--bg-elevated); color: var(--text-strong); box-shadow: var(--shadow-card); }
+/* Dark: a lighter fill than the nav, not the darker elevated surface. */
+.settings-nav button.on { background: light-dark(var(--bg-elevated), rgba(255, 255, 255, 0.14)); color: var(--text-strong); box-shadow: var(--shadow-card); }
+.settings-nav button.on .icon { color: var(--text-strong); }
 .settings-body { flex: 1; padding: 36px 48px; overflow-y: auto; background: var(--bg); }
 .settings-body h2 { font-family: var(--font-display); font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 8px; padding-bottom: 0; }
 .setting {
@@ -1282,9 +1284,12 @@ h2 + .setting, :not(.setting) + .setting { border-top-left-radius: var(--r-md); 
 .page.table-page .page-head-actions { display: none; }
 .table-bar { display: flex; align-items: center; gap: 12px; margin: 4px 0 10px; }
 .table-hint { color: var(--text-2); font-size: 12px; }
+/* tldraw layers its UI with z-index up to 999 (panels 300, menus 400).
+   Isolating the canvas keeps those inside it, below the app's menus,
+   dialogs and toasts. */
 .drafting-table {
   position: relative; height: calc(100vh - var(--topbar-height) - 200px); min-height: 440px;
-  border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; isolation: isolate;
 }
 .drafting-table .tl-container { position: absolute; inset: 0; }
 
@@ -1297,7 +1302,7 @@ h2 + .setting, :not(.setting) + .setting { border-top-left-radius: var(--r-md); 
 .table-history-head { display: flex; align-items: baseline; gap: 14px; padding: 14px 20px 10px; }
 .table-history-head .page-title { font-size: 22px; margin: 0; }
 .table-history-summary { color: var(--text-2); font-size: 13px; }
-.table-preview { position: relative; flex: 1; min-height: 0; border-top: 1px solid var(--border); }
+.table-preview { position: relative; flex: 1; min-height: 0; border-top: 1px solid var(--border); isolation: isolate; }
 .table-preview .tl-container { position: absolute; inset: 0; }
 
 /* Members and sign-in */
@@ -1307,7 +1312,7 @@ h2 + .setting, :not(.setting) + .setting { border-top-left-radius: var(--r-md); 
 .signed-out-card p { color: var(--text-2); font-size: 14px; line-height: 1.5; margin: 0; text-wrap: pretty; }
 .signed-out-card .signed-out-error { color: var(--danger); margin-top: 12px; }
 .settings-lead { font-size: 14px; color: var(--text-2); margin: 0 0 16px; max-width: 60ch; text-wrap: pretty; }
-.settings-sub { font-size: 12px; font-weight: 600; color: var(--text-3); margin: 24px 0 8px; }
+.settings-sub { font-size: 12px; font-weight: 600; color: var(--text-2); margin: 24px 0 8px; }
 .member-row .member-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .member-row .member-icon { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--hover); color: var(--text-2); flex: 0 0 auto; }
 .member-row.removed .s-label { color: var(--text-3); text-decoration: line-through; }
