@@ -1602,7 +1602,11 @@ pub(crate) mod tests {
                         incoming.addEventListener("statechange", observe);
                         observe();
                     }, { once: true });
-                    await registration.update();
+                    // Chrome settles update() only once the successor has
+                    // installed, which under this traffic can outlast the
+                    // script timeout. Start it here; the wait for build B
+                    // below polls for the outcome.
+                    registration.update().catch(error => record(`update failed: ${error}`));
                     done({ ok: true });
                 })().catch(error => done({ error: String(error) }));
                 "#,
