@@ -92,6 +92,48 @@ pub fn to_json(value: &Value) -> Json {
     }
 }
 
+/// Agents read row values by property name, the way they write them; the
+/// interface keys them by property id. Rewrites `values` and `rows[].values`
+/// of a result that lists its `properties`. A name two properties share keeps
+/// the id, so no value is lost.
+pub(crate) fn name_values(result: &mut Json) {
+    let Some(props) = result.get("properties").and_then(Json::as_array) else {
+        return;
+    };
+    let mut counts = std::collections::HashMap::<&str, usize>::new();
+    for p in props {
+        if let Some(name) = p.get("name").and_then(Json::as_str) {
+            *counts.entry(name).or_default() += 1;
+        }
+    }
+    let names: std::collections::HashMap<String, String> = props
+        .iter()
+        .filter_map(|p| {
+            let id = p.get("id")?.as_str()?;
+            let name = p.get("name")?.as_str()?;
+            (counts[name] == 1).then(|| (id.to_string(), name.to_string()))
+        })
+        .collect();
+    let rename = |values: &mut Json| {
+        if let Some(map) = values.as_object_mut() {
+            *map = std::mem::take(map)
+                .into_iter()
+                .map(|(k, v)| (names.get(&k).cloned().unwrap_or(k), v))
+                .collect();
+        }
+    };
+    if let Some(values) = result.get_mut("values") {
+        rename(values);
+    }
+    if let Some(rows) = result.get_mut("rows").and_then(Json::as_array_mut) {
+        for row in rows {
+            if let Some(values) = row.get_mut("values") {
+                rename(values);
+            }
+        }
+    }
+}
+
 fn s(attrs: &Attrs, key: &str) -> Option<String> {
     match attrs.get(key) {
         Some(Value::String(s)) => Some(s.clone()),
@@ -237,7 +279,7 @@ struct UndoEntry {
 
 pub struct App {
     pub store: Store,
-    pub(crate) command_write: Mutex<()>,
+    pub command_gate: tokio::sync::RwLock<()>,
     pub events: broadcast::Sender<String>,
     history: Mutex<(Vec<UndoEntry>, Vec<UndoEntry>)>,
 }
@@ -282,7 +324,7 @@ impl App {
         let (events, _) = broadcast::channel(256);
         Self {
             store,
-            command_write: Mutex::new(()),
+            command_gate: Default::default(),
             events,
             history: Mutex::new((Vec::new(), Vec::new())),
         }

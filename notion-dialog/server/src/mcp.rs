@@ -5,7 +5,7 @@
 use serde_json::{Value as Json, json};
 
 use crate::commands;
-use crate::model::App;
+use crate::model::{App, name_values};
 
 pub const INSTRUCTIONS: &str = "\
 A Notion-style workspace of pages, blocks and databases, stored in a dialog-db repository. \
@@ -19,6 +19,18 @@ edit single blocks with update_block, insert_blocks, move_blocks and delete_bloc
 <span color=\"red\">colored</span>, and page mentions [Title](page:<id>).\n\
 - Databases: get_database for the schema, query_database for rows (filters/sorts by property name), \
 create_row and update_row with values keyed by property name. Rows you read are keyed by property name too.\n\
+- For interactive HTML, insert a code block with language dialog-canvas and HTML/CSS/JS in text. \
+Use dialog-canvas:<database-id> to bind a database, or append :create to enable row creation. \
+Inside the frame dialog.watch(({rows,properties}) => ...) receives fresh query_database snapshots, \
+with row.values keyed by property id. await dialog.createRow(title, values) creates a normal row. \
+A page containing just this block expands the canvas. Use a self-contained document with inline assets.\n\
+- For workspace styling, use <body class=\"nd-canvas\"> with native buttons and form fields. Use nd-primary for the main button, nd-toolbar for controls, nd-card for panels, nd-badge for tags and nd-muted for secondary text. Use var(--bg), var(--text), var(--border) and var(--accent) for custom layouts. The kit follows the workspace theme and sizes inline content automatically. A page whose main content is one canvas automatically fills the host pane, in any block order. Child-page links and blank paragraphs can accompany it. Use a native <dialog> with showModal() and close() for a workspace-wide backdrop. Use the host page title and sidebar for navigation.\n\
+- For shared workflow logic, list_operations(database) gives descriptions and source. define_operation saves ordinary \
+JavaScript (db,args) => result. db.rows has named values, db.query(name,args) calls another saved query, db.facts(id) \
+reads scoped Dialog attributes and db.find(attribute,value) selects matching entities. Actions return db.update(id,values) \
+or db.create(title,values). Use run_query, preview_action and run_action. Bind the same functions to HTML with language \
+dialog-canvas:<database-id>:query=<name>:action=<name>. dialog.watch(callback) receives query results and \
+dialog.act(name,args) invokes the action.\n\
 - undo reverts the last change, whoever made it.";
 
 pub fn tools() -> Json {
@@ -109,48 +121,6 @@ pub async fn handle(app: &App, message: Json) -> Option<Json> {
         "prompts/list" => ok(&id, json!({ "prompts": [] })),
         _ => err(&id, -32601, &format!("method {method} not found")),
     })
-}
-
-/// Agents read row values by property name, the way they write them; the
-/// interface keys them by property id. Rewrites `values` and `rows[].values`
-/// of a result that lists its `properties`. A name two properties share keeps
-/// the id, so no value is lost.
-fn name_values(result: &mut Json) {
-    let Some(props) = result.get("properties").and_then(Json::as_array) else {
-        return;
-    };
-    let mut counts = std::collections::HashMap::<&str, usize>::new();
-    for p in props {
-        if let Some(name) = p.get("name").and_then(Json::as_str) {
-            *counts.entry(name).or_default() += 1;
-        }
-    }
-    let names: std::collections::HashMap<String, String> = props
-        .iter()
-        .filter_map(|p| {
-            let id = p.get("id")?.as_str()?;
-            let name = p.get("name")?.as_str()?;
-            (counts[name] == 1).then(|| (id.to_string(), name.to_string()))
-        })
-        .collect();
-    let rename = |values: &mut Json| {
-        if let Some(map) = values.as_object_mut() {
-            *map = std::mem::take(map)
-                .into_iter()
-                .map(|(k, v)| (names.get(&k).cloned().unwrap_or(k), v))
-                .collect();
-        }
-    };
-    if let Some(values) = result.get_mut("values") {
-        rename(values);
-    }
-    if let Some(rows) = result.get_mut("rows").and_then(Json::as_array_mut) {
-        for row in rows {
-            if let Some(values) = row.get_mut("values") {
-                rename(values);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
