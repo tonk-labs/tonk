@@ -159,11 +159,16 @@ browser, 2026-12-08.**
 Found while testing:
 
 - Agents should not write raw tldraw records. A hand-written note without
-  `textLastEditedBy` fails tldraw's validation. The canvas now skips any
-  such record and reports it, but agents need their own command, for
-  example `add_to_table(table, items: [{target} | {text}])`, where the
-  server fills in a valid record. This is the next step and the start of
-  "inviting an agent to the table".
+  `textLastEditedBy` fails tldraw's validation, and the canvas skips such
+  records and reports them. Agents now use `add_to_table` instead. They
+  describe notes (`text`, `color`) and cards (`target`), and the server
+  writes records the canvas accepts. Items can be placed at `x`/`y` or
+  `near` a shape; otherwise they go in a row below the existing content.
+  All the items from one call undo as a single step. `get_page` lists a
+  table's shapes with positions and sizes, so an agent can see the layout.
+  Checked over MCP against an open table: the items appear live and
+  nothing is rejected. Mockups on the table, such as `dialog-canvas`
+  frames, are not supported yet.
 - Records are stored as the current tldraw version writes them. Upgrading
   tldraw would need its record migrations run on load.
 - Pasted images are not saved yet (asset records are not synced).

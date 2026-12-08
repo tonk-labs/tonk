@@ -206,6 +206,10 @@ pub fn catalog() -> Vec<Command> {
 
         ("create_page", "Create page", "Create a page, optionally with a body given as markdown (content) or blocks. A page inside another page also appears as a block in its content and under it in the sidebar.".into(), obj(create_page, &[]), false, false),
         ("update_page", "Update page", "Change a page's or database's title, icon, cover, layout (full_width, small_text, font), favorite or locked state. Only the fields given change.".into(), obj(page_fields, &["id"]), false, false),
+        ("add_to_table", "Add to drafting table", "Put notes and cards on a drafting table. An item with text is a sticky note (one paragraph per line; color: black, grey, light-violet, violet, blue, light-blue, yellow, orange, green, light-green, light-red, red or white). An item with target is a card showing that page, row, database or block, kept live as it changes. Place an item with x and y, or near an existing shape id (to its right); otherwise items go in a row below what is there. get_page on the table lists its shapes with positions. Remove items with update_table's remove.".into(),
+            obj(json!({ "id": id("Drafting table id."), "items": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
+                "text": { "type": "string" }, "target": id("Page, row, database or block id to show as a card."), "color": { "type": "string" },
+                "x": { "type": "number" }, "y": { "type": "number" }, "near": id("Shape id to place this item beside.") } } } }), &["id", "items"]), false, false),
         ("update_table", "Update drafting table", "Put canvas records on a drafting table (replacing any with the same record id) and remove records by id, as one undo step. A shape whose props.target names a page or block is a card showing that corpus item.".into(),
             obj(json!({ "id": id("Drafting table id."), "put": { "type": "array", "items": { "type": "object" } }, "remove": { "type": "array", "items": { "type": "string" } } }), &["id"]), false, false),
         ("insert_blocks", "Insert blocks", "Insert blocks into a page or under a block.".into(), obj(insert, &["parent", "blocks"]), false, false),
@@ -473,6 +477,7 @@ pub async fn plan(app: &App, name: &str, args: Json) -> Result<Plan> {
         }
         "update_page" => app.plan_update_block(str_arg(&args, "id")?, &args).await,
         "update_table" => app.plan_update_table(str_arg(&args, "id")?, &args).await,
+        "add_to_table" => app.plan_add_to_table(str_arg(&args, "id")?, &args).await,
         "insert_blocks" => {
             let Some(Json::Array(blocks)) = args.get("blocks") else {
                 bail!("missing argument `blocks`");
@@ -1433,5 +1438,121 @@ mod tests {
             vec![("shape:a".into(), 500)],
             "restoring undoes"
         );
+    }
+
+    #[tokio::test]
+    async fn it_lets_agents_add_notes_and_cards_to_a_table() {
+        let app = app().await;
+        run(
+            &app,
+            "create_page",
+            json!({ "id": "brief", "title": "Invite brief" }),
+        )
+        .await
+        .unwrap();
+        let table = run(
+            &app,
+            "create_page",
+            json!({ "title": "Board", "layout": "table" }),
+        )
+        .await
+        .unwrap();
+        let table = table["id"].as_str().unwrap().to_string();
+        run(
+            &app,
+            "update_table",
+            json!({ "id": table, "put": [note("shape:human", "mine")] }),
+        )
+        .await
+        .unwrap();
+
+        let added = run(
+            &app,
+            "add_to_table",
+            json!({ "id": table, "items": [
+                { "text": "What about expired invites?\nAsk support.", "color": "light-blue" },
+                { "target": "brief", "near": "shape:human" }
+            ] }),
+        )
+        .await
+        .unwrap();
+        let ids: Vec<String> = added["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(ids.len(), 2);
+
+        let records = run(&app, "get_table", json!({ "id": table }))
+            .await
+            .unwrap();
+        let find = |id: &str| {
+            records["records"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        let note = find(&ids[0]);
+        assert_eq!(note["type"], "note");
+        assert_eq!(note["props"]["color"], "light-blue");
+        assert_eq!(note["props"]["textLastEditedBy"], Json::Null);
+        assert_eq!(
+            note["props"]["richText"]["content"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2,
+            "one paragraph per line"
+        );
+        let human = find("shape:human");
+        assert!(
+            note["index"].as_str().unwrap() > human["index"].as_str().unwrap(),
+            "added items stack above existing ones"
+        );
+        assert!(
+            note["y"].as_f64().unwrap() > human["y"].as_f64().unwrap() + 200.0,
+            "unplaced items go below the existing content"
+        );
+        let card = find(&ids[1]);
+        assert_eq!(card["type"], "ref");
+        assert_eq!(card["props"]["target"], "brief");
+        assert!(
+            card["x"].as_f64().unwrap() > human["x"].as_f64().unwrap() + 200.0
+                && card["y"].as_f64() == human["y"].as_f64(),
+            "near places it beside that shape"
+        );
+
+        let page = run(&app, "get_page", json!({ "id": table })).await.unwrap();
+        let summary = page["shapes"].as_array().unwrap();
+        let noted = summary.iter().find(|s| s["id"] == ids[0].as_str()).unwrap();
+        assert_eq!(noted["text"], "What about expired invites?\nAsk support.");
+        assert_eq!(noted["w"], 200.0);
+        assert!(noted["x"].is_number() && noted["y"].is_number());
+
+        run(&app, "undo", json!({})).await.unwrap();
+        let records = run(&app, "get_table", json!({ "id": table }))
+            .await
+            .unwrap();
+        assert_eq!(
+            records["records"].as_array().unwrap().len(),
+            1,
+            "one undo step"
+        );
+
+        for bad in [
+            json!({ "id": table, "items": [{ "target": "missing" }] }),
+            json!({ "id": table, "items": [{ "text": "x", "color": "plaid" }] }),
+            json!({ "id": table, "items": [{}] }),
+            json!({ "id": table, "items": [{ "text": "x", "near": "shape:nope" }] }),
+        ] {
+            assert!(
+                run(&app, "add_to_table", bad.clone()).await.is_err(),
+                "{bad}"
+            );
+        }
     }
 }

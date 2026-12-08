@@ -7,6 +7,57 @@ use super::*;
 /// Largest canvas record accepted, as serialized JSON.
 const MAX_RECORD: usize = 256 * 1024;
 
+/// Sizes and spacing for items agents add, matching the canvas defaults.
+const NOTE_SIZE: f64 = 200.0;
+const CARD_W: f64 = 300.0;
+const CARD_H: f64 = 168.0;
+const GAP: f64 = 40.0;
+const NOTE_COLORS: &[&str] = &[
+    "black",
+    "grey",
+    "light-violet",
+    "violet",
+    "blue",
+    "light-blue",
+    "yellow",
+    "orange",
+    "green",
+    "light-green",
+    "light-red",
+    "red",
+    "white",
+];
+
+/// A shape's page bounds (x, y, w, h), from its own size or the default
+/// note size.
+fn bounds(record: &Json) -> Option<(f64, f64, f64, f64)> {
+    if record["typeName"] != "shape" {
+        return None;
+    }
+    let props = &record["props"];
+    let scale = props["scale"].as_f64().unwrap_or(1.0);
+    let w = props["w"].as_f64().unwrap_or(NOTE_SIZE * scale);
+    let h = props["h"]
+        .as_f64()
+        .unwrap_or((NOTE_SIZE + props["growY"].as_f64().unwrap_or(0.0)) * scale);
+    Some((record["x"].as_f64()?, record["y"].as_f64()?, w, h))
+}
+
+/// Text as canvas rich text: one paragraph per line.
+fn rich_text(text: &str) -> Json {
+    let paragraphs: Vec<Json> = text
+        .split('\n')
+        .map(|line| {
+            if line.is_empty() {
+                json!({ "type": "paragraph" })
+            } else {
+                json!({ "type": "paragraph", "content": [{ "type": "text", "text": line }] })
+            }
+        })
+        .collect();
+    json!({ "type": "doc", "content": paragraphs })
+}
+
 pub(crate) fn is_table(attrs: &Attrs) -> bool {
     s(attrs, LAYOUT).as_deref() == Some("table")
 }
@@ -92,6 +143,12 @@ impl App {
                 continue;
             }
             let mut entry = json!({ "id": key, "kind": record["type"] });
+            if let Some((x, y, w, h)) = bounds(&record) {
+                entry["x"] = json!(x.round());
+                entry["y"] = json!(y.round());
+                entry["w"] = json!(w.round());
+                entry["h"] = json!(h.round());
+            }
             if let Some(text) = s(&a, TEXT) {
                 entry["text"] = json!(text);
             }
@@ -223,5 +280,103 @@ impl App {
             changes,
             json!({ "id": id, "put": puts.len(), "removed": removed }),
         ))
+    }
+}
+
+impl App {
+    /// Add notes and corpus cards described in plain terms; the server
+    /// writes canvas records the table accepts.
+    pub async fn plan_add_to_table(&self, id: &str, args: &Json) -> Result<Plan> {
+        self.table_attrs(id).await?;
+        let items = args
+            .get("items")
+            .and_then(Json::as_array)
+            .filter(|items| !items.is_empty())
+            .ok_or_else(|| {
+                anyhow!("give items: a list of notes ({{text}}) or cards ({{target}})")
+            })?;
+        let mut placed: Vec<Json> = Vec::new();
+        for (_, _, a) in self.table_shapes(id).await? {
+            if let Some(record) = s(&a, SHAPE_RECORD).and_then(|r| serde_json::from_str(&r).ok()) {
+                placed.push(record);
+            }
+        }
+        let mut top = placed
+            .iter()
+            .filter_map(|r| r["index"].as_str())
+            .max()
+            .map(str::to_owned);
+        let content: Vec<_> = placed.iter().filter_map(bounds).collect();
+        let mut cursor = content.iter().map(|b| b.0).reduce(f64::min).unwrap_or(0.0);
+        let row = content
+            .iter()
+            .map(|b| b.1 + b.3)
+            .reduce(f64::max)
+            .map_or(0.0, |bottom| bottom + 2.0 * GAP);
+        let mut records = Vec::new();
+        let mut ids = Vec::new();
+        for (n, item) in items.iter().enumerate() {
+            let what = format!("item {}", n + 1);
+            let target = item.get("target").and_then(Json::as_str);
+            let text = item.get("text").and_then(Json::as_str);
+            let (w, h) = match (target, text) {
+                (Some(_), _) => (CARD_W, CARD_H),
+                (None, Some(_)) => (NOTE_SIZE, NOTE_SIZE),
+                (None, None) => bail!("{what}: give text for a note or target for a card"),
+            };
+            let (x, y) = match (
+                item.get("x").and_then(Json::as_f64),
+                item.get("y").and_then(Json::as_f64),
+                item.get("near").and_then(Json::as_str),
+            ) {
+                (Some(x), Some(y), _) => (x, y),
+                (_, _, Some(near)) => {
+                    let (nx, ny, nw, _) = placed
+                        .iter()
+                        .find(|r| r["id"] == near)
+                        .and_then(bounds)
+                        .ok_or_else(|| anyhow!("{what}: no shape {near} on this table"))?;
+                    (nx + nw + GAP, ny)
+                }
+                _ => {
+                    let at = (cursor, row);
+                    cursor += w + GAP;
+                    at
+                }
+            };
+            let index = match &top {
+                Some(index) => format!("{index}V"),
+                None => "a1".to_owned(),
+            };
+            top = Some(index.clone());
+            let key = format!("shape:{}", new_id());
+            let props = if let Some(target) = target {
+                json!({ "w": w, "h": h, "target": target })
+            } else {
+                let color = item.get("color").and_then(Json::as_str).unwrap_or("black");
+                if !NOTE_COLORS.contains(&color) {
+                    bail!("{what}: color must be one of {}", NOTE_COLORS.join(", "));
+                }
+                json!({
+                    "align": "middle", "color": color, "font": "draw", "fontSizeAdjustment": 1,
+                    "growY": 0, "labelColor": "black", "richText": rich_text(text.unwrap_or_default()),
+                    "scale": 1, "size": "m", "textLastEditedBy": null, "url": "",
+                    "verticalAlign": "middle",
+                })
+            };
+            let record = json!({
+                "id": key, "typeName": "shape", "type": if target.is_some() { "ref" } else { "note" },
+                "parentId": "page:page", "index": index, "x": x, "y": y, "rotation": 0,
+                "isLocked": false, "opacity": 1, "meta": {}, "props": props,
+            });
+            placed.push(record.clone());
+            records.push(record);
+            ids.push(key);
+        }
+        let mut plan = self
+            .plan_table_records(id, &json!({ "put": records }), true)
+            .await?;
+        plan.result = json!({ "id": id, "ids": ids });
+        Ok(plan)
     }
 }
