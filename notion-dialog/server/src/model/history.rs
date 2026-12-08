@@ -83,8 +83,14 @@ impl App {
         let board = super::board::is_board(&self.attrs(id).await?);
         let history = self.store.block_history().await?;
         let mut edges: HashMap<String, Vec<String>> = HashMap::new();
+        let mut subpages = HashSet::new();
         for (_, record) in history.iter() {
             let claim = record.claim();
+            if claim.the.as_str() == TYPE
+                && matches!(&claim.is, Value::String(kind) if kind == "page" || kind == "database")
+            {
+                subpages.insert(id_of(&claim.of));
+            }
             if claim.the.as_str() == PARENT
                 && let Value::Entity(parent) = &claim.is
             {
@@ -96,8 +102,9 @@ impl App {
         }
         let mut relevant = HashSet::new();
         let mut pending = vec![id.to_owned()];
+        // A page's body shows a child page as a link, not its content.
         while let Some(node) = pending.pop() {
-            if relevant.insert(node.clone()) {
+            if relevant.insert(node.clone()) && (node == id || !subpages.contains(&node)) {
                 pending.extend(edges.remove(&node).unwrap_or_default());
             }
         }
