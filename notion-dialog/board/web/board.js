@@ -602,8 +602,12 @@ export function mountBoard(root, host) {
     target.addEventListener('blur', endEdit, { once: true });
   }
 
-  function endEdit() {
+  function endEdit(e) {
     if (!editing) return;
+    // Esc ends an edit without focusing anything; keep the board's keys working.
+    if (!e?.relatedTarget && root.isConnected) setTimeout(() => {
+      if (document.activeElement === document.body) viewport.focus({ preventScroll: true });
+    });
     const { id, target, before } = editing;
     editing = null;
     target.contentEditable = 'false';

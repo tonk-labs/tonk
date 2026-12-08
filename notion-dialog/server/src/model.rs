@@ -716,7 +716,8 @@ impl App {
 
     pub async fn sidebar(&self) -> Result<Json> {
         let ws = self.store.attrs(WORKSPACE).await?;
-        let pages = self.page_tree(WORKSPACE, 0).await?;
+        let index = self.tree_index().await?;
+        let pages = self.page_tree(&index, WORKSPACE, 0).await?;
         let mut favorites: Vec<(i64, Json)> = Vec::new();
         for (id, value) in self.store.scan(FAVORITE).await? {
             if self.is_hidden(&id).await? {
@@ -728,7 +729,7 @@ impl App {
                 _ => 0,
             };
             let mut summary = Self::summary(&id, &attrs);
-            summary["children"] = json!(self.page_tree(&id, 0).await?);
+            summary["children"] = json!(self.page_tree(&index, &id, 0).await?);
             favorites.push((at, summary));
         }
         favorites.sort_by_key(|(at, _)| *at);
@@ -742,15 +743,68 @@ impl App {
         }))
     }
 
+    /// For each parent, its children that are pages or databases or hold
+    /// one (a page inside a toggle): the only ones the sidebar's tree goes
+    /// through. Two scans, rather than reading every block of every page.
+    async fn tree_index(&self) -> Result<HashMap<String, Vec<String>>> {
+        let parent: HashMap<String, String> = self
+            .store
+            .scan(PARENT)
+            .await?
+            .into_iter()
+            .filter_map(|(id, v)| match v {
+                Value::Entity(e) => Some((id, crate::store::id_of(&e))),
+                _ => None,
+            })
+            .collect();
+        let mut keep = HashSet::new();
+        for (id, kind) in self.store.scan(TYPE).await? {
+            if !matches!(&kind, Value::String(k) if k == "page" || k == "database") {
+                continue;
+            }
+            let mut cur = id;
+            while keep.insert(cur.clone()) {
+                match parent.get(&cur) {
+                    Some(p) => cur = p.clone(),
+                    None => break,
+                }
+            }
+        }
+        let mut kids: HashMap<String, Vec<String>> = HashMap::new();
+        for id in keep {
+            if let Some(p) = parent.get(&id) {
+                kids.entry(p.clone()).or_default().push(id);
+            }
+        }
+        Ok(kids)
+    }
+
     /// Pages and databases under `parent`, nested. Rows of a database
     /// are left out, as the sidebar leaves them out.
-    fn page_tree<'a>(&'a self, parent: &'a str, depth: usize) -> BoxFuture<'a, Result<Vec<Json>>> {
+    fn page_tree<'a>(
+        &'a self,
+        index: &'a HashMap<String, Vec<String>>,
+        parent: &'a str,
+        depth: usize,
+    ) -> BoxFuture<'a, Result<Vec<Json>>> {
         Box::pin(async move {
             if depth > 24 {
                 return Ok(Vec::new());
             }
+            let mut children = Vec::new();
+            for id in index.get(parent).into_iter().flatten() {
+                let attrs = self.store.attrs(id).await?;
+                if attrs.contains_key(TYPE) && !b(&attrs, TRASHED) {
+                    children.push((id.clone(), attrs));
+                }
+            }
+            children.sort_by(|a, b| {
+                let ka = s(&a.1, ORDER).unwrap_or_default();
+                let kb = s(&b.1, ORDER).unwrap_or_default();
+                ka.cmp(&kb).then(a.0.cmp(&b.0))
+            });
             let mut out = Vec::new();
-            for (id, attrs) in self.live_children(parent).await? {
+            for (id, attrs) in children {
                 let kind = s(&attrs, TYPE).unwrap_or_default();
                 if kind != "page" && kind != "database" {
                     // Pages nested inside blocks (a toggle) still count.
@@ -758,7 +812,7 @@ impl App {
                         kind.as_str(),
                         "divider" | "image" | "bookmark" | "code" | "shape" | "board_item"
                     ) {
-                        out.extend(self.page_tree(&id, depth + 1).await?);
+                        out.extend(self.page_tree(index, &id, depth + 1).await?);
                     }
                     continue;
                 }
@@ -767,7 +821,7 @@ impl App {
                     if kind == "database" || table::is_table(&attrs) || board::is_board(&attrs) {
                         json!([])
                     } else {
-                        json!(self.page_tree(&id, depth + 1).await?)
+                        json!(self.page_tree(index, &id, depth + 1).await?)
                     };
                 out.push(summary);
             }

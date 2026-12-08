@@ -78,10 +78,10 @@ onChange((ev) => {
   refreshTimer = setTimeout(refreshAll, 120);
 });
 
+// The sidebar reads the whole workspace, which is slow on a big one; the
+// page does not wait for it.
 async function refreshAll() {
-  await refreshSidebar();
-  await main?.refresh();
-  await peekView()?.refresh();
+  await Promise.all([refreshSidebar(), main?.refresh(), peekView()?.refresh()]);
 }
 
 async function undoRedo(kind) {
