@@ -1,6 +1,6 @@
 # Automerge text for notion-dialog blocks
 
-**Status: Exploring.**
+**Status: Building.** Cached Automerge chosen; reducing its storage and memory.
 
 ## The question
 
@@ -40,12 +40,18 @@ pays per commit, so it stays a modest multiple of the current store:
 
 ## Measured against
 
-`main` of notion-dialog as it is: `plain`, the whole text, last writer
-wins. Every variant is a setting of one build:
+`plain-matched`: the plain store (`main`'s whole-text, last-writer-wins
+`notion.block/text`) replaying, save by save, the exact merged text a
+merging variant produced, so it keeps the same text and merges nothing.
+Changed from `plain` on 2026-12-09 by Jack, after the second sitting
+showed dialog's commit grows with the stored text and `plain`, which loses
+text, was the cheaper for it (journal, 2026-12-09). Every variant is a
+setting of one build:
 
 | variant | text is | a save with a stale base |
 |---|---|---|
 | `plain` | `notion.block/text`, last writer wins (main) | overwrites |
+| `plain-matched` | `plain`, replaying a merging run's merged texts | (merges nothing) |
 | `rebase` | `notion.block/text`; the save carries the text it started from | three-way merge of characters against the current text, no new storage |
 | `am-changes` | an Automerge document per block; each change is one fact, the text a projection | merged at its heads |
 | `am-doc` | an Automerge document per block, its whole saved bytes one fact, overwritten each save; the text a projection | merged at its heads |
@@ -60,20 +66,20 @@ All of, on the matched workloads in `evaluation.md`, release build:
 
 - **No lost characters:** every inserted marker present at the end of the
   `review` and `typing` workloads (100%).
-- **Save p95 on the busiest paragraph at day ten** at most 3x `plain`, and
+- **Save p95 on the busiest paragraph at day ten** at most 3x `plain-matched`, and
   under 50 ms.
-- **Store growth at day ten** at most 1.5x `plain`.
+- **Store growth at day ten** at most 1.5x `plain-matched`.
 - **Page open (`get_page`), warm and after reopening the store,** within
-  1.25x `plain`; **version history** within 1.5x.
+  1.25x `plain-matched`; **version history** within 1.5x.
 
 ## Failure
 
 Any of:
 
 - characters lost by an Automerge variant (a correctness bug, not a cost);
-- save p95 on the busiest paragraph above 10x `plain` or above 200 ms;
-- store growth above 3x `plain`;
-- page open above 2x `plain`.
+- save p95 on the busiest paragraph above 10x `plain-matched` or above 200 ms;
+- store growth above 3x `plain-matched`;
+- page open above 2x `plain-matched`.
 
 ## The middle
 

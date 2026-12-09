@@ -2,7 +2,7 @@
 
 ## Where things stand
 
-**Exploring.** Seven variants measured on three workloads, three
+**Building.** Cached Automerge chosen against `plain-matched`. Seven variants measured on three workloads, three
 interleaved runs each ([first sitting](results/2026-12-09.md),
 [second](results/2026-12-09-cache.md)). Every merging variant kept every
 marker. Profiling showed the Automerge save growing on two costs: rebuilding
@@ -219,6 +219,18 @@ bar against `plain-matched`. The choice is whether the exact history of
 concurrent edits is worth about twice the store and the cache's memory.
 
 Commits: `e20f95f9c9`.
+
+## 2026-12-09 — Decision: baseline and direction
+
+**Question.** Which baseline the bars mean, and which variant to pursue.
+
+**Decision.** Jack: the bars are judged against `plain-matched`, since
+`plain`'s cheapness comes from losing text; continue with cached
+Automerge, and look for ways to reduce its storage and memory. The topic
+moves to **Building**. Against `plain-matched` the open misses are store
+growth (am-changes+cache 1.85x to 2.29x against 1.5x), memory (2.0x to
+3.0x, no bar) and, on the uniform workload, page open after reopening
+(2.06x against the 2x failure bar, 1.66 ms).
 
 ## How to reproduce
 
