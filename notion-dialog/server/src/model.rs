@@ -768,6 +768,10 @@ impl App {
             "edited": int(&attrs, EDITED),
             "breadcrumbs": breadcrumbs,
         });
+        // The version the title is, for a rename typed against it to name.
+        if let Some(heads) = s(&attrs, crate::text::HEADS) {
+            page["heads"] = json!(heads);
+        }
         if kind != "page" && kind != "database" {
             page["container"] = json!(self.container(id).await?);
         }

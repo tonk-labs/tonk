@@ -162,6 +162,7 @@ pub fn catalog() -> Vec<Command> {
     let page_fields = json!({
         "id": id("Page or database id."),
         "title": { "type": "string" },
+        "base": { "type": "string", "description": "The version `title` was typed against: `heads` from get_page, or from an earlier answer. Others' renames since are kept; the answer carries the merged title as `text`, `heads` and `merged_heads`, as update_block's do." },
         "icon": { "type": ["string", "null"], "description": "Emoji, or null to remove." },
         "cover": { "type": ["string", "null"], "description": "Image URL or gradient name, or null to remove." },
         "cover_position": { "type": "number", "description": "Vertical focus of the cover, 0-100." },
@@ -442,7 +443,7 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
             let mut result = app.apply(name, plan).await?;
             // A text save answers the version it made, for the next save to
             // be typed against.
-            if name == "update_block"
+            if (name == "update_block" || name == "update_page")
                 && result.get("heads").is_none()
                 && (args.get("text").is_some() || args.get("title").is_some())
                 && let Some(id) = args.get("id").and_then(Json::as_str)
@@ -1065,6 +1066,39 @@ mod tests {
         save("Then the quick brown fox").await;
         let b = save("The quick brown fox jumped").await;
         assert_eq!(b["text"], json!("Then the quick brown fox jumped"));
+    }
+
+    #[tokio::test]
+    async fn it_merges_two_writers_renaming_one_page() {
+        let app = app().await;
+        run(
+            &app,
+            "create_page",
+            json!({"id":"doc","title":"Weekly notes","blocks":[]}),
+        )
+        .await
+        .unwrap();
+        let page = run(&app, "get_page", json!({"id":"doc"})).await.unwrap();
+        let read = page["heads"].clone();
+        assert!(read.is_string(), "{page}");
+        let rename = async |title: &str, base: &Json| {
+            run(
+                &app,
+                "update_page",
+                json!({"id":"doc","title":title,"base":base}),
+            )
+            .await
+            .unwrap()
+        };
+        rename("Weekly team notes", &read).await;
+        let b = rename("Weekly notes, draft", &read).await;
+        assert_eq!(b["text"], json!("Weekly team notes, draft"));
+        assert!(
+            b["heads"].is_string() && b["merged_heads"].is_string(),
+            "{b}"
+        );
+        let next = rename("Weekly team notes, draft 2", &b["merged_heads"]).await;
+        assert_eq!(next["text"], json!("Weekly team notes, draft 2"));
     }
 
     #[tokio::test]
