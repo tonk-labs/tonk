@@ -1,16 +1,28 @@
 // The UI talks to the server only through the command set that MCP
 // exposes too: POST /api/<command> with the same arguments.
 
+import { resume } from './identity.js';
+
 export const clientId = 'web-' + Math.random().toString(36).slice(2, 10);
+
+// A session lasts hours; this browser's device key starts another
+// without a passkey. One attempt at a time, shared by every caller.
+let resuming = null;
+export function reauthenticate() {
+  resuming ??= resume().finally(() => { setTimeout(() => { resuming = null; }, 1000); });
+  return resuming;
+}
 
 export class ApiError extends Error {}
 
 export async function call(command, args = {}) {
-  const res = await fetch(`/api/${command}`, {
+  const send = () => fetch(`/api/${command}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-client': clientId },
     body: JSON.stringify(args),
   });
+  let res = await send();
+  if (res.status === 401 && await reauthenticate()) res = await send();
   if (res.status === 401) document.dispatchEvent(new CustomEvent('signed-out'));
   let body;
   try {
@@ -170,7 +182,14 @@ export function connectEvents(onStatus) {
     if (opened) for (const fn of listeners) fn({ command: 'reconnect' });
     opened = true;
   };
-  source.onerror = () => onStatus?.(false);
+  source.onerror = async () => {
+    onStatus?.(false);
+    // A refused stream (an ended session) is not retried by the browser.
+    if (source.readyState !== EventSource.CLOSED) return;
+    const signedIn = await reauthenticate();
+    if (signedIn === false) document.dispatchEvent(new CustomEvent('signed-out'));
+    else setTimeout(() => connectEvents(onStatus), signedIn ? 0 : 3000);
+  };
   source.onmessage = (e) => {
     let msg;
     try { msg = JSON.parse(e.data); } catch { return; }

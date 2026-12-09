@@ -116,21 +116,6 @@ impl App {
         Ok(())
     }
 
-    /// The current people, oldest first.
-    pub async fn people(&self) -> Result<Vec<Member>> {
-        let mut out = Vec::new();
-        for (id, _) in self.store.scan(MEMBER_NAME).await? {
-            if let Some(m) = self.member(&id).await?
-                && m.kind == Kind::Person
-            {
-                let joined = int(&self.store.attrs(&id).await?, MEMBER_JOINED).unwrap_or(0);
-                out.push((joined, m));
-            }
-        }
-        out.sort_by_key(|(joined, _)| *joined);
-        Ok(out.into_iter().map(|(_, m)| m).collect())
-    }
-
     /// Every member, removed ones included, so old changes keep a name.
     pub async fn list_members(&self) -> Result<Json> {
         let mut out = Vec::new();

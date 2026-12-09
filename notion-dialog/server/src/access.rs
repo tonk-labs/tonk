@@ -90,15 +90,6 @@ impl Level {
         }
     }
 
-    pub fn parse(text: &str) -> Option<Level> {
-        match text {
-            "read" => Some(Level::Read),
-            "write" => Some(Level::Write),
-            "admin" => Some(Level::Admin),
-            _ => None,
-        }
-    }
-
     pub fn as_str(self) -> &'static str {
         match self {
             Level::Read => "read",
@@ -199,6 +190,30 @@ pub struct ClaimPlan {
     pub attach: Option<String>,
     pub owner: bool,
     claim: Arc<Dlg>,
+}
+
+impl Grant {
+    /// A grant of `kind` for `member`, delegated under `parent`; `add`
+    /// fills in the delegation.
+    fn under(kind: Kind, member: &str, parent: &str) -> Self {
+        Self {
+            kind,
+            member: member.to_string(),
+            delegation: String::new(),
+            parent: Some(parent.to_string()),
+            issued: now_ms(),
+            label: None,
+            invite: None,
+            revoked: None,
+        }
+    }
+}
+
+impl ClaimPlan {
+    /// The account the claim is for.
+    pub fn account(&self) -> String {
+        self.claim.audience().to_string()
+    }
 }
 
 struct Inner {
@@ -313,11 +328,6 @@ pub fn verify_signed(did: &str, signature: &str, context: &str, fields: &[&str])
         &ed25519_dalek::Signature::from_bytes(&bytes),
     )
     .map_err(|_| anyhow!("the signature does not verify"))
-}
-
-fn ts(ms: i128) -> Option<Timestamp> {
-    let secs = u64::try_from(ms / 1000).ok()?;
-    Timestamp::new(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).ok()
 }
 
 impl Inner {
@@ -651,40 +661,28 @@ impl Access {
         Ok(cid)
     }
 
-    /// Record a grant delegated under `parent`, after checking the chain
-    /// it makes.
+    /// Record `grant`, whose delegation is `d`, after checking the chain
+    /// it makes under its parent.
     async fn add(
         &self,
         inner: &mut Inner,
-        kind: Kind,
-        member: &str,
-        parent: &str,
         d: Dlg,
-        label: Option<String>,
-        invite: Option<InviteInfo>,
+        mut grant: Grant,
     ) -> Result<(String, Level, Option<i128>)> {
         let cid = d.to_cid().to_string();
         let d = Arc::new(d);
-        let mut chain = inner.chain(parent)?;
+        let parent = grant
+            .parent
+            .clone()
+            .expect("a delegated grant has a parent");
+        let chain = inner.chain(&parent)?;
         let (level, expires) = self.verify(inner, &chain, Some(&d)).await?;
         if !inner.state.grants.contains_key(&cid) {
-            inner.state.grants.insert(
-                cid.clone(),
-                Grant {
-                    kind,
-                    member: member.to_string(),
-                    delegation: encode(d.encoded()),
-                    parent: Some(parent.to_string()),
-                    issued: now_ms(),
-                    label,
-                    invite,
-                    revoked: None,
-                },
-            );
+            grant.delegation = encode(d.encoded());
+            inner.state.grants.insert(cid.clone(), grant);
             inner.parsed.insert(cid.clone(), d);
             self.save(&inner.state)?;
         }
-        chain.push(cid.clone());
         Ok((cid, level, expires))
     }
 
@@ -714,8 +712,11 @@ impl Access {
                 "the delegation is not to this device"
             );
             let (parent, member) = self.membership(&mut inner, d.issuer().as_str()).await?;
-            self.add(&mut inner, Kind::Device, &member, &parent, d, label, None)
-                .await?;
+            let grant = Grant {
+                label,
+                ..Grant::under(Kind::Device, &member, &parent)
+            };
+            self.add(&mut inner, d, grant).await?;
         }
         let cid = inner
             .grants_to(Kind::Device, device)
@@ -819,17 +820,11 @@ impl Access {
         );
         let mut inner = self.inner.lock().await;
         let parent = caller.chain[0].clone();
-        let (cid, level, _) = self
-            .add(
-                &mut inner,
-                Kind::Agent,
-                member,
-                &parent,
-                d,
-                Some(name.to_string()),
-                None,
-            )
-            .await?;
+        let grant = Grant {
+            label: Some(name.to_string()),
+            ..Grant::under(Kind::Agent, member, &parent)
+        };
+        let (cid, level, _) = self.add(&mut inner, d, grant).await?;
         if level == Level::Admin {
             inner.state.grants.remove(&cid);
             self.save(&inner.state)?;
@@ -863,21 +858,15 @@ impl Access {
         ensure!(d.expiration().is_some(), "an invite must expire");
         let mut inner = self.inner.lock().await;
         let parent = caller.chain.last().cloned().expect("a session has a chain");
-        let (cid, level, _) = self
-            .add(
-                &mut inner,
-                Kind::Invite,
-                &caller.member,
-                &parent,
-                d,
-                None,
-                Some(InviteInfo {
-                    name: name.to_string(),
-                    attach,
-                    claimed: None,
-                }),
-            )
-            .await?;
+        let grant = Grant {
+            invite: Some(InviteInfo {
+                name: name.to_string(),
+                attach,
+                claimed: None,
+            }),
+            ..Grant::under(Kind::Invite, &caller.member, &parent)
+        };
+        let (cid, level, _) = self.add(&mut inner, d, grant).await?;
         Ok((cid, level))
     }
 

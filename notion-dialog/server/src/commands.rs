@@ -470,7 +470,7 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
     }
 }
 
-fn is_read(name: &str) -> bool {
+pub fn is_read(name: &str) -> bool {
     catalog().iter().any(|c| c.name == name && c.read_only)
 }
 
