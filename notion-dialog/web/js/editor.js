@@ -1099,10 +1099,14 @@ export class Editor {
   mergeInto(into, from) {
     const intoT = this.txtEl(into.id);
     const offset = intoT ? textLength(intoT) : 0;
-    into.text = into.type === 'code' ? (into.text || '') + plainOf(from.text) : (into.text || '') + (from.text || '');
+    const code = into.type === 'code';
+    into.text = code ? (into.text || '') + plainOf(from.text) : (into.text || '') + (from.text || '');
     const loc = this.locate(from.id);
     const kids = [...(from.children || [])];
-    const cmds = [['update_block', { id: into.id, text: into.text }]];
+    // Naming the joined text lets the server keep what others typed in it
+    // that this tab has not seen yet.
+    const join = code ? {} : { join: { id: from.id, text: from.text || '' } };
+    const cmds = [['update_block', { id: into.id, text: into.text, ...join }]];
     kids.forEach((k, i) => this.moveLocal(k.id, loc.parent, loc.index + 1 + i));
     if (kids.length) cmds.push(['move_blocks', { ids: kids.map((k) => k.id), parent: loc.parent, after: from.id }]);
     this.removeLocal(from.id);

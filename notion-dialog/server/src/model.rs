@@ -1464,11 +1464,17 @@ impl App {
             match args.get(key) {
                 Some(Json::String(v)) => {
                     changes.push(if key == "text" || key == "title" {
-                        let (text, heads) = self.merged_text(id, &attrs, v, args).await?;
-                        own_heads = heads;
+                        let (mut text, mut heads) = self.merged_text(id, &attrs, v, args).await?;
                         if args.get("base").is_some() || args.get("base_text").is_some() {
                             merged = Some(text.clone());
                         }
+                        if let Some(join) = args.get("join")
+                            && let Some((joined, at)) = self.joined_text(&text, join).await?
+                        {
+                            (text, heads) = self.retyped(id, &text, &joined, at, heads).await?;
+                            merged = Some(text.clone());
+                        }
+                        own_heads = heads;
                         set(id, attr, Value::String(text))?
                     } else {
                         str_or_unset(id, attr, v)?
@@ -1524,6 +1530,46 @@ impl App {
             plan.coalesce = Some(format!("text:{id}"));
         }
         Ok(plan)
+    }
+
+    /// For a save that appends the block `join.id` (being joined onto this
+    /// one) as `join.text`, the text that block holds now and where it
+    /// starts in `text`, when others typed in it since this writer read it.
+    async fn joined_text(&self, text: &str, join: &Json) -> Result<Option<(String, usize)>> {
+        let from = join
+            .get("id")
+            .and_then(Json::as_str)
+            .ok_or_else(|| anyhow!("join needs the id of the block being joined"))?;
+        let seen = join
+            .get("text")
+            .and_then(Json::as_str)
+            .ok_or_else(|| anyhow!("join needs the text it appends"))?;
+        let now = s(&self.exists(from).await?, TEXT).unwrap_or_default();
+        if now == seen || !text.ends_with(seen) {
+            return Ok(None);
+        }
+        Ok(Some((now, text.len() - seen.len())))
+    }
+
+    /// `text` with what follows `at` replaced by `joined`, saved on the
+    /// version `text` is: a writer's next save of the block is typed on it.
+    async fn retyped(
+        &self,
+        id: &str,
+        text: &str,
+        joined: &str,
+        at: usize,
+        heads: Option<(String, String)>,
+    ) -> Result<(String, Option<(String, String)>)> {
+        let retyped = format!("{}{joined}", &text[..at]);
+        let Some((_, merged)) = heads else {
+            return Ok((retyped, None));
+        };
+        let saved = self
+            .store
+            .merge_text(id, &crate::text::parse_heads(&merged)?, &retyped)
+            .await?;
+        Ok((saved.text, Some((saved.heads.clone(), saved.heads))))
     }
 
     /// The text to store for a save of `text`: merged with what others

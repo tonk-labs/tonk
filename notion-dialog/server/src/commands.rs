@@ -217,6 +217,7 @@ pub fn catalog() -> Vec<Command> {
                 "type": { "type": "string", "enum": BLOCK_TYPES.iter().filter(|t| **t != "database").collect::<Vec<_>>() },
                 "text": { "type": "string", "description": "Inline markdown." },
                 "base": { "type": "string", "description": "The version `text` was typed against: `heads` from get_page, or from an earlier update_block answer; \"\" for a block get_page gave no heads. Others' edits since are kept. The answer carries the merged `text`, `heads` (the version of the text sent) and `merged_heads` (the version of the merged text): send `merged_heads` next if you show the merged text, `heads` if you do not. Without base, `text` replaces what is there." },
+                "join": { "type": "object", "properties": { "id": { "type": "string" }, "text": { "type": "string" } }, "required": ["id", "text"], "description": "When `text` ends with another block's text because that block is being joined onto this one (and deleted after): its id, and its text as it was read. If others typed in it since, `text` gets what it holds now and the answer carries the merged `text`." },
                 "checked": { "type": "boolean" },
                 "language": { "type": "string" },
                 "icon": { "type": ["string", "null"] },
@@ -1961,6 +1962,48 @@ mod tests {
         // Typing after the redo, then undoing again, still keeps the agent's.
         as_member(&app, &ada.id, "undo", json!({})).await;
         assert_eq!(text_of(&app).await, "Then the quick brown fox");
+    }
+
+    #[tokio::test]
+    async fn it_keeps_typing_this_writer_had_not_seen_in_a_paragraph_it_joins() {
+        let app = app().await;
+        run(
+            &app,
+            "create_page",
+            json!({"id":"doc","title":"Doc","blocks":[
+            {"id":"one","type":"paragraph","text":"Hello "},
+            {"id":"two","type":"paragraph","text":"world"}]}),
+        )
+        .await
+        .unwrap();
+        let page = run(&app, "get_page", json!({"id":"doc"})).await.unwrap();
+        let (one, two) = (&page["blocks"][0]["heads"], &page["blocks"][1]["heads"]);
+        // Another writer types in the second paragraph...
+        run(
+            &app,
+            "update_block",
+            json!({"id":"two","text":"brave world","base":two}),
+        )
+        .await
+        .unwrap();
+        // ...while this one, not having seen it, joins it onto the first.
+        let joined = run(
+            &app,
+            "batch",
+            json!({"commands":[
+            {"command":"update_block","args":{"id":"one","text":"Hello world","base":one,
+                "join":{"id":"two","text":"world"}}},
+            {"command":"delete_blocks","args":{"ids":["two"]}}]}),
+        )
+        .await
+        .unwrap();
+        let page = run(&app, "get_page", json!({"id":"doc"})).await.unwrap();
+        assert_eq!(page["blocks"].as_array().unwrap().len(), 1);
+        assert_eq!(page["blocks"][0]["text"], "Hello brave world");
+        // The joining writer is shown it, at the version it is.
+        let answer = &joined["results"][0];
+        assert_eq!(answer["text"], "Hello brave world");
+        assert_eq!(answer["merged_heads"], page["blocks"][0]["heads"]);
     }
 
     #[tokio::test]
