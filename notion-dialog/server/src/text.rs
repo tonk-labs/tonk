@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::str::FromStr;
 
 use anyhow::{Context, Result, anyhow};
-use automerge::transaction::Transactable as _;
+use automerge::transaction::{CommitOptions, Transactable as _};
 use automerge::{
     ActorId, AutoCommit, Change as AmChange, ChangeHash, ObjId, ObjType, ROOT, ReadDoc,
 };
@@ -64,12 +64,17 @@ pub struct Doc {
 }
 
 impl Doc {
-    /// A new document holding `text`.
-    pub fn new(text: &str) -> Result<Self> {
-        let mut doc = AutoCommit::new();
+    /// A new document holding `text`, as `block`'s first change. Every
+    /// replica that starts `block` from the same text makes the same change,
+    /// so their documents share it; the actor and time are fixed for that.
+    /// Later edits are made under an actor of this document's own.
+    pub fn new(block: &str, text: &str) -> Result<Self> {
+        let mut doc = AutoCommit::new()
+            .with_actor(ActorId::from(format!("notion-dialog/{block}").into_bytes()));
         let obj = doc.put_object(ROOT, "text", ObjType::Text)?;
         doc.update_text(&obj, text)?;
-        doc.commit();
+        doc.commit_with(CommitOptions::default().with_time(0));
+        doc.set_actor(ActorId::random());
         Ok(Self {
             doc,
             text: obj,
@@ -199,7 +204,7 @@ fn three_way_inner(base: &str, theirs: &str, mine: &str) -> Result<String> {
     if base == mine {
         return Ok(theirs.to_owned());
     }
-    let mut doc = Doc::new(base)?;
+    let mut doc = Doc::new("", base)?;
     let mut fork = doc.doc.fork();
     fork.set_actor(ActorId::random());
     fork.update_text(&doc.text, mine)?;
@@ -249,5 +254,33 @@ pub fn bytes(value: Option<&Value>) -> Option<&[u8]> {
     match value {
         Some(Value::Bytes(b)) => Some(b),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_starts_a_block_the_same_way_on_every_replica() {
+        let mut a = Doc::new("para", "The quick brown fox").unwrap();
+        let mut b = Doc::new("para", "The quick brown fox").unwrap();
+        assert_eq!(a.doc.get_heads(), b.doc.get_heads());
+        // Another block with the same text starts with a change of its own,
+        // so the two never share a change entity.
+        let mut other = Doc::new("other", "The quick brown fox").unwrap();
+        assert_ne!(a.doc.get_heads(), other.doc.get_heads());
+    }
+
+    #[test]
+    fn it_keeps_both_replicas_edits_to_a_block_they_each_started() {
+        let mut a = Doc::new("para", "The quick brown fox").unwrap();
+        let mut b = Doc::new("para", "The quick brown fox").unwrap();
+        // Later edits are made under an actor of each replica's own.
+        assert_ne!(a.doc.get_actor(), b.doc.get_actor());
+        a.set("The quick brown fox jumped").unwrap();
+        b.set("The very quick brown fox").unwrap();
+        a.doc.merge(&mut b.doc).unwrap();
+        assert_eq!(a.text().unwrap(), "The very quick brown fox jumped");
     }
 }

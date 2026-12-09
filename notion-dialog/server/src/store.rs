@@ -413,8 +413,8 @@ impl Store {
             let doc = match doc {
                 Some(doc) => doc,
                 None => match attrs.get(crate::schema::TEXT) {
-                    Some(Value::String(text)) => Doc::new(text)?,
-                    _ => Doc::new("")?,
+                    Some(Value::String(text)) => Doc::new(id, text)?,
+                    _ => Doc::new(id, "")?,
                 },
             };
             docs.open.insert(id.to_owned(), doc);
