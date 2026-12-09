@@ -114,6 +114,18 @@ impl Doc {
         self.doc.get_heads()
     }
 
+    /// The text as it was at `heads`; no heads name the first change.
+    pub fn text_at(&mut self, heads: &[ChangeHash]) -> Result<String> {
+        let first;
+        let heads = if heads.is_empty() {
+            first = self.first_heads()?;
+            first.as_slice()
+        } else {
+            heads
+        };
+        Ok(self.doc.text_at(&self.text, heads)?)
+    }
+
     /// Replace the text at the current heads.
     pub fn set(&mut self, text: &str) -> Result<()> {
         if self.text()? != text {
@@ -170,7 +182,7 @@ impl Doc {
         own
     }
 
-    fn first_heads(&mut self) -> Result<Vec<ChangeHash>> {
+    pub fn first_heads(&mut self) -> Result<Vec<ChangeHash>> {
         let first = self.doc.get_changes(&[]);
         let first = first.first().context("document has no changes")?;
         Ok(vec![first.hash()])
@@ -262,6 +274,18 @@ pub mod profile {
 #[derive(Default)]
 pub struct Docs {
     pub open: HashMap<String, Doc>,
+    /// The text edits made since they were last taken, in order.
+    pub steps: Vec<Step>,
+}
+
+/// One edit to a block's text: the version it was typed on and the
+/// version it made, on the writer's own line. Undoing it makes the reverse
+/// edit on that line, so edits merged in since are kept.
+#[derive(Debug, Clone)]
+pub struct Step {
+    pub block: String,
+    pub before: Vec<ChangeHash>,
+    pub after: Vec<ChangeHash>,
 }
 
 pub fn bytes(value: Option<&Value>) -> Option<&[u8]> {

@@ -450,14 +450,65 @@ impl Store {
     ) -> Result<Merged> {
         let mut docs = self.docs.lock().await;
         let doc = self.open_doc(&mut docs, id, None).await?;
-        match doc.merge_at(base, text) {
-            Ok(own) => Ok(Merged {
+        let merged = (|| {
+            let before = if base.is_empty() {
+                doc.first_heads()?
+            } else {
+                base.to_vec()
+            };
+            let own = doc.merge_at(base, text)?;
+            let merged = Merged {
                 text: doc.text()?,
                 own: crate::text::heads_string(&own),
                 heads: crate::text::heads_string(&doc.heads()),
-            }),
+            };
+            Ok((merged, before, own))
+        })();
+        match merged {
+            Ok((merged, before, after)) => {
+                if before != after {
+                    docs.steps.push(crate::text::Step {
+                        block: id.to_owned(),
+                        before,
+                        after,
+                    });
+                }
+                Ok(merged)
+            }
             Err(e) => {
                 docs.open.remove(id);
+                Err(e)
+            }
+        }
+    }
+
+    /// The text edits made since they were last taken, in order.
+    pub async fn take_steps(&self) -> Vec<crate::text::Step> {
+        std::mem::take(&mut self.docs.lock().await.steps)
+    }
+
+    /// Make the reverse of `step` on its writer's line and merge it in.
+    /// Answers the block's merged text and the reverse as a step, which
+    /// undoes it in turn.
+    pub async fn reverse(&self, step: &crate::text::Step) -> Result<(String, crate::text::Step)> {
+        let mut docs = self.docs.lock().await;
+        let doc = self.open_doc(&mut docs, &step.block, None).await?;
+        let reversed = (|| {
+            let text = doc.text_at(&step.before)?;
+            let own = doc.merge_at(&step.after, &text)?;
+            Ok((doc.text()?, own))
+        })();
+        match reversed {
+            Ok((text, own)) => Ok((
+                text,
+                crate::text::Step {
+                    block: step.block.clone(),
+                    before: step.after.clone(),
+                    after: own,
+                },
+            )),
+            Err(e) => {
+                docs.open.remove(&step.block);
                 Err(e)
             }
         }
@@ -490,7 +541,17 @@ impl Store {
             }
             let id = id_of(e);
             let doc = self.open_doc(docs, &id, Some(text)).await?;
+            let before = doc.heads();
             crate::text::profile::time("commit_set", || doc.set(text))?;
+            let after = doc.heads();
+            if before != after {
+                docs.steps.push(crate::text::Step {
+                    block: id.clone(),
+                    before,
+                    after,
+                });
+            }
+            let doc = docs.open.get_mut(&id).expect("opened above");
             let new = crate::text::profile::time("changes", || doc.unpersisted());
             if new.is_empty() {
                 continue;

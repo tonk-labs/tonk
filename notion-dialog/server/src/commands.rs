@@ -332,7 +332,10 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
     let args = if args.is_null() { json!({}) } else { args };
     // Cover the entire read, guard evaluation and commit, including ordinary row writes.
     let _write = if !is_read(name) {
-        Some(app.command_gate.write().await)
+        let gate = app.command_gate.write().await;
+        // Text edits a failed write left behind are no one's to undo.
+        app.store.take_steps().await;
+        Some(gate)
     } else {
         None
     };
@@ -431,7 +434,8 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
                 forward.extend(f);
                 inverse.splice(0..0, i);
             }
-            app.record(forward, inverse, None).await;
+            let steps = app.store.take_steps().await;
+            app.record(forward, inverse, steps, None).await;
             app.notify("batch");
             Ok(json!({ "results": results }))
         }
@@ -1896,6 +1900,93 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(history["versions"][0]["author"]["name"], "Ada");
+    }
+
+    /// Two members typing in one paragraph, each save naming the version it
+    /// was typed on: `saves` are (member, text) in order, each typed on the
+    /// answer before it.
+    async fn type_in_turn(app: &App, saves: &[(&str, &str)]) -> String {
+        run(app, "create_page", json!({"id":"doc","title":"Doc","blocks":[{"id":"para","type":"paragraph","text":"The quick brown fox"}]}))
+            .await
+            .unwrap();
+        let page = run(app, "get_page", json!({"id":"doc"})).await.unwrap();
+        let mut heads = page["blocks"][0]["heads"].clone();
+        for (who, text) in saves {
+            let answer = as_member(
+                app,
+                who,
+                "update_block",
+                json!({"id":"para","text":text,"base":heads}),
+            )
+            .await;
+            heads = answer["merged_heads"]
+                .as_str()
+                .map_or(answer["heads"].clone(), |h| json!(h));
+        }
+        text_of(app).await
+    }
+
+    async fn text_of(app: &App) -> String {
+        let page = run(app, "get_page", json!({"id":"doc"})).await.unwrap();
+        page["blocks"][0]["text"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn it_undoes_and_redoes_a_members_typing_keeping_anothers() {
+        use crate::model::members::Kind;
+        let app = app().await;
+        let ada = app.add_member("Ada", Kind::Person, None).await.unwrap();
+        let bot = app
+            .add_member("Bot", Kind::Agent, Some(&ada.id))
+            .await
+            .unwrap();
+        let typed = type_in_turn(
+            &app,
+            &[
+                (&ada.id, "The quick brown fox jumped"),
+                (&bot.id, "Then the quick brown fox jumped"),
+            ],
+        )
+        .await;
+        assert_eq!(typed, "Then the quick brown fox jumped");
+
+        as_member(&app, &ada.id, "undo", json!({})).await;
+        assert_eq!(
+            text_of(&app).await,
+            "Then the quick brown fox",
+            "only Ada's word goes"
+        );
+        as_member(&app, &ada.id, "redo", json!({})).await;
+        assert_eq!(text_of(&app).await, "Then the quick brown fox jumped");
+        // Typing after the redo, then undoing again, still keeps the agent's.
+        as_member(&app, &ada.id, "undo", json!({})).await;
+        assert_eq!(text_of(&app).await, "Then the quick brown fox");
+    }
+
+    #[tokio::test]
+    async fn it_undoes_a_burst_of_typing_around_anothers_edit() {
+        use crate::model::members::Kind;
+        let app = app().await;
+        let ada = app.add_member("Ada", Kind::Person, None).await.unwrap();
+        let bot = app
+            .add_member("Bot", Kind::Agent, Some(&ada.id))
+            .await
+            .unwrap();
+        // Ada's two saves come within seconds, so they undo as one step.
+        let typed = type_in_turn(
+            &app,
+            &[
+                (&ada.id, "The quick brown fox jumped"),
+                (&bot.id, "Then the quick brown fox jumped"),
+                (&ada.id, "Then the quick brown fox jumped over"),
+            ],
+        )
+        .await;
+        assert_eq!(typed, "Then the quick brown fox jumped over");
+        as_member(&app, &ada.id, "undo", json!({})).await;
+        assert_eq!(text_of(&app).await, "Then the quick brown fox");
+        let nothing = as_member(&app, &ada.id, "undo", json!({})).await;
+        assert_eq!(nothing["undone"], false, "the burst was one step");
     }
 
     #[tokio::test]

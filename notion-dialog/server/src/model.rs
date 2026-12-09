@@ -284,6 +284,9 @@ struct UndoEntry {
     at: Instant,
     forward: Vec<Change>,
     inverse: Vec<Change>,
+    /// The text edits the step made, in order; undoing or redoing it
+    /// reverses them, so others' typing since is kept.
+    steps: Vec<crate::text::Step>,
 }
 
 /// One member's undo and redo steps.
@@ -412,6 +415,7 @@ impl App {
         &self,
         forward: Vec<Change>,
         inverse: Vec<Change>,
+        steps: Vec<crate::text::Step>,
         coalesce: Option<String>,
     ) {
         if forward.is_empty() {
@@ -429,6 +433,7 @@ impl App {
         if merge {
             let last = undo.last_mut().expect("checked above");
             last.forward.extend(forward);
+            last.steps.extend(steps);
             last.at = Instant::now();
         } else {
             undo.push(UndoEntry {
@@ -436,6 +441,7 @@ impl App {
                 at: Instant::now(),
                 forward,
                 inverse,
+                steps,
             });
             if undo.len() > 500 {
                 undo.remove(0);
@@ -449,8 +455,9 @@ impl App {
             return Ok(plan.result);
         }
         let (forward, inverse) = self.commit_plan(plan.changes).await?;
+        let steps = self.store.take_steps().await;
         self.notify_changes(command, &forward).await;
-        self.record(forward, inverse, plan.coalesce).await;
+        self.record(forward, inverse, steps, plan.coalesce).await;
         Ok(plan.result)
     }
 
@@ -544,10 +551,10 @@ impl App {
             .or_default()
             .0
             .pop();
-        let Some(entry) = entry else {
+        let Some(mut entry) = entry else {
             return Ok(json!({ "undone": false }));
         };
-        let changes = restamped(&entry.inverse);
+        let changes = self.reversing(&entry.inverse, &mut entry.steps).await?;
         self.store.commit(changes.clone()).await?;
         self.history
             .lock()
@@ -558,6 +565,37 @@ impl App {
             .push(entry);
         self.notify_changes("undo", &changes).await;
         Ok(json!({ "undone": true }))
+    }
+
+    /// `changes`, restamped, to undo or redo a step: each of its text edits
+    /// reversed on its own line and merged, so the texts keep what others
+    /// typed since; `steps` become the reverses, which the opposite
+    /// direction reverses in turn.
+    async fn reversing(
+        &self,
+        changes: &[Change],
+        steps: &mut Vec<crate::text::Step>,
+    ) -> Result<Vec<Change>> {
+        let mut texts = HashMap::new();
+        let mut reverses = Vec::with_capacity(steps.len());
+        for step in steps.iter().rev() {
+            let (text, reverse) = self.store.reverse(step).await?;
+            texts.insert(step.block.clone(), text);
+            reverses.push(reverse);
+        }
+        *steps = reverses;
+        Ok(restamped(changes)
+            .into_iter()
+            .map(|change| match change {
+                Change::Set(e, attr, _)
+                    if attr == TEXT && texts.contains_key(&crate::store::id_of(&e)) =>
+                {
+                    let text = texts[&crate::store::id_of(&e)].clone();
+                    Change::Set(e, attr, Value::String(text))
+                }
+                change => change,
+            })
+            .collect())
     }
 
     pub async fn redo(&self) -> Result<Json> {
@@ -572,7 +610,7 @@ impl App {
         let Some(mut entry) = entry else {
             return Ok(json!({ "redone": false }));
         };
-        let changes = restamped(&entry.forward);
+        let changes = self.reversing(&entry.forward, &mut entry.steps).await?;
         self.store.commit(changes.clone()).await?;
         entry.key = None;
         self.history
