@@ -79,7 +79,7 @@ writer's own line (the fork's heads, as tonk's `Written` does) passes.
 
 **Decision.** A save answers the heads of the writer's own line.
 
-Commits: `8a66ece960`.
+Commits: `93a690fb52`.
 
 ## 2026-12-09 — Smoke: day one of each workload, debug build
 
@@ -230,7 +230,7 @@ page-open-after-reopen failure bar (2.06x, 1.66 ms). `rebase` meets every
 bar against `plain-matched`. The choice is whether the exact history of
 concurrent edits is worth about twice the store and the cache's memory.
 
-Commits: `b64f005087`.
+Commits: `8fd282ce44`.
 
 ## 2026-12-09 — Decision: baseline and direction
 
@@ -272,7 +272,7 @@ plain's included; it is dialog's, not this topic's, to move.
 **Question.** How much each layout change saves, and what the version cache
 costs in memory and for what.
 
-**Method.** Settings of one build (commit `01ddb9ab1d`):
+**Method.** Settings of one build (commit `006afd13bb`):
 `NOTION_TEXT_HEADS=0` (no heads fact; a read opens the document for them),
 `NOTION_TEXT_CHANGES=prefixed` (change entities named after their block,
 so they sort beside it) or `=block` (changes as a many-valued attribute of
@@ -339,7 +339,7 @@ the whole-document layout bring cached Automerge's store and memory
 toward `plain-matched`, and at what cost elsewhere.
 
 **Method.** Fifty-four runs, six variants by three workloads by three
-interleaved rounds, commit `01ddb9ab1d`, `run3.sh`
+interleaved rounds, commit `006afd13bb`, `run3.sh`
 ([report](results/2026-12-09-reduce.md)).
 
 **Results.** Every Automerge run kept every marker. Against
@@ -391,7 +391,7 @@ A block's first change is now made under an actor named for the block at
 time zero, so two replicas starting the same block share it; with a
 random one, a test showed one replica's later edit lost on merging.
 
-Commits: `0c67b284e4`, `5eac154438`, `ff097c69b1`, `2651998663`. The
+Commits: `9c5ab03fe9`, `aa53808f2d`, `325f129d58`, `fe72bc7e5c`. The
 final build kept every marker on `review-concentrated` and `typing`, one
 run each (busy save p95 16.9 and 15.5 ms, peak RSS 277 and 327 MB).
 
@@ -429,7 +429,7 @@ split point through the merge. Renames that replace a whole value keep
 the last save; merging two whole rewrites character by character would
 give neither.
 
-Commits: `a2e26b307c`, `de90ee6f10`, `4284304b6b`.
+Commits: `d4a8d03ead`, `b0c2b70903`, `3dcacd6162`.
 
 ## How to reproduce
 
