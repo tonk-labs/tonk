@@ -2,19 +2,27 @@
 
 ## Where things stand
 
-**Building.** Cached Automerge chosen against `plain-matched`; three
-sittings ([first](results/2026-12-09.md), [second](results/2026-12-09-cache.md),
-[third](results/2026-12-09-reduce.md)). Every merging variant kept every
-marker. Dialog's commit rewrites index leaves of 40 to 62 KB for each
-distinct key a save touches, which is where the extra store comes from.
-Saving against an old version in the document itself, isolated at that
-version, replaces the version cache: memory 1.6x to 1.8x `plain-matched`
-instead of up to 4.3x, no store cost. Layouts that write fewer keys
-(changes on the block, no heads) cut the store but fail page open.
-Candidates: `am-changes,isolate` (store about 2x, reads within 1.2x warm)
-and `am-doc,isolate` (store 1.34x to 1.55x, history and uniform saves past
-their bars). Next: Jack weighs the two; am-doc's history is the one cost
-that looks removable.
+**Building.** `am-changes` with saves isolated at their base is
+notion-dialog's default text store (decided on the [third
+sitting](results/2026-12-09-reduce.md); the [first](results/2026-12-09.md)
+and [second](results/2026-12-09-cache.md) are kept for the record). Every
+merging variant kept every marker. Against `plain-matched`: store about 2x
+(the bar was 1.5x), reads within 1.2x warm, memory 1.6x to 1.8x. Dialog's
+commit rewrites index leaves of 40 to 62 KB for each distinct key a save
+touches, which is where the extra store comes from; reductions load
+alongside what is stored, so they can land later.
+
+The web editor names the version each save was typed against, for
+paragraphs, paragraphs it has just created (typed, pasted, duplicated, or
+moved into a new page) and page titles, and shows merged text with the caret
+kept in place. Checked in a browser with two tabs; there are no automated
+web tests.
+
+Open: structural edits (split, join) racing typing in one paragraph, and
+undo, are untested; sidebar and database-row renames, table cells,
+captions and properties still keep the last save; never run on the real
+workspace. The harness (`server/src/textbench.rs`) is still in the pull
+request, and the scripts are outside the repository.
 
 ## Datasets
 

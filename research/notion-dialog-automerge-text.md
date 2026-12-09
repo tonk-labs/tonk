@@ -1,6 +1,6 @@
 # Automerge text for notion-dialog blocks
 
-**Status: Building.** Cached Automerge chosen; reducing its storage and memory.
+**Status: Building.** Automerge changes, saved in isolation at their base, are the default; the web editor merges.
 
 ## The question
 
