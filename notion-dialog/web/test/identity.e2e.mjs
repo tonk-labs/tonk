@@ -6,13 +6,17 @@
 //   cargo build -p notion-dialog
 //   node web/test/identity.e2e.mjs [path/to/chrome]
 //
-// It starts the server itself on a scratch data directory.
+// It starts the server itself on a scratch data directory, kept by the
+// same keeper the Worker runs (deploy/keeper.mjs), in memory: the
+// restart halfway through starts the server on an empty directory and
+// restores it, as a new container is.
 
 import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Keeper, memoryStore } from '../../deploy/keeper.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const chromePath = process.argv[2] || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -29,16 +33,29 @@ function check(cond, what) {
 
 // --- server -----------------------------------------------------------------
 
-const data = mkdtempSync(join(tmpdir(), 'nd-e2e-'));
+const MIRROR_KEY = 'e2e-mirror-key';
+const keeper = new Keeper({
+  call: (op, body) => fetch(`${BASE}/_mirror/${op}`, { method: 'POST', headers: { 'x-mirror-key': MIRROR_KEY }, body }),
+  store: memoryStore(),
+});
 let server;
+// Start the server on an empty directory and restore what the keeper has.
 async function startServer() {
+  const data = mkdtempSync(join(tmpdir(), 'nd-e2e-'));
   server = spawn(join(root, 'target/debug/notion-dialog'), ['--data', data, '--port', String(PORT), '--web', join(root, 'web')], {
-    env: { ...process.env, NOTION_DIALOG_SIGN_IN_CODE: CODE },
+    env: { ...process.env, NOTION_DIALOG_SIGN_IN_CODE: CODE, NOTION_DIALOG_MIRROR_KEY: MIRROR_KEY, NOTION_DIALOG_RESTORE: '1' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   server.stdout.on('data', (d) => process.env.E2E_VERBOSE && process.stdout.write(d));
   for (let i = 0; i < 100; i++) {
-    try { if ((await fetch(`${BASE}/auth/me`)).status) return; } catch {}
+    try {
+      if (await keeper.phase() === 'restore') break;
+    } catch {}
+    await sleep(100);
+  }
+  await keeper.restore();
+  for (let i = 0; i < 100; i++) {
+    try { if ((await fetch(`${BASE}/auth/me`)).status !== 503) return; } catch {}
     await sleep(100);
   }
   throw new Error('server did not start');
@@ -258,9 +275,15 @@ try {
   await owner.waitFor(`document.body.innerText.includes('Connect an agent')`, 4000);
   await owner.shot('4-agents');
 
-  // Sessions survive a server restart: the device key signs in again.
+  // A new container: the keeper takes a snapshot, the server stops and
+  // comes back on an empty disk, restored. Sessions are gone; device keys
+  // sign in again, and every grant is still there.
+  await sleep(2100);
+  const synced = await keeper.sync();
+  check(synced.content > 0 && synced.mutable > 0, `the keeper holds the workspace (${synced.content} content files, ${synced.mutable} others)`);
   await stopServer();
   await startServer();
+  check(await reader.api('get_workspace') === 401, 'a restored server has no sessions');
   await owner.goto(`${BASE}/?after-restart`);
   check(await owner.waitFor(`!!document.getElementById('sidebar') && !document.querySelector('.signed-out')`), 'after a restart the owner is signed back in without a passkey');
   await guest.goto(`${BASE}/?after-restart`);
@@ -268,6 +291,8 @@ try {
   check(await owner.api('get_workspace') === 200, 'and can use the workspace');
   r = await mcp(agent.token, 'tools/call', { name: 'get_workspace', arguments: {} });
   check(r.body?.result?.isError === false, 'the agent still works after a restart');
+  const pages = await owner.eval(`fetch('/api/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: 'Guest page' }) }).then(r => r.json())`);
+  check(JSON.stringify(pages).includes('Guest page'), 'the pages written before the restart are there');
 
   // Removing the guest ends their sessions and their agent.
   const guestId = (await me(guest)).member.id;

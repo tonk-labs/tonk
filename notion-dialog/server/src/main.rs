@@ -5,6 +5,7 @@ mod formula;
 mod identity;
 mod markdown;
 mod mcp;
+mod mirror;
 mod model;
 mod order;
 mod schema;
@@ -35,6 +36,8 @@ use crate::model::App;
 pub struct Ctx {
     app: Arc<App>,
     access: Arc<Access>,
+    /// The keeper of the data directory, when one started the server.
+    mirror: Option<Arc<mirror::Mirror>>,
     web: PathBuf,
     /// Where members reach the server, e.g. `https://host.example`: used in
     /// invite links and accepted as a request origin.
@@ -112,6 +115,20 @@ fn options() -> Options {
 #[tokio::main]
 async fn main() -> Result<()> {
     let opts = options();
+    let addr = format!("{}:{}", opts.listen, opts.port);
+    // A keeper outside the container holds the data directory: take it
+    // back before opening anything (see `mirror`).
+    let mirror = match std::env::var("NOTION_DIALOG_MIRROR_KEY") {
+        Ok(key) if !key.is_empty() => {
+            let restored = if std::env::var_os("NOTION_DIALOG_RESTORE").is_some() {
+                mirror::restore(&addr, &opts.data, &key).await?
+            } else {
+                Default::default()
+            };
+            Some(Arc::new(mirror::Mirror::new(&opts.data, key, restored)))
+        }
+        _ => None,
+    };
     let store = store::Store::open(&opts.data).await?;
     let app = Arc::new(App::new(store));
     if opts.seed {
@@ -134,6 +151,7 @@ async fn main() -> Result<()> {
     let ctx = Ctx {
         app,
         access,
+        mirror,
         web: opts.web,
         public,
     };
@@ -167,10 +185,10 @@ async fn main() -> Result<()> {
         .route("/api/commands", get(list_commands))
         .route("/api/events", get(events))
         .route("/api/{command}", post(api))
+        .route("/_mirror/{op}", post(mirror_route))
         .route("/mcp", post(mcp_post).get(mcp_get).delete(mcp_get))
         .fallback(get(static_file))
         .with_state(ctx);
-    let addr = format!("{}:{}", opts.listen, opts.port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     println!("notion-dialog: data in {}", opts.data);
     println!("  web  http://{addr}");
@@ -204,6 +222,47 @@ pub fn json_response(status: StatusCode, body: Json) -> Response {
         body.to_string(),
     )
         .into_response()
+}
+
+/// The keeper's routes: a snapshot of what changed, content files by
+/// name, and acknowledging a snapshot.
+async fn mirror_route(
+    State(ctx): State<Ctx>,
+    Path(op): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some(mirror) = ctx.mirror.as_ref().filter(|m| m.allowed(&headers)) else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    let result = async {
+        match op.as_str() {
+            "state" => Ok(json!({ "phase": "serving" }).to_string().into_bytes()),
+            "snapshot" => {
+                let _held = ctx.app.store.hold_writes().await;
+                Ok(mirror.snapshot().await?.to_string().into_bytes())
+            }
+            "files" => {
+                let paths: Vec<String> = serde_json::from_slice(&body)?;
+                mirror.files(&paths)
+            }
+            "ack" => {
+                let id: String = serde_json::from_slice(&body)?;
+                Ok(json!({ "acked": mirror.ack(&id).await? })
+                    .to_string()
+                    .into_bytes())
+            }
+            _ => anyhow::bail!("no mirror operation {op}"),
+        }
+    }
+    .await;
+    match result {
+        Ok(bytes) => (StatusCode::OK, bytes).into_response(),
+        Err(e) => json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": format!("{e:#}") }),
+        ),
+    }
 }
 
 async fn list_commands() -> Response {
