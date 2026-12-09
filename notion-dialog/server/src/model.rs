@@ -727,6 +727,11 @@ impl App {
             for (id, attrs) in self.live_children(parent).await? {
                 let kind = s(&attrs, TYPE).unwrap_or_default();
                 let mut block = Self::block_json(&id, &attrs);
+                if block.get("heads").is_none()
+                    && let Some(heads) = self.store.read_heads(&id).await?
+                {
+                    block["heads"] = json!(heads);
+                }
                 if kind == "page" || kind == "database" {
                     if let Some(obj) = block.as_object_mut() {
                         obj.insert("text".into(), json!(s(&attrs, TEXT).unwrap_or_default()));
