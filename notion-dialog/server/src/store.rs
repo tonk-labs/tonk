@@ -132,7 +132,10 @@ impl Store {
             write: Arc::new(Mutex::new(())),
             history: Default::default(),
             links: Default::default(),
-            text_mode: crate::text::Mode::from_env(),
+            text_mode: {
+                crate::text::cache_from_env();
+                crate::text::Mode::from_env()
+            },
             docs: Default::default(),
         })
     }
@@ -388,6 +391,7 @@ impl Store {
     ) -> Result<&'a mut crate::text::Doc> {
         use crate::text::{CHANGE_BLOCK, CHANGE_BYTES, DOC, Doc, Mode, bytes};
         if !docs.open.contains_key(id) {
+            let loading = std::time::Instant::now();
             let attrs = self.attrs(id).await?;
             let doc = match self.text_mode {
                 Mode::AmDoc if attrs.contains_key(DOC) => {
@@ -417,6 +421,7 @@ impl Store {
                 },
             };
             docs.open.insert(id.to_owned(), doc);
+            crate::text::profile::add("load", loading);
         }
         Ok(docs.open.get_mut(id).expect("inserted above"))
     }
@@ -468,11 +473,12 @@ impl Store {
             }
             let id = id_of(e);
             let doc = self.open_doc(docs, &id).await?;
-            doc.set(text)?;
-            let new = doc.unpersisted();
+            crate::text::profile::time("commit_set", || doc.set(text))?;
+            let new = crate::text::profile::time("changes", || doc.unpersisted());
             if new.is_empty() {
                 continue;
             }
+            let encoding = std::time::Instant::now();
             match self.text_mode {
                 Mode::AmChanges => {
                     for c in &new {
@@ -503,6 +509,7 @@ impl Store {
                 HEADS.into(),
                 Value::String(heads_string(&doc.heads())),
             ));
+            crate::text::profile::add("encode", encoding);
             touched.push(id);
         }
         Ok((facts, touched))
@@ -569,6 +576,7 @@ impl Store {
         let writer = self.writer().await?;
         // One process owns the repository and serializes its writes under
         // `self.write`, so the head cannot move between pin and publish.
+        let publishing = std::time::Instant::now();
         #[allow(deprecated)]
         let published = self
             .branch
@@ -578,6 +586,7 @@ impl Store {
             .publish()
             .perform(writer.as_ref())
             .await;
+        crate::text::profile::add("publish", publishing);
         if let Err(e) = published {
             // The documents hold changes dialog did not take: read them again.
             for id in &documents {

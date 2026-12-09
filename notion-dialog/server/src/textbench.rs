@@ -126,8 +126,18 @@ mod tests {
         let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("set {k}"));
         let trace = std::fs::read_to_string(env("TEXTBENCH_TRACE")).unwrap();
         let mode_name = env("TEXTBENCH_MODE");
-        let mode = match mode_name.as_str() {
-            "plain" => Mode::Plain,
+        // `<mode>+cache` keeps recent versions; `plain-matched` replays the
+        // merged texts another run recorded (TEXTBENCH_REPLAY).
+        let cached = mode_name.ends_with("+cache");
+        crate::text::CACHE.store(cached, std::sync::atomic::Ordering::Relaxed);
+        let replay = std::env::var("TEXTBENCH_REPLAY")
+            .ok()
+            .map(|p| std::fs::read_to_string(p).unwrap());
+        let mut record = std::env::var("TEXTBENCH_RECORD")
+            .ok()
+            .map(|p| std::fs::File::create(p).unwrap());
+        let mode = match mode_name.trim_end_matches("+cache") {
+            "plain" | "plain-matched" => Mode::Plain,
             "rebase" => Mode::Rebase,
             "am-changes" => Mode::AmChanges,
             "am-doc" => Mode::AmDoc,
@@ -137,6 +147,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let mut out = std::fs::File::create(env("TEXTBENCH_OUT")).unwrap();
         let mut emit = |row: Json| writeln!(out, "{row}").unwrap();
+        let profiling = std::env::var("TEXTBENCH_PROFILE").is_ok();
+        crate::text::profile::ON.store(profiling, std::sync::atomic::Ordering::Relaxed);
 
         let mut ops = trace
             .lines()
@@ -216,7 +228,29 @@ mod tests {
         let mut skipped = 0;
         let started = Instant::now();
 
+        let ops: Box<dyn Iterator<Item = Json>> = match &replay {
+            Some(lines) => Box::new(
+                lines
+                    .lines()
+                    .map(|l| serde_json::from_str::<Json>(l).unwrap()),
+            ),
+            None => Box::new(ops),
+        };
         for op in ops {
+            // A recorded merged text, saved as it is.
+            if let Some(text) = op.get("text").and_then(Json::as_str) {
+                let b = op["b"].as_u64().unwrap() as usize;
+                let t = Instant::now();
+                run(&app, "update_block", json!({"id": ids[b], "text": text}))
+                    .await
+                    .unwrap();
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                saves_to[b] += 1;
+                emit(
+                    json!({"kind": "save", "mode": mode_name, "day": day + 1, "w": 0, "b": b, "stale": false, "ms": ms}),
+                );
+                continue;
+            }
             if let Some(who) = op.get("refresh") {
                 let now = read(&app).await;
                 match who.as_u64() {
@@ -240,6 +274,9 @@ mod tests {
             }
             if let Some(d) = op.get("checkpoint") {
                 day = d.as_u64().unwrap();
+                if let Some(rec) = record.as_mut() {
+                    writeln!(rec, "{}", json!({"checkpoint": day})).unwrap();
+                }
                 let before = read(&app).await;
                 let (len, alloc) = dir_size(std::path::Path::new(&dir));
                 let mut warm = Vec::new();
@@ -338,19 +375,31 @@ mod tests {
                 Mode::Plain => {}
             }
             let stale = view.seen != saves_to[b];
+            crate::text::profile::drain();
             let t = Instant::now();
             let answer = run(&app, "update_block", args).await.unwrap();
             let ms = t.elapsed().as_secs_f64() * 1000.0;
             saves_to[b] += 1;
+            if let Some(rec) = record.as_mut() {
+                let now = answer["text"].as_str().unwrap_or(&text);
+                writeln!(rec, "{}", json!({"b": b, "text": now})).unwrap();
+            }
             views[w][b] = View {
                 heads: answer["heads"].as_str().map(str::to_owned).or(view.heads),
                 base_text: text.clone(),
                 text,
                 seen: saves_to[b],
             };
-            emit(
-                json!({"kind": "save", "mode": mode_name, "day": day + 1, "w": w, "b": b, "stale": stale, "ms": ms}),
-            );
+            let mut row = json!({"kind": "save", "mode": mode_name, "day": day + 1, "w": w, "b": b, "stale": stale, "ms": ms});
+            if profiling {
+                let mut stages = serde_json::Map::new();
+                for (stage, ms) in crate::text::profile::drain() {
+                    let total = stages.entry(stage).or_insert(json!(0.0));
+                    *total = json!(total.as_f64().unwrap() + ms);
+                }
+                row["stages"] = Json::Object(stages);
+            }
+            emit(row);
         }
 
         let finals = read(&app).await;

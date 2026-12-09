@@ -61,6 +61,26 @@ pub struct Doc {
     pub doc: AutoCommit,
     text: ObjId,
     persisted: Vec<ChangeHash>,
+    /// Recent versions a save may be typed against, newest last, when
+    /// `CACHE` is on: the document after each save, and each writer's own
+    /// line after a save that was merged.
+    bases: std::collections::VecDeque<(Vec<ChangeHash>, AutoCommit)>,
+}
+
+/// Whether documents keep recent versions (`NOTION_TEXT_CACHE=1`).
+pub static CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How many versions each document keeps.
+const BASES: usize = 16;
+
+pub fn cache_from_env() {
+    if std::env::var("NOTION_TEXT_CACHE").as_deref() == Ok("1") {
+        CACHE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn caching() -> bool {
+    CACHE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Doc {
@@ -74,6 +94,7 @@ impl Doc {
             doc,
             text: obj,
             persisted: Vec::new(),
+            bases: Default::default(),
         })
     }
 
@@ -98,6 +119,7 @@ impl Doc {
             doc,
             text,
             persisted,
+            bases: Default::default(),
         })
     }
 
@@ -124,17 +146,54 @@ impl Doc {
     /// document does not hold are refused.
     pub fn merge_at(&mut self, base: &[ChangeHash], text: &str) -> Result<Vec<ChangeHash>> {
         if base == self.doc.get_heads().as_slice() {
-            self.set(text)?;
+            profile::time("edit", || self.set(text))?;
+            self.remember_current();
             return Ok(self.doc.get_heads());
         }
-        let mut fork = self.doc.fork_at(base)?;
+        let cached = self
+            .bases
+            .iter_mut()
+            .rev()
+            .find(|(heads, _)| heads.as_slice() == base);
+        let mut fork = match cached {
+            Some((_, doc)) => profile::time("fork_cached", || doc.fork()),
+            None => profile::time("fork_at", || self.doc.fork_at(base))?,
+        };
         fork.set_actor(ActorId::random());
         if fork.text(&self.text)? != text {
-            fork.update_text(&self.text, text)?;
-            fork.commit();
-            self.doc.merge(&mut fork)?;
+            profile::time("edit", || -> Result<()> {
+                fork.update_text(&self.text, text)?;
+                fork.commit();
+                Ok(())
+            })?;
+            profile::time("merge", || self.doc.merge(&mut fork))?;
         }
-        Ok(fork.get_heads())
+        let own = fork.get_heads();
+        if caching() {
+            self.remember(own.clone(), fork);
+            self.remember_current();
+        }
+        Ok(own)
+    }
+
+    fn remember(&mut self, heads: Vec<ChangeHash>, doc: AutoCommit) {
+        if !caching() || self.bases.iter().any(|(h, _)| *h == heads) {
+            return;
+        }
+        if self.bases.len() == BASES {
+            self.bases.pop_front();
+        }
+        self.bases.push_back((heads, doc));
+    }
+
+    fn remember_current(&mut self) {
+        if caching() {
+            let heads = self.doc.get_heads();
+            if !self.bases.iter().any(|(h, _)| *h == heads) {
+                let doc = profile::time("remember", || self.doc.fork());
+                self.remember(heads, doc);
+            }
+        }
     }
 
     /// The changes made since the last commit to dialog.
@@ -166,6 +225,13 @@ pub fn parse_heads(text: &str) -> Result<Vec<ChangeHash>> {
 /// Merge `mine` and `theirs`, both edited from `base`, character by
 /// character. Used by `rebase`; nothing is kept.
 pub fn three_way(base: &str, theirs: &str, mine: &str) -> Result<String> {
+    let t = std::time::Instant::now();
+    let out = three_way_inner(base, theirs, mine);
+    profile::add("three_way", t);
+    out
+}
+
+fn three_way_inner(base: &str, theirs: &str, mine: &str) -> Result<String> {
     if base == theirs {
         return Ok(mine.to_owned());
     }
@@ -180,6 +246,36 @@ pub fn three_way(base: &str, theirs: &str, mine: &str) -> Result<String> {
     doc.set(theirs)?;
     doc.doc.merge(&mut fork)?;
     doc.text()
+}
+
+/// Elapsed time per stage of a save, collected only when switched on (by
+/// the benchmark harness).
+pub mod profile {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    pub static ON: AtomicBool = AtomicBool::new(false);
+    static STAGES: Mutex<Vec<(&'static str, f64)>> = Mutex::new(Vec::new());
+
+    pub fn add(stage: &'static str, since: Instant) {
+        if ON.load(Ordering::Relaxed) {
+            let ms = since.elapsed().as_secs_f64() * 1000.0;
+            STAGES.lock().unwrap().push((stage, ms));
+        }
+    }
+
+    pub fn time<T>(stage: &'static str, f: impl FnOnce() -> T) -> T {
+        let t = Instant::now();
+        let out = f();
+        add(stage, t);
+        out
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn drain() -> Vec<(&'static str, f64)> {
+        std::mem::take(&mut *STAGES.lock().unwrap())
+    }
 }
 
 /// Documents already read, by block id.

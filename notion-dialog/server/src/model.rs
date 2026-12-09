@@ -1366,6 +1366,7 @@ impl App {
         let mut changes = Vec::new();
         let mut fields = Vec::new();
         let mut own_heads = None;
+        let mut merged = None;
         if let Some(kind) = args.get("type").and_then(Json::as_str) {
             if !BLOCK_TYPES.contains(&kind) || kind == "database" {
                 bail!("cannot turn a block into {kind}");
@@ -1423,6 +1424,9 @@ impl App {
                     changes.push(if key == "text" || key == "title" {
                         let (text, heads) = self.merged_text(id, &attrs, v, args).await?;
                         own_heads = heads;
+                        if args.get("base").is_some() || args.get("base_text").is_some() {
+                            merged = Some(text.clone());
+                        }
                         set(id, attr, Value::String(text))?
                     } else {
                         str_or_unset(id, attr, v)?
@@ -1467,6 +1471,10 @@ impl App {
         let mut plan = Plan::new(changes, json!({ "id": id }));
         if let Some(heads) = own_heads {
             plan.result["heads"] = json!(heads);
+        }
+        // What the block holds once merged with others' saves.
+        if let Some(text) = merged {
+            plan.result["text"] = json!(text);
         }
         if fields == ["text"] || fields == ["title"] {
             plan.coalesce = Some(format!("text:{id}"));
