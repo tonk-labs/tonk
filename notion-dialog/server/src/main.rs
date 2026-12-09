@@ -47,6 +47,7 @@ struct Options {
     public: Option<String>,
     owner: String,
     sign_in: Option<String>,
+    listen: String,
 }
 
 fn options() -> Options {
@@ -58,6 +59,7 @@ fn options() -> Options {
         public: None,
         owner: "Owner".into(),
         sign_in: None,
+        listen: "127.0.0.1".into(),
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -91,16 +93,24 @@ fn options() -> Options {
                 opts.sign_in = args.get(i + 1).cloned();
                 i += 1;
             }
+            "--listen" => {
+                opts.listen = args.get(i + 1).cloned().unwrap_or(opts.listen);
+                i += 1;
+            }
             "-h" | "--help" => {
                 println!(
                     "notion-dialog [--data DIR] [--port 4100] [--web DIR] [--no-seed]\n\
-                     \x20             [--public-url URL] [--owner NAME] [--sign-in-link NAME]\n\n\
+                     \x20             [--public-url URL] [--owner NAME] [--sign-in-link NAME]\n\
+                     \x20             [--listen ADDR]\n\n\
                      A Notion-style workspace stored in a dialog-db repository at DIR.\n\
                      Web UI at http://127.0.0.1:PORT, MCP at http://127.0.0.1:PORT/mcp.\n\
                      Members sign in by invite link. On first start the server prints a\n\
                      link for the owner (named by --owner). --sign-in-link NAME prints a\n\
                      new link for the person named NAME, adding them if there is none.\n\
-                     --public-url is the address members use (for a tunnel or proxy)."
+                     --public-url is the address members use (for a tunnel or proxy).\n\
+                     --listen is the address to serve on (127.0.0.1; 0.0.0.0 in a container).\n\
+                     NOTION_DIALOG_SIGN_IN_CODE, when set, signs in the owner from\n\
+                     PUBLIC_URL/join#CODE however often it is used, for a preview."
                 );
                 std::process::exit(0);
             }
@@ -139,7 +149,18 @@ async fn main() -> Result<()> {
         public,
     };
     let people = ctx.app.people().await?;
-    let link_for = match (&opts.sign_in, people.is_empty()) {
+    let standing = std::env::var("NOTION_DIALOG_SIGN_IN_CODE")
+        .ok()
+        .filter(|code| !code.is_empty());
+    if let Some(code) = &standing {
+        let owner = match people.iter().find(|m| m.name == opts.owner) {
+            Some(m) => m.clone(),
+            None => ctx.app.add_member(&opts.owner, Kind::Person, None).await?,
+        };
+        ctx.auth.stand(code, &owner.id)?;
+        println!("  {} signs in with the standing sign-in code", owner.name);
+    }
+    let link_for = match (&opts.sign_in, people.is_empty() && standing.is_none()) {
         (Some(name), _) => Some(name.clone()),
         (None, true) => Some(opts.owner.clone()),
         (None, false) => None,
@@ -168,7 +189,7 @@ async fn main() -> Result<()> {
         .route("/mcp", post(mcp_post).get(mcp_get).delete(mcp_get))
         .fallback(get(static_file))
         .with_state(ctx);
-    let addr = format!("127.0.0.1:{}", opts.port);
+    let addr = format!("{}:{}", opts.listen, opts.port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     println!("notion-dialog: data in {}", opts.data);
     println!("  web  http://{addr}");

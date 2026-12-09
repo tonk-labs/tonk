@@ -33,6 +33,10 @@ struct Invite {
 pub struct Auth {
     path: PathBuf,
     state: Mutex<Credentials>,
+    /// A code that signs in one member however often it is used, for a
+    /// preview whose link is shared with everyone who can see it: its hash
+    /// and the member. Kept in memory only.
+    standing: std::sync::OnceLock<(String, String)>,
 }
 
 fn secret() -> String {
@@ -58,7 +62,16 @@ impl Auth {
         Ok(Self {
             path,
             state: Mutex::new(state),
+            standing: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Let `code` sign in `member` every time it is used, until this
+    /// server stops.
+    pub fn stand(&self, code: &str, member: &str) -> Result<()> {
+        self.standing
+            .set((hash(code), member.to_string()))
+            .map_err(|_| anyhow::anyhow!("a standing sign-in code is already set"))
     }
 
     fn save(&self, state: &Credentials) -> Result<()> {
@@ -99,6 +112,11 @@ impl Auth {
 
     /// Spend an invite code: the member it was for, if it was live.
     pub async fn redeem(&self, code: &str) -> Result<Option<String>> {
+        if let Some((standing, member)) = self.standing.get()
+            && *standing == hash(code)
+        {
+            return Ok(Some(member.clone()));
+        }
         let mut state = self.state.lock().await;
         let Some(invite) = state.invites.remove(&hash(code)) else {
             return Ok(None);
@@ -146,6 +164,23 @@ mod tests {
         let code = auth.issue_invite("m1").await.unwrap();
         assert_eq!(auth.redeem(&code).await.unwrap().as_deref(), Some("m1"));
         assert_eq!(auth.redeem(&code).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn it_signs_in_with_a_standing_code_every_time_without_saving_it() {
+        let auth = auth();
+        auth.stand("preview-code", "owner").unwrap();
+        for _ in 0..3 {
+            assert_eq!(
+                auth.redeem("preview-code").await.unwrap().as_deref(),
+                Some("owner")
+            );
+        }
+        auth.issue_token("owner").await.unwrap();
+        let saved = std::fs::read_to_string(&auth.path).unwrap();
+        assert!(!saved.contains(&hash("preview-code")));
+        let reopened = Auth::open(auth.path.parent().unwrap().to_str().unwrap()).unwrap();
+        assert_eq!(reopened.redeem("preview-code").await.unwrap(), None);
     }
 
     #[tokio::test]
