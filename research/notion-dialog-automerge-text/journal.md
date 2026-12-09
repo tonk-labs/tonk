@@ -363,6 +363,30 @@ Jack weighs which; not decided. A next step would be `am-doc` with its
 history read from the text facts rather than the document, which is what
 makes its history slower.
 
+## 2026-12-09 — Decision: am-changes with isolated saves, the default
+
+**Decision.** Jack: `am-changes` with saves isolated at their base becomes
+notion-dialog's default text store; the version cache, the fork path and
+the ruled-out layouts are removed. Chosen over `am-doc,isolate` because its
+reads stay near `plain-matched`, a save writes only its own change (am-doc
+rewrites the whole document, so its cost grows with the paragraph's
+history), and change facts named by their hash combine across replicas
+where am-doc's single fact per block would conflict (reasoning, not
+measured). It misses the store bar (about 2x against 1.5x); later
+reductions (snapshots, batching change facts, dialog's node size) load
+alongside what is stored, since a change applied twice is a no-op.
+
+A block's first change is now made under an actor named for the block at
+time zero, so two replicas starting the same block share it; with a
+random one, a test showed one replica's later edit lost on merging.
+
+Commits: `f4a24722f4`, `3d8c89b1b5`, `ae819c3e27`, `061ac22075`. The
+final build kept every marker on `review-concentrated` and `typing`, one
+run each (busy save p95 16.9 and 15.5 ms, peak RSS 277 and 327 MB).
+
+The web editor does not yet send `base`, so its saves still replace the
+paragraph; only clients that send it (the API, agents) merge.
+
 ## How to reproduce
 
 The scripts are outside the repository for now, in
