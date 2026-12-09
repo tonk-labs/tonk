@@ -54,6 +54,8 @@ runs, in the journal's "Where things stand"; they change together.
   handle a lost race, a queue per branch reaches zero failures fastest.
 - [Automerge text for notion-dialog blocks](notion-dialog-automerge-text.md):
   **Exploring.** Two writers in one paragraph lose each other's typing;
-  merging at the version a save was typed against keeps all of it. A
-  character rebase does so at about plain's cost; Automerge at 2x the store
-  and a save time that grows with history.
+  merging at the version a save was typed against keeps all of it. Against
+  plain keeping the same text, a character rebase costs about 1.2x the save
+  time and the same store; Automerge with a cache of recent versions about
+  1.5x to 2.2x the save time, twice the store and up to three times the
+  memory.

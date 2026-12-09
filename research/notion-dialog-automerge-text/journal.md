@@ -2,17 +2,18 @@
 
 ## Where things stand
 
-**Exploring.** Four variants behind `NOTION_TEXT_STORE`, measured on three
-workloads, three interleaved runs each ([results](results/2026-12-09.md)).
-Every merging variant kept every marker; `plain` kept 27% to 70%. Against
-the bars: `rebase` holds space (1.00x to 1.18x) and reads, and misses the
-save bar narrowly where one paragraph is busy (3.1x to 3.4x, 14 ms p95).
-Both Automerge variants miss the save bar (6x to 8.5x, under 50 ms) and the
-space bar (am-doc 1.5x to 1.7x, am-changes 2.1x), and trip the page-open
-failure bar after a reopen (2.1x, 2.3x; under 2 ms). Their save time rises
-with every day of history. Next: profile an Automerge save to see whether
-that growth is the historical fork, and decide with Jack between `rebase`
-and a cached Automerge.
+**Exploring.** Seven variants measured on three workloads, three
+interleaved runs each ([first sitting](results/2026-12-09.md),
+[second](results/2026-12-09-cache.md)). Every merging variant kept every
+marker. Profiling showed the Automerge save growing on two costs: rebuilding
+the document at the save's version (0.5 to 19 ms) and dialog's commit, which
+grows with the stored text in every variant that keeps the text. A cache of
+sixteen recent versions per block removes the rebuild (64 of 64 hits on the
+busy paragraph) and halves the busy save p95 (concentrated 30 to 18 ms), at
+up to twice the memory. Against `plain-matched` (plain keeping the same
+merged text), cached am-changes costs 1.5x to 2.2x the save p95 and 1.9x to
+2.3x the store; `rebase` 1.2x to 1.3x and 0.9x to 1.1x. Next: Jack decides
+the baseline the bars use, and between `rebase` and cached Automerge.
 
 ## Datasets
 
@@ -151,6 +152,74 @@ the Automerge save (is the growth the fork, and does a base cache like
 tonk's flatten it), and whether exact history of concurrent edits (offline
 work, agents saving without a base) is worth roughly twice the store.
 
+## 2026-12-09 — Where does an Automerge save's time go, and does a base cache help?
+
+**Question.** Which stage of an Automerge save grows with history, and
+whether keeping recent versions in memory, as tonk#1390 does, removes it.
+
+**Method.** Elapsed-time probes around each stage of a save, switched on by
+the harness; one profiled run of each merging variant on
+`review-concentrated` and `typing`. Then `NOTION_TEXT_CACHE=1`: each block
+keeps up to sixteen recent versions in memory (the document after each
+save, and each writer's own line after a merged save) and a save typed
+against one clones it instead of calling `fork_at`. Then a second sitting of
+63 uninstrumented runs, seven variants interleaved, adding `plain-matched`:
+the plain store replaying the exact merged texts `am-changes+cache`
+produced in the same round.
+
+**Results.** [Second sitting](results/2026-12-09-cache.md). Busy-paragraph
+day-ten means, profiled:
+
+| stage, ms | am-changes | +cache | rebase |
+|---|---:|---:|---:|
+| rebuild (`fork_at`), concentrated / typing | 10.6 / 18.7 | 0.0 / 0.8 | - |
+| dialog commit, concentrated | 11.6 | 10.0 | 9.4 |
+| total, concentrated / typing | 24.8 / 34.9 | 12.8 / 13.1 | 12.3 / 11.5 |
+
+Uninstrumented medians of three, as ratios to `plain-matched`:
+
+| measure | rebase | am-changes | am-changes+cache | am-doc | am-doc+cache |
+|---|---:|---:|---:|---:|---:|
+| busy save p95, concentrated | 1.28x | 2.62x | 1.53x (17.7 ms) | 2.95x | 1.71x (19.8 ms) |
+| busy save p95, uniform | 1.25x | 2.17x | 2.21x (8.1 ms) | 4.09x | 3.26x (12.0 ms) |
+| busy save p95, typing | 1.18x | 2.93x | 2.15x (25.8 ms) | 3.16x | 1.99x (23.9 ms) |
+| store growth | 0.85x to 1.13x | 1.70x to 2.16x | 1.85x to 2.29x | 1.26x to 1.63x | 1.19x to 1.64x |
+| page open after reopen | 0.87x to 1.19x | 1.18x to 1.79x | 1.23x to 2.06x | 1.13x to 2.66x | 0.99x to 2.68x |
+| peak memory | 0.83x to 1.08x | 1.51x to 1.66x | 1.98x to 2.97x | 1.43x to 1.62x | 1.56x to 3.34x |
+
+`plain` itself, against `plain-matched`: 0.36x to 1.02x the save p95 and
+0.76x to 1.04x the store.
+
+Three things changed what the first sitting said:
+
+- **The plain baseline was flattering.** Dialog's commit grows with the
+  text it stores (1.9 to 3.7 ms on day one, 9 to 13 ms on day ten in every
+  variant that keeps the text). `plain` loses text, so its paragraphs stay
+  short and its save time flat; keeping the same text in the plain store
+  costs 2.6x to 2.8x `plain`'s save p95 on the busy workloads. The success
+  and failure bars were written against `plain`; against `plain-matched`,
+  the cost of merging is what is left. The bars stay as written until Jack
+  says which baseline they mean.
+- **The cache removes the history-bound cost.** Rebuilds fell from 10.6 to
+  18.7 ms to under 1 ms; the cached curves now climb with `plain-matched`,
+  a few milliseconds above it, instead of faster. It does nothing on the
+  uniform workload, where few saves share a stale version.
+- **The cache costs memory.** Peak memory rose from 384 to 705 MB
+  (am-changes) and to 793 MB (am-doc) on typing, where one paragraph has
+  2,100 changes and sixteen clones of it are kept. A server with many busy
+  paragraphs would need a bound across blocks, not only per block.
+
+Store growth did not change with the cache (the ranges overlap).
+
+**Decision.** Not decided. With the cache, am-changes is within the 3x save
+bar against either baseline's busy workloads and under 50 ms, but misses
+the space bar (1.85x to 2.29x against `plain-matched`) and, on uniform, the
+page-open-after-reopen failure bar (2.06x, 1.66 ms). `rebase` meets every
+bar against `plain-matched`. The choice is whether the exact history of
+concurrent edits is worth about twice the store and the cache's memory.
+
+Commits: `e20f95f9c9`.
+
 ## How to reproduce
 
 The scripts are outside the repository for now, in
@@ -162,7 +231,10 @@ any pull request.
 python3 gen.py <repo> traces                 # the three traces, seed 731
 cargo test --release -p notion-dialog --no-run
 cp target/release/deps/notion_dialog-<hash> bench-bin
-./run.sh ./bench-bin .                       # 36 runs, about 12 minutes
+./run.sh ./bench-bin .                       # first sitting: 36 runs, ~12 minutes
+./run2.sh ./bench-bin .                      # second sitting: 63 runs, ~17 minutes
 python3 report.py runs report                # tables.md and the SVG charts
+python3 report.py runs2 report2
+TEXTBENCH_PROFILE=1 …                        # per-stage times on each save row
 ```
 
