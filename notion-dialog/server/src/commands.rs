@@ -2007,6 +2007,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn it_keeps_typing_in_the_half_of_a_paragraph_a_split_moves() {
+        let app = app().await;
+        run(
+            &app,
+            "create_page",
+            json!({"id":"doc","title":"Doc","blocks":[
+            {"id":"one","type":"paragraph","text":"Hello world"}]}),
+        )
+        .await
+        .unwrap();
+        let page = run(&app, "get_page", json!({"id":"doc"})).await.unwrap();
+        let heads = &page["blocks"][0]["heads"];
+        // Another writer types in the second half...
+        run(
+            &app,
+            "update_block",
+            json!({"id":"one","text":"Hello world!","base":heads}),
+        )
+        .await
+        .unwrap();
+        // ...while this one, not having seen it, splits before "world".
+        run(
+            &app,
+            "batch",
+            json!({"commands":[
+            {"command":"update_block","args":{"id":"one","text":"Hello ","base":heads}},
+            {"command":"insert_blocks","args":{"parent":"doc","after":"one",
+                "blocks":[{"id":"two","type":"paragraph","text":"world"}]}}]}),
+        )
+        .await
+        .unwrap();
+        let page = run(&app, "get_page", json!({"id":"doc"})).await.unwrap();
+        let texts: Vec<&str> = page["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["text"].as_str().unwrap())
+            .collect();
+        // Nothing is lost, but the other writer's "!" stays with the first
+        // half: the split moves the text this writer saw.
+        assert_eq!(texts, ["Hello !", "world"]);
+    }
+
+    #[tokio::test]
     async fn it_undoes_a_burst_of_typing_around_anothers_edit() {
         use crate::model::members::Kind;
         let app = app().await;
