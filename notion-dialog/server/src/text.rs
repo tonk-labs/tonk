@@ -32,43 +32,6 @@ pub const DOC: &str = "notion.text/doc";
 pub const CHANGE_BLOCK: &str = "notion.text.change/block";
 /// An Automerge change's bytes (`am-changes`).
 pub const CHANGE_BYTES: &str = "notion.text.change/bytes";
-/// An Automerge change's bytes, many-valued on its block (`am-changes` with
-/// `NOTION_TEXT_CHANGES=block`).
-pub const CHANGE: &str = "notion.text/change";
-
-/// Where an `am-changes` store keeps each change (`NOTION_TEXT_CHANGES`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Changes {
-    /// An entity per change, named by its hash.
-    Entity,
-    /// An entity per change, named after its block so it sorts beside it.
-    Prefixed,
-    /// A value of the block's many-valued `CHANGE`.
-    Block,
-}
-
-/// How documents are laid out in dialog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Layout {
-    /// Whether each save stores the document's heads (`NOTION_TEXT_HEADS`,
-    /// on unless `0`); without them a read opens the document to learn them.
-    pub heads: bool,
-    pub changes: Changes,
-}
-
-impl Layout {
-    pub fn from_env() -> Self {
-        Layout {
-            heads: std::env::var("NOTION_TEXT_HEADS").as_deref() != Ok("0"),
-            changes: match std::env::var("NOTION_TEXT_CHANGES").as_deref() {
-                Ok("prefixed") => Changes::Prefixed,
-                Ok("block") => Changes::Block,
-                _ => Changes::Entity,
-            },
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Plain,
@@ -197,11 +160,6 @@ impl Doc {
     pub fn unpersisted(&mut self) -> Vec<AmChange> {
         let persisted = self.persisted.clone();
         self.doc.get_changes(&persisted)
-    }
-
-    /// Whether dialog holds any of the document.
-    pub fn stored(&self) -> bool {
-        !self.persisted.is_empty()
     }
 
     pub fn mark_persisted(&mut self) {

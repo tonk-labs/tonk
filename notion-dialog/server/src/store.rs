@@ -64,7 +64,6 @@ pub struct Store {
     history: Arc<Mutex<Option<HistoryCache>>>,
     links: Arc<Mutex<Option<HashMap<String, String>>>>,
     pub text_mode: crate::text::Mode,
-    pub text_layout: crate::text::Layout,
     docs: Arc<Mutex<crate::text::Docs>>,
 }
 
@@ -79,10 +78,6 @@ pub enum Change {
     /// Remove `entity.attribute` entirely.
     Unset(Entity, String),
 }
-
-/// What storing documents adds to a commit: facts to set, values to append
-/// to many-valued attributes, and the blocks whose documents they store.
-type Documented = (Vec<Change>, Vec<(Entity, &'static str, Value)>, Vec<String>);
 
 pub fn entity(id: &str) -> Result<Entity> {
     Entity::from_str(&format!("urn:notion:{id}")).context("invalid id")
@@ -138,7 +133,6 @@ impl Store {
             history: Default::default(),
             links: Default::default(),
             text_mode: crate::text::Mode::from_env(),
-            text_layout: crate::text::Layout::from_env(),
             docs: Default::default(),
         })
     }
@@ -392,7 +386,7 @@ impl Store {
         docs: &'a mut crate::text::Docs,
         id: &str,
     ) -> Result<&'a mut crate::text::Doc> {
-        use crate::text::{CHANGE, CHANGE_BLOCK, CHANGE_BYTES, Changes, DOC, Doc, Mode, bytes};
+        use crate::text::{CHANGE_BLOCK, CHANGE_BYTES, DOC, Doc, Mode, bytes};
         if !docs.open.contains_key(id) {
             let loading = std::time::Instant::now();
             let attrs = self.attrs(id).await?;
@@ -402,21 +396,10 @@ impl Store {
                 }
                 Mode::AmChanges => {
                     let mut changes = Vec::new();
-                    if self.text_layout.changes == Changes::Block {
-                        let facts = self
-                            .select(Selector::new().the(relation(CHANGE)?).of(entity(id)?))
-                            .await?;
-                        for fact in facts {
-                            if let Some(b) = bytes(Some(&fact.is)) {
-                                changes.push(b.to_vec());
-                            }
-                        }
-                    } else {
-                        for change in self.referrers(CHANGE_BLOCK, id).await? {
-                            let a = self.attrs(&change).await?;
-                            if let Some(b) = bytes(a.get(CHANGE_BYTES)) {
-                                changes.push(b.to_vec());
-                            }
+                    for change in self.referrers(CHANGE_BLOCK, id).await? {
+                        let a = self.attrs(&change).await?;
+                        if let Some(b) = bytes(a.get(CHANGE_BYTES)) {
+                            changes.push(b.to_vec());
                         }
                     }
                     if changes.is_empty() {
@@ -460,20 +443,6 @@ impl Store {
         }
     }
 
-    /// The heads of the block's document, opening it if no save stored them.
-    pub async fn read_heads(&self, id: &str) -> Result<Option<String>> {
-        if !self.text_mode.automerge() || self.text_layout.heads {
-            return Ok(None);
-        }
-        let mut docs = self.docs.lock().await;
-        let doc = self.open_doc(&mut docs, id).await?;
-        // A document made from the text alone is new each time it is opened:
-        // a save names no version of it.
-        Ok(doc
-            .stored()
-            .then(|| crate::text::heads_string(&doc.heads())))
-    }
-
     /// The heads of the block's document, if it has been read.
     pub async fn text_heads(&self, id: &str) -> Option<String> {
         let mut docs = self.docs.lock().await;
@@ -488,12 +457,9 @@ impl Store {
         &self,
         docs: &mut crate::text::Docs,
         changes: &[Change],
-    ) -> Result<Documented> {
-        use crate::text::{
-            CHANGE, CHANGE_BLOCK, CHANGE_BYTES, Changes, DOC, HEADS, Mode, heads_string,
-        };
+    ) -> Result<(Vec<Change>, Vec<String>)> {
+        use crate::text::{CHANGE_BLOCK, CHANGE_BYTES, DOC, HEADS, Mode, heads_string};
         let mut facts = Vec::new();
-        let mut appends = Vec::new();
         let mut touched = Vec::new();
         for change in changes {
             let Change::Set(e, the, Value::String(text)) = change else {
@@ -511,18 +477,9 @@ impl Store {
             }
             let encoding = std::time::Instant::now();
             match self.text_mode {
-                Mode::AmChanges if self.text_layout.changes == Changes::Block => {
-                    for c in &new {
-                        appends.push((e.clone(), CHANGE, Value::Bytes(c.raw_bytes().to_vec())));
-                    }
-                }
                 Mode::AmChanges => {
                     for c in &new {
-                        let hash = &c.hash().to_string()[..30];
-                        let cid = match self.text_layout.changes {
-                            Changes::Prefixed => format!("{id}.am{hash}"),
-                            _ => format!("am{hash}"),
-                        };
+                        let cid = format!("am{}", &c.hash().to_string()[..30]);
                         facts.push(Change::Set(
                             entity(&cid)?,
                             CHANGE_BLOCK.into(),
@@ -544,17 +501,15 @@ impl Store {
                 }
                 _ => {}
             }
-            if self.text_layout.heads {
-                facts.push(Change::Set(
-                    e.clone(),
-                    HEADS.into(),
-                    Value::String(heads_string(&doc.heads())),
-                ));
-            }
+            facts.push(Change::Set(
+                e.clone(),
+                HEADS.into(),
+                Value::String(heads_string(&doc.heads())),
+            ));
             crate::text::profile::add("encode", encoding);
             touched.push(id);
         }
-        Ok((facts, appends, touched))
+        Ok((facts, touched))
     }
 
     pub async fn commit(&self, changes: Vec<Change>) -> Result<()> {
@@ -577,12 +532,10 @@ impl Store {
         let _guard = self.write.lock().await;
         let mut docs = self.docs.lock().await;
         let mut documents = Vec::new();
-        let mut appends = Vec::new();
         if self.text_mode.automerge() {
             match self.document_facts(&mut docs, &changes).await {
-                Ok((facts, added, touched)) => {
+                Ok((facts, touched)) => {
                     changes.extend(facts);
-                    appends = added;
                     documents = touched;
                 }
                 Err(e) => {
@@ -612,17 +565,6 @@ impl Store {
                     }
                 }
             }
-        }
-        for (of, the, is) in appends {
-            instructions.push(Instruction::Assert(
-                Fact {
-                    the: relation(the)?,
-                    of,
-                    is,
-                    cause: None,
-                },
-                Pick::All,
-            ));
         }
         if instructions.is_empty() {
             return Ok(());

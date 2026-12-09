@@ -373,11 +373,6 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
                 bail!("no block {id}");
             }
             let mut block = App::block_json(id, &attrs);
-            if block.get("heads").is_none()
-                && let Some(heads) = app.store.read_heads(id).await?
-            {
-                block["heads"] = json!(heads);
-            }
             block["children"] = json!(app.block_tree(id).await?);
             block["page"] = json!(app.container(id).await?);
             Ok(block)
@@ -933,28 +928,12 @@ mod tests {
 
     #[tokio::test]
     async fn it_keeps_both_writers_typing_in_one_paragraph() {
-        use crate::text::{Changes, Layout, Mode};
-        let layouts = |heads| {
-            [Changes::Entity, Changes::Prefixed, Changes::Block]
-                .map(|changes| Layout { heads, changes })
-        };
-        let mut cases = vec![
-            (Mode::Plain, layouts(true)[0]),
-            (Mode::Rebase, layouts(true)[0]),
-        ];
-        for heads in [true, false] {
-            cases.extend(layouts(heads).map(|layout| (Mode::AmChanges, layout)));
-            cases.push((Mode::AmDoc, layouts(heads)[0]));
-        }
-        for (mode, layout) in cases {
+        use crate::text::Mode;
+        for mode in [Mode::Plain, Mode::Rebase, Mode::AmChanges, Mode::AmDoc] {
             let dir =
                 std::env::temp_dir().join(format!("notion-dialog-test-{}", crate::model::new_id()));
             let dir = dir.to_str().unwrap().to_owned();
-            let open = async || {
-                let mut store = Store::open(&dir).await.unwrap().with_text_mode(mode);
-                store.text_layout = layout;
-                App::new(store)
-            };
+            let open = async || App::new(Store::open(&dir).await.unwrap().with_text_mode(mode));
             let app = open().await;
             run(&app, "create_page", json!({"id":"doc","title":"Doc","blocks":[{"id":"para","type":"paragraph","text":""}]})).await.unwrap();
             let base = "The quick brown fox";
@@ -1009,7 +988,7 @@ mod tests {
                 assert_eq!(
                     text(&app).await,
                     json!("Then the very quick red fox jumped"),
-                    "{mode:?} {layout:?}"
+                    "{mode:?}"
                 );
                 // A reader opening the page afresh can save against the
                 // version it read.
@@ -1017,14 +996,14 @@ mod tests {
                 let app = open().await;
                 let page = run(&app, "get_page", json!({"id":"doc"})).await.unwrap();
                 let read = &page["blocks"][0];
-                assert!(read["heads"].is_string(), "{mode:?} {layout:?}");
+                assert!(read["heads"].is_string(), "{mode:?}");
                 let mut args = json!({"id":"para","text":"Then the very quick red fox jumped!"});
                 args["base"] = read["heads"].clone();
                 run(&app, "update_block", args).await.unwrap();
                 assert_eq!(
                     text(&app).await,
                     json!("Then the very quick red fox jumped!"),
-                    "{mode:?} {layout:?}"
+                    "{mode:?}"
                 );
             }
         }
