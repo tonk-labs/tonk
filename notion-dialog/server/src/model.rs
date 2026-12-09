@@ -15,6 +15,7 @@ use serde_json::{Map, Value as Json, json};
 use tokio::sync::{Mutex, broadcast};
 
 mod board;
+mod handoff;
 mod history;
 pub mod members;
 mod passage_search;
@@ -817,6 +818,7 @@ impl App {
             page["layout"] = json!("board");
             page["blocks"] = json!([]);
             page["items"] = self.board_summary(id).await?;
+            page["handoffs"] = self.board_handoffs(id).await?;
         } else if with_blocks && kind == "page" {
             page["blocks"] = json!(self.block_tree(id).await?);
         }

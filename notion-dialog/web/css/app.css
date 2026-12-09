@@ -1305,6 +1305,16 @@ h2 + .setting, :not(.setting) + .setting { border-top-left-radius: var(--r-md); 
   --bd-font: var(--font);
 }
 
+/* A board's handoffs, above the surface. */
+.handoff-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
+.handoff { display: inline-flex; align-items: center; gap: 8px; padding: 3px 4px 3px 12px; border-radius: 999px; font-size: 13px; background: var(--hover); color: var(--text-2); }
+.handoff-returned { background: light-dark(rgba(52, 199, 89, 0.14), rgba(52, 199, 89, 0.22)); color: var(--text); }
+.ship-dialog { display: flex; flex-direction: column; gap: 12px; padding: 24px; width: min(560px, calc(100vw - 48px)); }
+.ship-dialog h2 { margin: 0; font-size: 20px; }
+.ship-dialog p { margin: 0; color: var(--text-2); font-size: 14px; }
+.handoff-prompt { width: 100%; box-sizing: border-box; font: 13px/1.5 var(--mono); padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-grouped); color: var(--text); resize: none; }
+.handoff-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
 /* Version history of a board: a read-only board fills the view. */
 .revision-view.board-history .revision-canvas { overflow: hidden; }
 .revision-view.board-history .revision-paper {

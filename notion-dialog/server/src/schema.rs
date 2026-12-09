@@ -39,6 +39,20 @@ pub const BOARD_KEY: &str = "notion.board/key";
 pub const BOARD_ITEM: &str = "notion.board/item";
 pub const BOARD_TARGET: &str = "notion.board/target";
 
+/// A handoff (`notion.block/type` = `handoff`, parented to its board): the
+/// board section shipped to an agent as its spec, who shipped it and when,
+/// the board's revision then, its status (shipped, returned, closed), and
+/// the section the agent returned on the board.
+pub const HANDOFF_SPEC: &str = "notion.handoff/spec";
+pub const HANDOFF_STATUS: &str = "notion.handoff/status";
+pub const HANDOFF_NOTE: &str = "notion.handoff/note";
+pub const HANDOFF_REVISION: &str = "notion.handoff/revision";
+pub const HANDOFF_SHIPPED_BY: &str = "notion.handoff/shipped-by";
+pub const HANDOFF_SHIPPED_AT: &str = "notion.handoff/shipped-at";
+pub const HANDOFF_RETURNED_BY: &str = "notion.handoff/returned-by";
+pub const HANDOFF_RETURNED_AT: &str = "notion.handoff/returned-at";
+pub const HANDOFF_RETURN: &str = "notion.handoff/return";
+
 /// A member: a person or an agent that changes the workspace. Each writes
 /// with its own key, `key`, so history names it as the issuer of what it
 /// wrote. An agent's `owner` is the person who connected it. `removed` is

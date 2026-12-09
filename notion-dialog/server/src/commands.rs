@@ -270,6 +270,14 @@ pub fn catalog() -> Vec<Command> {
         ("redo", "Redo", "Redo the last undone change.".into(), obj(json!({}), &[]), false, false),
         ("batch", "Batch", "Run several write commands in order as one undo step: [{command, args}]. Each sees the writes of the ones before it.".into(),
             obj(json!({ "commands": { "type": "array", "items": { "type": "object", "properties": { "command": { "type": "string" }, "args": { "type": "object" } }, "required": ["command"] } } }), &["commands"]), false, false),
+        ("ship", "Ship", "Ship a section of a board to an agent as its spec. Records who shipped it, when and the board's version, and returns a handoff id and a line to paste into the agent. The board stays live: the agent reads it through get_handoff.".into(),
+            obj(json!({ "board": id("Board id."), "spec": id("Id of the section on the board that holds the spec."), "note": { "type": "string", "description": "Optional message to the agent." } }), &["board", "spec"]), false, false),
+        ("get_handoff", "Get handoff", "What a shipped handoff asks for: instructions, the spec section's items with cards resolved to the pages they show (title, markdown, properties) and mocks' HTML, then the rest of the board nearest the spec first. changed_since_ship says whether the board has moved on since.".into(),
+            obj(json!({ "id": id("Handoff id.") }), &["id"]), true, false),
+        ("submit_return", "Submit return", "Return to the board when the work is done: a section beside the spec with a short summary, what you made (links: pull requests, pages, previews), and only what the team needs to act on (needs_team; none if nothing does). Marks the handoff returned.".into(),
+            obj(json!({ "id": id("Handoff id."), "summary": { "type": "string", "description": "What you did, in a few lines of inline markdown." }, "links": { "type": "array", "items": { "type": "string" }, "description": "Markdown links to what you made." }, "needs_team": { "type": "array", "items": { "type": "string" }, "description": "Each thing the team needs to decide or do; leave out anything that does not need them." } }), &["id", "summary"]), false, false),
+        ("close_handoff", "Close handoff", "Mark a returned handoff closed once the team has acted on it.".into(),
+            obj(json!({ "id": id("Handoff id.") }), &["id"]), false, false),
     ];
     let board = notion_board::commands()
         .into_iter()
@@ -409,6 +417,7 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
         }
         "list_trash" => app.trash().await,
         "get_board" => app.get_board(str_arg(&args, "id")?).await,
+        "get_handoff" => app.get_handoff(str_arg(&args, "id")?).await,
         "get_database" => app.get_database(str_arg(&args, "id")?).await,
         "query_database" => app.query_database(str_arg(&args, "id")?, &args).await,
         "list_comments" => app.comments_for(str_arg(&args, "page")?).await,
@@ -513,6 +522,9 @@ pub async fn plan(app: &App, name: &str, args: Json) -> Result<Plan> {
         }
         "update_page" => app.plan_update_block(str_arg(&args, "id")?, &args).await,
         "add_to_board" => app.plan_add_to_board(str_arg(&args, "id")?, &args).await,
+        "ship" => app.plan_ship(&args).await,
+        "submit_return" => app.plan_submit_return(str_arg(&args, "id")?, &args).await,
+        "close_handoff" => app.plan_close_handoff(str_arg(&args, "id")?).await,
         "update_board" => app.plan_update_board(str_arg(&args, "id")?, &args).await,
         "insert_blocks" => {
             let Some(Json::Array(blocks)) = args.get("blocks") else {
@@ -1651,6 +1663,154 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn it_ships_a_board_section_and_takes_the_agents_return() {
+        use crate::model::members::Kind;
+        let app = app().await;
+        let jack = app.add_member("Jack", Kind::Person, None).await.unwrap();
+        let agent = app
+            .add_member("Jack's agent", Kind::Agent, Some(&jack.id))
+            .await
+            .unwrap();
+        run(&app, "create_page", json!({ "id": "spacemd", "title": "SPACE.md", "content": "The line sits **under** the space." }))
+            .await
+            .unwrap();
+        let board = run(
+            &app,
+            "create_page",
+            json!({ "title": "Tonk line", "layout": "board" }),
+        )
+        .await
+        .unwrap();
+        let board = board["id"].as_str().unwrap().to_string();
+        as_member(&app, &jack.id, "add_to_board", json!({ "id": board, "items": [
+            { "id": "spec", "section": "Spec", "items": [
+                { "id": "goal", "text": "Draw the line under the space." },
+                { "id": "doc", "target": "spacemd", "right_of": "goal" },
+            ] },
+            { "id": "open", "section": "Open", "right_of": "spec", "items": [{ "id": "q-desktop", "text": "Desktop too?" }] },
+            { "id": "far", "text": "Unrelated", "below": "open" },
+        ] }))
+        .await;
+
+        // Only a section with something in it can be shipped.
+        for spec in ["goal", "nope"] {
+            assert!(
+                as_member_result(
+                    &app,
+                    &jack.id,
+                    "ship",
+                    json!({ "board": board, "spec": spec })
+                )
+                .await
+                .is_err(),
+                "{spec}"
+            );
+        }
+        let shipped = as_member(
+            &app,
+            &jack.id,
+            "ship",
+            json!({ "board": board, "spec": "spec", "note": "browser only" }),
+        )
+        .await;
+        let handoff = shipped["id"].as_str().unwrap().to_string();
+        assert!(shipped["prompt"].as_str().unwrap().contains(&handoff));
+
+        // The agent reads the spec first, cards resolved, then the rest nearest first.
+        let got = run(&app, "get_handoff", json!({ "id": handoff }))
+            .await
+            .unwrap();
+        assert_eq!(got["handoff"]["status"], "shipped");
+        assert_eq!(got["handoff"]["shipped_by"]["name"], "Jack");
+        assert_eq!(got["handoff"]["note"], "browser only");
+        assert_eq!(got["changed_since_ship"], false);
+        let spec: Vec<_> = got["spec"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].clone())
+            .collect();
+        assert_eq!(spec, [json!("goal"), json!("doc")]);
+        let doc = &got["spec"]["items"][1]["card"];
+        assert_eq!(doc["title"], "SPACE.md");
+        assert!(
+            doc["markdown"].as_str().unwrap().contains("**under**"),
+            "{doc}"
+        );
+        let context: Vec<_> = got["context"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].clone())
+            .collect();
+        assert_eq!(context, [json!("open"), json!("q-desktop"), json!("far")]);
+
+        // The board moves on; the handoff says so.
+        as_member(
+            &app,
+            &jack.id,
+            "add_to_board",
+            json!({ "id": board, "items": [{ "text": "late thought", "below": "far" }] }),
+        )
+        .await;
+        let got = run(&app, "get_handoff", json!({ "id": handoff }))
+            .await
+            .unwrap();
+        assert_eq!(got["changed_since_ship"], true);
+
+        let back = as_member(&app, &agent.id, "submit_return", json!({
+            "id": handoff, "summary": "Line drawn; FABB gone in a browser.",
+            "links": ["[PR](https://example.com/pr/1)"], "needs_team": ["Pick where share goes"],
+        }))
+        .await;
+        let section = back["return_section"].as_str().unwrap().to_string();
+        let items = run(&app, "get_board", json!({ "id": board }))
+            .await
+            .unwrap()["items"]
+            .clone();
+        let section_item = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == section)
+            .unwrap();
+        assert_eq!(section_item["text"], "Return from Jack's agent");
+        assert_eq!(section_item["anchor"]["to"], "spec");
+        assert_eq!(
+            items
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|i| i["parent"] == section)
+                .count(),
+            3,
+            "summary, links and one thing for the team"
+        );
+        let page = app.get_page(&board, true).await.unwrap();
+        let listed = &page["handoffs"][0];
+        assert_eq!(listed["status"], "returned");
+        assert_eq!(listed["returned_by"]["name"], "Jack's agent");
+        assert!(
+            as_member_result(
+                &app,
+                &agent.id,
+                "submit_return",
+                json!({ "id": handoff, "summary": "again" })
+            )
+            .await
+            .is_err(),
+            "a handoff returns once"
+        );
+        run(&app, "close_handoff", json!({ "id": handoff }))
+            .await
+            .unwrap();
+        let got = run(&app, "get_handoff", json!({ "id": handoff }))
+            .await
+            .unwrap();
+        assert_eq!(got["handoff"]["status"], "closed");
+    }
+
+    #[tokio::test]
     async fn it_keeps_board_items_as_searchable_corpus_data() {
         use crate::model::members::Kind;
         let app = app().await;
@@ -1835,6 +1995,12 @@ mod tests {
             .scope(member.to_string(), run(app, name, args))
             .await
             .unwrap()
+    }
+
+    async fn as_member_result(app: &App, member: &str, name: &str, args: Json) -> Result<Json> {
+        crate::store::AUTHOR
+            .scope(member.to_string(), run(app, name, args))
+            .await
     }
 
     #[tokio::test]

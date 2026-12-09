@@ -4,7 +4,7 @@
 import { call, write, queueUpdate, flush, newId, isBusy, noteVersion, adoptVersion, onMerged, titleKey } from './api.js';
 import { h, icon, pageIcon, titleOf, relTime, fmtDateTime, coverStyle, MOD, PROP_ICONS, PAGE_DRAG } from './util.js';
 import { state, navigate, refreshSidebar, act, remember, findInTree, canGoBack, canGoForward } from './state.js';
-import { menu, popover, prompt, toast, confirmDialog } from './menus.js';
+import { menu, popover, prompt, toast, confirmDialog, modal } from './menus.js';
 import { emojiPicker, randomEmoji } from './emoji.js';
 import { passageContext } from './context.js';
 import { showPageHistory } from './history.js';
@@ -76,6 +76,7 @@ class PageView {
     this.renderHead();
     if (this.editor) this.editor.update(page);
     this.board?.changed({ resync: true, cards: true });
+    if (this.handoffBar) this.renderHandoffs();
     this.context?.update();
     this.db?.refresh?.();
     this.opts.onLoad?.(page, this);
@@ -133,7 +134,9 @@ class PageView {
   async mountBoard() {
     const p = this.page;
     const surface = h('div', { class: 'board-surface' });
-    this.body.append(surface);
+    this.handoffBar = h('div', { class: 'handoff-bar' });
+    this.body.append(this.handoffBar, surface);
+    this.renderHandoffs();
     if (!document.querySelector('link[data-board]')) {
       document.head.append(h('link', { rel: 'stylesheet', href: '/board/board.css', 'data-board': '' }));
     }
@@ -171,6 +174,65 @@ class PageView {
       e.preventDefault();
       board.dropCard?.(target, e.clientX, e.clientY);
     });
+  }
+
+  // A board's handoffs: ship a section to an agent, see what came back.
+  renderHandoffs() {
+    const p = this.page;
+    const bar = this.handoffBar;
+    const ship = h('button', { class: 'btn small', onclick: (e) => this.pickSpec(e.currentTarget) }, icon('bot', 14), 'Ship a section');
+    const rows = (p.handoffs || []).filter((x) => x.status !== 'closed').map((x) => {
+      const who = x.shipped_by?.name ? ` by ${x.shipped_by.name}` : '';
+      const label = x.status === 'returned'
+        ? `Returned by ${x.returned_by?.name || 'the agent'} ${relTime(x.returned_at)}`
+        : `Shipped${who} ${relTime(x.shipped_at)}, waiting for the agent`;
+      return h('div', { class: `handoff handoff-${x.status}` },
+        h('span', { class: 'handoff-status' }, label),
+        x.status === 'shipped'
+          ? h('button', { class: 'btn small', onclick: () => this.showShipped(x.prompt) }, 'Copy line')
+          : h('button', { class: 'btn small', onclick: async () => {
+            await write('close_handoff', { id: x.id });
+            await this.refresh();
+          } }, 'Close'));
+    });
+    bar.replaceChildren(ship, ...rows);
+  }
+
+  async pickSpec(anchor) {
+    const p = this.page;
+    const { items } = await call('get_board', { id: p.id });
+    const sections = items.filter((i) => i.kind === 'section');
+    if (!sections.length) { toast('Put the spec in a section first'); return; }
+    menu(anchor, sections.map((s) => ({
+      label: s.text || 'Untitled section',
+      icon: 'bot',
+      action: async () => {
+        try {
+          const res = await write('ship', { board: p.id, spec: s.id });
+          await this.refresh();
+          this.showShipped(res.prompt);
+        } catch (e) {
+          toast(String(e.message || e));
+        }
+      },
+    })), { width: 280 });
+  }
+
+  showShipped(prompt) {
+    const text = h('textarea', { class: 'handoff-prompt', readonly: true, rows: 4 }, prompt);
+    let m;
+    const copy = h('button', { class: 'btn primary', onclick: async () => {
+      await navigator.clipboard?.writeText(prompt).catch(() => {});
+      text.select();
+      toast('Copied');
+    } }, 'Copy');
+    m = modal(h('div', { class: 'ship-dialog' },
+      h('h2', {}, 'Shipped'),
+      h('p', {}, 'Paste this into your agent. It reads the live board from the handoff and returns to it when done.'),
+      text,
+      h('div', { class: 'handoff-actions' }, h('button', { class: 'btn', onclick: () => m.close() }, 'Done'), copy)));
+    text.focus();
+    text.select();
   }
 
   // Everything above the editor; re-rendered on refresh without touching
