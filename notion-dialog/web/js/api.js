@@ -56,10 +56,30 @@ function withBase(command, args) {
   return args;
 }
 
-// Note the version each text save answered: the text this tab sent.
+// Listeners told when a text save came back merged with others' edits:
+// { id, sent, text, heads }, heads being the version of the merged text.
+const mergedListeners = new Set();
+export function onMerged(fn) {
+  mergedListeners.add(fn);
+  return () => mergedListeners.delete(fn);
+}
+
+// The block now shows the text of `heads`; its next save is typed on that.
+export function adoptVersion(id, heads) {
+  versions.set(id, heads);
+}
+
+// Note the version each text save answered: the text this tab sent. When
+// the server merged others' edits into it and this tab has nothing newer
+// for the block, offer the merged text.
 function settle(command, args, result) {
   if (command === 'batch') return args.commands.forEach((c, i) => settle(c.command, c.args, result?.results?.[i]));
-  if (command === 'update_block' && typeof args.text === 'string' && result?.heads) versions.set(args.id, result.heads);
+  if (command !== 'update_block' || typeof args.text !== 'string' || !result?.heads) return;
+  versions.set(args.id, result.heads);
+  const newer = pending.has(args.id) || inFlight.get(args.id) > 1;
+  if (typeof result.text === 'string' && result.text !== args.text && result.merged_heads && !newer) {
+    for (const fn of mergedListeners) fn({ id: args.id, sent: args.text, text: result.text, heads: result.merged_heads });
+  }
 }
 
 // Writes go through one queue so they reach the server in the order the

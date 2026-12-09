@@ -239,6 +239,79 @@ export function textLength(el) {
   return el.textContent.length;
 }
 
+// The text of `el` as caret offsets count it: a line break is one character.
+export function caretText(el) {
+  let out = '';
+  const walk = (node) => {
+    for (const c of node.childNodes) {
+      if (c.nodeType === Node.TEXT_NODE) out += c.nodeValue;
+      else if (c.nodeName === 'BR') out += '\n';
+      else walk(c);
+    }
+  };
+  walk(el);
+  return out;
+}
+
+// The runs that turn `a` into `b`, shortest first found (Myers):
+// [['=', n] | ['-', n] | ['+', n]], or null past `limit` edits.
+function diffRuns(a, b, limit = 2000) {
+  const n = a.length, m = b.length, max = Math.min(n + m, limit), off = max + 1;
+  const v = new Int32Array(2 * max + 3);
+  const trace = [];
+  for (let d = 0; d <= max; d++) {
+    trace.push(v.slice());
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
+      let y = x - k;
+      while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+      v[off + k] = x;
+      if (x >= n && y >= m) {
+        const runs = [];
+        const push = (op) => { const last = runs[runs.length - 1]; if (last?.[0] === op) last[1]++; else runs.push([op, 1]); };
+        for (let dd = d; dd > 0; dd--) {
+          const pv = trace[dd], kk = x - y;
+          const down = kk === -dd || (kk !== dd && pv[off + kk - 1] < pv[off + kk + 1]);
+          const pk = down ? kk + 1 : kk - 1, px = pv[off + pk], py = px - pk;
+          while (x > px && y > py) { push('='); x--; y--; }
+          push(down ? '+' : '-');
+          x = px; y = py;
+        }
+        while (x > 0) { push('='); x--; }
+        return runs.reverse();
+      }
+    }
+  }
+  return null;
+}
+
+// Where offset `at` in `before` falls in `after`: beside the same
+// characters, after the characters inserted before it and ahead of those
+// inserted at it, at the place of characters deleted around it. Past a large difference, an offset ahead of
+// the changed stretch stays and one behind it moves by the change in length.
+export function moveOffset(before, after, at) {
+  const runs = diffRuns(before, after);
+  if (!runs) {
+    let head = 0;
+    while (head < Math.min(before.length, after.length) && before[head] === after[head]) head++;
+    return at <= head ? at : Math.max(head, at + after.length - before.length);
+  }
+  let i = 0, j = 0;
+  for (const [op, len] of runs) {
+    if (op === '=') {
+      if (at <= i + len) return j + (at - i);
+      i += len; j += len;
+    } else if (op === '-') {
+      if (at < i + len) return j;
+      i += len;
+    } else {
+      if (at === i) return j;
+      j += len;
+    }
+  }
+  return j;
+}
+
 export function getCaret(el) {
   const sel = window.getSelection();
   if (!sel.rangeCount) return null;

@@ -3,10 +3,10 @@
 // Edits are applied to the local tree at once and sent to the server as
 // commands (the same ones MCP exposes); text is debounced per block.
 
-import { call, queueUpdate, flush, flushSync, newId, isBusy, noteVersions, writeAll, reportError } from './api.js';
+import { call, queueUpdate, flush, flushSync, newId, isBusy, noteVersions, onMerged, adoptVersion, writeAll, reportError } from './api.js';
 import { h, icon, COLORS, COLOR_NAMES, MOD, mod, titleOf, pageIcon, escapeHtml } from './util.js';
 import { canvasBinding, canvasView } from './canvas.js';
-import { mdToHtml, htmlToMd, escapeMd, getCaret, setCaret, splitAt, caretOnEdgeLine, textLength } from './inline.js';
+import { mdToHtml, htmlToMd, escapeMd, getCaret, setCaret, splitAt, caretOnEdgeLine, textLength, caretText, moveOffset } from './inline.js';
 import { menu, popover, prompt, toast, topPopover } from './menus.js';
 import { emojiPicker } from './emoji.js';
 import { state, navigate, refreshSidebar, remember, persistSets } from './state.js';
@@ -96,6 +96,7 @@ export class Editor {
     host.append(this.wrap, h('div', { class: 'editor-click-area', onclick: () => this.clickBelow() }));
     this.setPage(page);
     this.bind();
+    this.offMerged = onMerged((m) => this.applyMerged(m));
   }
 
   setPage(page) {
@@ -123,13 +124,35 @@ export class Editor {
         this.readOnly === !!(page.locked || page.trashed || this.opts.readOnly) &&
         JSON.stringify(page.blocks) === JSON.stringify(this.page.blocks) &&
         JSON.stringify(page.comments) === JSON.stringify(this.page.comments)) return;
-    const focus = this.caretState();
     const keep = new Map();
     for (const [id, { b }] of this.nodes) if (isBusy(id)) keep.set(id, b.text);
     const walk = (list) => { for (const b of list) { if (keep.has(b.id)) b.text = keep.get(b.id); if (b.children) walk(b.children); } };
     walk(page.blocks || []);
-    this.setPage(page);
-    if (focus) this.focus(focus.id, focus.start, focus.end);
+    this.withCaret(() => this.setPage(page));
+  }
+
+  // A save of this tab's came back merged with others' edits: show them,
+  // unless the block changed here since.
+  applyMerged({ id, sent, text, heads }) {
+    const b = this.get(id);
+    if (!b || b.text !== sent) return;
+    b.text = text;
+    adoptVersion(id, heads);
+    this.withCaret(() => this.rerender(id));
+  }
+
+  // Run `render`, which may redraw the block holding the caret, and put
+  // the caret back beside the same characters.
+  withCaret(render) {
+    const focus = this.caretState();
+    const before = focus && caretText(this.txtEl(focus.id));
+    render();
+    if (!focus) return;
+    const t = this.txtEl(focus.id);
+    if (!t) return;
+    const after = caretText(t);
+    if (t === document.activeElement && after === before) return;
+    this.focus(focus.id, moveOffset(before, after, focus.start), moveOffset(before, after, focus.end));
   }
 
   caretState() {
@@ -140,6 +163,7 @@ export class Editor {
   }
 
   destroy() {
+    this.offMerged?.();
     document.removeEventListener('keydown', this.docKey, true);
     document.removeEventListener('mousedown', this.docDown);
     document.removeEventListener('selectionchange', this.selChange);
