@@ -1361,6 +1361,7 @@ impl App {
         let now = now_ms();
         let mut changes = Vec::new();
         let mut fields = Vec::new();
+        let mut own_heads = None;
         if let Some(kind) = args.get("type").and_then(Json::as_str) {
             if !BLOCK_TYPES.contains(&kind) || kind == "database" {
                 bail!("cannot turn a block into {kind}");
@@ -1416,7 +1417,9 @@ impl App {
             match args.get(key) {
                 Some(Json::String(v)) => {
                     changes.push(if key == "text" || key == "title" {
-                        set(id, attr, Value::String(v.clone()))?
+                        let (text, heads) = self.merged_text(id, &attrs, v, args).await?;
+                        own_heads = heads;
+                        set(id, attr, Value::String(text))?
                     } else {
                         str_or_unset(id, attr, v)?
                     });
@@ -1458,10 +1461,45 @@ impl App {
         }
         changes.extend(self.touch(id, now).await?);
         let mut plan = Plan::new(changes, json!({ "id": id }));
+        if let Some(heads) = own_heads {
+            plan.result["heads"] = json!(heads);
+        }
         if fields == ["text"] || fields == ["title"] {
             plan.coalesce = Some(format!("text:{id}"));
         }
         Ok(plan)
+    }
+
+    /// The text to store for a save of `text`: merged with what others
+    /// saved since the version it was typed against, when it names one.
+    /// With the heads of the writer's own line, when the save was merged
+    /// at the heads it named.
+    async fn merged_text(
+        &self,
+        id: &str,
+        attrs: &Attrs,
+        text: &str,
+        args: &Json,
+    ) -> Result<(String, Option<String>)> {
+        use crate::text::{Mode, parse_heads, three_way};
+        match self.store.text_mode {
+            Mode::Rebase => match args.get("base_text").and_then(Json::as_str) {
+                Some(base) => Ok((
+                    three_way(base, &s(attrs, TEXT).unwrap_or_default(), text)?,
+                    None,
+                )),
+                None => Ok((text.to_owned(), None)),
+            },
+            Mode::AmChanges | Mode::AmDoc => match args.get("base").and_then(Json::as_str) {
+                Some(base) => {
+                    let (merged, own) =
+                        self.store.merge_text(id, &parse_heads(base)?, text).await?;
+                    Ok((merged, Some(own)))
+                }
+                None => Ok((text.to_owned(), None)),
+            },
+            Mode::Plain => Ok((text.to_owned(), None)),
+        }
     }
 
     pub async fn plan_move(

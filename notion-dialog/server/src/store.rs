@@ -63,6 +63,8 @@ pub struct Store {
     write: Arc<Mutex<()>>,
     history: Arc<Mutex<Option<HistoryCache>>>,
     links: Arc<Mutex<Option<HashMap<String, String>>>>,
+    pub text_mode: crate::text::Mode,
+    docs: Arc<Mutex<crate::text::Docs>>,
 }
 
 /// What a block's text holds when it links to a page.
@@ -130,7 +132,16 @@ impl Store {
             write: Arc::new(Mutex::new(())),
             history: Default::default(),
             links: Default::default(),
+            text_mode: crate::text::Mode::from_env(),
+            docs: Default::default(),
         })
+    }
+
+    /// The same store keeping block text as `mode` says.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn with_text_mode(mut self, mode: crate::text::Mode) -> Self {
+        self.text_mode = mode;
+        self
     }
 
     /// The session `member` writes with. Its key is derived from the
@@ -368,6 +379,135 @@ impl Store {
         }
     }
 
+    /// The block's text document, read from dialog or started from its
+    /// current text.
+    async fn open_doc<'a>(
+        &self,
+        docs: &'a mut crate::text::Docs,
+        id: &str,
+    ) -> Result<&'a mut crate::text::Doc> {
+        use crate::text::{CHANGE_BLOCK, CHANGE_BYTES, DOC, Doc, Mode, bytes};
+        if !docs.open.contains_key(id) {
+            let attrs = self.attrs(id).await?;
+            let doc = match self.text_mode {
+                Mode::AmDoc if attrs.contains_key(DOC) => {
+                    Some(Doc::load(bytes(attrs.get(DOC)).context("bad document")?)?)
+                }
+                Mode::AmChanges => {
+                    let mut changes = Vec::new();
+                    for change in self.referrers(CHANGE_BLOCK, id).await? {
+                        let a = self.attrs(&change).await?;
+                        if let Some(b) = bytes(a.get(CHANGE_BYTES)) {
+                            changes.push(b.to_vec());
+                        }
+                    }
+                    if changes.is_empty() {
+                        None
+                    } else {
+                        Some(Doc::from_changes(changes)?)
+                    }
+                }
+                _ => None,
+            };
+            let doc = match doc {
+                Some(doc) => doc,
+                None => match attrs.get(crate::schema::TEXT) {
+                    Some(Value::String(text)) => Doc::new(text)?,
+                    _ => Doc::new("")?,
+                },
+            };
+            docs.open.insert(id.to_owned(), doc);
+        }
+        Ok(docs.open.get_mut(id).expect("inserted above"))
+    }
+
+    /// Merge `text`, typed against `base`, into the block's document. Answers
+    /// the merged text and the heads of the writer's own line; `commit`
+    /// stores the document.
+    pub async fn merge_text(
+        &self,
+        id: &str,
+        base: &[automerge::ChangeHash],
+        text: &str,
+    ) -> Result<(String, String)> {
+        let mut docs = self.docs.lock().await;
+        let doc = self.open_doc(&mut docs, id).await?;
+        match doc.merge_at(base, text) {
+            Ok(own) => Ok((doc.text()?, crate::text::heads_string(&own))),
+            Err(e) => {
+                docs.open.remove(id);
+                Err(e)
+            }
+        }
+    }
+
+    /// The heads of the block's document, if it has been read.
+    pub async fn text_heads(&self, id: &str) -> Option<String> {
+        let mut docs = self.docs.lock().await;
+        docs.open
+            .get_mut(id)
+            .map(|d| crate::text::heads_string(&d.heads()))
+    }
+
+    /// The facts that store each text change in `changes` in its block's
+    /// document, and the blocks they belong to.
+    async fn document_facts(
+        &self,
+        docs: &mut crate::text::Docs,
+        changes: &[Change],
+    ) -> Result<(Vec<Change>, Vec<String>)> {
+        use crate::text::{CHANGE_BLOCK, CHANGE_BYTES, DOC, HEADS, Mode, heads_string};
+        let mut facts = Vec::new();
+        let mut touched = Vec::new();
+        for change in changes {
+            let Change::Set(e, the, Value::String(text)) = change else {
+                continue;
+            };
+            if the != crate::schema::TEXT {
+                continue;
+            }
+            let id = id_of(e);
+            let doc = self.open_doc(docs, &id).await?;
+            doc.set(text)?;
+            let new = doc.unpersisted();
+            if new.is_empty() {
+                continue;
+            }
+            match self.text_mode {
+                Mode::AmChanges => {
+                    for c in &new {
+                        let cid = format!("am{}", &c.hash().to_string()[..30]);
+                        facts.push(Change::Set(
+                            entity(&cid)?,
+                            CHANGE_BLOCK.into(),
+                            Value::Entity(e.clone()),
+                        ));
+                        facts.push(Change::Set(
+                            entity(&cid)?,
+                            CHANGE_BYTES.into(),
+                            Value::Bytes(c.raw_bytes().to_vec()),
+                        ));
+                    }
+                }
+                Mode::AmDoc => {
+                    facts.push(Change::Set(
+                        e.clone(),
+                        DOC.into(),
+                        Value::Bytes(doc.doc.save()),
+                    ));
+                }
+                _ => {}
+            }
+            facts.push(Change::Set(
+                e.clone(),
+                HEADS.into(),
+                Value::String(heads_string(&doc.heads())),
+            ));
+            touched.push(id);
+        }
+        Ok((facts, touched))
+    }
+
     pub async fn commit(&self, changes: Vec<Change>) -> Result<()> {
         if changes.is_empty() {
             return Ok(());
@@ -384,8 +524,22 @@ impl Store {
             }
         }
         deduped.reverse();
-        let changes = deduped;
+        let mut changes = deduped;
         let _guard = self.write.lock().await;
+        let mut docs = self.docs.lock().await;
+        let mut documents = Vec::new();
+        if self.text_mode.automerge() {
+            match self.document_facts(&mut docs, &changes).await {
+                Ok((facts, touched)) => {
+                    changes.extend(facts);
+                    documents = touched;
+                }
+                Err(e) => {
+                    docs.open.clear();
+                    return Err(e);
+                }
+            }
+        }
         let mut instructions = Vec::with_capacity(changes.len());
         for change in &changes {
             match change.clone() {
@@ -416,13 +570,27 @@ impl Store {
         // One process owns the repository and serializes its writes under
         // `self.write`, so the head cannot move between pin and publish.
         #[allow(deprecated)]
-        self.branch
+        let published = self
+            .branch
             .transaction()
             .integrate(instructions)
             .commit()
             .publish()
             .perform(writer.as_ref())
-            .await?;
+            .await;
+        if let Err(e) = published {
+            // The documents hold changes dialog did not take: read them again.
+            for id in &documents {
+                docs.open.remove(id);
+            }
+            return Err(e.into());
+        }
+        for id in &documents {
+            if let Some(doc) = docs.open.get_mut(id) {
+                doc.mark_persisted();
+            }
+        }
+        drop(docs);
         self.note_links(&changes).await;
         Ok(())
     }

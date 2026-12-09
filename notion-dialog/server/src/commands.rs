@@ -437,8 +437,19 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
             if !catalog().iter().any(|c| c.name == name) {
                 bail!("unknown command {name}");
             }
-            let plan = plan(app, name, args).await?;
-            app.apply(name, plan).await
+            let plan = plan(app, name, args.clone()).await?;
+            let mut result = app.apply(name, plan).await?;
+            // A text save answers the version it made, for the next save to
+            // be typed against.
+            if name == "update_block"
+                && result.get("heads").is_none()
+                && (args.get("text").is_some() || args.get("title").is_some())
+                && let Some(id) = args.get("id").and_then(Json::as_str)
+                && let Some(heads) = app.store.text_heads(id).await
+            {
+                result["heads"] = json!(heads);
+            }
+            Ok(result)
         }
     }
 }
@@ -913,6 +924,74 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(md["markdown"], "one\n\ntwo\n");
+    }
+
+    #[tokio::test]
+    async fn it_keeps_both_writers_typing_in_one_paragraph() {
+        use crate::text::Mode;
+        for mode in [Mode::Plain, Mode::Rebase, Mode::AmChanges, Mode::AmDoc] {
+            let dir =
+                std::env::temp_dir().join(format!("notion-dialog-test-{}", crate::model::new_id()));
+            let dir = dir.to_str().unwrap().to_owned();
+            let open = async || App::new(Store::open(&dir).await.unwrap().with_text_mode(mode));
+            let app = open().await;
+            run(&app, "create_page", json!({"id":"doc","title":"Doc","blocks":[{"id":"para","type":"paragraph","text":""}]})).await.unwrap();
+            let base = "The quick brown fox";
+            let first = run(&app, "update_block", json!({"id":"para","text":base}))
+                .await
+                .unwrap();
+            // Both start from the same version.
+            // A save typed against `from` (an earlier answer and its text),
+            // or against the first version.
+            let save = async |app: &App, text: &str, from: Option<(&Json, &str)>| {
+                let (answer, was) = from.unwrap_or((&first, base));
+                let mut args = json!({"id":"para","text":text});
+                match mode {
+                    Mode::Rebase => args["base_text"] = json!(was),
+                    Mode::AmChanges | Mode::AmDoc => args["base"] = answer["heads"].clone(),
+                    Mode::Plain => {}
+                }
+                run(app, "update_block", args).await.unwrap()
+            };
+            save(&app, "Then the quick brown fox", None).await;
+            let b = save(&app, "The quick brown fox jumped", None).await;
+            // B's save was merged; B types on from its own version, which
+            // lacks A's word.
+            save(
+                &app,
+                "The very quick brown fox jumped",
+                Some((&b, "The quick brown fox jumped")),
+            )
+            .await;
+            let text = async |app: &App| {
+                run(app, "get_page", json!({"id":"doc"})).await.unwrap()["blocks"][0]["text"]
+                    .clone()
+            };
+            if mode == Mode::Plain {
+                assert_eq!(
+                    text(&app).await,
+                    json!("The very quick brown fox jumped"),
+                    "{mode:?}"
+                );
+                continue;
+            }
+            assert_eq!(
+                text(&app).await,
+                json!("Then the very quick brown fox jumped"),
+                "{mode:?}"
+            );
+            // A save from that version still merges after the store reopens.
+            drop(app);
+            let app = open().await;
+            if mode.automerge() {
+                save(&app, "The quick red fox", None).await;
+                assert_eq!(
+                    text(&app).await,
+                    json!("Then the very quick red fox jumped"),
+                    "{mode:?}"
+                );
+            }
+        }
     }
 
     #[tokio::test]

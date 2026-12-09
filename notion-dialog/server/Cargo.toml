@@ -6,6 +6,7 @@ license = "MIT"
 
 [dependencies]
 anyhow = "1"
+automerge = "0.12"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
 dialog-capability = { workspace = true }
 dialog-common = { workspace = true }

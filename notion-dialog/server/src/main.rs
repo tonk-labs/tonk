@@ -9,6 +9,7 @@ mod order;
 mod schema;
 mod seed;
 mod store;
+mod text;
 mod workflow;
 
 use std::path::PathBuf;
