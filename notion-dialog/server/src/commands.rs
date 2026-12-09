@@ -935,11 +935,8 @@ mod tests {
     async fn it_keeps_both_writers_typing_in_one_paragraph() {
         use crate::text::{Changes, Layout, Mode};
         let layouts = |heads| {
-            [Changes::Entity, Changes::Prefixed, Changes::Block].map(|changes| Layout {
-                heads,
-                changes,
-                isolate: false,
-            })
+            [Changes::Entity, Changes::Prefixed, Changes::Block]
+                .map(|changes| Layout { heads, changes })
         };
         let mut cases = vec![
             (Mode::Plain, layouts(true)[0]),
@@ -948,11 +945,6 @@ mod tests {
         for heads in [true, false] {
             cases.extend(layouts(heads).map(|layout| (Mode::AmChanges, layout)));
             cases.push((Mode::AmDoc, layouts(heads)[0]));
-        }
-        for mode in [Mode::AmChanges, Mode::AmDoc] {
-            let mut isolated = layouts(false)[2];
-            isolated.isolate = true;
-            cases.push((mode, isolated));
         }
         for (mode, layout) in cases {
             let dir =

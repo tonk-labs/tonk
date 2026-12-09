@@ -137,10 +137,7 @@ impl Store {
             write: Arc::new(Mutex::new(())),
             history: Default::default(),
             links: Default::default(),
-            text_mode: {
-                crate::text::cache_from_env();
-                crate::text::Mode::from_env()
-            },
+            text_mode: crate::text::Mode::from_env(),
             text_layout: crate::text::Layout::from_env(),
             docs: Default::default(),
         })
@@ -454,12 +451,8 @@ impl Store {
     ) -> Result<(String, String)> {
         let mut docs = self.docs.lock().await;
         let doc = self.open_doc(&mut docs, id).await?;
-        match doc.merge_at(base, text, self.text_layout.isolate) {
-            Ok(own) => {
-                let merged = doc.text()?;
-                docs.trim();
-                Ok((merged, crate::text::heads_string(&own)))
-            }
+        match doc.merge_at(base, text) {
+            Ok(own) => Ok((doc.text()?, crate::text::heads_string(&own))),
             Err(e) => {
                 docs.open.remove(id);
                 Err(e)

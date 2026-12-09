@@ -126,17 +126,15 @@ mod tests {
         let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("set {k}"));
         let trace = std::fs::read_to_string(env("TEXTBENCH_TRACE")).unwrap();
         let mode_name = env("TEXTBENCH_MODE");
-        // `<mode>+cache` keeps recent versions; `plain-matched` replays the
-        // merged texts another run recorded (TEXTBENCH_REPLAY).
-        let cached = mode_name.ends_with("+cache");
-        crate::text::CACHE.store(cached, std::sync::atomic::Ordering::Relaxed);
+        // `plain-matched` replays the merged texts another run recorded
+        // (TEXTBENCH_REPLAY).
         let replay = std::env::var("TEXTBENCH_REPLAY")
             .ok()
             .map(|p| std::fs::read_to_string(p).unwrap());
         let mut record = std::env::var("TEXTBENCH_RECORD")
             .ok()
             .map(|p| std::fs::File::create(p).unwrap());
-        let mode = match mode_name.trim_end_matches("+cache") {
+        let mode = match mode_name.as_str() {
             "plain" | "plain-matched" => Mode::Plain,
             "rebase" => Mode::Rebase,
             "am-changes" => Mode::AmChanges,
