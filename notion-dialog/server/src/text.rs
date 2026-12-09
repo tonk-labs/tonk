@@ -1,4 +1,5 @@
-//! How a block's text is kept, chosen by `NOTION_TEXT_STORE`.
+//! How a block's text is kept, chosen by `NOTION_TEXT_STORE` (`am-changes`
+//! unless set).
 //!
 //! `notion.block/text` always holds the text, so reads, search and version
 //! history do not change. What differs is what a save typed against an
@@ -43,10 +44,10 @@ pub enum Mode {
 impl Mode {
     pub fn from_env() -> Self {
         match std::env::var("NOTION_TEXT_STORE").as_deref() {
+            Ok("plain") => Mode::Plain,
             Ok("rebase") => Mode::Rebase,
-            Ok("am-changes") => Mode::AmChanges,
             Ok("am-doc") => Mode::AmDoc,
-            _ => Mode::Plain,
+            _ => Mode::AmChanges,
         }
     }
 

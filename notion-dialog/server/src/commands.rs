@@ -215,6 +215,7 @@ pub fn catalog() -> Vec<Command> {
                 "id": id("Block id."),
                 "type": { "type": "string", "enum": BLOCK_TYPES.iter().filter(|t| **t != "database").collect::<Vec<_>>() },
                 "text": { "type": "string", "description": "Inline markdown." },
+                "base": { "type": "string", "description": "The `heads` of the version `text` was typed against, from get_page or an earlier update_block answer. Others' edits since are kept, and the answer carries the merged `text` and the `heads` to send next. Without it, `text` replaces what is there." },
                 "checked": { "type": "boolean" },
                 "language": { "type": "string" },
                 "icon": { "type": ["string", "null"] },
