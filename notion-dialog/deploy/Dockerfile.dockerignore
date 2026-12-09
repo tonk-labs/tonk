@@ -1,0 +1,7 @@
+**
+!target/release/notion-dialog
+!web
+!web/**
+!board/web
+!board/web/**
+!deploy/entrypoint.sh

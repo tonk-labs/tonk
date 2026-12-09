@@ -1,0 +1,23 @@
+// The preview of one pull request. CI deploys a copy named notion-dialog-pr-N
+// (the container's name follows it), and sets SIGN_IN_CODE with `--var`.
+{
+  "name": "notion-dialog-preview",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-10-07",
+  "workers_dev": true,
+  "containers": [
+    {
+      "class_name": "NotionDialog",
+      "image": "./Dockerfile",
+      "image_build_context": "..",
+      "max_instances": 1,
+      "instance_type": "basic"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "NOTION_DIALOG", "class_name": "NotionDialog" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["NotionDialog"] }],
+  // Requests carry sign-in links and workspace content.
+  "observability": { "enabled": false }
+}
