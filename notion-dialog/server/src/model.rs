@@ -690,6 +690,10 @@ impl App {
         out.insert("id".into(), json!(id));
         out.insert("type".into(), json!(s(attrs, TYPE)));
         out.insert("text".into(), json!(s(attrs, TEXT).unwrap_or_default()));
+        // The version the text is, for a save typed against it to name.
+        if let Some(heads) = s(attrs, crate::text::HEADS) {
+            out.insert("heads".into(), json!(heads));
+        }
         for (key, attr) in [
             ("language", LANGUAGE),
             ("icon", ICON),
