@@ -1469,8 +1469,10 @@ impl App {
         }
         changes.extend(self.touch(id, now).await?);
         let mut plan = Plan::new(changes, json!({ "id": id }));
-        if let Some(heads) = own_heads {
-            plan.result["heads"] = json!(heads);
+        if let Some((own, merged)) = own_heads {
+            plan.result["heads"] = json!(own);
+            // The version `text` below is, for a writer that shows it.
+            plan.result["merged_heads"] = json!(merged);
         }
         // What the block holds once merged with others' saves.
         if let Some(text) = merged {
@@ -1484,15 +1486,15 @@ impl App {
 
     /// The text to store for a save of `text`: merged with what others
     /// saved since the version it was typed against, when it names one.
-    /// With the heads of the writer's own line, when the save was merged
-    /// at the heads it named.
+    /// With the heads of the writer's own line and of the merged document,
+    /// when the save was merged at the heads it named.
     async fn merged_text(
         &self,
         id: &str,
         attrs: &Attrs,
         text: &str,
         args: &Json,
-    ) -> Result<(String, Option<String>)> {
+    ) -> Result<(String, Option<(String, String)>)> {
         use crate::text::{Mode, parse_heads, three_way};
         match self.store.text_mode {
             Mode::Rebase => match args.get("base_text").and_then(Json::as_str) {
@@ -1504,9 +1506,8 @@ impl App {
             },
             Mode::AmChanges | Mode::AmDoc => match args.get("base").and_then(Json::as_str) {
                 Some(base) => {
-                    let (merged, own) =
-                        self.store.merge_text(id, &parse_heads(base)?, text).await?;
-                    Ok((merged, Some(own)))
+                    let merged = self.store.merge_text(id, &parse_heads(base)?, text).await?;
+                    Ok((merged.text, Some((merged.own, merged.heads))))
                 }
                 None => Ok((text.to_owned(), None)),
             },

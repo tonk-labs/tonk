@@ -215,7 +215,7 @@ pub fn catalog() -> Vec<Command> {
                 "id": id("Block id."),
                 "type": { "type": "string", "enum": BLOCK_TYPES.iter().filter(|t| **t != "database").collect::<Vec<_>>() },
                 "text": { "type": "string", "description": "Inline markdown." },
-                "base": { "type": "string", "description": "The `heads` of the version `text` was typed against, from get_page or an earlier update_block answer. Others' edits since are kept, and the answer carries the merged `text` and the `heads` to send next. Without it, `text` replaces what is there." },
+                "base": { "type": "string", "description": "The version `text` was typed against: `heads` from get_page, or from an earlier update_block answer; \"\" for a block get_page gave no heads. Others' edits since are kept. The answer carries the merged `text`, `heads` (the version of the text sent) and `merged_heads` (the version of the merged text): send `merged_heads` next if you show the merged text, `heads` if you do not. Without base, `text` replaces what is there." },
                 "checked": { "type": "boolean" },
                 "language": { "type": "string" },
                 "icon": { "type": ["string", "null"] },
@@ -1008,6 +1008,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn it_merges_saves_to_text_written_before_automerge() {
+        use crate::text::Mode;
+        let dir =
+            std::env::temp_dir().join(format!("notion-dialog-test-{}", crate::model::new_id()));
+        let dir = dir.to_str().unwrap().to_owned();
+        let open = async |mode| App::new(Store::open(&dir).await.unwrap().with_text_mode(mode));
+        let app = open(Mode::Plain).await;
+        run(&app, "create_page", json!({"id":"doc","title":"Doc","blocks":[{"id":"para","type":"paragraph","text":"The quick brown fox"}]})).await.unwrap();
+        drop(app);
+        let app = open(Mode::AmChanges).await;
+        let page = run(&app, "get_page", json!({"id":"doc"})).await.unwrap();
+        // No version was ever stored; both writers name the text as it was.
+        assert!(page["blocks"][0].get("heads").is_none());
+        let save = async |text: &str, base: &Json| {
+            run(
+                &app,
+                "update_block",
+                json!({"id":"para","text":text,"base":base}),
+            )
+            .await
+            .unwrap()
+        };
+        save("Then the quick brown fox", &json!("")).await;
+        let b = save("The quick brown fox jumped", &json!("")).await;
+        assert_eq!(b["text"], json!("Then the quick brown fox jumped"));
+        // B shows the merged text and types on from its version.
+        let next = save("Then the quick brown fox jumped!", &b["merged_heads"]).await;
+        assert_eq!(next["text"], json!("Then the quick brown fox jumped!"));
     }
 
     #[tokio::test]

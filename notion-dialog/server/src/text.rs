@@ -126,8 +126,16 @@ impl Doc {
     /// Apply `text`, typed against `base`, and merge it into the current
     /// document. Answers the heads of the writer's own line: the version
     /// `text` is, which their next save is typed against. Heads this
-    /// document does not hold are refused.
+    /// document does not hold are refused. No heads name the document's
+    /// first change: the text as it was before any save was merged.
     pub fn merge_at(&mut self, base: &[ChangeHash], text: &str) -> Result<Vec<ChangeHash>> {
+        let first;
+        let base = if base.is_empty() {
+            first = self.first_heads()?;
+            first.as_slice()
+        } else {
+            base
+        };
         if base == self.doc.get_heads().as_slice() {
             profile::time("edit", || self.set(text))?;
             return Ok(self.doc.get_heads());
@@ -160,6 +168,12 @@ impl Doc {
         profile::time("integrate", || self.doc.integrate());
         self.doc.set_actor(actor);
         own
+    }
+
+    fn first_heads(&mut self) -> Result<Vec<ChangeHash>> {
+        let first = self.doc.get_changes(&[]);
+        let first = first.first().context("document has no changes")?;
+        Ok(vec![first.hash()])
     }
 
     /// The changes made since the last commit to dialog.

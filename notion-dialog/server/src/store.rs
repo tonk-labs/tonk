@@ -79,6 +79,16 @@ pub enum Change {
     Unset(Entity, String),
 }
 
+/// A save merged into its block's document.
+pub struct Merged {
+    /// The block's text once merged.
+    pub text: String,
+    /// The heads of the writer's own line: the version their save is.
+    pub own: String,
+    /// The heads of the merged document: the version `text` is.
+    pub heads: String,
+}
+
 pub fn entity(id: &str) -> Result<Entity> {
     Entity::from_str(&format!("urn:notion:{id}")).context("invalid id")
 }
@@ -431,11 +441,15 @@ impl Store {
         id: &str,
         base: &[automerge::ChangeHash],
         text: &str,
-    ) -> Result<(String, String)> {
+    ) -> Result<Merged> {
         let mut docs = self.docs.lock().await;
         let doc = self.open_doc(&mut docs, id).await?;
         match doc.merge_at(base, text) {
-            Ok(own) => Ok((doc.text()?, crate::text::heads_string(&own))),
+            Ok(own) => Ok(Merged {
+                text: doc.text()?,
+                own: crate::text::heads_string(&own),
+                heads: crate::text::heads_string(&doc.heads()),
+            }),
             Err(e) => {
                 docs.open.remove(id);
                 Err(e)
