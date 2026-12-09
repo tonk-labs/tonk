@@ -53,6 +53,9 @@ type Dlg = Delegation<AnySignature>;
 
 /// How long a challenge can be answered.
 const CHALLENGE_TTL_MS: i128 = 5 * 60 * 1000;
+/// At most this many unanswered challenges are kept: anyone can ask for
+/// one.
+const MAX_CHALLENGES: usize = 10_000;
 /// How long a browser session lasts before the device signs in again.
 const SESSION_TTL_MS: i128 = 12 * 60 * 60 * 1000;
 
@@ -474,6 +477,13 @@ impl Access {
         inner
             .challenges
             .retain(|_, at| now - *at < CHALLENGE_TTL_MS);
+        if inner.challenges.len() >= MAX_CHALLENGES {
+            // Under a flood, drop the oldest half rather than grow.
+            let mut ages: Vec<i128> = inner.challenges.values().copied().collect();
+            ages.sort_unstable();
+            let cutoff = ages[ages.len() / 2];
+            inner.challenges.retain(|_, at| *at > cutoff);
+        }
         let nonce = secret_token();
         inner.challenges.insert(nonce.clone(), now);
         nonce
@@ -724,6 +734,10 @@ impl Access {
             .next()
             .ok_or_else(|| anyhow!("this device is not signed in to the workspace"))?;
         let session = self.session_for(&mut inner, &cid, false).await?;
+        let now = now_ms();
+        inner
+            .sessions
+            .retain(|_, s| s.expires.is_none_or(|e| e > now));
         let token = secret_token();
         inner.sessions.insert(hash(&token), session.clone());
         Ok((token, session))
@@ -1518,6 +1532,15 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(session.level, Level::Admin);
+    }
+
+    #[tokio::test]
+    async fn it_keeps_a_bounded_number_of_challenges() {
+        let (access, _) = access().await;
+        for _ in 0..=MAX_CHALLENGES {
+            access.challenge().await;
+        }
+        assert!(access.inner.lock().await.challenges.len() <= MAX_CHALLENGES);
     }
 
     #[tokio::test]
