@@ -2,18 +2,19 @@
 
 ## Where things stand
 
-**Building.** Cached Automerge chosen against `plain-matched`. Seven variants measured on three workloads, three
-interleaved runs each ([first sitting](results/2026-12-09.md),
-[second](results/2026-12-09-cache.md)). Every merging variant kept every
-marker. Profiling showed the Automerge save growing on two costs: rebuilding
-the document at the save's version (0.5 to 19 ms) and dialog's commit, which
-grows with the stored text in every variant that keeps the text. A cache of
-sixteen recent versions per block removes the rebuild (64 of 64 hits on the
-busy paragraph) and halves the busy save p95 (concentrated 30 to 18 ms), at
-up to twice the memory. Against `plain-matched` (plain keeping the same
-merged text), cached am-changes costs 1.5x to 2.2x the save p95 and 1.9x to
-2.3x the store; `rebase` 1.2x to 1.3x and 0.9x to 1.1x. Next: Jack decides
-the baseline the bars use, and between `rebase` and cached Automerge.
+**Building.** Cached Automerge chosen against `plain-matched`; three
+sittings ([first](results/2026-12-09.md), [second](results/2026-12-09-cache.md),
+[third](results/2026-12-09-reduce.md)). Every merging variant kept every
+marker. Dialog's commit rewrites index leaves of 40 to 62 KB for each
+distinct key a save touches, which is where the extra store comes from.
+Saving against an old version in the document itself, isolated at that
+version, replaces the version cache: memory 1.6x to 1.8x `plain-matched`
+instead of up to 4.3x, no store cost. Layouts that write fewer keys
+(changes on the block, no heads) cut the store but fail page open.
+Candidates: `am-changes,isolate` (store about 2x, reads within 1.2x warm)
+and `am-doc,isolate` (store 1.34x to 1.55x, history and uniform saves past
+their bars). Next: Jack weighs the two; am-doc's history is the one cost
+that looks removable.
 
 ## Datasets
 
@@ -232,6 +233,136 @@ growth (am-changes+cache 1.85x to 2.29x against 1.5x), memory (2.0x to
 3.0x, no bar) and, on the uniform workload, page open after reopening
 (2.06x against the 2x failure bar, 1.66 ms).
 
+## 2026-12-09 — Where does the Automerge store's extra space come from?
+
+**Question.** Which part of a cached Automerge save makes the store about
+twice `plain-matched`: the Automerge bytes, or something dialog does with
+them.
+
+**Method.** Day one of `typing` (210 saves, a one-day cut of the trace,
+sha256 `04c1ccc2c4f0`) under `plain-matched`, `am-changes+cache` and
+`am-doc+cache`, one run each; the store's files sized by directory.
+
+**Results.** Almost the whole store is dialog's index nodes
+(`workspace/archive/index`), each 40 to 62 KB: plain-matched writes about
+three a save. At day one plain-matched held 12.9 MB, `am-changes+cache`
+27.5 MB and `am-doc+cache` 26.9 MB; the Automerge change bytes of a typing
+save are a few hundred bytes. A save costs roughly the index leaves it
+touches times their size, so what matters is how many distinct keys a save
+writes, not how many bytes: `am-changes` writes the text, the heads, and
+two facts on a new entity whose id is random, so a different leaf.
+
+**Decision.** Try layouts that write fewer distinct keys (next entry).
+Dialog's leaf size (fanout 256 by default) sets the price of every key,
+plain's included; it is dialog's, not this topic's, to move.
+
+## 2026-12-09 — Fewer keys a save, and the cost of the version cache
+
+**Question.** How much each layout change saves, and what the version cache
+costs in memory and for what.
+
+**Method.** Settings of one build (commit `71801f198b`):
+`NOTION_TEXT_HEADS=0` (no heads fact; a read opens the document for them),
+`NOTION_TEXT_CHANGES=prefixed` (change entities named after their block,
+so they sort beside it) or `=block` (changes as a many-valued attribute of
+the block, no entity), `NOTION_TEXT_BASES` (versions cached per block),
+`NOTION_TEXT_CACHE_TOTAL` (across blocks). Profiling recorded how far back
+each cache hit was. One run each, to choose what the sitting measures; the
+same-paragraph test passes under every layout and fails if a read after
+reopening gets no heads.
+
+**Results.** Day one of `typing`, store:
+
+| layout (all `am-changes+cache`) | MB | page open after reopen, ms |
+|---|---:|---:|
+| as before | 23.4 | 1.14 |
+| no heads | 20.6 | 5.41 |
+| prefixed change entities | 24.7 | 1.01 |
+| changes on the block | 21.3 | 1.07 |
+| changes on the block, no heads | 18.3 | 4.73 |
+| (`plain-matched`) | 12.9 | |
+
+Whole `typing` trace, cache settings: a cap of 8 versions per block cut
+peak memory from 858 to 582 MB but raised misses from 77 to 327 saves; a
+cap of 16 or 64 across blocks changed nothing, since the trace's saves
+fall on one hot paragraph. A cached version of that paragraph is about
+30 MB: each is a whole document with its history. Hits were spread back
+to the fifteenth version (8 versions caught 85% of them). The same store
+measured 686 to 937 MB across these four runs: change hashes are random,
+so dialog's node boundaries move; storage needs the full three runs.
+
+**Decision.** Prefixed entities are dropped. Dropping heads trades store
+for page open, against the bar page open is closest to; it is kept as a
+variant to measure. The cache's memory cannot be capped away without
+giving back the time it bought; the next entry replaces it.
+
+## 2026-12-09 — Saving against an old version without a fork
+
+**Question.** Whether a save typed against an older version can be made
+without the fork the cache exists to keep cheap.
+
+**Method.** Automerge 0.12's `AutoCommit::isolate(heads)` makes the next
+changes depend on `heads` alone and reads at that version; `integrate()`
+returns to the merged document. `NOTION_TEXT_ISOLATE=1` makes a save
+against an older version: isolate at its base, set a fresh actor,
+`update_text`, commit (its hash is the writer's own line), integrate. No
+version is kept. The same-paragraph test covers it and fails if the save
+is not isolated. Whole `typing` trace, profiled, one run each.
+
+**Results.**
+
+| | peak RSS, MB | busy save p95, ms | a save against an old version |
+|---|---:|---:|---|
+| `am-changes` (fork) | 316 | 29.5 | `fork_at` 8.5 ms mean |
+| `am-changes+cache` | 858 | 17.4 | cached fork 0.16 ms, 77 misses at `fork_at` |
+| `am-changes`, isolated | 356 | 14.4 | `isolate` + `integrate` 0.6 ms mean, no misses |
+
+**Decision.** Isolation replaces the cache: the uncached memory with a
+better p95 than the cache. The third sitting measures it with the layouts
+against `plain-matched`.
+
+## 2026-12-09 — Third sitting: isolation and fewer keys against plain-matched
+
+**Question.** Which of isolation, changes on the block, no heads fact and
+the whole-document layout bring cached Automerge's store and memory
+toward `plain-matched`, and at what cost elsewhere.
+
+**Method.** Fifty-four runs, six variants by three workloads by three
+interleaved rounds, commit `71801f198b`, `run3.sh`
+([report](results/2026-12-09-reduce.md)).
+
+**Results.** Every Automerge run kept every marker. Against
+`plain-matched`, day ten:
+
+| | store | peak RSS | busy save p95 | page open after reopen | history |
+|---|---|---|---|---|---|
+| `am-changes+cache` | 1.93-2.22x | 1.72-4.30x | 1.53-2.02x | 1.53-1.81x | 1.13-1.17x |
+| `am-changes,isolate` | 1.86-2.23x | 1.64-1.80x | 1.42-2.05x | 1.44-1.64x | 1.10-1.19x |
+| `…,isolate,block` | 1.73-2.04x | 1.54-1.95x | 1.76-2.14x | 4.13-4.17x | 1.06-1.10x |
+| `…,isolate,block,heads0` | 1.38-1.61x | 1.34-1.52x | 1.62-2.00x | 29.6-37.7x | 1.03-1.06x |
+| `am-doc,isolate` | 1.34-1.55x | 1.38-1.74x | 1.71-3.09x | 1.20-2.02x | 1.41-2.09x |
+
+Isolation took the cache's memory away (typing 855 to 359 MB) at no store
+cost; its save p95 is better than the cache's on typing, worse on
+concentrated (22.5 against 18.2 ms), even on uniform. Changes on the
+block make every read of the block read its changes: warm page open 6x,
+which fails the 1.25x bar outright. No heads makes a cold page open
+rebuild every edited document: 23 to 33 ms, against the 2x failure bar.
+`am-doc,isolate` has the smallest store, 1.34x to 1.55x, close to the 1.5x
+bar but inside the spread between runs, and pays on version history (1.4x
+to 2.1x against 1.5x) and on uniform's save p95 (3.09x, past 3x) and page
+open (2.02x).
+
+**Decision.** Isolation replaces the version cache: same layouts, under
+half the memory, no misses. Changes on the block and no heads are ruled
+out by page open, so the store's remaining lever is how much each save
+writes, not where. No variant meets every bar; the two candidates are
+`am-changes,isolate` (reads near plain, store about 2x) and
+`am-doc,isolate` (store about 1.45x, history and uniform saves over).
+Jack weighs which; not decided. A next step would be `am-doc` with its
+history read from the text facts rather than the document, which is what
+makes its history slower.
+
 ## How to reproduce
 
 The scripts are outside the repository for now, in
@@ -245,8 +376,10 @@ cargo test --release -p notion-dialog --no-run
 cp target/release/deps/notion_dialog-<hash> bench-bin
 ./run.sh ./bench-bin .                       # first sitting: 36 runs, ~12 minutes
 ./run2.sh ./bench-bin .                      # second sitting: 63 runs, ~17 minutes
+./run3.sh ./bench-bin .                      # third sitting: 54 runs, ~20 minutes (variant.sh sets each variant's settings)
 python3 report.py runs report                # tables.md and the SVG charts
 python3 report.py runs2 report2
+python3 report3.py runs3 report3
 TEXTBENCH_PROFILE=1 …                        # per-stage times on each save row
 ```
 
