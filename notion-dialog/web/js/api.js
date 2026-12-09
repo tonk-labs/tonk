@@ -22,11 +22,63 @@ export async function call(command, args = {}) {
   return body.result;
 }
 
+// The version of each block's text that this tab's edits to it start
+// from: heads from get_page, or the version an earlier save answered. ''
+// names text written before the server kept versions. A text save names
+// it as its base, so the server keeps what others saved since.
+const versions = new Map();
+// Blocks with text saves sent and not yet answered, and how many.
+const inFlight = new Map();
+
+// Whether the block has text not yet sent or not yet answered: a copy of
+// it read from the server may lack that text.
+export function isBusy(id) {
+  return pending.has(id) || inFlight.has(id);
+}
+
+// Take the versions of a fresh read of these blocks, unless the block has
+// edits of this tab the read may not show.
+export function noteVersions(blocks) {
+  for (const b of blocks || []) {
+    if (typeof b.text === 'string' && !isBusy(b.id)) versions.set(b.id, b.heads ?? '');
+    noteVersions(b.children);
+  }
+}
+
+const textSaves = (command, args) =>
+  command === 'batch' ? args.commands.flatMap((c) => textSaves(c.command, c.args))
+    : command === 'update_block' && typeof args.text === 'string' ? [args] : [];
+
+// The arguments with each text save naming the version it was typed on.
+function withBase(command, args) {
+  if (command === 'batch') return { ...args, commands: args.commands.map((c) => ({ ...c, args: withBase(c.command, c.args) })) };
+  if (command === 'update_block' && typeof args.text === 'string' && versions.has(args.id)) return { ...args, base: versions.get(args.id) };
+  return args;
+}
+
+// Note the version each text save answered: the text this tab sent.
+function settle(command, args, result) {
+  if (command === 'batch') return args.commands.forEach((c, i) => settle(c.command, c.args, result?.results?.[i]));
+  if (command === 'update_block' && typeof args.text === 'string' && result?.heads) versions.set(args.id, result.heads);
+}
+
 // Writes go through one queue so they reach the server in the order the
-// UI made them (insert a block, then type into it).
+// UI made them (insert a block, then type into it). A text save takes its
+// base when it is sent, after the saves before it have answered.
 let chain = Promise.resolve();
 export function write(command, args = {}) {
-  const p = chain.then(() => call(command, args));
+  const ids = textSaves(command, args).map((a) => a.id);
+  for (const id of ids) inFlight.set(id, (inFlight.get(id) || 0) + 1);
+  const p = chain.then(async () => {
+    const result = await call(command, withBase(command, args));
+    settle(command, args, result);
+    return result;
+  }).finally(() => {
+    for (const id of ids) {
+      const n = inFlight.get(id) - 1;
+      if (n) inFlight.set(id, n); else inFlight.delete(id);
+    }
+  });
   chain = p.catch(() => {});
   return p;
 }
@@ -85,10 +137,6 @@ export function queueUpdate(command, key, args, delay = 350) {
   timer = setTimeout(flush, delay);
 }
 
-export function hasPending(key) {
-  return pending.has(key);
-}
-
 // Put pending text edits on the write queue now, so a write queued right
 // after this lands after them.
 export function flushSync() {
@@ -109,6 +157,6 @@ export function reportError(e) { errorHandler(e); }
 
 window.addEventListener('beforeunload', () => {
   for (const j of pending.values()) {
-    navigator.sendBeacon?.(`/api/${j.command}`, new Blob([JSON.stringify(j.args)], { type: 'application/json' }));
+    navigator.sendBeacon?.(`/api/${j.command}`, new Blob([JSON.stringify(withBase(j.command, j.args))], { type: 'application/json' }));
   }
 });

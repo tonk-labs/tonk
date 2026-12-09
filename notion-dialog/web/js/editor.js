@@ -3,7 +3,7 @@
 // Edits are applied to the local tree at once and sent to the server as
 // commands (the same ones MCP exposes); text is debounced per block.
 
-import { call, queueUpdate, flush, flushSync, newId, hasPending, writeAll, reportError } from './api.js';
+import { call, queueUpdate, flush, flushSync, newId, isBusy, noteVersions, writeAll, reportError } from './api.js';
 import { h, icon, COLORS, COLOR_NAMES, MOD, mod, titleOf, pageIcon, escapeHtml } from './util.js';
 import { canvasBinding, canvasView } from './canvas.js';
 import { mdToHtml, htmlToMd, escapeMd, getCaret, setCaret, splitAt, caretOnEdgeLine, textLength } from './inline.js';
@@ -111,11 +111,12 @@ export class Editor {
       }
     };
     walk(page.blocks || [], page.id);
+    noteVersions(page.blocks);
     this.render();
   }
 
   // Apply a fresh copy of the page from the server, keeping the caret and
-  // any text not yet sent.
+  // any text not yet sent or not yet answered.
   update(page) {
     // Keep a running canvas and its local UI state when only its data changed.
     if (this.el.querySelector('dialog-canvas') &&
@@ -124,7 +125,7 @@ export class Editor {
         JSON.stringify(page.comments) === JSON.stringify(this.page.comments)) return;
     const focus = this.caretState();
     const keep = new Map();
-    for (const [id, { b }] of this.nodes) if (hasPending(id)) keep.set(id, b.text);
+    for (const [id, { b }] of this.nodes) if (isBusy(id)) keep.set(id, b.text);
     const walk = (list) => { for (const b of list) { if (keep.has(b.id)) b.text = keep.get(b.id); if (b.children) walk(b.children); } };
     walk(page.blocks || []);
     this.setPage(page);
