@@ -391,10 +391,15 @@ impl Store {
 
     /// The block's text document, read from dialog or started from its
     /// current text.
+    /// The block's document, read once. A block with nothing stored yet,
+    /// being created with `creating` as its text, starts from that text as
+    /// its first change: the version a save naming no heads (`""`) means,
+    /// and the text the writer that created it holds.
     async fn open_doc<'a>(
         &self,
         docs: &'a mut crate::text::Docs,
         id: &str,
+        creating: Option<&str>,
     ) -> Result<&'a mut crate::text::Doc> {
         use crate::text::{CHANGE_BLOCK, CHANGE_BYTES, DOC, Doc, Mode, bytes};
         if !docs.open.contains_key(id) {
@@ -422,8 +427,9 @@ impl Store {
             };
             let doc = match doc {
                 Some(doc) => doc,
-                None => match attrs.get(crate::schema::TEXT) {
-                    Some(Value::String(text)) => Doc::new(id, text)?,
+                None => match (attrs.get(crate::schema::TEXT), creating) {
+                    (Some(Value::String(text)), _) => Doc::new(id, text)?,
+                    (_, Some(text)) if attrs.is_empty() => Doc::new(id, text)?,
                     _ => Doc::new(id, "")?,
                 },
             };
@@ -443,7 +449,7 @@ impl Store {
         text: &str,
     ) -> Result<Merged> {
         let mut docs = self.docs.lock().await;
-        let doc = self.open_doc(&mut docs, id).await?;
+        let doc = self.open_doc(&mut docs, id, None).await?;
         match doc.merge_at(base, text) {
             Ok(own) => Ok(Merged {
                 text: doc.text()?,
@@ -483,7 +489,7 @@ impl Store {
                 continue;
             }
             let id = id_of(e);
-            let doc = self.open_doc(docs, &id).await?;
+            let doc = self.open_doc(docs, &id, Some(text)).await?;
             crate::text::profile::time("commit_set", || doc.set(text))?;
             let new = crate::text::profile::time("changes", || doc.unpersisted());
             if new.is_empty() {

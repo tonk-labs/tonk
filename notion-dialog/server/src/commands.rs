@@ -1042,6 +1042,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn it_merges_the_first_saves_to_a_new_paragraph() {
+        let app = app().await;
+        run(
+            &app,
+            "create_page",
+            json!({"id":"doc","title":"Doc","blocks":[]}),
+        )
+        .await
+        .unwrap();
+        run(&app, "insert_blocks", json!({"parent":"doc","blocks":[{"id":"fresh","type":"paragraph","text":"The quick brown fox"}]})).await.unwrap();
+        // Neither writer has read a version: both name the text they inserted or saw.
+        let save = async |text: &str| {
+            run(
+                &app,
+                "update_block",
+                json!({"id":"fresh","text":text,"base":""}),
+            )
+            .await
+            .unwrap()
+        };
+        save("Then the quick brown fox").await;
+        let b = save("The quick brown fox jumped").await;
+        assert_eq!(b["text"], json!("Then the quick brown fox jumped"));
+    }
+
+    #[tokio::test]
     async fn it_shows_comments_on_the_page_whose_blocks_they_are_on() {
         let app = app().await;
         run(&app, "create_page", json!({"id":"outer","title":"Outer","blocks":[{"id":"top","type":"paragraph","text":"top"}]})).await.unwrap();

@@ -45,6 +45,20 @@ export function noteVersions(blocks) {
   }
 }
 
+// Blocks this tab creates with ids of its own: their text starts the
+// block's document, so its first version is the one '' names.
+function noteCreated(command, args) {
+  if (command === 'batch') return args.commands.forEach((c) => noteCreated(c.command, c.args));
+  if (command !== 'insert_blocks') return;
+  const walk = (blocks) => {
+    for (const b of blocks || []) {
+      if (b.id && typeof b.text === 'string' && !versions.has(b.id)) versions.set(b.id, '');
+      walk(b.children);
+    }
+  };
+  walk(args.blocks);
+}
+
 const textSaves = (command, args) =>
   command === 'batch' ? args.commands.flatMap((c) => textSaves(c.command, c.args))
     : command === 'update_block' && typeof args.text === 'string' ? [args] : [];
@@ -87,6 +101,7 @@ function settle(command, args, result) {
 // base when it is sent, after the saves before it have answered.
 let chain = Promise.resolve();
 export function write(command, args = {}) {
+  noteCreated(command, args);
   const ids = textSaves(command, args).map((a) => a.id);
   for (const id of ids) inFlight.set(id, (inFlight.get(id) || 0) + 1);
   const p = chain.then(async () => {
