@@ -18,11 +18,14 @@ moved into a new page) and page titles, and shows merged text with the caret
 kept in place. Checked in a browser with two tabs; there are no automated
 web tests.
 
-Open: structural edits (split, join) racing typing in one paragraph, and
-undo, are untested; sidebar and database-row renames, table cells,
-captions and properties still keep the last save; never run on the real
-workspace. The harness (`server/src/textbench.rs`) is still in the pull
-request, and the scripts are outside the repository.
+Undo and redo reverse only the member's own edits, and joining a
+paragraph keeps typing the joining tab had not seen. Open: a split leaves
+another writer's typing in the moved half at the end of the first half
+(kept, misplaced); the database header title, typed live, still keeps the
+last save; Markdown markup two writers change at once can merge into
+markup neither wrote; never run on the real workspace. The harness
+(`server/src/textbench.rs`) is still in the pull request, and the scripts
+are outside the repository.
 
 ## Datasets
 
@@ -76,7 +79,7 @@ writer's own line (the fork's heads, as tonk's `Written` does) passes.
 
 **Decision.** A save answers the heads of the writer's own line.
 
-Commits: `baf4061992`.
+Commits: `8a66ece960`.
 
 ## 2026-12-09 — Smoke: day one of each workload, debug build
 
@@ -227,7 +230,7 @@ page-open-after-reopen failure bar (2.06x, 1.66 ms). `rebase` meets every
 bar against `plain-matched`. The choice is whether the exact history of
 concurrent edits is worth about twice the store and the cache's memory.
 
-Commits: `e20f95f9c9`.
+Commits: `b64f005087`.
 
 ## 2026-12-09 — Decision: baseline and direction
 
@@ -269,7 +272,7 @@ plain's included; it is dialog's, not this topic's, to move.
 **Question.** How much each layout change saves, and what the version cache
 costs in memory and for what.
 
-**Method.** Settings of one build (commit `71801f198b`):
+**Method.** Settings of one build (commit `01ddb9ab1d`):
 `NOTION_TEXT_HEADS=0` (no heads fact; a read opens the document for them),
 `NOTION_TEXT_CHANGES=prefixed` (change entities named after their block,
 so they sort beside it) or `=block` (changes as a many-valued attribute of
@@ -336,7 +339,7 @@ the whole-document layout bring cached Automerge's store and memory
 toward `plain-matched`, and at what cost elsewhere.
 
 **Method.** Fifty-four runs, six variants by three workloads by three
-interleaved rounds, commit `71801f198b`, `run3.sh`
+interleaved rounds, commit `01ddb9ab1d`, `run3.sh`
 ([report](results/2026-12-09-reduce.md)).
 
 **Results.** Every Automerge run kept every marker. Against
@@ -388,12 +391,45 @@ A block's first change is now made under an actor named for the block at
 time zero, so two replicas starting the same block share it; with a
 random one, a test showed one replica's later edit lost on merging.
 
-Commits: `f4a24722f4`, `3d8c89b1b5`, `ae819c3e27`, `061ac22075`. The
+Commits: `0c67b284e4`, `5eac154438`, `ff097c69b1`, `2651998663`. The
 final build kept every marker on `review-concentrated` and `typing`, one
 run each (busy save p95 16.9 and 15.5 ms, peak RSS 277 and 327 MB).
 
 The web editor does not yet send `base`, so its saves still replace the
 paragraph; only clients that send it (the API, agents) merge.
+
+## 2026-12-09 — Does every edit in the editor keep the other writer's typing?
+
+**Question.** With the web editor naming each save's version, which edits
+still lose or misplace what another writer typed in the same paragraph?
+
+**Method.** One headless tab typing while a second writer (the API, then a
+second member's session) edited the same paragraph or title; server tests
+for each race, each confirmed to fail before its fix.
+
+**Results.**
+
+| edit | before | now |
+|---|---|---|
+| typing, both writers | kept, caret kept | kept, caret kept |
+| page title, both writers | kept, caret kept | kept, caret kept |
+| new paragraph (typed, pasted, duplicated, turned into a page) | first save replaced | kept |
+| undo or redo | others' typing since removed | only the member's own edits reversed |
+| join (Backspace at a paragraph's start) | typing the tab had not seen deleted | kept, in place |
+| split (Enter) | typing in the moved half stays in the first half | unchanged |
+| sidebar rename, database row title | whole value replaced | unchanged: last save wins, by design |
+
+Undo keeps, for each text edit of a step, the version it was typed on and
+the version it made on its writer's own line; undoing makes the reverse
+edit on that line and merges it, and the reverse is what redo reverses.
+
+**Decision.** Split stays as it is: nothing is lost, and moving others'
+typing with the half needs the split made on the server, following the
+split point through the merge. Renames that replace a whole value keep
+the last save; merging two whole rewrites character by character would
+give neither.
+
+Commits: `a2e26b307c`, `de90ee6f10`, `4284304b6b`.
 
 ## How to reproduce
 
