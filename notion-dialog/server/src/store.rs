@@ -236,7 +236,7 @@ impl Store {
     }
 
     /// Read the durable claim history for the blocks in this workspace,
-    /// including drafting table shapes, in commit order: by causal depth,
+    /// including board items, in commit order: by causal depth,
     /// each revision's records together. The tree is not in that order once
     /// several members write, since their origins interleave.
     ///
@@ -428,10 +428,8 @@ impl Store {
     }
 }
 
-/// Whether `record` is block, drafting table or board history.
+/// Whether `record` is block or board history.
 fn is_block_record(record: &dialog_corpus::history::Record) -> bool {
     let the = record.claim().the.as_str();
-    the.starts_with("notion.block/")
-        || the.starts_with("notion.shape/")
-        || the.starts_with("notion.board/")
+    the.starts_with("notion.block/") || the.starts_with("notion.board/")
 }

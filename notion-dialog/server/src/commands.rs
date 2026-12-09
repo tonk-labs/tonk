@@ -120,7 +120,7 @@ pub fn catalog() -> Vec<Command> {
         "cover": { "type": "string", "description": "Image URL, or a gradient name: gradient_1..gradient_8, solid_red, solid_yellow, solid_blue, solid_beige." },
         "content": { "type": "string", "description": "Page body as markdown (see get_page format=markdown for the dialect)." },
         "blocks": { "type": "array", "items": block_spec_schema(), "description": "Page body as structured blocks, instead of content." },
-        "layout": { "type": "string", "enum": ["table", "board"], "description": "table makes a drafting table: a freeform canvas of notes, drawings and cards showing corpus pages, instead of a document. board makes a board: notes, text, cards of corpus items, stamps, sections and HTML mocks, placed relative to each other (see add_to_board)." },
+        "layout": { "type": "string", "enum": ["board"], "description": "board makes a board instead of a document: notes, text, cards of corpus items, stamps, sections and HTML mocks, placed relative to each other (see add_to_board)." },
         "id": id("Optional id for the new page.")
     });
     where_(&mut create_page);
@@ -201,19 +201,11 @@ pub fn catalog() -> Vec<Command> {
         ("get_database", "Get database", "A database's schema: properties (with ids, types, options) and views (with filters, sorts, grouping).".into(), obj(json!({ "id": id("Database id.") }), &["id"]), true, false),
         ("query_database", "Query database", "Rows of a database with all property values, filtered and sorted by a view (default: the first view) or by filters and sorts given here, which replace the view's.".into(),
             obj(json!({ "id": id("Database id."), "view": id("View id or name."), "filters": filter_schema(), "filter_mode": { "type": "string", "enum": ["and", "or"] }, "sorts": sort_schema(), "search": { "type": "string", "description": "Only rows whose values contain this text." } }), &["id"]), true, false),
-        ("get_table", "Get drafting table", "Every canvas record (shapes and the bindings between them) of a drafting table, in the canvas's own JSON form. get_page gives a plainer summary of what is on a table.".into(),
-            obj(json!({ "id": id("Drafting table id.") }), &["id"]), true, false),
         ("list_members", "List members", "The people and agents in this workspace: name, kind (person or agent), who connected an agent (owner), the key each writes with, and when they joined or were removed. page_history names the member behind each version.".into(), obj(json!({}), &[]), true, false),
         ("list_comments", "List comments", "Comments on a page and on its blocks.".into(), obj(json!({ "page": id("Page id.") }), &["page"]), true, false),
 
         ("create_page", "Create page", "Create a page, optionally with a body given as markdown (content) or blocks. A page inside another page also appears as a block in its content and under it in the sidebar.".into(), obj(create_page, &[]), false, false),
         ("update_page", "Update page", "Change a page's or database's title, icon, cover, layout (full_width, small_text, font), favorite or locked state. Only the fields given change.".into(), obj(page_fields, &["id"]), false, false),
-        ("add_to_table", "Add to drafting table", "Put notes and cards on a drafting table. An item with text is a sticky note (one paragraph per line; color: black, grey, light-violet, violet, blue, light-blue, yellow, orange, green, light-green, light-red, red or white). An item with target is a card showing that page, row, database or block, kept live as it changes. Place an item with x and y, or near an existing shape id (to its right); otherwise items go in a row below what is there. get_page on the table lists its shapes with positions. Remove items with update_table's remove.".into(),
-            obj(json!({ "id": id("Drafting table id."), "items": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
-                "text": { "type": "string" }, "target": id("Page, row, database or block id to show as a card."), "color": { "type": "string" },
-                "x": { "type": "number" }, "y": { "type": "number" }, "near": id("Shape id to place this item beside.") } } } }), &["id", "items"]), false, false),
-        ("update_table", "Update drafting table", "Put canvas records on a drafting table (replacing any with the same record id) and remove records by id, as one undo step. A shape whose props.target names a page or block is a card showing that corpus item.".into(),
-            obj(json!({ "id": id("Drafting table id."), "put": { "type": "array", "items": { "type": "object" } }, "remove": { "type": "array", "items": { "type": "string" } } }), &["id"]), false, false),
         ("insert_blocks", "Insert blocks", "Insert blocks into a page or under a block.".into(), obj(insert, &["parent", "blocks"]), false, false),
         ("append_markdown", "Append markdown", "Parse markdown into blocks and insert them into a page or block (at the end unless after/before is given).".into(), obj(append, &["parent", "markdown"]), false, false),
         ("replace_page_content", "Replace page content", "Replace every content block of a page with the markdown given. Child pages and databases in the page are kept.".into(),
@@ -410,7 +402,6 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
             .await
         }
         "list_trash" => app.trash().await,
-        "get_table" => app.get_table(str_arg(&args, "id")?).await,
         "get_board" => app.get_board(str_arg(&args, "id")?).await,
         "get_database" => app.get_database(str_arg(&args, "id")?).await,
         "query_database" => app.query_database(str_arg(&args, "id")?, &args).await,
@@ -492,7 +483,7 @@ pub async fn plan(app: &App, name: &str, args: Json) -> Result<Plan> {
             }
             match opt(&args, "layout") {
                 None => {}
-                Some(layout @ ("table" | "board")) => plan.changes.push(crate::store::Change::Set(
+                Some(layout @ "board") => plan.changes.push(crate::store::Change::Set(
                     crate::store::entity(&id)?,
                     crate::schema::LAYOUT.into(),
                     dialog_corpus::Value::String(layout.into()),
@@ -503,8 +494,6 @@ pub async fn plan(app: &App, name: &str, args: Json) -> Result<Plan> {
             Ok(plan)
         }
         "update_page" => app.plan_update_block(str_arg(&args, "id")?, &args).await,
-        "update_table" => app.plan_update_table(str_arg(&args, "id")?, &args).await,
-        "add_to_table" => app.plan_add_to_table(str_arg(&args, "id")?, &args).await,
         "add_to_board" => app.plan_add_to_board(str_arg(&args, "id")?, &args).await,
         "update_board" => app.plan_update_board(str_arg(&args, "id")?, &args).await,
         "insert_blocks" => {
@@ -1468,351 +1457,6 @@ mod tests {
             Some(3.0),
             "cells follow the copied properties"
         );
-    }
-
-    fn note(key: &str, text: &str) -> Json {
-        json!({
-            "id": key, "typeName": "shape", "type": "note", "parentId": "page:page",
-            "x": 10, "y": 20, "rotation": 0, "index": "a1", "isLocked": false, "opacity": 1, "meta": {},
-            "props": { "richText": { "type": "doc", "content": [
-                { "type": "paragraph", "content": [{ "type": "text", "text": text }] }
-            ] } }
-        })
-    }
-
-    #[tokio::test]
-    async fn it_keeps_drafting_table_shapes_as_searchable_corpus_data() {
-        let app = app().await;
-        run(
-            &app,
-            "create_page",
-            json!({ "id": "brief", "title": "Invite brief", "content": "Never merge silently." }),
-        )
-        .await
-        .unwrap();
-        let table = run(
-            &app,
-            "create_page",
-            json!({ "title": "Invites", "layout": "table" }),
-        )
-        .await
-        .unwrap();
-        let table = table["id"].as_str().unwrap().to_string();
-        let card = json!({
-            "id": "shape:Card_1", "typeName": "shape", "type": "ref", "parentId": "page:page",
-            "x": 0, "y": 0, "rotation": 0, "index": "a2", "isLocked": false, "opacity": 1, "meta": {},
-            "props": { "w": 280, "h": 160, "target": "brief" }
-        });
-        run(
-            &app,
-            "update_table",
-            json!({ "id": table, "put": [note("shape:Note_A", "ask before merging"), card] }),
-        )
-        .await
-        .unwrap();
-
-        let records = run(&app, "get_table", json!({ "id": table }))
-            .await
-            .unwrap();
-        let keys: Vec<&str> = records["records"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["id"].as_str().unwrap())
-            .collect();
-        assert_eq!(keys.len(), 2);
-        assert!(keys.contains(&"shape:Note_A") && keys.contains(&"shape:Card_1"));
-
-        let page = run(&app, "get_page", json!({ "id": table })).await.unwrap();
-        assert_eq!(page["layout"], "table");
-        let shapes = page["shapes"].as_array().unwrap();
-        let ref_card = shapes.iter().find(|s| s["kind"] == "ref").unwrap();
-        assert_eq!(ref_card["target"], "brief");
-        assert_eq!(ref_card["target_title"], "Invite brief");
-        assert!(
-            page["blocks"].as_array().unwrap().is_empty(),
-            "shapes are not page blocks"
-        );
-
-        let hits = run(&app, "search", json!({ "query": "before merging" }))
-            .await
-            .unwrap();
-        assert_eq!(
-            hits[0]["id"],
-            table.as_str(),
-            "a note's text finds its table"
-        );
-
-        let sidebar = run(&app, "get_workspace", json!({})).await.unwrap();
-        let entry = sidebar["pages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["id"] == table.as_str())
-            .unwrap();
-        assert_eq!(entry["layout"], "table");
-        assert!(
-            entry["children"].as_array().unwrap().is_empty(),
-            "shapes stay out of the sidebar"
-        );
-
-        // Editing an existing shape updates it in place.
-        run(
-            &app,
-            "update_table",
-            json!({ "id": table, "put": [note("shape:Note_A", "ask first")] }),
-        )
-        .await
-        .unwrap();
-        let records = run(&app, "get_table", json!({ "id": table }))
-            .await
-            .unwrap();
-        assert_eq!(records["records"].as_array().unwrap().len(), 2);
-
-        run(
-            &app,
-            "update_table",
-            json!({ "id": table, "remove": ["shape:Note_A"] }),
-        )
-        .await
-        .unwrap();
-        let records = run(&app, "get_table", json!({ "id": table }))
-            .await
-            .unwrap();
-        assert_eq!(records["records"].as_array().unwrap().len(), 1);
-
-        run(&app, "undo", json!({})).await.unwrap();
-        let records = run(&app, "get_table", json!({ "id": table }))
-            .await
-            .unwrap();
-        assert_eq!(
-            records["records"].as_array().unwrap().len(),
-            2,
-            "removal undoes"
-        );
-
-        let err = run(&app, "update_table", json!({ "id": "brief", "put": [] }))
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("not a drafting table"), "{err}");
-        let bad = json!({ "id": "shape:x", "typeName": "shape", "type": "ref", "props": { "target": "missing" } });
-        assert!(
-            run(&app, "update_table", json!({ "id": table, "put": [bad] }))
-                .await
-                .is_err()
-        );
-    }
-
-    #[tokio::test]
-    async fn it_keeps_drafting_table_versions_and_restores_them() {
-        let app = app().await;
-        let table = run(
-            &app,
-            "create_page",
-            json!({ "title": "Board", "layout": "table" }),
-        )
-        .await
-        .unwrap();
-        let table = table["id"].as_str().unwrap().to_string();
-        let put = |records: Vec<Json>| json!({ "id": table, "put": records });
-        run(&app, "update_table", put(vec![note("shape:a", "first")]))
-            .await
-            .unwrap();
-        run(&app, "update_table", put(vec![note("shape:b", "second")]))
-            .await
-            .unwrap();
-        let mut moved = note("shape:a", "first");
-        moved["x"] = json!(500);
-        run(&app, "update_table", put(vec![moved])).await.unwrap();
-        run(
-            &app,
-            "update_table",
-            json!({ "id": table, "remove": ["shape:b"] }),
-        )
-        .await
-        .unwrap();
-
-        let list = run(&app, "page_history", json!({ "id": table }))
-            .await
-            .unwrap();
-        let versions = list["versions"].as_array().unwrap();
-        assert_eq!(versions.len(), 5, "creation and four table edits: {list}");
-        let at = |i: usize| versions[i]["revision"].as_str().unwrap().to_string();
-        let records = |v: &Json| {
-            let mut out: Vec<(String, i64)> = v["records"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|r| {
-                    (
-                        r["id"].as_str().unwrap().to_string(),
-                        r["x"].as_i64().unwrap(),
-                    )
-                })
-                .collect();
-            out.sort();
-            out
-        };
-        let both = run(
-            &app,
-            "page_history",
-            json!({ "id": table, "revision": at(2) }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            records(&both),
-            vec![("shape:a".into(), 10), ("shape:b".into(), 10)]
-        );
-        let latest = run(
-            &app,
-            "page_history",
-            json!({ "id": table, "revision": at(0) }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(records(&latest), vec![("shape:a".into(), 500)]);
-
-        run(
-            &app,
-            "restore_page_version",
-            json!({ "id": table, "revision": at(2), "expected_revision": at(0) }),
-        )
-        .await
-        .unwrap();
-        let now = run(&app, "get_table", json!({ "id": table }))
-            .await
-            .unwrap();
-        assert_eq!(
-            records(&now),
-            vec![("shape:a".into(), 10), ("shape:b".into(), 10)]
-        );
-
-        run(&app, "undo", json!({})).await.unwrap();
-        let now = run(&app, "get_table", json!({ "id": table }))
-            .await
-            .unwrap();
-        assert_eq!(
-            records(&now),
-            vec![("shape:a".into(), 500)],
-            "restoring undoes"
-        );
-    }
-
-    #[tokio::test]
-    async fn it_lets_agents_add_notes_and_cards_to_a_table() {
-        let app = app().await;
-        run(
-            &app,
-            "create_page",
-            json!({ "id": "brief", "title": "Invite brief" }),
-        )
-        .await
-        .unwrap();
-        let table = run(
-            &app,
-            "create_page",
-            json!({ "title": "Board", "layout": "table" }),
-        )
-        .await
-        .unwrap();
-        let table = table["id"].as_str().unwrap().to_string();
-        run(
-            &app,
-            "update_table",
-            json!({ "id": table, "put": [note("shape:human", "mine")] }),
-        )
-        .await
-        .unwrap();
-
-        let added = run(
-            &app,
-            "add_to_table",
-            json!({ "id": table, "items": [
-                { "text": "What about expired invites?\nAsk support.", "color": "light-blue" },
-                { "target": "brief", "near": "shape:human" }
-            ] }),
-        )
-        .await
-        .unwrap();
-        let ids: Vec<String> = added["ids"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(ids.len(), 2);
-
-        let records = run(&app, "get_table", json!({ "id": table }))
-            .await
-            .unwrap();
-        let find = |id: &str| {
-            records["records"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|r| r["id"] == id)
-                .unwrap()
-                .clone()
-        };
-        let note = find(&ids[0]);
-        assert_eq!(note["type"], "note");
-        assert_eq!(note["props"]["color"], "light-blue");
-        assert_eq!(note["props"]["textLastEditedBy"], Json::Null);
-        assert_eq!(
-            note["props"]["richText"]["content"]
-                .as_array()
-                .unwrap()
-                .len(),
-            2,
-            "one paragraph per line"
-        );
-        let human = find("shape:human");
-        assert!(
-            note["index"].as_str().unwrap() > human["index"].as_str().unwrap(),
-            "added items stack above existing ones"
-        );
-        assert!(
-            note["y"].as_f64().unwrap() > human["y"].as_f64().unwrap() + 200.0,
-            "unplaced items go below the existing content"
-        );
-        let card = find(&ids[1]);
-        assert_eq!(card["type"], "ref");
-        assert_eq!(card["props"]["target"], "brief");
-        assert!(
-            card["x"].as_f64().unwrap() > human["x"].as_f64().unwrap() + 200.0
-                && card["y"].as_f64() == human["y"].as_f64(),
-            "near places it beside that shape"
-        );
-
-        let page = run(&app, "get_page", json!({ "id": table })).await.unwrap();
-        let summary = page["shapes"].as_array().unwrap();
-        let noted = summary.iter().find(|s| s["id"] == ids[0].as_str()).unwrap();
-        assert_eq!(noted["text"], "What about expired invites?\nAsk support.");
-        assert_eq!(noted["w"], 200.0);
-        assert!(noted["x"].is_number() && noted["y"].is_number());
-
-        run(&app, "undo", json!({})).await.unwrap();
-        let records = run(&app, "get_table", json!({ "id": table }))
-            .await
-            .unwrap();
-        assert_eq!(
-            records["records"].as_array().unwrap().len(),
-            1,
-            "one undo step"
-        );
-
-        for bad in [
-            json!({ "id": table, "items": [{ "target": "missing" }] }),
-            json!({ "id": table, "items": [{ "text": "x", "color": "plaid" }] }),
-            json!({ "id": table, "items": [{}] }),
-            json!({ "id": table, "items": [{ "text": "x", "near": "shape:nope" }] }),
-        ] {
-            assert!(
-                run(&app, "add_to_table", bad.clone()).await.is_err(),
-                "{bad}"
-            );
-        }
     }
 
     #[tokio::test]

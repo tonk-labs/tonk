@@ -27,18 +27,9 @@ pub const SMALL_TEXT: &str = "notion.page/small-text";
 pub const FONT: &str = "notion.page/font";
 pub const FAVORITE: &str = "notion.page/favorite";
 pub const LOCKED: &str = "notion.page/locked";
-/// `table` makes a page a drafting table: a canvas whose shapes are its
-/// children instead of content blocks. `board` makes it a board: HTML
-/// items (notes, cards, stamps, sections, frames) as its children.
+/// `board` makes a page a board: HTML items (notes, cards, stamps,
+/// sections, frames) as its children instead of content blocks.
 pub const LAYOUT: &str = "notion.page/layout";
-
-/// A drafting table shape (`notion.block/type` = `shape`, parented to the
-/// table). `key` is the canvas record id, `record` the full record as JSON,
-/// `target` the corpus item a reference card shows. Its plain text is kept
-/// in `notion.block/text` so search finds it.
-pub const SHAPE_KEY: &str = "notion.shape/key";
-pub const SHAPE_RECORD: &str = "notion.shape/record";
-pub const SHAPE_TARGET: &str = "notion.shape/target";
 
 /// A board item (`notion.block/type` = `board_item`, parented to the
 /// board). `key` is the item's id on its board, `item` the item as JSON,

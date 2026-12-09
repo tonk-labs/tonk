@@ -4,8 +4,8 @@
 
 |  | Understanding | Activity |
 |---|---|---|
-| **Status** | Built: members as workspace data, a session key per member (H2 confirmed: sessions derived after the branch is open commit fine), invite links and agent bearer tokens (hashes only, outside the workspace), version history naming each author, undo per member. tldraw built as development for the test. | Building. Next: serve on Funnel with `--public-url`; then what reading a table returns to an agent, and shipping. |
-| **Agenda** | H1 and H3 still open, to be answered in the first two-machine session. Undo restores a value over a later edit by someone else to the same field (no conflict check). Canvas: H11 confirmed (agents place readable notes and mocks on the board in one pass); H12 open (a teammate sorts the triage material on the board without help). | Boards are a page layout beside the drafting table. Next: a teammate sorts "Sign-in triage (board)" (H12); then the decision on removing tldraw. |
+| **Status** | Built: members as workspace data, a session key per member (H2 confirmed: sessions derived after the branch is open commit fine), invite links and agent bearer tokens (hashes only, outside the workspace), version history naming each author, undo per member. Boards are the only canvas; the tldraw drafting table is removed. | Building. Next: serve on Funnel with `--public-url`; then what reading a table returns to an agent, and shipping. |
+| **Agenda** | H1 and H3 still open, to be answered in the first two-machine session. Undo restores a value over a later edit by someone else to the same field (no conflict check). Canvas: H11 confirmed (agents place readable notes and mocks on the board in one pass); H12 open (a teammate sorts the triage material on the board without help). | Boards are the canvas. Next: a teammate sorts "Sign-in triage (board)" (H12). |
 
 Earlier status, kept for the record:
 
@@ -234,3 +234,11 @@ board and said so.
 
 **Decided.** Not yet whether to remove tldraw: that waits on H12, which
 needs a teammate, not an agent.
+
+## 2026-12-09, Building: the tldraw drafting table removed
+
+**Decided.** Jack removed the tldraw drafting table: the board does
+everything the test needs from a canvas (H11), tldraw cannot run on Funnel
+without a licence key (H6), and two canvases split the work. Pages that
+were laid out as tables are no longer read as tables. The commits that
+built it stay in history.

@@ -114,6 +114,10 @@ table itself needs for cards and frames.
 
 ## Status
 
+**2026-12-09: the tldraw drafting table is removed.** Boards (an HTML
+board of notes, cards, stamps, sections and mocks) are the canvas. The
+notes below on the tldraw table are kept for the record.
+
 **Drafting table prototype (step 2): built and checked in a headless
 browser, 2026-12-08.**
 

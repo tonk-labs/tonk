@@ -36,22 +36,6 @@ fn blocks(
     result
 }
 
-/// The canvas records of table `id` as they stood in `nodes`, by record id.
-fn table_records(id: &str, nodes: &HashMap<String, Attrs>) -> Vec<Json> {
-    let mut records: Vec<(String, Json)> = nodes
-        .values()
-        .filter(|attrs| {
-            parent_of(attrs).as_deref() == Some(id) && s(attrs, TYPE).as_deref() == Some("shape")
-        })
-        .filter_map(|attrs| {
-            let record: Json = serde_json::from_str(&s(attrs, SHAPE_RECORD)?).ok()?;
-            Some((s(attrs, SHAPE_KEY)?, record))
-        })
-        .collect();
-    records.sort_by(|a, b| a.0.cmp(&b.0));
-    records.into_iter().map(|(_, r)| r).collect()
-}
-
 /// The items of board `id` as they stood in `nodes`, by item id.
 fn board_items(id: &str, nodes: &HashMap<String, Attrs>) -> Vec<Json> {
     let mut items: Vec<(String, Json)> = nodes
@@ -79,7 +63,6 @@ impl App {
         if s(&self.attrs(id).await?, TYPE).as_deref() != Some("page") || self.is_hidden(id).await? {
             bail!("no visible page with id {id}");
         }
-        let table = super::table::is_table(&self.attrs(id).await?);
         let board = super::board::is_board(&self.attrs(id).await?);
         let history = self.store.block_history().await?;
         let mut edges: HashMap<String, Vec<String>> = HashMap::new();
@@ -138,16 +121,12 @@ impl App {
                 continue;
             }
             let title = s(page, TEXT).unwrap_or_default();
-            // A drafting table's version is its canvas records; a document's
-            // is its body as markdown.
+            // A board's version is its items; a document's is its body as
+            // markdown.
             let (tree, body) = if board {
                 let items = board_items(id, &nodes);
                 let body = Json::Array(items.clone()).to_string();
                 (Json::Array(items), body)
-            } else if table {
-                let records = table_records(id, &nodes);
-                let body = Json::Array(records.clone()).to_string();
-                (Json::Array(records), body)
             } else {
                 let tree = blocks(id, &nodes, &mut HashSet::new());
                 let body = crate::markdown::export(&tree);
@@ -176,8 +155,6 @@ impl App {
             if requested == Some(&revision) {
                 if board {
                     row["items"] = tree;
-                } else if table {
-                    row["records"] = tree;
                 } else if structured {
                     row["blocks"] = json!(tree);
                 } else {
@@ -216,9 +193,6 @@ impl App {
             return Ok(plan);
         }
         let saved = self.page_history(id, Some(revision), true).await?;
-        if super::table::is_table(&page) {
-            return self.plan_restore_table(id, &page, &saved).await;
-        }
         if super::board::is_board(&page) {
             return self.plan_restore_board(id, &page, &saved).await;
         }

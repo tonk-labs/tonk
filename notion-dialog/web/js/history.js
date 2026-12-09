@@ -1,6 +1,6 @@
 // A read-only document surface. Align blocks by their stable IDs before comparing words.
 import { call, flush, write } from './api.js';
-import { h, icon, fmtDateTime, loadTableModule } from './util.js';
+import { h, icon, fmtDateTime } from './util.js';
 import { toast } from './menus.js';
 import { mdToHtml } from './inline.js';
 
@@ -112,9 +112,8 @@ function renderBlocks(parent, before, after, compare) {
 }
 
 export async function showPageHistory(page, onRestored) {
-  const isTable = page.layout === 'table';
   const isBoard = page.layout === 'board';
-  const dialog = h('dialog', { class: `revision-view ${isTable || isBoard ? 'table-history' : ''}`, 'aria-label': 'Version history' });
+  const dialog = h('dialog', { class: `revision-view ${isBoard ? 'board-history' : ''}`, 'aria-label': 'Version history' });
   const back = h('button', { class: 'tb-btn', onclick: () => dialog.close() }, icon('chevronLeft'), 'Back to editor');
   const step = (label, glyph, delta) => h('button', {
     class: 'tb-btn icon-only', title: label, 'aria-label': label, disabled: true,
@@ -160,7 +159,6 @@ export async function showPageHistory(page, onRestored) {
   const closeOnRoute = () => dialog.close();
   window.addEventListener('popstate', closeOnRoute);
   dialog.addEventListener('close', () => {
-    preview?.destroy();
     boardPreview?.destroy();
     window.removeEventListener('popstate', closeOnRoute);
     dialog.remove();
@@ -168,35 +166,13 @@ export async function showPageHistory(page, onRestored) {
   }, { once: true });
 
   let versions = [], index = 0, request = 0;
-  // A drafting table's versions show on a read-only canvas.
-  let preview = null;
-  async function showTable(current, previous, compare) {
-    if (!preview) {
-      const canvas = h('div', { class: 'table-preview' });
-      const head = h('div', { class: 'table-history-head' });
-      paper.replaceChildren(head, canvas);
-      const mod = await loadTableModule();
-      preview = mod.mountPreview(canvas, { call, onOpen: () => {} });
-    }
-    const before = new Map((previous?.records || []).map((r) => [r.id, JSON.stringify(r)]));
-    const changed = compare ? current.records.filter((r) => before.get(r.id) !== JSON.stringify(r)).map((r) => r.id) : [];
-    const added = changed.filter((id) => !before.has(id)).length;
-    const ids = new Set(current.records.map((r) => r.id));
-    const removed = compare ? [...before.keys()].filter((id) => !ids.has(id)).length : 0;
-    const summary = compare
-      ? [previous && previous.title !== current.title && 'Title changed', added && `${added} added`, changed.length - added && `${changed.length - added} changed`, removed && `${removed} removed`].filter(Boolean).join(' · ') || 'No changes'
-      : `${current.records.filter((r) => r.typeName === 'shape').length} shapes`;
-    paper.querySelector('.table-history-head').replaceChildren(
-      h('h1', { class: 'page-title' }, current.title || 'Untitled'), h('span', { class: 'table-history-summary' }, summary));
-    await preview.show(current.records, changed);
-  }
   // A board's versions show on a read-only board, which animates what
   // changed between the version shown and the one picked next.
   let boardPreview = null;
   async function showBoard(current, previous, compare) {
     if (!boardPreview) {
-      const surface = h('div', { class: 'board-surface table-preview' });
-      const head = h('div', { class: 'table-history-head' });
+      const surface = h('div', { class: 'board-surface board-preview' });
+      const head = h('div', { class: 'board-history-head' });
       paper.replaceChildren(head, surface);
       if (!document.querySelector('link[data-board]')) {
         document.head.append(h('link', { rel: 'stylesheet', href: '/board/board.css', 'data-board': '' }));
@@ -223,8 +199,8 @@ export async function showPageHistory(page, onRestored) {
     const summary = compare
       ? [previous && previous.title !== current.title && 'Title changed', added && `${added} added`, edited && `${edited} changed`, removed && `${removed} removed`].filter(Boolean).join(' · ') || 'No changes'
       : `${current.items.filter((i) => i.kind !== 'stamp').length} items`;
-    paper.querySelector('.table-history-head').replaceChildren(
-      h('h1', { class: 'page-title' }, current.title || 'Untitled'), h('span', { class: 'table-history-summary' }, summary));
+    paper.querySelector('.board-history-head').replaceChildren(
+      h('h1', { class: 'page-title' }, current.title || 'Untitled'), h('span', { class: 'board-history-summary' }, summary));
   }
 
   const cache = new Map();
@@ -253,11 +229,6 @@ export async function showPageHistory(page, onRestored) {
       if (ticket !== request || !dialog.open) return;
       if (isBoard) {
         await showBoard(current, previous, compare);
-        restore.disabled = restore.hidden;
-        return;
-      }
-      if (isTable) {
-        await showTable(current, previous, compare);
         restore.disabled = restore.hidden;
         return;
       }

@@ -90,18 +90,15 @@ function render(data) {
   if (data.favorites.length) {
     scroll.append(section('Favorites', data.favorites, { fav: true }));
   }
-  // Drafting tables get their own section wherever they live, so starting
-  // one is a click from anywhere; the page tree keeps to documents.
-  const tables = [];
+  // Boards get their own section wherever they live, so starting one is a
+  // click from anywhere; the page tree keeps to documents.
   const boards = [];
   const documents = (nodes) => nodes.filter((n) => {
-    if (n.layout === 'table') { tables.push(n); return false; }
     if (n.layout === 'board') { boards.push(n); return false; }
     return true;
   }).map((n) => ({ ...n, children: documents(n.children || []) }));
   const pages = documents(data.pages);
   scroll.append(section('Boards', boards, { add: () => createPage(null, { layout: 'board' }), addTitle: 'New board', empty: 'No boards yet' }));
-  scroll.append(section('Drafting tables', tables, { add: () => createPage(null, { layout: 'table' }), addTitle: 'New drafting table', empty: 'No drafting tables yet' }));
   scroll.append(section('Private', pages, { add: () => createPage() }));
   root.append(scroll,
     h('div', { class: 'sb-footer' },

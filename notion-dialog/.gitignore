@@ -1,4 +1,2 @@
 target/
 data/
-# Built by `npm run build` in table/.
-web/vendor/

@@ -2,7 +2,7 @@
 // block editor. Also the topbar for the main view.
 
 import { call, write, queueUpdate, flush, newId } from './api.js';
-import { h, icon, pageIcon, titleOf, relTime, fmtDateTime, coverStyle, MOD, PROP_ICONS, PAGE_DRAG, loadTableModule } from './util.js';
+import { h, icon, pageIcon, titleOf, relTime, fmtDateTime, coverStyle, MOD, PROP_ICONS, PAGE_DRAG } from './util.js';
 import { state, navigate, refreshSidebar, act, remember, findInTree, canGoBack, canGoForward } from './state.js';
 import { menu, popover, prompt, toast, confirmDialog } from './menus.js';
 import { emojiPicker, randomEmoji } from './emoji.js';
@@ -71,7 +71,6 @@ class PageView {
     this.page = page;
     this.renderHead();
     if (this.editor) this.editor.update(page);
-    this.table?.refresh().catch((e) => toast(String(e.message || e)));
     this.board?.changed({ resync: true, cards: true });
     this.context?.update();
     this.db?.refresh?.();
@@ -81,11 +80,8 @@ class PageView {
   destroy() {
     this.context?.destroy();
     this.editor?.destroy();
-    this.table?.destroy();
-    this.table = null;
     this.board?.destroy();
     this.board = null;
-    this.themeWatch?.disconnect();
     this.db?.destroy?.();
   }
 
@@ -102,10 +98,7 @@ class PageView {
     this.root.append(this.headHost);
     this.host.append(this.root);
     this.renderHead();
-    if (p.layout === 'table') {
-      this.inner.append(this.body);
-      this.mountTable();
-    } else if (p.layout === 'board') {
+    if (p.layout === 'board') {
       this.inner.append(this.body);
       this.mountBoard();
     } else if (p.type === 'database') {
@@ -127,50 +120,6 @@ class PageView {
       }
       if (!p.title && !(p.blocks || []).length && !p.locked) setTimeout(() => this.focusTitle(), 0);
     }
-  }
-
-  // A drafting table: the canvas fills the page below the title. The
-  // bundle is built separately (npm run build in notion-dialog/table).
-  async mountTable() {
-    const p = this.page;
-    const bar = h('div', { class: 'table-bar' },
-      h('button', { class: 'btn', onclick: () => this.pickForTable() }, icon('plus', 14), 'Add from corpus'),
-      h('span', { class: 'table-hint' }, 'Drag pages from the sidebar onto the table, or search for pages and passages.'));
-    const canvas = h('div', { class: 'drafting-table' });
-    this.body.append(bar, canvas);
-    canvas.addEventListener('dragover', (e) => {
-      if (!e.dataTransfer.types.includes(PAGE_DRAG)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      e.dataTransfer.dropEffect = 'copy';
-    }, true);
-    canvas.addEventListener('drop', (e) => {
-      const target = e.dataTransfer.getData(PAGE_DRAG);
-      if (!target) return;
-      e.preventDefault();
-      e.stopPropagation();
-      this.table?.addRef(target, { x: e.clientX, y: e.clientY });
-    }, true);
-    let mod;
-    try {
-      mod = await loadTableModule();
-    } catch (e) {
-      canvas.append(h('div', { class: 'empty-state', style: { padding: '40px', color: 'var(--text-2)' } },
-        'The drafting table canvas is not built. Run npm install && npm run build in notion-dialog/table.'));
-      return;
-    }
-    if (this.page !== p) return;
-    const dark = () => document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
-    this.table = await mod.mountTable(canvas, {
-      id: p.id,
-      call,
-      write,
-      dark: dark(),
-      onOpen: (id) => navigate(id),
-      onError: (e) => toast(String(e.message || e)),
-    });
-    this.themeWatch = new MutationObserver(() => this.table?.setDark(dark()));
-    this.themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   }
 
   // A board: notes, cards, stamps, sections and mocks (notion-board).
@@ -219,20 +168,13 @@ class PageView {
     });
   }
 
-  pickForTable() {
-    import('./dialogs.js').then((d) => d.openSearch({
-      placeholder: 'Put a page or passage on the table…',
-      onPick: (r) => this.table?.addRef(r.block || r.id),
-    }));
-  }
-
   // Everything above the editor; re-rendered on refresh without touching
   // the editor (unless the title is focused).
   renderHead() {
     const p = this.page;
     const titleFocused = this.titleEl && document.activeElement === this.titleEl;
     const readOnly = p.locked || p.trashed;
-    this.root.className = `page ${p.layout === 'table' || p.layout === 'board' ? 'table-page full-width' : ''} ${p.type === 'database' ? 'db-page' : ''} ${p.full_width ? 'full-width' : ''} ${p.small_text ? 'small-text' : ''} ${p.font && p.font !== 'default' ? `font-${p.font}` : ''}`;
+    this.root.className = `page ${p.layout === 'board' ? 'board-page full-width' : ''} ${p.type === 'database' ? 'db-page' : ''} ${p.full_width ? 'full-width' : ''} ${p.small_text ? 'small-text' : ''} ${p.font && p.font !== 'default' ? `font-${p.font}` : ''}`;
     if (!this.inner) {
       this.inner = h('div', { class: 'page-inner' });
       this.root.append(this.inner);

@@ -19,7 +19,6 @@ mod history;
 pub mod members;
 mod passage_search;
 mod succession;
-mod table;
 
 use crate::order;
 use crate::schema::*;
@@ -680,9 +679,7 @@ impl App {
             "title": plain(&s(attrs, TEXT).unwrap_or_default()),
             "icon": s(attrs, ICON),
         });
-        if table::is_table(attrs) {
-            out["layout"] = json!("table");
-        } else if board::is_board(attrs) {
+        if board::is_board(attrs) {
             out["layout"] = json!("board");
         }
         out
@@ -770,11 +767,7 @@ impl App {
         if kind != "page" && kind != "database" {
             page["container"] = json!(self.container(id).await?);
         }
-        if table::is_table(&attrs) {
-            page["layout"] = json!("table");
-            page["blocks"] = json!([]);
-            page["shapes"] = self.table_summary(id).await?;
-        } else if board::is_board(&attrs) {
+        if board::is_board(&attrs) {
             page["layout"] = json!("board");
             page["blocks"] = json!([]);
             page["items"] = self.board_summary(id).await?;
@@ -917,19 +910,18 @@ impl App {
                     // Pages nested inside blocks (a toggle) still count.
                     if !matches!(
                         kind.as_str(),
-                        "divider" | "image" | "bookmark" | "code" | "shape" | "board_item"
+                        "divider" | "image" | "bookmark" | "code" | "board_item"
                     ) {
                         out.extend(self.page_tree(index, &id, depth + 1).await?);
                     }
                     continue;
                 }
                 let mut summary = Self::summary(&id, &attrs);
-                summary["children"] =
-                    if kind == "database" || table::is_table(&attrs) || board::is_board(&attrs) {
-                        json!([])
-                    } else {
-                        json!(self.page_tree(index, &id, depth + 1).await?)
-                    };
+                summary["children"] = if kind == "database" || board::is_board(&attrs) {
+                    json!([])
+                } else {
+                    json!(self.page_tree(index, &id, depth + 1).await?)
+                };
                 out.push(summary);
             }
             Ok(out)
