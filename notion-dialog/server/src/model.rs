@@ -1091,12 +1091,12 @@ impl App {
             }
             let pattrs = self.store.attrs(&page).await?;
             let chain = self.ancestry(&page).await?;
-            if let Some(root) = page_root {
-                if !chain.iter().any(|(id, attrs)| {
+            if let Some(root) = page_root
+                && !chain.iter().any(|(id, attrs)| {
                     id == root && matches!(s(attrs, TYPE).as_deref(), Some("page" | "database"))
-                }) {
-                    continue;
-                }
+                })
+            {
+                continue;
             }
             let path: Vec<String> = chain
                 .iter()
