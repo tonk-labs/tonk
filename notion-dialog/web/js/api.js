@@ -22,25 +22,35 @@ export async function call(command, args = {}) {
   return body.result;
 }
 
-// The version of each block's text that this tab's edits to it start
-// from: heads from get_page, or the version an earlier save answered. ''
-// names text written before the server kept versions. A text save names
-// it as its base, so the server keeps what others saved since.
+// The version of each text that this tab's edits to it start from: heads
+// from get_page, or the version an earlier save answered. '' names text
+// written before the server kept versions. A text save names it as its
+// base, so the server keeps what others saved since. Texts are keyed as
+// their pending edits are: a block's text by its id, a page's title by
+// titleKey(id).
 const versions = new Map();
-// Blocks with text saves sent and not yet answered, and how many.
+// Texts with saves sent and not yet answered, and how many.
 const inFlight = new Map();
 
-// Whether the block has text not yet sent or not yet answered: a copy of
-// it read from the server may lack that text.
-export function isBusy(id) {
-  return pending.has(id) || inFlight.has(id);
+export const titleKey = (id) => `${id}:title`;
+
+// Whether the text has edits not yet sent or not yet answered: a copy of
+// it read from the server may lack them.
+export function isBusy(key) {
+  return pending.has(key) || inFlight.has(key);
+}
+
+// Take the version of a fresh read of a text, unless it has edits of this
+// tab the read may not show.
+export function noteVersion(key, heads) {
+  if (!isBusy(key)) versions.set(key, heads ?? '');
 }
 
 // Take the versions of a fresh read of these blocks, unless the block has
 // edits of this tab the read may not show.
 export function noteVersions(blocks) {
   for (const b of blocks || []) {
-    if (typeof b.text === 'string' && !isBusy(b.id)) versions.set(b.id, b.heads ?? '');
+    if (typeof b.text === 'string') noteVersion(b.id, b.heads);
     noteVersions(b.children);
   }
 }
@@ -59,40 +69,50 @@ function noteCreated(command, args) {
   walk(args.blocks);
 }
 
+// The text a command saves, if it saves one: its key and what it sends.
+function textSave(command, args) {
+  if (command === 'update_block' && typeof args.text === 'string') return { key: args.id, sent: args.text };
+  if (command === 'update_page' && typeof args.title === 'string') return { key: titleKey(args.id), sent: args.title };
+  return null;
+}
+
 const textSaves = (command, args) =>
   command === 'batch' ? args.commands.flatMap((c) => textSaves(c.command, c.args))
-    : command === 'update_block' && typeof args.text === 'string' ? [args] : [];
+    : [textSave(command, args)].filter(Boolean);
 
 // The arguments with each text save naming the version it was typed on.
 function withBase(command, args) {
   if (command === 'batch') return { ...args, commands: args.commands.map((c) => ({ ...c, args: withBase(c.command, c.args) })) };
-  if (command === 'update_block' && typeof args.text === 'string' && versions.has(args.id)) return { ...args, base: versions.get(args.id) };
+  const save = textSave(command, args);
+  if (save && versions.has(save.key)) return { ...args, base: versions.get(save.key) };
   return args;
 }
 
 // Listeners told when a text save came back merged with others' edits:
-// { id, sent, text, heads }, heads being the version of the merged text.
+// { key, sent, text, heads }, heads being the version of the merged text.
 const mergedListeners = new Set();
 export function onMerged(fn) {
   mergedListeners.add(fn);
   return () => mergedListeners.delete(fn);
 }
 
-// The block now shows the text of `heads`; its next save is typed on that.
-export function adoptVersion(id, heads) {
-  versions.set(id, heads);
+// The text now shown is the one of `heads`; its next save is typed on that.
+export function adoptVersion(key, heads) {
+  versions.set(key, heads);
 }
 
 // Note the version each text save answered: the text this tab sent. When
 // the server merged others' edits into it and this tab has nothing newer
-// for the block, offer the merged text.
+// for the text, offer the merged text.
 function settle(command, args, result) {
   if (command === 'batch') return args.commands.forEach((c, i) => settle(c.command, c.args, result?.results?.[i]));
-  if (command !== 'update_block' || typeof args.text !== 'string' || !result?.heads) return;
-  versions.set(args.id, result.heads);
-  const newer = pending.has(args.id) || inFlight.get(args.id) > 1;
-  if (typeof result.text === 'string' && result.text !== args.text && result.merged_heads && !newer) {
-    for (const fn of mergedListeners) fn({ id: args.id, sent: args.text, text: result.text, heads: result.merged_heads });
+  const save = textSave(command, args);
+  if (!save || !result?.heads) return;
+  const { key, sent } = save;
+  versions.set(key, result.heads);
+  const newer = pending.has(key) || inFlight.get(key) > 1;
+  if (typeof result.text === 'string' && result.text !== sent && result.merged_heads && !newer) {
+    for (const fn of mergedListeners) fn({ key, sent, text: result.text, heads: result.merged_heads });
   }
 }
 
@@ -102,16 +122,16 @@ function settle(command, args, result) {
 let chain = Promise.resolve();
 export function write(command, args = {}) {
   noteCreated(command, args);
-  const ids = textSaves(command, args).map((a) => a.id);
-  for (const id of ids) inFlight.set(id, (inFlight.get(id) || 0) + 1);
+  const keys = textSaves(command, args).map((a) => a.key);
+  for (const key of keys) inFlight.set(key, (inFlight.get(key) || 0) + 1);
   const p = chain.then(async () => {
     const result = await call(command, withBase(command, args));
     settle(command, args, result);
     return result;
   }).finally(() => {
-    for (const id of ids) {
-      const n = inFlight.get(id) - 1;
-      if (n) inFlight.set(id, n); else inFlight.delete(id);
+    for (const key of keys) {
+      const n = inFlight.get(key) - 1;
+      if (n) inFlight.set(key, n); else inFlight.delete(key);
     }
   });
   chain = p.catch(() => {});

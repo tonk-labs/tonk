@@ -1,7 +1,7 @@
 // A page: cover, icon, title, row properties, comments, backlinks and the
 // block editor. Also the topbar for the main view.
 
-import { call, write, queueUpdate, flush, newId } from './api.js';
+import { call, write, queueUpdate, flush, newId, isBusy, noteVersion, adoptVersion, onMerged, titleKey } from './api.js';
 import { h, icon, pageIcon, titleOf, relTime, fmtDateTime, coverStyle, MOD, PROP_ICONS, PAGE_DRAG } from './util.js';
 import { state, navigate, refreshSidebar, act, remember, findInTree, canGoBack, canGoForward } from './state.js';
 import { menu, popover, prompt, toast, confirmDialog } from './menus.js';
@@ -9,7 +9,7 @@ import { emojiPicker, randomEmoji } from './emoji.js';
 import { passageContext } from './context.js';
 import { showPageHistory } from './history.js';
 import { Editor } from './editor.js';
-import { mdToHtml } from './inline.js';
+import { mdToHtml, getCaret, setCaret, moveOffset } from './inline.js';
 import { movePicker, copyLink } from './dialogs.js';
 import { trashPage } from './sidebar.js';
 
@@ -30,6 +30,10 @@ class PageView {
     this.opts = opts;
     this.editor = null;
     this.db = null;
+    this.offMerged = onMerged((m) => {
+      // A rename of this tab's came back merged with others' renames.
+      if (m.key === titleKey(this.id) && this.titleEl?.textContent === m.sent) this.showTitle(m.text, m.heads);
+    });
   }
 
   async fetch() {
@@ -78,6 +82,7 @@ class PageView {
   }
 
   destroy() {
+    this.offMerged?.();
     this.context?.destroy();
     this.editor?.destroy();
     this.board?.destroy();
@@ -173,6 +178,10 @@ class PageView {
   renderHead() {
     const p = this.page;
     const titleFocused = this.titleEl && document.activeElement === this.titleEl;
+    // Moving the focused title into the new head blurs it: note its caret
+    // to put back once the head is in place.
+    const caret = titleFocused ? getCaret(this.titleEl) : null;
+    const typed = titleFocused ? this.titleEl.textContent : null;
     const readOnly = p.locked || p.trashed;
     this.root.className = `page ${p.layout === 'board' ? 'board-page full-width' : ''} ${p.type === 'database' ? 'db-page' : ''} ${p.full_width ? 'full-width' : ''} ${p.small_text ? 'small-text' : ''} ${p.font && p.font !== 'default' ? `font-${p.font}` : ''}`;
     if (!this.inner) {
@@ -202,15 +211,23 @@ class PageView {
         p.cover ? null : h('button', { onclick: () => this.set({ cover: GRADIENTS[Math.floor(Math.random() * 8)], cover_position: 50 }) }, icon('image'), 'Add cover'),
         h('button', { onclick: () => this.focusCommentInput() }, icon('comment'), 'Add comment')));
     }
+    // The title shows what the server holds, and its version is the one a
+    // rename names, unless this tab has a rename of it unsent or unanswered.
+    const key = titleKey(p.id);
+    const busy = isBusy(key);
     if (titleFocused) {
+      if (!busy) this.showTitle(p.title || '', p.heads, false);
       headInner.append(this.titleEl);
     } else {
+      const shown = busy && this.titleEl ? this.titleEl.textContent : p.title || '';
+      p.title = shown;
       this.titleEl = h('div', {
         class: 'page-title', contenteditable: readOnly ? 'false' : 'true', spellcheck: 'true',
         dataset: { placeholder: p.layout === 'board' ? 'New board' : 'New page' },
-      }, p.title || '');
+      }, shown);
       this.bindTitle(this.titleEl);
       headInner.append(this.titleEl);
+      if (!busy) noteVersion(key, p.heads);
     }
     const top = h('div', { class: 'page-top' }, headInner);
     if (p.database && p.properties) top.append(this.renderProps());
@@ -221,21 +238,44 @@ class PageView {
     const oldTop = this.inner.querySelector(':scope > .page-top');
     if (oldTop) oldTop.replaceWith(top);
     else this.inner.prepend(top);
-    document.title = `${titleOf(p)}`;
+    if (titleFocused) {
+      const t = this.titleEl;
+      t.focus({ preventScroll: true });
+      if (caret) setCaret(t, moveOffset(typed, t.textContent, caret.start), moveOffset(typed, t.textContent, caret.end));
+    }
+    document.title = `${titleOf({ ...p, title: this.titleEl?.textContent ?? p.title })}`;
+  }
+
+  // Show `title`, the text of version `heads`, in the title with any caret
+  // kept beside the same characters (unless the caller puts it back), and
+  // wherever else the page is named.
+  showTitle(title, heads, keepCaret = true) {
+    const t = this.titleEl;
+    adoptVersion(titleKey(this.page.id), heads ?? '');
+    if (t.textContent === title) return;
+    const caret = keepCaret && document.activeElement === t ? getCaret(t) : null;
+    const before = t.textContent;
+    t.textContent = title;
+    if (caret) setCaret(t, moveOffset(before, title, caret.start), moveOffset(before, title, caret.end));
+    this.nameEverywhere(title);
+  }
+
+  nameEverywhere(title) {
+    this.page.title = title;
+    remember({ id: this.page.id, title });
+    document.title = titleOf({ title });
+    for (const el of document.querySelectorAll(`.tree-row[data-id="${this.page.id}"] .title`)) el.textContent = titleOf({ title });
+    const crumb = document.querySelector(`.crumb[data-id="${this.page.id}"] .ct`);
+    if (crumb) crumb.textContent = titleOf({ title });
+    const node = findInTree(this.page.id);
+    if (node) node.title = title;
   }
 
   bindTitle(t) {
     t.addEventListener('input', () => {
       const title = t.textContent.replace(/\n/g, ' ');
-      this.page.title = title;
-      remember({ id: this.page.id, title });
-      queueUpdate('update_page', `${this.page.id}:title`, { id: this.page.id, title });
-      document.title = titleOf({ title });
-      for (const el of document.querySelectorAll(`.tree-row[data-id="${this.page.id}"] .title`)) el.textContent = titleOf({ title });
-      const crumb = document.querySelector(`.crumb[data-id="${this.page.id}"] .ct`);
-      if (crumb) crumb.textContent = titleOf({ title });
-      const node = findInTree(this.page.id);
-      if (node) node.title = title;
+      queueUpdate('update_page', titleKey(this.page.id), { id: this.page.id, title });
+      this.nameEverywhere(title);
     });
     t.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {

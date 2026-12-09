@@ -133,12 +133,12 @@ export class Editor {
 
   // A save of this tab's came back merged with others' edits: show them,
   // unless the block changed here since.
-  applyMerged({ id, sent, text, heads }) {
-    const b = this.get(id);
+  applyMerged({ key, sent, text, heads }) {
+    const b = this.get(key);
     if (!b || b.text !== sent) return;
     b.text = text;
-    adoptVersion(id, heads);
-    this.withCaret(() => this.rerender(id));
+    adoptVersion(key, heads);
+    this.withCaret(() => this.rerender(key));
   }
 
   // Run `render`, which may redraw the block holding the caret, and put
