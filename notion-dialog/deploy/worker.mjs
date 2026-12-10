@@ -44,6 +44,16 @@ export class NotionDialog extends Container {
     this.ready = null;
     this.syncing = null;
     this.dirty = false;
+    // Recent requests and syncs, for /_debug/do; in memory, so they last
+    // as long as this object does.
+    this.seen = [];
+    this.syncs = [];
+    this.bornAt = Date.now();
+  }
+
+  note(list, entry, keep = 500) {
+    list.push(entry);
+    if (list.length > keep) list.splice(0, list.length - keep);
   }
 
   // A new container has an empty disk until it is restored.
@@ -81,7 +91,9 @@ export class NotionDialog extends Container {
       do {
         this.dirty = false;
         await sleep(SETTLE_MS);
-        await this.keeper.sync();
+        const at = Date.now();
+        const did = await this.keeper.sync();
+        this.note(this.syncs, { at, ms: Date.now() - at, ...did });
       } while (this.dirty);
     })()
       .catch((e) => console.error('snapshot failed', e))
@@ -102,18 +114,38 @@ export class NotionDialog extends Container {
     return this.ctx.storage.sql.exec("SELECT value FROM mirror_meta WHERE key = 'seeding'").toArray().length > 0;
   }
 
+  // Whether `request` carries the team code as a bearer token.
+  holdsTeamCode(request) {
+    const code = this.env.TEAM_CODE ?? '';
+    const given = (request.headers.get('authorization') ?? '').replace(/^Bearer /, '');
+    const enc = new TextEncoder();
+    const [a, b] = [enc.encode(code), enc.encode(given)];
+    return !!code && a.length === b.length && crypto.subtle.timingSafeEqual(a, b);
+  }
+
+  // What this object saw lately: requests' wait for the container and
+  // their round trip to it, and each snapshot it took.
+  debug(request) {
+    if (!this.holdsTeamCode(request)) return new Response('not found', { status: 404 });
+    const slow = (list, key) => [...list].sort((a, b) => b[key] - a[key]).slice(0, 30);
+    return Response.json({
+      born: this.bornAt,
+      running: this.container.running,
+      syncing: !!this.syncing,
+      requests: this.seen.length,
+      slowestReady: slow(this.seen, 'ready'),
+      slowestContainer: slow(this.seen, 'container'),
+      syncs: this.syncs.slice(-60),
+      slowestSyncs: slow(this.syncs, 'ms'),
+    });
+  }
+
   // Replace the workspace with a data directory made elsewhere (deploy/
   // seed.mjs): `begin` stops the container and forgets the files kept
   // here, `files` keeps framed files, `done` lets the next request restore
   // from them. Only for a caller holding the team code.
   async seed(op, request) {
-    const code = this.env.TEAM_CODE ?? '';
-    const given = (request.headers.get('authorization') ?? '').replace(/^Bearer /, '');
-    const enc = new TextEncoder();
-    const [a, b] = [enc.encode(code), enc.encode(given)];
-    if (!code || a.length !== b.length || !crypto.subtle.timingSafeEqual(a, b)) {
-      return new Response('not found', { status: 404 });
-    }
+    if (!this.holdsTeamCode(request)) return new Response('not found', { status: 404 });
     const sql = this.ctx.storage.sql;
     if (op === 'begin') {
       sql.exec("INSERT OR REPLACE INTO mirror_meta (key, value) VALUES ('seeding', '1')");
@@ -144,6 +176,7 @@ export class NotionDialog extends Container {
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/_mirror')) return new Response('not found', { status: 404 });
+    if (url.pathname === '/_debug/do') return this.debug(request);
     if (url.pathname.startsWith('/_seed/') && request.method === 'POST') {
       return this.seed(url.pathname.slice('/_seed/'.length), request);
     }
@@ -176,6 +209,7 @@ export class NotionDialog extends Container {
     if (request.method !== 'GET') this.ctx.waitUntil(this.sync());
     const response = new Response(upstream.body, upstream);
     response.headers.append('server-timing', `ready;dur=${t1 - t0}, container;dur=${t2 - t1}`);
+    this.note(this.seen, { at: t0, what: `${request.method} ${url.pathname}`, status: upstream.status, ready: t1 - t0, container: t2 - t1 });
     return response;
   }
 }

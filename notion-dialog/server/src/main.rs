@@ -198,6 +198,7 @@ async fn main() -> Result<()> {
         .route("/api/events", get(events))
         .route("/api/{command}", post(api))
         .route("/_mirror/{op}", post(mirror_route))
+        .route("/_debug/timings", get(debug_timings))
         .route("/mcp", post(mcp_post).get(mcp_get).delete(mcp_get))
         .fallback(get(static_file))
         .layer(axum::middleware::from_fn(timing::layer))
@@ -511,6 +512,20 @@ async fn auth_remove(State(ctx): State<Ctx>, headers: HeaderMap, body: Bytes) ->
             json!({ "error": format!("{e:#}") }),
         ),
     }
+}
+
+/// The recent requests' timings (see `timing`), for a caller holding the
+/// team code as a bearer token.
+async fn debug_timings(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
+    let code = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
+    if code.is_empty() || !ctx.auth.is_team_code(code) {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    }
+    axum::Json(timing::summary()).into_response()
 }
 
 /// The keeper's routes: a snapshot of what changed, content files by
