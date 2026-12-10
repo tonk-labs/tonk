@@ -964,12 +964,28 @@ fn it_deals_stable_weighted_frames_from_space_identity() {
         "data-space-subject",
         "const stepDown = { 15: 7, 7: 3, 3: 1, 1: 1 }",
         "--fr-r-mobile",
-        "attributeFilter: ['data-space-subject', 'data-space-thumbnail', 'data-sync-case', 'data-pinned', 'data-opened']",
     ] {
         assert!(
             collection.contains(contract),
             "stable weighted frames must preserve `{contract}`",
         );
+    }
+    let attributes = collection
+        .split_once("attributeFilter: [")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .expect("the hub collection observes row attributes")
+        .0
+        .split(',')
+        .map(|attribute| attribute.trim().trim_matches('\''))
+        .collect::<Vec<_>>();
+    for attribute in [
+        "data-space-subject",
+        "data-space-thumbnail",
+        "data-sync-case",
+        "data-pinned",
+        "data-opened",
+    ] {
+        assert!(attributes.contains(&attribute), "must observe {attribute}");
     }
     for rejected in ["Math.random", "dataset.index", "childElementCount"] {
         assert!(

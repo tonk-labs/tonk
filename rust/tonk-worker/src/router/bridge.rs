@@ -143,6 +143,24 @@ pub async fn handle_message(
                 };
                 let tonk = state.read().await;
                 super::ceremony::report_authorization(&tonk, &authorization, outcome, detail).await;
+            } else if ceremony == Some(tonk_schema::ceremony::AUTHORIZE_AGENT) {
+                if let Some(request) = envelope.get("request").and_then(|value| value.as_str())
+                    && request.starts_with("lend.")
+                    && detail == "cancelled"
+                {
+                    let tonk = state.read().await;
+                    super::ceremony::report(
+                        &tonk,
+                        tonk_schema::ceremony::AUTHORIZE_AGENT,
+                        tonk_schema::ceremony_state::REFUSED,
+                        &serde_json::json!({"request": request, "at": js_sys::Date::now()})
+                            .to_string(),
+                    )
+                    .await;
+                    // This message arrives outside the command dispatcher. Deliver
+                    // the overlay update even if the waiting page makes no request.
+                    tonk.reactor.run_scheduled_polls(&tonk.operator).await;
+                }
             } else if let Some(
                 ceremony @ (tonk_schema::ceremony::ADD_PASSKEY
                 | tonk_schema::ceremony::DELETE_ACCOUNT),

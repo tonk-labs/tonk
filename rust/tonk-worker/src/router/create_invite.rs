@@ -114,10 +114,27 @@ pub async fn share_role(
     State(state): State<AppState>,
     Path(repo): Path<String>,
 ) -> Result<Json<Option<PasslinkRole>>, TonkWorkerError> {
+    let role = device_role(&state, &repo).await?;
+    Ok(Json(role.filter(|role| *role != PasslinkRole::Read)))
+}
+
+/// The broadest space capability the active device can prove.
+#[wasm_compat]
+pub async fn effective_role(
+    State(state): State<AppState>,
+    Path(repo): Path<String>,
+) -> Result<Json<Option<PasslinkRole>>, TonkWorkerError> {
+    Ok(Json(device_role(&state, &repo).await?))
+}
+
+async fn device_role(
+    state: &AppState,
+    repo: &str,
+) -> Result<Option<PasslinkRole>, TonkWorkerError> {
     let tonk = state.read().await;
     let repository = tonk
         .profile
-        .space(&repo)
+        .space(repo)
         .load()
         .perform(&tonk.operator)
         .await
@@ -132,16 +149,23 @@ pub async fn share_role(
     {
         Some(PasslinkRole::Admin)
     } else if access
-        .claim(subject.attenuate(Use))
+        .claim(subject.clone().attenuate(Use))
         .perform(&tonk.operator)
         .await
         .is_ok()
     {
         Some(PasslinkRole::Write)
+    } else if access
+        .claim(subject.attenuate(Use).attenuate(method::Get))
+        .perform(&tonk.operator)
+        .await
+        .is_ok()
+    {
+        Some(PasslinkRole::Read)
     } else {
         None
     };
-    Ok(Json(role))
+    Ok(role)
 }
 
 /// Mint an agent handoff for the current browser account, never the space owner.
@@ -428,7 +452,9 @@ pub(super) async fn mint_invite(
     // functional, so a failed PUT degrades to it rather than failing
     // the mint. The hardcoded default base is never PUT to, keeping
     // tests and offline mints network-free.
-    let url_str = if shorten_explicitly {
+    // An account can recover an open link for its entire lifetime. A shortcut
+    // can expire independently of that grant, so retain the canonical URL.
+    let url_str = if shorten_explicitly && matches!(&invite.audience, InviteAudience::Scoped) {
         match shorten(&url_str).await {
             Ok(short) => short,
             Err(e) => {
@@ -452,10 +478,18 @@ pub(super) async fn mint_invite(
     );
 
     let response = match invite.audience {
-        InviteAudience::Open { .. } => CreateInviteResponse::Open {
-            url,
-            target_cid: Some(super::revoke_invite::leaf_cid(&invite.chain)?.to_string()),
-        },
+        InviteAudience::Open { .. } => {
+            let target = super::revoke_invite::leaf_cid(&invite.chain)?.to_string();
+            let invitation =
+                Invitation::from_chain(&invite.chain).expect("minted invite has a subject");
+            if let Err(error) = super::passlink_copy::save(&tonk, invitation, &url, &target).await {
+                log!("Issued passlink has no account backup: {error}");
+            }
+            CreateInviteResponse::Open {
+                url,
+                target_cid: Some(target),
+            }
+        }
         InviteAudience::Scoped => CreateInviteResponse::Scoped {
             url,
             recipient_root: audience_did,

@@ -95,6 +95,9 @@ impl InvitationKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InvitationSummary {
+    /// The selected account has an encrypted copy of this open link.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recoverable: bool,
     /// Marks the designated non-expiring write passlink for this space.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_default: bool,
@@ -221,6 +224,7 @@ mod tests {
     #[test]
     fn it_keeps_invitation_lists_secret_free() {
         let summary = InvitationSummary {
+            recoverable: false,
             is_default: false,
             role: PasslinkRole::Write,
             expires_at: None,

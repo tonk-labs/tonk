@@ -171,3 +171,30 @@ test('agent approval opens the passkey once, and a cancellation permits a retry'
   assert.deepEqual(steps, ['working', 'spaces', 'working']);
   assert.equal(requests.length, 2);
 });
+
+test('rendering the lending receipt cannot trigger another render of the same report', () => {
+  const request = 'lend.example';
+  const steps = [];
+  const self = {
+    _agentAsked: request, _lend: {agent_name: 'ChatGPT', space_name: 'Notebook'},
+    agentRequest: () => request, text() {}, agentStep: step => steps.push(step),
+  };
+  const report = method('agent-ceremony');
+  report(self, 'done', request);
+  report(self, 'done', request);
+  assert.deepEqual(steps, ['lent']);
+});
+
+test('retry ignores the previous dismissal and accepts a fresh dismissal of the same request', () => {
+  const request = 'lend.example';
+  const self = { _agentAsked: request, agentRequest: () => request, agentStep() {}, text() {} };
+  const report = method('agent-ceremony');
+  const dismissal = at => JSON.stringify({ request, at });
+  report(self, 'refused', dismissal(1));
+  assert.equal(self._agentAsked, null);
+  self._agentAsked = request;
+  report(self, 'refused', dismissal(1));
+  assert.equal(self._agentAsked, request);
+  report(self, 'refused', dismissal(2));
+  assert.equal(self._agentAsked, null);
+});
