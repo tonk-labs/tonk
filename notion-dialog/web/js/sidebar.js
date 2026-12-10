@@ -99,7 +99,7 @@ function render(data) {
   }).map((n) => ({ ...n, children: documents(n.children || []) }));
   const pages = documents(data.pages);
   scroll.append(section('Boards', boards, { add: () => createPage(null, { layout: 'board' }), addTitle: 'New board', empty: 'No boards yet' }));
-  scroll.append(section('Private', pages, { add: () => createPage() }));
+  scroll.append(section('Pages', pages, { add: () => createPage() }));
   root.append(scroll,
     h('div', { class: 'sb-footer' },
       h('button', { class: 'sb-item', onclick: (e) => openTrash(e.currentTarget) }, icon('trash'), 'Trash'),
