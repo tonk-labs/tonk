@@ -153,7 +153,7 @@ class PageView {
       },
       subscribe(fn) { listener = fn; return () => { listener = null; }; },
       card: (id) => boardCard(id),
-      md: { toHtml: (text) => mdToHtml(text) },
+      md: { toHtml: (text) => mdToHtml(text, { pageLinks: true }) },
       pickCard: () => new Promise((resolve) => import('./dialogs.js').then((d) => d.openSearch({
         placeholder: 'Put a page or passage on the board…',
         onPick: (r) => resolve(r.block || r.id),
