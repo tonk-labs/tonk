@@ -83,6 +83,8 @@ export function openSearch(options) {
       clearTimeout(typing);
       typing = null;
       await run();
+      // Closed while the search was in flight: open nothing.
+      if (!m.el.isConnected) return;
     }
     if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(results.length - 1, active + 1); mark(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); mark(); }
