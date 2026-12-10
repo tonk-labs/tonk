@@ -1,0 +1,50 @@
+// The keeper's SQLite store over node:sqlite, shaped like a Durable
+// Object's `ctx.storage` (sql.exec(...).toArray() and transactionSync).
+//
+//   node deploy/keeper.test.mjs
+
+import { DatabaseSync } from 'node:sqlite';
+import assert from 'node:assert/strict';
+import { frame, unframe, sqlStore } from './keeper.mjs';
+
+function storage() {
+  const db = new DatabaseSync(':memory:');
+  return {
+    sql: {
+      exec(query, ...bindings) {
+        const stmt = db.prepare(query);
+        const rows = /^\s*select/i.test(query) ? stmt.all(...bindings) : (stmt.run(...bindings), []);
+        return { toArray: () => rows };
+      },
+    },
+    transactionSync(fn) {
+      db.exec('BEGIN');
+      try {
+        const out = fn();
+        db.exec('COMMIT');
+        return out;
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    },
+  };
+}
+
+const big = new Uint8Array(3 * (1 << 20) + 17).map((_, i) => i % 251);
+const files = [['a/archive/x', new Uint8Array([1, 2, 3])], ['peer.key', new Uint8Array(0)], ['b/blob/big', big]];
+assert.deepEqual(unframe(frame(files)), files);
+
+const s = storage();
+const store = sqlStore(s);
+store.writeContent('b/blob/big', big);
+store.writeContent('a/archive/x', new Uint8Array([1, 2, 3]));
+store.replaceMutable([['peer.key', new Uint8Array([9])], ['workspace/memory/branch/main', new Uint8Array([4])]]);
+assert.deepEqual(store.read('b/blob/big'), big, 'a file over a row is kept in chunks');
+assert.equal(s.sql.exec('SELECT count(*) AS n FROM mirror_chunks WHERE path = ?', 'b/blob/big').toArray()[0].n, 4);
+store.replaceMutable([['peer.key', new Uint8Array([10])]]);
+const list = store.list().map((f) => `${f.path}:${f.mutable}`).sort();
+assert.deepEqual(list, ['a/archive/x:0', 'b/blob/big:0', 'peer.key:1'], 'mutable files not sent again are dropped; content stays');
+assert.deepEqual(store.read('peer.key'), new Uint8Array([10]));
+assert.deepEqual(sqlStore(s).read('a/archive/x'), new Uint8Array([1, 2, 3]), 'a second open reads the same tables');
+console.log('keeper store: all passed');

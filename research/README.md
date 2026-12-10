@@ -52,4 +52,9 @@ runs, in the journal's "Where things stand"; they change together.
 - [Concurrent CLI writes on one replica](concurrent-cli-writes.md):
   **Building.** Concurrent evals fail from two writers; of seven ways to
   handle a lost race, a queue per branch reaches zero failures fastest.
-
+- [Automerge text for notion-dialog blocks](notion-dialog-automerge-text.md):
+  **Building.** Two writers in one paragraph lose each other's typing;
+  merging at the version a save was typed against keeps all of it. Automerge
+  changes, saved in isolation at their base, are now the default, and the
+  web editor sends that version: about twice the store of plain keeping the
+  same text, reads within 1.2x, memory 1.6x to 1.8x.
