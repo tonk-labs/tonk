@@ -117,6 +117,10 @@ export class NotionDialog extends Container {
     const sql = this.ctx.storage.sql;
     if (op === 'begin') {
       sql.exec("INSERT OR REPLACE INTO mirror_meta (key, value) VALUES ('seeding', '1')");
+      // No request starts the container from here on, but one may be
+      // starting or restoring it already: let it finish, then stop it, so
+      // nothing restores from the copy while it is replaced.
+      await this.ready?.catch(() => {});
       await this.syncing;
       if (this.container.running) await this.destroy();
       this.ready = null;
