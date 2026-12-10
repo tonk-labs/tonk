@@ -5,7 +5,7 @@
 
 import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
-import { frame, unframe, sqlStore } from './keeper.mjs';
+import { frame, unframe, sqlStore, immutable } from './keeper.mjs';
 
 function storage() {
   const db = new DatabaseSync(':memory:');
@@ -47,4 +47,27 @@ const list = store.list().map((f) => `${f.path}:${f.mutable}`).sort();
 assert.deepEqual(list, ['a/archive/x:0', 'b/blob/big:0', 'peer.key:1'], 'mutable files not sent again are dropped; content stays');
 assert.deepEqual(store.read('peer.key'), new Uint8Array([10]));
 assert.deepEqual(sqlStore(s).read('a/archive/x'), new Uint8Array([1, 2, 3]), 'a second open reads the same tables');
+
+// Seeding: a data directory made elsewhere replaces what the store held,
+// each file kept as content or not by the server's rule.
+assert.ok(immutable('workspace/archive/index/abc') && immutable('profile/blob/x'));
+assert.ok(!immutable('peer.key') && !immutable('workspace/memory/branch/main'));
+store.clear();
+assert.deepEqual(store.list(), [], 'clearing forgets every file');
+assert.equal(s.sql.exec('SELECT count(*) AS n FROM mirror_chunks').toArray()[0].n, 0, 'and its chunks');
+store.seed('workspace/archive/index/abc', big);
+store.seed('workspace/memory/branch/main', new Uint8Array([7]));
+store.seed('peer.key', new Uint8Array([8]));
+assert.deepEqual(
+  store.list().map((f) => `${f.path}:${f.mutable}`).sort(),
+  ['peer.key:1', 'workspace/archive/index/abc:0', 'workspace/memory/branch/main:1'],
+);
+assert.deepEqual(store.size(), { files: 3, bytes: big.length + 2 });
+assert.deepEqual(store.read('workspace/archive/index/abc'), big);
+store.replaceMutable([['peer.key', new Uint8Array([8])]]);
+assert.deepEqual(
+  store.list().map((f) => f.path).sort(),
+  ['peer.key', 'workspace/archive/index/abc'],
+  'a seeded mutable file the next snapshot leaves out is dropped, as any other',
+);
 console.log('keeper store: all passed');
