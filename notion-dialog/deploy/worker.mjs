@@ -101,7 +101,8 @@ export class NotionDialog extends Container {
     // use, and passkeys are bound to its host: the Worker's own origin.
     this.envVars = {
       PUBLIC_URL: url.origin,
-      NOTION_DIALOG_SIGN_IN_CODE: this.env.SIGN_IN_CODE ?? '',
+      // The code of the link that claims the workspace while no one has.
+      NOTION_DIALOG_SIGN_IN_CODE: this.env.TEAM_CODE ?? '',
       NOTION_DIALOG_MIRROR_KEY: this.mirrorKey,
       NOTION_DIALOG_RESTORE: '1',
     };

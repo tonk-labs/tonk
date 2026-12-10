@@ -3,11 +3,11 @@ name: notion-dialog
 # notion-dialog is its own Cargo workspace, outside the flake. A pull request
 # that touches it is checked, and gets a preview: the server in a Cloudflare
 # Container behind a Worker on workers.dev, its link commented on the PR.
-# A push to the notion-dialog-team branch deploys the team's workspace,
-# which no pull request touches.
+# A push to main deploys the team's workspace, notion-dialog-team, which
+# no pull request touches.
 on:
   push:
-    branches: [notion-dialog-team]
+    branches: [main]
     paths:
       - 'notion-dialog/**'
       - '.github/workflows/notion-dialog.yml'
@@ -115,13 +115,13 @@ jobs:
           sed "s/\"name\": \"notion-dialog-preview\"/\"name\": \"$WORKER\"/" \
             wrangler.jsonc > wrangler.generated.jsonc
           grep -q "\"name\": \"$WORKER\"" wrangler.generated.jsonc
-      # The secret of the link that claims the workspace while no one has.
-      # The repository's NOTION_DIALOG_CLAIM_CODE when it has one, so the
+      # The secret of the link that claims the workspace while no one has:
+      # the repository's NOTION_DIALOG_TEAM_CODE when it has one, so the
       # link is never public; otherwise a new code, posted on the PR.
-      - name: Make a claim code
+      - name: Make a team code
         id: code
         env:
-          SECRET_CODE: ${{ secrets.NOTION_DIALOG_CLAIM_CODE }}
+          SECRET_CODE: ${{ secrets.NOTION_DIALOG_TEAM_CODE }}
         run: |
           if [ -n "$SECRET_CODE" ]; then
             code="$SECRET_CODE"
@@ -136,12 +136,12 @@ jobs:
         id: deploy
         working-directory: notion-dialog/deploy
         env:
-          SIGN_IN_CODE: ${{ steps.code.outputs.code }}
+          TEAM_CODE: ${{ steps.code.outputs.code }}
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/wrangler-deploy.log"
           npx --no-install wrangler deploy --config wrangler.generated.jsonc \
-            --var "SIGN_IN_CODE:$SIGN_IN_CODE" 2>&1 | tee "$log"
+            --var "TEAM_CODE:$TEAM_CODE" 2>&1 | tee "$log"
           url="$(grep -Eo "https://$WORKER\.[a-z0-9-]+\.workers\.dev" "$log" | head -n 1 || true)"
           if [ -z "$url" ]; then
             echo "::error::wrangler printed no workers.dev URL"
@@ -170,16 +170,14 @@ jobs:
           message: |
             **notion-dialog preview** of `${{ github.event.pull_request.head.sha }}` · [run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
 
-            Open: ${{ steps.deploy.outputs.url }}
+            ${{ steps.code.outputs.secret == 'true' && format('Claim it, if no one has: {0}/join#TEAM_CODE, with the team code (the NOTION_DIALOG_TEAM_CODE secret).', steps.deploy.outputs.url) || format('Claim it, if no one has: {0}/join#{1}', steps.deploy.outputs.url, steps.code.outputs.code) }}
 
-            ${{ steps.code.outputs.secret == 'true' && format('Claim it, if no one has: {0}/join#NOTION_DIALOG_CLAIM_CODE (the repository secret).', steps.deploy.outputs.url) || format('Claim it, if no one has: {0}/join#{1}', steps.deploy.outputs.url, steps.code.outputs.code) }}
-
-            Whoever claims it first makes a passkey and becomes its owner; after that the link does nothing, and the owner invites everyone else from Members. The workspace, its members and their passkeys are kept in the preview's Durable Object, so they last across pushes and sleeps until the pull request closes. ${{ steps.code.outputs.secret != 'true' && 'This repository is public, so anyone reading this can claim an unclaimed preview: claim it right away, or set the NOTION_DIALOG_CLAIM_CODE secret.' || '' }}
+            Whoever claims it first makes a passkey and becomes its owner; after that the link does nothing, and the owner invites everyone else from Members. The workspace, its members and their passkeys are kept in the preview's Durable Object, so they last across pushes and sleeps until the pull request closes. ${{ steps.code.outputs.secret != 'true' && 'This repository is public, so anyone reading this can claim an unclaimed preview: claim it right away, or set the NOTION_DIALOG_TEAM_CODE secret.' || '' }}
 
   team:
     name: Deploy the team workspace
     needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/notion-dialog-team'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -210,23 +208,23 @@ jobs:
           sed "s/\"name\": \"notion-dialog-preview\"/\"name\": \"$WORKER\"/" \
             wrangler.jsonc > wrangler.generated.jsonc
           grep -q "\"name\": \"$WORKER\"" wrangler.generated.jsonc
-      # The team's link is never printed: its secret is the repository's
-      # NOTION_DIALOG_TEAM_CLAIM_CODE, and it works only until someone
-      # claims the workspace.
+      # The claim link is never printed: its secret is the repository's
+      # NOTION_DIALOG_TEAM_CODE, and it works only until someone claims the
+      # workspace.
       - name: Deploy the Worker and container
         id: deploy
         working-directory: notion-dialog/deploy
         env:
-          SIGN_IN_CODE: ${{ secrets.NOTION_DIALOG_TEAM_CLAIM_CODE }}
+          TEAM_CODE: ${{ secrets.NOTION_DIALOG_TEAM_CODE }}
         run: |
           set -o pipefail
-          if [ -z "$SIGN_IN_CODE" ]; then
-            echo "::error::set the NOTION_DIALOG_TEAM_CLAIM_CODE secret first"
+          if [ -z "$TEAM_CODE" ]; then
+            echo "::error::set the NOTION_DIALOG_TEAM_CODE secret first"
             exit 1
           fi
           log="$RUNNER_TEMP/wrangler-deploy.log"
           npx --no-install wrangler deploy --config wrangler.generated.jsonc \
-            --var "SIGN_IN_CODE:$SIGN_IN_CODE" 2>&1 | tee "$log"
+            --var "TEAM_CODE:$TEAM_CODE" 2>&1 | tee "$log"
           url="$(grep -Eo "https://$WORKER\.[a-z0-9-]+\.workers\.dev" "$log" | head -n 1 || true)"
           if [ -z "$url" ]; then
             echo "::error::wrangler printed no workers.dev URL"

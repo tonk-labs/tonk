@@ -58,6 +58,8 @@ function unbase64url(text) {
   return Uint8Array.from(s, (c) => c.charCodeAt(0));
 }
 
+// A restore request carries at most this much file data, except a single
+// larger file, which goes alone (the server takes up to 512 MiB).
 const BATCH_BYTES = 4 << 20;
 const BATCH_FILES = 256;
 
@@ -93,6 +95,7 @@ export class Keeper {
     };
     for (const { path } of files) {
       const bytes = this.store.read(path);
+      if (batch.length && size + bytes.length > BATCH_BYTES) await send();
       batch.push([path, bytes]);
       size += bytes.length;
       if (size >= BATCH_BYTES || batch.length >= BATCH_FILES) await send();
