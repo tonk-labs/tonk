@@ -60,6 +60,9 @@ Backtracking moves a topic to an earlier phase and says so in its journal.
   daemon that stays up for a while, keeps caches warm and syncs in the
   background. Measured against retry, backoff, hybrid, age priority and
   writer branches.
+- [Inside a space, people cannot tell where they are or reach the rest of it](space-navigation.md):
+  **Directing**. The FAB removed from spaces; a tray and an outline over
+  the hub's space directory, behind one switch, to compare.
 
 - [A team cannot point its agent at what it worked out, or trace what the agent changed](agent-handoff-workspace.md):
   **Building** (sign-in and members built; hosting and shipping next). notion-dialog with members:
