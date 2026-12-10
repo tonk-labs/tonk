@@ -1,5 +1,9 @@
 // The preview of one pull request. CI deploys a copy named notion-dialog-pr-N
-// (the container's name follows it), and sets SIGN_IN_CODE with `--var`.
+// (the container's name follows it), or notion-dialog-team for the team's
+// workspace, and sets SIGN_IN_CODE, the secret of the owner's sign-in link,
+// with `--var`. The workspace lives in the Durable
+// Object's storage, so it outlasts deploys and sleeps; deleting the Worker
+// deletes it.
 {
   "name": "notion-dialog-preview",
   "main": "worker.mjs",

@@ -154,6 +154,12 @@ impl Store {
         self
     }
 
+    /// Hold off every write while the guard lives: the repository on disk
+    /// stays as one commit left it.
+    pub async fn hold_writes(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.write.lock().await
+    }
+
     /// The session `member` writes with. Its key is derived from the
     /// server's key and the member id, so it is the same on every start.
     pub async fn member_session(&self, member: &str) -> Result<MemberSession> {
