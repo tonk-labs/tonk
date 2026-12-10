@@ -18,7 +18,7 @@ use dialog_corpus::{Changes, Entity, Fact, Instruction, Pick, Relation, Selector
 use dialog_credentials::{Ed25519Signer, SignerCredential};
 use dialog_effects::storage::{Directory, Location};
 use dialog_peer::{Peer, Session};
-use dialog_repository::{Branch, RepositoryExt as _};
+use dialog_repository::{Branch, RepositoryExt as _, spaces};
 use dialog_storage::provider::storage::{NativeSpace, Storage};
 use futures_util::TryStreamExt as _;
 use tokio::sync::Mutex;
@@ -104,6 +104,24 @@ pub fn relation(name: &str) -> Result<Relation> {
     Relation::from_str(name).with_context(|| format!("invalid attribute {name}"))
 }
 
+/// The peer records where its workspace is as an absolute path, so a data
+/// directory copied or restored somewhere else would go on writing to the
+/// old place. Point the record at the workspace beside the profile.
+async fn follow_workspace(peer: &Peer<NativeSpace>, dir: &str) -> Result<()> {
+    if !std::path::Path::new(dir).join("workspace").is_dir() {
+        return Ok(());
+    }
+    let here = Location::new(Directory::At(dir.to_string()), "workspace");
+    let state = peer.state();
+    state.refresh(peer).await?;
+    for (subject, location) in spaces::find(state, &peer.did(), "workspace", peer).await? {
+        if location.uri() != here.uri() {
+            spaces::record(state, &peer.did(), &subject, "workspace", &here, peer).await?;
+        }
+    }
+    Ok(())
+}
+
 impl Store {
     pub async fn open(dir: &str) -> Result<Self> {
         std::fs::create_dir_all(dir)?;
@@ -127,6 +145,7 @@ impl Store {
             credential,
         )
         .await?;
+        follow_workspace(&peer, &dir).await?;
         let session = peer
             .session(b"notion-dialog")
             .space(peer.state())
@@ -599,6 +618,38 @@ impl Store {
         Ok((facts, touched))
     }
 
+    /// Write `changes` as they are, in one commit by the server: no text
+    /// merging and no link bookkeeping, for facts copied whole from
+    /// another workspace (see `compact`). Only `Set` is supported.
+    pub async fn commit_raw(&self, changes: Vec<Change>) -> Result<()> {
+        let mut instructions = Vec::with_capacity(changes.len());
+        for change in changes {
+            let Change::Set(of, the, is) = change else {
+                anyhow::bail!("a raw commit only sets attributes");
+            };
+            instructions.push(Instruction::Assert(
+                Fact {
+                    the: relation(&the)?,
+                    of,
+                    is,
+                    cause: None,
+                },
+                Pick::Last,
+            ));
+        }
+        let instructions: Changes = instructions.into_iter().collect();
+        let _guard = self.write.lock().await;
+        #[allow(deprecated)]
+        self.branch
+            .transaction()
+            .integrate(instructions)
+            .commit()
+            .publish()
+            .perform(self.session.as_ref())
+            .await?;
+        Ok(())
+    }
+
     pub async fn commit(&self, changes: Vec<Change>) -> Result<()> {
         if changes.is_empty() {
             return Ok(());
@@ -693,4 +744,72 @@ impl Store {
 fn is_block_record(record: &dialog_corpus::history::Record) -> bool {
     let the = record.claim().the.as_str();
     the.starts_with("notion.block/") || the.starts_with("notion.board/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn scratch() -> String {
+        let dir = std::env::temp_dir().join(format!("nd-store-{}", crate::model::new_id()));
+        dir.to_string_lossy().into_owned()
+    }
+
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    async fn title(store: &Store) -> Option<Value> {
+        store
+            .attrs("page1")
+            .await
+            .unwrap()
+            .get("notion.block/text")
+            .cloned()
+    }
+
+    #[tokio::test]
+    async fn it_keeps_writing_where_a_moved_data_directory_now_is() {
+        let (from, to) = (scratch(), scratch());
+        let page = entity("page1").unwrap();
+        let set = |text: &str| {
+            vec![Change::Set(
+                page.clone(),
+                "notion.block/text".into(),
+                Value::String(text.into()),
+            )]
+        };
+        {
+            let store = Store::open(&from).await.unwrap();
+            store.commit(set("before the move")).await.unwrap();
+        }
+        copy(Path::new(&from), Path::new(&to));
+        {
+            let store = Store::open(&to).await.unwrap();
+            store.commit(set("after the move")).await.unwrap();
+        }
+        let original = Store::open(&from).await.unwrap();
+        assert_eq!(
+            title(&original).await,
+            Some(Value::String("before the move".into())),
+            "the original directory is left as it was"
+        );
+        let moved = Store::open(&to).await.unwrap();
+        assert_eq!(
+            title(&moved).await,
+            Some(Value::String("after the move".into())),
+            "the moved directory holds the write made through it"
+        );
+        std::fs::remove_dir_all(&from).ok();
+        std::fs::remove_dir_all(&to).ok();
+    }
 }

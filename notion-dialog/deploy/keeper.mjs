@@ -9,6 +9,9 @@
 //   writeContent(path, b)   a content file, never rewritten
 //   replaceMutable(entries) every other file, [[path, bytes]], replacing
 //                           those it held before
+//   seed(path, b)           one file of a data directory made elsewhere
+//   clear()                 forget every file
+//   size()                  { files, bytes } held
 
 const utf8 = new TextEncoder();
 const fromUtf8 = new TextDecoder();
@@ -51,6 +54,12 @@ export function unframe(bytes) {
     at += len;
   }
   return out;
+}
+
+// Whether `path` is a content file, named by its content and never
+// rewritten: the rule server/src/mirror.rs keeps.
+export function immutable(path) {
+  return path.split('/').some((seg) => seg === 'archive' || seg === 'blob');
 }
 
 function unbase64url(text) {
@@ -134,6 +143,9 @@ export function memoryStore() {
       for (const [path, f] of files) if (f.mutable) files.delete(path);
       for (const [path, bytes] of entries) files.set(path, { bytes, mutable: 1 });
     },
+    seed: (path, bytes) => files.set(path, { bytes, mutable: immutable(path) ? 0 : 1 }),
+    clear: () => files.clear(),
+    size: () => ({ files: files.size, bytes: [...files.values()].reduce((n, f) => n + f.bytes.length, 0) }),
   };
 }
 
@@ -178,6 +190,18 @@ export function sqlStore(storage) {
         }
         for (const [path, bytes] of entries) put(path, bytes, 1);
       });
+    },
+    seed: (path, bytes) => storage.transactionSync(() => put(path, bytes, immutable(path) ? 0 : 1)),
+    clear() {
+      storage.transactionSync(() => {
+        sql.exec('DELETE FROM mirror_chunks');
+        sql.exec('DELETE FROM mirror_files');
+      });
+    },
+    size() {
+      const files = sql.exec('SELECT count(*) AS n FROM mirror_files').toArray()[0].n;
+      const bytes = sql.exec('SELECT coalesce(sum(length(data)), 0) AS n FROM mirror_chunks').toArray()[0].n;
+      return { files, bytes };
     },
   };
 }

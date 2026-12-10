@@ -8,7 +8,7 @@
 // request that could change it.
 
 import { Container } from '@cloudflare/containers';
-import { Keeper, sqlStore } from './keeper.mjs';
+import { Keeper, sqlStore, unframe } from './keeper.mjs';
 
 // How long after a change to take a snapshot: changes in a burst (typing)
 // share one.
@@ -32,13 +32,14 @@ export class NotionDialog extends Container {
       sql.exec("INSERT INTO mirror_meta (key, value) VALUES ('key', ?)", key);
     }
     this.mirrorKey = key;
+    this.store = sqlStore(ctx.storage);
     this.keeper = new Keeper({
       call: (op, body) => this.containerFetch(new Request(`http://container/_mirror/${op}`, {
         method: 'POST',
         headers: { 'x-mirror-key': this.mirrorKey },
         body,
       })),
-      store: sqlStore(ctx.storage),
+      store: this.store,
     });
     this.ready = null;
     this.syncing = null;
@@ -71,6 +72,7 @@ export class NotionDialog extends Container {
 
   // One snapshot at a time; a change during one makes another follow.
   sync() {
+    if (this.seeding()) return Promise.resolve();
     if (this.syncing) {
       this.dirty = true;
       return this.syncing;
@@ -94,9 +96,60 @@ export class NotionDialog extends Container {
     }
   }
 
+  // Kept in storage, so a half-replaced copy is never restored, even if
+  // this object restarts during a seed.
+  seeding() {
+    return this.ctx.storage.sql.exec("SELECT value FROM mirror_meta WHERE key = 'seeding'").toArray().length > 0;
+  }
+
+  // Replace the workspace with a data directory made elsewhere (deploy/
+  // seed.mjs): `begin` stops the container and forgets the files kept
+  // here, `files` keeps framed files, `done` lets the next request restore
+  // from them. Only for a caller holding the team code.
+  async seed(op, request) {
+    const code = this.env.TEAM_CODE ?? '';
+    const given = (request.headers.get('authorization') ?? '').replace(/^Bearer /, '');
+    const enc = new TextEncoder();
+    const [a, b] = [enc.encode(code), enc.encode(given)];
+    if (!code || a.length !== b.length || !crypto.subtle.timingSafeEqual(a, b)) {
+      return new Response('not found', { status: 404 });
+    }
+    const sql = this.ctx.storage.sql;
+    if (op === 'begin') {
+      sql.exec("INSERT OR REPLACE INTO mirror_meta (key, value) VALUES ('seeding', '1')");
+      // No request starts the container from here on, but one may be
+      // starting or restoring it already: let it finish, then stop it, so
+      // nothing restores from the copy while it is replaced.
+      await this.ready?.catch(() => {});
+      await this.syncing;
+      if (this.container.running) await this.destroy();
+      this.ready = null;
+      this.store.clear();
+      return Response.json(this.store.size());
+    }
+    if (!this.seeding()) return new Response('no seed has begun', { status: 409 });
+    if (op === 'files') {
+      for (const [path, bytes] of unframe(new Uint8Array(await request.arrayBuffer()))) {
+        this.store.seed(path, bytes);
+      }
+      return Response.json(this.store.size());
+    }
+    if (op === 'done') {
+      sql.exec("DELETE FROM mirror_meta WHERE key = 'seeding'");
+      return Response.json(this.store.size());
+    }
+    return new Response('not found', { status: 404 });
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/_mirror')) return new Response('not found', { status: 404 });
+    if (url.pathname.startsWith('/_seed/') && request.method === 'POST') {
+      return this.seed(url.pathname.slice('/_seed/'.length), request);
+    }
+    if (this.seeding()) {
+      return new Response('The workspace is being replaced; try again in a few minutes.', { status: 503, headers: { 'retry-after': '30' } });
+    }
     // The server checks each request's Origin against the address members
     // use: the Worker's own origin.
     this.envVars = {
