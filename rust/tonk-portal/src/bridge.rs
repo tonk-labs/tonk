@@ -2093,7 +2093,13 @@ fn handle_open(state: &Rc<RefCell<PortalState>>, data: &JsValue) {
     // a bare in-space path too (`real_href` no-ops on external URLs, which
     // don't start with a single `/`).
     let url = real_href(state, &href);
-    if js_sys::Reflect::get(data, &JsValue::from_str("noopener"))
+    // Only Tonk's own chrome (the profile's guest, which has no space) opens
+    // the hub's tab; a space's link asking for it opens like any other.
+    let hub = get_str(data, "target").as_deref() == Some("tonk-hub")
+        && state.borrow().route_space().is_none();
+    if hub {
+        tonk_host::open_hub(&url);
+    } else if js_sys::Reflect::get(data, &JsValue::from_str("noopener"))
         .ok()
         .and_then(|value| value.as_bool())
         == Some(true)

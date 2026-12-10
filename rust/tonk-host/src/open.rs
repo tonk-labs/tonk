@@ -197,6 +197,71 @@ pub fn open_isolated(href: &str) {
     open_link(href, true);
 }
 
+/// The name of the hub's own tab.
+///
+/// The hub names its tab this on arrival, and Tonk's line's logotype opens
+/// the hub here, so going back from several spaces reuses one hub tab.
+pub const HUB_TAB: &str = "tonk-hub";
+
+/// What this tab should be named at `path`, given its `current` name, or
+/// `None` to leave the name as it is.
+///
+/// The hub (`/`, and its settings) is the tab named [`HUB_TAB`]. A tab that
+/// was the hub and has gone into a space gives the name up, so the line's
+/// logotype in that space opens the hub instead of replacing the space.
+pub(crate) fn hub_tab_name(path: &str, current: &str) -> Option<&'static str> {
+    let hub = path == "/" || path == "/settings" || path.starts_with("/settings/");
+    if hub && current != HUB_TAB {
+        Some(HUB_TAB)
+    } else if !hub && current == HUB_TAB && path.starts_with("/space/") {
+        Some("")
+    } else {
+        None
+    }
+}
+
+/// Name the top page's tab for where it is: see [`hub_tab_name`]. Run on
+/// every route change of the top page.
+pub fn name_hub_tab() {
+    let Some(win) = window() else {
+        return;
+    };
+    let (Ok(path), Ok(current)) = (win.location().pathname(), win.name()) else {
+        return;
+    };
+    if let Some(name) = hub_tab_name(&path, &current) {
+        let _ = win.set_name(name);
+    }
+}
+
+/// Open the hub at `href` in its own tab, [`HUB_TAB`].
+///
+/// Only our own origin: the target names one of Tonk's tabs, so anything
+/// else is refused rather than opened there. When the browser blocks the tab,
+/// the hub opens in this one.
+pub fn open_hub(href: &str) {
+    if page_effect::forward("openHub", href) {
+        return;
+    }
+    let Some(win) = window() else {
+        return;
+    };
+    let (Ok(base), Ok(page_origin)) = (win.location().href(), win.location().origin()) else {
+        return;
+    };
+    match classify(href, &base, &page_origin) {
+        Destination::SameOrigin(url) => match win.open_with_url_and_target(&url, HUB_TAB) {
+            Ok(Some(tab)) => {
+                let _ = tab.focus();
+            }
+            _ => crate::navigate_to(&url),
+        },
+        _ => warn(&format!(
+            "refused to open `{href}` as the hub: it is not ours"
+        )),
+    }
+}
+
 fn open_link(href: &str, isolated: bool) {
     if page_effect::forward(if isolated { "openIsolated" } else { "open" }, href) {
         return;
@@ -511,6 +576,19 @@ mod tests {
 
     fn classified(href: &str) -> Destination {
         classify(href, BASE, ORIGIN)
+    }
+
+    /// The hub names its tab; a tab that leaves the hub for a space gives the
+    /// name up; any other tab's name is left alone.
+    #[dialog_common::test]
+    async fn it_names_the_hub_tab_for_where_it_is() {
+        assert_eq!(hub_tab_name("/", ""), Some(HUB_TAB));
+        assert_eq!(hub_tab_name("/settings/agent", "other"), Some(HUB_TAB));
+        assert_eq!(hub_tab_name("/", HUB_TAB), None);
+        assert_eq!(hub_tab_name("/space/abc/notes", HUB_TAB), Some(""));
+        assert_eq!(hub_tab_name("/space/abc", "a name of its own"), None);
+        assert_eq!(hub_tab_name("/join", HUB_TAB), None);
+        assert_eq!(hub_tab_name("/settingsx", ""), None);
     }
 
     /// A path resolves against the page and lands on our own origin, so it

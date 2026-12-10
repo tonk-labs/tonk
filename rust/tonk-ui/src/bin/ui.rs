@@ -223,6 +223,9 @@ fn render_root(shell: &web_sys::Element) {
         .unwrap_or_else(|| "/".to_owned());
     let activate_route = path == "/activate" || path.starts_with("/activate/");
     let current = shell.first_element_child();
+    // The hub's tab is named for it, so Tonk's line under a space comes back
+    // to this tab rather than opening another hub.
+    tonk_host::name_hub_tab();
 
     // The activation email lands here on any device, signed in or not,
     // so the page bypasses sealed guests. Everything else, the account's
