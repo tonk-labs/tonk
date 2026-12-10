@@ -3,11 +3,11 @@ name: notion-dialog
 # notion-dialog is its own Cargo workspace, outside the flake. A pull request
 # that touches it is checked, and gets a preview: the server in a Cloudflare
 # Container behind a Worker on workers.dev, its link commented on the PR.
-# A push to the notion-dialog-team branch deploys the team's workspace,
-# which no pull request touches.
+# A push to main deploys the team's workspace, notion-dialog-team, which
+# no pull request touches.
 on:
   push:
-    branches: [notion-dialog-team]
+    branches: [main]
     paths:
       - 'notion-dialog/**'
       - '.github/workflows/notion-dialog.yml'
@@ -177,7 +177,7 @@ jobs:
   team:
     name: Deploy the team workspace
     needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/notion-dialog-team'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
