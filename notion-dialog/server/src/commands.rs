@@ -1523,6 +1523,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn it_searches_the_same_as_walking_the_tree_query_by_query() {
+        let app = app().await;
+        for (id, parent, title, content) in [
+            (
+                "root",
+                None,
+                "Needle root",
+                "a body with needle and more\n\n- needle in a list\n- other",
+            ),
+            (
+                "child",
+                Some("root"),
+                "Child",
+                "Needle at the start of a line",
+            ),
+            ("leaf", Some("child"), "needle leaf", ""),
+            ("gone", None, "Gone", "needle in the trash"),
+            ("under", Some("gone"), "Under", "needle under the trash"),
+            ("other", None, "Other", "nothing here"),
+        ] {
+            run(
+                &app,
+                "create_page",
+                json!({"id":id, "title":title, "parent":parent, "content":content}),
+            )
+            .await
+            .unwrap();
+        }
+        run(
+            &app,
+            "create_database",
+            json!({"id":"needles","parent":"root","inline":true,"title":"Needles"}),
+        )
+        .await
+        .unwrap();
+        run(
+            &app,
+            "create_row",
+            json!({"database":"needles","title":"needle row","content":"row needle"}),
+        )
+        .await
+        .unwrap();
+        run(&app, "trash_page", json!({"id":"gone"})).await.unwrap();
+        let found = app.search("needle", 50, None).await.unwrap();
+        let ids: Vec<&str> = found
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| hit["id"].as_str().unwrap())
+            .collect();
+        assert!(ids.contains(&"leaf") && ids.contains(&"needles"), "{found}");
+        assert!(!ids.contains(&"gone") && !ids.contains(&"under"), "{found}");
+        for (query, root) in [
+            ("", None),
+            ("needle", None),
+            ("NEEDLE", None),
+            ("e", None),
+            ("start of", None),
+            ("missing", None),
+            ("needle", Some("child")),
+            ("", Some("root")),
+            ("needle", Some("needles")),
+        ] {
+            for limit in [1, 3, 50] {
+                let fast = app.search(query, limit, root).await.unwrap();
+                let walked = app.search_reference(query, limit, root).await.unwrap();
+                assert_eq!(
+                    fast, walked,
+                    "query {query:?} under {root:?}, limit {limit}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn it_trashes_restores_and_deletes_pages() {
         let app = app().await;
         let parent = run(&app, "create_page", json!({ "title": "Parent" }))
