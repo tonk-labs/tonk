@@ -60,7 +60,7 @@ fn head_markup(host: &Element) -> String {
     if hide_fab {
         parts.push(
             "<script>window.__tonkHideFab=true;</script>\
-             <style>tonk-fab{display:none!important}</style>"
+             <style>tonk-fab,space-line{display:none!important}</style>"
                 .to_owned(),
         );
     }
