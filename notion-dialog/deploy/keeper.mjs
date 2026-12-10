@@ -111,7 +111,24 @@ export class Keeper {
     }
     await send();
     await this.request('done');
+    await this.serving();
     return files.length;
+  }
+
+  // After `done` the server stops its restore listener and opens the
+  // workspace before it listens again, which takes seconds on a large one:
+  // wait until it answers as serving, so no request meets a closed port.
+  async serving({ timeoutMs = 120_000, everyMs = 250 } = {}) {
+    const until = Date.now() + timeoutMs;
+    for (;;) {
+      try {
+        if (await this.phase() === 'serving') return;
+      } catch (e) {
+        if (Date.now() >= until) throw new Error(`the server did not start serving: ${e.message}`);
+      }
+      if (Date.now() >= until) throw new Error('the server did not start serving');
+      await new Promise((r) => setTimeout(r, everyMs));
+    }
   }
 
   // Take what changed since the last sync: new content files, then the
