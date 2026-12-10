@@ -64,7 +64,7 @@ fn err(id: &Json, code: i64, message: &str) -> Json {
 }
 
 /// Answer one JSON-RPC message; `None` for a notification.
-pub async fn handle(app: &App, message: Json) -> Option<Json> {
+pub async fn handle(app: &App, message: Json, can_write: bool) -> Option<Json> {
     let id = message.get("id").cloned();
     let method = message.get("method").and_then(Json::as_str).unwrap_or("");
     let params = message.get("params").cloned().unwrap_or(json!({}));
@@ -92,6 +92,15 @@ pub async fn handle(app: &App, message: Json) -> Option<Json> {
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             if !commands::catalog().iter().any(|c| c.name == name) {
                 return Some(err(&id, -32602, &format!("unknown tool {name}")));
+            }
+            if !can_write && !commands::is_read(name) {
+                return Some(ok(
+                    &id,
+                    json!({
+                        "content": [{ "type": "text", "text": format!("Error: {name} changes the workspace, and this agent has read-only access") }],
+                        "isError": true
+                    }),
+                ));
             }
             match crate::model::ORIGIN
                 .scope("mcp".to_string(), commands::run(app, name, args))

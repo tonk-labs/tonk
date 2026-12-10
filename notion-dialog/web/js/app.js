@@ -8,7 +8,8 @@ import { initSidebar, highlightActive, revealInTree, createPage } from './sideba
 import { openSearch } from './dialogs.js';
 import { mountPage, renderTopbar } from './page.js';
 import { syncPeek, peekView } from './peek.js';
-import { joinFromLink, whoami, showSignedOut } from './members.js';
+import { whoami, showSignedOut } from './members.js';
+import { resume } from './identity.js';
 
 let main = null;
 let mainId = null;
@@ -166,26 +167,31 @@ let signedOut = false;
 document.addEventListener('signed-out', () => {
   if (signedOut) return;
   signedOut = true;
-  showSignedOut('You were signed out. Open the team link to continue.');
+  showSignedOut('You were signed out: this browser\'s key was revoked, or your access ended.');
 });
 
 async function start() {
-  const joinError = await joinFromLink();
   let me;
   try {
     me = await whoami();
+    // A browser that signed in before holds a device key that starts a
+    // new session without the passkey.
+    if (!me && !location.hash.slice(1) && await resume()) me = await whoami();
   } catch (e) {
     signedOut = true;
-    showSignedOut(null, { title: 'Cannot sign in', help: e.message });
+    showSignedOut(e.message);
     return;
   }
   if (!me) {
     signedOut = true;
-    showSignedOut(joinError);
+    showSignedOut();
     return;
   }
+  if (location.pathname === '/join') {
+    history.replaceState(null, '', '/');
+    toast('You are already signed in to this workspace.');
+  }
   state.me = me;
-  if (joinError) toast(joinError);
   initSidebar();
   connectEvents((ok) => document.body.classList.toggle('offline', !ok));
   await refreshSidebar();

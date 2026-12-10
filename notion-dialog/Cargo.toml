@@ -11,3 +11,5 @@ dialog-effects = { git = "https://github.com/dialog-db/dialog-db.git", rev = "87
 dialog-peer = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0", features = ["helpers"] }
 dialog-repository = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
 dialog-storage = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
+dialog-ucan-core = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
+dialog-varsig = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }

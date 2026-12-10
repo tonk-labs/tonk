@@ -1332,9 +1332,11 @@ h2 + .setting, :not(.setting) + .setting { border-top-left-radius: var(--r-md); 
 .signed-out-card h1 { font-family: var(--font-display); font-size: 22px; margin: 0 0 10px; letter-spacing: -0.02em; }
 .signed-out-card p { color: var(--text-2); font-size: 14px; line-height: 1.5; margin: 0; text-wrap: pretty; }
 .signed-out-card .signed-out-error { color: var(--danger); margin-top: 12px; }
+.signed-out-card .signed-out-error[hidden] { display: none; }
 .signed-out-form { display: flex; gap: 8px; margin-top: 18px; }
-.signed-out-form input { flex: 1; min-width: 0; padding: 8px 10px; font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
-.signed-out-form input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.signed-out-form .text-input { flex: 1; min-width: 0; }
+.signed-out-alt { margin-top: 16px !important; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.member-badge { margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 500; color: var(--text-2); background: var(--bg-hover, rgba(127,127,127,.12)); }
 .settings-lead { font-size: 14px; color: var(--text-2); margin: 0 0 16px; max-width: 60ch; text-wrap: pretty; }
 .settings-sub { font-size: 12px; font-weight: 600; color: var(--text-2); margin: 24px 0 8px; }
 .member-row .member-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -1342,8 +1344,10 @@ h2 + .setting, :not(.setting) + .setting { border-top-left-radius: var(--r-md); 
 .member-row.removed .s-label { color: var(--text-3); text-decoration: line-through; }
 .member-you { font-size: 11px; font-weight: 600; color: var(--text-3); margin-left: 8px; }
 .member-actions { display: flex; gap: 6px; flex: 0 0 auto; }
-.member-invite { display: flex; gap: 8px; align-items: center; }
-.member-invite input { min-width: 180px; }
+.setting.setting-form { flex-direction: column; align-items: stretch; gap: 10px; }
+.member-invite { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.member-invite input { flex: 1 1 180px; min-width: 0; }
+.member-invite select { min-width: 0; flex: 0 0 auto; width: auto; }
 .member-invite .btn { white-space: nowrap; }
 .fresh-credential { outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
 .btn.danger { color: var(--danger); }

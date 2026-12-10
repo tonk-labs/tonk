@@ -150,6 +150,14 @@ export function slug(item) {
 
 export function relTime(ms) {
   if (!ms) return '';
+  if (ms - Date.now() > 45000) {
+    const ahead = Math.round((ms - Date.now()) / 60000);
+    if (ahead < 60) return `in ${ahead} minute${ahead === 1 ? '' : 's'}`;
+    const hr = Math.round(ahead / 60);
+    if (hr < 24) return `in ${hr} hour${hr === 1 ? '' : 's'}`;
+    const d = Math.round(hr / 24);
+    return `in ${d} day${d === 1 ? '' : 's'}`;
+  }
   const s = Math.round((Date.now() - ms) / 1000);
   if (s < 45) return 'just now';
   const m = Math.round(s / 60);

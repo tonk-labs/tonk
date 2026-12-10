@@ -98,10 +98,11 @@ export class NotionDialog extends Container {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/_mirror')) return new Response('not found', { status: 404 });
     // The server checks each request's Origin against the address members
-    // use: the Worker's own origin.
+    // use, and passkeys are bound to its host: the Worker's own origin.
     this.envVars = {
       PUBLIC_URL: url.origin,
-      NOTION_DIALOG_TEAM_CODE: this.env.TEAM_CODE ?? '',
+      // The code of the link that claims the workspace while no one has.
+      NOTION_DIALOG_SIGN_IN_CODE: this.env.TEAM_CODE ?? '',
       NOTION_DIALOG_MIRROR_KEY: this.mirrorKey,
       NOTION_DIALOG_RESTORE: '1',
     };

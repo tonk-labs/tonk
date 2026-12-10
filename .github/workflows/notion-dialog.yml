@@ -115,9 +115,9 @@ jobs:
           sed "s/\"name\": \"notion-dialog-preview\"/\"name\": \"$WORKER\"/" \
             wrangler.jsonc > wrangler.generated.jsonc
           grep -q "\"name\": \"$WORKER\"" wrangler.generated.jsonc
-      # The secret of the team link everyone signs in with: the
-      # repository's NOTION_DIALOG_TEAM_CODE when it has one, so the link is
-      # never public; otherwise a new code, posted on the PR.
+      # The secret of the link that claims the workspace while no one has:
+      # the repository's NOTION_DIALOG_TEAM_CODE when it has one, so the
+      # link is never public; otherwise a new code, posted on the PR.
       - name: Make a team code
         id: code
         env:
@@ -170,9 +170,9 @@ jobs:
           message: |
             **notion-dialog preview** of `${{ github.event.pull_request.head.sha }}` · [run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
 
-            ${{ steps.code.outputs.secret == 'true' && format('Sign in: {0}/join#TEAM_CODE, with the team code (the NOTION_DIALOG_TEAM_CODE secret).', steps.deploy.outputs.url) || format('Sign in: {0}/join#{1}', steps.deploy.outputs.url, steps.code.outputs.code) }}
+            ${{ steps.code.outputs.secret == 'true' && format('Claim it, if no one has: {0}/join#TEAM_CODE, with the team code (the NOTION_DIALOG_TEAM_CODE secret).', steps.deploy.outputs.url) || format('Claim it, if no one has: {0}/join#{1}', steps.deploy.outputs.url, steps.code.outputs.code) }}
 
-            Everyone signs in with that link and their name; members are equal. The workspace is kept in the preview's Durable Object, so it lasts across pushes and sleeps until the pull request closes. ${{ steps.code.outputs.secret != 'true' && 'This repository is public, so anyone reading this can sign in: keep real data out of it, or set the NOTION_DIALOG_TEAM_CODE secret.' || '' }}
+            Whoever claims it first makes a passkey and becomes its owner; after that the link does nothing, and the owner invites everyone else from Members. The workspace, its members and their passkeys are kept in the preview's Durable Object, so they last across pushes and sleeps until the pull request closes. ${{ steps.code.outputs.secret != 'true' && 'This repository is public, so anyone reading this can claim an unclaimed preview: claim it right away, or set the NOTION_DIALOG_TEAM_CODE secret.' || '' }}
 
   team:
     name: Deploy the team workspace
@@ -208,8 +208,9 @@ jobs:
           sed "s/\"name\": \"notion-dialog-preview\"/\"name\": \"$WORKER\"/" \
             wrangler.jsonc > wrangler.generated.jsonc
           grep -q "\"name\": \"$WORKER\"" wrangler.generated.jsonc
-      # The team link is never printed: its secret is the repository's
-      # NOTION_DIALOG_TEAM_CODE.
+      # The claim link is never printed: its secret is the repository's
+      # NOTION_DIALOG_TEAM_CODE, and it works only until someone claims the
+      # workspace.
       - name: Deploy the Worker and container
         id: deploy
         working-directory: notion-dialog/deploy
