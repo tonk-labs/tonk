@@ -13,6 +13,7 @@ mod seed;
 mod store;
 mod text;
 mod textbench;
+mod timing;
 mod workflow;
 
 use std::path::PathBuf;
@@ -134,6 +135,7 @@ async fn main() -> Result<()> {
         );
         return Ok(());
     }
+    timing::start();
     let opts = options();
     let addr = format!("{}:{}", opts.listen, opts.port);
     // A keeper outside the container holds the data directory: take it
@@ -198,6 +200,7 @@ async fn main() -> Result<()> {
         .route("/_mirror/{op}", post(mirror_route))
         .route("/mcp", post(mcp_post).get(mcp_get).delete(mcp_get))
         .fallback(get(static_file))
+        .layer(axum::middleware::from_fn(timing::layer))
         .with_state(ctx);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     println!("notion-dialog: data in {}", opts.data);

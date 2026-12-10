@@ -158,16 +158,24 @@ export class NotionDialog extends Container {
       NOTION_DIALOG_MIRROR_KEY: this.mirrorKey,
       NOTION_DIALOG_RESTORE: '1',
     };
+    // Server-Timing, for profiling from outside: `ready` is the wait for
+    // the container (a start and restore, or nothing), `container` the
+    // round trip to it; the server adds its own `app`.
+    const t0 = Date.now();
     try {
       await this.ensureReady();
     } catch (e) {
       console.error('starting the workspace failed', e);
       return new Response('The workspace is starting; try again in a moment.', { status: 503, headers: { 'retry-after': '5' } });
     }
-    const response = await this.containerFetch(request);
+    const t1 = Date.now();
+    const upstream = await this.containerFetch(request);
+    const t2 = Date.now();
     // Every command is a POST, reads included; a snapshot of nothing new
     // is cheap.
     if (request.method !== 'GET') this.ctx.waitUntil(this.sync());
+    const response = new Response(upstream.body, upstream);
+    response.headers.append('server-timing', `ready;dur=${t1 - t0}, container;dur=${t2 - t1}`);
     return response;
   }
 }
