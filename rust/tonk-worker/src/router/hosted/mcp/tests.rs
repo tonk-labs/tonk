@@ -180,6 +180,7 @@ fn recording<'a, W: Writers>(
         tickets,
         writers,
         events,
+        subscriptions: None,
     }
 }
 
@@ -2766,4 +2767,323 @@ async fn a_revoked_grant_is_recorded_as_a_refusal_not_a_failure() {
     let event = events.last();
     assert_eq!(event.outcome, telemetry::Outcome::Refused);
     assert_eq!(event.kind.as_deref(), Some("credential_revoked"));
+}
+
+/// Subscriptions kept in memory, refusing with `refuse` when set.
+#[derive(Default)]
+struct Kept {
+    subscribed: std::cell::RefCell<Vec<(super::super::events::Subscription, String, String)>>,
+    stopped: std::cell::RefCell<Vec<String>>,
+    refuse: Option<&'static str>,
+}
+
+#[async_trait::async_trait(?Send)]
+impl super::super::events::Subscriptions for Kept {
+    async fn subscribe(
+        &self,
+        subscription: &super::super::events::Subscription,
+        bearer: &str,
+        session: &str,
+    ) -> Result<(), super::super::events::Refusal> {
+        if let Some(reason) = self.refuse {
+            return Err(super::super::events::Refusal {
+                reason: reason.into(),
+                message: "the callback did not echo the challenge".into(),
+            });
+        }
+        self.subscribed
+            .borrow_mut()
+            .push((subscription.clone(), bearer.into(), session.into()));
+        Ok(())
+    }
+
+    async fn unsubscribe(&self, id: &str) -> Result<(), String> {
+        self.stopped.borrow_mut().push(id.into());
+        Ok(())
+    }
+}
+
+/// An `events/*` request.
+fn event_request(bearer: &str, session: &str, method: &str, params: Value) -> Request<Body> {
+    rpc_request(
+        Some(bearer),
+        Some(session),
+        json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params }),
+    )
+}
+
+fn mention_subscription(space: &Did) -> Value {
+    json!({
+        "name": "mention.created",
+        "arguments": { "space": space.to_string(), "handle": "@chatgpt" },
+        "delivery": {
+            "mode": "webhook",
+            "url": "https://chatgpt.example/mcp-events/cb_1",
+            "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+        },
+    })
+}
+
+#[dialog_common::test]
+async fn events_are_offered_only_where_the_host_keeps_subscriptions() {
+    let agent = Ed25519Signer::generate().await.unwrap();
+    let writers = Granting {
+        agent: agent.did(),
+        access: own(&agent.did()),
+    };
+    let key = SessionKey::derive("test");
+    let tickets = crate::router::hosted::view::TicketKey::derive("test");
+    let bearer = token(&agent, &home()).await;
+
+    let plain = endpoint(&key, &tickets, &writers);
+    let (_, init) = answer(
+        plain
+            .serve(rpc_request(Some(&bearer), None, initialize()))
+            .await,
+    )
+    .await;
+    assert!(init["result"]["capabilities"].get("events").is_none());
+    let session = connect(&plain, &bearer).await;
+    let (_, listed) = answer(
+        plain
+            .serve(event_request(&bearer, &session, "events/list", json!({})))
+            .await,
+    )
+    .await;
+    assert_eq!(listed["error"]["code"], -32601);
+
+    let kept = Kept::default();
+    let mut publishing = endpoint(&key, &tickets, &writers);
+    publishing.subscriptions = Some(&kept);
+    let (_, init) = answer(
+        publishing
+            .serve(rpc_request(Some(&bearer), None, initialize()))
+            .await,
+    )
+    .await;
+    assert_eq!(init["result"]["capabilities"]["events"], json!({}));
+    let (_, listed) = answer(
+        publishing
+            .serve(event_request(&bearer, &session, "events/list", json!({})))
+            .await,
+    )
+    .await;
+    assert_eq!(listed["result"]["events"][0]["name"], "mention.created");
+    assert_eq!(
+        listed["result"]["events"][0]["delivery"],
+        json!(["webhook"])
+    );
+}
+
+#[dialog_common::test]
+async fn a_subscription_watches_a_readable_space_as_the_connection() {
+    let agent = Ed25519Signer::generate().await.unwrap();
+    let space = Ed25519Signer::generate().await.unwrap();
+    let unreadable = Ed25519Signer::generate().await.unwrap();
+    let writers = Granting {
+        agent: agent.did(),
+        access: writable(&agent.did(), &space.did()),
+    };
+    let key = SessionKey::derive("test");
+    let tickets = crate::router::hosted::view::TicketKey::derive("test");
+    let kept = Kept::default();
+    let mut endpoint = endpoint(&key, &tickets, &writers);
+    endpoint.subscriptions = Some(&kept);
+    let bearer = token(&agent, &home()).await;
+    let session = connect(&endpoint, &bearer).await;
+
+    let subscribe = || {
+        endpoint.serve(event_request(
+            &bearer,
+            &session,
+            "events/subscribe",
+            mention_subscription(&space.did()),
+        ))
+    };
+    let (_, first) = answer(subscribe().await).await;
+    let result = &first["result"];
+    let id = result["id"].as_str().unwrap().to_owned();
+    assert!(id.starts_with("sub_"), "{first}");
+    assert_eq!(result["cursor"], Value::Null);
+    assert_eq!(result["truncated"], false);
+    let expires = result["refreshBefore"].as_str().unwrap();
+    assert!(expires.ends_with('Z') && expires.len() == 20, "{expires}");
+    {
+        let subscribed = kept.subscribed.borrow();
+        let (subscription, as_bearer, as_session) = &subscribed[0];
+        assert_eq!(subscription.id, id);
+        assert_eq!(subscription.handle, "chatgpt");
+        assert_eq!(subscription.space, space.did().to_string());
+        assert_eq!(subscription.origin, ORIGIN);
+        assert_eq!(subscription.url, "https://chatgpt.example/mcp-events/cb_1");
+        assert_eq!(as_bearer, &bearer);
+        assert_eq!(as_session, &session);
+    }
+    // Asking again is a refresh of the same subscription.
+    let (_, again) = answer(subscribe().await).await;
+    assert_eq!(again["result"]["id"], json!(id));
+
+    // A space the connection cannot read is refused before it is kept.
+    let (_, refused) = answer(
+        endpoint
+            .serve(event_request(
+                &bearer,
+                &session,
+                "events/subscribe",
+                mention_subscription(&unreadable.did()),
+            ))
+            .await,
+    )
+    .await;
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    assert_eq!(kept.subscribed.borrow().len(), 2);
+
+    let mut delivery = mention_subscription(&space.did());
+    delivery["delivery"]
+        .as_object_mut()
+        .unwrap()
+        .remove("secret");
+    let (_, stopped) = answer(
+        endpoint
+            .serve(event_request(
+                &bearer,
+                &session,
+                "events/unsubscribe",
+                delivery,
+            ))
+            .await,
+    )
+    .await;
+    assert_eq!(stopped["result"], json!({}));
+    assert_eq!(*kept.stopped.borrow(), vec![id]);
+}
+
+#[dialog_common::test]
+async fn a_callback_that_fails_verification_is_a_callback_endpoint_error() {
+    let agent = Ed25519Signer::generate().await.unwrap();
+    let writers = Granting {
+        agent: agent.did(),
+        access: own(&agent.did()),
+    };
+    let key = SessionKey::derive("test");
+    let tickets = crate::router::hosted::view::TicketKey::derive("test");
+    let kept = Kept {
+        refuse: Some("challenge_failed"),
+        ..Kept::default()
+    };
+    let mut endpoint = endpoint(&key, &tickets, &writers);
+    endpoint.subscriptions = Some(&kept);
+    let bearer = token(&agent, &home()).await;
+    let session = connect(&endpoint, &bearer).await;
+    // The agent's own space needs no grant.
+    let (_, refused) = answer(
+        endpoint
+            .serve(event_request(
+                &bearer,
+                &session,
+                "events/subscribe",
+                mention_subscription(&agent.did()),
+            ))
+            .await,
+    )
+    .await;
+    assert_eq!(refused["error"]["code"], -32015, "{refused}");
+    assert_eq!(refused["error"]["data"]["reason"], "challenge_failed");
+}
+
+fn memo_answer() -> Response<Body> {
+    rpc(
+        StatusCode::OK,
+        json!({
+            "revision_before": null,
+            "revision_after": null,
+            "matches_before": [],
+            "matches_after": [{ "label": "memo/full", "results": [{
+                "this": "note:q",
+                "fields": {
+                    "at": "2026-12-02T16:00:00Z", "author": "did:key:z6MkJack",
+                    "body": "@chatgpt what does this passage claim?", "mention": "id:chatgpt",
+                    "on": "did:key:z6MkDoc", "quote": "sync is instant",
+                },
+            }] }],
+            "commits": { "claims": 0, "entities": {} },
+        }),
+    )
+}
+
+fn failing_writer() -> Response<Body> {
+    rpc(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({ "error": "pull failed", "code": "PULL_FAILED" }),
+    )
+}
+
+#[dialog_common::test]
+async fn a_poll_reads_mentions_and_tells_a_lost_grant_from_a_failure() {
+    let agent = Ed25519Signer::generate().await.unwrap();
+    let space = Ed25519Signer::generate().await.unwrap();
+    let key = SessionKey::derive("test");
+    let tickets = crate::router::hosted::view::TicketKey::derive("test");
+    let bearer = token(&agent, &home()).await;
+    let subscription = |space: &Did| super::super::events::Subscription {
+        id: "sub_1".into(),
+        space: space.to_string(),
+        handle: "chatgpt".into(),
+        url: "https://chatgpt.example/cb".into(),
+        secret: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw".into(),
+        expires_ms: u64::MAX,
+        origin: ORIGIN.into(),
+    };
+
+    let writers = Scripted {
+        agent: agent.did(),
+        access: writable(&agent.did(), &space.did()),
+        answer: memo_answer,
+        traces: Default::default(),
+    };
+    let reading = endpoint(&key, &tickets, &writers);
+    let events = reading
+        .poll(&subscription(&space.did()), &bearer, "session")
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].0, "note:q");
+    assert_eq!(events[0].1["data"]["quote"], "sync is instant");
+
+    // The grant is gone: stop.
+    let revoked = Scripted {
+        agent: agent.did(),
+        access: own(&agent.did()),
+        answer: || panic!("a refused poll reached the space"),
+        traces: Default::default(),
+    };
+    let endpoint_revoked = endpoint(&key, &tickets, &revoked);
+    assert!(matches!(
+        endpoint_revoked
+            .poll(&subscription(&space.did()), &bearer, "session")
+            .await,
+        Err(PollError::Refused(_))
+    ));
+    // A bad token can never read again: stop.
+    assert!(matches!(
+        endpoint_revoked
+            .poll(&subscription(&space.did()), "not a token", "session")
+            .await,
+        Err(PollError::Refused(_))
+    ));
+
+    // The writer failed: try again later.
+    let failing = Scripted {
+        agent: agent.did(),
+        access: writable(&agent.did(), &space.did()),
+        answer: failing_writer,
+        traces: Default::default(),
+    };
+    let endpoint_failing = endpoint(&key, &tickets, &failing);
+    assert!(matches!(
+        endpoint_failing
+            .poll(&subscription(&space.did()), &bearer, "session")
+            .await,
+        Err(PollError::Failed(_))
+    ));
 }

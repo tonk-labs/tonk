@@ -71,6 +71,33 @@ To start over: `claude mcp remove tonk-preview`, then add it again.
 3. In a new chat, enable the connector from the tools menu, then repeat steps
    3 to 6 of Claude Code.
 
+### 2c. ChatGPT, woken by a mention
+
+Previews publish one MCP Event, `mention.created` (`tonk_worker::events`,
+`src/subscription.rs`): a memo in a space that mentions a handle, such as a
+comment on a highlighted passage tagging `@chatgpt`. Only deployments with
+`MCP_EVENTS=on` offer it, which today is pull request previews.
+
+1. In ChatGPT, add a custom connector (developer mode, or approved by a
+   workspace admin) with URL `$PREVIEW/mcp`, connect it, and approve the
+   preview space as in Claude Code. The plugin page lists `mention.created`
+   beside the tools; rescan the connector if it does not.
+2. Start a **Work** chat (web, or the desktop app with Cloud selected) and
+   ask: "When @chatgpt is mentioned in <space> on Tonk, read the memo and
+   the document it is on, then reply on the memo with memo/post." The
+   worker logs `watching @chatgpt` once the callback answered its signed
+   challenge.
+3. In `$PREVIEW`, open a document in that space, highlight a passage and
+   comment `@chatgpt what does this claim?`. Within about ten seconds the
+   worker logs `delivered evt_…`, and the chat starts a run.
+4. Expect one reply on the memo. Ask ChatGPT to stop watching; the worker
+   logs `unsubscribed`.
+
+A subscription reads as the connection that subscribed, every ten seconds,
+so it stops by itself when that connection loses read access to the space,
+when it expires (24 hours unless refreshed), or when the callback answers
+`410`.
+
 ### What to look for when something fails
 
 - The preview's Workers logs (`tonk-mcp-worker-pr-<N>`, observability is on)
