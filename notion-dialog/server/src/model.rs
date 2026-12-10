@@ -1109,7 +1109,97 @@ impl App {
         Ok(json!(results))
     }
 
+    /// Pages whose title or content contains `query`, best first. Every
+    /// block's text is scanned, so the tree around the matches is read in a
+    /// few scans and walked in memory; walking it query by query cost a
+    /// minute of a small container's CPU for a short query.
     pub async fn search(&self, query: &str, limit: usize, page_root: Option<&str>) -> Result<Json> {
+        let needle = query.to_lowercase();
+        let tree = SearchTree::read(&self.store).await?;
+        // page -> (score, edited, the matching block's snippet and id)
+        type Hit = (i32, i64, Option<(String, String)>);
+        let mut hits: BTreeMap<String, Hit> = BTreeMap::new();
+        for (id, text) in &tree.texts {
+            let text = plain(text);
+            if !needle.is_empty() && !text.to_lowercase().contains(&needle) {
+                continue;
+            }
+            let Some(page) = tree.container(id) else {
+                continue;
+            };
+            if tree.is_hidden(&page) {
+                continue;
+            }
+            let is_title = page == *id;
+            let score = if is_title {
+                if text.to_lowercase().starts_with(&needle) {
+                    3
+                } else {
+                    2
+                }
+            } else {
+                1
+            };
+            if hits.get(&page).map(|(s, ..)| *s >= score).unwrap_or(false) {
+                continue;
+            }
+            if let Some(root) = page_root
+                && !tree.ancestry(&page).iter().any(|a| {
+                    a == root
+                        && matches!(
+                            tree.kind.get(a).map(String::as_str),
+                            Some("page" | "database")
+                        )
+                })
+            {
+                continue;
+            }
+            let edited = tree.edited.get(&page).copied().unwrap_or(0);
+            let matched = (!is_title).then(|| (snippet(&text, &needle), id.clone()));
+            hits.insert(page, (score, edited, matched));
+        }
+        let mut list: Vec<_> = hits.into_iter().collect();
+        list.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| b.1.1.cmp(&a.1.1)));
+        let mut out = Vec::new();
+        for (page, (_, _, matched)) in list.into_iter().take(limit) {
+            let pattrs = self.store.attrs(&page).await?;
+            let chain = tree.ancestry(&page);
+            let path: Vec<String> = chain
+                .iter()
+                .rev()
+                .skip(1)
+                .filter(|a| {
+                    matches!(
+                        tree.kind.get(*a).map(String::as_str),
+                        Some("page" | "database")
+                    )
+                })
+                .map(|a| plain(tree.text.get(a).map(String::as_str).unwrap_or_default()))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let mut entry = Self::summary(&page, &pattrs);
+            entry["path"] = json!(path.join(" / "));
+            entry["edited"] = json!(int(&pattrs, EDITED));
+            if let Some((snip, block)) = matched {
+                entry["match"] = json!(snip);
+                entry["block"] = json!(block);
+            }
+            out.push(entry);
+        }
+        Ok(json!(out))
+    }
+
+    /// The search as it was: a walk up the tree, query by query, for every
+    /// matching block. Kept to check `search` against.
+    #[cfg(test)]
+    pub async fn search_reference(
+        &self,
+        query: &str,
+        limit: usize,
+        page_root: Option<&str>,
+    ) -> Result<Json> {
         let needle = query.to_lowercase();
         let mut hits: BTreeMap<String, (i32, Json)> = BTreeMap::new();
         for (id, value) in self.store.scan(TEXT).await? {
@@ -2696,6 +2786,108 @@ impl App {
             _ => {}
         }
         Ok(Plan::new(changes, json!({ "ok": true })))
+    }
+}
+
+/// The parts of the block tree a search needs, read in one scan per
+/// attribute.
+struct SearchTree {
+    kind: HashMap<String, String>,
+    parent: HashMap<String, String>,
+    trashed: HashSet<String>,
+    edited: HashMap<String, i64>,
+    /// Every block's text, in the order the store returns it.
+    texts: Vec<(String, String)>,
+    text: HashMap<String, String>,
+}
+
+impl SearchTree {
+    async fn read(store: &crate::store::Store) -> Result<Self> {
+        let strings = |rows: Vec<(String, Value)>| {
+            rows.into_iter()
+                .filter_map(|(id, v)| match v {
+                    Value::String(s) => Some((id, s)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        Ok(Self {
+            kind: strings(store.scan(TYPE).await?).into_iter().collect(),
+            parent: store
+                .scan(PARENT)
+                .await?
+                .into_iter()
+                .filter_map(|(id, v)| match v {
+                    Value::Entity(e) => Some((id, crate::store::id_of(&e))),
+                    _ => None,
+                })
+                .collect(),
+            trashed: store
+                .scan(TRASHED)
+                .await?
+                .into_iter()
+                .filter(|(_, v)| matches!(v, Value::Boolean(true)))
+                .map(|(id, _)| id)
+                .collect(),
+            edited: store
+                .scan(EDITED)
+                .await?
+                .into_iter()
+                .filter_map(|(id, v)| {
+                    let n = match v {
+                        Value::SignedInt(i) => i as i64,
+                        Value::UnsignedInt(u) => u as i64,
+                        Value::Float(f) => f as i64,
+                        _ => return None,
+                    };
+                    Some((id, n))
+                })
+                .collect(),
+            text: HashMap::new(),
+            texts: strings(store.scan(TEXT).await?),
+        }
+        .indexed())
+    }
+
+    fn indexed(mut self) -> Self {
+        self.text = self.texts.iter().cloned().collect();
+        self
+    }
+
+    /// `id` and its ancestors, root first, as `App::ancestry` walks them:
+    /// up to the workspace or the first entity without a type.
+    fn ancestry(&self, id: &str) -> Vec<String> {
+        let mut chain = Vec::new();
+        let mut current = Some(id.to_string());
+        while let Some(cid) = current {
+            if cid == WORKSPACE || chain.len() > 64 || !self.kind.contains_key(&cid) {
+                break;
+            }
+            current = self.parent.get(&cid).cloned();
+            chain.push(cid);
+        }
+        chain.reverse();
+        chain
+    }
+
+    fn container(&self, id: &str) -> Option<String> {
+        self.ancestry(id).into_iter().rev().find(|a| {
+            matches!(
+                self.kind.get(a).map(String::as_str),
+                Some("page" | "database")
+            )
+        })
+    }
+
+    fn is_hidden(&self, id: &str) -> bool {
+        let chain = self.ancestry(id);
+        if chain.iter().any(|a| self.trashed.contains(a)) {
+            return true;
+        }
+        match chain.first() {
+            Some(first) => self.parent.get(first).map(String::as_str) != Some(WORKSPACE),
+            None => true,
+        }
     }
 }
 
