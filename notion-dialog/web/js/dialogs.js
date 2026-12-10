@@ -201,12 +201,12 @@ export function movePicker(anchor, node, { onMoved } = {}) {
   const target = async (parent) => {
     await act('move_blocks', { ids: [node.id], parent });
     await refreshSidebar();
-    toast(`Moved to ${parent === 'workspace' ? 'Private' : titleOf(state.info.get(parent))}`);
+    toast(`Moved to ${parent === 'workspace' ? 'Pages' : titleOf(state.info.get(parent))}`);
     onMoved?.();
   };
   menu(anchor, (q) => [
     { section: 'Move page to' },
-    { label: 'Private (top level)', icon: 'home', action: () => target('workspace'), keywords: 'workspace private' },
+    { label: 'Pages (top level)', icon: 'home', action: () => target('workspace'), keywords: 'workspace pages top private' },
     ...flat.filter((n) => n.type === 'page' || n.type === 'database').map((n) => ({
       label: titleOf(n), keywords: n.path, thumb: h('span', { class: 'mi-icon' }, pageIcon(n, 16)), desc: q ? n.path || undefined : undefined,
       action: () => target(n.id),

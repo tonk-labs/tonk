@@ -210,6 +210,13 @@ fn spec(kind: &str, text: &str) -> BlockSpec {
 /// Parse one line (indentation already removed) into a block.
 fn parse_line(line: &str) -> BlockSpec {
     let t = line.trim_end();
+    // Markdown goes to six levels and blocks to three: a deeper heading
+    // is the smallest one.
+    for deeper in ["###### ", "##### ", "#### "] {
+        if let Some(r) = t.strip_prefix(deeper) {
+            return spec("heading_3", r);
+        }
+    }
     if let Some(r) = t.strip_prefix("### ") {
         return spec("heading_3", r);
     }
@@ -410,6 +417,24 @@ fn locate<'a>(roots: &'a mut [BlockSpec], path: &[usize]) -> &'a mut BlockSpec {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn it_imports_deeper_headings_as_the_smallest_heading() {
+        let blocks = import("#### Four\n\n###### Six\n\n####### Seven\n\n#hashtag\n");
+        let got: Vec<(&str, Option<&str>)> = blocks
+            .iter()
+            .map(|b| (b.kind.as_str(), b.text.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("heading_3", Some("Four")),
+                ("heading_3", Some("Six")),
+                ("paragraph", Some("####### Seven")),
+                ("paragraph", Some("#hashtag")),
+            ]
+        );
+    }
 
     #[test]
     fn it_imports_nested_lists_and_blocks() {

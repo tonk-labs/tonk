@@ -5,7 +5,7 @@
 
 import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
-import { frame, unframe, sqlStore, immutable } from './keeper.mjs';
+import { frame, unframe, sqlStore, immutable, Keeper, memoryStore } from './keeper.mjs';
 
 function storage() {
   const db = new DatabaseSync(':memory:');
@@ -70,4 +70,23 @@ assert.deepEqual(
   ['peer.key', 'workspace/archive/index/abc'],
   'a seeded mutable file the next snapshot leaves out is dropped, as any other',
 );
+
+// A restore ends only once the server serves: after `done` it reopens the
+// workspace with its port closed, and a request then would fail.
+{
+  const seen = [];
+  let states = 0;
+  const call = async (op) => {
+    seen.push(op);
+    if (op !== 'state') return new Response('{}');
+    states += 1;
+    if (states <= 2) throw new Error('connection refused');
+    return Response.json({ phase: states === 3 ? 'restore' : 'serving' });
+  };
+  const k = new Keeper({ call, store: memoryStore() });
+  await k.restore();
+  assert.deepEqual(seen, ['done', 'state', 'state', 'state', 'state'], 'restore waits out a closed port until the server serves');
+  const never = new Keeper({ call: async () => { throw new Error('connection refused'); }, store: memoryStore() });
+  await assert.rejects(never.serving({ timeoutMs: 50, everyMs: 10 }), /did not start serving/);
+}
 console.log('keeper store: all passed');
