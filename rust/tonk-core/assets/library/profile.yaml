@@ -4273,7 +4273,7 @@ view!:
       </div>
 
 # The space route: the profile routes ANY `/space/{id}/...` to the same UI — a
-# full-size repo portal with the FAB floating on top — and hands the rest of the
+# full-size repo portal with Tonk's line under it — and hands the rest of the
 # path to a NESTED `<tonk-site>` inside the portal, which routes it against the
 # space's own route table. So `/space/{id}`, `/space/{id}/inspector`, etc. all
 # render the same chrome; only the nested router's path differs.
@@ -4418,7 +4418,7 @@ view!:
 # its absent `path` to `/`.
 concept!: &space-chrome
   this: tonk:space/chrome
-  description: The space chrome — repo portal with the FAB on top.
+  description: The space chrome — repo portal with Tonk's line under it.
   with:
     id:
       description: The space segment of the path, as written.
@@ -4435,7 +4435,7 @@ concept!: &space-chrome
     profile-branch:
       description: >
         The branch the profile is on, picked off the site entity: the
-        FAB and the access guidance talk to the profile, and the profile
+        access guidance talks to the profile, and the profile
         is on its account's branch, not on `main`.
       the: xyz.tonk.site/profile-branch
       as: text
@@ -4565,16 +4565,22 @@ view!:
         /* Keyed off the display's own state, NOT a wrapper element: wrapping
            these siblings in a container changed which element the template
            engine picks as the repeat node (the outermost subject-referencing
-           element), so `<tonk-site>` became the repeat node and `<tonk-fab>`
-           was dropped from the output entirely. `:has()` reaches the sibling
-           display without adding an element. */
+           element), so `<tonk-site>` became the repeat node and its
+           sibling was dropped from the output entirely. `:has()` reaches
+           the sibling display without adding an element. */
         /* A branch the space lacks carries no library either, so the
            repository display below lands in its absent-space panel and
            says the space is still arriving. It is here; the branch is not.
            The branch panel tells that, so it hides the other one. */
         body:has(.branch-missing) .space-unknown:not(.branch-missing) { display: none; }
         tonk-view:has(> tonk-display[data-state="no-model"]) > tonk-site,
-        tonk-view:has(> tonk-display[data-state="no-model"]) > tonk-fab { display: none; }
+        tonk-view:has(> tonk-display[data-state="no-model"]) > space-line,
+        body:has(.branch-missing) space-line { display: none; }
+        /* Tonk's line is under the space, never over it: the space's frame
+           ends where the line starts. The line reports its own height,
+           and none while it is hidden. */
+        tonk-site[data-space-preview] > iframe {
+          height: calc(100dvh - var(--tonk-space-line, 0px)) !important; }
       </style>
       <tonk-site data-space-preview with="{space-branch}@{space-repo}" allow="{space-branch}@{space-repo}" path={rest}></tonk-site>
       <tonk-display with="{profile-branch}@profile:tonk" entity={this} model=tonk:space/missing-branch>
@@ -4586,9 +4592,7 @@ view!:
         <span slot="empty" hidden></span>
         <span slot="loading" hidden></span>
       </tonk-display>
-      <tonk-fab with="{profile-branch}@profile:tonk" space={space-repo}>
-        <command-palette slot="command" space={space-repo} branch={space-branch} profile="{profile-branch}@profile:tonk"></command-palette>
-      </tonk-fab>
+      <space-line space={id} repo={space-repo} branch={space-branch} path={rest}></space-line>
       <hub-preferences hidden data-visit={space-repo}></hub-preferences>
       <tonk-display with="{space-branch}@{space-repo}" entity={space-repo} model=tonk:repository view=title>
         <!-- `no-model` is now the absent-space panel below, which sets its
@@ -4714,6 +4718,442 @@ view!:
              as it was — the behavior for older spaces. -->
         <span slot="no-view" hidden></span>
       </tonk-display>
+
+# Tonk's line under a space (gooey in-browser/SPACE.md, space-line.css). A
+# space fills its tab and Tonk draws one thing there: this line, under the
+# space, never over it. The logotype goes to the hub in the hub's own tab
+# (`tonk-hub`); the disc and the name say which space this is; then each page
+# on the way to the one you're on, a page's name opening the pages beside
+# it; `›` at the end lists the subpages; your role at the right end.
+#
+# A space's pages are its route table: `/` is Home, and every route whose
+# path holds no capture is a page, its parent the path one segment shorter.
+# A segment no route claims (`/console` above `/console/tasks`) is a page
+# with subpages that is not a place of its own: its name lists them. A path
+# no page claims (an entity's page, a model's directory) is the page you're
+# on, with nothing beside it.
+#
+# It renders its own children, never anything inside the display around it:
+# a headless `<ui-sync-status>` reports the space's sync state onto this
+# element, a `<ui-space-name readonly>` holds its live name, and the line
+# itself is one `<footer>` repainted whole. A native host that draws its own
+# chrome (`window.__tonkHideFab`) gets no line.
+element!: &space-line
+  description: Tonk's line under a space — where you are, the way between its pages, and back to your spaces.
+  method:
+    esc: |
+      (self, text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+    api: |
+      (self, path, body) => {
+        const origin = window.tonk?.context?.origin ?? window.location.origin;
+        const init = body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+        init.signal = AbortSignal.timeout(30000);
+        return window.fetch(`${origin}${path}`, init).then(async (response) => {
+          const text = await response.text();
+          if (!response.ok) throw new Error(text || String(response.status));
+          return text ? JSON.parse(text) : null;
+        });
+      }
+    # A path segment as a page's name: `seed-library` reads `seed library`.
+    page-name: |
+      (self, segment) => {
+        let text = segment;
+        try { text = decodeURIComponent(segment); } catch (_) {}
+        text = text.replace(/^tonk:/, '').replace(/[-_]+/g, ' ').trim();
+        return text || segment;
+      }
+    # The space's pages from its route paths: Home, then a tree keyed by path.
+    pages: |
+      (self, paths) => {
+        const home = { key: '/', name: 'Home', route: true, parent: null, kids: null };
+        const byKey = new Map([['/', home]]);
+        const top = [];
+        const node = (key, segment, parent) => {
+          let found = byKey.get(key);
+          if (!found) {
+            found = { key, name: self.pageName(segment), route: false, parent, kids: null };
+            byKey.set(key, found);
+            if (parent) (parent.kids ??= []).push(found); else top.push(found);
+          }
+          return found;
+        };
+        for (const path of paths) {
+          if (typeof path !== 'string' || !path.startsWith('/') || path === '/') continue;
+          if (/[{}*?#\\\x00-\x1f]/.test(path)) continue;
+          const segments = path.slice(1).split('/');
+          if (segments.some((s) => !s || s === '.' || s === '..')) continue;
+          let parent = null;
+          segments.forEach((segment, i) => {
+            parent = node('/' + segments.slice(0, i + 1).join('/'), segment, parent);
+          });
+          parent.route = true;
+        }
+        const byName = (a, b) => a.name.localeCompare(b.name);
+        for (const found of byKey.values()) found.kids?.sort(byName);
+        top.sort(byName);
+        return { byKey, top: [home, ...top] };
+      }
+    # The page you're on: the deepest page the path reaches, or the path
+    # itself when no page claims its first segment.
+    here: |
+      (self) => {
+        const rest = (self.getAttribute('path') ?? '').replace(/^\/+|\/+$/g, '');
+        const tree = self._pages;
+        if (!rest) return tree.byKey.get('/');
+        const segments = rest.split('/');
+        let found = null;
+        for (let i = 1; i <= segments.length; i++) {
+          const next = tree.byKey.get('/' + segments.slice(0, i).join('/'));
+          if (!next) break;
+          found = next;
+        }
+        return found ?? { key: '/' + rest, name: self.pageName(segments[segments.length - 1]), route: true, parent: null, kids: null, alone: true };
+      }
+    href: |
+      (self, page) => {
+        let target = page;
+        // A page that is not a place of its own goes to its first subpage.
+        while (target && !target.route && target.kids?.length) target = target.kids[0];
+        const key = target?.key ?? '/';
+        return `/space/${self.getAttribute('space') ?? ''}${key === '/' ? '' : key}`;
+      }
+    trail: |
+      (self, page) => { const out = []; for (let p = page; p; p = p.parent) out.unshift(p); return out; }
+    siblings: |
+      (self, page) => page.alone ? [page] : page.parent ? page.parent.kids : self._pages.top
+    sync-words: |
+      (self) => {
+        if (self._local) return 'local only';
+        const status = self.getAttribute('data-sync-status') ?? '';
+        const words = { 'sync:idle': 'synced', 'sync:pending': 'synced', 'sync:paused': 'paused', 'sync:local': 'local only' };
+        return words[status] ?? (status ? status.replace(/^sync:/, '') : 'local only');
+      }
+    disc: |
+      (self) => {
+        // A branch with no upstream syncs nowhere, whatever the status
+        // says: its disc is hollow, as in-agent draws "local only".
+        const state = self._local ? 'local' : self.getAttribute('state');
+        const shape = state === 'synced' ? '' : state === 'paused' ? 'paused' : 'hollow';
+        const words = self.esc(self.syncWords());
+        return `<span class="tonk-disc"${shape ? ` data-state="${shape}"` : ''} role="img" aria-label="${words}" title="${words}"></span>`;
+      }
+    space-name: |
+      (self) => self.querySelector(':scope > ui-space-name')?.textContent?.trim() || 'Untitled'
+    role-words: |
+      (self) => self._role === undefined ? '' : self._role === 'admin' ? 'share' : self._role || 'read'
+    line: |
+      (self) => {
+        const esc = self.esc.bind(self);
+        const page = self._page, open = self._open;
+        const LOGO = '<svg class="tonk-path-logo" viewBox="0 0 202 54" fill="currentColor" aria-hidden="true"><path d="M61.4097 26.2461C61.4097 18.671 67.4444 12.5295 74.8889 12.5295C82.3321 12.5295 88.3669 18.671 88.3669 26.2461C88.3669 33.8225 82.3321 39.964 74.8889 39.964C67.4444 39.964 61.4097 33.8225 61.4097 26.2461ZM130.925 0C124.313 0 118.752 1.74144 114.845 5.27674C112.849 7.08238 111.33 9.28375 110.316 11.8062C110.19 9.83541 109.614 7.085 107.631 4.80894C105.309 2.14503 101.749 0.414067 97.0759 0.50055C95.7813 0.528067 94.7524 1.59992 94.7785 2.89585C94.8047 4.17605 95.8494 5.19681 97.1231 5.19681C97.1388 5.19681 97.1558 5.19681 97.1715 5.19681C100.388 5.1326 102.706 6.32108 104.075 7.87252C106.074 10.1381 105.617 13.5882 105.606 13.6708C105.412 14.947 106.285 16.1421 107.56 16.3425C107.683 16.3622 108.675 16.488 109.147 16.0254C108.933 17.3056 108.819 18.6396 108.819 20.0285C108.819 29.3752 105.425 38.6157 100.012 44.0038C95.7001 48.2952 90.4351 50.3721 83.5522 51.1845C93.6894 47.6164 100.961 37.9343 100.961 26.5422C100.961 12.1193 89.3094 0.428481 74.9347 0.428481C60.5614 0.428481 48.9096 12.1193 48.9096 26.5422C48.9096 40.9651 60.5614 52.6573 74.9347 52.6573C75.4243 52.6573 75.9087 52.6403 76.3904 52.614C87.2345 52.483 94.8296 50.5804 100.72 44.7166C106.327 39.1359 109.823 29.649 109.823 20.0285C109.823 8.21583 117.909 0.877927 130.925 0.877927C152.316 0.877927 153.196 12.0748 153.214 13.617C150.903 14.1661 145.751 16.5994 145.751 21.1764V52.3926H153.364C154.142 52.3926 154.225 51.9052 154.225 51.6274V13.6734C154.225 12.2595 153.566 0 130.925 0Z"/><path d="M17.5255 1.03747L14.2306 1.0414C8.87533 1.05188 5.55428 3.49042 3.70984 5.42841C1.35094 7.90495 0 11.3262 0 14.8118C0 21.3818 4.4429 28.4524 15.0566 28.4524V23.0865C7.61079 23.0865 5.36054 18.6288 5.36054 14.8118C5.36054 11.3616 7.42883 6.30241 14.338 6.30241L17.5255 6.3011V47.1116C14.6914 47.1116 13.1232 44.2773 13.1232 41.8047L8.62399 41.8074C8.62399 48.4442 14.3288 52.3202 17.4823 52.3936H23.4895C29.2572 52.3936 33.6228 46.7185 33.6228 32.4581V12.1059H36.0917V23.0865H47.0471V1.03747H17.5255Z"/><path d="M195.242 32.633L188.118 32.5806C190.005 31.59 191.522 30.4172 192.686 29.3126C198.678 23.6297 201.716 14.1166 201.716 1.04073H198.03C198.03 13.0644 195.379 21.6759 190.152 26.6356C187.771 28.8933 183.605 31.5035 177.24 31.2362V1.04073H161.239V35.8053C161.239 43.3083 156.125 44.4889 156.125 44.4889V52.3955H177.24V36.9755C177.24 35.8145 179.356 35.8184 179.356 36.9755C179.356 38.9567 179.351 42.1959 179.351 44.2793C179.351 50.4117 184.599 53.5355 190.909 53.5355C196.451 53.5355 201.763 50.0985 201.915 44.2793C202.014 40.4662 202.94 32.633 195.242 32.633Z"/></svg>';
+        const name = self.spaceName();
+        const mids = self.trail(page).slice(0, -1);
+        const step = (key, inner, extra = '') => `<button type="button" class="tonk-path-btn tonk-path-step" data-open="${esc(key)}" data-k="s-${esc(key)}" aria-expanded="${open === key}" aria-controls="tonk-path-list"${extra}>${inner}</button>`;
+        // A page with nothing beside it has no list to open: its name is not a press.
+        const at = (p, extra = '') => self.siblings(p).length > 1
+          ? step(p.key, `<span class="tonk-path-t">${esc(p.name)}</span>`, `${extra} title="${esc(p.name)}"`)
+          : `<span class="tonk-path-step tonk-path-plain"${extra} title="${esc(p.name)}"><span class="tonk-path-t">${esc(p.name)}</span></span>`;
+        let lis = `<li data-step="home"><a class="tonk-path-btn tonk-path-home" href="/" target="tonk-hub" data-k="home" aria-label="your spaces" title="your spaces">${LOGO}</a></li>`;
+        lis += `<li data-step="space"><span class="tonk-path-name" title="${esc(name)}">${self.disc()}<span class="tonk-path-t">${esc(name)}</span></span></li>`;
+        if (mids.length) lis += `<li data-step="more">${step('more', '<span aria-hidden="true">…</span>', ` aria-label="${mids.map((p) => esc(p.name)).join(' › ')}"`)}</li>`;
+        for (const p of mids) lis += `<li data-step="mid">${at(p)}</li>`;
+        lis += `<li data-step="here">${at(page, ' aria-current="page"')}</li>`;
+        if (page.kids?.length) lis += `<li data-step="kids">${step('kids', '<span aria-hidden="true">›</span>', ` aria-label="pages in ${esc(page.name)}"`)}</li>`;
+        const role = self.roleWords();
+        return `<div class="tonk-path-line"><nav class="tonk-path-steps" aria-label="where you are"><ol>${lis}</ol></nav>${role ? `<span class="tonk-role">${esc(role)}</span>` : ''}</div>${open ? self.list() : ''}`;
+      }
+    # A row: the name goes to the page; a page with subpages has › beside it,
+    # which shows them in this same list. The page you're on and the pages on
+    # the way to it are in bold.
+    row: |
+      (self, p, mark) => {
+        const esc = self.esc.bind(self);
+        const RIGHT = '<svg class="tonk-path-ic" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.75 2 6.75 5l-3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        const current = p === self._page ? ' aria-current="page"' : mark ? ' aria-current="true"' : '';
+        // A page that is not a place of its own opens its subpages instead.
+        const go = p.route ? '' : ` data-into="${esc(p.key)}"`;
+        const into = p.kids?.length && p.route ? `<button type="button" class="tonk-path-into" data-into="${esc(p.key)}" data-k="i-${esc(p.key)}" aria-label="pages in ${esc(p.name)}">${RIGHT}</button>` : '';
+        return `<li class="tonk-path-row"><a class="tonk-path-go" href="${esc(self.href(p))}" data-k="p-${esc(p.key)}"${go}${current}>${esc(p.name)}</a>${into}</li>`;
+      }
+    # What a step's list shows before any ›.
+    root: |
+      (self) => {
+        const page = self._page;
+        if (self._open === 'more') return { name: 'on the way here', up: 'the way here', rows: self.trail(page).slice(0, -1), mark: false };
+        if (self._open === 'kids') return { name: `pages in ${page.name}`, up: page.name, rows: page.kids ?? [], mark: false };
+        const p = self._pages.byKey.get(self._open) ?? page;
+        const name = p.parent ? p.parent.name : self.spaceName();
+        return { name: `pages in ${name}`, up: name, rows: self.siblings(p), mark: true };
+      }
+    inside: |
+      (self) => {
+        const esc = self.esc.bind(self);
+        const LEFT = '<svg class="tonk-path-ic" viewBox="0 0 10 10" aria-hidden="true"><path d="M6.25 2 3.25 5l3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        const r = self.root(), trail = self._trail, down = trail[trail.length - 1];
+        const onPath = (p) => self.trail(self._page).includes(p);
+        if (!down) return `<nav aria-label="${esc(r.name)}"><ul class="tonk-path-rows">${r.rows.map((p) => self.row(p, r.mark && onPath(p))).join('')}</ul></nav>`;
+        const up = trail.length > 1 ? trail[trail.length - 2].name : r.up;
+        return `<button type="button" class="tonk-path-back" data-back data-k="back" aria-label="back to ${esc(up)}">${LEFT}<span>${esc(down.name)}</span></button><nav aria-label="pages in ${esc(down.name)}"><ul class="tonk-path-rows">${(down.kids ?? []).map((p) => self.row(p, onPath(p))).join('')}</ul></nav>`;
+      }
+    list: |
+      (self) => `<div class="tonk-path-list" id="tonk-path-list"${self._instant ? ' data-instant' : ''}><div class="tonk-path-in">${self.inside()}</div></div>`
+    # The list rises from the step that opened it, its names under the
+    # step's, kept inside the window.
+    place: |
+      (self) => {
+        const bar = self._bar;
+        const list = bar?.querySelector('#tonk-path-list');
+        const from = list && bar.querySelector(`[data-open="${CSS.escape(self._open ?? '')}"]`);
+        if (!list || !from) return;
+        const box = bar.getBoundingClientRect(), x = from.getBoundingClientRect().left - box.left - 8;
+        list.style.left = `${Math.max(8, Math.min(x, box.width - list.offsetWidth - 8))}px`;
+        list.style.transformOrigin = `${Math.max(0, x - parseFloat(list.style.left) + 16)}px 100%`;
+      }
+    paint: |
+      (self) => {
+        const bar = self._bar;
+        if (!bar || !self._pages) return;
+        self._page = self.here();
+        const active = document.activeElement, key = active && bar.contains(active) ? active.dataset.k : null;
+        bar.innerHTML = self.line();
+        if (key) bar.querySelector(`[data-k="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+        self.place();
+      }
+    set-open: |
+      (self, key, how = {}) => {
+        const was = self._open;
+        self._open = key;
+        self._trail = [];
+        self._instant = !!how.keyboard;
+        self.paint();
+        const bar = self._bar;
+        if (key) (bar.querySelector('#tonk-path-list [aria-current]') || bar.querySelector('#tonk-path-list .tonk-path-go'))?.focus();
+        else if (how.restore && was) {
+          const from = bar.querySelector(`[data-open="${CSS.escape(was)}"]`);
+          // A step that folded into … while its list was open gives focus to ….
+          const next = from && from.offsetParent ? from : [...bar.querySelectorAll('[data-step="more"] button, [data-step="here"] button')].find((b) => b.offsetParent);
+          next?.focus();
+        }
+      }
+    # Into a page's subpages, or back up: the list stays where it is and only
+    # its rows change, sliding the way you went (not from the keyboard).
+    move: |
+      (self, to, how = {}) => {
+        const from = self._trail, deeper = to.length > from.length;
+        self._trail = to;
+        const list = self._bar.querySelector('#tonk-path-list');
+        if (!list) return;
+        list.innerHTML = `<div class="tonk-path-in"${how.keyboard ? '' : ` data-slide="${deeper ? 'in' : 'out'}"`}>${self.inside()}</div>`;
+        list.scrollTop = 0;
+        const next = deeper ? list.querySelector('.tonk-path-go[aria-current]') || list.querySelector('.tonk-path-go')
+          : list.querySelector(`[data-into="${CSS.escape(from[from.length - 1].key)}"]`) || list.querySelector('.tonk-path-go');
+        next?.focus({ preventScroll: true });
+        next?.scrollIntoView({ block: 'nearest' });
+      }
+    # Keys in a list: up and down move by row, Home and End jump, a letter
+    # jumps to the next row starting with it (1s to type more, the same
+    # letter again goes round).
+    rows: |
+      (self, event) => {
+        const items = [...self._bar.querySelectorAll('#tonk-path-list .tonk-path-back, #tonk-path-list .tonk-path-go')];
+        const i = items.indexOf(document.activeElement);
+        const fold = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+        let next = null;
+        if (event.key === 'ArrowDown') next = items[i < 0 ? 0 : (i + 1) % items.length];
+        else if (event.key === 'ArrowUp') next = items[i < 0 ? items.length - 1 : (i - 1 + items.length) % items.length];
+        else if (event.key === 'Home') next = items[0];
+        else if (event.key === 'End') next = items[items.length - 1];
+        else if (event.key.length === 1 && /\S/.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          const now = performance.now();
+          self._typed = now - (self._typedAt ?? 0) > 1000 ? event.key : (self._typed ?? '') + event.key;
+          self._typedAt = now;
+          const typed = fold(/^(.)\1+$/.test(self._typed) ? self._typed[0] : self._typed);
+          next = items.slice(i + 1).concat(items.slice(0, i + 1)).find((item) => fold(item.textContent).startsWith(typed));
+        }
+        if (next) { event.preventDefault(); next.focus(); }
+      }
+    # What the line says about the space: its pages from the route table and
+    # your role. A read that fails leaves Home and no role, never a wrong one.
+    # Whether the branch syncs anywhere: the sync status alone reads idle
+    # for a branch with no upstream, so the line asks the space itself.
+    upstream: |
+      async (self) => {
+        const repo = self.getAttribute('repo'), branch = self.getAttribute('branch') || 'main';
+        if (!repo) return;
+        const info = await self.api(`/api/repository/${encodeURIComponent(repo)}`).catch(() => null);
+        if (!info || !self._bar) return;
+        const local = !(info.body ?? info).branch?.[branch]?.upstream;
+        if (local === self._local) return;
+        self._local = local;
+        const disc = self._bar.querySelector('.tonk-disc');
+        if (disc) disc.outerHTML = self.disc();
+      }
+    load: |
+      async (self) => {
+        const repo = self.getAttribute('repo'), branch = self.getAttribute('branch') || 'main';
+        if (!repo) return;
+        const ask = `${repo}@${branch}`;
+        self._asked = ask;
+        const field = (the, as) => ({ the, as, cardinality: 'one' });
+        const base = `/api/repository/${encodeURIComponent(repo)}`;
+        const [routes, role] = await Promise.all([
+          self.api(`${base}/branch/${encodeURIComponent(branch)}/query`, {
+            predicate: { with: { path: field('xyz.tonk.route/path', 'Text') } },
+            terms: { this: { '?': { name: 'this' } }, path: { '?': { name: 'path' } } },
+          }).catch((error) => { console.warn('Could not read the space’s pages', error); return null; }),
+          self._role === undefined ? self.api(`${base}/invite`).catch(() => null) : Promise.resolve(self._role),
+        ]);
+        self.upstream();
+        if (self._asked !== ask || !self.isConnected) return;
+        if (routes) self._pages = self.pages((routes.rows ?? routes).map((row) => row.fields?.path));
+        self._role = role;
+        if (!self._open) self.paint();
+      }
+    mount: |
+      (self) => {
+        if (window.__tonkHideFab) { self.hidden = true; return; }
+        if (self._bar) return;
+        self._pages = self.pages([]);
+        self._open = null;
+        self._trail = [];
+        const repo = self.getAttribute('repo'), branch = self.getAttribute('branch') || 'main';
+        self.innerHTML = `<ui-sync-status headless hidden></ui-sync-status><ui-space-name readonly hidden></ui-space-name><footer class="tonk tonk-path" aria-label="Tonk"></footer>`;
+        self.querySelector('ui-sync-status').setAttribute('with', `${branch}@${repo}`);
+        self.querySelector('ui-space-name').setAttribute('space', repo ?? '');
+        self._bar = self.querySelector('footer');
+        const off = self._off = [];
+        const on = (target, type, handler, options) => { target.addEventListener(type, handler, options); off.push(() => target.removeEventListener(type, handler, options)); };
+        const bar = self._bar;
+        // The line's height, for the space above it to end where it starts.
+        self._size = new ResizeObserver(() => document.documentElement.style.setProperty('--tonk-space-line', `${self.offsetHeight}px`));
+        self._size.observe(self);
+        // The name arrives and changes live; it is painted in place.
+        self._name = new MutationObserver(() => {
+          const name = self.spaceName();
+          const at = bar.querySelector('.tonk-path-name');
+          if (!at) return;
+          at.title = name;
+          at.querySelector('.tonk-path-t').textContent = name;
+        });
+        self._name.observe(self.querySelector('ui-space-name'), { childList: true, subtree: true, characterData: true });
+        // A page that is not a place of its own is still a link (to its
+        // first subpage, for a new tab), but pressed here it opens its
+        // subpages. Caught on the window, ahead of the guest's link relay.
+        on(window, 'click', (event) => {
+          const into = event.target instanceof Element && event.target.closest('a[data-into]');
+          if (!into || !bar.contains(into) || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const page = self._pages.byKey.get(into.dataset.into);
+          if (page) self.move([...self._trail, page], { keyboard: event.detail === 0 });
+        }, true);
+        on(bar, 'click', (event) => {
+          const how = { keyboard: event.detail === 0 };
+          const opener = event.target.closest('[data-open]');
+          if (opener) return self.setOpen(self._open === opener.dataset.open ? null : opener.dataset.open, { ...how, restore: true });
+          const into = event.target.closest('button[data-into]');
+          if (into) {
+            const page = self._pages.byKey.get(into.dataset.into);
+            if (page) self.move([...self._trail, page], how);
+            return;
+          }
+          if (event.target.closest('[data-back]')) return self.move(self._trail.slice(0, -1), how);
+          // Going to a page closes the list; the page's own link navigates.
+          if (event.target.closest('.tonk-path-go') && self._open) {
+            self._open = null;
+            self._trail = [];
+            queueMicrotask(() => self.paint());
+          }
+        });
+        on(bar, 'keydown', (event) => {
+          const opener = event.target.closest('[data-open]');
+          if (opener && !self._open && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+            event.preventDefault();
+            return self.setOpen(opener.dataset.open, { keyboard: true });
+          }
+          if (!self._open || !event.target.closest('#tonk-path-list')) return;
+          const row = event.target.closest('.tonk-path-row');
+          const into = row && (row.querySelector('.tonk-path-into') || row.querySelector('.tonk-path-go[data-into]'));
+          if (event.key === 'ArrowRight' && into) {
+            event.preventDefault();
+            const page = self._pages.byKey.get(into.dataset.into);
+            if (page) self.move([...self._trail, page], { keyboard: true });
+            return;
+          }
+          if (event.key === 'ArrowLeft' && self._trail.length) {
+            event.preventDefault();
+            return self.move(self._trail.slice(0, -1), { keyboard: true });
+          }
+          if (event.target.matches('.tonk-path-into')) row.querySelector('.tonk-path-go').focus({ preventScroll: true });
+          self.rows(event);
+        });
+        // The list closes on Escape (focus back on its step), on a press
+        // outside it (a mouse on press, a finger on release, so a scroll that
+        // starts outside doesn't close it; a press that started inside never
+        // does), when focus leaves it, and when focus leaves this page for
+        // the space's own frame.
+        const within = (target) => target instanceof Node && bar.contains(target) && !!target.closest?.('#tonk-path-list, [data-open]');
+        let startedInside = false;
+        on(document, 'pointerdown', (event) => {
+          startedInside = within(event.target);
+          if (self._open && !startedInside && event.pointerType === 'mouse') self.setOpen(null);
+        }, true);
+        on(document, 'click', (event) => {
+          if (self._open && !startedInside && !within(event.target)) self.setOpen(null);
+          startedInside = false;
+        }, true);
+        on(document, 'keydown', (event) => {
+          if (event.key === 'Escape' && !event.repeat && !event.defaultPrevented && self._open) {
+            event.preventDefault();
+            self.setOpen(null, { restore: true });
+          }
+        });
+        on(document, 'focusin', (event) => { if (self._open && !within(event.target)) self.setOpen(null); });
+        on(window, 'blur', () => { if (self._open) self.setOpen(null); });
+        on(window, 'resize', () => self.place());
+        self.paint();
+        self.load();
+      }
+    unmount: |
+      (self) => {
+        for (const undo of self._off ?? []) undo();
+        self._off = [];
+        self._size?.disconnect();
+        self._name?.disconnect();
+        document.documentElement.style.removeProperty('--tonk-space-line');
+        self._bar = null;
+        self.replaceChildren();
+      }
+    connected: |
+      (self) => self.mount()
+    swapped: |
+      (self) => { self.unmount(); self.mount(); }
+    released: |
+      (self) => self.unmount()
+    disconnected: |
+      (self) => self.unmount()
+    attribute-changed: |
+      (self, name, before, after) => {
+        if (!self._bar || before === after) return;
+        if (name === 'path') {
+          // A link in the space, the browser's back or forward, or a page
+          // pressed here: the line follows, its list closed.
+          self._open = null;
+          self._trail = [];
+          self.paint();
+          self.load();
+        } else if (name === 'state' || name === 'data-sync-status') {
+          const disc = self._bar.querySelector('.tonk-disc');
+          if (disc) disc.outerHTML = self.disc();
+          // A remote attached or dropped changes what the status means.
+          if (name === 'data-sync-status') self.upstream();
+        } else if (name === 'repo' || name === 'branch' || name === 'space') {
+          self._role = undefined;
+          self._local = undefined;
+          self.unmount();
+          self.mount();
+        }
+      }
 
 # The catch-all: any path no static/`/space/…` route claims lands here. The
 # router matches most-specific-first, so this `{*rest}` span never shadows `/`,
