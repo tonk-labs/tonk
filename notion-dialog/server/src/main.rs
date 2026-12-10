@@ -1,5 +1,6 @@
 mod auth;
 mod commands;
+mod compact;
 mod filter;
 mod formula;
 mod markdown;
@@ -93,7 +94,8 @@ fn options() -> Options {
             "-h" | "--help" => {
                 println!(
                     "notion-dialog [--data DIR] [--port 4100] [--web DIR] [--no-seed]\n\
-                     \x20             [--public-url URL] [--listen ADDR]\n\n\
+                     \x20             [--public-url URL] [--listen ADDR]\n\
+                     notion-dialog compact FROM TO\n\n\
                      A Notion-style workspace stored in a dialog-db repository at DIR.\n\
                      Web UI at http://127.0.0.1:PORT, MCP at http://127.0.0.1:PORT/mcp.\n\
                      Everyone signs in with the team link, PUBLIC_URL/join#CODE, giving\n\
@@ -101,7 +103,9 @@ fn options() -> Options {
                      CODE is NOTION_DIALOG_TEAM_CODE when set (then never printed),\n\
                      otherwise a new one each start, printed below.\n\
                      --public-url is the address members use (for a tunnel or proxy).\n\
-                     --listen is the address to serve on (127.0.0.1; 0.0.0.0 in a container)."
+                     --listen is the address to serve on (127.0.0.1; 0.0.0.0 in a container).\n\
+                     compact writes the workspace at FROM into the new directory TO as\n\
+                     its current state alone, without its history."
                 );
                 std::process::exit(0);
             }
@@ -114,6 +118,22 @@ fn options() -> Options {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("compact") {
+        let [_, from, to] = args.as_slice() else {
+            anyhow::bail!("usage: notion-dialog compact FROM TO");
+        };
+        let started = std::time::Instant::now();
+        let summary = compact::compact(from, to).await?;
+        println!(
+            "compacted {from} into {to}: {} entities, {} facts, {} commits, {:.1}s",
+            summary.entities,
+            summary.facts,
+            summary.commits,
+            started.elapsed().as_secs_f64()
+        );
+        return Ok(());
+    }
     let opts = options();
     let addr = format!("{}:{}", opts.listen, opts.port);
     // A keeper outside the container holds the data directory: take it

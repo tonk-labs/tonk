@@ -599,6 +599,38 @@ impl Store {
         Ok((facts, touched))
     }
 
+    /// Write `changes` as they are, in one commit by the server: no text
+    /// merging and no link bookkeeping, for facts copied whole from
+    /// another workspace (see `compact`). Only `Set` is supported.
+    pub async fn commit_raw(&self, changes: Vec<Change>) -> Result<()> {
+        let mut instructions = Vec::with_capacity(changes.len());
+        for change in changes {
+            let Change::Set(of, the, is) = change else {
+                anyhow::bail!("a raw commit only sets attributes");
+            };
+            instructions.push(Instruction::Assert(
+                Fact {
+                    the: relation(&the)?,
+                    of,
+                    is,
+                    cause: None,
+                },
+                Pick::Last,
+            ));
+        }
+        let instructions: Changes = instructions.into_iter().collect();
+        let _guard = self.write.lock().await;
+        #[allow(deprecated)]
+        self.branch
+            .transaction()
+            .integrate(instructions)
+            .commit()
+            .publish()
+            .perform(self.session.as_ref())
+            .await?;
+        Ok(())
+    }
+
     pub async fn commit(&self, changes: Vec<Change>) -> Result<()> {
         if changes.is_empty() {
             return Ok(());
