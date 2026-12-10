@@ -50,8 +50,6 @@ struct Options {
     web: PathBuf,
     seed: bool,
     public: Option<String>,
-    owner: String,
-    sign_in: Option<String>,
     listen: String,
 }
 
@@ -62,8 +60,6 @@ fn options() -> Options {
         web: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web"),
         seed: true,
         public: None,
-        owner: "Owner".into(),
-        sign_in: None,
         listen: "127.0.0.1".into(),
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -90,14 +86,6 @@ fn options() -> Options {
                 opts.public = args.get(i + 1).map(|u| u.trim_end_matches('/').to_string());
                 i += 1;
             }
-            "--owner" => {
-                opts.owner = args.get(i + 1).cloned().unwrap_or(opts.owner);
-                i += 1;
-            }
-            "--sign-in-link" => {
-                opts.sign_in = args.get(i + 1).cloned();
-                i += 1;
-            }
             "--listen" => {
                 opts.listen = args.get(i + 1).cloned().unwrap_or(opts.listen);
                 i += 1;
@@ -105,17 +93,15 @@ fn options() -> Options {
             "-h" | "--help" => {
                 println!(
                     "notion-dialog [--data DIR] [--port 4100] [--web DIR] [--no-seed]\n\
-                     \x20             [--public-url URL] [--owner NAME] [--sign-in-link NAME]\n\
-                     \x20             [--listen ADDR]\n\n\
+                     \x20             [--public-url URL] [--listen ADDR]\n\n\
                      A Notion-style workspace stored in a dialog-db repository at DIR.\n\
                      Web UI at http://127.0.0.1:PORT, MCP at http://127.0.0.1:PORT/mcp.\n\
-                     Members sign in by invite link. On first start the server prints a\n\
-                     link for the owner (named by --owner). --sign-in-link NAME prints a\n\
-                     new link for the person named NAME, adding them if there is none.\n\
+                     Everyone signs in with the team link, PUBLIC_URL/join#CODE, giving\n\
+                     their name; any member can also send a one-time invite link.\n\
+                     CODE is NOTION_DIALOG_TEAM_CODE when set (then never printed),\n\
+                     otherwise a new one each start, printed below.\n\
                      --public-url is the address members use (for a tunnel or proxy).\n\
-                     --listen is the address to serve on (127.0.0.1; 0.0.0.0 in a container).\n\
-                     NOTION_DIALOG_SIGN_IN_CODE, when set, signs in the owner from\n\
-                     PUBLIC_URL/join#CODE however often it is used, for a preview."
+                     --listen is the address to serve on (127.0.0.1; 0.0.0.0 in a container)."
                 );
                 std::process::exit(0);
             }
@@ -168,33 +154,16 @@ async fn main() -> Result<()> {
         web: opts.web,
         public,
     };
-    let people = ctx.app.people().await?;
-    let standing = std::env::var("NOTION_DIALOG_SIGN_IN_CODE")
-        .ok()
-        .filter(|code| !code.is_empty());
-    if let Some(code) = &standing {
-        let owner = match people.iter().find(|m| m.name == opts.owner) {
-            Some(m) => m.clone(),
-            None => ctx.app.add_member(&opts.owner, Kind::Person, None).await?,
-        };
-        ctx.auth.stand(code, &owner.id)?;
-        println!("  {} signs in with the standing sign-in code", owner.name);
-    }
-    let link_for = match (&opts.sign_in, people.is_empty() && standing.is_none()) {
-        (Some(name), _) => Some(name.clone()),
-        (None, true) => Some(opts.owner.clone()),
-        (None, false) => None,
-    };
-    if let Some(name) = link_for {
-        let member = match people.iter().find(|m| m.name == name) {
-            Some(m) => m.clone(),
-            None => ctx.app.add_member(&name, Kind::Person, None).await?,
-        };
-        let code = ctx.auth.issue_invite(&member.id).await?;
-        println!(
-            "  sign-in link for {}: {}/join#{code}",
-            member.name, ctx.public
-        );
+    match std::env::var("NOTION_DIALOG_TEAM_CODE") {
+        Ok(code) if !code.is_empty() => {
+            ctx.auth.set_team_code(&code)?;
+            println!("  team link: {}/join#<NOTION_DIALOG_TEAM_CODE>", ctx.public);
+        }
+        _ => {
+            let code = auth::secret();
+            ctx.auth.set_team_code(&code)?;
+            println!("  team link: {}/join#{code}", ctx.public);
+        }
     }
     let router = Router::new()
         .route("/auth/me", get(auth_me))
@@ -336,12 +305,39 @@ async fn auth_join(State(ctx): State<Ctx>, headers: HeaderMap, body: Bytes) -> R
         );
     }
     let body = body_json(&body);
+    let code = arg(&body, "code");
+    if ctx.auth.is_team_code(code) && arg(&body, "name").trim().is_empty() {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "enter your name", "name_required": true }),
+        );
+    }
     let result = async {
-        let Some(id) = ctx.auth.redeem(arg(&body, "code")).await? else {
-            return Ok::<_, anyhow::Error>(None);
-        };
-        let Some(member) = ctx.app.member(&id).await? else {
-            return Ok(None);
+        let member = if ctx.auth.is_team_code(code) {
+            // The team link signs in the person with this name, or adds them.
+            let name = arg(&body, "name").trim();
+            let found = ctx
+                .app
+                .people()
+                .await?
+                .into_iter()
+                .find(|m| m.name.eq_ignore_ascii_case(name));
+            match found {
+                Some(m) => m,
+                None => {
+                    model::ORIGIN
+                        .scope("web".into(), ctx.app.add_member(name, Kind::Person, None))
+                        .await?
+                }
+            }
+        } else {
+            let Some(id) = ctx.auth.redeem(code).await? else {
+                return Ok::<_, anyhow::Error>(None);
+            };
+            let Some(member) = ctx.app.member(&id).await? else {
+                return Ok(None);
+            };
+            member
         };
         let token = ctx.auth.issue_token(&member.id).await?;
         Ok(Some((member, token)))

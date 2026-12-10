@@ -1332,6 +1332,9 @@ h2 + .setting, :not(.setting) + .setting { border-top-left-radius: var(--r-md); 
 .signed-out-card h1 { font-family: var(--font-display); font-size: 22px; margin: 0 0 10px; letter-spacing: -0.02em; }
 .signed-out-card p { color: var(--text-2); font-size: 14px; line-height: 1.5; margin: 0; text-wrap: pretty; }
 .signed-out-card .signed-out-error { color: var(--danger); margin-top: 12px; }
+.signed-out-form { display: flex; gap: 8px; margin-top: 18px; }
+.signed-out-form input { flex: 1; min-width: 0; padding: 8px 10px; font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+.signed-out-form input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .settings-lead { font-size: 14px; color: var(--text-2); margin: 0 0 16px; max-width: 60ch; text-wrap: pretty; }
 .settings-sub { font-size: 12px; font-weight: 600; color: var(--text-2); margin: 24px 0 8px; }
 .member-row .member-main { display: flex; align-items: center; gap: 12px; min-width: 0; }

@@ -115,13 +115,13 @@ jobs:
           sed "s/\"name\": \"notion-dialog-preview\"/\"name\": \"$WORKER\"/" \
             wrangler.jsonc > wrangler.generated.jsonc
           grep -q "\"name\": \"$WORKER\"" wrangler.generated.jsonc
-      # The secret of the owner's sign-in link. The repository's
-      # NOTION_DIALOG_CLAIM_CODE when it has one, so the link is never
-      # public; otherwise a new code, posted on the PR.
-      - name: Make a sign-in code
+      # The secret of the team link everyone signs in with: the
+      # repository's NOTION_DIALOG_TEAM_CODE when it has one, so the link is
+      # never public; otherwise a new code, posted on the PR.
+      - name: Make a team code
         id: code
         env:
-          SECRET_CODE: ${{ secrets.NOTION_DIALOG_CLAIM_CODE }}
+          SECRET_CODE: ${{ secrets.NOTION_DIALOG_TEAM_CODE }}
         run: |
           if [ -n "$SECRET_CODE" ]; then
             code="$SECRET_CODE"
@@ -136,12 +136,12 @@ jobs:
         id: deploy
         working-directory: notion-dialog/deploy
         env:
-          SIGN_IN_CODE: ${{ steps.code.outputs.code }}
+          TEAM_CODE: ${{ steps.code.outputs.code }}
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/wrangler-deploy.log"
           npx --no-install wrangler deploy --config wrangler.generated.jsonc \
-            --var "SIGN_IN_CODE:$SIGN_IN_CODE" --var "OWNER_NAME:Owner" 2>&1 | tee "$log"
+            --var "TEAM_CODE:$TEAM_CODE" 2>&1 | tee "$log"
           url="$(grep -Eo "https://$WORKER\.[a-z0-9-]+\.workers\.dev" "$log" | head -n 1 || true)"
           if [ -z "$url" ]; then
             echo "::error::wrangler printed no workers.dev URL"
@@ -170,9 +170,9 @@ jobs:
           message: |
             **notion-dialog preview** of `${{ github.event.pull_request.head.sha }}` · [run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
 
-            ${{ steps.code.outputs.secret == 'true' && format('Sign in as the owner, Reviewer: {0}/join#NOTION_DIALOG_CLAIM_CODE (the repository secret).', steps.deploy.outputs.url) || format('Sign in as the owner, Reviewer: {0}/join#{1}', steps.deploy.outputs.url, steps.code.outputs.code) }}
+            ${{ steps.code.outputs.secret == 'true' && format('Sign in: {0}/join#TEAM_CODE, with the team code (the NOTION_DIALOG_TEAM_CODE secret).', steps.deploy.outputs.url) || format('Sign in: {0}/join#{1}', steps.deploy.outputs.url, steps.code.outputs.code) }}
 
-            The owner invites everyone else from Members; each invite link signs in one person, and agents get tokens from Agents. The workspace is kept in the preview's Durable Object, so it lasts across pushes and sleeps until the pull request closes. ${{ steps.code.outputs.secret != 'true' && 'This repository is public, so anyone reading this can sign in as the owner: set the NOTION_DIALOG_CLAIM_CODE secret to keep the link private.' || '' }}
+            Everyone signs in with that link and their name; members are equal. The workspace is kept in the preview's Durable Object, so it lasts across pushes and sleeps until the pull request closes. ${{ steps.code.outputs.secret != 'true' && 'This repository is public, so anyone reading this can sign in: keep real data out of it, or set the NOTION_DIALOG_TEAM_CODE secret.' || '' }}
 
   team:
     name: Deploy the team workspace
@@ -208,22 +208,22 @@ jobs:
           sed "s/\"name\": \"notion-dialog-preview\"/\"name\": \"$WORKER\"/" \
             wrangler.jsonc > wrangler.generated.jsonc
           grep -q "\"name\": \"$WORKER\"" wrangler.generated.jsonc
-      # The owner's sign-in link is never printed: its secret is the
-      # repository's NOTION_DIALOG_TEAM_CLAIM_CODE.
+      # The team link is never printed: its secret is the repository's
+      # NOTION_DIALOG_TEAM_CODE.
       - name: Deploy the Worker and container
         id: deploy
         working-directory: notion-dialog/deploy
         env:
-          SIGN_IN_CODE: ${{ secrets.NOTION_DIALOG_TEAM_CLAIM_CODE }}
+          TEAM_CODE: ${{ secrets.NOTION_DIALOG_TEAM_CODE }}
         run: |
           set -o pipefail
-          if [ -z "$SIGN_IN_CODE" ]; then
-            echo "::error::set the NOTION_DIALOG_TEAM_CLAIM_CODE secret first"
+          if [ -z "$TEAM_CODE" ]; then
+            echo "::error::set the NOTION_DIALOG_TEAM_CODE secret first"
             exit 1
           fi
           log="$RUNNER_TEMP/wrangler-deploy.log"
           npx --no-install wrangler deploy --config wrangler.generated.jsonc \
-            --var "SIGN_IN_CODE:$SIGN_IN_CODE" --var "OWNER_NAME:Owner" 2>&1 | tee "$log"
+            --var "TEAM_CODE:$TEAM_CODE" 2>&1 | tee "$log"
           url="$(grep -Eo "https://$WORKER\.[a-z0-9-]+\.workers\.dev" "$log" | head -n 1 || true)"
           if [ -z "$url" ]; then
             echo "::error::wrangler printed no workers.dev URL"

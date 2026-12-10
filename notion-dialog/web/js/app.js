@@ -166,7 +166,7 @@ let signedOut = false;
 document.addEventListener('signed-out', () => {
   if (signedOut) return;
   signedOut = true;
-  showSignedOut('You were signed out. Open a new invite link to continue.');
+  showSignedOut('You were signed out. Open the team link to continue.');
 });
 
 async function start() {

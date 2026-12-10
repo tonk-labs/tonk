@@ -101,8 +101,7 @@ export class NotionDialog extends Container {
     // use: the Worker's own origin.
     this.envVars = {
       PUBLIC_URL: url.origin,
-      NOTION_DIALOG_SIGN_IN_CODE: this.env.SIGN_IN_CODE ?? '',
-      OWNER_NAME: this.env.OWNER_NAME ?? 'Reviewer',
+      NOTION_DIALOG_TEAM_CODE: this.env.TEAM_CODE ?? '',
       NOTION_DIALOG_MIRROR_KEY: this.mirrorKey,
       NOTION_DIALOG_RESTORE: '1',
     };

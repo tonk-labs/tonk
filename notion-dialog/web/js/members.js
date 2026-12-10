@@ -37,22 +37,60 @@ export async function whoami() {
   return body.member;
 }
 
-// Opened from an invite link, /join#<code>: spend the code for a cookie.
-// The code is in the fragment so it never reaches a server log.
+// Opened from a join link, /join#<code>: spend the code for a cookie.
+// The code is in the fragment so it never reaches a server log. The team
+// link asks for a name first, and signs in the person with that name.
 export async function joinFromLink() {
   if (location.pathname !== '/join') return null;
   const code = location.hash.slice(1);
   history.replaceState(null, '', '/');
   if (!code) return 'This invite link is incomplete.';
-  try {
-    await auth('join', { code });
-    return null;
-  } catch (e) {
-    return e.message;
-  }
+  const join = async (name) => {
+    const res = await fetch('/auth/join', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(name === undefined ? { code } : { code, name }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return res.ok ? { ok: true } : { error: data.error || 'Joining failed', nameRequired: !!data.name_required };
+  };
+  const first = await join();
+  if (first.ok) return null;
+  if (!first.nameRequired) return first.error;
+  return askName(join);
 }
 
-export function showSignedOut(message, { title = 'Sign in to this workspace', help = 'Open the invite link a member sent you. Ask any member for a new link if yours has expired or you are on a new device.' } = {}) {
+// The team link's form: your name, then in. It settles only on an error
+// it shows itself; on success the page reloads.
+function askName(join) {
+  return new Promise((resolve) => {
+    const app = document.getElementById('app');
+    app.textContent = '';
+    const input = h('input', { type: 'text', placeholder: 'Your name', autocomplete: 'name', required: true });
+    const error = h('p', { class: 'signed-out-error', role: 'alert', hidden: true });
+    const button = h('button', { class: 'btn primary', type: 'submit' }, 'Join');
+    const form = h('form', { class: 'signed-out-form', onsubmit: async (e) => {
+      e.preventDefault();
+      const name = input.value.trim();
+      if (!name) return;
+      button.disabled = true;
+      const r = await join(name);
+      button.disabled = false;
+      // The form replaced the app's markup: start again, signed in.
+      if (r.ok) return location.replace('/');
+      error.textContent = r.error;
+      error.hidden = false;
+    } }, input, button);
+    app.append(h('div', { class: 'signed-out' },
+      h('div', { class: 'signed-out-card' },
+        h('h1', {}, 'Join the workspace'),
+        h('p', {}, 'Enter your name. Use the same name on every device and you sign in as the same person.'),
+        form, error)));
+    input.focus();
+  });
+}
+
+export function showSignedOut(message, { title = 'Sign in to this workspace', help = 'Open the team link, or an invite link a member sent you.' } = {}) {
   const app = document.getElementById('app');
   app.textContent = '';
   app.append(h('div', { class: 'signed-out' },
