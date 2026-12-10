@@ -9,10 +9,11 @@
 //! The repository's `archive` and `blob` directories hold files named by
 //! their content, never rewritten, so each is sent once; everything else
 //! (branch heads, keys, access state) is small and sent whole each time.
-//! A snapshot reads those under the store's write lock, so the heads it
-//! sends never name blocks the keeper does not have. A content file is
-//! sent only once it is two seconds old, so one still being written waits
-//! for the next snapshot.
+//! A snapshot reads those under the store's write lock and sends every
+//! content file the keeper lacks along with the heads, so the heads it
+//! sends never name blocks the keeper does not have. dialog writes each
+//! file to a `.tmp` and renames it into place, and temporaries are
+//! skipped, so a content file seen at all is complete.
 //!
 //! Every route needs the key the keeper started the server with
 //! (`NOTION_DIALOG_MIRROR_KEY`), in the `x-mirror-key` header.
@@ -20,11 +21,11 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use axum::Router;
 use axum::body::Bytes;
+use axum::extract::DefaultBodyLimit;
 use axum::extract::{Path as RoutePath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -32,8 +33,9 @@ use axum::routing::{get, post};
 use serde_json::{Value as Json, json};
 use tokio::sync::{Mutex, oneshot};
 
-/// How old a content file must be before a snapshot sends it.
-const SETTLED: Duration = Duration::from_secs(2);
+/// The largest request the restore phase takes: the keeper sends batches
+/// of a few MiB, but one large file goes alone, whatever its size.
+pub const MAX_RESTORE_BODY: usize = 512 << 20;
 
 pub struct Mirror {
     dir: PathBuf,
@@ -62,7 +64,7 @@ fn inside(dir: &Path, path: &str) -> Result<PathBuf> {
 }
 
 /// Every file under `dir` but temporaries, by relative path.
-fn walk(dir: &Path) -> Result<Vec<(String, std::fs::Metadata)>> {
+fn walk(dir: &Path) -> Result<Vec<String>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(at) = stack.pop() {
@@ -88,10 +90,10 @@ fn walk(dir: &Path) -> Result<Vec<(String, std::fs::Metadata)>> {
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
-            out.push((rel, meta));
+            out.push(rel);
         }
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.sort();
     Ok(out)
 }
 
@@ -226,6 +228,7 @@ pub async fn restore(addr: &str, dir: &str, key: &str) -> Result<HashSet<String>
                 "starting: restoring the workspace",
             )
         }))
+        .layer(DefaultBodyLimit::max(MAX_RESTORE_BODY))
         .with_state(state.clone());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("notion-dialog: waiting for the workspace to be restored");
@@ -253,21 +256,15 @@ impl Mirror {
         keyed(&self.key, headers)
     }
 
-    /// The small files whole, and the settled content files the keeper
-    /// lacks, by name. Call holding the store's write lock.
+    /// The small files whole, and the content files the keeper lacks, by
+    /// name. Call holding the store's write lock.
     pub async fn snapshot(&self) -> Result<Json> {
         let acked = self.acked.lock().await;
-        let now = SystemTime::now();
         let mut mutable = serde_json::Map::new();
         let mut content = Vec::new();
-        for (path, meta) in walk(&self.dir)? {
+        for path in walk(&self.dir)? {
             if immutable(&path) {
-                let settled = meta
-                    .modified()
-                    .ok()
-                    .and_then(|m| now.duration_since(m).ok())
-                    .is_some_and(|age| age >= SETTLED);
-                if settled && !acked.contains(&path) {
+                if !acked.contains(&path) {
                     content.push(path);
                 }
             } else {
@@ -342,16 +339,6 @@ mod tests {
         dir
     }
 
-    fn age(path: &Path) {
-        let old = SystemTime::now() - Duration::from_secs(10);
-        std::fs::File::options()
-            .write(true)
-            .open(path)
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
-    }
-
     #[test]
     fn it_round_trips_frames_and_refuses_paths_that_leave_the_directory() {
         let files = vec![
@@ -372,14 +359,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_sends_content_files_once_settled_and_once_acknowledged() {
+    async fn it_sends_new_content_with_the_heads_and_each_file_until_acknowledged() {
         let dir = scratch();
         write_file(&dir, "workspace/archive/index/abc", b"block").unwrap();
-        write_file(&dir, "workspace/archive/index/new", b"fresh").unwrap();
         write_file(&dir, "workspace/memory/branch/main", b"head").unwrap();
-        age(&dir.join("workspace/archive/index/abc"));
+        std::fs::write(dir.join("workspace/archive/index/half.123.tmp"), b"par").unwrap();
         let mirror = Mirror::new(dir.to_str().unwrap(), "k".into(), HashSet::new());
 
+        // Content written a moment ago goes with the head that names it;
+        // a temporary does not.
         let snap = mirror.snapshot().await.unwrap();
         assert_eq!(snap["content"], json!(["workspace/archive/index/abc"]));
         assert!(snap["mutable"]["workspace/memory/branch/main"].is_string());
@@ -397,7 +385,7 @@ mod tests {
         let again = mirror.snapshot().await.unwrap();
         assert_eq!(again["content"], json!(["workspace/archive/index/abc"]));
         mirror.ack(again["id"].as_str().unwrap()).await.unwrap();
-        age(&dir.join("workspace/archive/index/new"));
+        write_file(&dir, "workspace/archive/index/new", b"fresh").unwrap();
         let last = mirror.snapshot().await.unwrap();
         assert_eq!(last["content"], json!(["workspace/archive/index/new"]));
     }

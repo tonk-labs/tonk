@@ -428,25 +428,50 @@ pub async fn run(app: &App, name: &str, args: Json) -> Result<Json> {
             let Some(list) = args.get("commands").and_then(Json::as_array) else {
                 bail!("missing argument `commands`");
             };
-            let mut forward = Vec::new();
-            let mut inverse = Vec::new();
-            let mut results = Vec::new();
             for item in list {
                 let cmd = str_arg(item, "command")?;
                 if matches!(cmd, "batch" | "undo" | "redo") || is_read(cmd) {
                     bail!("{cmd} cannot run inside a batch");
                 }
-                let plan = plan(app, cmd, item.get("args").cloned().unwrap_or(json!({})))
-                    .await
-                    .map_err(|e| anyhow!("{cmd}: {e}"))?;
-                results.push(plan.result.clone());
-                let (f, i) = app.commit_plan(plan.changes).await?;
-                forward.extend(f);
-                inverse.splice(0..0, i);
             }
-            let steps = app.store.take_steps().await;
-            app.record(forward, inverse, steps, None).await;
-            app.notify("batch");
+            let mut forward = Vec::new();
+            let mut inverse = Vec::new();
+            let mut results = Vec::new();
+            let mut failed = None;
+            for item in list {
+                let cmd = str_arg(item, "command")?;
+                let step = async {
+                    let plan =
+                        plan(app, cmd, item.get("args").cloned().unwrap_or(json!({}))).await?;
+                    let result = plan.result.clone();
+                    Ok::<_, anyhow::Error>((result, app.commit_plan(plan.changes).await?))
+                }
+                .await;
+                match step {
+                    Ok((result, (f, i))) => {
+                        results.push(result);
+                        forward.extend(f);
+                        inverse.splice(0..0, i);
+                    }
+                    Err(e) => {
+                        failed = Some(anyhow!("{cmd}: {e}"));
+                        break;
+                    }
+                }
+            }
+            // What committed before a failure stays committed: record it
+            // for undo and tell open tabs, then report the failure.
+            if !results.is_empty() {
+                let steps = app.store.take_steps().await;
+                app.record(forward, inverse, steps, None).await;
+                app.notify("batch");
+            }
+            if let Some(e) = failed {
+                bail!(
+                    "{e} (the {} command(s) before it in the batch were applied; undo reverts them)",
+                    results.len()
+                );
+            }
             Ok(json!({ "results": results }))
         }
         _ => {
