@@ -1,0 +1,249 @@
+/* Vendored from tonk-labs/gooey in-browser/space-line.css at 443c19a7cb855672971dbee5f98233d20683e998. */
+/* =============================================================================
+   in-browser · space-line.css — Tonk's line under a space in a browser
+   -----------------------------------------------------------------------------
+   A space opens in its own tab at its own address. Tonk draws one thing there:
+   its line, under the space, never over it. The line says where you are, as a
+   path, and is the way between the space's pages and back to your spaces:
+
+     tonk  ● space  › section  › page  ›                                  role
+
+   · the logotype goes to the hub, in the tab named tonk-hub;
+   · the disc and the space's name only say where you are: switching spaces
+     happens on the hub, where all of a person's spaces are;
+   · a page's step opens a list of the pages beside it (a page with none
+     beside it is just its name); the › at the end lists the subpages of the
+     page you're on;
+   · in a list, a page's name goes to it, and the › beside it shows its
+     subpages in the same list, with a row back up at the top;
+   · short of room, the steps between the space and the page fold into …
+
+   It's in-agent's line with a path in it: load ../in-agent/in-agent.css (the
+   .tonk scope, the disc, .tonk-role), then this file, as the desktop app's
+   view window does. Every class here starts .tonk-path, so nothing in a
+   space's own stylesheet reaches it. HTML and behaviour: SPACE.md, and
+   screens/space.html.
+============================================================================= */
+
+/* ── the tab: the space above, the line under it ─────────────────────────
+   The line takes its own room, as under in-agent's full-screen card: the
+   space's area scrolls, the line stays */
+.tonk-path-tab {
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.tonk-path-view { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+/* ── the line ────────────────────────────────────────────────────────── */
+.tonk-path {
+  --tonk-path-size: 40px;
+  --in-agent-line-size: var(--tonk-path-size);
+  position: relative;
+  isolation: isolate;
+  container: tonk-path / inline-size;
+  color-scheme: light dark;              /* follows the system, as the hub does */
+  padding-bottom: env(safe-area-inset-bottom);
+  box-shadow: inset 0 1px 0 var(--tonk-rule);
+  user-select: none;
+  -webkit-user-select: none;
+}
+@media (pointer: coarse) { .tonk-path { --tonk-path-size: 44px; } }
+.tonk-path-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: var(--tonk-path-size);
+  padding: 0 4px 0 12px;
+  white-space: nowrap;
+}
+.tonk-path .tonk-role { flex: none; margin-left: auto; padding: 0 8px 0 10px; }
+.tonk-path-ic { flex: none; display: block; width: 12px; height: 12px; }
+.tonk-path-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tonk-path-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tonk-path :focus-visible { outline: 2px solid var(--tonk-text); outline-offset: 2px; }
+/* a space's own stylesheet styles lists and buttons (Web Awesome indents
+   every li by 1.125em, gives every button its form-control height, and can
+   move it on hover); none of it reaches the line */
+.tonk-path ol, .tonk-path ul, .tonk-path li, .tonk-path nav { margin: 0; padding: 0; list-style: none; }
+.tonk-path-btn, .tonk-path-go, .tonk-path-into, .tonk-path-back { margin: 0; transform: none; }
+
+/* a press in the line: no frame, a wash on hover, the press. Its hit area is
+   the line's whole height */
+.tonk-path-btn {
+  appearance: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: calc(var(--tonk-path-size) - 8px);
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--tonk-radius-control);
+  background: none;
+  color: var(--tonk-text);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--tonk-change), scale var(--tonk-change);
+}
+.tonk-path-btn::after { content: ""; position: absolute; inset: -4px 0; }
+@media (hover: hover) and (pointer: fine) { .tonk-path-btn:hover { background: var(--tonk-wash); } }
+.tonk-path-btn:active { background: var(--tonk-wash-strong); scale: 0.97; }
+.tonk-path-btn[aria-expanded="true"] { background: var(--tonk-wash-strong); }
+
+/* the logotype, which goes to your spaces. It stands on the line's 12px
+   edge, as the role does at the other end */
+.tonk-path-home { padding: 0 8px; }
+.tonk-path-logo { display: block; width: auto; height: 13px; }
+.tonk-path-logo path { stroke: currentColor; stroke-width: .5px; vector-effect: non-scaling-stroke; }
+
+/* ── the steps ───────────────────────────────────────────────────────── */
+.tonk-path-steps { flex: 1 1 auto; min-width: 0; }
+.tonk-path-steps ol { display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.tonk-path-steps li { display: flex; align-items: center; min-width: 0; flex: 0 1 auto; }
+.tonk-path-steps li + li::before { content: "›"; flex: none; padding: 0 2px; color: var(--tonk-text-soft); }
+/* the logotype and the space sit side by side; › starts at the pages */
+.tonk-path-steps [data-step="space"]::before,
+.tonk-path-steps [data-step="kids"]::before { content: none; }
+.tonk-path-steps [data-step="home"] { flex: none; margin-left: -8px; }
+.tonk-path-step { color: var(--tonk-text-soft); }
+.tonk-path-step[aria-current="page"] { color: var(--tonk-text); }
+/* the space's name is not a press, and nor is a page with nothing beside it */
+.tonk-path-name, .tonk-path-plain { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0 8px; cursor: default; }
+.tonk-path-name { color: var(--tonk-text); }
+.tonk-path-name .tonk-path-t { font-weight: 600; }
+/* every name shows whole while there's room. Short of room, the space's name
+   gives way first, down to a few letters, then the page you're on; the pages
+   on the way stay whole until they fold into … */
+.tonk-path-steps [data-step="space"] { flex: 0 100000 auto; min-width: 6.5em; }
+.tonk-path-steps [data-step="mid"] { flex: none; }
+.tonk-path-steps [data-step="here"] { flex: 0 1 auto; min-width: 5em; }
+.tonk-path-steps [data-step="kids"] { flex: none; }
+.tonk-path-steps [data-step="more"] { display: none; flex: none; }
+/* the one-glyph steps (… and ›) are 32px wide, and their press reaches 4px
+   past each side, into the space around them: 40px, 44 on touch */
+.tonk-path-steps [data-step="kids"] .tonk-path-step,
+.tonk-path-steps [data-step="more"] .tonk-path-step { min-width: 32px; justify-content: center; padding: 0 9px; }
+.tonk-path-steps [data-step="kids"] .tonk-path-step::after,
+.tonk-path-steps [data-step="more"] .tonk-path-step::after { inset: -4px -4px; }
+@media (pointer: coarse) {
+  .tonk-path-steps [data-step="kids"] .tonk-path-step,
+  .tonk-path-steps [data-step="more"] .tonk-path-step { min-width: 44px; }
+}
+@container tonk-path (max-width: 760px) {
+  .tonk-path-steps [data-step="mid"] { display: none; }
+  .tonk-path-steps [data-step="more"] { display: flex; }
+}
+@container tonk-path (max-width: 480px) {
+  /* the space keeps a few letters; the page you're on gets the rest */
+  .tonk-path-step, .tonk-path-name, .tonk-path-plain { padding: 0 5px; }
+  .tonk-path-steps li + li::before { padding: 0; }
+  .tonk-path-steps [data-step="here"] { min-width: 0; }
+  .tonk-path .tonk-role { display: none; }
+}
+
+/* ── a list that rises from a step ───────────────────────────────────── */
+.tonk-path-list {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 8px;
+  z-index: 1;
+  width: min(400px, calc(100vw - 16px));
+  max-height: min(68dvh, 560px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border-radius: var(--tonk-radius-sheet);
+  background: var(--tonk-sheet);
+  box-shadow: var(--tonk-shadow);
+  color: var(--tonk-text);
+  transform-origin: bottom left;
+}
+/* it rises from its step when pressed; from the keyboard it's there at once */
+.tonk-path-list:not([data-instant]) { animation: tonk-path-rise 180ms var(--tonk-ease-open) both; }
+.tonk-path-rows { margin: 0; padding: 0; list-style: none; }
+/* a row: the page's name, and for a page with subpages, a › beside it */
+.tonk-path-row { display: flex; align-items: stretch; gap: 2px; }
+.tonk-path-go {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  border-radius: var(--tonk-radius-control);
+  color: var(--tonk-text);
+  font: 400 var(--tonk-size-label)/var(--tonk-leading-label) var(--tonk-font-label);
+  text-decoration: none;
+  white-space: normal;
+  text-wrap: pretty;
+  touch-action: manipulation;
+}
+/* the page you're on, and the pages on the way to it, are in bold */
+.tonk-path-go[aria-current] { font-weight: 600; }
+.tonk-path-into, .tonk-path-back {
+  appearance: none;
+  position: relative;
+  border: 0;
+  border-radius: var(--tonk-radius-control);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--tonk-change), color var(--tonk-change);
+}
+.tonk-path-into { flex: none; display: grid; place-items: center; width: 32px; height: auto; padding: 0; color: var(--tonk-text-soft); }
+/* its chevron stands about as far in from the right as the row back up's
+   does from the left; its press reaches on into the list's edge, 38px */
+.tonk-path-into::after { content: ""; position: absolute; inset: 0 -6px 0 0; }
+/* inside a page: the row back up, named for the page whose subpages these are */
+.tonk-path-back {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  margin-bottom: 2px;
+  padding: 7px 10px 7px 7px;
+  color: var(--tonk-text);
+  font: 600 var(--tonk-size-label)/var(--tonk-leading-label) var(--tonk-font-label);
+  text-align: left;
+  white-space: normal;
+}
+.tonk-path-back .tonk-path-ic { color: var(--tonk-text-soft); }
+.tonk-path-back > span { flex: 1; min-width: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .tonk-path-go:hover, .tonk-path-back:hover { background: var(--tonk-wash); }
+  .tonk-path-into:hover { background: var(--tonk-wash); color: var(--tonk-text); }
+}
+.tonk-path-go:active, .tonk-path-into:active, .tonk-path-back:active { background: var(--tonk-wash-strong); }
+.tonk-path-go:focus-visible, .tonk-path-into:focus-visible, .tonk-path-back:focus-visible { outline-offset: -2px; }
+@media (pointer: coarse) {
+  .tonk-path-go, .tonk-path-back { min-height: 44px; }
+  .tonk-path-into { width: 44px; }
+  .tonk-path-into::after { inset: 0; }
+}
+/* into a page's subpages or back up: the list stays put and its rows slide
+   the way you went; from the keyboard they change at once */
+.tonk-path-in[data-slide="in"] { animation: tonk-path-in 180ms var(--tonk-ease-open) both; }
+.tonk-path-in[data-slide="out"] { animation: tonk-path-out 180ms var(--tonk-ease-open) both; }
+
+@keyframes tonk-path-rise { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
+@keyframes tonk-path-in { from { opacity: 0; transform: translateX(16px); } }
+@keyframes tonk-path-out { from { opacity: 0; transform: translateX(-16px); } }
+@keyframes tonk-path-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .tonk-path-btn { transition: background-color var(--tonk-change); }
+  .tonk-path-btn:active { scale: none; }
+  .tonk-path-list:not([data-instant]) { animation: tonk-path-fade 150ms ease-out both; }
+  .tonk-path-in[data-slide] { animation: tonk-path-fade 120ms ease-out both; }
+}
+@media (forced-colors: active) {
+  .tonk-path { border-top: 1px solid CanvasText; }
+  .tonk-path-list { border: 1px solid CanvasText; }
+}
