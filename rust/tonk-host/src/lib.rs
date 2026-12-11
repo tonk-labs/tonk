@@ -94,7 +94,7 @@ pub use navigate::{navigate_to, reload_page, request_contained_task, request_reg
 #[cfg(target_arch = "wasm32")]
 mod open;
 #[cfg(target_arch = "wasm32")]
-pub use open::{open_external, open_isolated};
+pub use open::{HUB_TAB, name_hub_tab, open_external, open_hub, open_isolated};
 #[cfg(target_arch = "wasm32")]
 mod title;
 #[cfg(target_arch = "wasm32")]

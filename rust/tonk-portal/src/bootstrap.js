@@ -135,6 +135,11 @@
     openIsolated:function(href){
       ready.then(function(){port.postMessage({v:1,type:"open",href:href,noopener:true});});
     },
+    // Open the hub in its own tab (`tonk-hub`): Tonk's line's logotype. The
+    // page opens it there, so the hub's tab is reused rather than piled up.
+    openHub:function(href){
+      ready.then(function(){port.postMessage({v:1,type:"open",href:href,target:"tonk-hub"});});
+    },
     // Carry a typed, pre-validated product event toward the top page. Every
     // parent relays the same string and the final sink validates it again.
     analytics:function(event){

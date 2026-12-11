@@ -18,27 +18,6 @@ pub(crate) mod tests {
 
     use crate::helpers::{TestEnvironment, driver_with_prf, driver_with_prf_authenticator, goto};
 
-    fn assert_prompt_command(prompt: &str, origin: &url::Url, invite: &str) -> Result<()> {
-        let loopback = matches!(origin.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        let origin = origin.origin().ascii_serialization();
-        let command = if origin != "https://tonk.network" {
-            let executable = if loopback {
-                "tonk"
-            } else {
-                "npx --yes @tonk/cli"
-            };
-            format!("{executable} join --via \"{origin}\" '{invite}'")
-        } else {
-            format!("npx --yes @tonk/cli join '{invite}'")
-        };
-        anyhow::ensure!(prompt.contains(&command), "rendered agent prompt: {prompt}");
-        if loopback {
-            anyhow::ensure!(!prompt.contains("npx --yes @tonk/cli"));
-        }
-        anyhow::ensure!(!prompt.contains("TONK_CONNECTION_ORIGIN="));
-        Ok(())
-    }
-
     #[dialog_common::test]
     async fn it_applies_the_space_theme_only_inside_the_nested_space_view(
         env: TestEnvironment,
@@ -2801,98 +2780,122 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    /// A space in a browser has Tonk's line under it and no FABB. The line
+    /// names the space and the page it is on, says the role, and its
+    /// logotype opens the hub in the hub's own tab. The space's frame stops
+    /// where the line starts, so the line is under the space, never over it.
     #[dialog_common::test]
-    async fn it_keeps_fabb_account_tasks_in_space(env: TestEnvironment) -> Result<()> {
+    async fn it_draws_tonks_line_under_a_space(env: TestEnvironment) -> Result<()> {
         let driver = driver_with_prf(&env).await?;
         wait_for_service_worker(&driver).await?;
         goto(&driver, env.tonk_web.as_str()).await?;
-        let key = create_space(&driver, "Account task space").await?;
+        let key = create_space(&driver, "Line space").await?;
         await_url_containing(&driver, &format!("/space/{key}")).await?;
-        let original = driver.current_url().await?;
+        let space = driver.window().await?;
 
-        enter_guest(&driver).await?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        let mut last;
-        loop {
-            let opened = driver
+        let line = loop {
+            enter_guest(&driver).await?;
+            let state = driver
                 .execute(
-                    r#"const bar=document.querySelector('tonk-fab');
-                       const root=bar?.shadowRoot;
-                       const space=root?.querySelector('.space');
-                       const account=root?.querySelector('.login');
-                       if (!bar || !root || !space || !account || account.hidden) {
-                         return {opened:false, bar:!!bar, root:!!root, space:!!space,
-                           account:!!account, accountHidden:account?.hidden ?? null};
-                       }
-                       space.click();
-                       account.click();
-                       return {opened:true};"#,
+                    r#"const path = document.querySelector('space-line > footer.tonk-path');
+                       if (!path) return null;
+                       const frame = document.querySelector('tonk-site[data-space-preview] > iframe');
+                       const home = path.querySelector('a.tonk-path-home');
+                       const here = path.querySelector('[data-step="here"] .tonk-path-btn');
+                       const box = path.getBoundingClientRect();
+                       return {
+                         fab: !!document.querySelector('tonk-fab'),
+                         name: (path.querySelector('[data-step="space"] .tonk-path-t')?.textContent || '').trim(),
+                         here: (here?.textContent || '').trim(),
+                         current: here?.getAttribute('aria-current') ?? null,
+                         href: home?.getAttribute('href') ?? null,
+                         target: home?.getAttribute('target') ?? null,
+                         role: (path.querySelector('.tonk-role')?.textContent || '').trim(),
+                         top: box.top,
+                         bottom: box.bottom,
+                         height: innerHeight,
+                         frameBottom: frame ? frame.getBoundingClientRect().bottom : null,
+                       };"#,
                     Vec::new(),
                 )
-                .await?;
-            last = opened.json().clone();
-            if last["opened"].as_bool() == Some(true) {
-                break;
+                .await?
+                .json()
+                .clone();
+            driver.enter_default_frame().await?;
+            if state["name"] == "Line space"
+                && state["role"].as_str().is_some_and(|r| !r.is_empty())
+            {
+                break state;
             }
             anyhow::ensure!(
                 tokio::time::Instant::now() < deadline,
-                "the FABB account entry did not become available: {last}"
+                "the line never named the space and its role: {state}"
             );
             tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        driver.enter_default_frame().await?;
-        wait_for_displayed(&driver, "#tonk-register[data-fabb-task]").await?;
-        assert_eq!(driver.current_url().await?, original);
-        let form = driver
-            .execute(
-                r#"const host = document.querySelector('#tonk-register[data-fabb-task]');
-                   const field = host.querySelector('#tonk-register-email');
-                   const sheet = host.querySelector('.fabb-task');
-                   return {
-                     label: field.labels[0]?.textContent.trim(),
-                     focused: document.activeElement === field,
-                     autocomplete: field.autocomplete,
-                     width: sheet.getBoundingClientRect().width,
-                     actionHidden: host.querySelector('#tonk-register-action').hidden,
-                     cancel: host.querySelector('#tonk-register-dismiss').textContent
-                   };"#,
-                Vec::new(),
-            )
-            .await?;
-        let form = form.json();
-        anyhow::ensure!(
-            form["label"] == "email address"
-                && form["focused"] == true
-                && form["autocomplete"] == "username webauthn"
-                && form["width"]
-                    .as_f64()
-                    .is_some_and(|w| w > 0.0 && w <= 480.0)
-                && form["actionHidden"] == true
-                && form["cancel"] == "cancel",
-            "contained account task: {form}"
+        };
+        assert_eq!(line["fab"], false, "a space draws no FABB: {line}");
+        assert_eq!(line["here"], "Home", "the space's root is its Home: {line}");
+        assert_eq!(line["current"], "page", "{line}");
+        assert_eq!(line["href"], "/", "{line}");
+        assert_eq!(line["target"], "tonk-hub", "{line}");
+        assert!(
+            ["read", "write", "share"].contains(&line["role"].as_str().unwrap_or_default()),
+            "the role is said in the space's own words: {line}"
+        );
+        let (top, bottom, height) = (
+            line["top"].as_f64().context("line top")?,
+            line["bottom"].as_f64().context("line bottom")?,
+            line["height"].as_f64().context("viewport height")?,
+        );
+        assert!(
+            (bottom - height).abs() < 1.0,
+            "the line sits at the bottom: {line}"
+        );
+        let frame_bottom = line["frameBottom"].as_f64().context("the space's frame")?;
+        assert!(
+            frame_bottom <= top + 1.0,
+            "the space stops where the line starts: {line}"
         );
 
-        driver
-            .action_chain()
-            .send_keys(Key::Escape)
-            .perform()
-            .await?;
-        wait_for_absent(&driver, "#tonk-register").await?;
-        assert_eq!(driver.current_url().await?, original);
+        // The logotype opens the hub in a tab of its own, and the space
+        // stays where it is.
         enter_guest(&driver).await?;
-        let restored = driver
+        driver
             .execute(
-                r#"const bar=document.querySelector('tonk-fab');
-                   return !!bar && !bar.hasAttribute('data-task-hosted') &&
-                     !bar.hasAttribute('aria-busy');"#,
+                "document.querySelector('space-line a.tonk-path-home').click();",
                 Vec::new(),
             )
             .await?;
-        anyhow::ensure!(
-            restored.json() == true,
-            "the FABB did not resume after cancellation"
-        );
         driver.enter_default_frame().await?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let hub = loop {
+            if let Some(tab) = driver
+                .windows()
+                .await?
+                .into_iter()
+                .find(|tab| *tab != space)
+            {
+                break tab;
+            }
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                "the logotype opened no hub tab"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert!(
+            driver
+                .current_url()
+                .await?
+                .path()
+                .contains(&format!("/space/{key}")),
+            "the space's tab stays on the space"
+        );
+        driver.switch_to_window(hub).await?;
+        await_url_path(&driver, "/").await?;
+        let name = driver.execute("return window.name", Vec::new()).await?;
+        assert_eq!(name.json(), "tonk-hub", "the hub names its tab");
 
         driver.quit().await?;
         Ok(())
@@ -4619,10 +4622,9 @@ pub(crate) mod tests {
             info["branch"]["main"]["upstream"],
         );
 
-        // The space is local-only, which is what makes sharing it
-        // refuse. Walk the rest of the flow from that refusal, asserting
-        // at each step on WHAT THE USER SEES rather than on the fact
-        // behind it.
+        // Making an account from here on is the hub's: its account cell
+        // raises the same cluster. Walk it, asserting at each step on WHAT
+        // THE USER SEES rather than on the fact behind it.
         //
         // That distinction is the whole point of these steps. The
         // command is already covered by
@@ -4631,12 +4633,7 @@ pub(crate) mod tests {
         // anything ever renders the answer. The dialog shipped with a
         // write and no read, latching on "Checking…" forever, and that
         // test stayed green throughout.
-        // The bar offers an account gate: nothing is registered.
-        // That is the visible half of the account
-        // subscription — when its query failed, no frame ever arrived
-        // and the bar kept requiring an account even after someone registered.
-        await_share_action(&driver, "account").await?;
-        open_register_dialog(&driver).await?;
+        open_register_dialog_from_the_hub(&driver, &env).await?;
 
         // The contained FABB task starts with a disabled Continue action.
         // It must not become actionable until the lookup replaces it with
@@ -4684,29 +4681,6 @@ pub(crate) mod tests {
         let after = await_credential_count(&driver, &authenticator, 1).await?;
         assert_eq!(after, 1, "the ceremony mints a passkey");
 
-        // The share cannot finish until the address is confirmed: the
-        // access service refuses to provision a customer that still
-        // awaits activation ("the subject's own registration awaits
-        // email activation"), so minting before this is asking for a
-        // refusal, not for a link. In a second tab, because the cluster
-        // is a DOM element with no persistence and this tab is holding
-        // the ceremony that the share is waiting on.
-        activate_in_another_tab(&driver, &env, "nobody@example.com").await?;
-
-        // Confirmation comes home to the waiting cluster as a fact, and
-        // the ceremony walks the rest of its steps: the address settles
-        // as verified, the name commits, and the closing action is the
-        // thing the share was for.
-        await_row_value(&driver, "email", "verified").await?;
-        assert_eq!(await_settled_row(&driver, "display name").await?, "Nobody");
-        await_register_action(&driver, "copy share link").await?;
-        click_register_action(&driver).await?;
-
-        // ...and THEN the share it interrupted finishes, which is the
-        // feature: the space gains the remote it refused to share
-        // without, and the invite link arrives.
-        await_share_link(&driver, &key).await?;
-
         driver.quit().await?;
         Ok(())
     }
@@ -4738,28 +4712,6 @@ pub(crate) mod tests {
             "the blank canvas must not start an agent invitation: {}",
             canvas.json()
         );
-        driver.enter_default_frame().await?;
-        await_share_action(&driver, "account").await?;
-        enter_guest(&driver).await?;
-        let gate = driver
-            .execute(
-                r#"const root = document.querySelector('tonk-fab')?.shadowRoot;
-                   root?.querySelector('.space')?.click();
-                   root?.querySelector('.agent')?.click();
-                   return {
-                     hidden: root?.querySelector('#agent-panel')?.hasAttribute('hidden'),
-                     prompt: root?.querySelector('.agent-continue span')?.textContent?.trim()
-                   };"#,
-                Vec::new(),
-            )
-            .await?;
-        assert!(
-            gate.json()["hidden"] == false
-                && gate.json()["prompt"] == "add an account to connect an agent",
-            "the FABB must offer the account gate for agent invitations: {}",
-            gate.json()
-        );
-
         driver.quit().await?;
         Ok(())
     }
@@ -5013,141 +4965,6 @@ pub(crate) mod tests {
         expected.sort();
         assert_eq!(remaining, expected, "removal preserves the other spaces");
 
-        driver.quit().await?;
-        Ok(())
-    }
-
-    /// Sign up in order to share, end to end, as a person does it.
-    ///
-    /// Every other test here reaches into the worker: it builds a claim
-    /// in Rust, or polls a row, or asserts on `/api/repository`. Each of
-    /// those passes while the thing the user touches is broken — which
-    /// is how the registration dialog shipped latched on "Checking…"
-    /// forever with a green suite.
-    ///
-    /// This one only clicks and reads. It is deliberately the longest
-    /// test in the file, because the value is in the SEQUENCE: steps
-    /// that pass alone still fail in order.
-    ///
-    #[dialog_common::test]
-    async fn it_signs_up_to_share_and_hands_over_the_link(env: TestEnvironment) -> Result<()> {
-        let (driver, authenticator) = driver_with_prf_authenticator(&env).await?;
-
-        // 1–2. The Hub starts without spaces.
-        driver.goto(env.tonk_web.as_str()).await?;
-        let spaces = space_keys(&driver).await?;
-        assert!(
-            spaces.is_empty(),
-            "a fresh profile has no spaces, got {spaces:?}"
-        );
-
-        // 3–4. Create one, and land in it.
-        submit_hub_wizard(&driver).await?;
-        let key = await_new_space(&driver, &spaces).await?;
-        await_url_containing(&driver, &format!("/space/{key}")).await?;
-
-        // 5–6. Share offers to log in: nothing is registered.
-        open_space_actions(&driver).await?;
-        await_share_action(&driver, "account").await?;
-
-        // 7–8. The cluster comes up with the address field focused, so
-        // typing works without aiming at anything.
-        click_share_action(&driver, "account").await?;
-        await_register_dialog(&driver).await?;
-        assert_eq!(
-            focused_element_id(&driver).await?,
-            "tonk-register-email",
-            "the address field must take focus when the cluster opens",
-        );
-
-        // 9–10. An address nobody has reveals the create step. The label
-        // IS the routing decision, so asserting it covers the whole loop:
-        // command dispatched, answer written, subscription delivered.
-        let email = "alice@web.mail";
-        type_into_register_dialog(&driver, email).await?;
-        await_register_action(&driver, "make account").await?;
-
-        // 11–12. Running it waits on the platform, and says so.
-        let before = credential_count(&driver, &authenticator).await?;
-        click_register_action(&driver).await?;
-        type_into_settled_row(&driver, "display name", "Alice").await?;
-        await_register_action(&driver, "waiting for device").await?;
-
-        // 12–13. The ceremony settles into a record naming the device.
-        await_credential_count(&driver, &authenticator, before + 1).await?;
-        let passkey = await_settled_row(&driver, "passkey").await?;
-        assert!(
-            passkey.contains(" on "),
-            "the passkey row names the device, got {passkey:?}",
-        );
-
-        // 14. And the narrator asks for the emailed link.
-        await_narrator_containing(&driver, "confirmation link").await?;
-
-        // 15–17. Open it, accept, and come back — in the tab the
-        // emailed link opens, which is also the only place the cluster
-        // survives it.
-        activate_in_another_tab(&driver, &env, email).await?;
-
-        // 18. The email row settles: the address is confirmed.
-        //
-        // Waiting for the VALUE, not merely for a settled row: the row
-        // is already settled at `awaiting confirmation` while the link
-        // is out, so asking only "has it settled" answers yes before
-        // activation has reached this tab at all.
-        let staged: Result<()> = async {
-            await_row_value(&driver, "email", "verified").await?;
-
-            // 19. Then the name, typed and committed.
-            assert_eq!(await_settled_row(&driver, "display name").await?, "Alice");
-
-            // 20–22. The closing action is the thing the share was for.
-            await_register_action(&driver, "copy share link").await?;
-            watch_clipboard(&driver).await?;
-            click_register_action(&driver).await?;
-            await_register_action(&driver, "copying link…").await?;
-            await_narrator_containing(&driver, "invite someone into a space").await?;
-            Ok(())
-        }
-        .await;
-        if let Err(error) = staged {
-            dump_browser_log(&driver, &env).await;
-            return Err(error);
-        }
-
-        // 23. And it really is an invite.
-        //
-        // The narrator IS the observation. The link itself is
-        // overlay-only by design — it carries the membership seed in its
-        // fragment, so `Credential` and `InviteState` are asserted into
-        // the session overlay and never written to a branch — which
-        // means no query from here can read it, and the clipboard needs
-        // a permission the harness's Chrome does not grant. What the
-        // page says once it holds a link is the reachable proof that it
-        // does, and the dialog only says it in that one branch.
-        await_narrator_containing(&driver, "invite someone into a space").await?;
-
-        // 24–25. A fresh profile opening it lands in the same space.
-        //
-        // The link comes from the clipboard, read in the page that just
-        // wrote it: the copy is a user gesture, which is what grants the
-        // permission, and the row behind it is overlay-only so no query
-        // from out here can reach it.
-        // An open invite is a ticket link: the space's own address, with
-        // the seed of the key its ticket is kept for as the fragment.
-        let invite = copied_text(&driver).await?;
-        let (address, seed) = invite
-            .split_once('#')
-            .ok_or_else(|| anyhow!("an invite carries its seed in a fragment, got {invite:?}"))?;
-        assert!(
-            address.contains(&format!("/space/{key}")) && !seed.is_empty(),
-            "the copied link must be a ticket link into the space, got {invite:?}",
-        );
-        let guest = driver_with_prf(&env).await?;
-        guest.goto(&invite).await?;
-        await_url_containing(&guest, &key).await?;
-
-        guest.quit().await?;
         driver.quit().await?;
         Ok(())
     }
@@ -5477,37 +5294,6 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// The bar stops offering to log in once an account exists.
-    ///
-    /// The rendered half of the same subscription. Asserting on the action
-    /// the user sees rather than on the fact behind it is what catches a
-    /// query that silently answers nothing: the fact was right the whole
-    /// time the bar was wrong.
-    #[dialog_common::test]
-    async fn it_offers_the_copy_action_once_an_account_exists(env: TestEnvironment) -> Result<()> {
-        let driver = driver_with_prf(&env).await?;
-        driver.goto(env.tonk_web.as_str()).await?;
-
-        // `create_space` answers with the full DID; prefixing `did:key:`
-        // again names nothing, and the bar then has no space to answer
-        // about.
-        let key = create_space(&driver, "Shareable").await?;
-        driver
-            .goto(env.tonk_web.join(&format!("space/{key}"))?.as_str())
-            .await?;
-        await_share_action(&driver, "account").await?;
-
-        sign_up(&driver, &env, "bar-flips@example.com").await?;
-        driver
-            .goto(env.tonk_web.join(&format!("space/{key}"))?.as_str())
-            .await?;
-
-        await_share_action(&driver, "link").await?;
-
-        driver.quit().await?;
-        Ok(())
-    }
-
     /// Activating rewrites the answer about the address.
     ///
     /// `EmailStatus` was written only by the lookup handler, so an
@@ -5593,7 +5379,7 @@ pub(crate) mod tests {
         let driver = driver_with_prf(&env).await?;
         driver.goto(env.tonk_web.as_str()).await?;
 
-        open_register_dialog_from_a_space(&driver, &env, "Signed In").await?;
+        open_register_dialog_from_the_hub(&driver, &env).await?;
         type_into_register_dialog(&driver, taken).await?;
         let label = await_register_action(&driver, "sign in with passkey").await?;
         assert_eq!(
@@ -5620,7 +5406,7 @@ pub(crate) mod tests {
 
         let driver = driver_with_prf(&env).await?;
         driver.goto(env.tonk_web.as_str()).await?;
-        open_register_dialog_from_a_space(&driver, &env, "Tap Bound").await?;
+        open_register_dialog_from_the_hub(&driver, &env).await?;
         type_into_register_dialog(&driver, taken).await?;
         await_register_action(&driver, "sign in with passkey").await?;
 
@@ -5957,7 +5743,7 @@ pub(crate) mod tests {
 
         let driver = driver_with_prf(&env).await?;
         driver.goto(env.tonk_web.as_str()).await?;
-        open_register_dialog_from_a_space(&driver, &env, "Edited Away").await?;
+        open_register_dialog_from_the_hub(&driver, &env).await?;
 
         // Ask about the registered address, then immediately edit to one
         // nobody has. The first answer ("Sign in") is in flight when the
@@ -5973,14 +5759,6 @@ pub(crate) mod tests {
 
         driver.quit().await?;
         Ok(())
-    }
-
-    /// The id of whatever currently has focus.
-    async fn focused_element_id(driver: &WebDriver) -> Result<String> {
-        let id = driver
-            .execute(r##"return document.activeElement?.id || "";"##, Vec::new())
-            .await?;
-        Ok(id.json().as_str().unwrap_or_default().to_owned())
     }
 
     /// Wait for the top document to land on `path`, whatever the query.
@@ -6191,193 +5969,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Watch what the page copies.
-    ///
-    /// Installed BEFORE the copy runs, because reading the clipboard
-    /// back is not available here: the permission is not granted to the
-    /// harness, and granting it over CDP did not change the answer. What
-    /// the page passes to `writeText` is the same string the person ends
-    /// up with, and it is observable.
-    async fn watch_clipboard(driver: &WebDriver) -> Result<()> {
-        driver
-            .execute(
-                r##"
-                window.__tonkCopied = "";
-                const clipboard = navigator.clipboard;
-                const write = clipboard.writeText.bind(clipboard);
-                clipboard.writeText = (text) => {
-                    window.__tonkCopied = text;
-                    return write(text).catch(() => {});
-                };
-                "##,
-                Vec::new(),
-            )
-            .await?;
-        Ok(())
-    }
-
-    /// What the page passed to `writeText`, once it has.
-    async fn copied_text(driver: &WebDriver) -> Result<String> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            let text = driver
-                .execute(r##"return window.__tonkCopied || "";"##, Vec::new())
-                .await?;
-            let text = text.json().as_str().unwrap_or_default().to_owned();
-            if !text.is_empty() {
-                return Ok(text);
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return Err(anyhow!("the page never copied anything"));
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-    }
-
-    #[cfg(feature = "connection-invites")]
-    async fn click_agent_connection_action(driver: &WebDriver) -> Result<()> {
-        enter_guest(driver).await?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            let opened = driver.execute(
-                r#"const bar = document.querySelector('tonk-fab');
-                   const agent = bar?.querySelector('tonk-agent-panel');
-                   const root = bar?.shadowRoot;
-                   if (!agent || typeof agent.__tonkReset !== 'function' ||
-                       bar.hasAttribute('data-account-required') ||
-                       !root?.querySelector('.space') || !root?.querySelector('.agent')) return false;
-                   root.querySelector('.space').click();
-                   root.querySelector('.agent').click();
-                   return !root.querySelector('#agent-panel').hidden;"#,
-                Vec::new(),
-            ).await?;
-            if opened.json() == true {
-                driver.enter_default_frame().await?;
-                return Ok(());
-            }
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "the bar never offered its agent connection action"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-
-    #[cfg(feature = "connection-invites")]
-    async fn await_agent_connection_ready(driver: &WebDriver, space: &str) -> Result<()> {
-        await_agent_connection_ready_after(driver, space, None).await
-    }
-
-    #[cfg(feature = "connection-invites")]
-    async fn await_agent_connection_ready_after(
-        driver: &WebDriver,
-        space: &str,
-        previous_link: Option<&str>,
-    ) -> Result<()> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-        loop {
-            enter_guest(driver).await?;
-            let state = driver
-                .execute(
-                    r#"const bar = document.querySelector('tonk-fab');
-                   const root = bar?.shadowRoot;
-                   const panel = root?.querySelector('#agent-panel');
-                   const prompt = panel?.querySelector('.panel-copytext')?.textContent || '';
-                   return {
-                     visible: !!panel && !panel.hidden,
-                     space: bar?.querySelector('tonk-agent-panel')?.getAttribute('space'),
-                     ready: ['.agent-copy-link', '.agent-copy-prompt'].every(selector => {
-                       const button = panel?.querySelector(selector);
-                       return !!button && !button.hidden && !button.disabled;
-                     }),
-                     scoped: prompt.includes('#tonk-agent-v2='),
-                     fresh: !arguments[0] || !prompt.includes(arguments[0]),
-                     status: panel?.querySelector('.agent-status')?.textContent
-                   };"#,
-                    vec![serde_json::json!(previous_link)],
-                )
-                .await?;
-            driver.enter_default_frame().await?;
-            let last = state.json();
-            if last["visible"] == true
-                && last["space"] == space
-                && last["ready"] == true
-                && last["scoped"] == true
-                && last["fresh"] == true
-            {
-                return Ok(());
-            }
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "agent connection did not become ready for {space}: {last}"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-
-    #[cfg(feature = "connection-invites")]
-    async fn copy_agent_connection_text(driver: &WebDriver, selector: &str) -> Result<String> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            enter_guest(driver).await?;
-            watch_clipboard(driver).await?;
-            // Readiness can change after the invitation wait while the guest
-            // reconciles its panel. Check the current control and click it in
-            // the same script, without carrying a stale ready state forward.
-            let clicked = driver
-                .execute(
-                    r#"const root = document.querySelector('tonk-fab')?.shadowRoot;
-                       const panel = root?.querySelector('#agent-panel');
-                       const button = root?.querySelector(arguments[0]);
-                       const state = {
-                         visible: !!panel && !panel.hidden,
-                         present: !!button,
-                         hidden: button?.hidden ?? null,
-                         disabled: button?.disabled ?? null,
-                         clicked: false
-                       };
-                       if (state.visible && button && !button.hidden && !button.disabled) {
-                         button.click();
-                         state.clicked = true;
-                       }
-                       return state;"#,
-                    vec![serde_json::json!(selector)],
-                )
-                .await?;
-            if clicked.json()["clicked"] == true {
-                let text = copied_text(driver).await?;
-                driver.enter_default_frame().await?;
-                return Ok(text);
-            }
-            driver.enter_default_frame().await?;
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "agent copy control did not become ready: {selector}: {}",
-                clicked.json()
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-
-    #[cfg(feature = "connection-invites")]
-    async fn copy_agent_connection_prompt(driver: &WebDriver) -> Result<String> {
-        copy_agent_connection_text(driver, "#agent-panel .agent-copy-prompt").await
-    }
-
-    #[cfg(feature = "connection-invites")]
-    async fn copy_agent_connection_link(driver: &WebDriver) -> Result<String> {
-        let link = copy_agent_connection_text(driver, "#agent-panel .agent-copy-link").await?;
-        let url = url::Url::parse(&link).context("copied agent link is not a URL")?;
-        anyhow::ensure!(
-            url.path() == "/agent/"
-                && url
-                    .fragment()
-                    .is_some_and(|fragment| fragment.starts_with("tonk-agent-v2=")),
-            "copied agent link has no scoped invitation"
-        );
-        Ok(link)
-    }
-
     /// The cluster's action row label, or empty while it is folded.
     async fn register_action_label(driver: &WebDriver) -> Result<String> {
         let label = driver
@@ -6434,176 +6025,6 @@ pub(crate) mod tests {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-    }
-
-    /// Wait for the interrupted share to finish and hand over a link.
-    ///
-    /// Read from PROFILE main, keyed by the space. The row moved off the
-    /// space's branch: the Hub renders one share control per row, and a
-    /// control subscribed to the space made merely listing spaces query
-    /// into each one — which mounts it, so opening the Hub replicated the
-    /// whole account. The dialog reads the same row to fill the
-    /// clipboard, so this is the row the person ends up with, not a proxy
-    /// for it.
-    async fn await_share_link(driver: &WebDriver, space: &str) -> Result<String> {
-        let ask = serde_json::json!({
-            "predicate": { "with": {
-                "status": {
-                    "the": "xyz.tonk.invite/status", "as": "Entity", "cardinality": "one"
-                },
-                "url": {
-                    "the": "xyz.tonk.invite/url", "as": "Text",
-                    "cardinality": "one", "optional": true
-                }
-            } },
-            "terms": {
-                "this": space,
-                "status": { "?": { "name": "status" } },
-                "url": { "?": { "name": "url" } }
-            }
-        });
-        let endpoint = format!(
-            "/api/repository/profile:tonk/branch/{}/query",
-            active_branch(driver).await?
-        );
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-        loop {
-            let rows = post_json(driver, &endpoint, ask.clone()).await?;
-            if let Some(link) = rows["body"].as_array().and_then(|rows| {
-                rows.iter().find_map(|row| {
-                    row["fields"]["url"]
-                        .as_str()
-                        .or_else(|| row["url"].as_str())
-                        .filter(|url| !url.is_empty())
-                })
-            }) {
-                return Ok(link.to_owned());
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return Err(anyhow!(
-                    "registering never finished the share it interrupted: \
-                     no invite link. {space} answered: {rows}",
-                ));
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-    }
-
-    /// Open the bar's space actions before choosing a share action.
-    async fn open_space_actions(driver: &WebDriver) -> Result<()> {
-        enter_guest(driver).await?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            let outcome = driver
-                .execute(
-                    r##"
-                    const bar = document.querySelector("tonk-fab");
-                    if (!bar || !bar.shadowRoot) return false;
-                    const cell = bar.shadowRoot.querySelector('.space');
-                    if (!cell) return false;
-                    if (bar.shadowRoot.querySelector('.run')?.hasAttribute('hidden')) cell.click();
-                    return true;
-                    "##,
-                    Vec::new(),
-                )
-                .await?;
-            if outcome.json().as_bool() == Some(true) {
-                driver.enter_default_frame().await?;
-                return Ok(());
-            }
-            if tokio::time::Instant::now() >= deadline {
-                driver.enter_default_frame().await?;
-                return Err(anyhow!("the bar never showed its space actions"));
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-    }
-
-    /// Take the account gate or the ready copy action in the FABB shadow root.
-    async fn click_share_action(driver: &WebDriver, action: &str) -> Result<()> {
-        enter_guest(driver).await?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            let outcome = driver
-                .execute(
-                    r##"
-                    const action = arguments[0];
-                    const bar = document.querySelector("tonk-fab");
-                    const root = bar?.shadowRoot;
-                    const share = root?.querySelector('.share');
-                    if (!share) return { error: "no share action" };
-                    const accountRequired = bar.hasAttribute('data-account-required');
-                    if (action === 'account' && !accountRequired) return { error: 'account already ready' };
-                    if (action === 'link' && accountRequired) return { error: 'account still required' };
-                    if (root.querySelector('.run')?.hasAttribute('hidden')) root.querySelector('.space').click();
-                    share.click();
-                    if (action === 'account') {
-                        const gate = root.querySelector('#share-panel');
-                        const continueButton = root.querySelector('.share-continue');
-                        if (!gate || gate.hasAttribute('hidden') || !continueButton) {
-                            return { error: 'account gate did not open' };
-                        }
-                        continueButton.click();
-                    }
-                    return { ok: true };
-                    "##,
-                    vec![serde_json::json!(action)],
-                )
-                .await?;
-            let value = outcome.json().clone();
-            if value.get("ok").is_some() {
-                // Back to the top page. A helper that leaves the driver
-                // inside the guest hands the next one a context where
-                // `navigator.serviceWorker.controller` is null and the
-                // account UI does not exist — which reads as the worker
-                // never taking control, from a page it never claimed.
-                driver.enter_default_frame().await?;
-                return Ok(());
-            }
-            if tokio::time::Instant::now() >= deadline {
-                let reason = value
-                    .get("error")
-                    .and_then(|error| error.as_str())
-                    .unwrap_or("unknown");
-                driver.enter_default_frame().await?;
-                return Err(anyhow!("could not click the share action: {reason}"));
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-    }
-
-    /// Whether the FABB share action currently opens an account gate or copies.
-    async fn share_action_offered(driver: &WebDriver) -> Result<Option<String>> {
-        enter_guest(driver).await?;
-        let outcome = driver
-            .execute(
-                r##"
-                const bar = document.querySelector("tonk-fab");
-                if (!bar) return null;
-                if (!bar.shadowRoot?.querySelector('.share') || bar.hasAttribute('data-unknown-space')) return null;
-                return bar.hasAttribute('data-account-required') ? "account" : "link";
-                "##,
-                Vec::new(),
-            )
-            .await?;
-        driver.enter_default_frame().await?;
-        Ok(outcome.json().as_str().map(str::to_owned))
-    }
-
-    /// Read the copy action's state from its visible shadow-root button.
-    async fn share_action_state(driver: &WebDriver) -> Result<Option<String>> {
-        enter_guest(driver).await?;
-        let outcome = driver
-            .execute(
-                r##"
-                const bar = document.querySelector("tonk-fab");
-                return bar?.shadowRoot?.querySelector('.share')?.getAttribute('data-share-state') ?? null;
-                "##,
-                Vec::new(),
-            )
-            .await?;
-        driver.enter_default_frame().await?;
-        Ok(outcome.json().as_str().map(str::to_owned))
     }
 
     /// Record what the FABB's share control hands the clipboard.
@@ -6671,113 +6092,20 @@ pub(crate) mod tests {
         }
     }
 
-    /// Wait for the copy action to leave its resting state.
+    /// Raise the cluster the way a person without an account does: from the
+    /// hub's account cell, `add an account`.
     ///
-    /// This is the assertion the FABB share regression needed and did not
-    /// have. A share control bound to no space returns before dispatching
-    /// anything, so the action sits on `idle` forever: no mint, no spinner,
-    /// no refusal. Every other test in this file reached a share link
-    /// through the registration ceremony's own button, which drives a
-    /// different control, so all of them stayed green while picking
-    /// "copy share link" from the bar did nothing at all.
-    async fn await_share_action_working(driver: &WebDriver) -> Result<String> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        let mut last;
-        loop {
-            last = share_action_state(driver).await?;
-            match last.as_deref() {
-                Some(state) if state != "idle" => return Ok(state.to_owned()),
-                _ => {}
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return Err(anyhow!(
-                    "the copy action never answered the click; it is showing {last:?}",
-                ));
-            }
-            // Tighter than the usual 250ms: `copied` reverts to `idle`
-            // after `COPIED_LINGER_MS`, so a slow poll could sample either
-            // side of the whole answer and read an idle action as a dead one.
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-
-    /// Wait for the bar to offer `expected` (`account` or `link`).
-    async fn await_share_action(driver: &WebDriver, expected: &str) -> Result<()> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        let mut last;
-        loop {
-            last = share_action_offered(driver).await?;
-            if last.as_deref() == Some(expected) {
-                return Ok(());
-            }
-            if tokio::time::Instant::now() >= deadline {
-                let url = driver.current_url().await.ok().map(|url| url.to_string());
-                enter_guest(driver).await?;
-                let guest = driver
-                    .execute(
-                        r#"const bars = [...document.querySelectorAll('tonk-fab')];
-                        return {
-                            hub: !!document.querySelector('.hub-page'),
-                            site: !!document.querySelector('tonk-site'),
-                            fabDefined: !!customElements.get('tonk-fab'),
-                            bars: bars.map((bar) => ({
-                                connected: bar.isConnected,
-                                attributes: Object.fromEntries([...bar.attributes].map(({name, value}) => [name, value])),
-                                children: bar.childElementCount,
-                                html: bar.innerHTML.slice(0, 500),
-                                parent: bar.parentElement?.tagName ?? null,
-                                ancestors: (() => {
-                                    const tags = [];
-                                    for (let node = bar.parentElement; node; node = node.parentElement) {
-                                        tags.push(node.tagName.toLowerCase());
-                                    }
-                                    return tags;
-                                })(),
-                            })),
-                            text: (document.body?.innerText || '').slice(0, 500),
-                        };"#,
-                        Vec::new(),
-                    )
-                    .await
-                    .map(|value| value.json().clone())
-                    .unwrap_or(serde_json::Value::Null);
-                driver.enter_default_frame().await?;
-                return Err(anyhow!(
-                    "the bar never offered {expected:?}; it is showing {last:?}; url={url:?}; guest={guest}",
-                ));
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-    }
-
-    /// Get to the registration cluster through the FABB's share account gate.
-    async fn open_register_dialog(driver: &WebDriver) -> Result<()> {
-        click_share_action(driver, "account").await?;
-        await_register_dialog(driver).await
-    }
-
-    /// Raise the cluster from a space of its own.
-    ///
-    /// The bar is a space's control, so the Hub has no `tonk-fab` and no
-    /// share action to take — reaching for one there fails with "no bar".
-    /// A test that only wants the cluster still has to come at it the
-    /// way a person does: from inside a space, through share.
-    async fn open_register_dialog_from_a_space(
+    /// A space has no actions of its own any more (Tonk draws only its line
+    /// under it), so the hub is the one place the cluster is raised from.
+    async fn open_register_dialog_from_the_hub(
         driver: &WebDriver,
         env: &TestEnvironment,
-        name: &str,
     ) -> Result<()> {
-        // `create_space` answers with the full DID, so the path takes it
-        // whole: prefixing `did:key:` again names a space that does not
-        // exist, and the page then has nothing to raise a share from.
-        let key = create_space(driver, name).await?;
-        driver
-            .goto(env.tonk_web.join(&format!("space/{key}"))?.as_str())
-            .await?;
-        // Open the space actions before taking the account gate.
-        open_space_actions(driver).await?;
-        await_share_action(driver, "account").await?;
-        open_register_dialog(driver).await
+        goto(driver, env.tonk_web.as_str()).await?;
+        enter_hub(driver).await?;
+        wait_for_text_containing(driver, "[data-account-trigger]", "add an account").await?;
+        click(driver, "[data-account-trigger]").await?;
+        await_register_dialog(driver).await
     }
 
     /// Wait for the registration cluster to be raised in the TOP page.
@@ -7475,71 +6803,6 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// An enrolled account stays an account everywhere while its email is
-    /// still unconfirmed.
-    ///
-    /// Copy a share link from the FABB, on an account that can mint one.
-    ///
-    /// The one path nothing covered. Every other share test here reaches a
-    /// link through the registration ceremony's own "copy share link"
-    /// button, or asserts the bar's row LABEL without picking it — so the
-    /// bar could offer `copy link`, take the click, and do nothing, with
-    /// the whole suite green. It did: the bar stamped `<tonk-share>` with
-    /// its space once, before the route had resolved one, and never again,
-    /// leaving the control bound to nothing for the life of the page.
-    ///
-    /// The order of the assertions is the point. First the action has to
-    /// ANSWER — leave `idle` — because that is the half a control bound to
-    /// no space skips; only then is it worth asking whether a link came
-    /// back.
-    #[dialog_common::test]
-    async fn it_copies_a_share_link_from_the_bar(env: TestEnvironment) -> Result<()> {
-        let driver = driver_with_prf(&env).await?;
-        sign_up(&driver, &env, "barsharer@example.com").await?;
-
-        // Waiting for the remote: a space with none refuses to mint, and
-        // this test is about the control, not about that refusal.
-        let key = create_space_awaiting_remote(&driver, "Shared From The Bar", true).await?;
-        await_url_containing(&driver, &format!("/space/{key}")).await?;
-
-        // An active account offers the copy action without an account gate.
-        open_space_actions(&driver).await?;
-        await_share_action(&driver, "link").await?;
-
-        watch_guest_clipboard(&driver).await?;
-        click_share_action(&driver, "link").await?;
-
-        let state = await_share_action_working(&driver).await?;
-        assert!(
-            matches!(state.as_str(), "copying" | "copied" | "failed"),
-            "the action must report what the click did, got {state:?}",
-        );
-
-        // What the person ends up holding. Asserted on the text the control
-        // handed the clipboard rather than on the invite row, because the row
-        // is evicted the moment a copy succeeds — the url carries a
-        // membership seed in its fragment and is not left sitting in a
-        // subscribable overlay — so reading it back would race that eviction
-        // on exactly the runs that went best.
-        let invite = guest_copied_text(&driver).await?;
-        let (address, seed) = invite
-            .split_once('#')
-            .ok_or_else(|| anyhow!("an invite carries its seed in a fragment, got {invite:?}"))?;
-        // A ticket link: the space's own address. The delegation stays in
-        // the space as the key's ticket, so none rides in the URL.
-        assert!(
-            address.contains(&format!("/space/{key}")) && !address.contains("access="),
-            "the copied link must be a ticket link into the space, got {address:?}",
-        );
-        assert!(
-            !seed.is_empty(),
-            "the copied link must carry a membership seed, got {invite:?}",
-        );
-
-        driver.quit().await?;
-        Ok(())
-    }
-
     /// A space's open hub row lists its links the way desktop does: `new
     /// link` makes an open link and hands it to the clipboard, the
     /// designated link is the default and resets in place (a new one, then the old
@@ -7650,84 +6913,6 @@ pub(crate) mod tests {
         assert!(
             second.contains(&format!("/space/{key}")) && second != first,
             "reset must hand over a new link, got {second:?} after {first:?}",
-        );
-
-        driver.quit().await?;
-        Ok(())
-    }
-
-    /// The account customer row has no provider until activation. The FABB
-    /// used to require that optional field in its query, so this exact state
-    /// resolved as no account: the space offered the account gate and raised the
-    /// signup ceremony even though the account already existed.
-    #[dialog_common::test]
-    async fn it_names_pending_activation_consistently_in_a_space(
-        env: TestEnvironment,
-    ) -> Result<()> {
-        let driver = driver_with_prf(&env).await?;
-        let email = "pending-space@example.com";
-        enroll_only(&driver, &env, email).await?;
-        dismiss_register_dialog(&driver).await?;
-        let customer = get_json(&driver, "/api/customer").await?;
-        assert_eq!(
-            successful_body("read the customer state", &customer)["status"],
-            "Registered",
-            "the account waits on email confirmation"
-        );
-
-        let key = create_space(&driver, "Waiting for Email").await?;
-        await_url_containing(&driver, &format!("/space/{key}")).await?;
-
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            enter_guest(&driver).await?;
-            let condition = driver
-                .execute(
-                    r#"const action = document.querySelector('tonk-fab')?.shadowRoot?.querySelector('.condition');
-                       return { hidden: action?.hasAttribute('hidden'), text: action?.textContent?.trim() };"#,
-                    vec![],
-                )
-                .await?;
-            if condition.json()["hidden"] == false
-                && condition.json()["text"] == "confirm your email"
-            {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the FAB must name the existing account's pending step: {}",
-                condition.json(),
-            );
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        driver.enter_default_frame().await?;
-
-        open_space_actions(&driver).await?;
-        await_share_action(&driver, "link").await?;
-        enter_guest(&driver).await?;
-        let share_copy = driver
-            .execute(
-                r#"const bar = document.querySelector('tonk-fab');
-                   const root = bar?.shadowRoot;
-                   return {
-                     accountHidden: root?.querySelector('.login')?.hasAttribute('hidden'),
-                     link: (root?.querySelector('.share span')?.textContent || '').trim()
-                   };"#,
-                Vec::new(),
-            )
-            .await?;
-        assert_eq!(
-            share_copy.json()["accountHidden"],
-            true,
-            "a pending account must not offer login or signup: {}",
-            share_copy.json(),
-        );
-        assert!(
-            share_copy.json()["link"]
-                .as_str()
-                .is_some_and(|text| text.contains("copy share link")),
-            "the ready share action must remain available: {}",
-            share_copy.json(),
         );
 
         driver.quit().await?;
@@ -8567,299 +7752,22 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// ACCT-C14 / HANDOFF-21: app chrome keeps person invitations and tool
-    /// connections explicit, and the harness-built CLI accepts only the latter.
-    #[cfg(feature = "connection-invites")]
+    /// The hub's `connect an agent app` unfolds the starter prompt in
+    /// place, and its help folds back one level per Escape, each time with
+    /// focus on the control that opened it. Again after a reload, which
+    /// rebuilds the hub from nothing.
     #[dialog_common::test]
-    async fn tool_connection_rejects_person_links_and_confirms_the_cli(
-        env: TestEnvironment,
-    ) -> Result<()> {
+    async fn it_unfolds_the_hub_agent_setup_and_folds_it_back(env: TestEnvironment) -> Result<()> {
         let browser = driver_with_prf(&env).await?;
-        sign_up(&browser, &env, "tool-connection@example.com").await?;
-        let key = create_space_awaiting_remote(&browser, "Tool connection", true).await?;
-        await_url_containing(&browser, &format!("/space/{key}")).await?;
-
-        // The share action remains an ordinary person invite. Exercise the
-        // actual clipboard handoff, then prove the CLI refuses it without
-        // producing its registry.
-        watch_guest_clipboard(&browser).await?;
-        await_share_action(&browser, "link").await?;
-        click_share_action(&browser, "link").await?;
-        let _ = await_share_action_working(&browser).await?;
-        let person_link = guest_copied_text(&browser).await?;
-        let profile = tempfile::tempdir()?;
-        let rejected = run_cli(
-            &env,
-            &profile,
-            &[
-                "join".into(),
-                person_link,
-                "--name".into(),
-                "not-a-tool".into(),
-            ],
-        )
-        .await?;
-        anyhow::ensure!(
-            !rejected.status.success(),
-            "person invite reached CLI import"
-        );
-        anyhow::ensure!(
-            rejected
-                .stderr
-                .contains("This link invites a person to the space.")
-                && rejected.stderr.contains("connect agent"),
-            "wrong-kind error was not actionable: {}",
-            rejected.stderr
-        );
-        anyhow::ensure!(
-            !profile.path().join("spaces/spaces.json").exists(),
-            "rejected person invite created a space registry"
-        );
-
-        // Connect agent issues one scoped link. Copying the prompt again
-        // must retain that identity rather than minting another grant.
-        click_agent_connection_action(&browser).await?;
-        await_agent_connection_ready(&browser, &key).await?;
-        let tool_link = copy_agent_connection_link(&browser)
-            .await
-            .context("copy initial tool link")?;
-        anyhow::ensure!(
-            tool_link.contains("#tonk-agent-v2="),
-            "tool action copied a non-scoped link"
-        );
-        let prompt = copy_agent_connection_prompt(&browser).await?;
-        anyhow::ensure!(
-            prompt.matches(&tool_link).count() == 1
-                && prompt.contains("Agent connection confirmed"),
-            "tool prompt did not retain the one scoped link"
-        );
-        assert_prompt_command(&prompt, &env.tonk_web, &tool_link)?;
-
-        // Publish the source branch before the isolated CLI pulls it.
-        let pushed = post_json(
-            &browser,
-            &format!("/api/repository/{key}/branch/main/sync/push"),
-            serde_json::json!({}),
-        )
-        .await?;
-        successful_body("publish tool connection source", &pushed);
-        let registry = import_agent_bearer(&env, &profile, &tool_link, "tool-space").await?;
-        assert!(
-            registry
-                .get("account")
-                .is_none_or(serde_json::Value::is_null),
-            "tool connection created a CLI account"
-        );
-
-        // Returning to the same space may recover its session invitation.
-        // Copying the displayed prompt must not mint another grant.
-        goto(
-            &browser,
-            env.tonk_web.join(&format!("space/{key}"))?.as_str(),
-        )
-        .await?;
-        wait_for_service_worker(&browser).await?;
-        click_agent_connection_action(&browser).await?;
-        await_agent_connection_ready(&browser, &key).await?;
-        let returning = copy_agent_connection_link(&browser)
-            .await
-            .context("copy returning tool link")?;
-        assert_eq!(
-            copy_agent_connection_link(&browser)
-                .await
-                .context("copy returning tool link again")?,
-            returning,
-            "copying the returning agent prompt minted another grant"
-        );
-
-        // Changing spaces replaces the whole app-owned surface. Its explicit
-        // target and copied bearer must both belong to the new space, never to
-        // the modal that was open on the previous route.
-        let second = create_space_awaiting_remote(&browser, "Second tool space", true).await?;
-        await_url_containing(&browser, &format!("/space/{second}")).await?;
-        click_agent_connection_action(&browser).await?;
-        await_agent_connection_ready(&browser, &second).await?;
-        let switched = copy_agent_connection_link(&browser)
-            .await
-            .context("copy tool link after switching spaces")?;
-        anyhow::ensure!(
-            switched != returning && switched != tool_link,
-            "space switch exposed a stale tool bearer"
-        );
-
-        browser.quit().await?;
-        Ok(())
-    }
-
-    #[cfg(feature = "connection-invites")]
-    #[dialog_common::test]
-    async fn fabb_connect_agent_receives_a_minted_invitation(env: TestEnvironment) -> Result<()> {
-        let browser = driver_with_prf(&env).await?;
-        sign_up(&browser, &env, "fabb-agent@example.com").await?;
-        let key = create_space_awaiting_remote(&browser, "FAB agent", true).await?;
-        await_url_containing(&browser, &format!("/space/{key}")).await?;
-        enter_guest(&browser).await?;
-        let open_deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            let opened = browser
-                .execute(
-                    r#"const bar = document.querySelector('tonk-fab');
-                       const agent = bar?.querySelector('tonk-agent-panel');
-                       const barClass = customElements.get('tonk-fab');
-                       const agentClass = customElements.get('tonk-agent-panel');
-                       const root = bar?.shadowRoot;
-                       if (!barClass || !agentClass || !(bar instanceof barClass) ||
-                           !(agent instanceof agentClass) ||
-                           typeof agent.__tonkReset !== 'function' ||
-                           bar.hasAttribute('data-account-required') ||
-                           agent.getAttribute('space') !== arguments[0] ||
-                           !root?.querySelector('.space') || !root?.querySelector('.agent'))
-                         return false;
-                       root.querySelector('.space').click();
-                       root.querySelector('.agent').click();
-                       return !root.querySelector('#agent-panel').hidden;"#,
-                    vec![serde_json::json!(key)],
-                )
-                .await?;
-            if opened.json() == true {
-                break;
-            }
-            anyhow::ensure!(
-                tokio::time::Instant::now() < open_deadline,
-                "FAB agent panel did not become ready to open"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
-        loop {
-            let state = browser
-                .execute(
-                    r#"const bar = document.querySelector('tonk-fab');
-                       const root = bar?.shadowRoot;
-                       return {
-                         status: root?.querySelector('.agent-status')?.textContent,
-                         copyHidden: root?.querySelector('#agent-panel .panel-copy')?.hidden,
-                         retryHidden: root?.querySelector('#agent-panel .agent-retry')?.hidden,
-                         agentSpace: bar?.querySelector('tonk-agent-panel')?.getAttribute('space'),
-                         accountRequired: bar?.hasAttribute('data-account-required')
-                       };"#,
-                    Vec::new(),
-                )
-                .await?;
-            if state.json()["copyHidden"] == false {
-                break;
-            }
-            if state.json()["retryHidden"] == false || tokio::time::Instant::now() >= deadline {
-                anyhow::bail!(
-                    "FAB agent invitation did not become ready: {}",
-                    state.json()
-                );
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-        browser.quit().await?;
-        Ok(())
-    }
-
-    /// ACCT-C14 / HANDOFF-21: an actual browser-issued bearer works after its issuing browser exits.
-    /// The test never imports browser/account signing material into the CLI.
-    #[cfg(feature = "connection-invites")]
-    #[dialog_common::test]
-    // Storybook HANDOFF-21: recover signup into the original scoped invitation.
-    async fn it_returns_from_agent_invite_signup_and_connects_the_original_space(
-        env: TestEnvironment,
-    ) -> Result<()> {
-        let browser = driver_with_prf(&env).await?;
+        sign_up(&browser, &env, "agent-setup@example.com").await?;
         goto(&browser, env.tonk_web.as_str()).await?;
-        wait_for_service_worker(&browser).await?;
-        let key = create_space_awaiting_remote(&browser, "Before signup", false).await?;
-        await_url_containing(&browser, &format!("/space/{key}")).await?;
-        let original = browser.current_url().await?;
-        enter_guest(&browser).await?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            let opened = browser
-                .execute(
-                    r#"const bar=document.querySelector('tonk-fab');
-                       const root=bar?.shadowRoot;
-                       const actions=root?.querySelector('.run');
-                       if (!bar?.hasAttribute('data-account-required') || !actions) return false;
-                       if (actions.hidden) root.querySelector('.space')?.click();
-                       const panel=root.querySelector('#agent-panel');
-                       if (panel?.hidden) root.querySelector('.agent')?.click();
-                       const gate=root.querySelector('.agent-continue');
-                       if (panel?.hidden || !gate) return false;
-                       gate.click();
-                       return true;"#,
-                    vec![],
-                )
-                .await?;
-            if opened.json() == true {
-                break;
-            }
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "agent account gate did not open"
-            );
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        browser.enter_default_frame().await?;
-        run_cluster_ceremony(&browser, "agent-recovery@example.com").await?;
-        activate_in_another_tab(&browser, &env, "agent-recovery@example.com").await?;
-        wait_for_absent(&browser, "#tonk-register").await?;
-        assert_eq!(browser.current_url().await?, original);
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
-        loop {
-            let info = get_json(&browser, &format!("/api/repository/{key}")).await?;
-            let info = successful_body("read recovered space", &info);
-            if info["remote"]["origin"].is_object() {
-                break;
-            }
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "the recovered space never attached a remote: {info}"
-            );
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        let pushed = post_json(
-            &browser,
-            &format!("/api/repository/{key}/branch/main/sync/push"),
-            serde_json::json!({}),
-        )
-        .await?;
-        successful_body("publish recovered space", &pushed);
-        click_agent_connection_action(&browser).await?;
-        await_agent_connection_ready(&browser, &key).await?;
-        let invite = copy_agent_connection_link(&browser)
-            .await
-            .context("copy recovered invitation")?;
-        let profile = tempfile::tempdir()?;
-        let output = tonk_command_in(&env, &profile)
-            .args(["join", &invite, "--name", "recovered-space"])
-            .env("TONK_CONNECTION_ORIGIN", env.tonk_web.as_str())
-            .output()
-            .await?;
-        anyhow::ensure!(
-            output.status.success(),
-            "agent import failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let registry: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(profile.path().join("spaces/spaces.json"))?)?;
-        assert!(
-            registry["spaces"]
-                .as_object()
-                .unwrap()
-                .values()
-                .any(|entry| entry["connection"]["subject"]
-                    .as_str()
-                    .is_some_and(|subject| subject.ends_with(&key)))
-        );
+        exercise_hub_agent_setup(&browser).await?;
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
         browser.quit().await?;
         Ok(())
     }
 
-    #[cfg(feature = "connection-invites")]
     async fn exercise_hub_agent_setup(browser: &WebDriver) -> Result<()> {
         enter_hub(browser).await?;
         wait_for_displayed(browser, "[data-start-toggle]")
@@ -8890,193 +7798,6 @@ pub(crate) mod tests {
             .await?;
         wait_for_displayed(browser, "[data-start-toggle][aria-expanded=false]:focus").await?;
         browser.enter_default_frame().await?;
-        Ok(())
-    }
-
-    #[cfg(feature = "connection-invites")]
-    #[dialog_common::test]
-    async fn it_connects_with_an_ordinary_bearer_after_the_issuer_closes(
-        env: TestEnvironment,
-    ) -> Result<()> {
-        let browser = driver_with_prf(&env).await?;
-        sign_up(&browser, &env, "ordinary-agent@example.com").await?;
-        let key = create_space_awaiting_remote(&browser, "Ordinary agent", true).await?;
-        await_url_containing(&browser, &format!("/space/{key}")).await?;
-        click_agent_connection_action(&browser).await?;
-        await_agent_connection_ready(&browser, &key).await?;
-        let invite = copy_agent_connection_link(&browser).await?;
-        let prompt = copy_agent_connection_prompt(&browser).await?;
-        assert!(!prompt.contains("--switch-account"));
-        assert_eq!(prompt.matches(&invite).count(), 1);
-        assert_prompt_command(&prompt, &env.tonk_web, &invite)?;
-        assert!(invite.contains("#tonk-agent-v2="));
-        browser.enter_default_frame().await?;
-        let groups = get_json(&browser, "/api/account/connections").await?;
-        let groups = successful_body("list issued connection", &groups);
-        assert_eq!(
-            groups.as_array().context("expected connection list")?.len(),
-            1
-        );
-        assert_eq!(groups[0]["confirmed"], false);
-        assert_eq!(groups[0]["targets"].as_array().unwrap().len(), 6);
-        assert!(!serde_json::to_string(groups)?.contains("tonk-agent-v"));
-        let group_id = groups[0]["id"]
-            .as_str()
-            .context("missing grant group id")?
-            .to_owned();
-        let browser_profile = std::fs::read_dir(&env.browser_profile_root)?
-            .next()
-            .context("browser profile directory missing")??
-            .path();
-        let pushed = post_json(
-            &browser,
-            &format!("/api/repository/{key}/branch/main/sync/push"),
-            serde_json::json!({}),
-        )
-        .await?;
-        successful_body("publish invitation source", &pushed);
-        assert_agent_browser_logs_redacted(&env, &browser).await?;
-        browser.quit().await?;
-
-        let profile = tempfile::tempdir()?;
-        let mut command = tonk_command_in(&env, &profile);
-        command
-            .args([
-                "join",
-                &invite,
-                "--name",
-                "ordinary-agent",
-                "--agent-name",
-                "Codex on work laptop",
-            ])
-            .env("TONK_CONNECTION_ORIGIN", env.tonk_web.as_str())
-            .kill_on_drop(true);
-        let output = tokio::time::timeout(Duration::from_secs(120), command.output())
-            .await
-            .context("scoped import timed out")??;
-        let stdout = String::from_utf8(output.stdout)?;
-        let stderr = String::from_utf8(output.stderr)?;
-        assert!(!stdout.contains(&invite) && !stderr.contains(&invite));
-        assert!(!stdout.contains("tonk-agent-v") && !stderr.contains("tonk-agent-v"));
-        assert!(output.status.success(), "scoped import failed: {stderr}");
-        assert!(stdout.contains("Agent connection confirmed"));
-        assert!(!stdout.contains("Open this URL"));
-        let registry: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(profile.path().join("spaces/spaces.json"))?)?;
-        assert!(
-            registry
-                .get("account")
-                .is_none_or(serde_json::Value::is_null)
-        );
-        let document = "attribute!: &agent-built\n  description: Built after browser shutdown\n  the: test.agent/built\n  as: text\n  cardinality: :one\n";
-        let built = run_cli(
-            &env,
-            &profile,
-            &[
-                "--space".into(),
-                "ordinary-agent".into(),
-                "eval".into(),
-                "-c".into(),
-                document.into(),
-                "--no-sync".into(),
-            ],
-        )
-        .await?;
-        assert!(built.status.success(), "{}", built.stderr);
-        let resumed = run_cli(
-            &env,
-            &profile,
-            &["--space".into(), "ordinary-agent".into(), "join".into()],
-        )
-        .await?;
-        assert!(resumed.status.success(), "{}", resumed.stderr);
-        assert!(resumed.stdout.contains("Agent connection confirmed"));
-
-        // Reopen the same browser's on-disk profile, with no live issuer process
-        // during either CLI connection. No exported passkey or root key is used.
-        let caps = env.chrome_capabilities_for_profile(&browser_profile)?;
-        let browser = WebDriver::new(env.chromedriver.as_str(), caps).await?;
-        goto(&browser, env.tonk_web.join("settings")?.as_str()).await?;
-        wait_for_service_worker(&browser).await?;
-        let pulled = post_json(
-            &browser,
-            &format!("/api/repository/{key}/branch/main/sync/pull"),
-            serde_json::json!({}),
-        )
-        .await?;
-        successful_body("read CLI setup acknowledgement", &pulled);
-        let groups = get_json(&browser, "/api/account/connections").await?;
-        let groups = successful_body("read retained grant group", &groups);
-        assert_eq!(groups[0]["id"], group_id);
-        assert_eq!(groups[0]["confirmed"], true);
-        assert_eq!(groups[0]["spaceName"], "Ordinary agent");
-        assert_eq!(groups[0]["installations"].as_array().unwrap().len(), 1);
-        assert_eq!(
-            groups[0]["installations"][0]["name"],
-            "Codex on work laptop"
-        );
-        goto(&browser, env.tonk_web.as_str()).await?;
-        exercise_hub_agent_setup(&browser).await?;
-        browser.refresh().await?;
-        exercise_hub_agent_setup(&browser).await?;
-
-        open_hub_settings(&browser, &env).await?;
-        wait_for_displayed(&browser, &format!("[data-connection-ask='{group_id}']"))
-            .await?
-            .click()
-            .await?;
-        click(&browser, &format!("[data-connection-revoke='{group_id}']")).await?;
-        wait_for_text_containing(
-            &browser,
-            "[data-connections-note]",
-            "No agent apps are connected",
-        )
-        .await?;
-        browser.enter_default_frame().await?;
-        let groups = get_json(&browser, "/api/account/connections").await?;
-        let revoked = &successful_body("read removed connection", &groups)[0];
-        assert_eq!(revoked["id"], group_id);
-        assert_eq!(revoked["status"], "revoked");
-        assert!(
-            revoked["targets"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|target| target["acknowledged"] == true)
-        );
-        goto(&browser, env.tonk_web.as_str()).await?;
-        exercise_hub_agent_setup(&browser).await?;
-        browser.refresh().await?;
-        exercise_hub_agent_setup(&browser).await?;
-
-        browser.quit().await?;
-        let denied = run_cli(
-            &env,
-            &profile,
-            &["--space".into(), "ordinary-agent".into(), "join".into()],
-        )
-        .await?;
-        assert!(!denied.status.success());
-        assert!(denied.stderr.contains("revoked"), "{}", denied.stderr);
-        assert!(!denied.stdout.contains("Agent connection confirmed"));
-        assert!(!denied.stderr.contains("account login"));
-        // Offline work continues on what this replica holds. A commit
-        // reads the leaf its write lands in, and a replica that pulled by
-        // reference holds only the leaves its own reads and writes
-        // touched; a write into any other leaf needs the remote, which
-        // has just refused this bearer. So the retained work rewrites the
-        // declaration this replica made while it was still connected: the
-        // leaf holding `&agent-built` is one this replica minted, and a
-        // `last` write there supersedes the earlier description without
-        // leaving the local archive. A declaration of a fresh attribute
-        // would land wherever its hash falls, and whether that leaf is
-        // held is a matter of the space's size, not of the bearer.
-        let retained = run_cli(&env, &profile, &[
-            "--space".into(), "ordinary-agent".into(), "eval".into(), "-c".into(),
-            "attribute!: &agent-built\n  description: Retained offline work\n  the: test.agent/built\n  as: text\n  cardinality: :one\n".into(),
-            "--no-sync".into(),
-        ]).await?;
-        assert!(retained.status.success(), "{}", retained.stderr);
         Ok(())
     }
 
@@ -9367,406 +8088,6 @@ pub(crate) mod tests {
             }
         }
 
-        Ok(())
-    }
-
-    #[cfg(feature = "connection-invites")]
-    async fn assert_agent_browser_logs_redacted(
-        env: &TestEnvironment,
-        browser: &WebDriver,
-    ) -> Result<()> {
-        if std::env::var_os("TONK_E2E_CHROME_LOG").is_none() {
-            return Ok(());
-        }
-        let endpoint = env
-            .chromedriver
-            .join(&format!("session/{}/se/log", browser.session_id()))?;
-        let logs = reqwest::Client::new()
-            .post(endpoint)
-            .json(&serde_json::json!({"type":"browser"}))
-            .send()
-            .await?
-            .error_for_status()?
-            .json::<serde_json::Value>()
-            .await?;
-        anyhow::ensure!(logs["value"].is_array(), "browser log capture unavailable");
-        anyhow::ensure!(
-            !serde_json::to_string(&logs)?.contains("tonk-agent-v"),
-            "browser logs disclosed an agent invitation"
-        );
-        Ok(())
-    }
-
-    #[cfg(feature = "connection-invites")]
-    async fn import_agent_bearer(
-        env: &TestEnvironment,
-        profile: &TempDir,
-        link: &str,
-        alias: &str,
-    ) -> Result<serde_json::Value> {
-        let directory = profile.path().join(format!("project-{alias}"));
-        std::fs::create_dir_all(&directory)?;
-        let mut command = tonk_command_in(env, profile);
-        command
-            .current_dir(&directory)
-            .args(["join", link, "--name", alias])
-            .env("TONK_CONNECTION_ORIGIN", env.tonk_web.as_str())
-            .kill_on_drop(true);
-        let output = tokio::time::timeout(Duration::from_secs(120), command.output())
-            .await
-            .context("bearer import timed out")??;
-        let stdout = String::from_utf8(output.stdout)?;
-        let stderr = String::from_utf8(output.stderr)?;
-        anyhow::ensure!(
-            !stdout.contains(link)
-                && !stderr.contains(link)
-                && !stdout.contains("tonk-agent-v")
-                && !stderr.contains("tonk-agent-v"),
-            "CLI disclosed an invitation in its output"
-        );
-        anyhow::ensure!(output.status.success(), "scoped import failed: {stderr}");
-        anyhow::ensure!(
-            stdout.contains("Agent connection confirmed"),
-            "CLI omitted confirmation"
-        );
-        Ok(serde_json::from_slice(&std::fs::read(
-            profile.path().join("spaces/spaces.json"),
-        )?)?)
-    }
-
-    #[cfg(feature = "connection-invites")]
-    #[dialog_common::test]
-    // ACCT-C14 / HANDOFF-21: multiple holders, independent groups, retained accounts.
-    async fn it_keeps_copied_agent_grants_independent_of_cli_accounts(
-        env: TestEnvironment,
-    ) -> Result<()> {
-        // Emulate a retained pre-upgrade registry without invoking the retired
-        // account-login command. Exact ambient-authority isolation is also
-        // covered by the native connection import tests.
-        let retained_profile = tempfile::tempdir()?;
-        let registry_file = retained_profile.path().join("spaces/spaces.json");
-        std::fs::create_dir_all(registry_file.parent().context("registry parent")?)?;
-        let retained = serde_json::json!({
-            "spaces": {},
-            "account": { "root": "did:key:z6MkgMn9hDxTd2saBSAouyTpPLWUmzrVTXfS1N5yB4TjJ3qL" }
-        });
-        std::fs::write(&registry_file, serde_json::to_vec(&retained)?)?;
-        let before: serde_json::Value = serde_json::from_slice(&std::fs::read(&registry_file)?)?;
-        anyhow::ensure!(
-            before["account"].is_object(),
-            "fixture has no existing CLI account"
-        );
-        let previous_profiles = std::fs::read_dir(&env.browser_profile_root)?
-            .map(|entry| entry.map(|entry| entry.path()))
-            .collect::<std::io::Result<Vec<_>>>()?;
-        let browser = driver_with_prf(&env).await?;
-        let browser_profile = std::fs::read_dir(&env.browser_profile_root)?
-            .map(|entry| entry.map(|entry| entry.path()))
-            .collect::<std::io::Result<Vec<_>>>()?
-            .into_iter()
-            .find(|path| !previous_profiles.contains(path))
-            .context("issuer profile missing")?;
-        sign_up(&browser, &env, "agent-issuer@example.com").await?;
-        let key = create_space_awaiting_remote(&browser, "Independent agents", true).await?;
-        await_url_containing(&browser, &format!("/space/{key}")).await?;
-        click_agent_connection_action(&browser).await?;
-        await_agent_connection_ready(&browser, &key).await?;
-        let first = copy_agent_connection_link(&browser)
-            .await
-            .context("copy first tool connection")?;
-        let one = poll_json(
-            &browser,
-            "/api/account/connections",
-            "first issued group",
-            |body| body.as_array().is_some_and(|rows| rows.len() == 1),
-        )
-        .await?;
-        let first_id = one[0]["id"]
-            .as_str()
-            .context("first id missing")?
-            .to_owned();
-        // A browser restart loses the worker-session bearer. Explicitly opening
-        // connect agent then creates a separate identity; a page reload does not.
-        browser.quit().await?;
-        let caps = env.chrome_capabilities_for_profile(&browser_profile)?;
-        let browser = WebDriver::new(env.chromedriver.as_str(), caps).await?;
-        goto(
-            &browser,
-            env.tonk_web.join(&format!("space/{key}"))?.as_str(),
-        )
-        .await?;
-        wait_for_service_worker(&browser).await?;
-        click_agent_connection_action(&browser).await?;
-        await_agent_connection_ready(&browser, &key).await?;
-        let second = copy_agent_connection_link(&browser)
-            .await
-            .context("copy second tool connection")?;
-        anyhow::ensure!(
-            first != second,
-            "explicit tool action reused the first bearer"
-        );
-        let two = poll_json(
-            &browser,
-            "/api/account/connections",
-            "explicit second issued group",
-            |body| body.as_array().is_some_and(|rows| rows.len() == 2),
-        )
-        .await?;
-        let sibling = two
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] != first_id)
-            .context("second group missing")?;
-        anyhow::ensure!(
-            sibling["recipient"] != one[0]["recipient"],
-            "new invite reused recipient key"
-        );
-        let sibling_id = sibling["id"]
-            .as_str()
-            .context("second id missing")?
-            .to_owned();
-        let pushed = post_json(
-            &browser,
-            &format!("/api/repository/{key}/branch/main/sync/push"),
-            serde_json::json!({}),
-        )
-        .await?;
-        successful_body("publish source", &pushed);
-        assert_agent_browser_logs_redacted(&env, &browser).await?;
-        browser.quit().await?;
-
-        let empty = tempfile::tempdir()?;
-        let first_registry = import_agent_bearer(&env, &empty, &first, "holder").await?;
-        assert!(
-            first_registry
-                .get("account")
-                .is_none_or(serde_json::Value::is_null)
-        );
-        let schema = "attribute!: &agent-title\n  description: Agent note title\n  the: test.agent/title\n  as: text\n  cardinality: :one\nconcept!: &agent-note\n  description: Agent authored note\n  with:\n    title: agent-title\nattribute!: &agent-html\n  description: Agent page body\n  the: \"text/html\"\n  as: text\n  cardinality: :many\nconcept!: &agent-page\n  description: Agent authored page\n  with:\n    body: agent-html\n";
-        for document in [
-            schema,
-            "agent-note!: &agent-note-one\n  title: Built with scoped authority\nagent-page!: &agent-page-one\n  body: '<h1>Scoped browser build</h1>'\n",
-        ] {
-            let built = run_cli(
-                &env,
-                &empty,
-                &[
-                    "--space".into(),
-                    "holder".into(),
-                    "eval".into(),
-                    "-c".into(),
-                    document.into(),
-                ],
-            )
-            .await?;
-            anyhow::ensure!(
-                built.status.success(),
-                "scoped build failed: {}",
-                built.stderr
-            );
-        }
-        let asset = empty.path().join("agent-asset.txt");
-        std::fs::write(&asset, "scoped browser blob readback")?;
-        let added = run_cli(
-            &env,
-            &empty,
-            &[
-                "--space".into(),
-                "holder".into(),
-                "blob".into(),
-                "add".into(),
-                asset.to_string_lossy().into_owned(),
-            ],
-        )
-        .await?;
-        anyhow::ensure!(
-            added.status.success(),
-            "scoped blob add failed: {}",
-            added.stderr
-        );
-        let blob = added.stdout.trim().to_owned();
-        anyhow::ensure!(
-            blob.starts_with("asset:"),
-            "blob add omitted its content reference"
-        );
-        let second_registry =
-            import_agent_bearer(&env, &retained_profile, &first, "holder").await?;
-        assert_eq!(
-            second_registry["spaces"]["holder"]["connection"],
-            first_registry["spaces"]["holder"]["connection"]
-        );
-        let sibling_registry =
-            import_agent_bearer(&env, &retained_profile, &second, "sibling").await?;
-        anyhow::ensure!(
-            sibling_registry["spaces"]["holder"]["site"]
-                != sibling_registry["spaces"]["sibling"]["site"],
-            "independent grants shared a local replica"
-        );
-        assert_eq!(sibling_registry["account"], before["account"]);
-        for (name, entry) in before["spaces"]
-            .as_object()
-            .context("prior spaces missing")?
-        {
-            assert_eq!(&sibling_registry["spaces"][name], entry);
-        }
-        let readback = run_cli(
-            &env,
-            &retained_profile,
-            &[
-                "--space".into(),
-                "holder".into(),
-                "blob".into(),
-                "cat".into(),
-                blob,
-            ],
-        )
-        .await?;
-        anyhow::ensure!(
-            readback.status.success(),
-            "blob readback failed: {}",
-            readback.stderr
-        );
-        assert_eq!(readback.stdout, "scoped browser blob readback");
-        let caps = env.chrome_capabilities_for_profile(&browser_profile)?;
-        let browser = WebDriver::new(env.chromedriver.as_str(), caps).await?;
-        goto(&browser, env.tonk_web.join("settings")?.as_str()).await?;
-        wait_for_service_worker(&browser).await?;
-        // The page-only bearer is deliberately gone after a browser restart.
-        // Existing public grant records must make a fresh invitation explicit.
-        goto(
-            &browser,
-            env.tonk_web.join(&format!("space/{key}"))?.as_str(),
-        )
-        .await?;
-        enter_guest(&browser).await?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        let surface = loop {
-            let surface = browser.execute(
-                r#"const bar=document.querySelector('tonk-fab');
-                   const agent=bar?.querySelector('tonk-agent-panel');
-                   const panel=bar?.shadowRoot?.querySelector('#agent-panel');
-                   if (!panel || typeof agent?.__tonkReset !== 'function') return null;
-                   return { hidden:panel.hidden, hasLink:!!panel.querySelector('.panel-copytext')?.textContent };"#,
-                vec![],
-            ).await?;
-            if !surface.json().is_null() {
-                break surface;
-            }
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "restarted agent panel never mounted"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        };
-        browser.enter_default_frame().await?;
-        anyhow::ensure!(
-            surface.json()["hidden"] == true && surface.json()["hasLink"] == false,
-            "restart exposed a retained agent bearer: {}",
-            surface.json()
-        );
-        let after_restart = get_json(&browser, "/api/account/connections").await?;
-        assert_eq!(
-            successful_body("restart did not issue new grants", &after_restart)
-                .as_array()
-                .unwrap()
-                .len(),
-            2
-        );
-        goto(&browser, env.tonk_web.join("settings")?.as_str()).await?;
-        let pulled = post_json(
-            &browser,
-            &format!("/api/repository/{key}/branch/main/sync/pull"),
-            serde_json::json!({}),
-        )
-        .await?;
-        successful_body("read both acknowledgements", &pulled);
-        let confirmed = get_json(&browser, "/api/account/connections").await?;
-        let confirmed = successful_body("confirmed groups", &confirmed);
-        assert!(
-            confirmed
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|row| row["confirmed"] == true)
-        );
-        let shared = confirmed
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] == first_id)
-            .unwrap();
-        assert_eq!(shared["installations"].as_array().unwrap().len(), 2);
-        assert_ne!(
-            shared["installations"][0]["id"],
-            shared["installations"][1]["id"]
-        );
-        assert_eq!(confirmed.as_array().unwrap().len(), 2);
-        goto(&browser, env.tonk_web.as_str()).await?;
-        exercise_hub_agent_setup(&browser).await?;
-        browser.refresh().await?;
-        exercise_hub_agent_setup(&browser).await?;
-        let revoked = post_json(
-            &browser,
-            &format!("/api/account/connections/{first_id}/revoke"),
-            serde_json::json!({}),
-        )
-        .await?;
-        let revoked = successful_body("revoke issued invitation", &revoked);
-        assert!(
-            revoked["targets"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|target| target["acknowledged"] == true)
-        );
-        let groups = get_json(&browser, "/api/account/connections").await?;
-        let sibling = successful_body("sibling remains active", &groups)
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] == sibling_id)
-            .context("sibling disappeared")?;
-        assert!(
-            sibling["targets"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|target| target["acknowledged"] == false)
-        );
-        browser.refresh().await?;
-        exercise_hub_agent_setup(&browser).await?;
-        browser.quit().await?;
-        for holder in [&empty, &retained_profile] {
-            let denied = run_cli(
-                &env,
-                holder,
-                &["--space".into(), "holder".into(), "join".into()],
-            )
-            .await?;
-            anyhow::ensure!(
-                !denied.status.success() && denied.stderr.contains("revoked"),
-                "revoked holder was not denied"
-            );
-            anyhow::ensure!(
-                !denied.stdout.contains("Agent connection confirmed")
-                    && !denied.stderr.contains("account login"),
-                "revoked holder confirmed or requested fallback"
-            );
-        }
-        let survives = run_cli(
-            &env,
-            &retained_profile,
-            &["--space".into(), "sibling".into(), "join".into()],
-        )
-        .await?;
-        anyhow::ensure!(
-            survives.status.success(),
-            "independent invitation was revoked: {}",
-            survives.stderr
-        );
-        let after: serde_json::Value = serde_json::from_slice(&std::fs::read(&registry_file)?)?;
-        assert_eq!(after["account"], before["account"]);
         Ok(())
     }
 
@@ -11475,9 +9796,9 @@ pub(crate) mod tests {
     }
 
     /// What a page shows of a space, read where a person reads it: the
-    /// bar's name and its half-filled observer's sync disc in the guest
-    /// frame, its publication actions, and the absent-space wall. Each element is measured, so
-    /// "shown" means laid out and not hidden, not merely present.
+    /// line's space name and role in the guest frame, and the private wall.
+    /// Each element is measured, so "shown" means laid out and not hidden,
+    /// not merely present.
     async fn space_page_state(driver: &WebDriver) -> Result<serde_json::Value> {
         enter_guest(driver).await?;
         let state = driver
@@ -11490,19 +9811,13 @@ pub(crate) mod tests {
                     return box.width > 0 && box.height > 0
                         && style.display !== 'none' && style.visibility !== 'hidden';
                 };
-                const bar = document.querySelector('tonk-fab');
-                const root = bar?.shadowRoot;
+                const path = document.querySelector('space-line > footer.tonk-path');
                 const wall = [...document.querySelectorAll('.space-private .fabb-task-title')]
                     .find((heading) => heading.textContent.includes('private'));
                 return {
-                    name: (root?.querySelector('.space .n')?.textContent || '').trim(),
-                    observer: !!bar?.hasAttribute('data-observer'),
-                    observing: shown(root?.querySelector('.fab .disc.observing')),
-                    published: !!bar?.hasAttribute('data-published'),
-                    publish: shown(root?.querySelector('.publish')),
-                    unpublish: shown(root?.querySelector('.unpublish')),
-                    share: shown(root?.querySelector('.share')),
-                    home: shown(root?.querySelector('.home')),
+                    name: (path?.querySelector('[data-step="space"] .tonk-path-t')?.textContent || '').trim(),
+                    role: (path?.querySelector('.tonk-role')?.textContent || '').trim(),
+                    line: shown(path),
                     private: shown(wall),
                 };
                 "#,
@@ -11536,99 +9851,91 @@ pub(crate) mod tests {
         }
     }
 
-    /// Press one of the bar's publication actions (`publish` or
-    /// `unpublish`) once the bar shows it.
-    async fn click_publication_action(driver: &WebDriver, action: &str) -> Result<()> {
-        await_space_page(driver, &format!("the bar offers `{action}`"), |state| {
-            state[action] == true
-        })
-        .await?;
-        enter_guest(driver).await?;
-        driver
-            .execute(
-                "document.querySelector('tonk-fab').shadowRoot.querySelector('.' + arguments[0]).click();",
-                vec![serde_json::json!(action)],
+    /// Make a space public (`publish`) or private again, as the hub's
+    /// palette does: the `space/publish` or `space/unpublish` transient on
+    /// the profile branch, which the worker runs post-commit. A space has no
+    /// actions of its own in a browser; Tonk draws only its line there.
+    async fn set_publication(driver: &WebDriver, subject: &str, publish: bool) -> Result<()> {
+        let (verb, description) = if publish {
+            ("publish", "Make a space readable by anyone.")
+        } else {
+            ("unpublish", "Make a published space private again.")
+        };
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs_f64()
+            * 1000.0;
+        let branch = active_branch(driver).await?;
+        successful_body(
+            &format!("dispatch space/{verb}"),
+            &post_json(
+                driver,
+                &format!("/api/repository/profile:tonk/branch/{branch}/transact"),
+                serde_json::json!({
+                    "claims": [{
+                        "op": "assert",
+                        "application": {
+                            "predicate": {
+                                "kind": "transient",
+                                "concept": {
+                                    "description": description,
+                                    "with": {
+                                        "space": { "the": format!("xyz.tonk.{verb}/space"), "cardinality": "one", "as": "Entity" },
+                                        "time": { "the": format!("xyz.tonk.{verb}/time"), "cardinality": "one", "as": "float:64" }
+                                    }
+                                }
+                            },
+                            "parameters": { "space": subject, "time": time }
+                        }
+                    }]
+                }),
             )
-            .await?;
-        driver.enter_default_frame().await?;
+            .await?,
+        );
         Ok(())
     }
 
-    /// Say `said` in the bar's command palette and run its top suggestion,
-    /// as a person does: open the command line, type, wait for a
-    /// suggestion that runs as it is, press Enter.
-    async fn run_in_palette(driver: &WebDriver, said: &str) -> Result<()> {
-        enter_guest(driver).await?;
-        driver
-            .execute(
-                r#"
-                const palette = document.querySelector('tonk-fab command-palette');
-                if (!palette.closest('tonk-fab').hasAttribute('commanding')) palette.summon();
-                palette.__input.value = arguments[0];
-                palette.__input.dispatchEvent(new Event('input', { bubbles: true }));
-                "#,
-                vec![serde_json::json!(said)],
+    /// Whether a space is published: the invitations on its branch recorded
+    /// with kind `public`, the same question the bar used to ask.
+    async fn await_published(driver: &WebDriver, key: &str, published: bool) -> Result<()> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            let rows = post_json(
+                driver,
+                &format!("/api/repository/{key}/branch/main/query"),
+                serde_json::json!({
+                    "predicate": { "with": { "kind": {
+                        "the": "xyz.tonk.invitation-execution/kind", "as": "Text", "cardinality": "one"
+                    } } },
+                    "terms": { "this": { "?": { "name": "this" } }, "kind": "public" }
+                }),
             )
             .await?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        let mut last;
-        loop {
-            last = driver
-                .execute(
-                    r#"
-                    const palette = document.querySelector('tonk-fab command-palette');
-                    return (palette.__proposals || []).map((proposal) => ({
-                        text: (proposal.display || []).map((part) => part.text).join(' '),
-                        runs: !!proposal.claim,
-                    }));
-                    "#,
-                    Vec::new(),
-                )
-                .await?
-                .json()
-                .clone();
-            let top = &last[0];
-            if top["runs"] == true
-                && top["text"]
-                    .as_str()
-                    .is_some_and(|text| text.starts_with(said))
-            {
-                break;
+            let now = successful_body("read the space's publication", &rows)
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty());
+            if now == published {
+                return Ok(());
             }
-            if tokio::time::Instant::now() >= deadline {
-                driver.enter_default_frame().await?;
-                return Err(anyhow!(
-                    "the palette never offered {said:?} as runnable; it offered {last}"
-                ));
-            }
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                "the space never became {}",
+                if published { "public" } else { "private" }
+            );
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        driver
-            .execute(
-                r#"
-                const palette = document.querySelector('tonk-fab command-palette');
-                palette.__input.dispatchEvent(
-                    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-                "#,
-                Vec::new(),
-            )
-            .await?;
-        driver.enter_default_frame().await?;
-        Ok(())
     }
 
     /// A published space opens for anyone from its address, as an
     /// observer, and an unpublished one does not.
     ///
-    /// The whole path a person takes, asserted on what each one sees:
-    /// the owner makes the space public from the bar; a visitor with no
-    /// invite and no passkey opens `/space/{did}` and the page claims the
-    /// space's public ticket, replicates the space, and shows it by name
-    /// with its sync disc half filled (it observes, syncing nothing of its
-    /// own) and no share link (a reader cannot mint one). The visitor opens
-    /// the address percent-encoded, as a normalizing deployment redirects
-    /// it. The owner, a member, never sees the observer's disc. Once the owner makes the space private again, from the
-    /// command palette, the next visitor gets the private wall.
+    /// The owner makes the space public as the hub's palette does; a visitor
+    /// with no invite and no passkey opens `/space/{did}` and the page claims
+    /// the space's public ticket, replicates the space, and shows it by name
+    /// in Tonk's line with the role `read`. The visitor opens the address
+    /// percent-encoded, as a normalizing deployment redirects it. The owner
+    /// reads its own role. Once the owner makes the space private again, the
+    /// next visitor gets the private wall.
     #[dialog_common::test]
     async fn it_opens_a_published_space_to_a_visitor_as_an_observer(
         env: TestEnvironment,
@@ -11655,22 +9962,15 @@ pub(crate) mod tests {
             .context("the space has no subject")?
             .to_owned();
 
-        open_space_actions(&owner).await?;
-        click_publication_action(&owner, "publish").await?;
-        // Pressing an action closes the menu; the stamp is what the click
-        // changed, and the menu, reopened, offers the way back.
-        let published = await_space_page(&owner, "the owner's bar knows it public", |state| {
-            state["published"] == true
+        set_publication(&owner, &subject, true).await?;
+        await_published(&owner, &key, true).await?;
+        let owned = await_space_page(&owner, "the owner's line says its role", |state| {
+            state["role"].as_str().is_some_and(|role| !role.is_empty())
         })
         .await?;
-        open_space_actions(&owner).await?;
-        await_space_page(&owner, "the owner is offered to make it private", |state| {
-            state["unpublish"] == true && state["publish"] == false
-        })
-        .await?;
-        assert_eq!(
-            published["observing"], false,
-            "the owner is a member, not an observer: {published}"
+        assert_ne!(
+            owned["role"], "read",
+            "the owner is a member, not an observer: {owned}"
         );
 
         // A visitor: a fresh browser, no account, no invite. Only the
@@ -11690,7 +9990,7 @@ pub(crate) mod tests {
             .execute("window.__tonkVisitorDocument = true;", Vec::new())
             .await?;
         let observed = await_space_page(&visitor, "the visitor sees the space", |state| {
-            state["name"] == "Open Garden" && state["observing"] == true
+            state["name"] == "Open Garden" && state["role"] == "read"
         })
         .await?;
         assert_eq!(
@@ -11714,31 +10014,10 @@ pub(crate) mod tests {
             Some(true),
             "the visitor's page rendered the space by loading again"
         );
-        visitor.enter_default_frame().await?;
-        open_space_actions(&visitor).await?;
-        // The menu is open (its home action shows), so what is missing from
-        // it is left out, not merely folded away.
-        let offered = await_space_page(&visitor, "the visitor's menu opens", |state| {
-            state["home"] == true
-        })
-        .await?;
-        assert_eq!(
-            offered["share"], false,
-            "an observer is not offered a share link it cannot mint: {offered}"
-        );
-        assert_eq!(
-            offered["unpublish"], false,
-            "an observer is not offered to make the space private: {offered}"
-        );
 
         // The owner takes it back.
-        // Made private again from the command palette, on the space's own
-        // page: the palette names the space it is open on.
-        run_in_palette(&owner, "make space private").await?;
-        await_space_page(&owner, "the owner's bar knows it private", |state| {
-            state["published"] == false
-        })
-        .await?;
+        set_publication(&owner, &subject, false).await?;
+        await_published(&owner, &key, false).await?;
 
         let latecomer = env.blank_driver().await?;
         goto(&latecomer, address.as_str()).await?;
@@ -11748,8 +10027,8 @@ pub(crate) mod tests {
             })
             .await?;
         assert_eq!(
-            refused["observing"], false,
-            "nothing opens for the latecomer: {refused}"
+            refused["line"], false,
+            "nothing opens for the latecomer, the line included: {refused}"
         );
 
         latecomer.quit().await?;
@@ -11867,26 +10146,6 @@ pub(crate) mod tests {
         .await?;
         successful_body("legacy attach", &attached);
         Ok(())
-    }
-
-    /// Poll a JSON GET until `accept` says the body is what we wait for.
-    async fn poll_json(
-        driver: &WebDriver,
-        path: &str,
-        what: &str,
-        accept: impl Fn(&serde_json::Value) -> bool,
-    ) -> Result<serde_json::Value> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-        loop {
-            let response = get_json(driver, path).await?;
-            if response.get("error").is_none() && accept(&response["body"]) {
-                return Ok(response["body"].clone());
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return Err(anyhow!("timed out waiting for {what}: {response}"));
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
     }
 
     /// A device linked before the account published an encryption key

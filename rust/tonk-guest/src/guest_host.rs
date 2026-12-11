@@ -96,6 +96,10 @@ enum Intent {
     Open(String),
     /// A new tab that must leave its opener in place and isolated.
     OpenIsolated(String),
+    /// The hub, in the tab named [`HUB_TAB`]: Tonk's line's logotype. The
+    /// host opens it there, so going back to the hub from several spaces
+    /// never piles up hubs.
+    OpenHub(String),
     /// A fragment link, carrying the part after the `#`. Cancelled and
     /// scrolled HERE — see [`classify_click`] for why it is neither native nor
     /// relayed.
@@ -125,6 +129,10 @@ fn make_nav_listener(relay: impl Fn(&str, &str) + 'static) -> Listener {
         Intent::OpenIsolated(href) => {
             event.prevent_default();
             relay("openIsolated", &href);
+        }
+        Intent::OpenHub(href) => {
+            event.prevent_default();
+            relay("openHub", &href);
         }
         Intent::Fragment(fragment) => {
             event.prevent_default();
@@ -254,7 +262,15 @@ fn classify_click(event: &Event) -> Intent {
     // in-app; different → external.
     let in_app = link_origin().is_some_and(|origin| url.origin() == origin);
 
-    if in_app && !wants_new_tab {
+    let to_hub = anchor
+        .get_attribute("target")
+        .is_some_and(|target| target == HUB_TAB);
+    if in_app && to_hub && !wants_new_tab {
+        let mut path = url.pathname();
+        path.push_str(&url.search());
+        path.push_str(&url.hash());
+        Intent::OpenHub(path)
+    } else if in_app && !wants_new_tab {
         // Relay the guest-world path (the host re-maps it to the real route).
         let mut path = url.pathname();
         path.push_str(&url.search());
@@ -271,6 +287,10 @@ fn classify_click(event: &Event) -> Intent {
         Intent::Open(resolved)
     }
 }
+
+/// The name of the hub's own tab. A link that targets it opens the hub there
+/// rather than in this tab, whichever tab that is.
+const HUB_TAB: &str = "tonk-hub";
 
 /// The origin a link in this guest is judged against.
 ///
@@ -749,6 +769,46 @@ mod tests {
                 "{href} addresses the host origin and should navigate in place"
             );
         }
+    }
+
+    /// Tonk's line's logotype targets the hub's own tab: the host opens the
+    /// hub there instead of moving the space's tab. A modifier still asks for
+    /// a new tab, and off-origin the target names nothing of ours.
+    #[dialog_common::test]
+    async fn it_opens_a_link_to_the_hub_in_the_hub_tab() {
+        set_profile_context();
+        assert_eq!(
+            classify_in_context(
+                anchor(&[("href", "/"), ("target", "tonk-hub")]).unchecked_ref(),
+                &Click::plain(),
+            ),
+            Intent::OpenHub("/".to_owned()),
+        );
+        let relayed = relay(
+            anchor(&[("href", "/"), ("target", "tonk-hub")]).unchecked_ref(),
+            &Click::plain(),
+        );
+        assert_eq!(relayed.call, Some(("openHub".to_owned(), "/".to_owned())));
+        assert!(relayed.cancelled, "the guest must not follow the link too");
+        set_profile_context();
+        assert!(matches!(
+            classify_in_context(
+                anchor(&[("href", "/"), ("target", "tonk-hub")]).unchecked_ref(),
+                &Click {
+                    meta: true,
+                    ..Click::plain()
+                },
+            ),
+            Intent::Open(_)
+        ));
+        assert!(matches!(
+            classify_in_context(
+                anchor(&[("href", "https://example.test/"), ("target", "tonk-hub")])
+                    .unchecked_ref(),
+                &Click::plain(),
+            ),
+            Intent::Open(_)
+        ));
     }
 
     /// The fallback is the REAL origin, not "anything goes": an off-origin
