@@ -25,7 +25,9 @@ async fn report_to(tonk: &TonkState, entity: &str, ceremony: &str, state: &str, 
     };
     // The successful authorization detail is a callback carrying a grant.
     // It belongs in the response, never in diagnostic logs.
-    if ceremony == ceremony::AUTHORIZE_DEVICE && state == ceremony_state::DONE {
+    if (ceremony == ceremony::AUTHORIZE_DEVICE && state == ceremony_state::DONE)
+        || (ceremony == ceremony::AUTHORIZE_AGENT && detail.contains("lend."))
+    {
         log!("{ceremony}: {state}");
     } else {
         log!("{ceremony}: {state} {detail}");

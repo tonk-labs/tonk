@@ -152,6 +152,93 @@ test('a new account can approve an agent with only its own space', async (t) => 
   assert.deepEqual(result.structuredContent.spaces.map(space => space.home), [true]);
 });
 
+test('a person can add one guest space and defer the rest across reload', async (t) => {
+  const person = await launch();
+  t.after(() => person.close());
+  const page = person.page;
+  const spaceName = 'Add from browser ' + run;
+  const keep = 'Keep on browser ' + run;
+  await createSpace(page, { origin, name: spaceName });
+  await createSpace(page, { origin, name: keep });
+  const mail = inbox({ run: 'picker-' + run, base: process.env.TONK_E2E_CAPTURED_EMAILS || origin });
+  await signUp(page, { origin, address: mail.address, inbox: mail });
+  await boot(page, origin);
+  const hub = page.frameLocator('tonk-site > iframe');
+  const picker = hub.locator('[data-browser-spaces]');
+  await picker.getByRole('button', { name: 'Add ' + spaceName, exact: true }).click({ timeout: 60_000 });
+  await picker.getByRole('button', { name: 'Add ' + keep, exact: true }).waitFor();
+  await picker.getByRole('button', { name: 'not now' }).click();
+  await picker.waitFor({ state: 'hidden' });
+  await boot(page, origin);
+  assert.equal(await page.evaluate(async () => (await (await fetch('/api/profile')).json()).browser_spaces ?? null), null);
+  await syncedSpaces(page, [spaceName]);
+});
+
+test('a view link lends one space to the existing agent after a matching-code approval', async (t) => {
+  const person = await launch();
+  t.after(() => person.close());
+  const page = person.page;
+  const spaceName = 'Lending ' + run;
+  const mail = inbox({ run: 'lend-' + run, base: process.env.TONK_E2E_CAPTURED_EMAILS || origin });
+  await signUp(page, { origin, address: mail.address, inbox: mail });
+  const name = 'ChatGPT lending ' + run;
+  const token = await authorize(person, { name, grants: {}, expectEmpty: true });
+  const client = new Client({ name: 'lend-test', version: '1' });
+  t.after(() => client.close());
+  await client.connect(new StreamableHTTPClientTransport(endpoint, {
+    requestInit: { headers: { authorization: `Bearer ${token}` } },
+  }));
+  await createSpace(page, { origin, name: spaceName });
+  const hub = page.frameLocator('tonk-site > iframe');
+  const { [spaceName]: space } = await syncedSpaces(page, [spaceName]);
+  const granted = async () => (await client.callTool({ name: 'tonk_list_spaces', arguments: {} })).structuredContent.spaces;
+  assert.equal((await granted()).length, 1);
+  const result = await client.callTool({
+    name: 'tonk_request_view_access',
+    arguments: { url: `${origin}/space/${space}/notebook`, access: 'write' },
+  });
+  assert.notEqual(result.isError, true);
+  const { code, open_tonk } = result.structuredContent;
+  await page.goto(open_tonk);
+  const panel = hub.locator('[data-agent-panel="lend"]').first();
+  await panel.waitFor({ timeout: 60_000 });
+  assert.equal(await panel.locator('[data-lend-code]').innerText(), code);
+  assert.equal(await panel.locator('[data-lend-agent]').innerText(), name);
+  assert.equal(await panel.locator('[data-lend-space]').innerText(), spaceName);
+  await panel.getByRole('radiogroup').getByText('read', { exact: true }).click();
+  assert.equal(await panel.getByRole('radio', { name: 'read', exact: true }).isChecked(), true);
+  // Simulate dismissing the OS prompt once, then use the real virtual passkey on retry.
+  await page.evaluate(() => {
+    const credentials = navigator.credentials;
+    const get = credentials.get.bind(credentials);
+    credentials.get = () => {
+      credentials.get = get;
+      return Promise.reject(new DOMException('User cancelled', 'NotAllowedError'));
+    };
+  });
+  const allow = hub.getByRole('button', { name: 'allow read access' });
+  await allow.click();
+  await panel.getByText('Passkey cancelled. You can try again.').waitFor();
+  assert.equal((await granted()).length, 1);
+  await allow.click();
+  const receipt = hub.locator('[data-lent-receipt]').filter({ hasText: spaceName });
+  const problem = hub.locator('[data-agent-error]:visible, [data-lend-status]:visible').filter({ hasText: /.+/ });
+  await receipt.or(problem).first().waitFor({ timeout: 120_000 }).catch(async error => {
+    const step = await hub.locator('[data-agent-approval]').getAttribute('data-agent-step');
+    throw new Error(`Lending stopped on the ${step} step`, { cause: error });
+  });
+  if (await problem.count()) assert.fail(await problem.first().innerText());
+  const lent = (await granted()).find(row => row.subject === space || row.space === space);
+  assert.equal(lent?.access, 'read', 'the existing agent receives only the chosen role');
+  assert.equal(lent.canShare ?? false, false);
+  const read = await client.callTool({ name: 'tonk_query', arguments: { space, document: 'concept:\n' } });
+  assert.notEqual(read.isError, true);
+  const write = await client.callTool({ name: 'tonk_evaluate', arguments: { space, document: NOTE } });
+  assert.equal(write.isError, true, 'the chosen read grant refuses a write');
+  const handle = new URL(open_tonk).searchParams.get('request');
+  assert.equal((await page.request.post(new URL('/mcp/lend/' + handle, origin).href)).status(), 410);
+});
+
 test('the hosted agent connects, is approved, and reads and writes spaces', async (t) => {
   const mail = inbox({ run, base: process.env.TONK_E2E_CAPTURED_EMAILS || origin });
   let elsewhere;

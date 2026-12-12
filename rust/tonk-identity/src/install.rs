@@ -457,6 +457,43 @@ pub fn install() {
     };
     let identity = Object::new();
 
+    let recover = Closure::<dyn FnMut(JsValue) -> Promise>::new(|input: JsValue| {
+        future_to_promise(async move {
+            let endpoint = string_property(&input, "endpoint")?;
+            let account = string_property(&input, "account")?
+                .parse()
+                .map_err(|_| JsValue::from_str("Invalid account"))?;
+            let space = string_property(&input, "space")?
+                .parse()
+                .map_err(|_| JsValue::from_str("Invalid space"))?;
+            let target = string_property(&input, "target")?;
+            let credential = credential_id_property(&input)?;
+            let encoded = js_sys::JSON::stringify(&Reflect::get(&input, &"backup".into())?)?
+                .as_string()
+                .ok_or_else(|| JsValue::from_str("Missing passlink backup"))?;
+            let backup = serde_json::from_str(&encoded)
+                .map_err(|_| JsValue::from_str("Invalid passlink backup"))?;
+            let url = crate::ceremony::recover_passlink(
+                &endpoint,
+                credential.as_deref(),
+                &account,
+                &space,
+                &target,
+                &backup,
+            )
+            .await
+            .map_err(js_error)?;
+            Ok(JsValue::from_str(url.as_str()))
+        })
+    });
+    Reflect::set(
+        &identity,
+        &"recoverPasslink".into(),
+        recover.as_ref().unchecked_ref(),
+    )
+    .expect("new identity object");
+    recover.forget();
+
     let publish_encryption_key = Closure::<dyn FnMut(JsValue) -> Promise>::new(|input: JsValue| {
         future_to_promise(publish_encryption_key(input))
     });

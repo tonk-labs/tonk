@@ -25,7 +25,10 @@ function fixture(answers) {
   };
   const self = {
     isConnected: true,
-    getAttribute: () => 'contacts',
+    closest: () => null,
+    collection: 'contacts',
+    getAttribute() { return this.collection; },
+    setAttribute(_name, value) { this.collection = value; },
     querySelector: selector => selector === '[data-contacts-status]' ? status
       : selector === '[data-contacts-list]' ? list : null,
     agents: async () => {},

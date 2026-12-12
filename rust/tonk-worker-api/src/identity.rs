@@ -271,6 +271,9 @@ pub struct DeviceLink {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountCreation {
+    /// The space whose page opened signup, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
     /// Chosen during signup, committed before enrollment sends the email.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,

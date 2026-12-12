@@ -11,6 +11,13 @@ use wasm_bindgen::{JsCast, prelude::*};
 const READINESS_FAILURE_MESSAGE: &str = "Tonk couldn’t start. Your local data is safe. Reload the page. If it keeps happening, check your connection or try another browser.";
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[wasm_bindgen(module = "/assets/passlink-copy.mjs")]
+extern "C" {
+    #[wasm_bindgen(js_name = installPasslinkCopy)]
+    fn install_passlink_copy(window: &web_sys::Window);
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[wasm_bindgen(main)]
 async fn main() {
     // Diagnostics must remain available even when worker/Wasm startup fails.
@@ -50,6 +57,9 @@ async fn main() {
     // presence of `window.tonk` to detect a portal guest, and the top
     // page must never look like one.
     tonk_identity::install();
+    if let Some(window) = web_sys::window() {
+        install_passlink_copy(&window);
+    }
     tonk_ui::custody_relay::install();
     // A guest asking to register raises the dialog here, in the only
     // document that can run the ceremony.

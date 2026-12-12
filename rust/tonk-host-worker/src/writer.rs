@@ -195,6 +195,20 @@ impl DurableObject for SpaceWriterObject {
     }
 
     async fn fetch(&self, request: worker::Request) -> worker::Result<worker::Response> {
+        if request.url()?.host_str() == Some("lend.invalid") {
+            let _guard = self.creation_update.lock().await;
+            let storage = self.state.storage();
+            if storage.get::<bool>("lend-consumed").await?.unwrap_or(false) {
+                return worker::Response::error("Already answered", 410);
+            }
+            if request.method() == worker::Method::Post {
+                storage
+                    .set_alarm(std::time::Duration::from_secs(610))
+                    .await?;
+                storage.put("lend-consumed", true).await?;
+            }
+            return worker::Response::empty();
+        }
         self.in_flight.set(self.in_flight.get() + 1);
         let began = js_sys::Date::now();
         let path = request.path();
@@ -224,6 +238,16 @@ impl DurableObject for SpaceWriterObject {
             // From an alarm, so the reset fails no request: this one is
             // answered first.
             if let Err(error) = self.state.storage().set_alarm(0).await {
+                if self
+                    .state
+                    .storage()
+                    .get::<bool>("lend-consumed")
+                    .await?
+                    .unwrap_or(false)
+                {
+                    self.state.storage().delete_all().await?;
+                    return worker::Response::empty();
+                }
                 self.recycling.set(false);
                 worker::console_error!("space writer: no recycle alarm: {error}");
             }

@@ -1064,6 +1064,11 @@ fn followed(intent: &tonk_worker_api::CustodyIntent) -> Option<&'static str> {
         // `allow whole account` again (gooey task-page.html, the device
         // step's cancel), so no card goes over it.
         tonk_worker_api::CustodyIntent::AuthorizeDevice(_) => Some("authorize-device"),
+        tonk_worker_api::CustodyIntent::AuthorizeAgent(agent)
+            if agent.request.starts_with("lend.") =>
+        {
+            Some("authorize-agent")
+        }
         _ => None,
     }
 }
@@ -1108,6 +1113,11 @@ fn report_ended(intent: &tonk_worker_api::CustodyIntent, error: &CeremonyError) 
 /// without its work, so its row says so instead of waiting for a passkey
 /// forever. Only the ceremonies that report their outcome on that row.
 fn report_outcome(intent: &tonk_worker_api::CustodyIntent, outcome: &str) -> bool {
+    // The worker reports lending failures itself. Only dismissal originates in the page.
+    if matches!(intent, tonk_worker_api::CustodyIntent::AuthorizeAgent(_)) && outcome != "cancelled"
+    {
+        return false;
+    }
     let Some(ceremony) = followed(intent) else {
         return false;
     };
@@ -1126,6 +1136,9 @@ fn report_outcome(intent: &tonk_worker_api::CustodyIntent, outcome: &str) -> boo
         && let Ok(authorization) = serde_json::to_string(authorization)
     {
         let _ = js_sys::Reflect::set(&message, &"authorization".into(), &authorization.into());
+    }
+    if let tonk_worker_api::CustodyIntent::AuthorizeAgent(agent) = intent {
+        let _ = js_sys::Reflect::set(&message, &"request".into(), &agent.request.as_str().into());
     }
     controller.post_message(&message).is_ok()
 }

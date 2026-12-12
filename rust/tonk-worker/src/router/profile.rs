@@ -566,6 +566,9 @@ pub struct ProfileInfo {
     /// The member's effective display name (override, else petname).
     /// Lets the shell read identity without going through a space branch.
     pub display_name: String,
+    /// Spaces still held by the guest workspace on this device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_spaces: Option<super::browser_spaces::BrowserOffer>,
 }
 
 /// Handler for `GET /api/profile`.
@@ -676,6 +679,7 @@ pub async fn get_profile(
         profile,
         space,
         display_name,
+        browser_spaces: super::browser_spaces::listed(&tonk).await?,
     }))
 }
 

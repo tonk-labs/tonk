@@ -65,6 +65,7 @@ mod output;
 #[path = "../../../../tonk-cli/src/guide.rs"]
 #[allow(dead_code)]
 mod guide;
+mod lending;
 
 /// The shared tool catalog every Tonk MCP host describes its tools from.
 const CATALOG: &str = include_str!("../../../../../mcp/tools.json");
@@ -461,6 +462,7 @@ impl<W: Writers> McpEndpoint<'_, W> {
                 tools.extend(super::view::tools());
                 tools.extend(super::creation::tools());
                 tools.extend(super::join::tools());
+                tools.push(lending::tool());
                 tools.extend(super::propose::tools());
                 Ok(json!({ "tools": tools }))
             }
@@ -704,6 +706,12 @@ impl<W: Writers> McpEndpoint<'_, W> {
                 }
                 answer
             }
+            lending::TOOL => self.key.request_view(
+                verified.agent(),
+                self.origin,
+                arguments,
+                dialog_ucan_core::time::Timestamp::now().to_unix() as i64,
+            ),
             super::propose::SHARE => self.share_link(arguments, verified, bearer, call).await,
             super::propose::LEAVE => {
                 self.leave_space(arguments, verified, bearer, session, call)

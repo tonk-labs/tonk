@@ -128,7 +128,7 @@ bindings), and I08 (timeout reconciliation). Significant rewrite tasks stay sepa
 
 - Preserve 12-word recovery without an email address. A packaged Chrome test created a recovery phrase and used it to sign in from a fresh browser.
 - New remotely shared spaces should automatically receive a non-expiring write passlink. Local-only creation is outside that requirement.
-- Each minted view URL must have its own revocation identity. Removing one must leave separately minted URLs for the same view usable. Opening a view link alone grants no write access.
+- A view link is the ordinary address of a view. Copying it leaves access unchanged. Passlinks grant access and each has its own durable revocation target. Recovering the full bearer URL for later copying is tracked separately in H04.
 - Giving an agent a passlink should join it directly within the authority conveyed by the link and show a receipt with Leave. Signed-out access must be scoped to the chat.
 - ChatGPT is the first acceptance host for signed-out guest joins. Its tool calls can carry an anonymized conversation identifier in `_meta["openai/session"]`. The MCP transport session is distinct. End-to-end acceptance requires granting a space in one real chat, proving a second chat cannot read or write it, and showing Leave drops the first chat's access. Host authentication and chat correlation are separate requirements. See the [ChatGPT tool metadata reference](https://developers.openai.com/plugins/reference) and [MCP client authentication guidance](https://developers.openai.com/plugins/build/auth).
 - Defer choosing a desktop destination for saved chats and address-book entries. The desktop migration that would displace those records remains open.
@@ -379,14 +379,10 @@ stay as it is; a significant rewrite is not presumed necessary in that case.
   local-only/unactivated spaces explicitly; do not silently add remote sharing.
   Depends on H04 and the access contract in D05.
 
-- [ ] **H06 — Reconcile managed view links with copied view addresses. P1, L, Mismatch.**
-  Gooey: HUB lists passlinks and views together, each with copy/remove; a view
-  grants no access. Main: `space-links.copy-view` copies a concrete route;
-  `rows` lists invitations and agent connections rather than saved view links.
-  Decide whether a view link is a managed record or just a URL, and how it relates
-  to existing publication. Then implement consistent list/create/remove behavior.
-  Accept that sharing a view address cannot silently grant write access, and that
-  removal promises only the access/URL effect the backend can enforce. Depends on D05.
+- [x] **H06 — Copy the ordinary view address. Resolved by product decision.**
+  The hub copies the selected view’s route. Recipients use existing access or
+  the space’s public observer access. The mock’s remove action for a view is
+  intentionally omitted. Individual revocation applies to passlinks.
 
 - [ ] **H07 — Complete hub undo instead of just showing receipts. P1, L, Gap.**
   Gooey: HUB receipts for create, duplicate, rename, name changes and link changes
@@ -717,3 +713,11 @@ checking off the audit. Each implementation task needs its acceptance evidence.
 - These tests protect current behavior, including deliberate divergences. Passing
   is not proof of Gooey parity. No full Rust build, browser flow, native desktop
   session, real email send or external agent-host session was run for this audit.
+
+
+### December 1 implementation checkpoints on the directory PR
+
+- **Hub overview.** The hub lists the active account, OAuth agents and ordinary agent connections. The packaged browser test counted an ordinary connection after connecting and reloading, then removed the last connection and checked the overview again.
+- **Per-space people and roles (H03).** The hub shows the device’s read, write or share role and counts distinct signed-in accounts recorded on the space’s existing roster. Creation, writable joins and guest-space adoption classify roster entries. Older entries without an identity classification leave the total unknown or show a lower bound when some accounts are known. Read-only joins cannot publish a roster entry. The label describes roster membership; it does not promise a complete list of valid grant holders. There is no access-service schema or API change.
+- **Guest spaces at sign-in (A01).** The hub offers individual spaces, add all and not now. Packaged Chrome tests selected a guest space on first sign-in and on returning through another deployment, then pushed it to the account's deployment. A separate browser test added one of two guest spaces, deferred the other and reloaded. Worker tests cover preservation of read-only authority and retirement of the source after its last space moves.
+- **View-link lending (I03).** The hosted MCP tool `tonk_request_view_access` creates a ten-minute, origin-bound request for one agent and one space. The approval page names both, shows the matching code, and offers read or write within the person's delegatable authority. The existing passkey grant flow publishes the chosen role to the agent's space. The browser and MCP test exercises dismissal, retry, a read receipt, a successful query, a refused write and single-use redemption. These checks passed on the packaged UI with a local hosted MCP worker, an MCP SDK client and a Chromium virtual passkey. A second run chose write and successfully edited the space without sharing authority. The live ChatGPT interface remains untested.

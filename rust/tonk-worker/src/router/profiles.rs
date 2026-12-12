@@ -48,6 +48,7 @@ pub(crate) enum AccountProfileDisposition {
 pub(crate) struct AccountProfileGuard {
     tonk: crate::state_lock::OwnedReadGuard<TonkState>,
     disposition: AccountProfileDisposition,
+    #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
     signed_out: Option<String>,
 }
 
@@ -56,10 +57,7 @@ impl AccountProfileGuard {
         self.disposition
     }
 
-    /// The signed-out workspace this sign-in came back from, when it
-    /// returned to a branch that already followed the account. What was
-    /// made there was made before signing in, and belongs to the account
-    /// once the link finishes ([`super::rotation::carry_from`]).
+    #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
     pub(crate) fn signed_out(&self) -> Option<&str> {
         self.signed_out.as_deref()
     }
@@ -534,6 +532,15 @@ pub(crate) async fn for_account(
     root: &Did,
     source: Option<&super::ClientId>,
 ) -> Result<AccountProfileGuard, TonkWorkerError> {
+    for_account_in_space(state, root, source, None).await
+}
+
+pub(crate) async fn for_account_in_space(
+    state: AppState,
+    root: &Did,
+    source: Option<&super::ClientId>,
+    signup_space: Option<&str>,
+) -> Result<AccountProfileGuard, TonkWorkerError> {
     let transition = {
         let tonk = state.read().await;
         Arc::clone(&tonk.profile_transition)
@@ -546,15 +553,26 @@ pub(crate) async fn for_account(
         return Ok(AccountProfileGuard {
             tonk: current,
             disposition: AccountProfileDisposition::Current,
+            #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
             signed_out: None,
         });
     }
     let existing = super::profile::branch_following(&current, root).await;
-    if existing.is_none() && on.is_none() {
+    let guest_spaces = if on.is_none() {
+        super::browser_spaces::on_branch(&current, &current.active_branch).await?
+    } else {
+        Vec::new()
+    };
+    // Signup opened from the only guest space can finish in place. As soon
+    // as there are other spaces, keep the guest branch for individual picks.
+    let occupied_guest = !guest_spaces.is_empty()
+        && !matches!(guest_spaces.as_slice(), [only] if signup_space == Some(only.subject.as_ref()));
+    if existing.is_none() && on.is_none() && !occupied_guest {
         // An empty branch: the link attaches the upstream here.
         return Ok(AccountProfileGuard {
             tonk: current,
             disposition: AccountProfileDisposition::Current,
+            #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
             signed_out: None,
         });
     }
@@ -565,7 +583,24 @@ pub(crate) async fn for_account(
     // The branch being left keeps its link (see `activate_named`).
     match &existing {
         Some(branch) => super::profile::set_active_branch(&current, branch).await?,
-        None => super::profile::leave_account(&current).await,
+        None => {
+            use tonk_schema::{Branch as MetaBranch, Replica, ReplicaActiveBranch};
+            let profile = current.profile.did();
+            let replica = Replica::new(profile.clone(), profile);
+            let name = format!("account-{}", hex::encode(rand::random::<[u8; 12]>()));
+            let branch = MetaBranch::new(&replica, &name);
+            current
+                .reactor
+                .profile_repository()
+                .branch(super::repository::META_BRANCH)
+                .transaction()
+                .assert(branch.clone())
+                .assert(ReplicaActiveBranch::new(&replica, &branch))
+                .commit()
+                .perform(&current.operator)
+                .await
+                .map_err(super::agent_connections::failure)?;
+        }
     }
     let (storage, name, profile, registry, profile_library) = (
         current.storage.clone(),
@@ -591,10 +626,17 @@ pub(crate) async fn for_account(
     } else {
         AccountProfileDisposition::Created
     };
+    super::browser_spaces::remember(
+        &tonk,
+        root,
+        signed_out.as_deref().filter(|_| occupied_guest),
+    )
+    .await?;
     log!("account branch routing disposition: {disposition:?}");
     Ok(AccountProfileGuard {
         tonk,
         disposition,
+        #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
         signed_out,
     })
 }

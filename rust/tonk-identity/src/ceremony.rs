@@ -349,6 +349,24 @@ pub async fn publish_encryption_key(
     Ok(secret.secret().did().to_string())
 }
 
+/// Recover one account-bound invitation with the existing custody assertion.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub async fn recover_passlink(
+    endpoint: &str,
+    credential_id: Option<&[u8]>,
+    account: &dialog_varsig::Did,
+    space: &dialog_varsig::Did,
+    target: &str,
+    backup: &crate::passlink::PasslinkBackup,
+) -> Result<url::Url> {
+    let (secret, _) = assert_unlock(endpoint, credential_id).await?;
+    anyhow::ensure!(
+        &secret.signer().await?.did() == account,
+        "The passkey belongs to a different account"
+    );
+    backup.open(account, space, target, secret.secret())
+}
+
 /// Build the root-signed request that links a new device to an existing account.
 pub async fn link_device(
     root: Ed25519Signer,

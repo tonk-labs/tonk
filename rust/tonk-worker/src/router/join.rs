@@ -1372,7 +1372,7 @@ async fn retract_hop(tonk: &TonkState, hop: &DelegationChain) -> Result<(), Stri
 
 /// The narrowest command along a chain: what the chain actually grants,
 /// since each hop can only attenuate the one above it.
-fn effective_command<'a>(
+pub(super) fn effective_command<'a>(
     commands: impl IntoIterator<Item = &'a dialog_ucan_core::command::Command>,
 ) -> Option<&'a dialog_ucan_core::command::Command> {
     commands
@@ -1731,8 +1731,12 @@ async fn claim_changes<Env: BranchEnv>(
     let already_claimed = stamps
         .iter()
         .any(|stamp| stamp.this == *membership.this() && stamp.invitation.0 == *invitation.this());
+    let mut changes = Changes::new();
+    if let Some(classification) = super::account::roster_account(tonk, &membership).await {
+        classification.assert(&mut changes);
+    }
     if already_claimed {
-        return Ok((Changes::new(), true));
+        return Ok((changes, true));
     }
 
     let already_roled = roles.iter().any(|role| role.this == *membership.this());
@@ -1741,7 +1745,6 @@ async fn claim_changes<Env: BranchEnv>(
     // A member claiming their own invite is not provenance.
     let self_invite = invitation.inviter.0 == member.this();
 
-    let mut changes = Changes::new();
     invitation.clone().assert(&mut changes);
     invitation_execution.clone().assert(&mut changes);
     membership.clone().assert(&mut changes);

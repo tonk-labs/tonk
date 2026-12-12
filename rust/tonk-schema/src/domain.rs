@@ -1336,6 +1336,33 @@ pub mod command {
             pub struct Name(pub String);
         }
 
+        /// A browser workspace space selected for adoption into this account.
+        pub mod adopt_browser_space {
+            use dialog_corpus::Entity;
+            use dialog_query::Attribute;
+
+            /// The selected space.
+            #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+            #[domain("xyz.tonk.command.adopt-browser-space")]
+            pub struct Space(pub Entity);
+
+            /// The account shown to the person selecting the space.
+            #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+            #[domain("xyz.tonk.command.adopt-browser-space")]
+            pub struct Account(pub Entity);
+        }
+
+        /// Keep the remaining guest spaces on this browser until the next sign-in.
+        pub mod defer_browser_spaces {
+            use dialog_corpus::Entity;
+            use dialog_query::Attribute;
+
+            /// The account shown in the picker.
+            #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+            #[domain("xyz.tonk.command.defer-browser-spaces")]
+            pub struct Account(pub Entity);
+        }
+
         /// `space/create-branch` — give a space a branch it does not have.
         pub mod create_branch {
             use dialog_corpus::Entity;
@@ -2388,6 +2415,12 @@ pub mod membership {
     #[domain("xyz.tonk.membership")]
     pub struct Member(pub Entity);
 
+    /// Whether the roster row represents a signed-in account.
+    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[domain("xyz.tonk.membership")]
+    #[pick(last)]
+    pub struct Account(pub bool);
+
     /// The invitation a membership was claimed through — the
     /// [`InvitedVia`] stamp's payload.
     ///
@@ -2453,6 +2486,11 @@ pub mod transplant {
 /// [`Invitation`]: crate::Invitation
 pub mod invitation {
     use super::{Attribute, Entity};
+
+    /// Account-encrypted passlink recovery record on the creator's account branch.
+    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[domain("xyz.tonk.invitation")]
+    pub struct Backup(pub Vec<u8>);
 
     #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
     #[domain("xyz.tonk.invitation")]

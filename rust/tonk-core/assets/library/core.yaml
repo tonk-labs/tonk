@@ -1842,6 +1842,17 @@ concept!: &route
       the: xyz.tonk.route/concept
       as: entity
 
+# An entity route can publish the text relation that identifies and labels
+# its destinations in the hub. Assert this on the route model.
+concept!: &route/directory
+  this: tonk:route/directory
+  description: Enumerate documents for a route ending in an entity capture.
+  with:
+    title-relation:
+      description: The text relation whose subjects are destination entities.
+      the: xyz.tonk.route-directory/title-relation
+      as: text
+
 # The routes this library ships are `seed/route` commands, not routes. The
 # rule writes a route for each one whose path no route claims yet, and
 # nothing of the command stays. An upgrade reverts everything the previous
