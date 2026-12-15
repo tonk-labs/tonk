@@ -524,15 +524,32 @@ test('only a live receipt for this copied invitation announces a connection', as
   let frames = [[{this:'new'}]];
   const messages = [];
   const session = {subject:'chosen', links:{hub: () => ({receipt: message => messages.push(message)}), load() {}}};
-  const self = {_session:session, dataset:{name:'Chosen'}};
+  const self = {_session:session, dataset:{name:'Chosen'}, stopWatching() { self._watch = null; }};
   const watch = async () => {
-    const watching = follow(self,session,'new');
-    session.expected = 'new';
+    const watching = follow(self,session.subject,session.links);
+    self._watch.pending.add('new');
+    self._watch.pending.add('another');
+    self._session = null;
     await watching;
   };
   await watch();
   assert.equal(messages.length,0);
-  frames = [[], [{this:'old'}], [{this:'new'}]];
+  frames = [[], [{this:'old'}], [{this:'new'}], [{this:'new'}, {this:'another'}]];
   await watch();
-  assert.deepEqual(messages,[['agent connected to','Chosen']]);
+  assert.deepEqual(messages,[['agent connected to','Chosen'],['agent connected to','Chosen']]);
+});
+
+test('an identical tool refusal is tied to the new command on retry', async () => {
+  let run;
+  const window = {tonk:{
+    transact: async claim => { run = claim.claims[0].application.parameters.this; },
+    query: async query => {
+      assert.ok(run && query.terms.this === run);
+      return [{fields:{failed:'check your permissions'}}];
+    },
+  }};
+  const session = {subject:'chosen', invitation:async () => ({mode:'retry',status:'check your permissions'})};
+  const dispatch = method('space-access','dispatch',{window,crypto:{randomUUID: () => 'retry'}});
+  await assert.rejects(dispatch({_session:session},session,'agent-handoff'),/refused/);
+  assert.equal(session.refusal,'check your permissions');
 });

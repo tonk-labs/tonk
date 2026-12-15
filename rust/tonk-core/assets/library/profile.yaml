@@ -2689,7 +2689,7 @@ element!: &hub-collection
           if (!self._routed) {
             const params = new URLSearchParams(window.tonk?.context?.search);
             const panel = params.get('panel');
-            if (params.get('space') === row.dataset.spaceSubject && ['account','local','people','tool','share'].includes(panel)) {
+            if (params.get('space') === row.dataset.spaceSubject && ['account','local','people','tool','share','public'].includes(panel)) {
               self._routed = true;
               self._open = row.dataset.spaceSubject;
               row.querySelector('space-access')._requested = panel;
@@ -6648,14 +6648,20 @@ element!: &space-access
       }
     attribute-changed: |
       (self, name) => {
-        if (name === 'data-space' && self.isConnected && self.closest('.hub-row')?.hasAttribute('data-open')) self.expandRow(true);
+        if (name !== 'data-space' || !self.isConnected) return;
+        if (self._watch && self._watch.subject !== self.dataset.space) self.stopWatching();
+        if (self.closest('.hub-row')?.hasAttribute('data-open')) self.expandRow(true);
       }
     disconnected: |
-      (self) => self.expandRow(false)
+      (self) => { self.stopWatching(); self.expandRow(false); }
+    stop-watching: |
+      (self) => {
+        self._watch?.reader.cancel().catch(() => {});
+        self._watch = null;
+      }
     expand-row: |
       (self, open) => {
         if (open && self._session?.subject === self.dataset.space) return;
-        self._session?.reader?.cancel().catch(() => {});
         self._session = null;
         self._busy = false;
         self.replaceChildren();
@@ -6740,15 +6746,23 @@ element!: &space-access
       async (self, session, verb) => {
         const tool = verb === 'agent-handoff';
         const before = tool && await session.invitation();
+        const run = tool && 'urn:uuid:' + crypto.randomUUID();
+        let busy = false;
         if (session !== self._session) return;
         const prefix = 'xyz.tonk.' + verb;
         await window.tonk.transact({ claims: [{ op: 'assert', application: {
           predicate: { kind: 'transient', concept: { with: {
             space: { the: prefix + '/space', as: 'Entity' },
             time: { the: verb === 'enable-sync' ? 'xyz.tonk.command.enable-sync/time' : prefix + '/time', as: 'float:64' },
-            ...(tool ? { fresh: { the: prefix + '/fresh', as: 'Text' } } : {})
+            ...(tool ? {
+              fresh: { the: prefix + '/fresh', as: 'Text' },
+              'invoked-at': { the: 'xyz.tonk.command/invoked-at', as: 'Float' },
+              'invoked-concept': { the: 'xyz.tonk.command/concept', as: 'Entity' }
+            } : {})
           } } },
-          parameters: { space: session.subject, time: Date.now(), ...(tool ? { fresh: 'new' } : {}) }
+          parameters: { space: session.subject, time: Date.now(), ...(tool ? {
+              this: run, fresh: 'new', 'invoked-at': Date.now(), 'invoked-concept': 'tonk:new-agent-invite'
+            } : {}) }
         } }] });
         const deadline = Date.now() + 60000;
         while (session === self._session && Date.now() < deadline) {
@@ -6761,12 +6775,22 @@ element!: &space-access
               const prompt = self.toolPrompt(current.link);
               if (!prompt) throw new Error('Unexpected invitation');
               session.invite = {link: current.link, prompt, receipt: current.receipt};
-              self.followInvite(session, current.receipt);
+              self.followInvite(session.subject, session.links);
               return;
             }
-            if (current?.status && current.status !== before?.status && current.status !== 'ready' && current.mode !== 'busy') {
-              session.refusal = current.status;
-              throw new Error('Invitation refused');
+            if (current?.mode === 'busy') busy = true;
+            else if (current?.status && current.status !== 'ready') {
+              if (busy || current.status !== before?.status) session.refusal = current.status;
+              else {
+                // A retry can fail with the very same words. Distinguish
+                // this run's refusal from the last attempt's stale overlay.
+                const result = await window.tonk.query({
+                  predicate: { with: { failed: { the: 'xyz.tonk.invocation/failed', as: 'Text', cardinality: 'one', in: 'session:' } } },
+                  terms: { this: run, failed: { '?': { name: 'failed' } } }
+                });
+                session.refusal = (result.rows ?? result)[0]?.fields.failed;
+              }
+              if (session.refusal) throw new Error('Invitation refused');
             }
           } else if (verb === 'enable-sync') {
             if (await session.remote()) return;
@@ -6778,35 +6802,35 @@ element!: &space-access
     # Subscribe before copying. The first frame establishes history, not
     # a connection. Only a matching new receipt for this copy counts.
     follow-invite: |
-      async (self, session, receipt) => {
-        session.reader?.cancel().catch(() => {});
-        session.expected = null;
-        if (!receipt) return;
-        let reader;
+      async (self, subject, links) => {
+        // One stream per row. Folding discards the bearer immediately,
+        // while copied receipt ids stay pending until the row unmounts.
+        if (self._watch) return;
+        const watch = {subject, pending: new Set(), seen: new Set()};
         try {
-          reader = window.tonk.subscribe({
+          watch.reader = window.tonk.subscribe({
             predicate: { with: { status: { the: 'xyz.tonk.agent-connection/status', as: 'Text', cardinality: 'one' } } },
             terms: { this: { '?': { name: 'this' } }, status: 'Agent connection confirmed' }
-          }, { with: 'main@' + session.subject }).getReader();
-          session.reader = reader;
+          }, { with: 'main@' + subject }).getReader();
+          self._watch = watch;
           let first = true;
-          while (session === self._session && session.reader === reader) {
-            const {done, value} = await reader.read();
-            if (done || session !== self._session || session.reader !== reader) return;
-            if (value.some(row => row.this === receipt)) {
-              if (!first && session.expected === receipt) {
-                session.links.hub()?.receipt?.(['agent connected to', self.dataset.name || 'this space']);
-                session.links.load();
+          while (self._watch === watch) {
+            const {done, value} = await watch.reader.read();
+            if (done || self._watch !== watch) return;
+            for (const row of value) {
+              if (watch.seen.has(row.this)) continue;
+              watch.seen.add(row.this);
+              if (watch.pending.delete(row.this) && !first) {
+                links.hub()?.receipt?.(['agent connected to', self.dataset.name || 'this space']);
+                links.load();
               }
-              return;
             }
             first = false;
           }
         } catch (_) {
           // A disconnected receipt stream doesn't invalidate the invitation.
         } finally {
-          if (session.reader === reader) session.reader = null;
-          await reader?.cancel().catch(() => {});
+          if (self._watch === watch) self.stopWatching();
         }
       }
     tool-prompt: |
@@ -6868,13 +6892,15 @@ element!: &space-access
             s.links.load();
           } else if (action === 'copy' || action === 'prompt') {
             if (!s.invite) return;
-            s.expected = s.invite.receipt;
+            if (s.invite.receipt && !self._watch?.seen.has(s.invite.receipt)) self._watch?.pending.add(s.invite.receipt);
             await navigator.clipboard.writeText(action === 'copy' ? s.invite.link : s.invite.prompt);
+            s.copied = true;
             s.message = 'Copied';
           } else if (['in','out','fit'].includes(action)) {
             s.zoom = action === 'fit' ? 1 : Math.min(5, Math.max(.5, s.zoom + (action === 'in' ? .5 : -.5)));
           } else {
             s.invite = null;
+            s.copied = false;
             s.panel = action === 'close' ? '' : action;
             if (action === 'people') await self.roster(s);
             if (['account','local','tool','public'].includes(action)) {
@@ -6882,7 +6908,7 @@ element!: &space-access
             }
           }
         } catch (_) {
-          if (action === 'copy' || action === 'prompt') s.expected = null;
+          if ((action === 'copy' || action === 'prompt') && !s.copied) self._watch?.pending.delete(s.invite?.receipt);
           s.message = ['copy','prompt'].includes(action) ? 'Couldn’t copy. Check clipboard access.' : s.refusal ||
             'Couldn’t confirm the result. Check your connection and try again.';
           if (action === 'people') s.panel = '';
@@ -10245,12 +10271,15 @@ element!: &command-palette
           const panels = new Map([['add-account','account'], ['share-link','share'],
             ['view-members','people'], ['connect-agent','tool'], ['connect-space','local']]);
           const fields = proposal.claim.claims?.[0]?.application?.predicate?.concept?.with || {};
-          const panel = [...panels].find(([verb]) => Object.values(fields).some(field =>
+          const publication = Object.values(fields).some(field =>
+            ['xyz.tonk.publish/time','xyz.tonk.unpublish/time'].includes(field.the));
+          const panel = publication ? 'public' : [...panels].find(([verb]) => Object.values(fields).some(field =>
             field.the === 'xyz.tonk.command.' + verb + '/time'))?.[1];
           if (panel) {
             const link = document.createElement('a');
             link.target = 'tonk-hub';
-            link.setAttribute('href', '/?' + new URLSearchParams({space:self.getAttribute('space'), panel}));
+            const subject = publication && proposal.claim.claims[0].application.parameters?.space;
+            link.setAttribute('href', '/?' + new URLSearchParams({space:subject || self.getAttribute('space'), panel}));
             self.append(link);
             link.click();
             link.remove();
