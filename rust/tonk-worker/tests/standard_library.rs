@@ -870,21 +870,23 @@ fn it_vendors_the_line_under_a_space_scoped_to_its_own_classes() {
             );
         }
     }
-    // The faces in-agent.css names travel with it, beside it.
-    for face in [
-        "ibm-plex-sans-condensed-latin-400-normal.woff2",
-        "ibm-plex-sans-condensed-latin-500-normal.woff2",
-        "ibm-plex-sans-condensed-latin-600-normal.woff2",
-        "ibm-plex-sans-latin-400-normal.woff2",
-        "ibm-plex-mono-latin-400-normal.woff2",
-    ] {
-        assert!(GOOEY_IN_AGENT.contains(&format!("url(\"fonts/{face}\")")));
-        let path = format!(
-            "{}/../tonk-core/assets/library/gooey/in-agent/fonts/{face}",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        assert!(std::path::Path::new(&path).is_file(), "missing {path}");
+    // The nextest archive runs without the source tree. Embed the faces
+    // alongside the stylesheet and verify the WOFF2 signature.
+    macro_rules! check_face {
+        ($face:literal) => {{
+            let bytes = include_bytes!(concat!(
+                "../../tonk-core/assets/library/gooey/in-agent/fonts/",
+                $face
+            ));
+            assert!(GOOEY_IN_AGENT.contains(concat!("url(\"fonts/", $face, "\")")));
+            assert!(bytes.starts_with(b"wOF2"), "invalid WOFF2: {}", $face);
+        }};
     }
+    check_face!("ibm-plex-sans-condensed-latin-400-normal.woff2");
+    check_face!("ibm-plex-sans-condensed-latin-500-normal.woff2");
+    check_face!("ibm-plex-sans-condensed-latin-600-normal.woff2");
+    check_face!("ibm-plex-sans-latin-400-normal.woff2");
+    check_face!("ibm-plex-mono-latin-400-normal.woff2");
 }
 
 #[dialog_common::test]
