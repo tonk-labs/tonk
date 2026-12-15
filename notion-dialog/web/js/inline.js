@@ -82,7 +82,10 @@ function parse(s, ctx) {
             const info = ctx.pages?.(id);
             const icon = info?.icon ? `<span class="m-icon">${escapeHtml(info.icon)}</span>` : '<span class="m-icon">📄</span>';
             const title = info?.title || unescapeLabel(label) || 'Untitled';
-            out += `<a class="mention" contenteditable="false" data-page="${escapeHtml(id)}" data-label="${escapeHtml(label)}">${icon}<span class="m-title">${escapeHtml(title)}</span></a>`;
+            const destination = ctx.pageLinks && /^[a-z0-9_-]+$/i.test(id) ? ` href="/${id}"` : '';
+            out += `<a${destination} class="mention" contenteditable="false" data-page="${escapeHtml(id)}" data-label="${escapeHtml(label)}">${icon}<span class="m-title">${escapeHtml(title)}</span></a>`;
+          } else if (ctx.pageLinks && !/^(https?:|mailto:|tel:)/i.test(URL.parse(href, document.baseURI)?.protocol || '')) {
+            out += parse(label, ctx);
           } else {
             out += `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${parse(label, ctx)}</a>`;
           }
