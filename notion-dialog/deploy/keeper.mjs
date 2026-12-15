@@ -135,16 +135,18 @@ export class Keeper {
   // small files that name them, then tell the server it can forget them.
   async sync() {
     const snap = await (await this.request('snapshot')).json();
+    let bytes_ = 0;
     for (let i = 0; i < snap.content.length; i += BATCH_FILES) {
       const paths = snap.content.slice(i, i + BATCH_FILES);
       const res = await this.request('files', JSON.stringify(paths));
       for (const [path, bytes] of unframe(new Uint8Array(await res.arrayBuffer()))) {
         this.store.writeContent(path, bytes);
+        bytes_ += bytes.length;
       }
     }
     this.store.replaceMutable(Object.entries(snap.mutable).map(([path, b64]) => [path, unbase64url(b64)]));
     await this.request('ack', JSON.stringify(snap.id));
-    return { content: snap.content.length, mutable: Object.keys(snap.mutable).length };
+    return { content: snap.content.length, mutable: Object.keys(snap.mutable).length, bytes: bytes_ };
   }
 }
 

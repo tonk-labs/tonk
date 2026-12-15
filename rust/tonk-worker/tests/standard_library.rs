@@ -31,6 +31,12 @@ const STANDARD_LIBRARY: &str = include_str!("../../tonk-core/assets/library/core
 const PROFILE_LIBRARY: &str = include_str!("../../tonk-core/assets/library/profile.yaml");
 const GOOEY_LOOK: &str = include_str!("../../tonk-core/assets/library/gooey/tonk-look.css");
 const GOOEY_HUB: &str = include_str!("../../tonk-core/assets/library/gooey/in-browser/hub.css");
+/// gooey's line under a space, vendored beside the hub, and in-agent's line
+/// it builds on.
+const GOOEY_SPACE_LINE: &str =
+    include_str!("../../tonk-core/assets/library/gooey/in-browser/space-line.css");
+const GOOEY_IN_AGENT: &str =
+    include_str!("../../tonk-core/assets/library/gooey/in-agent/in-agent.css");
 /// gooey's task-page sheets, vendored beside the library.
 const TASK_PAGES_CSS: &str =
     include_str!("../../tonk-core/assets/library/gooey/in-browser/fabb-pages.css");
@@ -787,6 +793,100 @@ fn it_styles_the_absent_space_as_tonk_edge_chrome() {
         STANDARD_LIBRARY.contains("aria-label=\"Space name\""),
         "the repository-name control must expose the current noun"
     );
+}
+
+/// The selectors of every style rule in `css`, including rules nested in
+/// `@media` and `@container`; keyframe steps are not selectors.
+fn style_rule_selectors(css: &str) -> Vec<String> {
+    #[derive(PartialEq)]
+    enum Block {
+        Group,
+        Keyframes,
+        Rule,
+    }
+    let mut stack: Vec<Block> = Vec::new();
+    let mut selectors = Vec::new();
+    let mut head = String::new();
+    let mut in_comment = false;
+    let mut chars = css.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_comment {
+            if c == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                in_comment = false;
+            }
+            continue;
+        }
+        match c {
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                in_comment = true;
+            }
+            '{' => {
+                let trimmed = head.trim();
+                let block = if trimmed.starts_with("@keyframes") {
+                    Block::Keyframes
+                } else if trimmed.starts_with('@') {
+                    Block::Group
+                } else {
+                    Block::Rule
+                };
+                if block == Block::Rule && stack.iter().all(|b| *b == Block::Group) {
+                    selectors.extend(trimmed.split(',').map(|part| part.trim().to_owned()));
+                }
+                stack.push(block);
+                head.clear();
+            }
+            '}' => {
+                stack.pop();
+                head.clear();
+            }
+            ';' => head.clear(),
+            _ => head.push(c),
+        }
+    }
+    selectors
+}
+
+#[dialog_common::test]
+fn it_vendors_the_line_under_a_space_scoped_to_its_own_classes() {
+    for (file, text, scope) in [
+        ("in-browser/space-line.css", GOOEY_SPACE_LINE, ".tonk-path"),
+        ("in-agent/in-agent.css", GOOEY_IN_AGENT, ".tonk"),
+    ] {
+        assert!(
+            text.starts_with(&format!("/* Vendored from tonk-labs/gooey {file} at ")),
+            "gooey/{file} must name the gooey revision it was copied from",
+        );
+        // The line sits under a space, and every guest receives these
+        // sheets, so nothing in them may reach a space: every rule stays
+        // inside Tonk's own classes.
+        let selectors = style_rule_selectors(text);
+        assert!(!selectors.is_empty(), "gooey/{file} has no rules");
+        for selector in selectors {
+            assert!(
+                selector.starts_with(scope),
+                "gooey/{file} must stay inside `{scope}`: `{selector}`",
+            );
+        }
+    }
+    // The nextest archive runs without the source tree. Embed the faces
+    // alongside the stylesheet and verify the WOFF2 signature.
+    macro_rules! check_face {
+        ($face:literal) => {{
+            let bytes = include_bytes!(concat!(
+                "../../tonk-core/assets/library/gooey/in-agent/fonts/",
+                $face
+            ));
+            assert!(GOOEY_IN_AGENT.contains(concat!("url(\"fonts/", $face, "\")")));
+            assert!(bytes.starts_with(b"wOF2"), "invalid WOFF2: {}", $face);
+        }};
+    }
+    check_face!("ibm-plex-sans-condensed-latin-400-normal.woff2");
+    check_face!("ibm-plex-sans-condensed-latin-500-normal.woff2");
+    check_face!("ibm-plex-sans-condensed-latin-600-normal.woff2");
+    check_face!("ibm-plex-sans-latin-400-normal.woff2");
+    check_face!("ibm-plex-mono-latin-400-normal.woff2");
 }
 
 #[dialog_common::test]

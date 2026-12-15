@@ -71,8 +71,21 @@ export function openSearch(options) {
       if (r.block) setTimeout(() => document.dispatchEvent(new CustomEvent('focus-block', { detail: r.block })), 300);
     }
   };
-  input.addEventListener('input', run);
-  input.addEventListener('keydown', (e) => {
+  // Wait for a pause in typing: each search reads every block's text.
+  let typing;
+  input.addEventListener('input', () => {
+    clearTimeout(typing);
+    typing = setTimeout(() => { typing = null; run(); }, 150);
+  });
+  input.addEventListener('keydown', async (e) => {
+    if (e.key === 'Enter' && typing) {
+      e.preventDefault();
+      clearTimeout(typing);
+      typing = null;
+      await run();
+      // Closed while the search was in flight: open nothing.
+      if (!m.el.isConnected) return;
+    }
     if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(results.length - 1, active + 1); mark(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); mark(); }
     else if (e.key === 'Enter') { e.preventDefault(); if (results[active]) open(results[active], e.metaKey || e.ctrlKey); }

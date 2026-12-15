@@ -401,3 +401,175 @@ test('preview setup and troubleshooting show the OAuth server on the current dep
   });
   assert.deepEqual(endpoints.map(node => node.textContent), [origin + '/mcp', origin + '/mcp']);
 });
+
+test('the palette only mounts beside the space line and respects handled shortcuts', () => {
+  assert.equal(library.match(/<command-palette /g)?.length, 1);
+  assert.match(library, /<command-palette space=\{space-repo\} branch=\{space-branch\} profile="\{profile-branch\}@profile:tonk"/);
+  let listener, opened = 0;
+  const document = { addEventListener: (_, fn) => { listener = fn; }, removeEventListener: (_, fn) => {
+    assert.equal(fn, listener); listener = null;
+  } };
+  const self = { build() {}, summon() { opened++; }, clear() {} };
+  method('command-palette', 'connected', { document })(self);
+  for (const event of [{ key: 'K', metaKey: true }, { key: 'p', ctrlKey: true, shiftKey: true },
+    { key: 'k', ctrlKey: true, defaultPrevented: true }, { key: 'p', ctrlKey: true }]) {
+    listener({ ...event, preventDefault() {} });
+  }
+  assert.equal(opened, 2);
+  method('command-palette', 'disconnected', { document })(self);
+  assert.equal(listener, null);
+});
+
+test('access questions are inert until confirmed, and publication waits for the space', async () => {
+  const calls = [];
+  const window = { tonk: { transact: async claim => calls.push(claim) } };
+  const session = { subject: 'did:key:chosen', admin: true, ready: true, links: {load() {}},
+    published: async () => true };
+  const self = { _session: session, gate: () => '', draw() {}, setAttribute() {}, removeAttribute() {},
+    dispatch: (...args) => method('space-access', 'dispatch', {window})(self, ...args) };
+  const act = method('space-access', 'act');
+  await act(self, 'public');
+  assert.equal(session.panel, 'public');
+  await act(self, 'close');
+  assert.equal(calls.length, 0);
+  await act(self, 'public');
+  await act(self, 'publish');
+  assert.equal(session.public, true);
+  const {predicate, parameters} = calls[0].claims[0].application;
+  assert.equal(predicate.concept.with.space.the, 'xyz.tonk.publish/space');
+  assert.equal(parameters.space, session.subject);
+  session.admin = false;
+  await act(self, 'unpublish');
+  assert.equal(calls.length, 1);
+});
+
+test('tool prompts accept scoped links only and never interpolate shell syntax', () => {
+  const origin = 'https://tonk.foundation';
+  const prompt = method('space-access', 'tool-prompt', {window:{tonk:{context:{origin}}}});
+  const link = origin + '/agent?agent=abc#tonk-agent-v2=xyz';
+  assert.ok(prompt({}, link).includes(`join --via "${origin}" '${link}'`));
+  const short = origin + '/@/abc#tonk-agent-v2=xyz';
+  assert.ok(prompt({}, short).includes(short));
+  for (const bad of [link.replace(origin,'https://elsewhere.test'), link.split('#')[0], link.replace('abc', "a'bc")]) {
+    assert.equal(prompt({}, bad), null);
+  }
+});
+
+test('a late invitation cannot be copied from a closed row or committed after a space switch', async () => {
+  const session = { invitation: async () => { self._session = null; } };
+  const self = { _session: session };
+  await method('space-access','dispatch')(self, session, 'agent-handoff');
+  assert.equal(session.invite, undefined);
+});
+
+test('invitation graph escapes names and draws only known relationships', () => {
+  const self = {_session: {links: {esc: value => method('space-links','esc')({},value)}}};
+  const graph = method('space-access','graph')(self, [
+    {id:'a',name:'<script>',parent:'missing'}, {id:'b',name:'B',parent:'a'},
+    {id:'c',name:'C',parent:'c'}
+  ], 1.5);
+  assert.equal(graph.match(/<path/g).length,1);
+  assert.ok(!graph.includes('<script>'));
+  assert.ok(graph.includes('width:150%'));
+});
+
+test('the account receipt only names visible transfers and dismissal survives rerender', async () => {
+  const window = {};
+  const document = {querySelector: selector => selector === 'account-settings' ? {dataset:{linked:'true'}} : null};
+  const button = {}, text = {};
+  const notice = {querySelector: selector => selector === 'p' ? text : button};
+  const rows = ['existing','joined','hidden'].map(spaceSubject => ({
+    dataset:{spaceSubject},
+    querySelector: selector => selector === '.hub-name' ? {textContent:spaceSubject} :
+      {api: async () => ({transferred:['joined','hidden','gone']})}
+  }));
+  const self = {isConnected:true, closest: () => ({querySelector: () => notice}), querySelectorAll: () => rows};
+  const transfers = method('hub-collection','transfers',{window, document,
+    getComputedStyle: row => ({display: row === rows[2] ? 'none' : 'block'})});
+  await transfers(self);
+  assert.equal(text.textContent, 'Added to your account · joined');
+  assert.equal(notice.hidden,false);
+  button.onclick();
+  await transfers({...self, _transferKey:null});
+  assert.equal(notice.hidden,true);
+});
+
+test('a write member may ask for a tool, but a contained validation failure exposes neither copy', async () => {
+  let issued = false;
+  const window = {tonk: {transact: async () => { issued = true; }}};
+  const session = {subject:'did:key:writer', admin:false, canInvite:true, ready:true,
+    invitation: async () => issued ? {status:'ready',link:'unexpected'} : undefined};
+  const self = { _session:session, gate: () => '', draw() {}, setAttribute() {}, removeAttribute() {},
+    toolPrompt: () => undefined, dispatch: (...args) => method('space-access','dispatch',{window})(self,...args) };
+  const act = method('space-access','act');
+  await act(self,'tool');
+  assert.equal(session.panel,'tool');
+  await act(self,'agent-handoff');
+  assert.ok(issued);
+  assert.equal(session.invite,null);
+  assert.equal(session.panel,'tool');
+  assert.match(session.message,/try again/);
+});
+
+test('only a live receipt for this copied invitation announces a connection', async () => {
+  const follow = method('space-access','follow-invite', {window:{tonk:{
+    subscribe(_, options) {
+      assert.equal(options.with, 'main@chosen');
+      return new ReadableStream({start(controller) {
+        for (const frame of frames) controller.enqueue(frame);
+        controller.close();
+      }});
+    }
+  }}});
+  let frames = [[{this:'new'}]];
+  const messages = [];
+  const session = {subject:'chosen', links:{hub: () => ({receipt: message => messages.push(message)}), load() {}}};
+  const self = {_session:session, dataset:{name:'Chosen'}, stopWatching() { self._watch = null; }};
+  const watch = async () => {
+    const watching = follow(self,session.subject,session.links);
+    self._watch.pending.add('new');
+    self._watch.pending.add('another');
+    self._session = null;
+    await watching;
+  };
+  await watch();
+  assert.equal(messages.length,0);
+  frames = [[], [{this:'old'}], [{this:'new'}], [{this:'new'}, {this:'another'}]];
+  await watch();
+  assert.deepEqual(messages,[['agent connected to','Chosen'],['agent connected to','Chosen']]);
+});
+
+test('an identical tool refusal is tied to the new command on retry', async () => {
+  let run;
+  const window = {tonk:{
+    transact: async claim => { run = claim.claims[0].application.parameters.this; },
+    query: async query => {
+      assert.ok(run && query.terms.this === run);
+      return [{fields:{failed:'check your permissions'}}];
+    },
+  }};
+  const session = {subject:'chosen', invitation:async () => ({mode:'retry',status:'check your permissions'})};
+  const dispatch = method('space-access','dispatch',{window,crypto:{randomUUID: () => 'retry'}});
+  await assert.rejects(dispatch({_session:session},session,'agent-handoff'),/refused/);
+  assert.equal(session.refusal,'check your permissions');
+});
+
+test('a public visitor retries a missing repository and reads the confirmed role in place', async () => {
+  const timers = [];
+  let joined = false;
+  const load = method('space-line','load',{setTimeout: cb => timers.push(cb)});
+  const self = {
+    getAttribute: key => key === 'repo' ? 'chosen' : 'main', isConnected:true,
+    api: async path => {
+      if (!joined) throw new Error('not mounted yet');
+      return path.endsWith('/invite') ? null : [];
+    },
+    load: () => load(self), upstream() {}, pages() {}, paint() {},
+  };
+  await load(self);
+  assert.equal(method('space-line','role-words')(self),'');
+  joined = true;
+  await timers.shift()();
+  assert.equal(method('space-line','role-words')(self),'read');
+  assert.equal(timers.length,0);
+});
