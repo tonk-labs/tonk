@@ -427,7 +427,9 @@
     return key==="k"||(event.shiftKey&&key==="p");
   };
   window.addEventListener("keydown",function(event){
-    if(!event.isTrusted||event.defaultPrevented||!isChord(event)) return;
+    // The profile handles the chord itself on a space page. Only a
+    // nested space guest (with a synthetic base) needs to relay it up.
+    if(!tonk.context.base||!event.isTrusted||event.defaultPrevented||event.repeat||event.isComposing||!isChord(event)) return;
     window.addEventListener("keydown",function(late){
       // A listener that stopped the chord never lets this run for it; the
       // next key that comes by just retires it.

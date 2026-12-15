@@ -6646,11 +6646,16 @@ element!: &space-access
         }
         if (self.closest('.hub-row')?.hasAttribute('data-open')) self.expandRow(true);
       }
+    attribute-changed: |
+      (self, name) => {
+        if (name === 'data-space' && self.isConnected && self.closest('.hub-row')?.hasAttribute('data-open')) self.expandRow(true);
+      }
     disconnected: |
       (self) => self.expandRow(false)
     expand-row: |
       (self, open) => {
         if (open && self._session?.subject === self.dataset.space) return;
+        self._session?.reader?.cancel().catch(() => {});
         self._session = null;
         self._busy = false;
         self.replaceChildren();
@@ -6673,8 +6678,10 @@ element!: &space-access
           },
           published: async () => (await query({ kind: ['xyz.tonk.invitation-execution/kind', 'Text'] }, { kind: 'public' })).length > 0,
           invitation: async () => (await query({
+            receipt: ['xyz.tonk.agent-handoff/receipt', 'Text', true],
+            mode: ['xyz.tonk.agent-handoff/mode', 'Text', true],
             status: ['xyz.tonk.agent-handoff/status', 'Text'], link: ['xyz.tonk.agent-handoff/link', 'Text']
-          }, { this: subject })).find(row => row.fields.status === 'ready')?.fields.link,
+          }, { this: subject }))[0]?.fields,
           role: () => api(base + '/invite')
         };
         self.act('refresh');
@@ -6746,11 +6753,20 @@ element!: &space-access
         const deadline = Date.now() + 60000;
         while (session === self._session && Date.now() < deadline) {
           if (tool) {
-            const link = await session.invitation();
-            if (link && link !== before) {
-              self.toolPrompt(link);
-              session.link = link;
+            const current = await session.invitation();
+            if (session !== self._session) return;
+            if (current?.status === 'ready' && current.link && current.link !== before?.link) {
+              // Element wrappers contain synchronous exceptions. Require an
+              // affirmative validation result before exposing either copy.
+              const prompt = self.toolPrompt(current.link);
+              if (!prompt) throw new Error('Unexpected invitation');
+              session.invite = {link: current.link, prompt, receipt: current.receipt};
+              self.followInvite(session, current.receipt);
               return;
+            }
+            if (current?.status && current.status !== before?.status && current.status !== 'ready' && current.mode !== 'busy') {
+              session.refusal = current.status;
+              throw new Error('Invitation refused');
             }
           } else if (verb === 'enable-sync') {
             if (await session.remote()) return;
@@ -6759,12 +6775,46 @@ element!: &space-access
         }
         throw new Error('No confirmation');
       }
+    # Subscribe before copying. The first frame establishes history, not
+    # a connection. Only a matching new receipt for this copy counts.
+    follow-invite: |
+      async (self, session, receipt) => {
+        session.reader?.cancel().catch(() => {});
+        session.expected = null;
+        if (!receipt) return;
+        let reader;
+        try {
+          reader = window.tonk.subscribe({
+            predicate: { with: { status: { the: 'xyz.tonk.agent-connection/status', as: 'Text', cardinality: 'one' } } },
+            terms: { this: { '?': { name: 'this' } }, status: 'Agent connection confirmed' }
+          }, { with: 'main@' + session.subject }).getReader();
+          session.reader = reader;
+          let first = true;
+          while (session === self._session && session.reader === reader) {
+            const {done, value} = await reader.read();
+            if (done || session !== self._session || session.reader !== reader) return;
+            if (value.some(row => row.this === receipt)) {
+              if (!first && session.expected === receipt) {
+                session.links.hub()?.receipt?.(['agent connected to', self.dataset.name || 'this space']);
+                session.links.load();
+              }
+              return;
+            }
+            first = false;
+          }
+        } catch (_) {
+          // A disconnected receipt stream doesn't invalidate the invitation.
+        } finally {
+          if (session.reader === reader) session.reader = null;
+          await reader?.cancel().catch(() => {});
+        }
+      }
     tool-prompt: |
       (self, link) => {
         const origin = window.tonk.context.origin;
+        if (typeof link !== 'string' || !link.startsWith(origin + '/') ||
+            !/^\/(?:@\/[A-Za-z0-9]+|agent\/?\?agent=[A-Za-z0-9]+)#tonk-agent-v2=[A-Za-z0-9]+$/.test(link.slice(origin.length))) return null;
         const url = new URL(link);
-        if (url.origin !== origin || !/^#tonk-agent-v2=[A-Za-z0-9]+$/.test(url.hash)
-            || !/^https?:\/\/[a-zA-Z0-9.:_/?=&#%\[\]-]+$/.test(link)) throw new Error('Unexpected tool link');
         const cli = ['localhost','127.0.0.1','[::1]'].includes(url.hostname) ? 'tonk' : 'npx --yes @tonk/cli';
         const via = origin === 'https://tonk.network' ? '' : ` --via "${origin}"`;
         return `Connect to this Tonk space with the scoped tool link below:\n\n  ${cli} join${via} '${link}'\n\nKeep the link private. Only report connected after the command prints "Agent connection confirmed". If interrupted, resume with ${cli} --space NAME join. Read ${cli} --space NAME space agents get for shared instructions. If no task was supplied, ask what to do next.`;
@@ -6782,12 +6832,13 @@ element!: &space-access
         if (!s || self._busy) return;
         self._busy = true;
         s.message = '';
+        s.refusal = '';
         self.setAttribute('aria-busy', 'true');
         try {
           if (action === 'refresh') {
             const [remote, published, role] = await Promise.all([s.remote(), s.published(), s.role()]);
             if (s !== self._session) return;
-            Object.assign(s, { local: !remote, public: published, admin: role === 'admin', ready: true });
+            Object.assign(s, { local: !remote, public: published, admin: role === 'admin', canInvite: role === 'admin' || role === 'write', ready: true });
             action = self._requested || 'close';
             self._requested = null;
           }
@@ -6804,7 +6855,8 @@ element!: &space-access
             if (s.panel === 'email') s.message = 'Still waiting for confirmation.';
             if (!s.panel) s.links.load();
           } else if (['publish','unpublish','enable-sync','agent-handoff'].includes(action)) {
-            if (action !== 'enable-sync' && !s.admin) return;
+            if (action === 'agent-handoff' ? !s.canInvite : action !== 'enable-sync' && !s.admin) return;
+            if (s.panel !== ({'enable-sync':'local', 'agent-handoff':'tool', publish:'public', unpublish:'public'})[action]) return;
             s.message = 'Working…';
             self.draw();
             await self.dispatch(s, action);
@@ -6812,23 +6864,26 @@ element!: &space-access
             s.message = '';
             if (action === 'enable-sync') s.local = false;
             if (action === 'publish' || action === 'unpublish') s.public = action === 'publish';
-            s.panel = s.link ? 'ready' : '';
+            s.panel = s.invite ? 'ready' : '';
             s.links.load();
           } else if (action === 'copy' || action === 'prompt') {
-            await navigator.clipboard.writeText(action === 'copy' ? s.link : self.toolPrompt(s.link));
+            if (!s.invite) return;
+            s.expected = s.invite.receipt;
+            await navigator.clipboard.writeText(action === 'copy' ? s.invite.link : s.invite.prompt);
             s.message = 'Copied';
           } else if (['in','out','fit'].includes(action)) {
             s.zoom = action === 'fit' ? 1 : Math.min(5, Math.max(.5, s.zoom + (action === 'in' ? .5 : -.5)));
           } else {
-            s.link = null;
+            s.invite = null;
             s.panel = action === 'close' ? '' : action;
             if (action === 'people') await self.roster(s);
             if (['account','local','tool','public'].includes(action)) {
-              s.panel = self.gate() || (s.admin && ['tool','public'].includes(action) ? action : '');
+              s.panel = self.gate() || ((action === 'tool' && s.canInvite) || (action === 'public' && s.admin) ? action : '');
             }
           }
         } catch (_) {
-          s.message = ['copy','prompt'].includes(action) ? 'Couldn’t copy. Check clipboard access.' :
+          if (action === 'copy' || action === 'prompt') s.expected = null;
+          s.message = ['copy','prompt'].includes(action) ? 'Couldn’t copy. Check clipboard access.' : s.refusal ||
             'Couldn’t confirm the result. Check your connection and try again.';
           if (action === 'people') s.panel = '';
         } finally {
@@ -6853,7 +6908,7 @@ element!: &space-access
           const access = s.local ? button('local','connect this space') :
             s.admin ? button('public', s.public ? 'stop publishing' : 'publish') : '';
           html = row(s.local ? 'only on this browser' : s.public ? 'anyone can read' : 'private',
-            access + button('people','people') + (!s.local && s.admin ? button('tool','connect a tool') : ''));
+            access + button('people','people') + (!s.local && s.canInvite ? button('tool','connect a tool') : ''));
           if (s.panel === 'public') html += s.public
             ? ask(`Stop publishing ${name}? People with their own access can still open the space.`, button('close','keep public') + button('unpublish','stop publishing',true))
             : ask(`Publish ${name}? Anyone with the address will be able to read the whole space, including pages you add later.`, button('close','keep private') + button('publish','publish space',true));

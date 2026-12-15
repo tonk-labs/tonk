@@ -10616,7 +10616,7 @@ pub(crate) mod tests {
     /// A published space opens for anyone from its address, as an
     /// observer, and an unpublished one does not.
     ///
-    /// The owner makes the space public as the hub's palette does; a visitor
+    /// The owner makes the space public from its Hub row; a visitor
     /// with no invite and no passkey opens `/space/{did}` and the page claims
     /// the space's public ticket, replicates the space, and shows it by name
     /// in Tonk's line with the role `read`. The visitor opens the address

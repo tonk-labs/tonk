@@ -448,8 +448,10 @@ test('tool prompts accept scoped links only and never interpolate shell syntax',
   const prompt = method('space-access', 'tool-prompt', {window:{tonk:{context:{origin}}}});
   const link = origin + '/agent?agent=abc#tonk-agent-v2=xyz';
   assert.ok(prompt({}, link).includes(`join --via "${origin}" '${link}'`));
+  const short = origin + '/@/abc#tonk-agent-v2=xyz';
+  assert.ok(prompt({}, short).includes(short));
   for (const bad of [link.replace(origin,'https://elsewhere.test'), link.split('#')[0], link.replace('abc', "a'bc")]) {
-    assert.throws(() => prompt({}, bad));
+    assert.equal(prompt({}, bad), null);
   }
 });
 
@@ -457,7 +459,7 @@ test('a late invitation cannot be copied from a closed row or committed after a 
   const session = { invitation: async () => { self._session = null; } };
   const self = { _session: session };
   await method('space-access','dispatch')(self, session, 'agent-handoff');
-  assert.equal(session.link, undefined);
+  assert.equal(session.invite, undefined);
 });
 
 test('invitation graph escapes names and draws only known relationships', () => {
@@ -490,4 +492,47 @@ test('the account receipt only names visible transfers and dismissal survives re
   button.onclick();
   await transfers({...self, _transferKey:null});
   assert.equal(notice.hidden,true);
+});
+
+test('a write member may ask for a tool, but a contained validation failure exposes neither copy', async () => {
+  let issued = false;
+  const window = {tonk: {transact: async () => { issued = true; }}};
+  const session = {subject:'did:key:writer', admin:false, canInvite:true, ready:true,
+    invitation: async () => issued ? {status:'ready',link:'unexpected'} : undefined};
+  const self = { _session:session, gate: () => '', draw() {}, setAttribute() {}, removeAttribute() {},
+    toolPrompt: () => undefined, dispatch: (...args) => method('space-access','dispatch',{window})(self,...args) };
+  const act = method('space-access','act');
+  await act(self,'tool');
+  assert.equal(session.panel,'tool');
+  await act(self,'agent-handoff');
+  assert.ok(issued);
+  assert.equal(session.invite,null);
+  assert.equal(session.panel,'tool');
+  assert.match(session.message,/try again/);
+});
+
+test('only a live receipt for this copied invitation announces a connection', async () => {
+  const follow = method('space-access','follow-invite', {window:{tonk:{
+    subscribe(_, options) {
+      assert.equal(options.with, 'main@chosen');
+      return new ReadableStream({start(controller) {
+        for (const frame of frames) controller.enqueue(frame);
+        controller.close();
+      }});
+    }
+  }}});
+  let frames = [[{this:'new'}]];
+  const messages = [];
+  const session = {subject:'chosen', links:{hub: () => ({receipt: message => messages.push(message)}), load() {}}};
+  const self = {_session:session, dataset:{name:'Chosen'}};
+  const watch = async () => {
+    const watching = follow(self,session,'new');
+    session.expected = 'new';
+    await watching;
+  };
+  await watch();
+  assert.equal(messages.length,0);
+  frames = [[], [{this:'old'}], [{this:'new'}]];
+  await watch();
+  assert.deepEqual(messages,[['agent connected to','Chosen']]);
 });

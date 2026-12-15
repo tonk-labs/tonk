@@ -1951,7 +1951,16 @@ fn relay_chord_down(
     let weak = Rc::downgrade(state);
     let modal_host = document.clone();
     let listener = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
-        if !event.is_trusted() || event.default_prevented() || !is_chord(&event) {
+        if !event.is_trusted()
+            || event.default_prevented()
+            || event.repeat()
+            || event.is_composing()
+            || !is_chord(&event)
+            || !window
+                .location()
+                .pathname()
+                .is_ok_and(|path| path.starts_with("/space/"))
+        {
             return;
         }
         if modal_host
