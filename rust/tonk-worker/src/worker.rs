@@ -398,6 +398,9 @@ pub struct TonkState {
     /// Read from `meta` at boot; a switch records a new active branch
     /// there and rebuilds the state, so it is fixed for one state's life.
     pub active_branch: String,
+    /// Spaces settled from the guest workspace in this account session.
+    /// Cloned requests share receipts, but switching branches starts fresh.
+    pub(crate) transferred: Arc<tokio::sync::Mutex<std::collections::BTreeSet<String>>>,
     shared: Arc<TonkShared>,
 }
 
@@ -414,6 +417,7 @@ impl TonkState {
             operator,
             session_expires_at,
             active_branch,
+            transferred: Default::default(),
             shared: Arc::new(shared),
         }
     }
