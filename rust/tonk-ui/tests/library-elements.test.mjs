@@ -470,3 +470,24 @@ test('invitation graph escapes names and draws only known relationships', () => 
   assert.ok(!graph.includes('<script>'));
   assert.ok(graph.includes('width:150%'));
 });
+
+test('the account receipt only names visible transfers and dismissal survives rerender', async () => {
+  const window = {};
+  const document = {querySelector: selector => selector === 'account-settings' ? {dataset:{linked:'true'}} : null};
+  const button = {}, text = {};
+  const notice = {querySelector: selector => selector === 'p' ? text : button};
+  const rows = ['existing','joined','hidden'].map(spaceSubject => ({
+    dataset:{spaceSubject},
+    querySelector: selector => selector === '.hub-name' ? {textContent:spaceSubject} :
+      {api: async () => ({transferred:['joined','hidden','gone']})}
+  }));
+  const self = {isConnected:true, closest: () => ({querySelector: () => notice}), querySelectorAll: () => rows};
+  const transfers = method('hub-collection','transfers',{window, document,
+    getComputedStyle: row => ({display: row === rows[2] ? 'none' : 'block'})});
+  await transfers(self);
+  assert.equal(text.textContent, 'Added to your account · joined');
+  assert.equal(notice.hidden,false);
+  button.onclick();
+  await transfers({...self, _transferKey:null});
+  assert.equal(notice.hidden,true);
+});
