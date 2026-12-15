@@ -1116,6 +1116,7 @@ impl App {
     pub async fn search(&self, query: &str, limit: usize, page_root: Option<&str>) -> Result<Json> {
         let needle = query.to_lowercase();
         let tree = SearchTree::read(&self.store).await?;
+        let matching = std::time::Instant::now();
         // page -> (score, edited, the matching block's snippet and id)
         type Hit = (i32, i64, Option<(String, String)>);
         let mut hits: BTreeMap<String, Hit> = BTreeMap::new();
@@ -1160,6 +1161,8 @@ impl App {
         }
         let mut list: Vec<_> = hits.into_iter().collect();
         list.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| b.1.1.cmp(&a.1.1)));
+        crate::timing::stage("search-match", matching, Some(tree.texts.len()));
+        let details = std::time::Instant::now();
         let mut out = Vec::new();
         for (page, (_, _, matched)) in list.into_iter().take(limit) {
             let pattrs = self.store.attrs(&page).await?;
@@ -1188,6 +1191,7 @@ impl App {
             }
             out.push(entry);
         }
+        crate::timing::stage("search-details", details, Some(out.len()));
         Ok(json!(out))
     }
 
@@ -2811,10 +2815,17 @@ impl SearchTree {
                 })
                 .collect::<Vec<_>>()
         };
+        let scan = async |attribute: &str, stage: &'static str| {
+            let at = std::time::Instant::now();
+            let rows = store.scan(attribute).await?;
+            crate::timing::stage(stage, at, Some(rows.len()));
+            Ok::<_, anyhow::Error>(rows)
+        };
         Ok(Self {
-            kind: strings(store.scan(TYPE).await?).into_iter().collect(),
-            parent: store
-                .scan(PARENT)
+            kind: strings(scan(TYPE, "search-scan-type").await?)
+                .into_iter()
+                .collect(),
+            parent: scan(PARENT, "search-scan-parent")
                 .await?
                 .into_iter()
                 .filter_map(|(id, v)| match v {
@@ -2822,15 +2833,13 @@ impl SearchTree {
                     _ => None,
                 })
                 .collect(),
-            trashed: store
-                .scan(TRASHED)
+            trashed: scan(TRASHED, "search-scan-trashed")
                 .await?
                 .into_iter()
                 .filter(|(_, v)| matches!(v, Value::Boolean(true)))
                 .map(|(id, _)| id)
                 .collect(),
-            edited: store
-                .scan(EDITED)
+            edited: scan(EDITED, "search-scan-edited")
                 .await?
                 .into_iter()
                 .filter_map(|(id, v)| {
@@ -2844,7 +2853,7 @@ impl SearchTree {
                 })
                 .collect(),
             text: HashMap::new(),
-            texts: strings(store.scan(TEXT).await?),
+            texts: strings(scan(TEXT, "search-scan-text").await?),
         }
         .indexed())
     }
