@@ -401,3 +401,21 @@ test('preview setup and troubleshooting show the OAuth server on the current dep
   });
   assert.deepEqual(endpoints.map(node => node.textContent), [origin + '/mcp', origin + '/mcp']);
 });
+
+test('the palette only mounts beside the space line and respects handled shortcuts', () => {
+  assert.equal(library.match(/<command-palette /g)?.length, 1);
+  assert.match(library, /<command-palette space=\{space-repo\} branch=\{space-branch\} profile="\{profile-branch\}@profile:tonk"/);
+  let listener, opened = 0;
+  const document = { addEventListener: (_, fn) => { listener = fn; }, removeEventListener: (_, fn) => {
+    assert.equal(fn, listener); listener = null;
+  } };
+  const self = { build() {}, summon() { opened++; }, clear() {} };
+  method('command-palette', 'connected', { document })(self);
+  for (const event of [{ key: 'K', metaKey: true }, { key: 'p', ctrlKey: true, shiftKey: true },
+    { key: 'k', ctrlKey: true, defaultPrevented: true }, { key: 'p', ctrlKey: true }]) {
+    listener({ ...event, preventDefault() {} });
+  }
+  assert.equal(opened, 2);
+  method('command-palette', 'disconnected', { document })(self);
+  assert.equal(listener, null);
+});

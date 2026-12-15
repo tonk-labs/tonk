@@ -3603,7 +3603,7 @@ concept!: &hub
     profile-branch:
       description: >
         The branch the profile is on, picked off the site entity: the
-        latent bar's command line talks to the profile.
+        page reads from that profile.
       the: xyz.tonk.site/profile-branch
       as: text
 
@@ -3615,11 +3615,6 @@ view!:
            reveals it), so a slow load never flashes the page unstyled.
            `ui` reveals it anyway after 2s, should that never come. -->
       <div class="hub-page tonk-hub" style="visibility:hidden" data-styling>
-        <!-- The bar, latent: no space here, so it shows only for the
-             command line (Cmd/Ctrl+K) and what a command opens. -->
-        <tonk-fab with="{profile-branch}@profile:tonk" latent>
-          <command-palette slot="command" profile="{profile-branch}@profile:tonk"></command-palette>
-        </tonk-fab>
         <!-- Tonk's look and the hub, vendored from gooey (`gooey/` beside
              this file), then the `space` view's own `style: ui`: the parts
              of the page the mocks have not reached yet, and which of the
@@ -4068,7 +4063,7 @@ concept!: &join/route
     profile-branch:
       description: >
         The branch the profile is on, picked off the site entity: the
-        latent bar's command line talks to the profile.
+        page reads from that profile.
       the: xyz.tonk.site/profile-branch
       as: text
 
@@ -4077,11 +4072,6 @@ view!:
   show:
     ui: |
       <div class="display-view-slot">
-        <!-- The bar, latent: no space here, so it shows only for the
-             command line (Cmd/Ctrl+K) and what a command opens. -->
-        <tonk-fab with="{profile-branch}@profile:tonk" latent>
-          <command-palette slot="command" profile="{profile-branch}@profile:tonk"></command-palette>
-        </tonk-fab>
         <tab-title text="Tonk"></tab-title>
         <main class="join-view fabb-page" data-path="{path}">
           <style>
@@ -4173,7 +4163,7 @@ concept!: &inspector/route
     profile-branch:
       description: >
         The branch the profile is on, picked off the site entity: the
-        latent bar's command line talks to the profile.
+        page reads from that profile.
       the: xyz.tonk.site/profile-branch
       as: text
 
@@ -4182,11 +4172,6 @@ view!:
   show:
     ui: |
       <div class="display-view-slot">
-        <!-- The bar, latent: no space here, so it shows only for the
-             command line (Cmd/Ctrl+K) and what a command opens. -->
-        <tonk-fab with="{profile-branch}@profile:tonk" latent>
-          <command-palette slot="command" profile="{profile-branch}@profile:tonk"></command-palette>
-        </tonk-fab>
         <tab-title text="Tonk"></tab-title>
         <tonk-inspector with="{branch}@{repo}"></tonk-inspector>
       </div>
@@ -4219,7 +4204,7 @@ concept!: &seed/route
     profile-branch:
       description: >
         The branch the profile is on, picked off the site entity: the
-        latent bar's command line talks to the profile.
+        page reads from that profile.
       the: xyz.tonk.site/profile-branch
       as: text
 
@@ -4230,11 +4215,6 @@ view!:
       <!-- A hub page: Tonk's look and the hub's sheets, so the dialog
            wears the hub's fields and buttons like the hub's own. -->
       <div class="hub-page tonk-hub seed-page">
-        <!-- The bar, latent: no space here, so it shows only for the
-             command line (Cmd/Ctrl+K) and what a command opens. -->
-        <tonk-fab with="{profile-branch}@profile:tonk" latent>
-          <command-palette slot="command" profile="{profile-branch}@profile:tonk"></command-palette>
-        </tonk-fab>
         <link rel="stylesheet" with:src="look@space">
         <link rel="stylesheet" with:src="hub@space">
         <link rel="stylesheet" with:src="ui@space">
@@ -4593,6 +4573,9 @@ view!:
         <span slot="loading" hidden></span>
       </tonk-display>
       <space-line space={id} repo={space-repo} branch={space-branch} path={rest}></space-line>
+      <div class="space-commands tonk-look" role="region" aria-label="Space commands">
+        <command-palette space={space-repo} branch={space-branch} profile="{profile-branch}@profile:tonk"></command-palette>
+      </div>
       <hub-preferences hidden data-visit={space-repo}></hub-preferences>
       <tonk-display with="{space-branch}@{space-repo}" entity={space-repo} model=tonk:repository view=title>
         <!-- `no-model` is now the absent-space panel below, which sets its
@@ -5178,7 +5161,7 @@ concept!: &not-found
     profile-branch:
       description: >
         The branch the profile is on, picked off the site entity: the
-        latent bar's command line talks to the profile.
+        page reads from that profile.
       the: xyz.tonk.site/profile-branch
       as: text
 
@@ -5187,11 +5170,6 @@ view!:
   show:
     ui: |
       <div class="display-view-slot">
-        <!-- The bar, latent: no space here, so it shows only for the
-             command line (Cmd/Ctrl+K) and what a command opens. -->
-        <tonk-fab with="{profile-branch}@profile:tonk" latent>
-          <command-palette slot="command" profile="{profile-branch}@profile:tonk"></command-palette>
-        </tonk-fab>
         <tab-title text="no page here — Tonk"></tab-title>
         <!-- A wall (gooey in-browser/PAGES.md, task-page.html#notfound): a
              whole-page status on a task sheet, no disc, and a way on. -->
@@ -9367,13 +9345,8 @@ rule!:
     - assert: space
       where: { this: ?space }
 
-# The command palette is the FABB's command mode. Cmd/Ctrl+K (or
-# Cmd/Ctrl+Shift+P) puts the bar in it (`commanding` on `<tonk-fab>`): the
-# header's space name gives way to this command line (the bar's `command`
-# slot), and what it suggests is listed below the header (the `command-list`
-# slot) in the place of the actions. A folded bar opens out of its dot to
-# hold it. The menu itself is untouched: clicking the space name still opens
-# it. With nothing typed the list is what can run as it is; as you type, what
+# Cmd/Ctrl+K or Cmd/Ctrl+Shift+P opens the palette in the space tab.
+# With nothing typed the list is what can run as it is; as you type, what
 # the typing says. The top reading completes inline, as a selection ahead of
 # the cursor: typing goes on over it, Tab or → takes it, ↑/↓ (Ctrl+N/P) move
 # to another reading and the selection follows. Escape clears the line, then
@@ -9383,9 +9356,7 @@ rule!:
 # `intent/suggest` — `{input, subject, now, max, …}` asserted through the
 # transact path, one `intent/reading` row per reading answered into the
 # branch's `session:` layer by a provider on its stack — asked of the space
-# branch and of the profile, whose readings are merged by score. On a page
-# with no space (the hub, settings, join) the bar is `latent`, hidden until
-# the chord, and only the profile is asked. Running one transacts its
+# branch and of the profile, whose readings are merged by score. Running one transacts its
 # `claim` on the branch it came from, as a button bound to that command
 # would, and records a `intent/choice` on the profile. What can be said is
 # what commands declare (`action:`, `role:`) and what rules derive for
@@ -9398,7 +9369,7 @@ rule!:
 # their built-in definitions and never announces them, so an author element
 # with either prefix would stay inert.
 element!: &command-palette
-  description: The FABB's command line, over the palette verbs and nouns of the space and profile.
+  description: The space tab's command line, over the palette verbs and nouns of the space and profile.
   method:
     connected: |
       (self) => {
@@ -9406,7 +9377,7 @@ element!: &command-palette
         self.build();
         self.__keys = (event) => {
           // A chord something on the page already took is theirs.
-          if (event.defaultPrevented) return;
+          if (event.defaultPrevented || event.repeat || event.isComposing) return;
           const key = (event.key || '').toLowerCase();
           const chord = (event.metaKey || event.ctrlKey)
             && (key === 'k' || (event.shiftKey && key === 'p'));
@@ -9422,30 +9393,34 @@ element!: &command-palette
         document.removeEventListener('keydown', self.__keys);
         self.__keys = null;
         self.__asked = null;
-        if (self.__list) self.__list.remove();
+        self.__list?.remove();
+        self.__heading?.remove();
         if (self.__following) self.__following.cancel().catch(() => {});
         self.__following = null;
         self.clear();
       }
     summon: |
       (self) => {
-        // The chord toggles command mode. Entering it closes the bar's menu:
-        // the command line is not the menu, it stands in the header's place.
-        const fab = self.closest('tonk-fab');
-        if (!fab) return;
-        if (fab.hasAttribute('commanding')) {
-          self.dismiss();
-          return;
-        }
-        if (fab.close) fab.close();
-        fab.setAttribute('commanding', '');
+        const panel = self.closest('.space-commands');
+        const line = document.querySelector('space-line');
+        if (!panel || !line?.offsetHeight || !self.getAttribute('space')) return;
+        if (panel.hasAttribute('commanding')) return self.dismiss(true);
+        if (line._open) line.setOpen(null);
+        self.__return = document.activeElement;
+        self.__heading.firstChild.textContent = line.spaceName();
+        self.__heading.lastChild.textContent = self.getAttribute('branch') || 'main';
+        panel.setAttribute('commanding', '');
         self.reset();
-        requestAnimationFrame(() => self.__input.focus({ preventScroll: true }));
+        requestAnimationFrame(() => {
+          if (panel.hasAttribute('commanding')) self.__input.focus({ preventScroll: true });
+        });
       }
     dismiss: |
-      (self) => {
-        const fab = self.closest('tonk-fab');
-        if (fab) fab.removeAttribute('commanding');
+      (self, restore = false) => {
+        const panel = self.closest('.space-commands');
+        if (!panel?.hasAttribute('commanding')) return;
+        panel.removeAttribute('commanding');
+        if (restore) self.__return?.focus?.({ preventScroll: true });
         self.__asked = null;
         // The next opening is a new expression, and reads memory afresh.
         self.__expression = null;
@@ -9459,60 +9434,57 @@ element!: &command-palette
       (self) => {
         self.innerHTML = `
           <style>
-            command-palette { display: flex; align-items: center; gap: 18px; flex: 1; min-width: 0;
-              padding: 0 16px 0 6px; font: 600 17px/1.1 'IBM Plex Sans Condensed', 'Arial Narrow', sans-serif; }
-            command-palette .prompt { flex: none; font-weight: 600; }
-            command-palette input { flex: 1; min-width: 0; border: 0; padding: 0; background: transparent;
-              color: inherit; font: inherit; outline: none; }
-            command-palette input::placeholder { color: inherit; opacity: .55; }
-            command-palette input::selection { background: var(--_hover, rgb(56 24 42 / 14%)); color: var(--_ink, #38182a); }
-            /* The page around the bar may ring what is focused (the hub's
-               \`.hub-page :focus-visible\`); the line is the focus here. */
-            tonk-fab[commanding] command-palette input:focus-visible { outline: none; box-shadow: none; }
-            tonk-fab[commanding] command-palette input::selection { background: var(--_hover, rgb(56 24 42 / 14%)); color: var(--_ink, #38182a); }
-            tonk-fab > ol.command-suggestions { display: flex; flex-direction: column; list-style: none;
-              margin: 0; padding: 0; font: 400 17px/1.3 'IBM Plex Sans Condensed', 'Arial Narrow', sans-serif;
-              box-shadow: inset 0 1px 0 color-mix(in srgb, currentColor 22%, transparent); }
-            tonk-fab[up] > ol.command-suggestions { flex-direction: column-reverse;
-              box-shadow: inset 0 -1px 0 color-mix(in srgb, currentColor 22%, transparent); }
-            tonk-fab > ol.command-suggestions:empty { display: none; }
-            tonk-fab > ol.command-suggestions li { display: flex; flex-wrap: wrap; align-items: center;
-              column-gap: 6px; row-gap: 4px; min-height: 44px; box-sizing: border-box; margin: 0;
-              padding: 8px 20px; cursor: pointer; }
-            tonk-fab > ol.command-suggestions li:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
-            tonk-fab > ol.command-suggestions li[aria-selected="true"] {
-              background: var(--_cur, #38182a); color: var(--_on, #fcfbfb); }
-            tonk-fab > ol.command-suggestions .note { cursor: default; opacity: .7; }
-            tonk-fab > ol.command-suggestions .verb { font-weight: 600; }
-            tonk-fab > ol.command-suggestions .delimiter { opacity: .65; }
-            tonk-fab > ol.command-suggestions .noun,
-            tonk-fab > ol.command-suggestions .missing { display: inline-flex; align-items: baseline;
+            .space-commands { display:none; position:fixed; z-index:20; bottom:calc(var(--tonk-space-line, 40px) + 6px);
+              left:50%; transform:translateX(-50%); box-sizing:border-box; width:min(560px, calc(100% - 16px));
+              max-height:calc(100dvh - var(--tonk-space-line, 40px) - 16px); padding:6px;
+              color:var(--tonk-text); background:var(--tonk-sheet); box-shadow:var(--tonk-shadow);
+              border-radius:var(--tonk-radius-sheet); font:400 14px/1.4 var(--tonk-font-label); }
+            .space-commands:is([commanding],[data-command-status]) { display:flex; flex-direction:column; }
+            .space-commands:not([commanding]) > :not(.command-status-line),
+            .space-commands[commanding] > .command-status-line { display:none; }
+            .space-commands header { display:flex; justify-content:space-between; gap:12px; padding:8px 10px; }
+            .space-commands header > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+            .space-commands header span, .space-commands kbd { color:var(--tonk-text-soft); font:12px var(--tonk-font-code); }
+            .space-commands command-palette { display:flex; align-items:center; order:1; gap:8px;
+              padding:0 10px; border-top:1px solid var(--tonk-rule-soft); }
+            .space-commands input { flex:1; min-width:0; border:0; height:40px; color:inherit; background:none;
+              font:400 16px var(--tonk-font-label); outline:none; box-shadow:none; }
+            .space-commands > ol.command-suggestions { overflow:auto; list-style:none; margin:0; padding:0; }
+            .space-commands > ol.command-suggestions li { display:flex; flex-wrap:wrap; align-items:center;
+              gap:4px 6px; min-height:38px; box-sizing:border-box; margin:0; overflow-wrap:anywhere;
+              padding:6px 10px; cursor:pointer; border-radius:var(--tonk-radius-control); }
+            .space-commands > ol.command-suggestions li:hover,
+            .space-commands > ol.command-suggestions li[aria-selected="true"] { background:var(--tonk-wash); }
+            .space-commands > ol.command-suggestions .note { cursor: default; opacity: .7; }
+            .space-commands > ol.command-suggestions .verb { font-weight: 600; }
+            .space-commands > ol.command-suggestions .delimiter { opacity: .65; }
+            .space-commands > ol.command-suggestions .noun,
+            .space-commands > ol.command-suggestions .missing { display: inline-flex; align-items: baseline;
               gap: 5px; padding: 0 6px; border: 1.5px solid currentColor; border-radius: 4px; }
-            tonk-fab > ol.command-suggestions .missing { border-style: dashed; opacity: .7; }
-            tonk-fab > ol.command-suggestions .kind { font-size: 12px; opacity: .7; }
-            tonk-fab > ol.command-suggestions .text::before { content: '“'; opacity: .6; }
-            tonk-fab > ol.command-suggestions .text::after { content: '”'; opacity: .6; }
-            tonk-fab > .command-status-line { display: flex; flex-wrap: wrap; align-items: baseline;
+            .space-commands > ol.command-suggestions .missing { border-style: dashed; opacity: .7; }
+            .space-commands > ol.command-suggestions .kind { font-size: 12px; opacity: .7; }
+            .space-commands > ol.command-suggestions .text::before { content: '“'; opacity: .6; }
+            .space-commands > ol.command-suggestions .text::after { content: '”'; opacity: .6; }
+            .space-commands > .command-status-line { display: flex; flex-wrap: wrap; align-items: baseline;
               column-gap: 10px; margin: 0; min-height: 44px; box-sizing: border-box; padding: 11px 20px;
               font: 400 17px/1.3 'IBM Plex Sans Condensed', 'Arial Narrow', sans-serif; cursor: pointer;
               box-shadow: inset 0 1px 0 color-mix(in srgb, currentColor 22%, transparent); }
-            tonk-fab > .command-status-line .said { font-weight: 600; }
-            tonk-fab > .command-status-line .case { opacity: .75; }
-            tonk-fab > .command-status-line[data-case="failed"] .case,
-            tonk-fab > .command-status-line[data-case="aborted"] .case,
-            tonk-fab > .command-status-line[data-case="unhandled"] .case { opacity: 1; }
+            .space-commands > .command-status-line .said { font-weight: 600; }
+            .space-commands > .command-status-line .case { opacity: .75; }
+            .space-commands > .command-status-line[data-case="failed"] .case,
+            .space-commands > .command-status-line[data-case="aborted"] .case,
+            .space-commands > .command-status-line[data-case="unhandled"] .case { opacity: 1; }
           </style>
-          <span class="prompt" aria-hidden="true">&rsaquo;</span>
           <input type="text" role="combobox" aria-autocomplete="both" aria-controls="command-suggestions"
-            aria-label="command" placeholder="type a command" autocomplete="off" spellcheck="false">`;
+            aria-label="command" placeholder="type a command" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">esc</kbd>`;
         self.__input = self.querySelector('input');
-        // The suggestions go in the bar's `command-list` slot, below its
-        // header, so they are the bar's sibling child rather than ours.
+        const heading = self.__heading = document.createElement('header');
+        heading.append(document.createElement('strong'), document.createElement('span'));
+        self.parentElement.prepend(heading);
         const list = document.createElement('ol');
         list.className = 'command-suggestions';
         list.id = 'command-suggestions';
         list.setAttribute('role', 'listbox');
-        list.setAttribute('slot', 'command-list');
         self.parentElement.append(list);
         self.__list = list;
         self.__typed = '';
@@ -9542,14 +9514,12 @@ element!: &command-palette
         const count = (self.__proposals || []).length;
         const suggested = input.selectionStart !== input.selectionEnd
           && input.selectionEnd === input.value.length;
-        // Upward, the list runs away from the input the other way.
-        const up = !!self.closest('tonk-fab[up]');
         const down = event.key === 'ArrowDown' || (event.ctrlKey && event.key === 'n');
         const back = event.key === 'ArrowUp' || (event.ctrlKey && event.key === 'p');
         if (down || back) {
           event.preventDefault();
           if (!count) return;
-          const step = (down !== (up && !event.ctrlKey)) ? 1 : -1;
+          const step = down ? 1 : -1;
           self.__index = (self.__index + step + count) % count;
           self.suggest();
           self.render();
@@ -9565,7 +9535,7 @@ element!: &command-palette
           event.preventDefault();
           event.stopPropagation();
           if (input.value) self.reset();
-          else self.dismiss();
+          else self.dismiss(true);
           return;
         }
         if (event.key === 'Enter') {
@@ -9611,11 +9581,9 @@ element!: &command-palette
         const typed = self.__typed || '';
         const asked = {};
         self.__asked = asked;
-        // No space on a page with none (the hub, settings): then the
-        // profile is the only branch asked, and nothing is "this".
         const space = self.getAttribute('space') || null;
-        const fab = self.closest('tonk-fab');
-        if (!window.tonk || !(fab && fab.hasAttribute('commanding'))) return;
+        const panel = self.closest('.space-commands');
+        if (!window.tonk || !(panel && panel.hasAttribute('commanding'))) return;
         // The branch of the space the page shows: `main` unless the page
         // is on another one.
         const on = space && `${self.getAttribute('branch') || 'main'}@${space}`;
@@ -9794,7 +9762,7 @@ element!: &command-palette
               return [];
             });
         }));
-        if (self.__asked !== asked || !fab.hasAttribute('commanding')) return;
+        if (self.__asked !== asked || !panel.hasAttribute('commanding')) return;
         // How long a line took: per branch until it was answered, and in
         // all until its readings arrived. For measuring, not for behaviour.
         console.debug('[intent] answered', JSON.stringify(timing),
@@ -9831,6 +9799,8 @@ element!: &command-palette
         const list = self.__list;
         list.textContent = '';
         const proposals = self.__proposals || [];
+        self.__input.setAttribute('aria-expanded', String(!!proposals.length));
+        self.__input.removeAttribute('aria-activedescendant');
         if (!self.__typed && !proposals.length) return;
         if (!proposals.length) {
           const note = document.createElement('li');
@@ -9849,6 +9819,8 @@ element!: &command-palette
           const row = document.createElement('li');
           row.setAttribute('role', 'option');
           row.dataset.index = String(index);
+          row.id = 'command-option-' + index;
+          if (index === self.__index) self.__input.setAttribute('aria-activedescendant', row.id);
           row.setAttribute('aria-selected', String(index === self.__index));
           for (const segment of proposal.display) {
             const kind = segment.role && proposal.nouns && proposal.nouns[segment.role];
@@ -9867,6 +9839,7 @@ element!: &command-palette
           }
           list.append(row);
         });
+        list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
       }
     remember: |
       (self, proposal) => {
@@ -10012,17 +9985,16 @@ element!: &command-palette
         // One line in the bar for the latest run: what was said and where it
         // got to. A success clears itself shortly after; anything else stays
         // until it is clicked or the next run replaces it.
-        const fab = self.closest('tonk-fab');
-        if (!fab) return;
+        const panel = self.closest('.space-commands');
+        if (!panel) return;
         let line = self.__status;
         if (!line || !line.isConnected) {
           line = document.createElement('p');
           line.className = 'command-status-line';
-          line.setAttribute('slot', 'command-status');
           line.setAttribute('role', 'status');
           line.setAttribute('aria-live', 'polite');
           line.addEventListener('click', () => self.clear());
-          fab.append(line);
+          panel.append(line);
           self.__status = line;
         }
         const words = {
@@ -10042,7 +10014,7 @@ element!: &command-palette
         where.className = 'case';
         where.textContent = why && now !== 'case:done' ? (now === 'case:active' ? why : `${words[now]}: ${why}`) : words[now] || now;
         line.append(verb, where);
-        fab.setAttribute('data-command-status', line.dataset.case);
+        panel.setAttribute('data-command-status', line.dataset.case);
         clearTimeout(self.__clearing);
         if (now === 'case:done') self.__clearing = setTimeout(() => self.clear(), 2500);
       }
@@ -10051,8 +10023,8 @@ element!: &command-palette
         clearTimeout(self.__clearing);
         if (self.__status) self.__status.remove();
         self.__status = null;
-        const fab = self.closest('tonk-fab');
-        if (fab) fab.removeAttribute('data-command-status');
+        const panel = self.closest('.space-commands');
+        if (panel) panel.removeAttribute('data-command-status');
       }
 
 # invocation-schema:begin
