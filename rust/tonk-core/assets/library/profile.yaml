@@ -870,10 +870,16 @@ view!:
          open row has no address or note above them, so the first link
          takes no rule under the row line. */
       [data-start-feedback]:empty { display:none; }
-      space-links { display:block; }
+      space-links, space-access { display:block; }
+      space-access:not(:empty) { border-top:1px solid var(--tonk-rule-soft); margin-top:8px; padding-top:8px; }
+      .access-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+        gap:0 8px; min-height:36px; color:var(--tonk-text-soft); font:400 14px/1.4 var(--tonk-font-label); overflow-wrap:anywhere; }
+      .access-row > div { display:flex; flex-wrap:wrap; margin-left:auto; margin-right:-10px; }
+      .access-map { overflow:auto; max-height:300px; font:13px var(--tonk-font-label); }
+      .access-map svg { display:block; }
       /* While a question about a link is open, `new space` steps back to a
          plain button, so the question's answer is the one solid button. */
-      [data-spaces-sheet]:has(space-links .hub-ask) .hub-line .hub-btn--main[data-new-space] {
+      [data-spaces-sheet]:has(:is(space-links,space-access) .hub-ask) .hub-line .hub-btn--main[data-new-space] {
         background:transparent; color:var(--tonk-text); }
       /* A list rule in the guest gives each <li> a start margin (1.125em);
          the links sit on the body's edge, as the note under them does. */
@@ -1015,6 +1021,7 @@ view!:
             <!-- Closed panels retain their content but stay out of the tab order. -->
             <div class="hub-fold"><div class="hub-fold-in"><div class="hub-body" id="body-{subject}" inert>
               <space-links data-space={subject} data-name={name}></space-links>
+              <space-access data-space={subject} data-name={name}></space-access>
               <space-actions class="hub-own">
                   <a class="hub-btn hub-launch" href="/space/{subject}" target="_blank" rel="noopener" aria-label="open {name} in a new tab">open<svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5h6v6M5 11l6-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
                   <button class="hub-btn" type="button" data-space-pin>pin space</button>
@@ -2672,11 +2679,21 @@ element!: &hub-collection
         toggle?.setAttribute('aria-expanded', String(open));
         if (body) body.inert = !open;
         if (open) row.querySelector('space-links')?.opened?.();
+        row.querySelector('space-access')?.expandRow?.(open);
       }
     # Keep the open row open across a re-render.
     details: |
       (self) => {
         for (const row of self.querySelectorAll('.hub-row[data-space-subject]')) {
+          if (!self._routed) {
+            const params = new URLSearchParams(window.tonk?.context?.search);
+            const panel = params.get('panel');
+            if (params.get('space') === row.dataset.spaceSubject && ['account','local','people','tool','share'].includes(panel)) {
+              self._routed = true;
+              self._open = row.dataset.spaceSubject;
+              row.querySelector('space-access')._requested = panel;
+            }
+          }
           const open = self._open === row.dataset.spaceSubject;
           if (open !== row.hasAttribute('data-open')) self.fold(row, open);
         }
@@ -4964,7 +4981,7 @@ element!: &space-line
         const repo = self.getAttribute('repo'), branch = self.getAttribute('branch') || 'main';
         if (!repo) return;
         const info = await self.api(`/api/repository/${encodeURIComponent(repo)}`).catch(() => null);
-        if (!info || !self._bar) return;
+        if (!info || !self._bar || repo !== self.getAttribute('repo') || branch !== (self.getAttribute('branch') || 'main')) return;
         const local = !(info.body ?? info).branch?.[branch]?.upstream;
         if (local === self._local) return;
         self._local = local;
@@ -4975,7 +4992,7 @@ element!: &space-line
       async (self) => {
         const repo = self.getAttribute('repo'), branch = self.getAttribute('branch') || 'main';
         if (!repo) return;
-        const ask = `${repo}@${branch}`;
+        const ask = Symbol();
         self._asked = ask;
         const field = (the, as) => ({ the, as, cardinality: 'one' });
         const base = `/api/repository/${encodeURIComponent(repo)}`;
@@ -4984,7 +5001,7 @@ element!: &space-line
             predicate: { with: { path: field('xyz.tonk.route/path', 'Text') } },
             terms: { this: { '?': { name: 'this' } }, path: { '?': { name: 'path' } } },
           }).catch((error) => { console.warn('Could not read the space’s pages', error); return null; }),
-          self._role === undefined ? self.api(`${base}/invite`).catch(() => null) : Promise.resolve(self._role),
+          self.api(`${base}/invite`).catch(() => undefined),
         ]);
         self.upstream();
         if (self._asked !== ask || !self.isConnected) return;
@@ -5099,6 +5116,7 @@ element!: &space-line
       }
     unmount: |
       (self) => {
+        self._asked = null;
         for (const undo of self._off ?? []) undo();
         self._off = [];
         self._size?.disconnect();
@@ -6579,6 +6597,252 @@ element!: &space-actions
 # provider this account registered as means the hosted copy goes too.
 # The click prepares the row's dialog for that verb and opens it; the
 # dialog's form submits the `space/remove` command the view bound.
+element!: &space-access
+  description: Access, membership and explicit sharing decisions for one expanded space.
+  method:
+    connected: |
+      (self) => {
+        if (!self.__wired) {
+          self.__wired = true;
+          self.addEventListener('click', event => {
+            const action = event.target.closest('[data-access]')?.dataset.access;
+            if (action && !self._busy) self.act(action);
+          });
+        }
+        if (self.closest('.hub-row')?.hasAttribute('data-open')) self.expandRow(true);
+      }
+    disconnected: |
+      (self) => self.expandRow(false)
+    expand-row: |
+      (self, open) => {
+        if (open && self._session?.subject === self.dataset.space) return;
+        self._session = null;
+        self._busy = false;
+        self.replaceChildren();
+        if (!open || !self.dataset.space) return;
+        const links = self.closest('.hub-row').querySelector('space-links');
+        const subject = self.dataset.space;
+        const base = '/api/repository/' + encodeURIComponent(subject);
+        const api = (path, body) => links.api(path, body);
+        const query = (fields, constants = {}) => api(base + '/branch/main/query', {
+          predicate: { with: Object.fromEntries(Object.entries(fields).map(([name, [the, as, optional]]) =>
+            [name, { the, as, cardinality: 'one', ...(optional ? { optional: true } : {}) }])) },
+          terms: { ...Object.fromEntries(['this', ...Object.keys(fields)].map(name => [name, { '?': { name } }])), ...constants }
+        });
+        self._session = { links, subject, api, query,
+          remote: async () => {
+            const info = await api(base);
+            const branch = (info.body ?? info).branch?.main;
+            if (!branch) throw new Error('No main branch');
+            return !!branch.upstream;
+          },
+          published: async () => (await query({ kind: ['xyz.tonk.invitation-execution/kind', 'Text'] }, { kind: 'public' })).length > 0,
+          invitation: async () => (await query({
+            status: ['xyz.tonk.agent-handoff/status', 'Text'], link: ['xyz.tonk.agent-handoff/link', 'Text']
+          }, { this: subject })).find(row => row.fields.status === 'ready')?.fields.link,
+          role: () => api(base + '/invite')
+        };
+        self.act('refresh');
+      }
+    roster: |
+      async (self, session) => {
+        const [members, provenance, agents] = await Promise.all([
+          session.query({
+            member: ['xyz.tonk.membership/member', 'Entity'],
+            name: ['xyz.tonk.membership/name', 'Text', true],
+            role: ['xyz.tonk.membership/role', 'Entity', true],
+            invitation: ['xyz.tonk.membership/invitation', 'Entity', true]
+          }),
+          session.query({ inviter: ['xyz.tonk.invitation/inviter', 'Entity'] }),
+          session.api('/api/account/connections').catch(() => null)
+        ]);
+        const inviters = new Map(provenance.map(row => [row.this, row.fields.inviter]));
+        session.members = members.map(({fields: m}) => ({
+          id: m.member, name: m.name || m.member, parent: inviters.get(m.invitation),
+          role: m.role === 'tonk:founder' ? 'owner' : m.role?.replace(/^tonk:/, '') || ''
+        }));
+        session.agents = agents?.filter(a => a.subject === session.subject && ['active','partial'].includes(a.status));
+        session.zoom = 1;
+      }
+    graph: |
+      (self, members, zoom) => {
+        const esc = text => self._session.links.esc(text);
+        const nodes = new Map(members.map(member => [member.id, member]));
+        const layers = [];
+        for (const node of nodes.values()) {
+          const seen = new Set([node.id]);
+          let parent = nodes.get(node.parent);
+          while (parent && !seen.has(parent.id)) {
+            seen.add(parent.id);
+            parent = nodes.get(parent.parent);
+          }
+          const depth = parent ? 0 : seen.size - 1;
+          (layers[depth] ??= []).push(node);
+        }
+        const width = Math.max(1, ...layers.map(layer => layer.length)) * 160;
+        layers.forEach((layer, level) => layer.forEach((node, i) => {
+          node.x = width * (i + .5) / layer.length;
+          node.y = 24 + level * 66;
+        }));
+        let lines = '', labels = '';
+        for (const node of nodes.values()) {
+          const {x, y, name, role} = node;
+          const parent = nodes.get(node.parent);
+          if (parent && parent.y < y) lines += `<path opacity=".4" stroke="currentColor" fill="none" d="M${parent.x} ${parent.y+12}V${y-33}H${x}V${y-14}"/>`;
+          const label = name.length > 19 ? name.slice(0,18) + '…' : name;
+          labels += `<text x="${x}" y="${y}" fill="currentColor" text-anchor="middle"><title>${esc(name)} · ${esc(role)}</title>${esc(label)}</text>`;
+        }
+        return `<div class="access-map"><svg role="img" aria-label="Member invitations" style="width:${zoom*100}%" viewBox="0 0 ${width} ${Math.max(1,layers.length)*66}">${lines}${labels}</svg></div>`;
+      }
+    dispatch: |
+      async (self, session, verb) => {
+        const tool = verb === 'agent-handoff';
+        const before = tool && await session.invitation();
+        if (session !== self._session) return;
+        const prefix = 'xyz.tonk.' + verb;
+        await window.tonk.transact({ claims: [{ op: 'assert', application: {
+          predicate: { kind: 'transient', concept: { with: {
+            space: { the: prefix + '/space', as: 'Entity' },
+            time: { the: verb === 'enable-sync' ? 'xyz.tonk.command.enable-sync/time' : prefix + '/time', as: 'float:64' },
+            ...(tool ? { fresh: { the: prefix + '/fresh', as: 'Text' } } : {})
+          } } },
+          parameters: { space: session.subject, time: Date.now(), ...(tool ? { fresh: 'new' } : {}) }
+        } }] });
+        const deadline = Date.now() + 60000;
+        while (session === self._session && Date.now() < deadline) {
+          if (tool) {
+            const link = await session.invitation();
+            if (link && link !== before) {
+              self.toolPrompt(link);
+              session.link = link;
+              return;
+            }
+          } else if (verb === 'enable-sync') {
+            if (await session.remote()) return;
+          } else if (await session.published() === (verb === 'publish')) return;
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        throw new Error('No confirmation');
+      }
+    tool-prompt: |
+      (self, link) => {
+        const origin = window.tonk.context.origin;
+        const url = new URL(link);
+        if (url.origin !== origin || !/^#tonk-agent-v2=[A-Za-z0-9]+$/.test(url.hash)
+            || !/^https?:\/\/[a-zA-Z0-9.:_/?=&#%\[\]-]+$/.test(link)) throw new Error('Unexpected tool link');
+        const cli = ['localhost','127.0.0.1','[::1]'].includes(url.hostname) ? 'tonk' : 'npx --yes @tonk/cli';
+        const via = origin === 'https://tonk.network' ? '' : ` --via "${origin}"`;
+        return `Connect to this Tonk space with the scoped tool link below:\n\n  ${cli} join${via} '${link}'\n\nKeep the link private. Only report connected after the command prints "Agent connection confirmed". If interrupted, resume with ${cli} --space NAME join. Read ${cli} --space NAME space agents get for shared instructions. If no task was supplied, ask what to do next.`;
+      }
+    gate: |
+      (self) => {
+        if (document.querySelector('account-settings')?.unlinked?.()) return 'account';
+        if (document.querySelector('[data-account-status="case:registered"]')) return 'email';
+        if (self._session?.local) return 'local';
+        return '';
+      }
+    act: |
+      async (self, action) => {
+        const s = self._session;
+        if (!s || self._busy) return;
+        self._busy = true;
+        s.message = '';
+        self.setAttribute('aria-busy', 'true');
+        try {
+          if (action === 'refresh') {
+            const [remote, published, role] = await Promise.all([s.remote(), s.published(), s.role()]);
+            if (s !== self._session) return;
+            Object.assign(s, { local: !remote, public: published, admin: role === 'admin', ready: true });
+            action = self._requested || 'close';
+            self._requested = null;
+          }
+          if (action === 'share') {
+            s.links.querySelector('[data-link-new]')?.click();
+            action = 'close';
+          }
+          if (action === 'signup') {
+            document.querySelector('account-settings').link('needs-account');
+          } else if (action === 'send') {
+            document.querySelector('resend-activation').request();
+          } else if (action === 'check') {
+            s.panel = self.gate();
+            if (s.panel === 'email') s.message = 'Still waiting for confirmation.';
+            if (!s.panel) s.links.load();
+          } else if (['publish','unpublish','enable-sync','agent-handoff'].includes(action)) {
+            if (action !== 'enable-sync' && !s.admin) return;
+            s.message = 'Working…';
+            self.draw();
+            await self.dispatch(s, action);
+            if (s !== self._session) return;
+            s.message = '';
+            if (action === 'enable-sync') s.local = false;
+            if (action === 'publish' || action === 'unpublish') s.public = action === 'publish';
+            s.panel = s.link ? 'ready' : '';
+            s.links.load();
+          } else if (action === 'copy' || action === 'prompt') {
+            await navigator.clipboard.writeText(action === 'copy' ? s.link : self.toolPrompt(s.link));
+            s.message = 'Copied';
+          } else if (['in','out','fit'].includes(action)) {
+            s.zoom = action === 'fit' ? 1 : Math.min(5, Math.max(.5, s.zoom + (action === 'in' ? .5 : -.5)));
+          } else {
+            s.link = null;
+            s.panel = action === 'close' ? '' : action;
+            if (action === 'people') await self.roster(s);
+            if (['account','local','tool','public'].includes(action)) {
+              s.panel = self.gate() || (s.admin && ['tool','public'].includes(action) ? action : '');
+            }
+          }
+        } catch (_) {
+          s.message = ['copy','prompt'].includes(action) ? 'Couldn’t copy. Check clipboard access.' :
+            'Couldn’t confirm the result. Check your connection and try again.';
+          if (action === 'people') s.panel = '';
+        } finally {
+          if (s === self._session) {
+            self._busy = false;
+            self.removeAttribute('aria-busy');
+            self.draw();
+          }
+        }
+      }
+    draw: |
+      (self) => {
+        const s = self._session;
+        const esc = value => s.links.esc(value);
+        const name = esc(self.dataset.name || 'this space');
+        const button = (key, label, main = false) => `<button type="button" class="hub-btn${main ? ' hub-btn--main' : ''}" data-access="${key}" ${self._busy ? 'disabled' : ''}>${label}</button>`;
+        const row = (label, controls) => `<div class="access-row"><span>${label}</span><div>${controls}</div></div>`;
+        const ask = (copy, buttons) => `<div class="hub-ask"><p>${copy}</p><div class="hub-ask-acts">${buttons}</div></div>`;
+        const cancel = button('close','not now');
+        let html = '';
+        if (s.ready) {
+          const access = s.local ? button('local','connect this space') :
+            s.admin ? button('public', s.public ? 'stop publishing' : 'publish') : '';
+          html = row(s.local ? 'only on this browser' : s.public ? 'anyone can read' : 'private',
+            access + button('people','people') + (!s.local && s.admin ? button('tool','connect a tool') : ''));
+          if (s.panel === 'public') html += s.public
+            ? ask(`Stop publishing ${name}? People with their own access can still open the space.`, button('close','keep public') + button('unpublish','stop publishing',true))
+            : ask(`Publish ${name}? Anyone with the address will be able to read the whole space, including pages you add later.`, button('close','keep private') + button('publish','publish space',true));
+          if (s.panel === 'local') html += ask(`Connect ${name} to your account? Tonk will sync this space across your devices.`, cancel + button('enable-sync','connect space',true));
+          if (s.panel === 'account') html += ask(`Add an account to share ${name}. Once you confirm your email, you can make a passlink here.`, cancel + button('signup','add an account',true));
+          if (s.panel === 'email') html += ask('Open the confirmation link in your email, then come back here.', cancel + button('send','send again') + button('check','check confirmation',true));
+          if (s.panel === 'tool') html += ask(`Make a private link for a tool? It will be able to read and change ${name}. You can remove it in agent connections.`, cancel + button('agent-handoff',s.message && !self._busy ? 'try again' : 'make tool link',true));
+          if (s.panel === 'ready') html += ask(`Anyone with this link can read and change ${name} until it expires or you revoke it. Keep it private.`, button('close','done') + button('copy','copy link') + button('prompt','copy prompt',true));
+          if (s.panel === 'people' || s.panel === 'graph') {
+            const graph = s.panel === 'graph';
+            const count = s.members.length;
+            const agents = s.agents ? s.agents.length + (s.agents.length === 1 ? ' agent' : ' agents') : 'agents unavailable';
+            html += row(`${count} ${count === 1 ? 'person' : 'people'} · ${agents}`,
+              (graph ? button('people','list') : button('graph','show graph')) + button('close','close'));
+            if (graph) html += self.graph(s.members,s.zoom) + row('invitations',button('out','−') + button('in','+') + button('fit','fit'));
+            else for (const m of s.members) html += row(esc(m.name), esc(m.role));
+            for (const a of s.agents || []) html += row(esc(a.label || 'an agent'), esc((a.installations || []).map(i => i.name).join(', ')));
+          }
+        }
+        if (s.message) html += row(`<span role="status">${esc(s.message)}</span>`, s.ready ? '' : button('refresh','try again'));
+        self.innerHTML = html;
+      }
+
+
 # A space's links, in its open hub row: what the worker records for the
 # space (`/invites`), who joined through each (the roster's
 # `xyz.tonk.membership/invitation`) and the agent grants on it
@@ -7037,7 +7301,12 @@ element!: &space-links
           const button = event.target.querySelector('[data-link-submit]');
           if (button.disabled || self._busy) return;
           if (self._linkKind === 'view') self.copyView(button);
-          else self.make(button);
+          else {
+            const access = self.closest('.hub-row')?.querySelector('space-access');
+            const gate = access?.gate?.();
+            if (gate) access.act(gate);
+            else self.make(button);
+          }
         });
         self.addEventListener('keydown', event => {
           if (event.key === 'Escape' && self._linkKind) {
@@ -9880,6 +10149,24 @@ element!: &command-palette
         // Leave command mode first: a command's outcome may be the bar
         // opening one of its own panels (a site request).
         self.dismiss();
+        // The profile's panel commands open the matching disclosure. A URL
+        // can only select a panel, never authorize a change to access.
+        if (proposal.branch === self.getAttribute('profile')) {
+          const panels = new Map([['add-account','account'], ['share-link','share'],
+            ['view-members','people'], ['connect-agent','tool'], ['connect-space','local']]);
+          const fields = proposal.claim.claims?.[0]?.application?.predicate?.concept?.with || {};
+          const panel = [...panels].find(([verb]) => Object.values(fields).some(field =>
+            field.the === 'xyz.tonk.command.' + verb + '/time'))?.[1];
+          if (panel) {
+            const link = document.createElement('a');
+            link.target = 'tonk-hub';
+            link.setAttribute('href', '/?' + new URLSearchParams({space:self.getAttribute('space'), panel}));
+            self.append(link);
+            link.click();
+            link.remove();
+            return;
+          }
+        }
         // Name this run, and stamp it with when it was run and which
         // command it is: that asks the branch's stack to keep its life on
         // this entity in `session:` (see `invocation` in this file), which

@@ -419,3 +419,54 @@ test('the palette only mounts beside the space line and respects handled shortcu
   method('command-palette', 'disconnected', { document })(self);
   assert.equal(listener, null);
 });
+
+test('access questions are inert until confirmed, and publication waits for the space', async () => {
+  const calls = [];
+  const window = { tonk: { transact: async claim => calls.push(claim) } };
+  const session = { subject: 'did:key:chosen', admin: true, ready: true, links: {load() {}},
+    published: async () => true };
+  const self = { _session: session, gate: () => '', draw() {}, setAttribute() {}, removeAttribute() {},
+    dispatch: (...args) => method('space-access', 'dispatch', {window})(self, ...args) };
+  const act = method('space-access', 'act');
+  await act(self, 'public');
+  assert.equal(session.panel, 'public');
+  await act(self, 'close');
+  assert.equal(calls.length, 0);
+  await act(self, 'public');
+  await act(self, 'publish');
+  assert.equal(session.public, true);
+  const {predicate, parameters} = calls[0].claims[0].application;
+  assert.equal(predicate.concept.with.space.the, 'xyz.tonk.publish/space');
+  assert.equal(parameters.space, session.subject);
+  session.admin = false;
+  await act(self, 'unpublish');
+  assert.equal(calls.length, 1);
+});
+
+test('tool prompts accept scoped links only and never interpolate shell syntax', () => {
+  const origin = 'https://tonk.foundation';
+  const prompt = method('space-access', 'tool-prompt', {window:{tonk:{context:{origin}}}});
+  const link = origin + '/agent?agent=abc#tonk-agent-v2=xyz';
+  assert.ok(prompt({}, link).includes(`join --via "${origin}" '${link}'`));
+  for (const bad of [link.replace(origin,'https://elsewhere.test'), link.split('#')[0], link.replace('abc', "a'bc")]) {
+    assert.throws(() => prompt({}, bad));
+  }
+});
+
+test('a late invitation cannot be copied from a closed row or committed after a space switch', async () => {
+  const session = { invitation: async () => { self._session = null; } };
+  const self = { _session: session };
+  await method('space-access','dispatch')(self, session, 'agent-handoff');
+  assert.equal(session.link, undefined);
+});
+
+test('invitation graph escapes names and draws only known relationships', () => {
+  const self = {_session: {links: {esc: value => method('space-links','esc')({},value)}}};
+  const graph = method('space-access','graph')(self, [
+    {id:'a',name:'<script>',parent:'missing'}, {id:'b',name:'B',parent:'a'},
+    {id:'c',name:'C',parent:'c'}
+  ], 1.5);
+  assert.equal(graph.match(/<path/g).length,1);
+  assert.ok(!graph.includes('<script>'));
+  assert.ok(graph.includes('width:150%'));
+});

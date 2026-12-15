@@ -2858,6 +2858,22 @@ pub(crate) mod tests {
             "the space stops where the line starts: {line}"
         );
 
+        enter_guest(&driver).await?;
+        driver.execute(
+            "document.dispatchEvent(new KeyboardEvent('keydown', {key:'k',ctrlKey:true,bubbles:true}));",
+            Vec::new(),
+        ).await?;
+        wait_for_displayed(&driver, ".space-commands[commanding] input:focus")
+            .await?
+            .send_keys(Key::Escape)
+            .await?;
+        assert!(
+            driver
+                .find_all(By::Css(".space-commands[commanding]"))
+                .await?
+                .is_empty()
+        );
+
         // The logotype opens the hub in a tab of its own, and the space
         // stays where it is.
         enter_guest(&driver).await?;
@@ -6050,6 +6066,11 @@ pub(crate) mod tests {
                 r##"
                 window.__tonkWrote = "";
                 const clipboard = navigator.clipboard;
+                const writeText = clipboard.writeText.bind(clipboard);
+                clipboard.writeText = text => {
+                    window.__tonkWrote = text;
+                    return writeText(text);
+                };
                 const write = clipboard.write.bind(clipboard);
                 clipboard.write = (items) => {
                     const item = items && items[0];
@@ -7926,7 +7947,22 @@ pub(crate) mod tests {
         sign_up(&browser, &env, "ordinary-agent@example.com").await?;
         let key = create_space_awaiting_remote(&browser, "Ordinary agent", true).await?;
         await_url_containing(&browser, &format!("/space/{key}")).await?;
-        let invite = issue_agent_link(&browser, &key).await?;
+        let access = open_access(&browser, &env, &key).await?;
+        watch_guest_clipboard(&browser).await?;
+        enter_hub(&browser).await?;
+        for action in [
+            "people",
+            "graph",
+            "in",
+            "fit",
+            "close",
+            "tool",
+            "agent-handoff",
+            "copy",
+        ] {
+            click(&browser, &format!("{access} [data-access={action}]")).await?;
+        }
+        let invite = guest_copied_text(&browser).await?;
         assert!(invite.contains("#tonk-agent-v2="));
         browser.enter_default_frame().await?;
         let groups = get_json(&browser, "/api/account/connections").await?;
@@ -10523,47 +10559,26 @@ pub(crate) mod tests {
         }
     }
 
-    /// Make a space public (`publish`) or private again, as the hub's
-    /// palette does: the `space/publish` or `space/unpublish` transient on
-    /// the profile branch, which the worker runs post-commit. A space has no
-    /// actions of its own in a browser; Tonk draws only its line there.
-    async fn set_publication(driver: &WebDriver, subject: &str, publish: bool) -> Result<()> {
-        let (verb, description) = if publish {
-            ("publish", "Make a space readable by anyone.")
-        } else {
-            ("unpublish", "Make a published space private again.")
-        };
-        let time = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs_f64()
-            * 1000.0;
-        let branch = active_branch(driver).await?;
-        successful_body(
-            &format!("dispatch space/{verb}"),
-            &post_json(
-                driver,
-                &format!("/api/repository/profile:tonk/branch/{branch}/transact"),
-                serde_json::json!({
-                    "claims": [{
-                        "op": "assert",
-                        "application": {
-                            "predicate": {
-                                "kind": "transient",
-                                "concept": {
-                                    "description": description,
-                                    "with": {
-                                        "space": { "the": format!("xyz.tonk.{verb}/space"), "cardinality": "one", "as": "Entity" },
-                                        "time": { "the": format!("xyz.tonk.{verb}/time"), "cardinality": "one", "as": "float:64" }
-                                    }
-                                }
-                            },
-                            "parameters": { "space": subject, "time": time }
-                        }
-                    }]
-                }),
-            )
-            .await?,
-        );
+    async fn open_access(driver: &WebDriver, env: &TestEnvironment, key: &str) -> Result<String> {
+        driver.enter_default_frame().await?;
+        goto(driver, env.tonk_web.as_str()).await?;
+        enter_hub(driver).await?;
+        let row = format!(".space-card[data-space-subject='{key}']");
+        click(driver, &format!("{row} .hub-toggle")).await?;
+        Ok(format!("{row} space-access"))
+    }
+
+    async fn set_publication(
+        driver: &WebDriver,
+        env: &TestEnvironment,
+        subject: &str,
+        publish: bool,
+    ) -> Result<()> {
+        let access = open_access(driver, env, subject).await?;
+        click(driver, &format!("{access} [data-access=public]")).await?;
+        let action = if publish { "publish" } else { "unpublish" };
+        click(driver, &format!("{access} [data-access={action}]")).await?;
+        driver.enter_default_frame().await?;
         Ok(())
     }
 
@@ -10634,8 +10649,9 @@ pub(crate) mod tests {
             .context("the space has no subject")?
             .to_owned();
 
-        set_publication(&owner, &subject, true).await?;
+        set_publication(&owner, &env, &subject, true).await?;
         await_published(&owner, &key, true).await?;
+        goto(&owner, env.tonk_web.join(&format!("space/{key}"))?.as_str()).await?;
         let owned = await_space_page(&owner, "the owner's line says its role", |state| {
             state["role"].as_str().is_some_and(|role| !role.is_empty())
         })
@@ -10688,7 +10704,7 @@ pub(crate) mod tests {
         );
 
         // The owner takes it back.
-        set_publication(&owner, &subject, false).await?;
+        set_publication(&owner, &env, &subject, false).await?;
         await_published(&owner, &key, false).await?;
 
         let latecomer = env.blank_driver().await?;
