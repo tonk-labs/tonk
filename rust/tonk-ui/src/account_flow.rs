@@ -2802,7 +2802,7 @@ pub(crate) mod tests {
                        if (!path) return null;
                        const frame = document.querySelector('tonk-site[data-space-preview] > iframe');
                        const home = path.querySelector('a.tonk-path-home');
-                       const here = path.querySelector('[data-step="here"] .tonk-path-btn');
+                       const here = path.querySelector('[data-step="here"] [aria-current="page"]');
                        const box = path.getBoundingClientRect();
                        return {
                          fab: !!document.querySelector('tonk-fab'),
@@ -6803,6 +6803,52 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    async fn create_hub_space_with_link(
+        driver: &WebDriver,
+        env: &TestEnvironment,
+        name: &str,
+    ) -> Result<(String, String)> {
+        goto(driver, env.tonk_web.as_str()).await?;
+        let before = space_keys(driver).await?;
+        watch_guest_clipboard(driver).await?;
+        enter_hub(driver).await?;
+        open_hub_create(driver).await?;
+        let form = "space-create[data-inline] form";
+        wait_for_displayed(driver, &format!("{form} input[name=name]"))
+            .await?
+            .send_keys(name)
+            .await?;
+        click(driver, &format!("{form} [data-space-create-submit]")).await?;
+        driver.enter_default_frame().await?;
+        let key = await_new_space(driver, &before).await?;
+        enter_hub(driver).await?;
+        let row = format!(".space-card[data-space-subject='{key}']");
+        wait_for_displayed(driver, &format!("{row} .hub-link [data-link-ask='reset']")).await?;
+        let first = guest_copied_text(driver).await?;
+        assert!(
+            first.contains(&format!("/space/{key}")) && first.contains('#'),
+            "new link must hand the clipboard a ticket link into the space, missing ticket fragment",
+        );
+        Ok((key, first))
+    }
+
+    #[dialog_common::test]
+    async fn it_signs_up_to_share_and_hands_over_the_link(env: TestEnvironment) -> Result<()> {
+        let owner = driver_with_prf(&env).await?;
+        sign_up(&owner, &env, "alice@web.mail").await?;
+        let (key, invite) = create_hub_space_with_link(&owner, &env, "Shared garden").await?;
+        let guest = driver_with_prf(&env).await?;
+        guest.goto(&invite).await?;
+        await_url_containing(&guest, &format!("/space/{key}")).await?;
+        await_space_page(&guest, "guest joined the shared space", |page| {
+            page["line"] == true && page["name"] == "Shared garden" && page["private"] == false
+        })
+        .await?;
+        guest.quit().await?;
+        owner.quit().await?;
+        Ok(())
+    }
+
     /// A space's open hub row lists its links the way desktop does: `new
     /// link` makes an open link and hands it to the clipboard, the
     /// designated link is the default and resets in place (a new one, then the old
@@ -6814,28 +6860,9 @@ pub(crate) mod tests {
     ) -> Result<()> {
         let driver = driver_with_prf(&env).await?;
         sign_up(&driver, &env, "linker@example.com").await?;
-        goto(&driver, env.tonk_web.as_str()).await?;
-        let before = space_keys(&driver).await?;
-        watch_guest_clipboard(&driver).await?;
-        enter_hub(&driver).await?;
-        open_hub_create(&driver).await?;
-        let form = "space-create[data-inline] form";
-        wait_for_displayed(&driver, &format!("{form} input[name=name]"))
-            .await?
-            .send_keys("Linked Space")
-            .await?;
-        click(&driver, &format!("{form} [data-space-create-submit]")).await?;
-        driver.enter_default_frame().await?;
-        let key = await_new_space(&driver, &before).await?;
-        enter_hub(&driver).await?;
+        let (key, first) = create_hub_space_with_link(&driver, &env, "Linked Space").await?;
         let row = format!(".space-card[data-space-subject='{key}']");
-        wait_for_displayed(&driver, &format!("{row} .hub-link [data-link-ask='reset']")).await?;
-        let first = guest_copied_text(&driver).await?;
         enter_guest(&driver).await?;
-        assert!(
-            first.contains(&format!("/space/{key}")) && first.contains('#'),
-            "new link must hand the clipboard a ticket link into the space, got {first:?}",
-        );
         wait_for_text_containing(&driver, "[data-hub-receipt]", "made Linked Space").await?;
         wait_for_displayed(&driver, &format!("{row} .hub-link [data-link-copy]")).await?;
 
@@ -7798,6 +7825,651 @@ pub(crate) mod tests {
             .await?;
         wait_for_displayed(browser, "[data-start-toggle][aria-expanded=false]:focus").await?;
         browser.enter_default_frame().await?;
+        Ok(())
+    }
+
+    // The in-space agent panel is gone. Exercise the same transient command
+    // and session-only response through the browser worker, then use the
+    // actual CLI in a separate profile. Never print the invitation.
+    #[cfg(feature = "connection-invites")]
+    async fn issue_agent_link(driver: &WebDriver, key: &str) -> Result<String> {
+        let branch = active_branch(driver).await?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs_f64()
+            * 1000.0;
+        let result = post_json(
+            driver,
+            &format!("/api/repository/profile:tonk/branch/{branch}/transact"),
+            serde_json::json!({
+                "claims": [{"op":"assert","application":{
+                    "predicate":{"kind":"transient","concept":{
+                        "description":"Create an agent invitation for this space.",
+                        "with":{
+                            "time":{"the":"xyz.tonk.agent-handoff/time","as":"float:64"},
+                            "space":{"the":"xyz.tonk.agent-handoff/space","as":"Entity"},
+                            "fresh":{"the":"xyz.tonk.agent-handoff/fresh","as":"Text"}
+                        }
+                    }},
+                    "parameters":{"space":key,"time":now,"fresh":"new"}
+                }}]
+            }),
+        )
+        .await?;
+        successful_body("issue agent invitation", &result);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(link) = agent_link(driver, key).await? {
+                return Ok(link);
+            }
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                "agent invitation never became ready"
+            );
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    #[cfg(feature = "connection-invites")]
+    async fn agent_link(driver: &WebDriver, key: &str) -> Result<Option<String>> {
+        let query = serde_json::json!({
+            "predicate":{"with":{
+                "status":{"the":"xyz.tonk.agent-handoff/status","as":"Text","cardinality":"one"},
+                "link":{"the":"xyz.tonk.agent-handoff/link","as":"Text","cardinality":"one"}
+            }},
+            "terms":{"this":key,"status":{"?":{"name":"status"}},"link":{"?":{"name":"link"}}}
+        });
+        let result = post_json(
+            driver,
+            &format!("/api/repository/{key}/branch/main/query"),
+            query,
+        )
+        .await?;
+        let rows = successful_body("query agent invitation", &result);
+        let rows = rows.as_array().context("expected invitation rows")?;
+        Ok(rows
+            .iter()
+            .map(|row| &row["fields"])
+            .find(|fields| fields["status"] == "ready")
+            .and_then(|fields| fields["link"].as_str())
+            .filter(|link| !link.is_empty())
+            .map(str::to_owned))
+    }
+
+    #[cfg(feature = "connection-invites")]
+    /// Poll a JSON GET until `accept` says the body is what we wait for.
+    async fn poll_json(
+        driver: &WebDriver,
+        path: &str,
+        what: &str,
+        accept: impl Fn(&serde_json::Value) -> bool,
+    ) -> Result<serde_json::Value> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            let response = get_json(driver, path).await?;
+            if response.get("error").is_none() && accept(&response["body"]) {
+                return Ok(response["body"].clone());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(anyhow!("timed out waiting for {what}: {response}"));
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    #[cfg(feature = "connection-invites")]
+    #[dialog_common::test]
+    async fn it_connects_with_an_ordinary_bearer_after_the_issuer_closes(
+        env: TestEnvironment,
+    ) -> Result<()> {
+        let browser = driver_with_prf(&env).await?;
+        sign_up(&browser, &env, "ordinary-agent@example.com").await?;
+        let key = create_space_awaiting_remote(&browser, "Ordinary agent", true).await?;
+        await_url_containing(&browser, &format!("/space/{key}")).await?;
+        let invite = issue_agent_link(&browser, &key).await?;
+        assert!(invite.contains("#tonk-agent-v2="));
+        browser.enter_default_frame().await?;
+        let groups = get_json(&browser, "/api/account/connections").await?;
+        let groups = successful_body("list issued connection", &groups);
+        assert_eq!(
+            groups.as_array().context("expected connection list")?.len(),
+            1
+        );
+        assert_eq!(groups[0]["confirmed"], false);
+        assert_eq!(groups[0]["targets"].as_array().unwrap().len(), 6);
+        assert!(!serde_json::to_string(groups)?.contains("tonk-agent-v"));
+        let group_id = groups[0]["id"]
+            .as_str()
+            .context("missing grant group id")?
+            .to_owned();
+        let browser_profile = std::fs::read_dir(&env.browser_profile_root)?
+            .next()
+            .context("browser profile directory missing")??
+            .path();
+        let pushed = post_json(
+            &browser,
+            &format!("/api/repository/{key}/branch/main/sync/push"),
+            serde_json::json!({}),
+        )
+        .await?;
+        successful_body("publish invitation source", &pushed);
+        assert_agent_browser_logs_redacted(&env, &browser).await?;
+        browser.quit().await?;
+
+        let profile = tempfile::tempdir()?;
+        let mut command = tonk_command_in(&env, &profile);
+        command
+            .args([
+                "join",
+                &invite,
+                "--name",
+                "ordinary-agent",
+                "--agent-name",
+                "Codex on work laptop",
+            ])
+            .env("TONK_CONNECTION_ORIGIN", env.tonk_web.as_str())
+            .kill_on_drop(true);
+        let output = tokio::time::timeout(Duration::from_secs(120), command.output())
+            .await
+            .context("scoped import timed out")??;
+        let stdout = String::from_utf8(output.stdout)?;
+        let stderr = String::from_utf8(output.stderr)?;
+        assert!(!stdout.contains(&invite) && !stderr.contains(&invite));
+        assert!(!stdout.contains("tonk-agent-v") && !stderr.contains("tonk-agent-v"));
+        assert!(output.status.success(), "scoped import failed: {stderr}");
+        assert!(stdout.contains("Agent connection confirmed"));
+        assert!(!stdout.contains("Open this URL"));
+        let registry: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(profile.path().join("spaces/spaces.json"))?)?;
+        assert!(
+            registry
+                .get("account")
+                .is_none_or(serde_json::Value::is_null)
+        );
+        let document = "attribute!: &agent-built\n  description: Built after browser shutdown\n  the: test.agent/built\n  as: text\n  cardinality: :one\n";
+        let built = run_cli(
+            &env,
+            &profile,
+            &[
+                "--space".into(),
+                "ordinary-agent".into(),
+                "eval".into(),
+                "-c".into(),
+                document.into(),
+                "--no-sync".into(),
+            ],
+        )
+        .await?;
+        assert!(built.status.success(), "{}", built.stderr);
+        let resumed = run_cli(
+            &env,
+            &profile,
+            &["--space".into(), "ordinary-agent".into(), "join".into()],
+        )
+        .await?;
+        assert!(resumed.status.success(), "{}", resumed.stderr);
+        assert!(resumed.stdout.contains("Agent connection confirmed"));
+
+        // Reopen the same browser's on-disk profile, with no live issuer process
+        // during either CLI connection. No exported passkey or root key is used.
+        let caps = env.chrome_capabilities_for_profile(&browser_profile)?;
+        let browser = WebDriver::new(env.chromedriver.as_str(), caps).await?;
+        goto(&browser, env.tonk_web.join("settings")?.as_str()).await?;
+        wait_for_service_worker(&browser).await?;
+        let pulled = post_json(
+            &browser,
+            &format!("/api/repository/{key}/branch/main/sync/pull"),
+            serde_json::json!({}),
+        )
+        .await?;
+        successful_body("read CLI setup acknowledgement", &pulled);
+        let groups = get_json(&browser, "/api/account/connections").await?;
+        let groups = successful_body("read retained grant group", &groups);
+        assert_eq!(groups[0]["id"], group_id);
+        assert_eq!(groups[0]["confirmed"], true);
+        assert_eq!(groups[0]["spaceName"], "Ordinary agent");
+        assert_eq!(groups[0]["installations"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            groups[0]["installations"][0]["name"],
+            "Codex on work laptop"
+        );
+        goto(&browser, env.tonk_web.as_str()).await?;
+        exercise_hub_agent_setup(&browser).await?;
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
+
+        open_hub_settings(&browser, &env).await?;
+        wait_for_displayed(&browser, &format!("[data-connection-ask='{group_id}']"))
+            .await?
+            .click()
+            .await?;
+        click(&browser, &format!("[data-connection-revoke='{group_id}']")).await?;
+        wait_for_text_containing(
+            &browser,
+            "[data-connections-note]",
+            "No agent apps are connected",
+        )
+        .await?;
+        browser.enter_default_frame().await?;
+        let groups = get_json(&browser, "/api/account/connections").await?;
+        let revoked = &successful_body("read removed connection", &groups)[0];
+        assert_eq!(revoked["id"], group_id);
+        assert_eq!(revoked["status"], "revoked");
+        assert!(
+            revoked["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|target| target["acknowledged"] == true)
+        );
+        goto(&browser, env.tonk_web.as_str()).await?;
+        exercise_hub_agent_setup(&browser).await?;
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
+
+        browser.quit().await?;
+        let denied = run_cli(
+            &env,
+            &profile,
+            &["--space".into(), "ordinary-agent".into(), "join".into()],
+        )
+        .await?;
+        assert!(!denied.status.success());
+        assert!(denied.stderr.contains("revoked"), "{}", denied.stderr);
+        assert!(!denied.stdout.contains("Agent connection confirmed"));
+        assert!(!denied.stderr.contains("account login"));
+        // Offline work continues on what this replica holds. A commit
+        // reads the leaf its write lands in, and a replica that pulled by
+        // reference holds only the leaves its own reads and writes
+        // touched; a write into any other leaf needs the remote, which
+        // has just refused this bearer. So the retained work rewrites the
+        // declaration this replica made while it was still connected: the
+        // leaf holding `&agent-built` is one this replica minted, and a
+        // `last` write there supersedes the earlier description without
+        // leaving the local archive. A declaration of a fresh attribute
+        // would land wherever its hash falls, and whether that leaf is
+        // held is a matter of the space's size, not of the bearer.
+        let retained = run_cli(&env, &profile, &[
+            "--space".into(), "ordinary-agent".into(), "eval".into(), "-c".into(),
+            "attribute!: &agent-built\n  description: Retained offline work\n  the: test.agent/built\n  as: text\n  cardinality: :one\n".into(),
+            "--no-sync".into(),
+        ]).await?;
+        assert!(retained.status.success(), "{}", retained.stderr);
+        Ok(())
+    }
+
+    #[cfg(feature = "connection-invites")]
+    async fn assert_agent_browser_logs_redacted(
+        env: &TestEnvironment,
+        browser: &WebDriver,
+    ) -> Result<()> {
+        if std::env::var_os("TONK_E2E_CHROME_LOG").is_none() {
+            return Ok(());
+        }
+        let endpoint = env
+            .chromedriver
+            .join(&format!("session/{}/se/log", browser.session_id()))?;
+        let logs = reqwest::Client::new()
+            .post(endpoint)
+            .json(&serde_json::json!({"type":"browser"}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<serde_json::Value>()
+            .await?;
+        anyhow::ensure!(logs["value"].is_array(), "browser log capture unavailable");
+        anyhow::ensure!(
+            !serde_json::to_string(&logs)?.contains("tonk-agent-v"),
+            "browser logs disclosed an agent invitation"
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "connection-invites")]
+    async fn import_agent_bearer(
+        env: &TestEnvironment,
+        profile: &TempDir,
+        link: &str,
+        alias: &str,
+    ) -> Result<serde_json::Value> {
+        let directory = profile.path().join(format!("project-{alias}"));
+        std::fs::create_dir_all(&directory)?;
+        let mut command = tonk_command_in(env, profile);
+        command
+            .current_dir(&directory)
+            .args(["join", link, "--name", alias])
+            .env("TONK_CONNECTION_ORIGIN", env.tonk_web.as_str())
+            .kill_on_drop(true);
+        let output = tokio::time::timeout(Duration::from_secs(120), command.output())
+            .await
+            .context("bearer import timed out")??;
+        let stdout = String::from_utf8(output.stdout)?;
+        let stderr = String::from_utf8(output.stderr)?;
+        anyhow::ensure!(
+            !stdout.contains(link)
+                && !stderr.contains(link)
+                && !stdout.contains("tonk-agent-v")
+                && !stderr.contains("tonk-agent-v"),
+            "CLI disclosed an invitation in its output"
+        );
+        anyhow::ensure!(output.status.success(), "scoped import failed: {stderr}");
+        anyhow::ensure!(
+            stdout.contains("Agent connection confirmed"),
+            "CLI omitted confirmation"
+        );
+        Ok(serde_json::from_slice(&std::fs::read(
+            profile.path().join("spaces/spaces.json"),
+        )?)?)
+    }
+
+    #[cfg(feature = "connection-invites")]
+    #[dialog_common::test]
+    // ACCT-C14 / HANDOFF-21: multiple holders, independent groups, retained accounts.
+    async fn it_keeps_copied_agent_grants_independent_of_cli_accounts(
+        env: TestEnvironment,
+    ) -> Result<()> {
+        // Emulate a retained pre-upgrade registry without invoking the retired
+        // account-login command. Exact ambient-authority isolation is also
+        // covered by the native connection import tests.
+        let retained_profile = tempfile::tempdir()?;
+        let registry_file = retained_profile.path().join("spaces/spaces.json");
+        std::fs::create_dir_all(registry_file.parent().context("registry parent")?)?;
+        let retained = serde_json::json!({
+            "spaces": {},
+            "account": { "root": "did:key:z6MkgMn9hDxTd2saBSAouyTpPLWUmzrVTXfS1N5yB4TjJ3qL" }
+        });
+        std::fs::write(&registry_file, serde_json::to_vec(&retained)?)?;
+        let before: serde_json::Value = serde_json::from_slice(&std::fs::read(&registry_file)?)?;
+        anyhow::ensure!(
+            before["account"].is_object(),
+            "fixture has no existing CLI account"
+        );
+        let previous_profiles = std::fs::read_dir(&env.browser_profile_root)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        let browser = driver_with_prf(&env).await?;
+        let browser_profile = std::fs::read_dir(&env.browser_profile_root)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<Vec<_>>>()?
+            .into_iter()
+            .find(|path| !previous_profiles.contains(path))
+            .context("issuer profile missing")?;
+        sign_up(&browser, &env, "agent-issuer@example.com").await?;
+        let key = create_space_awaiting_remote(&browser, "Independent agents", true).await?;
+        await_url_containing(&browser, &format!("/space/{key}")).await?;
+        let first = issue_agent_link(&browser, &key)
+            .await
+            .context("copy first tool connection")?;
+        let one = poll_json(
+            &browser,
+            "/api/account/connections",
+            "first issued group",
+            |body| body.as_array().is_some_and(|rows| rows.len() == 1),
+        )
+        .await?;
+        let first_id = one[0]["id"]
+            .as_str()
+            .context("first id missing")?
+            .to_owned();
+        // A browser restart loses the worker-session bearer. Explicitly issuing
+        // another invitation then creates a separate identity; a page reload does not.
+        browser.quit().await?;
+        let caps = env.chrome_capabilities_for_profile(&browser_profile)?;
+        let browser = WebDriver::new(env.chromedriver.as_str(), caps).await?;
+        goto(
+            &browser,
+            env.tonk_web.join(&format!("space/{key}"))?.as_str(),
+        )
+        .await?;
+        wait_for_service_worker(&browser).await?;
+        let second = issue_agent_link(&browser, &key)
+            .await
+            .context("copy second tool connection")?;
+        anyhow::ensure!(
+            first != second,
+            "explicit tool action reused the first bearer"
+        );
+        let two = poll_json(
+            &browser,
+            "/api/account/connections",
+            "explicit second issued group",
+            |body| body.as_array().is_some_and(|rows| rows.len() == 2),
+        )
+        .await?;
+        let sibling = two
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] != first_id)
+            .context("second group missing")?;
+        anyhow::ensure!(
+            sibling["recipient"] != one[0]["recipient"],
+            "new invite reused recipient key"
+        );
+        let sibling_id = sibling["id"]
+            .as_str()
+            .context("second id missing")?
+            .to_owned();
+        let pushed = post_json(
+            &browser,
+            &format!("/api/repository/{key}/branch/main/sync/push"),
+            serde_json::json!({}),
+        )
+        .await?;
+        successful_body("publish source", &pushed);
+        assert_agent_browser_logs_redacted(&env, &browser).await?;
+        browser.quit().await?;
+
+        let empty = tempfile::tempdir()?;
+        let first_registry = import_agent_bearer(&env, &empty, &first, "holder").await?;
+        assert!(
+            first_registry
+                .get("account")
+                .is_none_or(serde_json::Value::is_null)
+        );
+        let schema = "attribute!: &agent-title\n  description: Agent note title\n  the: test.agent/title\n  as: text\n  cardinality: :one\nconcept!: &agent-note\n  description: Agent authored note\n  with:\n    title: agent-title\nattribute!: &agent-html\n  description: Agent page body\n  the: \"text/html\"\n  as: text\n  cardinality: :many\nconcept!: &agent-page\n  description: Agent authored page\n  with:\n    body: agent-html\n";
+        for document in [
+            schema,
+            "agent-note!: &agent-note-one\n  title: Built with scoped authority\nagent-page!: &agent-page-one\n  body: '<h1>Scoped browser build</h1>'\n",
+        ] {
+            let built = run_cli(
+                &env,
+                &empty,
+                &[
+                    "--space".into(),
+                    "holder".into(),
+                    "eval".into(),
+                    "-c".into(),
+                    document.into(),
+                ],
+            )
+            .await?;
+            anyhow::ensure!(
+                built.status.success(),
+                "scoped build failed: {}",
+                built.stderr
+            );
+        }
+        let asset = empty.path().join("agent-asset.txt");
+        std::fs::write(&asset, "scoped browser blob readback")?;
+        let added = run_cli(
+            &env,
+            &empty,
+            &[
+                "--space".into(),
+                "holder".into(),
+                "blob".into(),
+                "add".into(),
+                asset.to_string_lossy().into_owned(),
+            ],
+        )
+        .await?;
+        anyhow::ensure!(
+            added.status.success(),
+            "scoped blob add failed: {}",
+            added.stderr
+        );
+        let blob = added.stdout.trim().to_owned();
+        anyhow::ensure!(
+            blob.starts_with("asset:"),
+            "blob add omitted its content reference"
+        );
+        let second_registry =
+            import_agent_bearer(&env, &retained_profile, &first, "holder").await?;
+        assert_eq!(
+            second_registry["spaces"]["holder"]["connection"],
+            first_registry["spaces"]["holder"]["connection"]
+        );
+        let sibling_registry =
+            import_agent_bearer(&env, &retained_profile, &second, "sibling").await?;
+        anyhow::ensure!(
+            sibling_registry["spaces"]["holder"]["site"]
+                != sibling_registry["spaces"]["sibling"]["site"],
+            "independent grants shared a local replica"
+        );
+        assert_eq!(sibling_registry["account"], before["account"]);
+        for (name, entry) in before["spaces"]
+            .as_object()
+            .context("prior spaces missing")?
+        {
+            assert_eq!(&sibling_registry["spaces"][name], entry);
+        }
+        let readback = run_cli(
+            &env,
+            &retained_profile,
+            &[
+                "--space".into(),
+                "holder".into(),
+                "blob".into(),
+                "cat".into(),
+                blob,
+            ],
+        )
+        .await?;
+        anyhow::ensure!(
+            readback.status.success(),
+            "blob readback failed: {}",
+            readback.stderr
+        );
+        assert_eq!(readback.stdout, "scoped browser blob readback");
+        let caps = env.chrome_capabilities_for_profile(&browser_profile)?;
+        let browser = WebDriver::new(env.chromedriver.as_str(), caps).await?;
+        goto(&browser, env.tonk_web.join("settings")?.as_str()).await?;
+        wait_for_service_worker(&browser).await?;
+        // The page-only bearer is deliberately gone after a browser restart.
+        // Existing public grant records must make a fresh invitation explicit.
+        goto(
+            &browser,
+            env.tonk_web.join(&format!("space/{key}"))?.as_str(),
+        )
+        .await?;
+        await_space_page(&browser, "space reopened", |page| page["line"] == true).await?;
+        anyhow::ensure!(
+            agent_link(&browser, &key).await?.is_none(),
+            "restart exposed a retained agent bearer"
+        );
+        let after_restart = get_json(&browser, "/api/account/connections").await?;
+        assert_eq!(
+            successful_body("restart did not issue new grants", &after_restart)
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        goto(&browser, env.tonk_web.join("settings")?.as_str()).await?;
+        let pulled = post_json(
+            &browser,
+            &format!("/api/repository/{key}/branch/main/sync/pull"),
+            serde_json::json!({}),
+        )
+        .await?;
+        successful_body("read both acknowledgements", &pulled);
+        let confirmed = get_json(&browser, "/api/account/connections").await?;
+        let confirmed = successful_body("confirmed groups", &confirmed);
+        assert!(
+            confirmed
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["confirmed"] == true)
+        );
+        let shared = confirmed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == first_id)
+            .unwrap();
+        assert_eq!(shared["installations"].as_array().unwrap().len(), 2);
+        assert_ne!(
+            shared["installations"][0]["id"],
+            shared["installations"][1]["id"]
+        );
+        assert_eq!(confirmed.as_array().unwrap().len(), 2);
+        goto(&browser, env.tonk_web.as_str()).await?;
+        exercise_hub_agent_setup(&browser).await?;
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
+        let revoked = post_json(
+            &browser,
+            &format!("/api/account/connections/{first_id}/revoke"),
+            serde_json::json!({}),
+        )
+        .await?;
+        let revoked = successful_body("revoke issued invitation", &revoked);
+        assert!(
+            revoked["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|target| target["acknowledged"] == true)
+        );
+        let groups = get_json(&browser, "/api/account/connections").await?;
+        let sibling = successful_body("sibling remains active", &groups)
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == sibling_id)
+            .context("sibling disappeared")?;
+        assert!(
+            sibling["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|target| target["acknowledged"] == false)
+        );
+        browser.refresh().await?;
+        exercise_hub_agent_setup(&browser).await?;
+        browser.quit().await?;
+        for holder in [&empty, &retained_profile] {
+            let denied = run_cli(
+                &env,
+                holder,
+                &["--space".into(), "holder".into(), "join".into()],
+            )
+            .await?;
+            anyhow::ensure!(
+                !denied.status.success() && denied.stderr.contains("revoked"),
+                "revoked holder was not denied"
+            );
+            anyhow::ensure!(
+                !denied.stdout.contains("Agent connection confirmed")
+                    && !denied.stderr.contains("account login"),
+                "revoked holder confirmed or requested fallback"
+            );
+        }
+        let survives = run_cli(
+            &env,
+            &retained_profile,
+            &["--space".into(), "sibling".into(), "join".into()],
+        )
+        .await?;
+        anyhow::ensure!(
+            survives.status.success(),
+            "independent invitation was revoked: {}",
+            survives.stderr
+        );
+        let after: serde_json::Value = serde_json::from_slice(&std::fs::read(&registry_file)?)?;
+        assert_eq!(after["account"], before["account"]);
         Ok(())
     }
 
