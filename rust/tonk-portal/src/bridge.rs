@@ -1951,7 +1951,16 @@ fn relay_chord_down(
     let weak = Rc::downgrade(state);
     let modal_host = document.clone();
     let listener = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
-        if !event.is_trusted() || event.default_prevented() || !is_chord(&event) {
+        if !event.is_trusted()
+            || event.default_prevented()
+            || event.repeat()
+            || event.is_composing()
+            || !is_chord(&event)
+            || !window
+                .location()
+                .pathname()
+                .is_ok_and(|path| path.starts_with("/space/"))
+        {
             return;
         }
         if modal_host
@@ -2093,7 +2102,13 @@ fn handle_open(state: &Rc<RefCell<PortalState>>, data: &JsValue) {
     // a bare in-space path too (`real_href` no-ops on external URLs, which
     // don't start with a single `/`).
     let url = real_href(state, &href);
-    if js_sys::Reflect::get(data, &JsValue::from_str("noopener"))
+    // Only Tonk's own chrome (the profile's guest, which has no space) opens
+    // the hub's tab; a space's link asking for it opens like any other.
+    let hub = get_str(data, "target").as_deref() == Some("tonk-hub")
+        && state.borrow().route_space().is_none();
+    if hub {
+        tonk_host::open_hub(&url);
+    } else if js_sys::Reflect::get(data, &JsValue::from_str("noopener"))
         .ok()
         .and_then(|value| value.as_bool())
         == Some(true)

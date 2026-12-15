@@ -454,6 +454,7 @@ async fn settle_space(
     if let Err(error) = super::customer::provision_or_defer(tonk, subject, &chain, None).await {
         log!("{subject}: provisioning skipped: {error}");
     }
+    tonk.transferred.lock().await.insert(subject.to_string());
     Ok(())
 }
 
@@ -503,6 +504,7 @@ async fn settle_membership(
     replace_retained_membership(tonk, &space, &prefix, &chain).await?;
     install_prefix(tonk, &space, &chain).await?;
     migrate_membership_rows(tonk, &space, onboarding, root).await?;
+    tonk.transferred.lock().await.insert(space.to_string());
     Ok(())
 }
 
@@ -1085,6 +1087,12 @@ mod tests {
         let root_did = persist_test_root(&tonk).await;
         rotate_from_onboarding(&tonk).await;
 
+        assert_eq!(
+            *tonk.transferred.lock().await,
+            [created.to_string(), joined.to_string()]
+                .into_iter()
+                .collect()
+        );
         for subject in [&created, &joined] {
             let prefix = super::super::repository::space_root_prefix(&tonk, subject)
                 .await
@@ -1237,6 +1245,9 @@ mod tests {
             "the account's branch knows nothing of the space yet"
         );
         carry_from(&guard, &workspace).await;
+        let receipts = guard.transferred.lock().await.clone();
+        assert!(receipts.contains(&made_key));
+        assert!(!receipts.contains(&kept));
 
         let listed = super::super::profile_name::real_space_keys(&guard).await;
         assert!(

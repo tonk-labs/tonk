@@ -870,10 +870,17 @@ view!:
          open row has no address or note above them, so the first link
          takes no rule under the row line. */
       [data-start-feedback]:empty { display:none; }
-      space-links { display:block; }
+      [data-transferred][hidden] { display:none; }
+      space-links, space-access { display:block; }
+      space-access:not(:empty) { border-top:1px solid var(--tonk-rule-soft); margin-top:8px; padding-top:8px; }
+      .access-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+        gap:0 8px; min-height:36px; color:var(--tonk-text-soft); font:400 14px/1.4 var(--tonk-font-label); overflow-wrap:anywhere; }
+      .access-row > div { display:flex; flex-wrap:wrap; margin-left:auto; margin-right:-10px; }
+      .access-map { overflow:auto; max-height:300px; font:13px var(--tonk-font-label); }
+      .access-map svg { display:block; }
       /* While a question about a link is open, `new space` steps back to a
          plain button, so the question's answer is the one solid button. */
-      [data-spaces-sheet]:has(space-links .hub-ask) .hub-line .hub-btn--main[data-new-space] {
+      [data-spaces-sheet]:has(:is(space-links,space-access) .hub-ask) .hub-line .hub-btn--main[data-new-space] {
         background:transparent; color:var(--tonk-text); }
       /* A list rule in the guest gives each <li> a start margin (1.125em);
          the links sit on the body's edge, as the note under them does. */
@@ -1015,6 +1022,7 @@ view!:
             <!-- Closed panels retain their content but stay out of the tab order. -->
             <div class="hub-fold"><div class="hub-fold-in"><div class="hub-body" id="body-{subject}" inert>
               <space-links data-space={subject} data-name={name}></space-links>
+              <space-access data-space={subject} data-name={name}></space-access>
               <space-actions class="hub-own">
                   <a class="hub-btn hub-launch" href="/space/{subject}" target="_blank" rel="noopener" aria-label="open {name} in a new tab">open<svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5h6v6M5 11l6-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
                   <button class="hub-btn" type="button" data-space-pin>pin space</button>
@@ -2672,11 +2680,21 @@ element!: &hub-collection
         toggle?.setAttribute('aria-expanded', String(open));
         if (body) body.inert = !open;
         if (open) row.querySelector('space-links')?.opened?.();
+        row.querySelector('space-access')?.expandRow?.(open);
       }
     # Keep the open row open across a re-render.
     details: |
       (self) => {
         for (const row of self.querySelectorAll('.hub-row[data-space-subject]')) {
+          if (!self._routed) {
+            const params = new URLSearchParams(window.tonk?.context?.search);
+            const panel = params.get('panel');
+            if (params.get('space') === row.dataset.spaceSubject && ['account','local','people','tool','share','public'].includes(panel)) {
+              self._routed = true;
+              self._open = row.dataset.spaceSubject;
+              row.querySelector('space-access')._requested = panel;
+            }
+          }
           const open = self._open === row.dataset.spaceSubject;
           if (open !== row.hasAttribute('data-open')) self.fold(row, open);
         }
@@ -2738,6 +2756,33 @@ element!: &hub-collection
         sheet.toggleAttribute('data-empty', rows.length === 0);
         if (slot.textContent !== count) slot.textContent = count;
       }
+    # A receipt, never a second handover decision. Wait for the account
+    # link and only name transferred spaces that still have a visible row.
+    transfers: |
+      async (self) => {
+        const notice = self.closest('[data-spaces-sheet]')?.querySelector('[data-transferred]');
+        const settings = document.querySelector('account-settings');
+        if (!notice || !settings) return;
+        const rows = [...self.querySelectorAll('.hub-row[data-space-subject]')];
+        const linked = settings.dataset.linked === 'true' && !document.querySelector('tonk-display[model="tonk:account/linking"][data-state="ready"]');
+        const key = linked ? JSON.stringify(rows.map(row => row.dataset.spaceSubject).sort()) : '';
+        if (key === self._transferKey) return;
+        self._transferKey = key;
+        notice.hidden = true;
+        if (!linked || !rows.length) return;
+        const links = rows[0].querySelector('space-links');
+        if (!links?.api) { self._transferKey = null; return; }
+        const profile = await links.api('/api/profile').catch(() => null);
+        if (!self.isConnected || self._transferKey !== key) return;
+        const added = new Set(profile?.transferred || []);
+        const names = rows.filter(row => added.has(row.dataset.spaceSubject) && getComputedStyle(row).display !== 'none')
+          .map(row => row.querySelector('.hub-name').textContent);
+        const receipt = JSON.stringify([...added].sort());
+        if (!names.length || window.__tonkTransferSeen === receipt) return;
+        notice.querySelector('p').textContent = 'Added to your account · ' + names.join(', ');
+        notice.querySelector('button').onclick = () => { window.__tonkTransferSeen = receipt; notice.hidden = true; };
+        notice.hidden = false;
+      }
     connected: |
       (self) => {
         self.deal();
@@ -2745,6 +2790,7 @@ element!: &hub-collection
         self.count();
         self.words();
         self.details();
+        self.transfers();
         if (!self.__unfolding) {
           self.__unfolding = true;
           self.addEventListener('click', async (event) => {
@@ -2777,7 +2823,10 @@ element!: &hub-collection
           });
         }
         self._observer?.disconnect();
-        const observer = new MutationObserver(() => { self.deal(); self.previews(); self.count(); self.words(); self.details(); });
+        const observer = new MutationObserver(() => { self.deal(); self.previews(); self.count(); self.words(); self.details(); self.transfers(); });
+        for (const el of document.querySelectorAll('account-settings, tonk-display[model="tonk:account/linking"]')) {
+          observer.observe(el, { attributes: true, attributeFilter: ['data-state','data-linked'] });
+        }
         observer.observe(self, { childList: true, subtree: true, attributes: true,
           characterData: true, attributeFilter: ['data-space-subject', 'data-space-thumbnail', 'data-sync-case', 'data-pinned', 'data-opened'] });
         self._observer = observer;
@@ -3603,7 +3652,7 @@ concept!: &hub
     profile-branch:
       description: >
         The branch the profile is on, picked off the site entity: the
-        latent bar's command line talks to the profile.
+        page reads from that profile.
       the: xyz.tonk.site/profile-branch
       as: text
 
@@ -3615,11 +3664,6 @@ view!:
            reveals it), so a slow load never flashes the page unstyled.
            `ui` reveals it anyway after 2s, should that never come. -->
       <div class="hub-page tonk-hub" style="visibility:hidden" data-styling>
-        <!-- The bar, latent: no space here, so it shows only for the
-             command line (Cmd/Ctrl+K) and what a command opens. -->
-        <tonk-fab with="{profile-branch}@profile:tonk" latent>
-          <command-palette slot="command" profile="{profile-branch}@profile:tonk"></command-palette>
-        </tonk-fab>
         <!-- Tonk's look and the hub, vendored from gooey (`gooey/` beside
              this file), then the `space` view's own `style: ui`: the parts
              of the page the mocks have not reached yet, and which of the
@@ -3749,6 +3793,9 @@ view!:
                 <div class="hub-new-acts"><button class="hub-btn" type="button" data-space-create-cancel>not now</button><button class="hub-btn hub-btn--main" type="submit" data-space-create-submit data-wait="making">make space</button></div>
               </form>
             </space-create>
+            <aside class="hub-ask" data-transferred hidden>
+              <p role="status"></p><div class="hub-ask-acts"><button type="button" class="hub-btn">done</button></div>
+            </aside>
             <!-- The display says where the list is (`data-state`) and shows
                  the matching slot: placeholder rows while it loads, a
                  sentence when there are no spaces, so the sheet does not end
@@ -4068,7 +4115,7 @@ concept!: &join/route
     profile-branch:
       description: >
         The branch the profile is on, picked off the site entity: the
-        latent bar's command line talks to the profile.
+        page reads from that profile.
       the: xyz.tonk.site/profile-branch
       as: text
 
@@ -4077,11 +4124,6 @@ view!:
   show:
     ui: |
       <div class="display-view-slot">
-        <!-- The bar, latent: no space here, so it shows only for the
-             command line (Cmd/Ctrl+K) and what a command opens. -->
-        <tonk-fab with="{profile-branch}@profile:tonk" latent>
-          <command-palette slot="command" profile="{profile-branch}@profile:tonk"></command-palette>
-        </tonk-fab>
         <tab-title text="Tonk"></tab-title>
         <main class="join-view fabb-page" data-path="{path}">
           <style>
@@ -4173,7 +4215,7 @@ concept!: &inspector/route
     profile-branch:
       description: >
         The branch the profile is on, picked off the site entity: the
-        latent bar's command line talks to the profile.
+        page reads from that profile.
       the: xyz.tonk.site/profile-branch
       as: text
 
@@ -4182,11 +4224,6 @@ view!:
   show:
     ui: |
       <div class="display-view-slot">
-        <!-- The bar, latent: no space here, so it shows only for the
-             command line (Cmd/Ctrl+K) and what a command opens. -->
-        <tonk-fab with="{profile-branch}@profile:tonk" latent>
-          <command-palette slot="command" profile="{profile-branch}@profile:tonk"></command-palette>
-        </tonk-fab>
         <tab-title text="Tonk"></tab-title>
         <tonk-inspector with="{branch}@{repo}"></tonk-inspector>
       </div>
@@ -4219,7 +4256,7 @@ concept!: &seed/route
     profile-branch:
       description: >
         The branch the profile is on, picked off the site entity: the
-        latent bar's command line talks to the profile.
+        page reads from that profile.
       the: xyz.tonk.site/profile-branch
       as: text
 
@@ -4230,11 +4267,6 @@ view!:
       <!-- A hub page: Tonk's look and the hub's sheets, so the dialog
            wears the hub's fields and buttons like the hub's own. -->
       <div class="hub-page tonk-hub seed-page">
-        <!-- The bar, latent: no space here, so it shows only for the
-             command line (Cmd/Ctrl+K) and what a command opens. -->
-        <tonk-fab with="{profile-branch}@profile:tonk" latent>
-          <command-palette slot="command" profile="{profile-branch}@profile:tonk"></command-palette>
-        </tonk-fab>
         <link rel="stylesheet" with:src="look@space">
         <link rel="stylesheet" with:src="hub@space">
         <link rel="stylesheet" with:src="ui@space">
@@ -4273,7 +4305,7 @@ view!:
       </div>
 
 # The space route: the profile routes ANY `/space/{id}/...` to the same UI — a
-# full-size repo portal with the FAB floating on top — and hands the rest of the
+# full-size repo portal with Tonk's line under it — and hands the rest of the
 # path to a NESTED `<tonk-site>` inside the portal, which routes it against the
 # space's own route table. So `/space/{id}`, `/space/{id}/inspector`, etc. all
 # render the same chrome; only the nested router's path differs.
@@ -4418,7 +4450,7 @@ view!:
 # its absent `path` to `/`.
 concept!: &space-chrome
   this: tonk:space/chrome
-  description: The space chrome — repo portal with the FAB on top.
+  description: The space chrome — repo portal with Tonk's line under it.
   with:
     id:
       description: The space segment of the path, as written.
@@ -4435,7 +4467,7 @@ concept!: &space-chrome
     profile-branch:
       description: >
         The branch the profile is on, picked off the site entity: the
-        FAB and the access guidance talk to the profile, and the profile
+        access guidance talks to the profile, and the profile
         is on its account's branch, not on `main`.
       the: xyz.tonk.site/profile-branch
       as: text
@@ -4565,16 +4597,22 @@ view!:
         /* Keyed off the display's own state, NOT a wrapper element: wrapping
            these siblings in a container changed which element the template
            engine picks as the repeat node (the outermost subject-referencing
-           element), so `<tonk-site>` became the repeat node and `<tonk-fab>`
-           was dropped from the output entirely. `:has()` reaches the sibling
-           display without adding an element. */
+           element), so `<tonk-site>` became the repeat node and its
+           sibling was dropped from the output entirely. `:has()` reaches
+           the sibling display without adding an element. */
         /* A branch the space lacks carries no library either, so the
            repository display below lands in its absent-space panel and
            says the space is still arriving. It is here; the branch is not.
            The branch panel tells that, so it hides the other one. */
         body:has(.branch-missing) .space-unknown:not(.branch-missing) { display: none; }
         tonk-view:has(> tonk-display[data-state="no-model"]) > tonk-site,
-        tonk-view:has(> tonk-display[data-state="no-model"]) > tonk-fab { display: none; }
+        tonk-view:has(> tonk-display[data-state="no-model"]) > space-line,
+        body:has(.branch-missing) space-line { display: none; }
+        /* Tonk's line is under the space, never over it: the space's frame
+           ends where the line starts. The line reports its own height,
+           and none while it is hidden. */
+        tonk-site[data-space-preview] > iframe {
+          height: calc(100dvh - var(--tonk-space-line, 0px)) !important; }
       </style>
       <tonk-site data-space-preview with="{space-branch}@{space-repo}" allow="{space-branch}@{space-repo}" path={rest}></tonk-site>
       <tonk-display with="{profile-branch}@profile:tonk" entity={this} model=tonk:space/missing-branch>
@@ -4586,9 +4624,10 @@ view!:
         <span slot="empty" hidden></span>
         <span slot="loading" hidden></span>
       </tonk-display>
-      <tonk-fab with="{profile-branch}@profile:tonk" space={space-repo}>
-        <command-palette slot="command" space={space-repo} branch={space-branch} profile="{profile-branch}@profile:tonk"></command-palette>
-      </tonk-fab>
+      <space-line space={id} repo={space-repo} branch={space-branch} path={rest}></space-line>
+      <div class="space-commands tonk-look" role="region" aria-label="Space commands">
+        <command-palette space={space-repo} branch={space-branch} profile="{profile-branch}@profile:tonk"></command-palette>
+      </div>
       <hub-preferences hidden data-visit={space-repo}></hub-preferences>
       <tonk-display with="{space-branch}@{space-repo}" entity={space-repo} model=tonk:repository view=title>
         <!-- `no-model` is now the absent-space panel below, which sets its
@@ -4715,6 +4754,457 @@ view!:
         <span slot="no-view" hidden></span>
       </tonk-display>
 
+# Tonk's line under a space (gooey in-browser/SPACE.md, space-line.css). A
+# space fills its tab and Tonk draws one thing there: this line, under the
+# space, never over it. The logotype goes to the hub in the hub's own tab
+# (`tonk-hub`); the disc and the name say which space this is; then each page
+# on the way to the one you're on, a page's name opening the pages beside
+# it; `›` at the end lists the subpages; your role at the right end.
+#
+# A space's pages are its route table: `/` is Home, and every route whose
+# path holds no capture is a page, its parent the path one segment shorter.
+# A segment no route claims (`/console` above `/console/tasks`) is a page
+# with subpages that is not a place of its own: its name lists them. A path
+# no page claims (an entity's page, a model's directory) is the page you're
+# on, with nothing beside it.
+#
+# It renders its own children, never anything inside the display around it:
+# a headless `<ui-sync-status>` reports the space's sync state onto this
+# element, a `<ui-space-name readonly>` holds its live name, and the line
+# itself is one `<footer>` repainted whole. A native host that draws its own
+# chrome (`window.__tonkHideFab`) gets no line.
+element!: &space-line
+  description: Tonk's line under a space — where you are, the way between its pages, and back to your spaces.
+  method:
+    esc: |
+      (self, text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+    api: |
+      (self, path, body) => {
+        const origin = window.tonk?.context?.origin ?? window.location.origin;
+        const init = body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+        init.signal = AbortSignal.timeout(30000);
+        return window.fetch(`${origin}${path}`, init).then(async (response) => {
+          const text = await response.text();
+          if (!response.ok) throw new Error(text || String(response.status));
+          return text ? JSON.parse(text) : null;
+        });
+      }
+    # A path segment as a page's name: `seed-library` reads `seed library`.
+    page-name: |
+      (self, segment) => {
+        let text = segment;
+        try { text = decodeURIComponent(segment); } catch (_) {}
+        text = text.replace(/^tonk:/, '').replace(/[-_]+/g, ' ').trim();
+        return text || segment;
+      }
+    # The space's pages from its route paths: Home, then a tree keyed by path.
+    pages: |
+      (self, paths) => {
+        const home = { key: '/', name: 'Home', route: true, parent: null, kids: null };
+        const byKey = new Map([['/', home]]);
+        const top = [];
+        const node = (key, segment, parent) => {
+          let found = byKey.get(key);
+          if (!found) {
+            found = { key, name: self.pageName(segment), route: false, parent, kids: null };
+            byKey.set(key, found);
+            if (parent) (parent.kids ??= []).push(found); else top.push(found);
+          }
+          return found;
+        };
+        for (const path of paths) {
+          if (typeof path !== 'string' || !path.startsWith('/') || path === '/') continue;
+          if (/[{}*?#\\\x00-\x1f]/.test(path)) continue;
+          const segments = path.slice(1).split('/');
+          if (segments.some((s) => !s || s === '.' || s === '..')) continue;
+          let parent = null;
+          segments.forEach((segment, i) => {
+            parent = node('/' + segments.slice(0, i + 1).join('/'), segment, parent);
+          });
+          parent.route = true;
+        }
+        const byName = (a, b) => a.name.localeCompare(b.name);
+        for (const found of byKey.values()) found.kids?.sort(byName);
+        top.sort(byName);
+        return { byKey, top: [home, ...top] };
+      }
+    # The page you're on: the deepest page the path reaches, or the path
+    # itself when no page claims its first segment.
+    here: |
+      (self) => {
+        const rest = (self.getAttribute('path') ?? '').replace(/^\/+|\/+$/g, '');
+        const tree = self._pages;
+        if (!rest) return tree.byKey.get('/');
+        const segments = rest.split('/');
+        let found = null;
+        for (let i = 1; i <= segments.length; i++) {
+          const next = tree.byKey.get('/' + segments.slice(0, i).join('/'));
+          if (!next) break;
+          found = next;
+        }
+        return found ?? { key: '/' + rest, name: self.pageName(segments[segments.length - 1]), route: true, parent: null, kids: null, alone: true };
+      }
+    href: |
+      (self, page) => {
+        let target = page;
+        // A page that is not a place of its own goes to its first subpage.
+        while (target && !target.route && target.kids?.length) target = target.kids[0];
+        const key = target?.key ?? '/';
+        return `/space/${self.getAttribute('space') ?? ''}${key === '/' ? '' : key}`;
+      }
+    trail: |
+      (self, page) => { const out = []; for (let p = page; p; p = p.parent) out.unshift(p); return out; }
+    siblings: |
+      (self, page) => page.alone ? [page] : page.parent ? page.parent.kids : self._pages.top
+    sync-words: |
+      (self) => {
+        if (self._local) return 'local only';
+        const status = self.getAttribute('data-sync-status') ?? '';
+        const words = { 'sync:idle': 'synced', 'sync:pending': 'synced', 'sync:paused': 'paused', 'sync:local': 'local only' };
+        return words[status] ?? (status ? status.replace(/^sync:/, '') : 'local only');
+      }
+    disc: |
+      (self) => {
+        // A branch with no upstream syncs nowhere, whatever the status
+        // says: its disc is hollow, as in-agent draws "local only".
+        const state = self._local ? 'local' : self.getAttribute('state');
+        const shape = state === 'synced' ? '' : state === 'paused' ? 'paused' : 'hollow';
+        const words = self.esc(self.syncWords());
+        return `<span class="tonk-disc"${shape ? ` data-state="${shape}"` : ''} role="img" aria-label="${words}" title="${words}"></span>`;
+      }
+    space-name: |
+      (self) => self.querySelector(':scope > ui-space-name')?.textContent?.trim() || 'Untitled'
+    role-words: |
+      (self) => self._role === undefined ? '' : self._role === 'admin' ? 'share' : self._role || 'read'
+    line: |
+      (self) => {
+        const esc = self.esc.bind(self);
+        const page = self._page, open = self._open;
+        const LOGO = '<svg class="tonk-path-logo" viewBox="0 0 202 54" fill="currentColor" aria-hidden="true"><path d="M61.4097 26.2461C61.4097 18.671 67.4444 12.5295 74.8889 12.5295C82.3321 12.5295 88.3669 18.671 88.3669 26.2461C88.3669 33.8225 82.3321 39.964 74.8889 39.964C67.4444 39.964 61.4097 33.8225 61.4097 26.2461ZM130.925 0C124.313 0 118.752 1.74144 114.845 5.27674C112.849 7.08238 111.33 9.28375 110.316 11.8062C110.19 9.83541 109.614 7.085 107.631 4.80894C105.309 2.14503 101.749 0.414067 97.0759 0.50055C95.7813 0.528067 94.7524 1.59992 94.7785 2.89585C94.8047 4.17605 95.8494 5.19681 97.1231 5.19681C97.1388 5.19681 97.1558 5.19681 97.1715 5.19681C100.388 5.1326 102.706 6.32108 104.075 7.87252C106.074 10.1381 105.617 13.5882 105.606 13.6708C105.412 14.947 106.285 16.1421 107.56 16.3425C107.683 16.3622 108.675 16.488 109.147 16.0254C108.933 17.3056 108.819 18.6396 108.819 20.0285C108.819 29.3752 105.425 38.6157 100.012 44.0038C95.7001 48.2952 90.4351 50.3721 83.5522 51.1845C93.6894 47.6164 100.961 37.9343 100.961 26.5422C100.961 12.1193 89.3094 0.428481 74.9347 0.428481C60.5614 0.428481 48.9096 12.1193 48.9096 26.5422C48.9096 40.9651 60.5614 52.6573 74.9347 52.6573C75.4243 52.6573 75.9087 52.6403 76.3904 52.614C87.2345 52.483 94.8296 50.5804 100.72 44.7166C106.327 39.1359 109.823 29.649 109.823 20.0285C109.823 8.21583 117.909 0.877927 130.925 0.877927C152.316 0.877927 153.196 12.0748 153.214 13.617C150.903 14.1661 145.751 16.5994 145.751 21.1764V52.3926H153.364C154.142 52.3926 154.225 51.9052 154.225 51.6274V13.6734C154.225 12.2595 153.566 0 130.925 0Z"/><path d="M17.5255 1.03747L14.2306 1.0414C8.87533 1.05188 5.55428 3.49042 3.70984 5.42841C1.35094 7.90495 0 11.3262 0 14.8118C0 21.3818 4.4429 28.4524 15.0566 28.4524V23.0865C7.61079 23.0865 5.36054 18.6288 5.36054 14.8118C5.36054 11.3616 7.42883 6.30241 14.338 6.30241L17.5255 6.3011V47.1116C14.6914 47.1116 13.1232 44.2773 13.1232 41.8047L8.62399 41.8074C8.62399 48.4442 14.3288 52.3202 17.4823 52.3936H23.4895C29.2572 52.3936 33.6228 46.7185 33.6228 32.4581V12.1059H36.0917V23.0865H47.0471V1.03747H17.5255Z"/><path d="M195.242 32.633L188.118 32.5806C190.005 31.59 191.522 30.4172 192.686 29.3126C198.678 23.6297 201.716 14.1166 201.716 1.04073H198.03C198.03 13.0644 195.379 21.6759 190.152 26.6356C187.771 28.8933 183.605 31.5035 177.24 31.2362V1.04073H161.239V35.8053C161.239 43.3083 156.125 44.4889 156.125 44.4889V52.3955H177.24V36.9755C177.24 35.8145 179.356 35.8184 179.356 36.9755C179.356 38.9567 179.351 42.1959 179.351 44.2793C179.351 50.4117 184.599 53.5355 190.909 53.5355C196.451 53.5355 201.763 50.0985 201.915 44.2793C202.014 40.4662 202.94 32.633 195.242 32.633Z"/></svg>';
+        const name = self.spaceName();
+        const mids = self.trail(page).slice(0, -1);
+        const step = (key, inner, extra = '') => `<button type="button" class="tonk-path-btn tonk-path-step" data-open="${esc(key)}" data-k="s-${esc(key)}" aria-expanded="${open === key}" aria-controls="tonk-path-list"${extra}>${inner}</button>`;
+        // A page with nothing beside it has no list to open: its name is not a press.
+        const at = (p, extra = '') => self.siblings(p).length > 1
+          ? step(p.key, `<span class="tonk-path-t">${esc(p.name)}</span>`, `${extra} title="${esc(p.name)}"`)
+          : `<span class="tonk-path-step tonk-path-plain"${extra} title="${esc(p.name)}"><span class="tonk-path-t">${esc(p.name)}</span></span>`;
+        let lis = `<li data-step="home"><a class="tonk-path-btn tonk-path-home" href="/" target="tonk-hub" data-k="home" aria-label="your spaces" title="your spaces">${LOGO}</a></li>`;
+        lis += `<li data-step="space"><span class="tonk-path-name" title="${esc(name)}">${self.disc()}<span class="tonk-path-t">${esc(name)}</span></span></li>`;
+        if (mids.length) lis += `<li data-step="more">${step('more', '<span aria-hidden="true">…</span>', ` aria-label="${mids.map((p) => esc(p.name)).join(' › ')}"`)}</li>`;
+        for (const p of mids) lis += `<li data-step="mid">${at(p)}</li>`;
+        lis += `<li data-step="here">${at(page, ' aria-current="page"')}</li>`;
+        if (page.kids?.length) lis += `<li data-step="kids">${step('kids', '<span aria-hidden="true">›</span>', ` aria-label="pages in ${esc(page.name)}"`)}</li>`;
+        const role = self.roleWords();
+        return `<div class="tonk-path-line"><nav class="tonk-path-steps" aria-label="where you are"><ol>${lis}</ol></nav>${role ? `<span class="tonk-role">${esc(role)}</span>` : ''}</div>${open ? self.list() : ''}`;
+      }
+    # A row: the name goes to the page; a page with subpages has › beside it,
+    # which shows them in this same list. The page you're on and the pages on
+    # the way to it are in bold.
+    row: |
+      (self, p, mark) => {
+        const esc = self.esc.bind(self);
+        const RIGHT = '<svg class="tonk-path-ic" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.75 2 6.75 5l-3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        const current = p === self._page ? ' aria-current="page"' : mark ? ' aria-current="true"' : '';
+        // A page that is not a place of its own opens its subpages instead.
+        const go = p.route ? '' : ` data-into="${esc(p.key)}"`;
+        const into = p.kids?.length && p.route ? `<button type="button" class="tonk-path-into" data-into="${esc(p.key)}" data-k="i-${esc(p.key)}" aria-label="pages in ${esc(p.name)}">${RIGHT}</button>` : '';
+        return `<li class="tonk-path-row"><a class="tonk-path-go" href="${esc(self.href(p))}" data-k="p-${esc(p.key)}"${go}${current}>${esc(p.name)}</a>${into}</li>`;
+      }
+    # What a step's list shows before any ›.
+    root: |
+      (self) => {
+        const page = self._page;
+        if (self._open === 'more') return { name: 'on the way here', up: 'the way here', rows: self.trail(page).slice(0, -1), mark: false };
+        if (self._open === 'kids') return { name: `pages in ${page.name}`, up: page.name, rows: page.kids ?? [], mark: false };
+        const p = self._pages.byKey.get(self._open) ?? page;
+        const name = p.parent ? p.parent.name : self.spaceName();
+        return { name: `pages in ${name}`, up: name, rows: self.siblings(p), mark: true };
+      }
+    inside: |
+      (self) => {
+        const esc = self.esc.bind(self);
+        const LEFT = '<svg class="tonk-path-ic" viewBox="0 0 10 10" aria-hidden="true"><path d="M6.25 2 3.25 5l3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        const r = self.root(), trail = self._trail, down = trail[trail.length - 1];
+        const onPath = (p) => self.trail(self._page).includes(p);
+        if (!down) return `<nav aria-label="${esc(r.name)}"><ul class="tonk-path-rows">${r.rows.map((p) => self.row(p, r.mark && onPath(p))).join('')}</ul></nav>`;
+        const up = trail.length > 1 ? trail[trail.length - 2].name : r.up;
+        return `<button type="button" class="tonk-path-back" data-back data-k="back" aria-label="back to ${esc(up)}">${LEFT}<span>${esc(down.name)}</span></button><nav aria-label="pages in ${esc(down.name)}"><ul class="tonk-path-rows">${(down.kids ?? []).map((p) => self.row(p, onPath(p))).join('')}</ul></nav>`;
+      }
+    list: |
+      (self) => `<div class="tonk-path-list" id="tonk-path-list"${self._instant ? ' data-instant' : ''}><div class="tonk-path-in">${self.inside()}</div></div>`
+    # The list rises from the step that opened it, its names under the
+    # step's, kept inside the window.
+    place: |
+      (self) => {
+        const bar = self._bar;
+        const list = bar?.querySelector('#tonk-path-list');
+        const from = list && bar.querySelector(`[data-open="${CSS.escape(self._open ?? '')}"]`);
+        if (!list || !from) return;
+        const box = bar.getBoundingClientRect(), x = from.getBoundingClientRect().left - box.left - 8;
+        list.style.left = `${Math.max(8, Math.min(x, box.width - list.offsetWidth - 8))}px`;
+        list.style.transformOrigin = `${Math.max(0, x - parseFloat(list.style.left) + 16)}px 100%`;
+      }
+    paint: |
+      (self) => {
+        const bar = self._bar;
+        if (!bar || !self._pages) return;
+        self._page = self.here();
+        const active = document.activeElement, key = active && bar.contains(active) ? active.dataset.k : null;
+        bar.innerHTML = self.line();
+        if (key) bar.querySelector(`[data-k="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+        self.place();
+      }
+    set-open: |
+      (self, key, how = {}) => {
+        const was = self._open;
+        self._open = key;
+        self._trail = [];
+        self._instant = !!how.keyboard;
+        self.paint();
+        const bar = self._bar;
+        if (key) (bar.querySelector('#tonk-path-list [aria-current]') || bar.querySelector('#tonk-path-list .tonk-path-go'))?.focus();
+        else if (how.restore && was) {
+          const from = bar.querySelector(`[data-open="${CSS.escape(was)}"]`);
+          // A step that folded into … while its list was open gives focus to ….
+          const next = from && from.offsetParent ? from : [...bar.querySelectorAll('[data-step="more"] button, [data-step="here"] button')].find((b) => b.offsetParent);
+          next?.focus();
+        }
+      }
+    # Into a page's subpages, or back up: the list stays where it is and only
+    # its rows change, sliding the way you went (not from the keyboard).
+    move: |
+      (self, to, how = {}) => {
+        const from = self._trail, deeper = to.length > from.length;
+        self._trail = to;
+        const list = self._bar.querySelector('#tonk-path-list');
+        if (!list) return;
+        list.innerHTML = `<div class="tonk-path-in"${how.keyboard ? '' : ` data-slide="${deeper ? 'in' : 'out'}"`}>${self.inside()}</div>`;
+        list.scrollTop = 0;
+        const next = deeper ? list.querySelector('.tonk-path-go[aria-current]') || list.querySelector('.tonk-path-go')
+          : list.querySelector(`[data-into="${CSS.escape(from[from.length - 1].key)}"]`) || list.querySelector('.tonk-path-go');
+        next?.focus({ preventScroll: true });
+        next?.scrollIntoView({ block: 'nearest' });
+      }
+    # Keys in a list: up and down move by row, Home and End jump, a letter
+    # jumps to the next row starting with it (1s to type more, the same
+    # letter again goes round).
+    rows: |
+      (self, event) => {
+        const items = [...self._bar.querySelectorAll('#tonk-path-list .tonk-path-back, #tonk-path-list .tonk-path-go')];
+        const i = items.indexOf(document.activeElement);
+        const fold = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+        let next = null;
+        if (event.key === 'ArrowDown') next = items[i < 0 ? 0 : (i + 1) % items.length];
+        else if (event.key === 'ArrowUp') next = items[i < 0 ? items.length - 1 : (i - 1 + items.length) % items.length];
+        else if (event.key === 'Home') next = items[0];
+        else if (event.key === 'End') next = items[items.length - 1];
+        else if (event.key.length === 1 && /\S/.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          const now = performance.now();
+          self._typed = now - (self._typedAt ?? 0) > 1000 ? event.key : (self._typed ?? '') + event.key;
+          self._typedAt = now;
+          const typed = fold(/^(.)\1+$/.test(self._typed) ? self._typed[0] : self._typed);
+          next = items.slice(i + 1).concat(items.slice(0, i + 1)).find((item) => fold(item.textContent).startsWith(typed));
+        }
+        if (next) { event.preventDefault(); next.focus(); }
+      }
+    # What the line says about the space: its pages from the route table and
+    # your role. A read that fails leaves Home and no role, never a wrong one.
+    # Whether the branch syncs anywhere: the sync status alone reads idle
+    # for a branch with no upstream, so the line asks the space itself.
+    upstream: |
+      async (self) => {
+        const repo = self.getAttribute('repo'), branch = self.getAttribute('branch') || 'main';
+        if (!repo) return;
+        const info = await self.api(`/api/repository/${encodeURIComponent(repo)}`).catch(() => null);
+        if (!info || !self._bar || repo !== self.getAttribute('repo') || branch !== (self.getAttribute('branch') || 'main')) return;
+        const local = !(info.body ?? info).branch?.[branch]?.upstream;
+        if (local === self._local) return;
+        self._local = local;
+        const disc = self._bar.querySelector('.tonk-disc');
+        if (disc) disc.outerHTML = self.disc();
+      }
+    load: |
+      async (self) => {
+        const repo = self.getAttribute('repo'), branch = self.getAttribute('branch') || 'main';
+        if (!repo) return;
+        const ask = Symbol();
+        clearTimeout(self._retryAccess);
+        self._asked = ask;
+        const field = (the, as) => ({ the, as, cardinality: 'one' });
+        const base = `/api/repository/${encodeURIComponent(repo)}`;
+        const [routes, role] = await Promise.all([
+          self.api(`${base}/branch/${encodeURIComponent(branch)}/query`, {
+            predicate: { with: { path: field('xyz.tonk.route/path', 'Text') } },
+            terms: { this: { '?': { name: 'this' } }, path: { '?': { name: 'path' } } },
+          }).catch((error) => { console.warn('Could not read the space’s pages', error); return null; }),
+          self.api(`${base}/invite`).catch(() => undefined),
+        ]);
+        self.upstream();
+        if (self._asked !== ask || !self.isConnected) return;
+        if (routes) self._pages = self.pages((routes.rows ?? routes).map((row) => row.fields?.path));
+        self._role = role;
+        // A public visitor mounts the line before the worker has joined
+        // the space. Retry the absent repository, never label a failed
+        // read as a read-only grant. A successful null means read-only.
+        if (role === undefined && (self._retries ?? 0) < 6) {
+          const delay = 250 * 2 ** (self._retries ?? 0);
+          self._retries = (self._retries ?? 0) + 1;
+          self._retryAccess = setTimeout(() => {
+            if (self._asked === ask && self.isConnected) return self.load();
+          }, delay);
+        } else if (role !== undefined) self._retries = 0;
+        if (!self._open) self.paint();
+      }
+    mount: |
+      (self) => {
+        if (window.__tonkHideFab) { self.hidden = true; return; }
+        if (self._bar) return;
+        self._pages = self.pages([]);
+        self._open = null;
+        self._trail = [];
+        const repo = self.getAttribute('repo'), branch = self.getAttribute('branch') || 'main';
+        self.innerHTML = `<ui-sync-status headless hidden></ui-sync-status><ui-space-name readonly hidden></ui-space-name><footer class="tonk tonk-path" aria-label="Tonk"></footer>`;
+        self.querySelector('ui-sync-status').setAttribute('with', `${branch}@${repo}`);
+        self.querySelector('ui-space-name').setAttribute('space', repo ?? '');
+        self._bar = self.querySelector('footer');
+        const off = self._off = [];
+        const on = (target, type, handler, options) => { target.addEventListener(type, handler, options); off.push(() => target.removeEventListener(type, handler, options)); };
+        const bar = self._bar;
+        // The line's height, for the space above it to end where it starts.
+        self._size = new ResizeObserver(() => document.documentElement.style.setProperty('--tonk-space-line', `${self.offsetHeight}px`));
+        self._size.observe(self);
+        // The name arrives and changes live; it is painted in place.
+        self._name = new MutationObserver(() => {
+          const name = self.spaceName();
+          if (self._role === undefined && self._retries) self.load();
+          const at = bar.querySelector('.tonk-path-name');
+          if (!at) return;
+          at.title = name;
+          at.querySelector('.tonk-path-t').textContent = name;
+        });
+        self._name.observe(self.querySelector('ui-space-name'), { childList: true, subtree: true, characterData: true });
+        // A page that is not a place of its own is still a link (to its
+        // first subpage, for a new tab), but pressed here it opens its
+        // subpages. Caught on the window, ahead of the guest's link relay.
+        on(window, 'click', (event) => {
+          const into = event.target instanceof Element && event.target.closest('a[data-into]');
+          if (!into || !bar.contains(into) || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const page = self._pages.byKey.get(into.dataset.into);
+          if (page) self.move([...self._trail, page], { keyboard: event.detail === 0 });
+        }, true);
+        on(bar, 'click', (event) => {
+          const how = { keyboard: event.detail === 0 };
+          const opener = event.target.closest('[data-open]');
+          if (opener) return self.setOpen(self._open === opener.dataset.open ? null : opener.dataset.open, { ...how, restore: true });
+          const into = event.target.closest('button[data-into]');
+          if (into) {
+            const page = self._pages.byKey.get(into.dataset.into);
+            if (page) self.move([...self._trail, page], how);
+            return;
+          }
+          if (event.target.closest('[data-back]')) return self.move(self._trail.slice(0, -1), how);
+          // Going to a page closes the list; the page's own link navigates.
+          if (event.target.closest('.tonk-path-go') && self._open) {
+            self._open = null;
+            self._trail = [];
+            queueMicrotask(() => self.paint());
+          }
+        });
+        on(bar, 'keydown', (event) => {
+          const opener = event.target.closest('[data-open]');
+          if (opener && !self._open && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+            event.preventDefault();
+            return self.setOpen(opener.dataset.open, { keyboard: true });
+          }
+          if (!self._open || !event.target.closest('#tonk-path-list')) return;
+          const row = event.target.closest('.tonk-path-row');
+          const into = row && (row.querySelector('.tonk-path-into') || row.querySelector('.tonk-path-go[data-into]'));
+          if (event.key === 'ArrowRight' && into) {
+            event.preventDefault();
+            const page = self._pages.byKey.get(into.dataset.into);
+            if (page) self.move([...self._trail, page], { keyboard: true });
+            return;
+          }
+          if (event.key === 'ArrowLeft' && self._trail.length) {
+            event.preventDefault();
+            return self.move(self._trail.slice(0, -1), { keyboard: true });
+          }
+          if (event.target.matches('.tonk-path-into')) row.querySelector('.tonk-path-go').focus({ preventScroll: true });
+          self.rows(event);
+        });
+        // The list closes on Escape (focus back on its step), on a press
+        // outside it (a mouse on press, a finger on release, so a scroll that
+        // starts outside doesn't close it; a press that started inside never
+        // does), when focus leaves it, and when focus leaves this page for
+        // the space's own frame.
+        const within = (target) => target instanceof Node && bar.contains(target) && !!target.closest?.('#tonk-path-list, [data-open]');
+        let startedInside = false;
+        on(document, 'pointerdown', (event) => {
+          startedInside = within(event.target);
+          if (self._open && !startedInside && event.pointerType === 'mouse') self.setOpen(null);
+        }, true);
+        on(document, 'click', (event) => {
+          if (self._open && !startedInside && !within(event.target)) self.setOpen(null);
+          startedInside = false;
+        }, true);
+        on(document, 'keydown', (event) => {
+          if (event.key === 'Escape' && !event.repeat && !event.defaultPrevented && self._open) {
+            event.preventDefault();
+            self.setOpen(null, { restore: true });
+          }
+        });
+        on(document, 'focusin', (event) => { if (self._open && !within(event.target)) self.setOpen(null); });
+        on(window, 'blur', () => { if (self._open) self.setOpen(null); });
+        on(window, 'resize', () => self.place());
+        self.paint();
+        self.load();
+      }
+    unmount: |
+      (self) => {
+        self._asked = null;
+        self._retries = 0;
+        clearTimeout(self._retryAccess);
+        for (const undo of self._off ?? []) undo();
+        self._off = [];
+        self._size?.disconnect();
+        self._name?.disconnect();
+        document.documentElement.style.removeProperty('--tonk-space-line');
+        self._bar = null;
+        self.replaceChildren();
+      }
+    connected: |
+      (self) => self.mount()
+    swapped: |
+      (self) => { self.unmount(); self.mount(); }
+    released: |
+      (self) => self.unmount()
+    disconnected: |
+      (self) => self.unmount()
+    attribute-changed: |
+      (self, name, before, after) => {
+        if (!self._bar || before === after) return;
+        if (name === 'path') {
+          // A link in the space, the browser's back or forward, or a page
+          // pressed here: the line follows, its list closed.
+          self._open = null;
+          self._trail = [];
+          self.paint();
+          self.load();
+        } else if (name === 'state' || name === 'data-sync-status') {
+          const disc = self._bar.querySelector('.tonk-disc');
+          if (disc) disc.outerHTML = self.disc();
+          // A remote attached or dropped changes what the status means.
+          if (name === 'data-sync-status') self.upstream();
+        } else if (name === 'repo' || name === 'branch' || name === 'space') {
+          self._role = undefined;
+          self._local = undefined;
+          self.unmount();
+          self.mount();
+        }
+      }
+
 # The catch-all: any path no static/`/space/…` route claims lands here. The
 # router matches most-specific-first, so this `{*rest}` span never shadows `/`,
 # `/join`, `/inspector`, or `/space/{id}` — it only catches what
@@ -4738,7 +5228,7 @@ concept!: &not-found
     profile-branch:
       description: >
         The branch the profile is on, picked off the site entity: the
-        latent bar's command line talks to the profile.
+        page reads from that profile.
       the: xyz.tonk.site/profile-branch
       as: text
 
@@ -4747,11 +5237,6 @@ view!:
   show:
     ui: |
       <div class="display-view-slot">
-        <!-- The bar, latent: no space here, so it shows only for the
-             command line (Cmd/Ctrl+K) and what a command opens. -->
-        <tonk-fab with="{profile-branch}@profile:tonk" latent>
-          <command-palette slot="command" profile="{profile-branch}@profile:tonk"></command-palette>
-        </tonk-fab>
         <tab-title text="no page here — Tonk"></tab-title>
         <!-- A wall (gooey in-browser/PAGES.md, task-page.html#notfound): a
              whole-page status on a task sheet, no disc, and a way on. -->
@@ -6161,6 +6646,333 @@ element!: &space-actions
 # provider this account registered as means the hosted copy goes too.
 # The click prepares the row's dialog for that verb and opens it; the
 # dialog's form submits the `space/remove` command the view bound.
+element!: &space-access
+  description: Access, membership and explicit sharing decisions for one expanded space.
+  method:
+    connected: |
+      (self) => {
+        if (!self.__wired) {
+          self.__wired = true;
+          self.addEventListener('click', event => {
+            const action = event.target.closest('[data-access]')?.dataset.access;
+            if (action && !self._busy) self.act(action);
+          });
+        }
+        if (self.closest('.hub-row')?.hasAttribute('data-open')) self.expandRow(true);
+      }
+    attribute-changed: |
+      (self, name) => {
+        if (name !== 'data-space' || !self.isConnected) return;
+        if (self._watch && self._watch.subject !== self.dataset.space) self.stopWatching();
+        if (self.closest('.hub-row')?.hasAttribute('data-open')) self.expandRow(true);
+      }
+    disconnected: |
+      (self) => { self.stopWatching(); self.expandRow(false); }
+    stop-watching: |
+      (self) => {
+        self._watch?.reader.cancel().catch(() => {});
+        self._watch = null;
+      }
+    expand-row: |
+      (self, open) => {
+        if (open && self._session?.subject === self.dataset.space) return;
+        self._session = null;
+        self._busy = false;
+        self.replaceChildren();
+        if (!open || !self.dataset.space) return;
+        const links = self.closest('.hub-row').querySelector('space-links');
+        const subject = self.dataset.space;
+        const base = '/api/repository/' + encodeURIComponent(subject);
+        const api = (path, body) => links.api(path, body);
+        const query = (fields, constants = {}) => api(base + '/branch/main/query', {
+          predicate: { with: Object.fromEntries(Object.entries(fields).map(([name, [the, as, optional]]) =>
+            [name, { the, as, cardinality: 'one', ...(optional ? { optional: true } : {}) }])) },
+          terms: { ...Object.fromEntries(['this', ...Object.keys(fields)].map(name => [name, { '?': { name } }])), ...constants }
+        });
+        self._session = { links, subject, api, query,
+          remote: async () => {
+            const info = await api(base);
+            const branch = (info.body ?? info).branch?.main;
+            if (!branch) throw new Error('No main branch');
+            return !!branch.upstream;
+          },
+          published: async () => (await query({ kind: ['xyz.tonk.invitation-execution/kind', 'Text'] }, { kind: 'public' })).length > 0,
+          invitation: async () => (await query({
+            receipt: ['xyz.tonk.agent-handoff/receipt', 'Text', true],
+            mode: ['xyz.tonk.agent-handoff/mode', 'Text', true],
+            status: ['xyz.tonk.agent-handoff/status', 'Text'], link: ['xyz.tonk.agent-handoff/link', 'Text']
+          }, { this: subject }))[0]?.fields,
+          role: () => api(base + '/invite')
+        };
+        self.act('refresh');
+      }
+    roster: |
+      async (self, session) => {
+        const [members, provenance, agents] = await Promise.all([
+          session.query({
+            member: ['xyz.tonk.membership/member', 'Entity'],
+            name: ['xyz.tonk.membership/name', 'Text', true],
+            role: ['xyz.tonk.membership/role', 'Entity', true],
+            invitation: ['xyz.tonk.membership/invitation', 'Entity', true]
+          }),
+          session.query({ inviter: ['xyz.tonk.invitation/inviter', 'Entity'] }),
+          session.api('/api/account/connections').catch(() => null)
+        ]);
+        const inviters = new Map(provenance.map(row => [row.this, row.fields.inviter]));
+        session.members = members.map(({fields: m}) => ({
+          id: m.member, name: m.name || m.member, parent: inviters.get(m.invitation),
+          role: m.role === 'tonk:founder' ? 'owner' : m.role?.replace(/^tonk:/, '') || ''
+        }));
+        session.agents = agents?.filter(a => a.subject === session.subject && ['active','partial'].includes(a.status));
+        session.zoom = 1;
+      }
+    graph: |
+      (self, members, zoom) => {
+        const esc = text => self._session.links.esc(text);
+        const nodes = new Map(members.map(member => [member.id, member]));
+        const layers = [];
+        for (const node of nodes.values()) {
+          const seen = new Set([node.id]);
+          let parent = nodes.get(node.parent);
+          while (parent && !seen.has(parent.id)) {
+            seen.add(parent.id);
+            parent = nodes.get(parent.parent);
+          }
+          const depth = parent ? 0 : seen.size - 1;
+          (layers[depth] ??= []).push(node);
+        }
+        const width = Math.max(1, ...layers.map(layer => layer.length)) * 160;
+        layers.forEach((layer, level) => layer.forEach((node, i) => {
+          node.x = width * (i + .5) / layer.length;
+          node.y = 24 + level * 66;
+        }));
+        let lines = '', labels = '';
+        for (const node of nodes.values()) {
+          const {x, y, name, role} = node;
+          const parent = nodes.get(node.parent);
+          if (parent && parent.y < y) lines += `<path opacity=".4" stroke="currentColor" fill="none" d="M${parent.x} ${parent.y+12}V${y-33}H${x}V${y-14}"/>`;
+          const label = name.length > 19 ? name.slice(0,18) + '…' : name;
+          labels += `<text x="${x}" y="${y}" fill="currentColor" text-anchor="middle"><title>${esc(name)} · ${esc(role)}</title>${esc(label)}</text>`;
+        }
+        return `<div class="access-map"><svg role="img" aria-label="Member invitations" style="width:${zoom*100}%" viewBox="0 0 ${width} ${Math.max(1,layers.length)*66}">${lines}${labels}</svg></div>`;
+      }
+    dispatch: |
+      async (self, session, verb) => {
+        const tool = verb === 'agent-handoff';
+        const before = tool && await session.invitation();
+        const run = tool && 'urn:uuid:' + crypto.randomUUID();
+        let busy = false;
+        if (session !== self._session) return;
+        const prefix = 'xyz.tonk.' + verb;
+        await window.tonk.transact({ claims: [{ op: 'assert', application: {
+          predicate: { kind: 'transient', concept: { with: {
+            space: { the: prefix + '/space', as: 'Entity' },
+            time: { the: verb === 'enable-sync' ? 'xyz.tonk.command.enable-sync/time' : prefix + '/time', as: 'float:64' },
+            ...(tool ? {
+              fresh: { the: prefix + '/fresh', as: 'Text' },
+              'invoked-at': { the: 'xyz.tonk.command/invoked-at', as: 'Float' },
+              'invoked-concept': { the: 'xyz.tonk.command/concept', as: 'Entity' }
+            } : {})
+          } } },
+          parameters: { space: session.subject, time: Date.now(), ...(tool ? {
+              this: run, fresh: 'new', 'invoked-at': Date.now(), 'invoked-concept': 'tonk:new-agent-invite'
+            } : {}) }
+        } }] });
+        const deadline = Date.now() + 60000;
+        while (session === self._session && Date.now() < deadline) {
+          if (tool) {
+            const current = await session.invitation();
+            if (session !== self._session) return;
+            if (current?.status === 'ready' && current.link && current.link !== before?.link) {
+              // Element wrappers contain synchronous exceptions. Require an
+              // affirmative validation result before exposing either copy.
+              const prompt = self.toolPrompt(current.link);
+              if (!prompt) throw new Error('Unexpected invitation');
+              session.invite = {link: current.link, prompt, receipt: current.receipt};
+              self.followInvite(session.subject, session.links);
+              return;
+            }
+            if (current?.mode === 'busy') busy = true;
+            else if (current?.status && current.status !== 'ready') {
+              if (busy || current.status !== before?.status) session.refusal = current.status;
+              else {
+                // A retry can fail with the very same words. Distinguish
+                // this run's refusal from the last attempt's stale overlay.
+                const result = await window.tonk.query({
+                  predicate: { with: { failed: { the: 'xyz.tonk.invocation/failed', as: 'Text', cardinality: 'one', in: 'session:' } } },
+                  terms: { this: run, failed: { '?': { name: 'failed' } } }
+                });
+                session.refusal = (result.rows ?? result)[0]?.fields.failed;
+              }
+              if (session.refusal) throw new Error('Invitation refused');
+            }
+          } else if (verb === 'enable-sync') {
+            if (await session.remote()) return;
+          } else if (await session.published() === (verb === 'publish')) return;
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        throw new Error('No confirmation');
+      }
+    # Subscribe before copying. The first frame establishes history, not
+    # a connection. Only a matching new receipt for this copy counts.
+    follow-invite: |
+      async (self, subject, links) => {
+        // One stream per row. Folding discards the bearer immediately,
+        // while copied receipt ids stay pending until the row unmounts.
+        if (self._watch) return;
+        const watch = {subject, pending: new Set(), seen: new Set()};
+        try {
+          watch.reader = window.tonk.subscribe({
+            predicate: { with: { status: { the: 'xyz.tonk.agent-connection/status', as: 'Text', cardinality: 'one' } } },
+            terms: { this: { '?': { name: 'this' } }, status: 'Agent connection confirmed' }
+          }, { with: 'main@' + subject }).getReader();
+          self._watch = watch;
+          let first = true;
+          while (self._watch === watch) {
+            const {done, value} = await watch.reader.read();
+            if (done || self._watch !== watch) return;
+            for (const row of value) {
+              if (watch.seen.has(row.this)) continue;
+              watch.seen.add(row.this);
+              if (watch.pending.delete(row.this) && !first) {
+                links.hub()?.receipt?.(['agent connected to', self.dataset.name || 'this space']);
+                links.load();
+              }
+            }
+            first = false;
+          }
+        } catch (_) {
+          // A disconnected receipt stream doesn't invalidate the invitation.
+        } finally {
+          if (self._watch === watch) self.stopWatching();
+        }
+      }
+    tool-prompt: |
+      (self, link) => {
+        const origin = window.tonk.context.origin;
+        if (typeof link !== 'string' || !link.startsWith(origin + '/') ||
+            !/^\/(?:@\/[A-Za-z0-9]+|agent\/?\?agent=[A-Za-z0-9]+)#tonk-agent-v2=[A-Za-z0-9]+$/.test(link.slice(origin.length))) return null;
+        const url = new URL(link);
+        const cli = ['localhost','127.0.0.1','[::1]'].includes(url.hostname) ? 'tonk' : 'npx --yes @tonk/cli';
+        const via = origin === 'https://tonk.network' ? '' : ` --via "${origin}"`;
+        return `Connect to this Tonk space with the scoped tool link below:\n\n  ${cli} join${via} '${link}'\n\nKeep the link private. Only report connected after the command prints "Agent connection confirmed". If interrupted, resume with ${cli} --space NAME join. Read ${cli} --space NAME space agents get for shared instructions. If no task was supplied, ask what to do next.`;
+      }
+    gate: |
+      (self) => {
+        if (document.querySelector('account-settings')?.unlinked?.()) return 'account';
+        if (document.querySelector('[data-account-status="case:registered"]')) return 'email';
+        if (self._session?.local) return 'local';
+        return '';
+      }
+    act: |
+      async (self, action) => {
+        const s = self._session;
+        if (!s || self._busy) return;
+        self._busy = true;
+        s.message = '';
+        s.refusal = '';
+        self.setAttribute('aria-busy', 'true');
+        try {
+          if (action === 'refresh') {
+            const [remote, published, role] = await Promise.all([s.remote(), s.published(), s.role()]);
+            if (s !== self._session) return;
+            Object.assign(s, { local: !remote, public: published, admin: role === 'admin', canInvite: role === 'admin' || role === 'write', ready: true });
+            action = self._requested || 'close';
+            self._requested = null;
+          }
+          if (action === 'share') {
+            s.links.querySelector('[data-link-new]')?.click();
+            action = 'close';
+          }
+          if (action === 'signup') {
+            document.querySelector('account-settings').link('needs-account');
+          } else if (action === 'send') {
+            document.querySelector('resend-activation').request();
+          } else if (action === 'check') {
+            s.panel = self.gate();
+            if (s.panel === 'email') s.message = 'Still waiting for confirmation.';
+            if (!s.panel) s.links.load();
+          } else if (['publish','unpublish','enable-sync','agent-handoff'].includes(action)) {
+            if (action === 'agent-handoff' ? !s.canInvite : action !== 'enable-sync' && !s.admin) return;
+            if (s.panel !== ({'enable-sync':'local', 'agent-handoff':'tool', publish:'public', unpublish:'public'})[action]) return;
+            s.message = 'Working…';
+            self.draw();
+            await self.dispatch(s, action);
+            if (s !== self._session) return;
+            s.message = '';
+            if (action === 'enable-sync') s.local = false;
+            if (action === 'publish' || action === 'unpublish') s.public = action === 'publish';
+            s.panel = s.invite ? 'ready' : '';
+            s.links.load();
+          } else if (action === 'copy' || action === 'prompt') {
+            if (!s.invite) return;
+            if (s.invite.receipt && !self._watch?.seen.has(s.invite.receipt)) self._watch?.pending.add(s.invite.receipt);
+            await navigator.clipboard.writeText(action === 'copy' ? s.invite.link : s.invite.prompt);
+            s.copied = true;
+            s.message = 'Copied';
+          } else if (['in','out','fit'].includes(action)) {
+            s.zoom = action === 'fit' ? 1 : Math.min(5, Math.max(.5, s.zoom + (action === 'in' ? .5 : -.5)));
+          } else {
+            s.invite = null;
+            s.copied = false;
+            s.panel = action === 'close' ? '' : action;
+            if (action === 'people') await self.roster(s);
+            if (['account','local','tool','public'].includes(action)) {
+              s.panel = self.gate() || ((action === 'tool' && s.canInvite) || (action === 'public' && s.admin) ? action : '');
+            }
+          }
+        } catch (_) {
+          if ((action === 'copy' || action === 'prompt') && !s.copied) self._watch?.pending.delete(s.invite?.receipt);
+          s.message = ['copy','prompt'].includes(action) ? 'Couldn’t copy. Check clipboard access.' : s.refusal ||
+            'Couldn’t confirm the result. Check your connection and try again.';
+          if (action === 'people') s.panel = '';
+        } finally {
+          if (s === self._session) {
+            self._busy = false;
+            self.removeAttribute('aria-busy');
+            self.draw();
+          }
+        }
+      }
+    draw: |
+      (self) => {
+        const s = self._session;
+        const esc = value => s.links.esc(value);
+        const name = esc(self.dataset.name || 'this space');
+        const button = (key, label, main = false) => `<button type="button" class="hub-btn${main ? ' hub-btn--main' : ''}" data-access="${key}" ${self._busy ? 'disabled' : ''}>${label}</button>`;
+        const row = (label, controls) => `<div class="access-row"><span>${label}</span><div>${controls}</div></div>`;
+        const ask = (copy, buttons) => `<div class="hub-ask"><p>${copy}</p><div class="hub-ask-acts">${buttons}</div></div>`;
+        const cancel = button('close','not now');
+        let html = '';
+        if (s.ready) {
+          const access = s.local ? button('local','connect this space') :
+            s.admin ? button('public', s.public ? 'stop publishing' : 'publish') : '';
+          html = row(s.local ? 'only on this browser' : s.public ? 'anyone can read' : 'private',
+            access + button('people','people') + (!s.local && s.canInvite ? button('tool','connect a tool') : ''));
+          if (s.panel === 'public') html += s.public
+            ? ask(`Stop publishing ${name}? People with their own access can still open the space.`, button('close','keep public') + button('unpublish','stop publishing',true))
+            : ask(`Publish ${name}? Anyone with the address will be able to read the whole space, including pages you add later.`, button('close','keep private') + button('publish','publish space',true));
+          if (s.panel === 'local') html += ask(`Connect ${name} to your account? Tonk will sync this space across your devices.`, cancel + button('enable-sync','connect space',true));
+          if (s.panel === 'account') html += ask(`Add an account to share ${name}. Once you confirm your email, you can make a passlink here.`, cancel + button('signup','add an account',true));
+          if (s.panel === 'email') html += ask('Open the confirmation link in your email, then come back here.', cancel + button('send','send again') + button('check','check confirmation',true));
+          if (s.panel === 'tool') html += ask(`Make a private link for a tool? It will be able to read and change ${name}. You can remove it in agent connections.`, cancel + button('agent-handoff',s.message && !self._busy ? 'try again' : 'make tool link',true));
+          if (s.panel === 'ready') html += ask(`Anyone with this link can read and change ${name} until it expires or you revoke it. Keep it private.`, button('close','done') + button('copy','copy link') + button('prompt','copy prompt',true));
+          if (s.panel === 'people' || s.panel === 'graph') {
+            const graph = s.panel === 'graph';
+            const count = s.members.length;
+            const agents = s.agents ? s.agents.length + (s.agents.length === 1 ? ' agent' : ' agents') : 'agents unavailable';
+            html += row(`${count} ${count === 1 ? 'person' : 'people'} · ${agents}`,
+              (graph ? button('people','list') : button('graph','show graph')) + button('close','close'));
+            if (graph) html += self.graph(s.members,s.zoom) + row('invitations',button('out','−') + button('in','+') + button('fit','fit'));
+            else for (const m of s.members) html += row(esc(m.name), esc(m.role));
+            for (const a of s.agents || []) html += row(esc(a.label || 'an agent'), esc((a.installations || []).map(i => i.name).join(', ')));
+          }
+        }
+        if (s.message) html += row(`<span role="status">${esc(s.message)}</span>`, s.ready ? '' : button('refresh','try again'));
+        self.innerHTML = html;
+      }
+
+
 # A space's links, in its open hub row: what the worker records for the
 # space (`/invites`), who joined through each (the roster's
 # `xyz.tonk.membership/invitation`) and the agent grants on it
@@ -6466,6 +7278,11 @@ element!: &space-links
         try {
           made = await self.mint(null, { role: self._linkRole, ...(self._linkDays ? { expiresAt: Math.floor(Date.now() / 1000) + self._linkDays * 86400 } : {}) });
         } catch (error) {
+          // The row can predate remote attachment. A cached local disc
+          // must never veto a passlink the worker would now accept.
+          const access = self.closest('.hub-row')?.querySelector('space-access');
+          const gate = access?.gate?.();
+          if (gate) access.act(gate);
           self._error = 'Couldn’t make the link. ' + error.message;
           self._focus = '[data-link-submit]';
           self.render();
@@ -8927,13 +9744,8 @@ rule!:
     - assert: space
       where: { this: ?space }
 
-# The command palette is the FABB's command mode. Cmd/Ctrl+K (or
-# Cmd/Ctrl+Shift+P) puts the bar in it (`commanding` on `<tonk-fab>`): the
-# header's space name gives way to this command line (the bar's `command`
-# slot), and what it suggests is listed below the header (the `command-list`
-# slot) in the place of the actions. A folded bar opens out of its dot to
-# hold it. The menu itself is untouched: clicking the space name still opens
-# it. With nothing typed the list is what can run as it is; as you type, what
+# Cmd/Ctrl+K or Cmd/Ctrl+Shift+P opens the palette in the space tab.
+# With nothing typed the list is what can run as it is; as you type, what
 # the typing says. The top reading completes inline, as a selection ahead of
 # the cursor: typing goes on over it, Tab or → takes it, ↑/↓ (Ctrl+N/P) move
 # to another reading and the selection follows. Escape clears the line, then
@@ -8943,9 +9755,7 @@ rule!:
 # `intent/suggest` — `{input, subject, now, max, …}` asserted through the
 # transact path, one `intent/reading` row per reading answered into the
 # branch's `session:` layer by a provider on its stack — asked of the space
-# branch and of the profile, whose readings are merged by score. On a page
-# with no space (the hub, settings, join) the bar is `latent`, hidden until
-# the chord, and only the profile is asked. Running one transacts its
+# branch and of the profile, whose readings are merged by score. Running one transacts its
 # `claim` on the branch it came from, as a button bound to that command
 # would, and records a `intent/choice` on the profile. What can be said is
 # what commands declare (`action:`, `role:`) and what rules derive for
@@ -8958,7 +9768,7 @@ rule!:
 # their built-in definitions and never announces them, so an author element
 # with either prefix would stay inert.
 element!: &command-palette
-  description: The FABB's command line, over the palette verbs and nouns of the space and profile.
+  description: The space tab's command line, over the palette verbs and nouns of the space and profile.
   method:
     connected: |
       (self) => {
@@ -8966,7 +9776,7 @@ element!: &command-palette
         self.build();
         self.__keys = (event) => {
           // A chord something on the page already took is theirs.
-          if (event.defaultPrevented) return;
+          if (event.defaultPrevented || event.repeat || event.isComposing) return;
           const key = (event.key || '').toLowerCase();
           const chord = (event.metaKey || event.ctrlKey)
             && (key === 'k' || (event.shiftKey && key === 'p'));
@@ -8982,30 +9792,34 @@ element!: &command-palette
         document.removeEventListener('keydown', self.__keys);
         self.__keys = null;
         self.__asked = null;
-        if (self.__list) self.__list.remove();
+        self.__list?.remove();
+        self.__heading?.remove();
         if (self.__following) self.__following.cancel().catch(() => {});
         self.__following = null;
         self.clear();
       }
     summon: |
       (self) => {
-        // The chord toggles command mode. Entering it closes the bar's menu:
-        // the command line is not the menu, it stands in the header's place.
-        const fab = self.closest('tonk-fab');
-        if (!fab) return;
-        if (fab.hasAttribute('commanding')) {
-          self.dismiss();
-          return;
-        }
-        if (fab.close) fab.close();
-        fab.setAttribute('commanding', '');
+        const panel = self.closest('.space-commands');
+        const line = document.querySelector('space-line');
+        if (!panel || !line?.offsetHeight || !self.getAttribute('space')) return;
+        if (panel.hasAttribute('commanding')) return self.dismiss(true);
+        if (line._open) line.setOpen(null);
+        self.__return = document.activeElement;
+        self.__heading.firstChild.textContent = line.spaceName();
+        self.__heading.lastChild.textContent = self.getAttribute('branch') || 'main';
+        panel.setAttribute('commanding', '');
         self.reset();
-        requestAnimationFrame(() => self.__input.focus({ preventScroll: true }));
+        requestAnimationFrame(() => {
+          if (panel.hasAttribute('commanding')) self.__input.focus({ preventScroll: true });
+        });
       }
     dismiss: |
-      (self) => {
-        const fab = self.closest('tonk-fab');
-        if (fab) fab.removeAttribute('commanding');
+      (self, restore = false) => {
+        const panel = self.closest('.space-commands');
+        if (!panel?.hasAttribute('commanding')) return;
+        panel.removeAttribute('commanding');
+        if (restore) self.__return?.focus?.({ preventScroll: true });
         self.__asked = null;
         // The next opening is a new expression, and reads memory afresh.
         self.__expression = null;
@@ -9019,60 +9833,57 @@ element!: &command-palette
       (self) => {
         self.innerHTML = `
           <style>
-            command-palette { display: flex; align-items: center; gap: 18px; flex: 1; min-width: 0;
-              padding: 0 16px 0 6px; font: 600 17px/1.1 'IBM Plex Sans Condensed', 'Arial Narrow', sans-serif; }
-            command-palette .prompt { flex: none; font-weight: 600; }
-            command-palette input { flex: 1; min-width: 0; border: 0; padding: 0; background: transparent;
-              color: inherit; font: inherit; outline: none; }
-            command-palette input::placeholder { color: inherit; opacity: .55; }
-            command-palette input::selection { background: var(--_hover, rgb(56 24 42 / 14%)); color: var(--_ink, #38182a); }
-            /* The page around the bar may ring what is focused (the hub's
-               \`.hub-page :focus-visible\`); the line is the focus here. */
-            tonk-fab[commanding] command-palette input:focus-visible { outline: none; box-shadow: none; }
-            tonk-fab[commanding] command-palette input::selection { background: var(--_hover, rgb(56 24 42 / 14%)); color: var(--_ink, #38182a); }
-            tonk-fab > ol.command-suggestions { display: flex; flex-direction: column; list-style: none;
-              margin: 0; padding: 0; font: 400 17px/1.3 'IBM Plex Sans Condensed', 'Arial Narrow', sans-serif;
-              box-shadow: inset 0 1px 0 color-mix(in srgb, currentColor 22%, transparent); }
-            tonk-fab[up] > ol.command-suggestions { flex-direction: column-reverse;
-              box-shadow: inset 0 -1px 0 color-mix(in srgb, currentColor 22%, transparent); }
-            tonk-fab > ol.command-suggestions:empty { display: none; }
-            tonk-fab > ol.command-suggestions li { display: flex; flex-wrap: wrap; align-items: center;
-              column-gap: 6px; row-gap: 4px; min-height: 44px; box-sizing: border-box; margin: 0;
-              padding: 8px 20px; cursor: pointer; }
-            tonk-fab > ol.command-suggestions li:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
-            tonk-fab > ol.command-suggestions li[aria-selected="true"] {
-              background: var(--_cur, #38182a); color: var(--_on, #fcfbfb); }
-            tonk-fab > ol.command-suggestions .note { cursor: default; opacity: .7; }
-            tonk-fab > ol.command-suggestions .verb { font-weight: 600; }
-            tonk-fab > ol.command-suggestions .delimiter { opacity: .65; }
-            tonk-fab > ol.command-suggestions .noun,
-            tonk-fab > ol.command-suggestions .missing { display: inline-flex; align-items: baseline;
+            .space-commands { display:none; position:fixed; z-index:20; bottom:calc(var(--tonk-space-line, 40px) + 6px);
+              left:50%; transform:translateX(-50%); box-sizing:border-box; width:min(560px, calc(100% - 16px));
+              max-height:calc(100dvh - var(--tonk-space-line, 40px) - 16px); padding:6px;
+              color:var(--tonk-text); background:var(--tonk-sheet); box-shadow:var(--tonk-shadow);
+              border-radius:var(--tonk-radius-sheet); font:400 14px/1.4 var(--tonk-font-label); }
+            .space-commands:is([commanding],[data-command-status]) { display:flex; flex-direction:column; }
+            .space-commands:not([commanding]) > :not(.command-status-line),
+            .space-commands[commanding] > .command-status-line { display:none; }
+            .space-commands header { display:flex; justify-content:space-between; gap:12px; padding:8px 10px; }
+            .space-commands header > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+            .space-commands header span, .space-commands kbd { color:var(--tonk-text-soft); font:12px var(--tonk-font-code); }
+            .space-commands command-palette { display:flex; align-items:center; order:1; gap:8px;
+              padding:0 10px; border-top:1px solid var(--tonk-rule-soft); }
+            .space-commands input { flex:1; min-width:0; border:0; height:40px; color:inherit; background:none;
+              font:400 16px var(--tonk-font-label); outline:none; box-shadow:none; }
+            .space-commands > ol.command-suggestions { overflow:auto; list-style:none; margin:0; padding:0; }
+            .space-commands > ol.command-suggestions li { display:flex; flex-wrap:wrap; align-items:center;
+              gap:4px 6px; min-height:38px; box-sizing:border-box; margin:0; overflow-wrap:anywhere;
+              padding:6px 10px; cursor:pointer; border-radius:var(--tonk-radius-control); }
+            .space-commands > ol.command-suggestions li:hover,
+            .space-commands > ol.command-suggestions li[aria-selected="true"] { background:var(--tonk-wash); }
+            .space-commands > ol.command-suggestions .note { cursor: default; opacity: .7; }
+            .space-commands > ol.command-suggestions .verb { font-weight: 600; }
+            .space-commands > ol.command-suggestions .delimiter { opacity: .65; }
+            .space-commands > ol.command-suggestions .noun,
+            .space-commands > ol.command-suggestions .missing { display: inline-flex; align-items: baseline;
               gap: 5px; padding: 0 6px; border: 1.5px solid currentColor; border-radius: 4px; }
-            tonk-fab > ol.command-suggestions .missing { border-style: dashed; opacity: .7; }
-            tonk-fab > ol.command-suggestions .kind { font-size: 12px; opacity: .7; }
-            tonk-fab > ol.command-suggestions .text::before { content: '“'; opacity: .6; }
-            tonk-fab > ol.command-suggestions .text::after { content: '”'; opacity: .6; }
-            tonk-fab > .command-status-line { display: flex; flex-wrap: wrap; align-items: baseline;
+            .space-commands > ol.command-suggestions .missing { border-style: dashed; opacity: .7; }
+            .space-commands > ol.command-suggestions .kind { font-size: 12px; opacity: .7; }
+            .space-commands > ol.command-suggestions .text::before { content: '“'; opacity: .6; }
+            .space-commands > ol.command-suggestions .text::after { content: '”'; opacity: .6; }
+            .space-commands > .command-status-line { display: flex; flex-wrap: wrap; align-items: baseline;
               column-gap: 10px; margin: 0; min-height: 44px; box-sizing: border-box; padding: 11px 20px;
               font: 400 17px/1.3 'IBM Plex Sans Condensed', 'Arial Narrow', sans-serif; cursor: pointer;
               box-shadow: inset 0 1px 0 color-mix(in srgb, currentColor 22%, transparent); }
-            tonk-fab > .command-status-line .said { font-weight: 600; }
-            tonk-fab > .command-status-line .case { opacity: .75; }
-            tonk-fab > .command-status-line[data-case="failed"] .case,
-            tonk-fab > .command-status-line[data-case="aborted"] .case,
-            tonk-fab > .command-status-line[data-case="unhandled"] .case { opacity: 1; }
+            .space-commands > .command-status-line .said { font-weight: 600; }
+            .space-commands > .command-status-line .case { opacity: .75; }
+            .space-commands > .command-status-line[data-case="failed"] .case,
+            .space-commands > .command-status-line[data-case="aborted"] .case,
+            .space-commands > .command-status-line[data-case="unhandled"] .case { opacity: 1; }
           </style>
-          <span class="prompt" aria-hidden="true">&rsaquo;</span>
           <input type="text" role="combobox" aria-autocomplete="both" aria-controls="command-suggestions"
-            aria-label="command" placeholder="type a command" autocomplete="off" spellcheck="false">`;
+            aria-label="command" placeholder="type a command" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">esc</kbd>`;
         self.__input = self.querySelector('input');
-        // The suggestions go in the bar's `command-list` slot, below its
-        // header, so they are the bar's sibling child rather than ours.
+        const heading = self.__heading = document.createElement('header');
+        heading.append(document.createElement('strong'), document.createElement('span'));
+        self.parentElement.prepend(heading);
         const list = document.createElement('ol');
         list.className = 'command-suggestions';
         list.id = 'command-suggestions';
         list.setAttribute('role', 'listbox');
-        list.setAttribute('slot', 'command-list');
         self.parentElement.append(list);
         self.__list = list;
         self.__typed = '';
@@ -9102,14 +9913,12 @@ element!: &command-palette
         const count = (self.__proposals || []).length;
         const suggested = input.selectionStart !== input.selectionEnd
           && input.selectionEnd === input.value.length;
-        // Upward, the list runs away from the input the other way.
-        const up = !!self.closest('tonk-fab[up]');
         const down = event.key === 'ArrowDown' || (event.ctrlKey && event.key === 'n');
         const back = event.key === 'ArrowUp' || (event.ctrlKey && event.key === 'p');
         if (down || back) {
           event.preventDefault();
           if (!count) return;
-          const step = (down !== (up && !event.ctrlKey)) ? 1 : -1;
+          const step = down ? 1 : -1;
           self.__index = (self.__index + step + count) % count;
           self.suggest();
           self.render();
@@ -9125,7 +9934,7 @@ element!: &command-palette
           event.preventDefault();
           event.stopPropagation();
           if (input.value) self.reset();
-          else self.dismiss();
+          else self.dismiss(true);
           return;
         }
         if (event.key === 'Enter') {
@@ -9171,11 +9980,9 @@ element!: &command-palette
         const typed = self.__typed || '';
         const asked = {};
         self.__asked = asked;
-        // No space on a page with none (the hub, settings): then the
-        // profile is the only branch asked, and nothing is "this".
         const space = self.getAttribute('space') || null;
-        const fab = self.closest('tonk-fab');
-        if (!window.tonk || !(fab && fab.hasAttribute('commanding'))) return;
+        const panel = self.closest('.space-commands');
+        if (!window.tonk || !(panel && panel.hasAttribute('commanding'))) return;
         // The branch of the space the page shows: `main` unless the page
         // is on another one.
         const on = space && `${self.getAttribute('branch') || 'main'}@${space}`;
@@ -9354,7 +10161,7 @@ element!: &command-palette
               return [];
             });
         }));
-        if (self.__asked !== asked || !fab.hasAttribute('commanding')) return;
+        if (self.__asked !== asked || !panel.hasAttribute('commanding')) return;
         // How long a line took: per branch until it was answered, and in
         // all until its readings arrived. For measuring, not for behaviour.
         console.debug('[intent] answered', JSON.stringify(timing),
@@ -9391,6 +10198,8 @@ element!: &command-palette
         const list = self.__list;
         list.textContent = '';
         const proposals = self.__proposals || [];
+        self.__input.setAttribute('aria-expanded', String(!!proposals.length));
+        self.__input.removeAttribute('aria-activedescendant');
         if (!self.__typed && !proposals.length) return;
         if (!proposals.length) {
           const note = document.createElement('li');
@@ -9409,6 +10218,8 @@ element!: &command-palette
           const row = document.createElement('li');
           row.setAttribute('role', 'option');
           row.dataset.index = String(index);
+          row.id = 'command-option-' + index;
+          if (index === self.__index) self.__input.setAttribute('aria-activedescendant', row.id);
           row.setAttribute('aria-selected', String(index === self.__index));
           for (const segment of proposal.display) {
             const kind = segment.role && proposal.nouns && proposal.nouns[segment.role];
@@ -9427,6 +10238,7 @@ element!: &command-palette
           }
           list.append(row);
         });
+        list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
       }
     remember: |
       (self, proposal) => {
@@ -9467,6 +10279,27 @@ element!: &command-palette
         // Leave command mode first: a command's outcome may be the bar
         // opening one of its own panels (a site request).
         self.dismiss();
+        // The profile's panel commands open the matching disclosure. A URL
+        // can only select a panel, never authorize a change to access.
+        if (proposal.branch === self.getAttribute('profile')) {
+          const panels = new Map([['add-account','account'], ['share-link','share'],
+            ['view-members','people'], ['connect-agent','tool'], ['connect-space','local']]);
+          const fields = proposal.claim.claims?.[0]?.application?.predicate?.concept?.with || {};
+          const publication = Object.values(fields).some(field =>
+            ['xyz.tonk.publish/time','xyz.tonk.unpublish/time'].includes(field.the));
+          const panel = publication ? 'public' : [...panels].find(([verb]) => Object.values(fields).some(field =>
+            field.the === 'xyz.tonk.command.' + verb + '/time'))?.[1];
+          if (panel) {
+            const link = document.createElement('a');
+            link.target = 'tonk-hub';
+            const subject = publication && proposal.claim.claims[0].application.parameters?.space;
+            link.setAttribute('href', '/?' + new URLSearchParams({space:subject || self.getAttribute('space'), panel}));
+            self.append(link);
+            link.click();
+            link.remove();
+            return;
+          }
+        }
         // Name this run, and stamp it with when it was run and which
         // command it is: that asks the branch's stack to keep its life on
         // this entity in `session:` (see `invocation` in this file), which
@@ -9572,17 +10405,16 @@ element!: &command-palette
         // One line in the bar for the latest run: what was said and where it
         // got to. A success clears itself shortly after; anything else stays
         // until it is clicked or the next run replaces it.
-        const fab = self.closest('tonk-fab');
-        if (!fab) return;
+        const panel = self.closest('.space-commands');
+        if (!panel) return;
         let line = self.__status;
         if (!line || !line.isConnected) {
           line = document.createElement('p');
           line.className = 'command-status-line';
-          line.setAttribute('slot', 'command-status');
           line.setAttribute('role', 'status');
           line.setAttribute('aria-live', 'polite');
           line.addEventListener('click', () => self.clear());
-          fab.append(line);
+          panel.append(line);
           self.__status = line;
         }
         const words = {
@@ -9602,7 +10434,7 @@ element!: &command-palette
         where.className = 'case';
         where.textContent = why && now !== 'case:done' ? (now === 'case:active' ? why : `${words[now]}: ${why}`) : words[now] || now;
         line.append(verb, where);
-        fab.setAttribute('data-command-status', line.dataset.case);
+        panel.setAttribute('data-command-status', line.dataset.case);
         clearTimeout(self.__clearing);
         if (now === 'case:done') self.__clearing = setTimeout(() => self.clear(), 2500);
       }
@@ -9611,8 +10443,8 @@ element!: &command-palette
         clearTimeout(self.__clearing);
         if (self.__status) self.__status.remove();
         self.__status = null;
-        const fab = self.closest('tonk-fab');
-        if (fab) fab.removeAttribute('data-command-status');
+        const panel = self.closest('.space-commands');
+        if (panel) panel.removeAttribute('data-command-status');
       }
 
 # invocation-schema:begin
