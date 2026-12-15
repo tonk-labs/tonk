@@ -665,11 +665,7 @@ pub async fn connect<Env: ConnectEnv>(
     if first_in_process(env, &name).await {
         // Best effort: the document is where the socket comes from, and a
         // service is reached without one when it cannot be read.
-        let _ = contact(&did)
-            .discover()
-            .name(name.as_str())
-            .perform(env)
-            .await;
+        let _ = refresh_service(&did, &name, env).await;
     }
     if let Ok(replica) = contact(name.as_str())
         .connect()
@@ -692,6 +688,101 @@ pub async fn connect<Env: ConnectEnv>(
         .open()
         .perform(env)
         .await?)
+}
+
+/// Refresh discovery without reasserting unchanged contact facts. Dialog's
+/// contact writes permit empty commits, so rediscovering on every CLI process
+/// otherwise appends history to the profile stored under `credentials` even
+/// when the command only queries a space.
+async fn refresh_service<Env: ConnectEnv>(
+    did: &dialog_varsig::Did,
+    name: &str,
+    env: &Env,
+) -> Result<(), dialog_repository::DiscoverContactError> {
+    use dialog_effects::MethodExt as _;
+    use dialog_effects::peer::{PeerError as ContactError, prelude::*};
+    use dialog_repository::{
+        DiscoverContactError, peer_address, schema::DidExt as _, site_address,
+    };
+
+    let services = Discover::new(did.clone())
+        .perform(env)
+        .await
+        .map_err(|source| DiscoverContactError::Discover {
+            did: did.to_string(),
+            source,
+        })?;
+    let address = UcanAddress::from_services(&services).ok_or_else(|| {
+        DiscoverContactError::NoAccessService {
+            did: did.to_string(),
+        }
+    })?;
+    let discovered = SiteAddress::Ucan(address.clone());
+    let encoded = peer_address(&discovered).map_err(AddAddressError::from)?;
+    let host = Subject::from(
+        Identify
+            .perform(env)
+            .await
+            .map_err(AddAddressError::from)?
+            .profile()
+            .clone(),
+    );
+    let peer = did.this();
+    let recorded = match host
+        .clone()
+        .reader()
+        .peers()
+        .connect(peer.clone())
+        .perform(env)
+        .await
+    {
+        Ok(connection) => connection.addresses().to_vec(),
+        Err(ContactError::Unreachable { .. }) => Vec::new(),
+        Err(error) => return Err(AddAddressError::from(error).into()),
+    };
+    if !recorded.contains(&encoded) {
+        host.clone()
+            .writer()
+            .peers()
+            .add_address(peer.clone(), encoded)
+            .perform(env)
+            .await
+            .map_err(AddAddressError::from)?;
+    }
+    let named = host
+        .clone()
+        .reader()
+        .peers()
+        .find(name)
+        .perform(env)
+        .await
+        .map_err(AddAddressError::from)?;
+    if !named.contains(&peer) {
+        host.clone()
+            .writer()
+            .peers()
+            .set_name(peer.clone(), name)
+            .perform(env)
+            .await
+            .map_err(AddAddressError::from)?;
+    }
+    // Preserve other endpoints, but retire a socket this endpoint no longer
+    // announces (or its old HTTP-only address when it gains a socket).
+    for recorded in recorded {
+        if let Ok(SiteAddress::Ucan(ucan)) = site_address(&recorded)
+            && ucan.endpoint() == address.endpoint()
+            && ucan != address
+        {
+            host.clone()
+                .writer()
+                .peers()
+                .remove_address(peer.clone(), recorded)
+                .perform(env)
+                .await
+                .map_err(AddAddressError::from)?;
+        }
+    }
+    Ok(())
 }
 
 /// What [`connect`] needs of its environment: the host's contacts, and
@@ -1204,6 +1295,97 @@ mod tests {
             [service(&quiet)],
             "a service whose document names no socket is not dialed at one"
         );
+        Ok(())
+    }
+
+    /// A fresh process refreshes discovery even for an existing contact.
+    /// Unchanged discovery must write nothing, while socket changes still
+    /// replace the old address and preserve unrelated endpoints.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[dialog_common::test]
+    async fn it_refreshes_service_contacts_only_when_they_change() -> anyhow::Result<()> {
+        use dialog_effects::{MethodExt as _, peer::prelude::*};
+        use dialog_repository::schema::DidExt as _;
+        use dialog_storage::provider::storage::NativeSpace;
+
+        let temp = tempfile::tempdir()?;
+        let directory = Directory::At(temp.path().to_string_lossy().into_owned());
+        let (credentials, system) = open_system::<NativeSpace>(directory.clone()).await?;
+        let peer = open_peer(
+            Location::new(directory.clone(), "refresh"),
+            directory,
+            Storage::<NativeSpace>::default().owned_by(system.did()),
+            &credentials,
+            &system,
+            true,
+            &MigrateBranch,
+        )
+        .await?;
+        let subject = Ed25519Signer::generate().await?.did();
+        let other = service("http://127.0.0.1:1/elsewhere/");
+        for socket in [true, false] {
+            let endpoint = serve_document(socket).await?;
+            let plain = UcanAddress::new(endpoint.as_str());
+            let with_socket = plain
+                .clone()
+                .with_socket(endpoint.replacen("http://", "ws://", 1));
+            let (old, expected) = if socket {
+                (plain, with_socket)
+            } else {
+                (with_socket, plain)
+            };
+            let address = service(&endpoint);
+            let did = service_did(&address)?;
+            let name = service_name(&address)?;
+            contact(&did)
+                .add_address(old)
+                .name(&name)
+                .perform(&peer)
+                .await?;
+            contact(&did)
+                .add_address(other.clone())
+                .perform(&peer)
+                .await?;
+
+            refresh_service(&did, &name, &peer).await?;
+            let replica = contact(name.as_str())
+                .connect()
+                .repository(subject.clone())
+                .open()
+                .perform(&peer)
+                .await?;
+            assert_eq!(replica.addresses().len(), 2);
+            assert!(replica.addresses().contains(&SiteAddress::Ucan(expected)));
+            assert!(replica.addresses().contains(&other));
+            let revision = peer.state().revision();
+            for _ in 0..3 {
+                refresh_service(&did, &name, &peer).await?;
+                assert_eq!(
+                    peer.state().revision(),
+                    revision,
+                    "unchanged discovery wrote history"
+                );
+            }
+
+            Subject::from(peer.did())
+                .writer()
+                .peers()
+                .remove_name(did.this())
+                .perform(&peer)
+                .await?;
+            refresh_service(&did, &name, &peer).await?;
+            let restored = contact(name.as_str())
+                .connect()
+                .repository(subject.clone())
+                .open()
+                .perform(&peer)
+                .await?;
+            assert_eq!(
+                restored.peer(),
+                &did.this(),
+                "discovery must restore a missing name"
+            );
+        }
         Ok(())
     }
 

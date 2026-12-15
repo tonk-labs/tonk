@@ -8,8 +8,7 @@
 use wasm_bindgen::{JsCast, prelude::*};
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-const READINESS_FAILURE_MESSAGE: &str =
-    "Tonk couldn’t start. Check your connection, then reload. Your local data is safe.";
+const READINESS_FAILURE_MESSAGE: &str = "Tonk couldn’t start. Your local data is safe. Reload the page. If it keeps happening, check your connection or try another browser.";
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[wasm_bindgen(main)]
@@ -224,6 +223,9 @@ fn render_root(shell: &web_sys::Element) {
         .unwrap_or_else(|| "/".to_owned());
     let activate_route = path == "/activate" || path.starts_with("/activate/");
     let current = shell.first_element_child();
+    // The hub's tab is named for it, so Tonk's line under a space comes back
+    // to this tab rather than opening another hub.
+    tonk_host::name_hub_tab();
 
     // The activation email lands here on any device, signed in or not,
     // so the page bypasses sealed guests. Everything else, the account's

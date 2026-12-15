@@ -41,7 +41,7 @@ pub async fn open_deletion(
         bail!("no account is linked to this profile");
     }
     let url = format!("{}#delete-account", account_url.trim_end_matches('/'));
-    if open_browser && webbrowser::open(&url).is_err() {
+    if open_browser && !crate::invocation::open_browser(&url) {
         bail!("could not open the account deletion page; open {url}");
     }
     Ok(url)
@@ -231,9 +231,10 @@ async fn stored_provider_for_store(
 }
 
 /// What to tell a device that has no account when it asks for durable
-/// authority. Names the one command that provisions both the root and the
-/// account it belongs to.
-const ACCOUNT_REQUIRED: &str = "A Tonk account is required; run `tonk account login`";
+/// authority. No CLI command links an account any more, and `tonk join`
+/// installs scoped connection credentials rather than an account, so this
+/// says so plainly and offers joining only as the way into an existing space.
+const ACCOUNT_REQUIRED: &str = "A Tonk account is required; this CLI cannot link an account itself any more, so manage account spaces in Tonk; to work on an existing space here, import a tool invitation for it with `tonk join <URL>`";
 
 /// Refuse unless one explicit profile store holds an account attachment.
 pub(crate) async fn require_account_with_operator_in(
@@ -629,7 +630,7 @@ async fn link_via_callback(
     }
     println!("Open this URL to approve the device:\n{url}");
     observer.checkpoint(Stage::BrowserOpen);
-    if options.open_browser && webbrowser::open(&url).is_err() {
+    if options.open_browser && !crate::invocation::open_browser(&url) {
         eprintln!("Could not open a browser; use the URL above.");
         observer.degraded(DegradationKind::BrowserOpen);
     }
@@ -765,11 +766,11 @@ pub async fn link_with_operator_observed(
         None => crate::space::SpaceStore::open().context("failed to locate account state")?,
     };
     {
-        let guard = crate::account_session::exclusive_transition_guard(&store)?;
+        let guard = crate::account_session::exclusive_transition_guard(&store).await?;
         crate::account_session::ensure_initialized(profile, operator, &guard).await?;
     }
     let state = {
-        let guard = crate::account_session::shared_remote_guard(&store)?;
+        let guard = crate::account_session::shared_remote_guard(&store).await?;
         crate::account_session::load_guarded(profile, operator, &guard).await?
     };
     if let Some(account) = state.active {
@@ -1023,9 +1024,9 @@ pub async fn devices_in(
     profile: &Peer<NativeSpace>,
     store: &crate::space::SpaceStore,
 ) -> Result<Vec<DeviceRow>> {
-    let _connection = optional_connection_in(profile, store)
-        .await?
-        .context("no active account; run `tonk account login`")?;
+    let _connection = optional_connection_in(profile, store).await?.context(
+        "no active account; this CLI cannot link an account itself any more, so manage account spaces in Tonk; to work on an existing space here, import a tool invitation for it with `tonk join <URL>`",
+    )?;
     let operator = crate::account_state::credential_operator_for_store(profile, store).await?;
     freshen_account(profile, &operator, store, "listing local facts").await;
     let branch = account_branch(profile, &operator, store).await?;
@@ -1100,7 +1101,9 @@ async fn freshen_account(
     store: &crate::space::SpaceStore,
     doing: &str,
 ) {
-    if std::env::var_os("TONK_OFFLINE").is_some_and(|value| !value.is_empty() && value != "0") {
+    if crate::invocation::var_os("TONK_OFFLINE")
+        .is_some_and(|value| !value.is_empty() && value != "0")
+    {
         return;
     }
     match tokio::time::timeout(
@@ -1137,7 +1140,7 @@ async fn account_branch(
     )
     .await
     .map_err(|_| anyhow::anyhow!("the account remote did not answer while mounting"))??
-    .context("the account repository is not mounted; run `tonk account login`")
+    .context("the account repository is not mounted; this CLI cannot link an account itself any more, so manage account spaces in Tonk; to work on an existing space here, import a tool invitation for it with `tonk join <URL>`")
 }
 
 /// Publish a revocation everywhere it could still be honoured — the
@@ -1202,26 +1205,36 @@ async fn retract_device_rows(
     operator: &dialog_peer::Peer<NativeSpace, dialog_peer::Session>,
     target: &str,
 ) -> Result<bool> {
-    let links = tonk_schema::device_link::device_links(branch, operator)
-        .await
-        .map_err(|error| anyhow::anyhow!("failed to query device links: {error:?}"))?;
-    let mut transaction = branch.transaction();
-    let mut retracting = false;
-    for (link, did) in links {
-        if did == target {
-            transaction = transaction.retract(link);
-            retracting = true;
-        }
-    }
-    if retracting {
-        transaction
-            .commit()
-            .publish()
-            .perform(operator)
+    let links = |branch| async move {
+        let links = tonk_schema::device_link::device_links(branch, operator)
             .await
-            .context("failed to retract the revoked device's rows")?;
+            .map_err(|error| anyhow::anyhow!("failed to query device links: {error:?}"))?;
+        anyhow::Ok(
+            links
+                .into_iter()
+                .filter(|(_, did)| did == target)
+                .map(|(link, _)| link)
+                .collect::<Vec<_>>(),
+        )
+    };
+    if links(branch).await?.is_empty() {
+        return Ok(false);
     }
-    Ok(retracting)
+    // The rows are read again on each try, so a lost race retracts what
+    // the head that won holds.
+    branch
+        .transact(|transaction| async move {
+            Ok::<_, anyhow::Error>(
+                links(branch)
+                    .await?
+                    .into_iter()
+                    .fold(transaction, |transaction, link| transaction.retract(link)),
+            )
+        })
+        .perform(operator)
+        .await
+        .context("failed to retract the revoked device's rows")?;
+    Ok(true)
 }
 
 /// The browser URL that asks the account to delegate to this CLI profile.
@@ -1293,9 +1306,9 @@ pub async fn revoke_in_observed(
     did: &str,
     observer: &mut dyn crate::account_observability::CliAccountObserver,
 ) -> Result<RevokeOutcome> {
-    let connection = optional_connection_in(profile, store)
-        .await?
-        .context("no active account; run `tonk account login`")?;
+    let connection = optional_connection_in(profile, store).await?.context(
+        "no active account; this CLI cannot link an account itself any more, so manage account spaces in Tonk; to work on an existing space here, import a tool invitation for it with `tonk join <URL>`",
+    )?;
     let operator = crate::account_state::credential_operator_for_store(profile, store).await?;
     let link = connection.link.clone();
 
@@ -1309,7 +1322,10 @@ pub async fn revoke_in_observed(
         )
         .await
         .context("failed to sign self-revocation")?;
-        match retract_device_rows(&branch, &operator, did).await {
+        let turn = crate::account_state::account_turn(profile, store, branch.name()).await?;
+        let retracted = retract_device_rows(&branch, &operator, did).await;
+        drop(turn);
+        match retracted {
             Ok(true) => {
                 if let Err(error) = branch.push().perform(&operator).await {
                     eprintln!("warning: this device's rows were retracted but not pushed: {error}");
@@ -1370,7 +1386,10 @@ pub async fn revoke_in_observed(
     .with_context(|| format!("cannot revoke {did}"))?;
     observer.checkpoint(Stage::RemoteCommit);
     publish_revocation(profile, &branch, &operator, store, &artifact).await?;
-    match retract_device_rows(&branch, &operator, did).await {
+    let turn = crate::account_state::account_turn(profile, store, branch.name()).await?;
+    let retracted = retract_device_rows(&branch, &operator, did).await;
+    drop(turn);
+    match retracted {
         Ok(true) => {
             if let Err(error) = branch.push().perform(&operator).await {
                 eprintln!("warning: the revoked device's retraction was not pushed: {error}");
@@ -2248,7 +2267,9 @@ mod tests {
 
         assert_eq!(outcome.root_did, fixture.account.root_did);
         assert_no_browser_announcement(&mut announced);
-        let guard = crate::account_session::shared_remote_guard(&fixture.store).unwrap();
+        let guard = crate::account_session::shared_remote_guard(&fixture.store)
+            .await
+            .unwrap();
         let state = crate::account_session::load_guarded(&profile, &operator, &guard)
             .await
             .unwrap();

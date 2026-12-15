@@ -38,7 +38,12 @@ pub enum EmailError {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait EmailSender {
     /// Send an activation link to `email`.
-    async fn send_activation(&self, email: &str, link: &str) -> Result<(), EmailError>;
+    async fn send_activation(
+        &self,
+        email: &str,
+        link: &str,
+        ttl_seconds: u64,
+    ) -> Result<(), EmailError>;
 }
 
 /// An [`EmailSender`] that records every send instead of delivering it,
@@ -51,7 +56,12 @@ pub struct CapturedEmail(pub std::sync::Mutex<Vec<(String, String)>>);
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl EmailSender for CapturedEmail {
-    async fn send_activation(&self, email: &str, link: &str) -> Result<(), EmailError> {
+    async fn send_activation(
+        &self,
+        email: &str,
+        link: &str,
+        _ttl_seconds: u64,
+    ) -> Result<(), EmailError> {
         self.0
             .lock()
             .expect("captured email mutex poisoned")
@@ -175,16 +185,57 @@ fn branded_email_html(email: BrandedEmail<'_>) -> String {
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
-fn activation_email_html(link: &str) -> String {
-    branded_email_html(BrandedEmail {
-        title: "Activate your tonk account",
-        preheader: "Confirm your email address to activate your account.",
-        heading: "activate your account",
-        action: "verify email",
-        link,
-        body: "Confirm your email address to activate your account. This allows Tonk to sync your data across browsers and devices, meaning other people and tools can connect to it.",
-        footnote: "If you did not request this, you can safely ignore this email.",
-    })
+const ACTIVATION_SUBJECT: &str = "Activate your Tonk account";
+#[cfg(any(target_arch = "wasm32", test))]
+const ACTIVATION_BODY: &str =
+    "Until then, your spaces stay on one device and you can’t share them.";
+#[cfg(any(target_arch = "wasm32", test))]
+const ACTIVATION_NOTE: &str =
+    "If you didn’t sign up for Tonk, ignore this email and nothing changes.";
+
+/// The link opens the activation page; that page asks for confirmation and
+/// terms acceptance. Name its actual host, including on staging/custom hosts.
+#[cfg(any(target_arch = "wasm32", test))]
+fn activation_action(link: &str) -> String {
+    url::Url::parse(link)
+        .ok()
+        .and_then(|url| url.host_str().map(|host| format!("activate on {host}")))
+        .unwrap_or_else(|| "open activation page".to_owned())
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn activation_lifetime(seconds: u64) -> String {
+    let (count, unit) = if seconds >= 3600 && seconds.is_multiple_of(3600) {
+        (seconds / 3600, "hour")
+    } else if seconds >= 60 && seconds.is_multiple_of(60) {
+        (seconds / 60, "minute")
+    } else {
+        (seconds, "second")
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn activation_email_html(email: &str, link: &str, ttl_seconds: u64) -> String {
+    format!(
+        include_str!("email/activation.html"),
+        email = escape_html(email),
+        body = ACTIVATION_BODY,
+        lifetime = activation_lifetime(ttl_seconds),
+        note = ACTIVATION_NOTE,
+        action = escape_html(&activation_action(link)),
+        link = escape_html(link),
+    )
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn activation_email_text(email: &str, link: &str, ttl_seconds: u64) -> String {
+    let mut action = activation_action(link);
+    action[..1].make_ascii_uppercase();
+    let lifetime = activation_lifetime(ttl_seconds);
+    format!(
+        "{ACTIVATION_SUBJECT}\n\nConfirm {email} to finish signing up. {ACTIVATION_BODY}\n\n{action}:\n{link}\n\nThis link works for {lifetime}. {ACTIVATION_NOTE}"
+    )
 }
 
 /// Subject line of the space invitation email.
@@ -222,15 +273,18 @@ fn invitation_email_text(link: &str) -> String {
 #[cfg(target_arch = "wasm32")]
 #[async_trait(?Send)]
 impl EmailSender for Resend {
-    async fn send_activation(&self, email: &str, link: &str) -> Result<(), EmailError> {
+    async fn send_activation(
+        &self,
+        email: &str,
+        link: &str,
+        ttl_seconds: u64,
+    ) -> Result<(), EmailError> {
         self.0
             .send_html(
                 email,
-                "Activate your tonk account",
-                &format!(
-                    "Confirm your email address to activate your account. This allows Tonk to sync your data across browsers and devices, meaning other people and tools can connect to it.\n\n{link}\n\nIf you did not request this, ignore this message."
-                ),
-                &activation_email_html(link),
+                ACTIVATION_SUBJECT,
+                &activation_email_text(email, link, ttl_seconds),
+                &activation_email_html(email, link, ttl_seconds),
             )
             .await
             .map_err(|err| EmailError::Send(err.to_string()))
@@ -280,33 +334,93 @@ impl crate::invitation::InvitationEmailSender for CapturedEmail {
 
 #[cfg(test)]
 mod tests {
-    use super::{activation_email_html, invitation_email_html, invitation_email_text};
+    use super::{
+        ACTIVATION_BODY, ACTIVATION_NOTE, activation_email_html, activation_email_text,
+        invitation_email_html, invitation_email_text,
+    };
 
     #[test]
-    fn activation_email_uses_a_styled_verification_button() {
-        let html = activation_email_html("https://tonk.network/activate?token=abc");
-
-        assert!(html.contains("background:#e8e6e4"));
-        assert!(html.contains("background:#38182a"));
-        assert!(html.contains(
-            r#"<img src="https://tonk.network/images/tonk-wordmark.svg" width="132" height="44" alt="tonk""#
-        ));
-        assert!(
-            html.contains(r#"href="https://tonk.network/activate?token=abc" style="display:block"#)
+    fn activation_email_uses_one_task_card_without_remote_images() {
+        let html = activation_email_html(
+            "sam@example.test",
+            "https://tonk.network/activate?token=abc",
+            3600,
         );
-        assert!(html.contains(">verify email</a>"));
+        assert!(html.contains("max-width:480px"));
+        assert!(html.contains("border-radius:12px"));
+        assert!(html.contains("mso-padding-alt:12px 16px"));
+        assert!(html.contains("<!--[if !mso]><!-->"));
+        assert!(html.contains(r#"content="light only""#));
+        assert!(html.contains(">activate on tonk.network</a>"));
+        assert_eq!(html.matches("<a ").count(), 1);
+        assert!(!html.contains("<img"));
+        assert!(!html.contains("alex@example.com"));
+        assert!(
+            !html.contains("24 hours"),
+            "TTL copy needs the actual configured value"
+        );
+    }
+
+    #[test]
+    fn activation_email_preserves_long_links_and_matches_its_plain_text() {
+        let link = format!(
+            "https://staging.tonk.xyz/activate?ucan={}&x=1",
+            "a".repeat(1900)
+        );
+        let html = activation_email_html("sam@example.test", &link, 90);
+        let text = activation_email_text("sam@example.test", &link, 90);
+        assert_eq!(html.matches("<a ").count(), 1);
+        assert!(html.contains(&super::escape_html(&link)));
+        assert!(text.contains(&format!("\n{link}\n")));
+        for copy in [
+            "Confirm sam@example.test to finish signing up.",
+            "This link works for 90 seconds.",
+            ACTIVATION_BODY,
+            ACTIVATION_NOTE,
+        ] {
+            assert!(html.contains(copy));
+            assert!(text.contains(copy));
+        }
+    }
+
+    // Gooey 564250d, email/screens/activate.{html,txt}. Compare from the HTML
+    // element onward, substituting only the two deployed font URLs and the real
+    // activation destination. Plain text excludes the file's trailing newline.
+    #[test]
+    fn activation_matches_gooey_reference_for_its_sample_recipient_and_lifetime() {
+        use sha2_0_10::{Digest, Sha256};
+        let link = "https://tonk.network/activate?ucan=example";
+        let html = activation_email_html("alex@example.com", link, 86400);
+        let (_, document) = html.split_once(r#"<html lang="en">"#).unwrap();
+        assert_eq!(
+            hex::encode(Sha256::digest(document.as_bytes())),
+            "8f97d47a9e492f5e036aa2d46025030a1a6bdd0afd65c76ab89b5faab65b586e"
+        );
+        let text = activation_email_text("alex@example.com", link, 86400);
+        assert_eq!(
+            hex::encode(Sha256::digest(text.as_bytes())),
+            "0bb4c250208f70957821701cc6b178acde876d04889147fa96a7657754e5a2e7"
+        );
     }
 
     #[test]
     fn activation_email_escapes_the_link_for_an_html_attribute() {
         let html = activation_email_html(
+            "sam&{{link}}@example.test",
             "https://tonk.network/activate?one=1&two=\"quoted\"&three=<value>",
+            86400,
         );
 
         assert!(html.contains(
             r#"href="https://tonk.network/activate?one=1&amp;two=&quot;quoted&quot;&amp;three=&lt;value&gt;""#
         ));
         assert!(!html.contains(r#"href="https://tonk.network/activate?one=1&two="#));
+        assert_eq!(
+            html.matches("Confirm sam&amp;{{link}}@example.test")
+                .count(),
+            2
+        );
+        assert!(html.contains("This link works for 24 hours."));
     }
 
     #[test]

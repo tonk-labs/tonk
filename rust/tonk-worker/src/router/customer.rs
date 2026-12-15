@@ -167,12 +167,14 @@ pub(crate) async fn enroll_customer(
 /// A command's fields are scalars and a concept resolves only when every
 /// one is there, so "unset" is the empty string; an empty email means
 /// the account's recorded address.
-#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
-#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+#[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::EnrollCustomer>
     for crate::router::CommandEnv
 {
-    async fn execute(&self, command: tonk_schema::command::EnrollCustomer) {
+    async fn execute(
+        &self,
+        command: tonk_schema::command::EnrollCustomer,
+    ) -> tonk_schema::invocation::Outcome {
         let email = (!command.email.0.trim().is_empty()).then(|| command.email.0.trim().to_owned());
         // Enrollment must present custody material, and minting it
         // needs a passkey the worker cannot prompt for. So the page
@@ -181,9 +183,14 @@ impl dialog_capability::Provider<tonk_schema::command::EnrollCustomer>
         // including this enrollment, which travels with it.
         let Some(client) = self.client().cloned() else {
             log!("tonk:enroll: no originating client to mediate a passkey; skipping");
-            return;
+            return Err(tonk_schema::invocation::Failure::new(
+                "no page asked for this, so no passkey can be asked for",
+            ));
         };
+        // Enrollment finishes in the custody handoff, and lands as the
+        // `AccountCustomer` fact, not this outcome.
         super::custody::request_mediation(&client, email).await;
+        tonk_schema::invocation::Done::nothing()
     }
 }
 
@@ -192,48 +199,104 @@ impl dialog_capability::Provider<tonk_schema::command::EnrollCustomer>
 ///
 /// No ceremony and no custody material — the enrollment's rows stand at
 /// the service, and re-enrolling to get a mail re-runs a passkey prompt
-/// the person waiting on their inbox never asked for. Outcome is the
-/// mail itself; failures are logged, and the rate limit means a silent
-/// round is the ordinary answer to an impatient second press.
-#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
-#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+/// the person waiting on their inbox never asked for.
+///
+/// The outcome is recorded against the command entity as
+/// `xyz.tonk.resend-activation/{status,detail}` on the profile overlay:
+/// `requested` once the service accepted the invocation, `failed` when
+/// it never got there or refused it. `requested` does not promise a
+/// mail: the service rate limits sends and, so as not to say whether an
+/// account exists, answers a throttled request exactly like a sent one.
+#[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::ResendActivation>
     for crate::router::CommandEnv
 {
-    async fn execute(&self, _command: tonk_schema::command::ResendActivation) {
-        let state = self.state().read().await;
-        let account = match super::identity::root_did(&state).await {
-            Ok(account) => account,
-            Err(error) => {
-                log!("resend-activation: no account root: {error}");
-                return;
+    async fn execute(
+        &self,
+        command: tonk_schema::command::ResendActivation,
+    ) -> tonk_schema::invocation::Outcome {
+        use tonk_schema::invocation::{Done, Failure};
+
+        match request_resend(self.state()).await {
+            Ok(()) => {
+                report_resend_activation(
+                    self.state(),
+                    &command.this,
+                    "requested",
+                    "Another activation email was requested.",
+                )
+                .await;
+                Done::nothing()
             }
-        };
-        let device = state.profile.credential().signer().clone();
-        let body = match tonk_identity::request::build_resend_invocation(device, &account).await {
-            Ok(body) => body,
-            Err(error) => {
-                log!("resend-activation: invocation did not build: {error:#}");
-                return;
-            }
-        };
-        let origin = match service_origin() {
-            Ok(origin) => origin,
-            Err(error) => {
-                log!("resend-activation: no service origin: {error}");
-                return;
-            }
-        };
-        let endpoint = match ucan_endpoint(&origin) {
-            Ok(endpoint) => endpoint,
             Err(error) => {
                 log!("resend-activation: {error}");
-                return;
+                report_resend_activation(
+                    self.state(),
+                    &command.this,
+                    "failed",
+                    "Couldn't request another activation email. Try again.",
+                )
+                .await;
+                Err(Failure::new(format!(
+                    "the activation email was not resent: {error}"
+                )))
             }
-        };
-        if let Err(error) = post_cbor(&endpoint, &body).await {
-            log!("resend-activation: the service refused: {error}");
         }
+    }
+}
+
+/// Sign and post the `/customer/resend` invocation. The state guard is
+/// released before the network call.
+async fn request_resend(state: &AppState) -> Result<(), String> {
+    let (account, device) = {
+        let state = state.read().await.clone();
+        let account = super::identity::root_did(&state)
+            .await
+            .map_err(|error| format!("no account root: {error}"))?;
+        (account, state.profile.credential().signer().clone())
+    };
+    let body = tonk_identity::request::build_resend_invocation(device, &account)
+        .await
+        .map_err(|error| format!("invocation did not build: {error:#}"))?;
+    let origin = service_origin().map_err(|error| format!("no service origin: {error}"))?;
+    let endpoint = ucan_endpoint(&origin).map_err(|error| error.to_string())?;
+    post_cbor(&endpoint, &body)
+        .await
+        .map_err(|error| format!("the service refused: {error}"))?;
+    Ok(())
+}
+
+/// Per-command feedback for the resend button: local overlay state on
+/// the profile branch, never account data.
+async fn report_resend_activation(
+    state: &AppState,
+    receipt: &dialog_corpus::Entity,
+    status: &str,
+    detail: &str,
+) {
+    let tonk = state.read().await.clone();
+    if let Err(error) = tonk
+        .reactor
+        .profile_repository()
+        .branch(&tonk.active_branch)
+        .overlay()
+        .assert(
+            dialog_query::the!("xyz.tonk.resend-activation/status")
+                .of(receipt.clone())
+                .is(status.to_owned())
+                .cardinality(dialog_query::Cardinality::One),
+        )
+        .assert(
+            dialog_query::the!("xyz.tonk.resend-activation/detail")
+                .of(receipt.clone())
+                .is(detail.to_owned())
+                .cardinality(dialog_query::Cardinality::One),
+        )
+        .write()
+        .perform(&tonk.operator)
+        .await
+    {
+        log!("resend-activation: failed to publish result: {error}");
     }
 }
 
@@ -244,7 +307,8 @@ pub async fn get_state(
     State(state): State<AppState>,
     Extension(origin): Extension<RequestOrigin>,
 ) -> Result<Json<CustomerState>, TonkWorkerError> {
-    let state = state.read().await;
+    // A clone, not a guard: the probe is a round trip to the service.
+    let state = state.read().await.clone();
     let root = super::identity::root_did(&state).await?;
     let record = load_customer(&state).await?;
     let endpoint = origin
@@ -341,7 +405,7 @@ pub async fn provision_custody(
     State(state): State<AppState>,
     Json(request): Json<ProvisionCustodyRequest>,
 ) -> Result<Json<()>, TonkWorkerError> {
-    let state = state.read().await;
+    let state = state.read().await.clone();
     let custody: dialog_varsig::Did = request
         .custody
         .parse()
@@ -399,7 +463,7 @@ pub async fn queue_custody(
     State(state): State<AppState>,
     Json(request): Json<QueueCustodyRequest>,
 ) -> Result<Json<()>, TonkWorkerError> {
-    let state = state.read().await;
+    let state = state.read().await.clone();
     if let Some(consent_hex) = &request.consent_hex {
         // Reject malformed recovery material before it can poison the durable
         // queue. The access service still verifies its authority on replay.
@@ -483,6 +547,40 @@ pub(crate) async fn record_custody_cell(
             TonkWorkerError::Internal(format!(
                 "failed to record the sealed account secret: {error}"
             ))
+        })?;
+    Ok(())
+}
+
+/// Record the account's recovery phrase on profile main: the account
+/// secret sealed to the custody DID the words derive, and the phrase's
+/// row on that same entity, in one transaction.
+///
+/// The row is what settings reads to know a phrase exists, and what
+/// [`super::account_state::recovery_phrase`] checks to refuse a second
+/// one.
+#[cfg_attr(
+    not(all(target_arch = "wasm32", target_os = "unknown")),
+    allow(dead_code)
+)]
+pub(crate) async fn record_recovery_phrase(
+    state: &crate::worker::TonkState,
+    custody: &dialog_varsig::Did,
+    sealed: &[u8],
+    created_at: u64,
+) -> Result<(), TonkWorkerError> {
+    let account = super::identity::root_did(state).await?;
+    state
+        .reactor
+        .profile_repository()
+        .branch(&state.active_branch)
+        .transaction()
+        .assert(tonk_schema::SecretMessage::new(custody, sealed.to_vec()).sealed_by(&account))
+        .assert(tonk_schema::RecoveryPhrase::new(custody, created_at))
+        .commit()
+        .perform(&state.operator)
+        .await
+        .map_err(|error| {
+            TonkWorkerError::Internal(format!("failed to record the recovery phrase: {error}"))
         })?;
     Ok(())
 }
@@ -613,6 +711,33 @@ pub(crate) async fn provision_consumer(
     }
 }
 
+/// Add a custodian to this account with one `/custody/add`: the
+/// service writes the custody cell, then provisions the custody space.
+///
+/// Answers success when the service already provides that custody space
+/// for this account, so a retry after a lost answer finishes rather than
+/// failing.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) async fn add_custody(
+    state: &crate::worker::TonkState,
+    custody: &tonk_identity::request::CustodyMaterial<'_>,
+) -> Result<(), TonkWorkerError> {
+    use tonk_identity::request::build_custody_add_invocation;
+
+    let link = super::account::account_link(state).await.ok_or_else(|| {
+        TonkWorkerError::NotFound("this profile is not linked to an account".to_string())
+    })?;
+    let device = state.profile.credential().signer().clone();
+    let body = build_custody_add_invocation(device, &link, custody)
+        .await
+        .map_err(|error| {
+            TonkWorkerError::Internal(format!("failed to build the custody invocation: {error}"))
+        })?;
+    let origin = home_service_origin(state).await?;
+    post_cbor(&ucan_endpoint(&origin)?, &body).await?;
+    Ok(())
+}
+
 /// Record that this account provides `consumer`, on the space's
 /// directory entity in the account db. The write side of the fact
 /// [`space_provider_recorded`] reads: its presence is what lets a share
@@ -691,10 +816,11 @@ pub(crate) async fn retract_space_provider(
     for row in recorded {
         if let Err(error) = branch
             .handle()
-            .transaction()
-            .retract(row)
-            .commit()
-            .publish()
+            .transact(|transaction| {
+                std::future::ready(Ok::<_, dialog_repository::CommitError>(
+                    transaction.retract(row.clone()),
+                ))
+            })
             .perform(&state.operator)
             .await
         {
@@ -1545,6 +1671,50 @@ mod home_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Enrollment needs a passkey only a page can run. With no page to
+    /// ask, the outcome fails rather than reporting an enrollment that
+    /// never started.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn it_fails_an_enrollment_no_page_asked_for() {
+        let state = crate::router::command::tests::native::test_state().await;
+        let env = crate::router::CommandEnv::new(state, crate::router::CommandOrigin::default());
+        let command = tonk_schema::command::EnrollCustomer {
+            this: "id:enroll".parse().unwrap(),
+            email: tonk_schema::domain::command::enroll::Email("".into()),
+        };
+        let outcome = dialog_capability::Provider::<tonk_schema::command::EnrollCustomer>::execute(
+            &env, command,
+        )
+        .await;
+        assert!(
+            matches!(&outcome, Err(failure) if failure.0.contains("no page asked")),
+            "{outcome:?}"
+        );
+    }
+
+    /// A profile with no account has nobody to resend an activation to,
+    /// and the outcome says so instead of passing as sent.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn it_fails_to_resend_an_activation_without_an_account() {
+        let state = crate::router::command::tests::native::test_state().await;
+        let env = crate::router::CommandEnv::new(state, crate::router::CommandOrigin::default());
+        let command = tonk_schema::command::ResendActivation {
+            this: "id:resend".parse().unwrap(),
+            at: tonk_schema::domain::command::resend::At(0),
+        };
+        let outcome =
+            dialog_capability::Provider::<tonk_schema::command::ResendActivation>::execute(
+                &env, command,
+            )
+            .await;
+        assert!(
+            matches!(&outcome, Err(failure) if failure.0.contains("no account root")),
+            "{outcome:?}"
+        );
+    }
 
     fn refusal(status: u16, code: Option<&str>) -> TonkWorkerError {
         TonkWorkerError::Upstream {

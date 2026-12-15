@@ -80,3 +80,6 @@ temp/**
 rust/**/did:key:*
 # Local dev service state (dev:web ACCESS_STATE_DIR)
 .tonk-dev/
+
+# Amp orb portal registrations
+.amp/portals/*

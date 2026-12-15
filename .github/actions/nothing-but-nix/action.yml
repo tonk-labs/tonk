@@ -1,0 +1,29 @@
+name: Nothing but Nix
+description: >-
+  wimpysworld/nothing-but-nix, tried a second time when the first attempt
+  fails. Its setup downloads rmz from a GitHub release with no retry, before
+  it changes anything on the runner, so a failed download is safe to repeat.
+inputs:
+  root-safe-haven:
+    description: Space in MB to spare on the / filesystem.
+    required: false
+    default: '2048'
+  witness-carnage:
+    description: Display purge progress in real time.
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    # main before 153c2fb, whose /nix/tmp TMPDIR breaks the Nix installer
+    - id: first
+      uses: wimpysworld/nothing-but-nix@baf7355748bb5651f08b839669d6bb39051b2874
+      continue-on-error: true
+      with:
+        root-safe-haven: ${{ inputs.root-safe-haven }}
+        witness-carnage: ${{ inputs.witness-carnage }}
+    - if: steps.first.outcome == 'failure'
+      uses: wimpysworld/nothing-but-nix@baf7355748bb5651f08b839669d6bb39051b2874
+      with:
+        root-safe-haven: ${{ inputs.root-safe-haven }}
+        witness-carnage: ${{ inputs.witness-carnage }}

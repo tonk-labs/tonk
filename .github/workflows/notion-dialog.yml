@@ -1,0 +1,280 @@
+name: notion-dialog
+
+# notion-dialog is its own Cargo workspace, outside the flake. A pull request
+# that touches it is checked, and gets a preview: the server in a Cloudflare
+# Container behind a Worker on workers.dev, its link commented on the PR.
+# A push to main deploys the team's workspace, notion-dialog-team, which
+# no pull request touches.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'notion-dialog/**'
+      - '.github/workflows/notion-dialog.yml'
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'notion-dialog/**'
+      - '.github/workflows/notion-dialog.yml'
+  # Cleanup must still run when a PR is closed with merge conflicts. This event
+  # uses the trusted base-branch workflow rather than checking out PR code.
+  pull_request_target:
+    types: [closed]
+    paths:
+      - 'notion-dialog/**'
+      - '.github/workflows/notion-dialog.yml'
+
+# A newer commit supersedes the preview of an older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check and build
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # The image the preview runs is Debian bookworm, so the binary is built
+    # against its glibc.
+    container: rust:1.93.0-bookworm
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+    defaults:
+      run:
+        working-directory: notion-dialog
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trust the workspace checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Cache Cargo build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            notion-dialog/target
+            /usr/local/cargo/registry
+            /usr/local/cargo/git
+          key: notion-dialog-v1-${{ hashFiles('notion-dialog/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            notion-dialog-v1-${{ hashFiles('notion-dialog/Cargo.lock') }}-
+            notion-dialog-v1-
+      # rust-toolchain.toml picks the toolchain and its components.
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: Build the server
+        run: cargo build --locked --release -p notion-dialog
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notion-dialog
+          path: notion-dialog/target/release/notion-dialog
+          if-no-files-found: error
+          retention-days: 3
+
+  preview:
+    name: Preview
+    needs: check
+    # Fork PRs get no deploy token.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: 'false'
+      WORKER: notion-dialog-pr-${{ github.event.pull_request.number }}
+    steps:
+      # Docker stays on this runner: wrangler builds the image with it.
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: notion-dialog
+          path: notion-dialog/target/release
+      - name: Make the server executable
+        run: chmod 0755 notion-dialog/target/release/notion-dialog
+      - name: Install wrangler
+        run: npm ci --prefix notion-dialog/deploy
+      - name: Test the keeper's storage
+        run: node notion-dialog/deploy/keeper.test.mjs
+      # The container's name follows the configuration's, so each pull
+      # request gets a configuration of its own.
+      - name: Prepare this pull request's configuration
+        working-directory: notion-dialog/deploy
+        run: |
+          sed "s/\"name\": \"notion-dialog-preview\"/\"name\": \"$WORKER\"/" \
+            wrangler.jsonc > wrangler.generated.jsonc
+          grep -q "\"name\": \"$WORKER\"" wrangler.generated.jsonc
+      # The secret of the team link everyone signs in with: the
+      # repository's NOTION_DIALOG_TEAM_CODE when it has one, so the link is
+      # never public; otherwise a new code, posted on the PR.
+      - name: Make a team code
+        id: code
+        env:
+          SECRET_CODE: ${{ secrets.NOTION_DIALOG_TEAM_CODE }}
+        run: |
+          if [ -n "$SECRET_CODE" ]; then
+            code="$SECRET_CODE"
+            echo "secret=true" >> "$GITHUB_OUTPUT"
+          else
+            code="$(openssl rand -hex 24)"
+            echo "secret=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "::add-mask::$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Deploy the Worker and container
+        id: deploy
+        working-directory: notion-dialog/deploy
+        env:
+          TEAM_CODE: ${{ steps.code.outputs.code }}
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/wrangler-deploy.log"
+          npx --no-install wrangler deploy --config wrangler.generated.jsonc \
+            --var "TEAM_CODE:$TEAM_CODE" 2>&1 | tee "$log"
+          url="$(grep -Eo "https://$WORKER\.[a-z0-9-]+\.workers\.dev" "$log" | head -n 1 || true)"
+          if [ -z "$url" ]; then
+            echo "::error::wrangler printed no workers.dev URL"
+            exit 1
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      # The first request starts the container; give it a few minutes.
+      - name: Wait for the server
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          for attempt in $(seq 1 36); do
+            status="$(curl -s -o /dev/null -w '%{http_code}' "$URL/" || true)"
+            if [ "$status" = 200 ]; then
+              echo "Serving after $attempt attempts"
+              exit 0
+            fi
+            echo "Attempt $attempt: HTTP $status"
+            sleep 5
+          done
+          echo "::error::the preview did not answer at $URL"
+          exit 1
+      - uses: mshick/add-pr-comment@v2
+        with:
+          message-id: notion-dialog-preview
+          message: |
+            **notion-dialog preview** of `${{ github.event.pull_request.head.sha }}` · [run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+
+            ${{ steps.code.outputs.secret == 'true' && format('Sign in: {0}/join#TEAM_CODE, with the team code (the NOTION_DIALOG_TEAM_CODE secret).', steps.deploy.outputs.url) || format('Sign in: {0}/join#{1}', steps.deploy.outputs.url, steps.code.outputs.code) }}
+
+            Everyone signs in with that link and their name; members are equal. The workspace is kept in the preview's Durable Object, so it lasts across pushes and sleeps until the pull request closes. ${{ steps.code.outputs.secret != 'true' && 'This repository is public, so anyone reading this can sign in: keep real data out of it, or set the NOTION_DIALOG_TEAM_CODE secret.' || '' }}
+
+  team:
+    name: Deploy the team workspace
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: 'false'
+      WORKER: notion-dialog-team
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: notion-dialog
+          path: notion-dialog/target/release
+      - name: Make the server executable
+        run: chmod 0755 notion-dialog/target/release/notion-dialog
+      - name: Install wrangler
+        run: npm ci --prefix notion-dialog/deploy
+      - name: Test the keeper's storage
+        run: node notion-dialog/deploy/keeper.test.mjs
+      - name: Prepare the team configuration
+        working-directory: notion-dialog/deploy
+        run: |
+          sed "s/\"name\": \"notion-dialog-preview\"/\"name\": \"$WORKER\"/" \
+            wrangler.jsonc > wrangler.generated.jsonc
+          grep -q "\"name\": \"$WORKER\"" wrangler.generated.jsonc
+      # The team link is never printed: its secret is the repository's
+      # NOTION_DIALOG_TEAM_CODE.
+      - name: Deploy the Worker and container
+        id: deploy
+        working-directory: notion-dialog/deploy
+        env:
+          TEAM_CODE: ${{ secrets.NOTION_DIALOG_TEAM_CODE }}
+        run: |
+          set -o pipefail
+          if [ -z "$TEAM_CODE" ]; then
+            echo "::error::set the NOTION_DIALOG_TEAM_CODE secret first"
+            exit 1
+          fi
+          log="$RUNNER_TEMP/wrangler-deploy.log"
+          npx --no-install wrangler deploy --config wrangler.generated.jsonc \
+            --var "TEAM_CODE:$TEAM_CODE" 2>&1 | tee "$log"
+          url="$(grep -Eo "https://$WORKER\.[a-z0-9-]+\.workers\.dev" "$log" | head -n 1 || true)"
+          if [ -z "$url" ]; then
+            echo "::error::wrangler printed no workers.dev URL"
+            exit 1
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Wait for the server
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          for attempt in $(seq 1 36); do
+            status="$(curl -s -o /dev/null -w '%{http_code}' "$URL/" || true)"
+            if [ "$status" = 200 ]; then
+              echo "The team workspace is at $URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Attempt $attempt: HTTP $status"
+            sleep 5
+          done
+          echo "::error::the team workspace did not answer at $URL"
+          exit 1
+
+  cleanup:
+    name: Delete preview
+    if: github.event_name == 'pull_request_target' && github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: 'false'
+      WORKER: notion-dialog-pr-${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install wrangler
+        run: npm ci --prefix notion-dialog/deploy
+      - name: Delete the container and the Worker
+        working-directory: notion-dialog/deploy
+        run: |
+          set -euo pipefail
+          wrangler=./node_modules/.bin/wrangler
+          name="$WORKER-notiondialog"
+          ids="$($wrangler containers list --json \
+            | jq -r --arg name "$name" '.[] | select(.name == $name) | .id')"
+          for id in $ids; do
+            $wrangler containers delete "$id"
+          done
+          [ -n "$ids" ] || echo "No preview container $name to delete"
+          $wrangler delete --name "$WORKER" --force \
+            || echo "No preview worker $WORKER to delete"

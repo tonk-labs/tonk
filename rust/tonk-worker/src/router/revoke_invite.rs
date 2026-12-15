@@ -22,7 +22,7 @@ use tokio::sync::oneshot;
 use tonk_account::customer::RevokeReceipt;
 use tonk_common::log;
 use tonk_handler_macros::wasm_compat;
-use tonk_schema::{Invitation, InvitationExecution};
+use tonk_schema::{Invitation, InvitationExecution, InvitationListed, InvitationMinted};
 use tonk_worker_api::{InvitationKind, InvitationSummary};
 
 use super::AppState;
@@ -153,7 +153,7 @@ async fn proved_invitations(
         // minted before chains were retained (nothing was ever written, so it
         // disappears without having been revoked). Neither is actionable from
         // here, but they are worth telling apart in a log.
-        let Ok(path) = prove_path(branch, tonk, subject, &audience).await else {
+        let Ok(path) = prove_path_at(branch, tonk, subject, &audience, "/use/get").await else {
             log!(
                 "invitation {} has no provable path to {audience}; \
                  it was revoked, or minted before its chain was retained",
@@ -195,7 +195,7 @@ pub async fn revoke(
     let target: Cid = target_cid
         .parse()
         .map_err(|error| TonkWorkerError::Router(format!("invalid target CID: {error}")))?;
-    let tonk = state.read().await;
+    let tonk = state.read().await.clone();
     let session = tonk
         .reactor
         .repository(&repo)
@@ -444,6 +444,20 @@ pub async fn list(
         })?;
     let subject = repository.did();
 
+    let defaults: Vec<tonk_schema::SpaceDefaultPasslink> = session
+        .handle()
+        .query()
+        .select(Query::<tonk_schema::SpaceDefaultPasslink> {
+            this: Term::var("space"),
+            default_passlink: Term::var("link"),
+        })
+        .perform(&tonk.operator)
+        .try_vec()
+        .await
+        .map_err(|error| {
+            TonkWorkerError::Internal(format!("default passlink query failed: {error:?}"))
+        })?;
+
     let executions: Vec<InvitationExecution> = session
         .handle()
         .query()
@@ -458,10 +472,41 @@ pub async fn list(
             TonkWorkerError::Internal(format!("invitation execution query failed: {error:?}"))
         })?;
 
+    // Mint times, where recorded: an invitation minted before they were
+    // has none and lists first, as the oldest.
+    let minted: Vec<InvitationMinted> = session
+        .handle()
+        .query()
+        .select(Query::<InvitationMinted> {
+            this: Term::var("this"),
+            minted_at: Term::var("minted_at"),
+        })
+        .perform(&tonk.operator)
+        .try_vec()
+        .await
+        .map_err(|error| {
+            TonkWorkerError::Internal(format!("invitation mint time query failed: {error:?}"))
+        })?;
+
+    // Places, for links that replaced another: they list where it did.
+    let listed: Vec<InvitationListed> = session
+        .handle()
+        .query()
+        .select(Query::<InvitationListed> {
+            this: Term::var("this"),
+            listed_at: Term::var("listed_at"),
+        })
+        .perform(&tonk.operator)
+        .try_vec()
+        .await
+        .map_err(|error| {
+            TonkWorkerError::Internal(format!("invitation place query failed: {error:?}"))
+        })?;
+
     let mut rows = proved_invitations(session.handle(), &tonk, &subject)
         .await?
         .into_iter()
-        .map(|(invitation, _, target)| {
+        .map(|(invitation, path, target)| {
             let execution = executions
                 .iter()
                 .find(|execution| execution.this == invitation.this);
@@ -474,6 +519,15 @@ pub async fn list(
                 .then(|| invitation.audience.0.to_string().parse().ok())
                 .flatten();
             InvitationSummary {
+                is_default: defaults.iter().any(|row| {
+                    row.this == invitation.subject.0 && row.default_passlink.0 == invitation.this
+                }),
+                role: match path.ability().as_str() {
+                    "/" => tonk_worker_api::PasslinkRole::Admin,
+                    "/use/get" => tonk_worker_api::PasslinkRole::Read,
+                    _ => tonk_worker_api::PasslinkRole::Write,
+                },
+                expires_at: path.expiration().map(|expiry| expiry.to_unix()),
                 target_cid: target.to_string(),
                 kind,
                 recipient_root,
@@ -483,11 +537,87 @@ pub async fn list(
                     "unconfigured".to_string()
                 },
                 invitation: invitation.this.to_string(),
+                minted_at: minted
+                    .iter()
+                    .find(|row| row.this == invitation.this)
+                    .map(|row| row.minted_at.0),
+                listed_at: listed
+                    .iter()
+                    .find(|row| row.this == invitation.this)
+                    .map(|row| row.listed_at.0),
             }
         })
         .collect::<Vec<_>>();
-    rows.sort_by(|left, right| left.target_cid.cmp(&right.target_cid));
+    oldest_first(&mut rows);
     Ok(Json(rows))
+}
+
+/// Order invitations oldest first: the first open link is a space's
+/// default, and it must stay first when a newer link is made beside it. A
+/// link that replaced another lists in its place (see
+/// [`InvitationSummary::place`]); ties fall back to the target CID so the
+/// order is total.
+fn oldest_first(rows: &mut [InvitationSummary]) {
+    rows.sort_by(|left, right| {
+        (left.place(), &left.target_cid).cmp(&(right.place(), &right.target_cid))
+    });
+}
+
+#[cfg(test)]
+mod order_tests {
+    use tonk_worker_api::{InvitationKind, InvitationSummary};
+
+    fn row(target: &str, minted_at: Option<u64>) -> InvitationSummary {
+        InvitationSummary {
+            is_default: false,
+            role: tonk_worker_api::PasslinkRole::Write,
+            expires_at: None,
+            target_cid: target.into(),
+            kind: InvitationKind::Open,
+            recipient_root: None,
+            status: "active".into(),
+            invitation: String::new(),
+            minted_at,
+            listed_at: None,
+        }
+    }
+
+    #[dialog_common::test]
+    fn it_lists_a_reset_link_in_the_place_of_the_one_it_replaced() {
+        // The default (minted at 1_000) was reset after a second link was
+        // made: the reset link, minted last, lists where the default did.
+        let mut rows = vec![
+            row("bafy-second", Some(2_000)),
+            InvitationSummary {
+                listed_at: Some(1_000),
+                ..row("bafy-reset", Some(3_000))
+            },
+        ];
+        super::oldest_first(&mut rows);
+        let order: Vec<&str> = rows.iter().map(|row| row.target_cid.as_str()).collect();
+        assert_eq!(order, ["bafy-reset", "bafy-second"]);
+    }
+
+    #[dialog_common::test]
+    fn it_lists_invitations_oldest_first_whatever_their_cids() {
+        let mut rows = vec![
+            row("bafy-a-newest", Some(3_000)),
+            row("bafy-z-oldest", Some(1_000)),
+            row("bafy-m-legacy", None),
+            row("bafy-b-middle", Some(2_000)),
+        ];
+        super::oldest_first(&mut rows);
+        let order: Vec<&str> = rows.iter().map(|row| row.target_cid.as_str()).collect();
+        assert_eq!(
+            order,
+            [
+                "bafy-m-legacy",
+                "bafy-z-oldest",
+                "bafy-b-middle",
+                "bafy-a-newest"
+            ]
+        );
+    }
 }
 
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
@@ -515,11 +645,48 @@ mod tests {
             .await
             .expect("the member's branch opens");
         branch
-            .pull()
+            .pull(dialog_repository::Download::MinimalRanges)
             .perform(&member.operator)
             .await
             .map(|_| ())
             .map_err(|error| error.to_string())
+    }
+
+    /// The connected handle of the remote `main` the `key` replica of
+    /// `state` pulls from, as a watch of it opens one.
+    async fn upstream_of(state: &AppState, key: &str) -> dialog_repository::ConnectedBranch {
+        let tonk = state.read().await;
+        let session = tonk
+            .reactor
+            .repository(key)
+            .branch("main")
+            .acquire(&tonk.operator)
+            .await
+            .expect("the branch opens");
+        let pulls = session.handle().pulls();
+        let Some(dialog_repository::Upstream::Remote { remote, branch, .. }) = pulls.iter().next()
+        else {
+            panic!("the replica pulls from a remote");
+        };
+        remote
+            .branch(branch.clone())
+            .open()
+            .perform(&tonk.operator)
+            .await
+            .expect("the remote branch opens")
+    }
+
+    /// Where the `key` replica of `state` stands.
+    async fn head_of(state: &AppState, key: &str) -> Option<dialog_repository::Revision> {
+        let tonk = state.read().await;
+        tonk.reactor
+            .repository(key)
+            .branch("main")
+            .acquire(&tonk.operator)
+            .await
+            .expect("the branch opens")
+            .handle()
+            .revision()
     }
 
     /// Whether the member's device still retains the certificate `target`.
@@ -854,6 +1021,203 @@ mod tests {
                 .key
                 .clone()
         };
+        let tonk = std::sync::Arc::try_unwrap(state)
+            .unwrap_or_else(|_| panic!("the state has no other holders"))
+            .into_inner();
+        crate::router::account_state::tests::discard(tonk, &account_key);
+        drop(service);
+    }
+
+    /// A member told of a head after its invite was revoked does not adopt
+    /// it. A watch begun before the revocation can deliver the owner's
+    /// next head, and a fast-forward adopts by reference without reading
+    /// the root; the member then held a head whose root the service no
+    /// longer serves it, and every later write failed on that root. The
+    /// pull now reads the root first, is refused, and leaves the head
+    /// where it was, so the member keeps writing to its own replica.
+    #[dialog_common::test]
+    async fn it_does_not_adopt_a_head_the_member_can_no_longer_read() {
+        let (tonk, service, root, remote) =
+            crate::router::account_state::tests::ready_account_state(None).await;
+        let grant =
+            tonk_identity::delegation::mint_device_delegation(root.clone(), &tonk.profile.did())
+                .await
+                .expect("the device grant mints");
+        crate::router::identity::persist_root(
+            &tonk,
+            tonk_worker_api::SaveRootRequest {
+                credential_id: "unreadable-head-test".to_string(),
+                delegation_hex: hex::encode(grant.to_bytes().expect("the grant serializes")),
+                passkey: None,
+                encryption_key: None,
+            },
+        )
+        .await
+        .expect("the root persists");
+        let state: AppState = std::sync::Arc::new(crate::StateLock::new(tonk));
+        let key = super::super::repository::create_space_inner(&state, "Unreadable", None)
+            .await
+            .expect("the space creates");
+        super::super::repository::enable_sync_inner(&state, &key, &remote)
+            .await
+            .expect("the remote attaches");
+
+        let origin = crate::axum::RequestOrigin::parse("https://local.example/")
+            .unwrap_or_else(|_| panic!("the origin parses"));
+        let Json(invited) = super::super::create_invite::create_invite(
+            State(state.clone()),
+            Path(key.clone()),
+            Extension(origin),
+            axum::body::Bytes::new(),
+        )
+        .await
+        .expect("the founder mints an invite");
+        let push = |state: AppState| {
+            let key = key.clone();
+            async move {
+                let tonk = state.read().await;
+                tonk.reactor
+                    .repository(&key)
+                    .branch("main")
+                    .acquire(&tonk.operator)
+                    .await
+                    .expect("the branch opens")
+                    .handle()
+                    .push()
+                    .perform(&tonk.operator)
+                    .await
+                    .expect("the branch reaches the service");
+            }
+        };
+        push(state.clone()).await;
+
+        let member = crate::router::command::tests::native::test_state().await;
+        {
+            let member = member.read().await;
+            crate::router::join::join_invite(&member, invited.url().as_str())
+                .await
+                .expect("the member joins");
+        }
+        pull(&member, &key)
+            .await
+            .expect("a member reads the space it joined");
+        let declare = |description: &str| {
+            format!(
+                "attribute!: &revocation-marker\n  the: xyz.tonk.test/revocation\n  as: text\n  description: {description}\n"
+            )
+        };
+        {
+            let member = member.read().await;
+            crate::router::evaluate::evaluate_body(
+                &member,
+                &key,
+                "main",
+                declare("before revocation"),
+                true,
+            )
+            .await
+            .expect("the member writes before the revocation");
+        }
+        push(member.clone()).await;
+        {
+            // The founder builds on the member's head, so the head it
+            // pushes after revoking is a fast-forward for the member.
+            let tonk = state.read().await;
+            tonk.reactor
+                .repository(&key)
+                .branch("main")
+                .pull(dialog_repository::Download::MinimalRanges)
+                .perform(&tonk.operator)
+                .await
+                .expect("the founder pulls the member's write");
+        }
+
+        let Json(rows) = super::list(State(state.clone()), Path(key.clone()))
+            .await
+            .expect("the invitations list");
+        let target = rows
+            .first()
+            .map(|row| row.target_cid.clone())
+            .expect("one invitation is live");
+        let Json(receipt) = super::revoke(State(state.clone()), Path((key.clone(), target)))
+            .await
+            .expect("the founder revokes the link");
+        assert!(
+            receipt.recorded,
+            "the access service records the revocation"
+        );
+        push(state.clone()).await;
+
+        // What a watch begun before the revocation delivers: the head the
+        // founder just pushed, recorded on the member's side.
+        let founder_head = head_of(&state, &key).await;
+        let pushed = upstream_of(&state, &key)
+            .await
+            .cache()
+            .content()
+            .expect("the founder's push recorded the remote head");
+        assert_eq!(Some(&pushed.content), founder_head.as_ref());
+        let watched = upstream_of(&member, &key).await;
+        let observed = {
+            let member = member.read().await;
+            watched
+                .observe(pushed)
+                .perform(&member.operator)
+                .await
+                .expect("the delivered head is recorded")
+        };
+        assert!(
+            matches!(observed, dialog_repository::Observation::Advanced(_)),
+            "the founder's head is ahead of the one the member knew: {observed:?}"
+        );
+
+        let before = head_of(&member, &key).await;
+        assert_ne!(before, founder_head, "the member is behind the founder");
+        let pulled = {
+            let member = member.read().await;
+            member
+                .reactor
+                .repository(&key)
+                .branch("main")
+                .pull(dialog_repository::Download::MinimalRanges)
+                .assuming_upstream()
+                .perform(&member.operator)
+                .await
+        };
+        assert!(
+            matches!(
+                pulled,
+                Err(crate::reactor::ReactorError::UnreadableHead { .. })
+            ),
+            "a head whose root the member cannot read is refused: {pulled:?}"
+        );
+        assert_eq!(
+            head_of(&member, &key).await,
+            before,
+            "the refused pull leaves the member's head where it was"
+        );
+        {
+            let member = member.read().await;
+            crate::router::evaluate::evaluate_body(
+                &member,
+                &key,
+                "main",
+                declare("after revocation"),
+                true,
+            )
+            .await
+            .expect("a cut-off member still writes to its own replica");
+        }
+
+        let account_key = {
+            let tonk = state.read().await;
+            crate::router::account_state::require_ready_account_state(&tonk)
+                .await
+                .expect("the linked account is ready")
+                .key
+                .clone()
+        };
+        drop(member);
         let tonk = std::sync::Arc::try_unwrap(state)
             .unwrap_or_else(|_| panic!("the state has no other holders"))
             .into_inner();

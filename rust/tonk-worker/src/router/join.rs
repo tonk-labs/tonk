@@ -55,9 +55,9 @@
 //! from a closed set rather than anything an upstream response said.
 
 use ::axum::{Json, extract::State, http::StatusCode};
-use dialog_artifacts::{ArtifactSelector, Changes, Entity, Relation, Statement as _, Value};
 use dialog_capability::access::{AuthorizeError, Prove, Retain};
 use dialog_capability::{Fork, Provider};
+use dialog_corpus::{Changes, Entity, Relation, Selector, Statement as _, Value};
 use dialog_credentials::Credential;
 use dialog_effects::archive::Get;
 use dialog_query::{Output as _, Query, Term};
@@ -249,6 +249,11 @@ impl From<JoinFailure> for TonkWorkerError {
         match kind {
             JoinFailureKind::Malformed => TonkWorkerError::Router(message),
             JoinFailureKind::AudienceMismatch => TonkWorkerError::Forbidden(message),
+            JoinFailureKind::Expired => TonkWorkerError::Upstream {
+                status: 410,
+                code: Some("PASSLINK_EXPIRED".into()),
+                message,
+            },
             JoinFailureKind::Revoked => TonkWorkerError::Upstream {
                 status: 403,
                 code: Some("CREDENTIAL_REVOKED".to_string()),
@@ -282,10 +287,11 @@ mod failure_vocabulary {
     use super::{AuthorizeError, JoinFailure, JoinFailureKind};
     use crate::TonkWorkerError;
 
-    const KINDS: [JoinFailureKind; 7] = [
+    const KINDS: [JoinFailureKind; 8] = [
         JoinFailureKind::Malformed,
         JoinFailureKind::AudienceMismatch,
         JoinFailureKind::Revoked,
+        JoinFailureKind::Expired,
         JoinFailureKind::Unavailable,
         JoinFailureKind::Refused,
         JoinFailureKind::ClaimFailed,
@@ -298,13 +304,14 @@ mod failure_vocabulary {
         assert_eq!(
             messages,
             vec![
-                "This share link is invalid.",
+                "This passlink is invalid.",
                 "This invite was issued to a different identity.",
                 "This invite has been revoked.",
+                "This passlink expired. Ask for a new one.",
                 "Tonk could not reach this space. Try again.",
                 "This space's host declined the invite. Its owner needs to check the space's plan.",
                 "Tonk could not join this space.",
-                "This space is private. Ask someone in it for an invite link.",
+                "This space is private. Ask someone in it for a passlink.",
             ],
         );
     }
@@ -318,6 +325,7 @@ mod failure_vocabulary {
                 "malformed",
                 "audience-mismatch",
                 "revoked",
+                "expired",
                 "unavailable",
                 "refused",
                 "claim-failed",
@@ -487,7 +495,7 @@ pub async fn join(
     // A read guard, as the page's join command takes: the join is network
     // bound (a pull, validation and roster reads against the remote), and
     // a write guard held across it stalls every other request.
-    let tonk = state.read().await;
+    let tonk = state.read().await.clone();
     let outcome = join_invite(&tonk, &body.url).await?;
     log!(
         "POST /api/profile/join -> subject {} (key {})",
@@ -581,19 +589,20 @@ pub(crate) async fn join_invite(tonk: &TonkState, url: &str) -> Result<JoinOutco
     Ok(outcome)
 }
 
-/// Open a space this device holds no replica of from its bare address,
-/// `/space/{did}`: with access the account already holds, or else with
-/// the public ticket the space keeps if it is published.
+/// Open a space this device holds no replica of from its address,
+/// `/space/{did}` or any route under it: with access this profile already
+/// holds, or else with a ticket the space keeps, the account's own ahead
+/// of the public one (see [`claim_space_ticket`]).
 ///
-/// The public ticket makes its redeemer a reader, not a member. It
-/// grants only `/use/get`, so nothing this does writes to the space: no
-/// roster claim, no retained hop, no custodied seed. The ticket is saved
-/// in the profile, where it proves through the account's powerline from
-/// the public principal, so the next open finds it here rather than
-/// claiming again.
+/// Neither ticket makes its redeemer a member: nothing this does writes
+/// to the space, no roster claim, no retained hop, no custodied seed. The
+/// public ticket grants only `/use/get`; the account's grants whatever it
+/// was issued with. The ticket is saved in the profile, where it proves
+/// through the account's powerline, so the next open finds it here rather
+/// than claiming again.
 ///
-/// [`JoinFailure::private`] when the space keeps no public ticket and
-/// the account holds no access to it.
+/// [`JoinFailure::private`] when the space keeps neither ticket and the
+/// profile holds no access to it.
 async fn open_space(tonk: &TonkState, ticket: Ticket) -> Result<JoinOutcome, JoinFailure> {
     let subject = ticket.subject().clone();
     let key = subject.repo_key().to_owned();
@@ -618,15 +627,15 @@ async fn open_space(tonk: &TonkState, ticket: Ticket) -> Result<JoinOutcome, Joi
     super::public_access::ensure_powerline(tonk, &account)
         .await
         .map_err(|error| JoinFailure::claim_failed(format!("public powerline: {error}")))?;
-    super::public_access::save(tonk, device_grant)
+    super::public_access::save(tonk, device_grant.clone())
         .await
         .map_err(|error| JoinFailure::claim_failed(format!("device grant: {error}")))?;
 
     if !super::public_access::can_read(tonk, &subject).await {
-        let chain = claim_public_ticket(&ticket).await?;
+        let chain = claim_space_ticket(tonk, &ticket, &account, &device_grant).await?;
         super::public_access::save(tonk, chain)
             .await
-            .map_err(|error| JoinFailure::claim_failed(format!("public ticket: {error}")))?;
+            .map_err(|error| JoinFailure::claim_failed(format!("space ticket: {error}")))?;
     }
 
     let remote_url = ticket.remote().to_string();
@@ -685,6 +694,93 @@ async fn adopt_waiting_views(tonk: &TonkState, key: &str) {
         log!("join: views waiting on '{key}' were not handed the space: {error}");
     }
     crate::router::session::stamp_waiting_sites(tonk, key).await;
+}
+
+/// Claim the ticket the space keeps for `account` and its public ticket
+/// at once, and answer the account's when it has one: it carries what the
+/// account was granted, where the public one grants only reads. With no
+/// ticket for the account, the public ticket's answer stands, including
+/// [`JoinFailure::private`] when there is none.
+///
+/// The account's ticket is claimed by this profile, on the account's
+/// behalf: it signs as itself and presents `device_grant`, the account's
+/// powerline to it, as the service's claim allows a holder's delegates.
+/// No account key or passkey is needed.
+async fn claim_space_ticket(
+    tonk: &TonkState,
+    public: &Ticket,
+    account: &Did,
+    device_grant: &DelegationChain,
+) -> Result<DelegationChain, JoinFailure> {
+    let (own, open) = futures_util::future::join(
+        claim_account_ticket(tonk, public, account, device_grant),
+        claim_public_ticket(public),
+    )
+    .await;
+    match own {
+        Ok(Some(chain)) => {
+            log!("join: opened with the ticket kept for the account");
+            Ok(chain)
+        }
+        Ok(None) => open,
+        Err(failure) => {
+            log!(
+                "join: the account's ticket was not claimed ({}); using the public one",
+                failure.kind().as_str()
+            );
+            open
+        }
+    }
+}
+
+/// The ticket `public`'s space keeps for `account`, claimed by this
+/// profile with `device_grant` as its proof; `None` when it keeps none.
+async fn claim_account_ticket(
+    tonk: &TonkState,
+    public: &Ticket,
+    account: &Did,
+    device_grant: &DelegationChain,
+) -> Result<Option<DelegationChain>, JoinFailure> {
+    let profile = tonk.profile.credential().signer().clone();
+    let fetched = tonk_account::ticket::claim(
+        public.remote(),
+        profile,
+        account,
+        Some(device_grant),
+        public.subject(),
+    )
+    .await
+    .map_err(|error| match error {
+        tonk_account::ticket::ClaimError::Refused(reason) => classify_authorization(&reason),
+        _ => JoinFailure::unavailable("the account's ticket could not be fetched"),
+    })?;
+    let Some(bytes) = fetched else {
+        return Ok(None);
+    };
+    accept_account_ticket(&bytes, public.subject(), account).map(Some)
+}
+
+/// `bytes` as the ticket `space` keeps for `account`: a delegation chain
+/// on that space, made out to that account.
+fn accept_account_ticket(
+    bytes: &[u8],
+    space: &Did,
+    account: &Did,
+) -> Result<DelegationChain, JoinFailure> {
+    let chain = DelegationChain::try_from(bytes).map_err(|error| {
+        JoinFailure::malformed(format!("the account's ticket is not a chain: {error}"))
+    })?;
+    if chain.subject() != Some(space) {
+        return Err(JoinFailure::malformed(
+            "the account's ticket grants another space",
+        ));
+    }
+    if chain.audience() != account {
+        return Err(JoinFailure::malformed(
+            "the account's ticket was kept for another principal",
+        ));
+    }
+    Ok(chain)
 }
 
 /// Claim the ticket a space keeps for the public principal, signed as
@@ -829,7 +925,9 @@ async fn prepare_parsed_join(
     // Audience: an open invite redelegates to whoever redeems it; a
     // targeted one only ever redeems for the DID it names.
     let claimed = invite.clone().claim(&member).await.map_err(|error| {
-        if open {
+        if invite.is_expired() {
+            JoinFailure::new(JoinFailureKind::Expired, "signed passlink deadline reached")
+        } else if open {
             JoinFailure::claim_failed(format!("invite did not extend: {error}"))
         } else {
             JoinFailure::audience_mismatch(format!("invite is not for this account: {error}"))
@@ -949,70 +1047,62 @@ async fn perform_join(
         }
     }
 
-    // The claim below commits into the content branch directly, not
-    // through the reactor: a branch an earlier release wrote (a renewal,
-    // or a head the pull just adopted) is moved to this release's format
-    // first, once per process, as every reactor commit is. A failure is
-    // logged; the commit reports the refusal.
-    if let Err(error) = tonk
-        .reactor
-        .repository(prepared.subject.repo_key())
-        .branch(DEFAULT_BRANCH)
-        .migrate_once(&tonk.operator)
-        .await
-    {
-        log!(
-            "join: migrating '{}' failed: {error}",
-            prepared.subject.repo_key()
-        );
-    }
-
-    // Every claim, including a renewal, lands its roster/provenance/name
-    // facts as an ordinary commit; the next sync tick pushes them. Nothing
-    // holds other writers of this branch off meanwhile (a space's seeding
-    // commits into it in the background), so a commit that loses the
-    // head's race is computed again on the head that won.
-    const CLAIM_ATTEMPTS: usize = 4;
-    let mut attempt = 0;
-    loop {
-        attempt += 1;
-        let (changes, _already_claimed) = claim_changes(
-            tonk,
-            &branch,
-            &tonk.operator,
-            &prepared.invitation,
-            &prepared.invitation_execution,
-            &prepared.member,
-            &prepared.subject,
-        )
-        .await?;
-        if changes.is_empty() {
-            break;
-        }
-        match branch
-            .transaction()
-            .assert(changes)
-            .commit()
-            .publish()
-            .perform(&tonk.operator)
+    let reach = effective_command(prepared.chain.proofs().map(|hop| hop.command()))
+        .map(ToString::to_string);
+    // A read-only join mounts the remote and records it in the account below.
+    // A roster commit would leave an unpushable local head on the content branch.
+    let can_write = matches!(reach.as_deref(), Some("/" | "/use"));
+    if can_write {
+        // The claim below commits into the content branch directly, not
+        // through the reactor: a branch an earlier release wrote (a renewal,
+        // or a head the pull just adopted) is moved to this release's format
+        // first, once per process, as every reactor commit is. A failure is
+        // logged; the commit reports the refusal.
+        if let Err(error) = tonk
+            .reactor
+            .repository(prepared.subject.repo_key())
+            .branch(DEFAULT_BRANCH)
+            .migrate_once(&tonk.operator)
             .await
         {
-            Ok(_) => break,
-            Err(dialog_repository::CommitError::Publish(
-                dialog_repository::PublishError::VersionMismatch { .. },
-            )) if attempt < CLAIM_ATTEMPTS => {
-                branch.refresh(&tonk.operator).await.map_err(|error| {
-                    JoinFailure::claim_failed(format!(
-                        "failed to read the content branch again: {error}"
-                    ))
-                })?;
-            }
-            Err(error) => {
-                return Err(JoinFailure::claim_failed(format!(
-                    "failed to commit the claim: {error}"
-                )));
+            log!(
+                "join: migrating '{}' failed: {error}",
+                prepared.subject.repo_key()
+            );
+        }
+
+        // Every claim, including a renewal, lands its roster/provenance/name
+        // facts as an ordinary commit; the next sync tick pushes them. Nothing
+        // holds other writers of this branch off meanwhile (a space's seeding
+        // commits into it in the background), so a commit that loses the
+        // head's race is computed again on the head that won.
+        enum ClaimTry {
+            Read(JoinFailure),
+            Commit(dialog_repository::CommitError),
+        }
+        impl From<dialog_repository::CommitError> for ClaimTry {
+            fn from(error: dialog_repository::CommitError) -> Self {
+                Self::Commit(error)
             }
         }
+        let admin = reach.as_deref() == Some("/");
+        let (claimed, claiming) = (&branch, &prepared);
+        claimed
+            .transact(|transaction| async move {
+                let (changes, _already_claimed) =
+                    claim_changes(tonk, claimed, &tonk.operator, claiming, admin)
+                        .await
+                        .map_err(ClaimTry::Read)?;
+                Ok::<_, ClaimTry>(transaction.assert(changes))
+            })
+            .perform(&tonk.operator)
+            .await
+            .map_err(|error| match error {
+                ClaimTry::Read(failure) => failure,
+                ClaimTry::Commit(error) => {
+                    JoinFailure::claim_failed(format!("failed to commit the claim: {error}"))
+                }
+            })?;
     }
 
     // The reactor may hold a handle from an earlier attempt at this key;
@@ -1032,7 +1122,9 @@ async fn perform_join(
     tonk.reactor.run_scheduled_polls(&tonk.operator).await;
 
     save_authority(tonk, &prepared.subject, prepared.chain.clone()).await?;
-    retain_claim_authority(tonk, &prepared.key, &prepared.chain).await;
+    if can_write {
+        retain_claim_authority(tonk, &prepared.key, &prepared.chain).await;
+    }
 
     if prepared.installs_replica() {
         record_initialized_replica_in_profile(tonk, &prepared.subject)
@@ -1387,8 +1479,15 @@ async fn save_authority(
 /// The typed service response survives the pull's error chain, so a
 /// revoked credential is separated from an unreachable service without
 /// reading either one's body.
-async fn pull_upstream<Env: BranchEnv>(branch: &Branch, env: &Env) -> Result<(), JoinFailure> {
-    match branch.pull().perform(env).await {
+async fn pull_upstream<Env: BranchEnv + dialog_repository::PullEnv>(
+    branch: &Branch,
+    env: &Env,
+) -> Result<(), JoinFailure> {
+    match branch
+        .pull(dialog_repository::Download::MinimalRanges)
+        .perform(env)
+        .await
+    {
         Ok(_) => Ok(()),
         Err(error) => Err(classify_pull(&error)),
     }
@@ -1415,6 +1514,9 @@ fn classify_pull(error: &PullError) -> JoinFailure {
 /// reads a log.
 fn classify_authorization(authorization: &AuthorizeError) -> JoinFailure {
     match authorization {
+        AuthorizeError::Expired { .. } => {
+            JoinFailure::new(JoinFailureKind::Expired, "remote access has expired")
+        }
         AuthorizeError::Revoked { .. } => JoinFailure::revoked("remote access has been revoked"),
         AuthorizeError::InvalidAudience { .. } | AuthorizeError::UnprovenSubject { .. } => {
             JoinFailure::audience_mismatch(format!("remote refused: {authorization}"))
@@ -1500,7 +1602,7 @@ async fn first_value<Env: BranchEnv>(
         .map_err(|error| JoinFailure::claim_failed(format!("bad validation attribute: {error}")))?;
     let claims = branch
         .claims()
-        .select(ArtifactSelector::new().of(entity).the(attribute))
+        .select(Selector::new().of(entity).the(attribute))
         .perform(env)
         .await
         .map_err(|error| {
@@ -1556,11 +1658,16 @@ async fn claim_changes<Env: BranchEnv>(
     tonk: &TonkState,
     branch: &Branch,
     env: &Env,
-    invitation: &Invitation,
-    invitation_execution: &InvitationExecution,
-    member: &Did,
-    subject: &Did,
+    claiming: &PreparedJoin,
+    admin: bool,
 ) -> Result<(Changes, bool), JoinFailure> {
+    let PreparedJoin {
+        invitation,
+        invitation_execution,
+        member,
+        subject,
+        ..
+    } = claiming;
     let membership = Membership::new(member.clone(), subject.clone());
 
     // The three roster reads land in three separate index regions, and on
@@ -1643,7 +1750,12 @@ async fn claim_changes<Env: BranchEnv>(
         MemberName::new(membership.this().clone(), display_name).assert(&mut changes);
     }
     if !already_roled {
-        MemberRole::member(membership.this().clone()).assert(&mut changes);
+        let role = if admin {
+            MemberRole::admin(membership.this().clone())
+        } else {
+            MemberRole::member(membership.this().clone())
+        };
+        role.assert(&mut changes);
     }
     if !already_stamped && !self_invite {
         InvitedVia::new(membership.this().clone(), invitation.this().clone()).assert(&mut changes);
@@ -1854,10 +1966,12 @@ const JOIN_STATUS_URI: &str = "tonk:join/status";
 /// subscribes to.
 ///
 /// [`Join`]: tonk_schema::command::Join
-#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
-#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+#[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::Join> for crate::router::CommandEnv {
-    async fn execute(&self, command: tonk_schema::command::Join) {
+    async fn execute(
+        &self,
+        command: tonk_schema::command::Join,
+    ) -> tonk_schema::invocation::Outcome {
         // A short link (`/@/{hash}#seed`) resolves to the long form
         // first. The deep-link flow never needed this — the BROWSER
         // follows the 301 (with fragment inheritance) before the /join
@@ -1900,9 +2014,10 @@ impl dialog_capability::Provider<tonk_schema::command::Join> for crate::router::
             if !is_space_address(&link) && !is_paste_page(&link) {
                 crate::router::navigate::notify_navigate(self.client(), "/");
             }
-            return;
+            // A visit with no link to redeem is not a failed join.
+            return tonk_schema::invocation::Done::nothing();
         }
-        run_join(self, &page, link).await;
+        run_join(self, &page, link).await
     }
 }
 
@@ -2011,7 +2126,8 @@ fn is_space_address(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|parsed| parsed.path().starts_with("/space/"))
 }
 
-/// Whether a URL is a space's address with no ticket beside it: a visit,
+/// Whether a URL is a space's address (its root or any route of it) with
+/// no ticket beside it: a visit,
 /// which opens the space if it is readable and otherwise leaves the page
 /// to say it is private.
 fn is_bare_space_address(url: &str) -> bool {
@@ -2024,6 +2140,39 @@ fn opens_in_place(url: &str) -> bool {
     matches!(Ticket::parse_url(url), Ok(Some(_))) || is_bare_space_address(url)
 }
 
+/// Where the page goes once a join from `page` succeeds into the space
+/// whose root is `space`.
+#[derive(Debug, PartialEq, Eq)]
+enum AfterJoin {
+    /// The page is already the space's: it stays on the route it shows.
+    Stay,
+    /// The page is the space's, but its address carries a ticket's seed:
+    /// the same route without it takes its place in the history.
+    ReplaceRoute(String),
+    /// The join ran elsewhere (`/join`, another host's link): go to the
+    /// space.
+    Navigate(String),
+}
+
+/// A space's own address (bare, a ticket link, or any route under
+/// either) is already the page the join ran on, whether the join
+/// installed the space (its views, mounted while it was absent, were
+/// handed it by `adopt_waiting_views`) or found it here. Either way the
+/// page keeps the route it was opened at: sending it to the space's root
+/// would drop a page someone linked to, such as `/space/{did}/notebook/…`.
+fn after_join(page: &str, space: &str) -> AfterJoin {
+    if !opens_in_place(page) {
+        return AfterJoin::Navigate(space.to_owned());
+    }
+    if !matches!(Ticket::parse_url(page), Ok(Some(_))) {
+        return AfterJoin::Stay;
+    }
+    match url::Url::parse(page) {
+        Ok(parsed) => AfterJoin::ReplaceRoute(parsed.path().to_owned()),
+        Err(_) => AfterJoin::ReplaceRoute(space.to_owned()),
+    }
+}
+
 /// Drop this join's own overlay facts, and only those (scoped clear).
 ///
 /// The branch overlay is SHARED: the tab's `tonk:site` facts (path,
@@ -2033,7 +2182,7 @@ fn opens_in_place(url: &str) -> bool {
 /// display lost its entity, fell back to its pending spinner, and
 /// nothing downstream ever rendered. Scope the clear to the join's own
 /// entities, exactly as the site re-stamp does with its own.
-fn clear_join_overlay(session: &dialog_reactor::BranchSession, status: &dialog_artifacts::Entity) {
+fn clear_join_overlay(session: &dialog_reactor::BranchSession, status: &dialog_corpus::Entity) {
     let status = status.clone();
     session
         .state
@@ -2047,8 +2196,8 @@ fn clear_join_overlay(session: &dialog_reactor::BranchSession, status: &dialog_a
 /// whole contract, and getting it backwards is invisible until a page
 /// silently stops rendering.
 fn retains_overlay_entity(
-    overlaid: &dialog_artifacts::Entity,
-    status: &dialog_artifacts::Entity,
+    overlaid: &dialog_corpus::Entity,
+    status: &dialog_corpus::Entity,
 ) -> bool {
     overlaid != status
 }
@@ -2060,12 +2209,17 @@ fn retains_overlay_entity(
 /// The two differ only when the page carries another host's link
 /// (`/join/{link}`): the link is what joins, and the page is where the
 /// recipient is, which decides whether success navigates.
-async fn run_join(env: &crate::router::CommandEnv, page: &str, link: String) {
+async fn run_join(
+    env: &crate::router::CommandEnv,
+    page: &str,
+    link: String,
+) -> tonk_schema::invocation::Outcome {
     use std::sync::Arc;
     use tonk_schema::command::{JoinFailure as JoinFailureFact, JoinStatus};
     use tonk_schema::domain::join::{Kind, Reason, Status};
+    use tonk_schema::invocation::{Done, Failure};
 
-    let tonk = env.state().read().await;
+    let tonk = env.state().read().await.clone();
 
     // Acquire the profile meta branch — the `/join` view reads
     // `tonk:join/status` from here; overlay writes + their poll target it.
@@ -2079,15 +2233,15 @@ async fn run_join(env: &crate::router::CommandEnv, page: &str, link: String) {
         Ok(session) => session,
         Err(e) => {
             log!("join: failed to acquire profile meta branch: {e}");
-            return;
+            return Err(Failure::new("Tonk could not join this space."));
         }
     };
 
-    let status_entity: dialog_artifacts::Entity = match JOIN_STATUS_URI.parse() {
+    let status_entity: dialog_corpus::Entity = match JOIN_STATUS_URI.parse() {
         Ok(entity) => entity,
         Err(e) => {
             log!("join: bad status URI: {e}");
-            return;
+            return Err(Failure::new("Tonk could not join this space."));
         }
     };
 
@@ -2138,24 +2292,22 @@ async fn run_join(env: &crate::router::CommandEnv, page: &str, link: String) {
                     },
                 );
             }
-            // A space's own address (bare, or a ticket link) is already
-            // the page the join ran on, and its views, mounted while the
-            // space was absent, were handed the space when the join
-            // installed it (`adopt_waiting_views`): the page stays where it
-            // is. A ticket link's address carries its seed, so it gives
-            // way to the space's own in the history, without a load.
-            if opens_in_place(page) && !outcome.renewed {
-                if matches!(Ticket::parse_url(page), Ok(Some(_))) {
-                    crate::router::navigate::notify_replace_route(env.client(), &href);
+            match after_join(page, &href) {
+                AfterJoin::Stay => {}
+                AfterJoin::ReplaceRoute(route) => {
+                    crate::router::navigate::notify_replace_route(env.client(), &route);
                 }
-            } else {
-                crate::router::navigate::notify_navigate(env.client(), &href);
+                AfterJoin::Navigate(href) => {
+                    crate::router::navigate::notify_navigate(env.client(), &href);
+                }
             }
             log!(
                 "join: succeeded (subject {}, key {})",
                 outcome.subject,
                 outcome.key
             );
+            // The navigation is the page's; whether it lands is not reported.
+            Done::with(outcome.subject.this())
         }
         // A visit to a space's address carried no link that could have
         // expired, so it shows no failure: the page it is on already
@@ -2165,6 +2317,9 @@ async fn run_join(env: &crate::router::CommandEnv, page: &str, link: String) {
             tonk.reactor.schedule_poll(Arc::clone(&session.state));
             tonk.reactor.run_scheduled_polls(&tonk.operator).await;
             log!("join: the space did not open ({})", failure.kind().as_str());
+            // The page shows nothing, but the space did not open, so the
+            // invocation says so with the same fixed copy.
+            Err(Failure::new(failure.kind().message()))
         }
         Err(failure) => {
             // Failure: mark failed + record the fixed copy and its kind,
@@ -2187,6 +2342,8 @@ async fn run_join(env: &crate::router::CommandEnv, page: &str, link: String) {
             tonk.reactor.schedule_poll(Arc::clone(&session.state));
             tonk.reactor.run_scheduled_polls(&tonk.operator).await;
             log!("join: failed ({}): {failure:?}", kind.as_str());
+            // The fixed copy, never the link or the upstream body.
+            Err(Failure::new(kind.message()))
         }
     }
 }
@@ -2332,8 +2489,15 @@ mod invite_presence_tests {
         assert!(!is_bare_space_address(&format!(
             "https://tonk.space/space/{space}#{seed}"
         )));
-        assert!(!is_bare_space_address(&format!(
+        // A link into one of the space's pages is a visit to the space
+        // too: the page an absent space renders mounts the join on every
+        // route of it, and one that is not opened stays on its wall.
+        assert!(is_bare_space_address(&format!(
             "https://tonk.space/space/{space}/inspector"
+        )));
+        assert!(is_bare_space_address(&format!(
+            "https://tonk.space/space/{}/notebook/notebook%3A5d314db6-4bea-4c04-bd8a-0ef2be8a0b5d",
+            space.replace(':', "%3A")
         )));
     }
 
@@ -2353,13 +2517,48 @@ mod invite_presence_tests {
             format!("https://tonk.space/space/{encoded}"),
             format!("https://tonk.space/space/{space}#{seed}"),
             format!("https://tonk.space/space/{encoded}#{seed}"),
+            format!("https://tonk.space/space/{space}/inspector"),
+            format!("https://tonk.space/space/{encoded}/notebook/notebook%3Ax"),
         ] {
             assert!(opens_in_place(&address), "{address}");
         }
         assert!(!opens_in_place("https://tonk.space/join?access=abc"));
-        assert!(!opens_in_place(&format!(
-            "https://tonk.space/space/{space}/inspector"
-        )));
+    }
+
+    /// A join that succeeds on a page of the space keeps that page,
+    /// whether it installed the space or found it already here: opening
+    /// `/space/{did}/seeded` on the device that created the space must
+    /// not land on the space's root. A ticket link only drops its seed.
+    #[test]
+    fn it_keeps_the_route_a_join_ran_on() {
+        use super::{AfterJoin, after_join};
+        let space = "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK";
+        let encoded = space.replace(':', "%3A");
+        let seed = bs58::encode([6u8; 32]).into_string();
+        let root = format!("/space/{space}");
+
+        for page in [
+            format!("https://tonk.space/space/{space}"),
+            format!("https://tonk.space/space/{space}/seeded"),
+            format!("https://tonk.space/space/{encoded}/notebook/notebook%3Ax"),
+        ] {
+            assert_eq!(after_join(&page, &root), AfterJoin::Stay, "{page}");
+        }
+        assert_eq!(
+            after_join(&format!("https://tonk.space/space/{space}#{seed}"), &root),
+            AfterJoin::ReplaceRoute(format!("/space/{space}"))
+        );
+        assert_eq!(
+            after_join(
+                &format!("https://tonk.space/space/{encoded}/notebook/notebook%3Ax#{seed}"),
+                &root
+            ),
+            AfterJoin::ReplaceRoute(format!("/space/{encoded}/notebook/notebook%3Ax"))
+        );
+        assert_eq!(
+            after_join("https://tonk.space/join?access=abc", &root),
+            AfterJoin::Navigate(root.clone())
+        );
     }
 }
 
@@ -2373,7 +2572,7 @@ mod invite_presence_tests {
 #[cfg(test)]
 mod overlay_scope_tests {
     use super::{JOIN_STATUS_URI, retains_overlay_entity};
-    use dialog_artifacts::Entity;
+    use dialog_corpus::Entity;
 
     #[test]
     fn it_clears_only_the_joins_own_overlay_entity() {
@@ -2560,7 +2759,7 @@ mod invite_name_tests {
     /// never the wire.
     #[dialog_common::test]
     async fn it_resolves_a_pasted_short_link_before_joining() {
-        use dialog_artifacts::Statement as _;
+        use dialog_corpus::Statement as _;
         use dialog_query::the;
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -2597,12 +2796,12 @@ mod invite_name_tests {
         // The same transient the Hub paste form commits, through the
         // full dispatch path (profile origin selects the vocabulary
         // that carries Join).
-        let mut changes = dialog_artifacts::Changes::new();
+        let mut changes = dialog_corpus::Changes::new();
         the!("xyz.tonk.command.join/url")
-            .of("cmd:join".parse::<dialog_artifacts::Entity>().unwrap())
+            .of("cmd:join".parse::<dialog_corpus::Entity>().unwrap())
             .is(short)
             .assert(&mut changes);
-        crate::router::command::dispatch(
+        crate::router::command::invoke_commands(
             &state,
             crate::router::command::CommandOrigin::default(),
             changes,
@@ -2623,7 +2822,7 @@ mod invite_name_tests {
     /// `/join` visit.
     #[dialog_common::test]
     async fn it_joins_a_link_carried_to_join() {
-        use dialog_artifacts::Statement as _;
+        use dialog_corpus::Statement as _;
         use dialog_query::the;
 
         let state = crate::router::command::tests::native::test_state().await;
@@ -2634,12 +2833,12 @@ mod invite_name_tests {
         )
         .unwrap();
 
-        let mut changes = dialog_artifacts::Changes::new();
+        let mut changes = dialog_corpus::Changes::new();
         the!("xyz.tonk.command.join/url")
-            .of("cmd:join".parse::<dialog_artifacts::Entity>().unwrap())
+            .of("cmd:join".parse::<dialog_corpus::Entity>().unwrap())
             .is(page)
             .assert(&mut changes);
-        crate::router::command::dispatch(
+        crate::router::command::invoke_commands(
             &state,
             crate::router::command::CommandOrigin::default(),
             changes,
@@ -2681,7 +2880,7 @@ mod invite_name_tests {
         )
         .await
         .expect("the owner mints an open invite");
-        let tonk_worker_api::CreateInviteResponse::Open { url: link } = minted else {
+        let tonk_worker_api::CreateInviteResponse::Open { url: link, .. } = minted else {
             panic!("an invite with no recipient is open");
         };
         assert!(
@@ -3003,7 +3202,7 @@ pub(crate) mod tests {
     /// device. Every roster write resolves the member through
     /// `account::member_did`, so a test that looked up its own row by
     /// profile DID would never find it.
-    async fn member_entity(state: &crate::router::AppState) -> dialog_artifacts::Entity {
+    async fn member_entity(state: &crate::router::AppState) -> dialog_corpus::Entity {
         let tonk = state.read().await;
         crate::router::identity::root_did(&tonk)
             .await
@@ -3120,13 +3319,13 @@ pub(crate) mod tests {
             .expect("provenance stamp present");
         assert_eq!(stamp.invitation.0, expected.this);
 
-        // A claimer (not the inviter) joins as a plain member.
+        // This fixture grants the space root command, which admits an admin.
         let roles = content_member_roles(&state, &key).await;
         let role = roles
             .iter()
             .find(|r| r.this == membership_entity)
             .expect("role stamped on the claimer's membership");
-        assert_eq!(role.role.0.to_string(), MemberRole::MEMBER);
+        assert_eq!(role.role.0.to_string(), MemberRole::ADMIN);
     }
 
     /// Claiming an invite names the claimer on the repo meta.
@@ -4078,7 +4277,7 @@ mod renewal_tests {
             .await
             .expect("the member's branch opens");
         branch
-            .pull()
+            .pull(dialog_repository::Download::MinimalRanges)
             .perform(&member.operator)
             .await
             .map(|_| ())
@@ -4280,5 +4479,46 @@ mod renewal_tests {
             .into_inner();
         crate::router::account_state::tests::discard(tonk, &account_key);
         drop(service);
+    }
+}
+
+#[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
+mod outcome_tests {
+    use crate::router::command::tests::native::test_state;
+    use crate::router::{CommandEnv, CommandOrigin};
+
+    /// A link whose invite cannot be read fails the join with the fixed
+    /// copy for a malformed link, and never the link itself.
+    #[dialog_common::test]
+    async fn a_join_with_an_unreadable_invite_fails_with_the_fixed_copy() {
+        let state = test_state().await;
+        let env = CommandEnv::new(state.clone(), CommandOrigin::default());
+        let url = "https://tonk.test/join?access=not-a-delegation#secret-seed";
+        let command = tonk_schema::command::Join {
+            this: "command:join-test".parse().unwrap(),
+            url: tonk_schema::domain::command::current::join::Url(url.to_owned()),
+        };
+        let outcome =
+            dialog_capability::Provider::<tonk_schema::command::Join>::execute(&env, command).await;
+        assert!(
+            matches!(&outcome, Err(failure) if failure.0 == tonk_worker_api::JoinFailureKind::Malformed.message()),
+            "{outcome:?}"
+        );
+    }
+
+    /// A bare `/join` visit redeems nothing, which is not a failure.
+    #[dialog_common::test]
+    async fn a_bare_join_visit_is_done() {
+        let state = test_state().await;
+        let env = CommandEnv::new(state.clone(), CommandOrigin::default());
+        let command = tonk_schema::command::Join {
+            this: "command:join-test".parse().unwrap(),
+            url: tonk_schema::domain::command::current::join::Url(
+                "https://tonk.test/join".to_owned(),
+            ),
+        };
+        let outcome =
+            dialog_capability::Provider::<tonk_schema::command::Join>::execute(&env, command).await;
+        assert_eq!(outcome, tonk_schema::invocation::Done::nothing());
     }
 }

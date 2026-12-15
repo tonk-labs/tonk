@@ -77,7 +77,7 @@ impl Channel {
 
 /// Release base URL: [`ENDPOINT_ENV`] if set, else [`DEFAULT_ENDPOINT`].
 pub fn endpoint() -> String {
-    std::env::var(ENDPOINT_ENV).unwrap_or_else(|_| DEFAULT_ENDPOINT.to_owned())
+    crate::invocation::var(ENDPOINT_ENV).unwrap_or_else(|_| DEFAULT_ENDPOINT.to_owned())
 }
 
 /// Whether `remote` is a strictly newer release than `local`.
@@ -242,10 +242,10 @@ pub const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5)
 /// Whether the background check is allowed to run at all.
 fn check_permitted() -> bool {
     // CI is noise, not an audience: nobody acts on a nag there.
-    if std::env::var_os("CI").is_some() {
+    if crate::invocation::var_os("CI").is_some() {
         return false;
     }
-    if std::env::var_os(NO_CHECK_ENV).is_some() {
+    if crate::invocation::var_os(NO_CHECK_ENV).is_some() {
         return false;
     }
     true

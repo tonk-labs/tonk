@@ -1,0 +1,484 @@
+/* Vendored from tonk-labs/gooey default/default.css at 564250d.
+ * Local adaptations: reset inherited shell page styles and apply prose hooks
+ * directly to the editor host. Injected only into per-space guest documents. */
+/* =============================================================================
+   TONK · DEFAULT — the theme for spaces
+   -----------------------------------------------------------------------------
+   A Web Awesome 3 theme. Load it AFTER Web Awesome's own stylesheet — it
+   restates every token it changes and inherits the rest (size ladders,
+   control-height formulas) from Web Awesome's built-in default theme:
+
+     <link rel="stylesheet" href="…/webawesome@3.12.0/styles/webawesome.css">
+     <link rel="stylesheet" href="default.css">
+     <script type="module" src="…/webawesome@3.12.0/webawesome.loader.js"></script>
+
+   The theme is deliberately unlayered: unlayered declarations beat everything
+   Web Awesome ships inside @layer, whatever the order. Only another unlayered
+   sheet loaded later can override it — which is exactly how a space reskins
+   (see README.md → "Reskin"). It answers to the same `.wa-theme-default` class
+   Web Awesome's built-in default uses: inside Tonk, this IS the default.
+
+   WHAT IT IS
+   · monochrome: a gray ramp from #F0F0F0 to #131313, and white
+   · straight edges: every radius is 0; only discs (avatars, radios) stay round
+   · ink is the brand: primary actions are solid #131313, no accent hue
+   · one red, for danger only; success and warning are ink (words carry meaning)
+   · type: Gestalte for headings · Charter for reading text · IBM Plex Mono for
+     code · the system sans for everything else (UI, labels, controls)
+   · flat: hairlines frame surfaces; shadows only under things that float
+   · dark mode follows the host (.wa-dark on the root, or the OS preference)
+
+   WHAT IT MUST NEVER BECOME  (see README.md → "Tonk's UI is not yours")
+   · Tonk's own look: aubergine #38182A and its plum dark grounds, IBM Plex
+     Sans Condensed, lowercase labels, the sync disc ●
+   · the Tonk brand: its five hues (lime #D9E020, sky #71BBE7, green #85BC6C,
+     magenta #AA2659, orange #F27121), the logotype, the website's Gestalte
+     hero compositions
+
+   Fonts are supplied by the host page (Tonk ships Gestalte 400/700, IBM Plex
+   Mono 400; Charter is a system face). For a standalone page, link fonts.css.
+============================================================================= */
+
+/* =============================================================================
+   1 · PALETTE RAMPS  (mode-independent)
+   Web Awesome resolves colors through 95…05 ramps (95 lightest, 05 darkest).
+   The gray ramp sets the steps the theme uses at 95 · 90 · 80 · 70 · 60 · 50
+   · 40 · 05 and interpolates the rest. Neutral and brand are both the gray ramp: ink IS the
+   brand. Success and warning alias brand. Danger is the one red.
+============================================================================= */
+:root,
+.wa-light,
+.wa-dark,
+.wa-invert,
+.wa-theme-default {
+  --wa-color-gray-95: #f0f0f0;   /* the page */
+  --wa-color-gray-90: #e0e0e0;   /* the lowered surface */
+  --wa-color-gray-80: #cccccc;   /* quiet borders; dark quiet text */
+  --wa-color-gray-70: #b3b3b3;
+  --wa-color-gray-60: #999999;
+  --wa-color-gray-50: #757575;
+  --wa-color-gray-40: #474747;   /* quiet text */
+  --wa-color-gray-30: #353535;
+  --wa-color-gray-20: #262626;
+  --wa-color-gray-10: #1c1c1c;
+  --wa-color-gray-05: #131313;   /* the space's ink */
+  --wa-color-gray: var(--wa-color-gray-40);
+  --wa-color-gray-key: 40;
+  --wa-color-gray-on: #ffffff;
+
+  --wa-color-neutral-95: var(--wa-color-gray-95);
+  --wa-color-neutral-90: var(--wa-color-gray-90);
+  --wa-color-neutral-80: var(--wa-color-gray-80);
+  --wa-color-neutral-70: var(--wa-color-gray-70);
+  --wa-color-neutral-60: var(--wa-color-gray-60);
+  --wa-color-neutral-50: var(--wa-color-gray-50);
+  --wa-color-neutral-40: var(--wa-color-gray-40);
+  --wa-color-neutral-30: var(--wa-color-gray-30);
+  --wa-color-neutral-20: var(--wa-color-gray-20);
+  --wa-color-neutral-10: var(--wa-color-gray-10);
+  --wa-color-neutral-05: var(--wa-color-gray-05);
+  --wa-color-neutral: var(--wa-color-gray-40);
+  --wa-color-neutral-key: 40;
+  --wa-color-neutral-on: #ffffff;
+
+  /* brand = ink. The ramp is the gray ramp; the core is the darkest step. */
+  --wa-color-brand-95: var(--wa-color-gray-95);
+  --wa-color-brand-90: var(--wa-color-gray-90);
+  --wa-color-brand-80: var(--wa-color-gray-80);
+  --wa-color-brand-70: var(--wa-color-gray-70);
+  --wa-color-brand-60: var(--wa-color-gray-60);
+  --wa-color-brand-50: var(--wa-color-gray-50);
+  --wa-color-brand-40: var(--wa-color-gray-40);
+  --wa-color-brand-30: var(--wa-color-gray-30);
+  --wa-color-brand-20: var(--wa-color-gray-20);
+  --wa-color-brand-10: var(--wa-color-gray-10);
+  --wa-color-brand-05: var(--wa-color-gray-05);
+  --wa-color-brand: var(--wa-color-gray-05);
+  --wa-color-brand-key: 05;
+  --wa-color-brand-on: #ffffff;
+
+  --wa-color-success-95: var(--wa-color-brand-95);
+  --wa-color-success-90: var(--wa-color-brand-90);
+  --wa-color-success-80: var(--wa-color-brand-80);
+  --wa-color-success-70: var(--wa-color-brand-70);
+  --wa-color-success-60: var(--wa-color-brand-60);
+  --wa-color-success-50: var(--wa-color-brand-50);
+  --wa-color-success-40: var(--wa-color-brand-40);
+  --wa-color-success-30: var(--wa-color-brand-30);
+  --wa-color-success-20: var(--wa-color-brand-20);
+  --wa-color-success-10: var(--wa-color-brand-10);
+  --wa-color-success-05: var(--wa-color-brand-05);
+  --wa-color-success: var(--wa-color-brand);
+  --wa-color-success-key: 05;
+  --wa-color-success-on: var(--wa-color-brand-on);
+
+  --wa-color-warning-95: var(--wa-color-brand-95);
+  --wa-color-warning-90: var(--wa-color-brand-90);
+  --wa-color-warning-80: var(--wa-color-brand-80);
+  --wa-color-warning-70: var(--wa-color-brand-70);
+  --wa-color-warning-60: var(--wa-color-brand-60);
+  --wa-color-warning-50: var(--wa-color-brand-50);
+  --wa-color-warning-40: var(--wa-color-brand-40);
+  --wa-color-warning-30: var(--wa-color-brand-30);
+  --wa-color-warning-20: var(--wa-color-brand-20);
+  --wa-color-warning-10: var(--wa-color-brand-10);
+  --wa-color-warning-05: var(--wa-color-brand-05);
+  --wa-color-warning: var(--wa-color-brand);
+  --wa-color-warning-key: 05;
+  --wa-color-warning-on: var(--wa-color-brand-on);
+
+  /* danger — the one red, muted to sit with the grays */
+  --wa-color-danger-95: #fbeded;
+  --wa-color-danger-90: #f6d6d6;
+  --wa-color-danger-80: #ecabab;
+  --wa-color-danger-70: #e38080;
+  --wa-color-danger-60: #d95a5a;
+  --wa-color-danger-50: #cc3333;
+  --wa-color-danger-40: #a82828;
+  --wa-color-danger-30: #832020;
+  --wa-color-danger-20: #5e1717;
+  --wa-color-danger-10: #3a0e0e;
+  --wa-color-danger-05: #260909;
+  --wa-color-danger: var(--wa-color-danger-50);
+  --wa-color-danger-key: 50;
+  --wa-color-danger-on: #ffffff;
+}
+
+/* =============================================================================
+   2 · SEMANTIC COLOR  — one declaration per token, light-dark(light, dark)
+   Which side applies is decided by `color-scheme` (section 3), so every token
+   below is written once and both modes stay in one place.
+
+   Surfaces are a three-step ladder. NOTE the page is `surface-lowered`:
+     lowered  #E0E0E0  the page ground (painted on <html> in section 6)
+     default  #F0F0F0  in-flow panels: cards, callouts, details
+     raised   #FFFFFF  things that float or receive input: dialogs, menus,
+                       tooltips, form fields
+============================================================================= */
+:root,
+.wa-light,
+.wa-dark,
+.wa-invert,
+.wa-theme-default {
+  --wa-color-surface-lowered: light-dark(#e0e0e0, #131313);
+  --wa-color-surface-default: light-dark(#f0f0f0, #1c1c1c);
+  --wa-color-surface-raised:  light-dark(#ffffff, #262626);
+  --wa-color-surface-border:  light-dark(rgb(19 19 19 / 16%), #353535);
+
+  --wa-color-text-normal: light-dark(#131313, #f0f0f0);
+  --wa-color-text-quiet:  light-dark(#474747, #cccccc);
+  --wa-color-text-link:   light-dark(#131313, #f0f0f0);   /* ink, underlined */
+
+  --wa-color-overlay-modal:  light-dark(rgb(19 19 19 / 0.5), rgb(0 0 0 / 0.6));
+  --wa-color-overlay-inline: light-dark(rgb(19 19 19 / 0.06), rgb(240 240 240 / 0.08));   /* the quiet fill, one value */
+  --wa-color-shadow:         light-dark(rgb(19 19 19 / 0.14), rgb(0 0 0 / 0.5));
+  --wa-color-focus:          light-dark(#131313, #f0f0f0);
+
+  /* hover leans toward the text colour, so it shows in both modes; press leans to the page */
+  --wa-color-mix-hover: currentColor 14%;
+  --wa-color-mix-active: var(--wa-color-surface-default) 12%;
+
+  /* brand · ink. Quiet and normal fills are translucent ink WASHES (6% and
+     12%), not flat grays: a wash reads on the page, on a panel and on a raised
+     surface alike (on white, 6% lands on #f1f1f1 and 12% on #e3e3e3).
+     Loud is solid ink. */
+  --wa-color-brand-fill-quiet:    light-dark(rgb(19 19 19 / 0.06), rgb(240 240 240 / 0.08));
+  --wa-color-brand-fill-normal:   light-dark(rgb(19 19 19 / 0.12), rgb(240 240 240 / 0.13));
+  --wa-color-brand-fill-loud:     light-dark(#131313, #f0f0f0);
+  --wa-color-brand-border-quiet:  light-dark(#cccccc, #353535);
+  --wa-color-brand-border-normal: light-dark(#b3b3b3, #474747);
+  --wa-color-brand-border-loud:   light-dark(#131313, #f0f0f0);
+  --wa-color-brand-on-quiet:      light-dark(#131313, #f0f0f0);
+  --wa-color-brand-on-normal:     light-dark(#131313, #f0f0f0);
+  --wa-color-brand-on-loud:       light-dark(#ffffff, #131313);
+
+  /* neutral · the same washes; loud is a quiet gray, so a bare <wa-button>
+     (neutral accent) reads below the brand button: one solid button per view */
+  --wa-color-neutral-fill-quiet:    light-dark(rgb(19 19 19 / 0.06), rgb(240 240 240 / 0.08));
+  --wa-color-neutral-fill-normal:   light-dark(rgb(19 19 19 / 0.12), rgb(240 240 240 / 0.13));
+  --wa-color-neutral-fill-loud:     light-dark(#cccccc, #474747);
+  --wa-color-neutral-border-quiet:  light-dark(#cccccc, #353535);
+  --wa-color-neutral-border-normal: #757575; /* field edges: 4.6:1 on white, 4.0:1 on #f0f0f0, 3.3:1 on #262626 */
+  --wa-color-neutral-border-loud:   light-dark(#474747, #999999);
+  --wa-color-neutral-on-quiet:      light-dark(#474747, #cccccc);
+  --wa-color-neutral-on-normal:     light-dark(#131313, #f0f0f0);
+  --wa-color-neutral-on-loud:       light-dark(#131313, #f0f0f0);
+
+  /* danger · the one red */
+  --wa-color-danger-fill-quiet:    light-dark(#fbeded, #3a0e0e);
+  --wa-color-danger-fill-normal:   light-dark(#f6d6d6, #5e1717);
+  --wa-color-danger-fill-loud:     #cc3333;   /* white text on it 5.1:1 in both modes */
+  --wa-color-danger-border-quiet:  light-dark(#f6d6d6, #5e1717);
+  --wa-color-danger-border-normal: light-dark(#ecabab, #832020);
+  --wa-color-danger-border-loud:   #cc3333;
+  --wa-color-danger-on-quiet:      light-dark(#a82828, #ecabab);
+  --wa-color-danger-on-normal:     light-dark(#832020, #f6d6d6);
+  --wa-color-danger-on-loud:       #ffffff;
+
+  /* success + warning · ink. Status is carried by words and glyphs, not hue. */
+  --wa-color-success-fill-quiet:    var(--wa-color-brand-fill-quiet);
+  --wa-color-success-fill-normal:   var(--wa-color-brand-fill-normal);
+  --wa-color-success-fill-loud:     var(--wa-color-brand-fill-loud);
+  --wa-color-success-border-quiet:  var(--wa-color-brand-border-quiet);
+  --wa-color-success-border-normal: var(--wa-color-brand-border-normal);
+  --wa-color-success-border-loud:   var(--wa-color-brand-border-loud);
+  --wa-color-success-on-quiet:      var(--wa-color-brand-on-quiet);
+  --wa-color-success-on-normal:     var(--wa-color-brand-on-normal);
+  --wa-color-success-on-loud:       var(--wa-color-brand-on-loud);
+
+  --wa-color-warning-fill-quiet:    var(--wa-color-brand-fill-quiet);
+  --wa-color-warning-fill-normal:   var(--wa-color-brand-fill-normal);
+  --wa-color-warning-fill-loud:     var(--wa-color-brand-fill-loud);
+  --wa-color-warning-border-quiet:  var(--wa-color-brand-border-quiet);
+  --wa-color-warning-border-normal: var(--wa-color-brand-border-normal);
+  --wa-color-warning-border-loud:   var(--wa-color-brand-border-loud);
+  --wa-color-warning-on-quiet:      var(--wa-color-brand-on-quiet);
+  --wa-color-warning-on-normal:     var(--wa-color-brand-on-normal);
+  --wa-color-warning-on-loud:       var(--wa-color-brand-on-loud);
+}
+
+/* =============================================================================
+   3 · MODE  — the same class contract as Web Awesome
+   `.wa-light` / `.wa-dark` on the root (Tonk's shell stamps one of them from
+   the OS preference) or on any subtree; `.wa-invert` flips a subtree. A root
+   carrying neither class follows the OS. Nothing here needs a switch of its
+   own — a space must never add one.
+============================================================================= */
+:root,
+.wa-light,
+.wa-theme-default,
+.wa-dark .wa-invert,
+.wa-light .wa-theme-default {
+  color-scheme: light;
+  color: var(--wa-color-text-normal);
+}
+.wa-dark,
+.wa-invert,
+.wa-light .wa-invert,
+.wa-dark .wa-theme-default {
+  color-scheme: dark;
+  color: var(--wa-color-text-normal);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.wa-light) {
+    color-scheme: dark;
+  }
+}
+
+/* =============================================================================
+   4 · TYPE · SPACE · SHAPE · MOTION  (mode-independent)
+============================================================================= */
+:root,
+.wa-light,
+.wa-dark,
+.wa-invert,
+.wa-theme-default {
+  font-family: var(--wa-font-family-body);
+
+  /* four faces, four jobs */
+  --wa-font-family-body:     ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --wa-font-family-heading:  "Gestalte", "Gestalte Book", var(--wa-font-family-body);
+  --wa-font-family-longform: "Charter", "Bitstream Charter", "XCharter", "Sitka Text", Cambria, Georgia, "Times New Roman", serif;
+  --wa-font-family-code:     "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* 14px UI base. The ladder derives from it: 9 · 10 · 11 · 12 · 14 · 18 · 23 ·
+     29 · 37 · 47 · 59. Headings h1…h4 land on 37 / 29 / 23 / 18. */
+  --wa-font-size-scale: 0.875;
+
+  /* Gestalte ships 400 and 700; the system sans has every step */
+  --wa-font-weight-light: 300;
+  --wa-font-weight-normal: 400;
+  --wa-font-weight-semibold: 500;
+  --wa-font-weight-bold: 700;
+  --wa-font-weight-body: var(--wa-font-weight-normal);
+  --wa-font-weight-heading: var(--wa-font-weight-bold);
+  --wa-font-weight-code: var(--wa-font-weight-normal);
+  --wa-font-weight-longform: var(--wa-font-weight-normal);
+  --wa-font-weight-action: var(--wa-font-weight-semibold);
+
+  --wa-line-height-condensed: 1.15;
+  --wa-line-height-normal: 1.5;
+  --wa-line-height-expanded: 1.65;
+
+  /* links are ink with a solid underline — no dotted default, no hue */
+  --wa-link-decoration-default: underline;
+  --wa-link-decoration-hover: underline;
+
+  --wa-space-scale: 1;
+
+  /* hairlines: 1 · 2 · 3px */
+  --wa-border-style: solid;
+  --wa-border-width-scale: 1;
+
+  /* straight edges. pill is 0 too (bars, tags, buttons); only circle stays */
+  --wa-border-radius-scale: 0;
+  --wa-border-radius-pill: 0px;
+  --wa-border-radius-circle: 50%;
+  --wa-border-radius-square: 0px;
+
+  /* focus: a crisp 2px ink ring, 2px off the edge */
+  --wa-focus-ring-style: solid;
+  --wa-focus-ring-width: 0.125rem;
+  --wa-focus-ring-offset: 0.125rem;
+
+  /* flat. s is nothing (cards, tags); m and l only under floating layers */
+  --wa-shadow-s: none;
+  --wa-shadow-m: 0 2px 8px -2px var(--wa-color-shadow);
+  --wa-shadow-l: 0 12px 32px -8px var(--wa-color-shadow);
+
+  --wa-transition-easing: cubic-bezier(0.4, 0, 0.2, 1);
+  --wa-transition-slow: 300ms;
+  --wa-transition-normal: 150ms;
+  --wa-transition-fast: 75ms;
+
+  /* ---- component groups ------------------------------------------------- */
+  /* form controls: white field, gray hairline, ink when activated, ~37px */
+  --wa-form-control-background-color: var(--wa-color-surface-raised);
+  --wa-form-control-border-color: var(--wa-color-neutral-border-normal);
+  --wa-form-control-border-style: var(--wa-border-style);
+  --wa-form-control-border-width: var(--wa-border-width-s);
+  --wa-form-control-border-radius: 0px;
+  --wa-form-control-activated-color: var(--wa-color-brand-fill-loud);
+  --wa-form-control-label-color: var(--wa-color-text-normal);
+  --wa-form-control-label-font-weight: var(--wa-font-weight-semibold);
+  --wa-form-control-label-line-height: var(--wa-line-height-condensed);
+  --wa-form-control-value-color: var(--wa-color-text-normal);
+  --wa-form-control-value-font-weight: var(--wa-font-weight-body);
+  --wa-form-control-value-line-height: var(--wa-line-height-condensed);
+  --wa-form-control-hint-color: var(--wa-color-text-quiet);
+  --wa-form-control-hint-font-weight: var(--wa-font-weight-body);
+  --wa-form-control-hint-line-height: var(--wa-line-height-normal);
+  --wa-form-control-placeholder-color: light-dark(var(--wa-color-gray-50), var(--wa-color-gray-60));
+  --wa-form-control-required-content: '*';
+  --wa-form-control-required-content-color: var(--wa-color-text-normal);
+  --wa-form-control-required-content-offset: 0.1em;
+  --wa-form-control-padding-block: 0.75em;
+  --wa-form-control-padding-inline: 1em;
+
+  /* buttons: no squish, no lift */
+  --wa-button-transform-hover: none;
+  --wa-button-transform-active: none;
+
+  /* panels: hairline, square */
+  --wa-panel-border-style: var(--wa-border-style);
+  --wa-panel-border-width: var(--wa-border-width-s);
+  --wa-panel-border-radius: 0px;
+
+  /* tooltips: a white card with an ink hairline, no arrow */
+  --wa-tooltip-arrow-size: 0px;
+  --wa-tooltip-background-color: var(--wa-color-surface-raised);
+  --wa-tooltip-border-color: var(--wa-color-text-normal);
+  --wa-tooltip-border-style: var(--wa-border-style);
+  --wa-tooltip-border-width: var(--wa-border-width-s);
+  --wa-tooltip-border-radius: 0px;
+  --wa-tooltip-content-color: var(--wa-color-text-normal);
+  --wa-tooltip-font-size: var(--wa-font-size-s);
+  --wa-tooltip-line-height: var(--wa-line-height-normal);
+
+  /* ---- Tonk platform hooks --------------------------------------------- */
+  /* <tonk-prose> (the note editor) reads these into its shadow root, so notes
+     read in Charter under Gestalte headings without the space doing anything */
+  --tonk-prose-font: var(--wa-font-family-longform);
+  --tonk-prose-heading-font: var(--wa-font-family-heading);
+  --tonk-prose-mono: var(--wa-font-family-code);
+  --tonk-prose-radius: 0px;
+}
+
+/* =============================================================================
+   5 · COMPONENT TUNING
+   Custom properties inherit into shadow DOM, so a narrow re-declaration on the
+   host element fixes what one global token cannot express.
+============================================================================= */
+
+/* outlined and plain neutral buttons speak in full ink, not quiet gray
+   (quiet gray stays for inactive tabs, tags and icons, where it belongs) */
+wa-button {
+  --wa-color-neutral-on-quiet: var(--wa-color-text-normal);
+}
+
+/* badges are labels: small caps-style, tracked — the "START HERE" chip */
+wa-badge {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* the tab strip's track is the same hairline as every other rule */
+wa-tab-group {
+  --track-color: var(--wa-color-surface-border);
+}
+
+/* =============================================================================
+   6 · NATIVE LAYER
+   Web Awesome's native.css styles bare HTML from the tokens; the few things
+   below are what the tokens cannot say.
+============================================================================= */
+
+/* iOS zooms into a field under 16px and doesn't zoom back, so on touch a field
+   reads at 16px whatever the 14px base says */
+@media (pointer: coarse) {
+  wa-input, wa-textarea, wa-select, wa-combobox, wa-number-input,
+  :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) {
+    font-size: 16px;
+  }
+}
+
+/* the page ground is the lowered surface; panels and fields step up from it */
+:where(html) {
+  background-color: var(--wa-color-surface-lowered);
+}
+
+/* selection is an ink wash that works on any of the three surfaces */
+::selection {
+  background-color: color-mix(in srgb, var(--wa-color-text-normal) 18%, transparent);
+}
+
+/* Gestalte wants a touch of negative tracking at display sizes */
+:where(h1, h2, h3) {
+  letter-spacing: -0.015em;
+}
+
+/* reading text: wrap long-form content in .wa-prose (Web Awesome's own
+   long-form utility) and it reads in Charter at 16px with open leading,
+   under Gestalte headings. Body copy in UI stays in the system sans. */
+:where(.wa-prose) {
+  font-family: var(--wa-font-family-longform);
+  font-weight: var(--wa-font-weight-longform);
+  font-size: calc(var(--wa-font-size-m) * 1.1428);   /* 16px at the 14px base */
+  line-height: var(--wa-line-height-expanded);
+}
+:where(.wa-prose) :where(code, kbd, samp, pre) {
+  font-size: var(--wa-font-size-s);
+}
+
+/* code blocks are a lowered well framed by a hairline, not a rounded pill */
+:where(pre) {
+  border: var(--wa-border-width-s) var(--wa-border-style) var(--wa-color-surface-border);
+}
+
+/* The runtime still supplies the shared app sheet for platform components.
+   These page rules undo its chrome-only defaults inside a space. Authored
+   sheets follow this one, so a skin can replace any of them. */
+html { scrollbar-width: auto; }
+html::-webkit-scrollbar { width: auto; height: auto; display: block; }
+html, body { overscroll-behavior: auto; }
+body {
+  font-family: var(--wa-font-family-body);
+  background-color: var(--wa-color-surface-lowered);
+  color: var(--wa-color-text-normal);
+}
+
+/* Both prose editor implementations declare defaults on :host; inherited root
+   values alone cannot replace them. An outer host rule can, without touching
+   the editor's own styles or its authored per-instance overrides. */
+tonk-prose {
+  --tonk-prose-font: var(--wa-font-family-longform);
+  --tonk-prose-heading-font: var(--wa-font-family-heading);
+  --tonk-prose-mono: var(--wa-font-family-code);
+  --tonk-prose-font-size: calc(var(--wa-font-size-m) * 1.1428);
+  --tonk-prose-radius: 0px;
+}
+
+/* The old app sheet makes these hosts transparent for its dot-grid canvas. */
+wa-card:not([appearance="plain"]) {
+  background: var(--wa-color-surface-default);
+}

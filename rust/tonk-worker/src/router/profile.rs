@@ -2,7 +2,7 @@
 //! it owns.
 
 use ::axum::{Json, extract::State};
-use dialog_artifacts::Entity;
+use dialog_corpus::Entity;
 use dialog_query::{Output as _, Query, Term};
 use dialog_varsig::Did;
 use serde::{Deserialize, Serialize};
@@ -563,6 +563,9 @@ pub struct ProfileInfo {
     /// own self-replica.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub space: Vec<SpaceEntry>,
+    /// Listed spaces successfully transferred from the guest workspace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transferred: Vec<String>,
     /// The member's effective display name (override, else petname).
     /// Lets the shell read identity without going through a space branch.
     pub display_name: String,
@@ -672,8 +675,15 @@ pub async fn get_profile(
 
     let display_name = crate::router::profile_name::resolve_display_name(&tonk).await;
 
+    let receipts = tonk.transferred.lock().await;
+    let transferred = space
+        .iter()
+        .filter(|entry| receipts.contains(&entry.key))
+        .map(|entry| entry.key.clone())
+        .collect();
     Ok(Json(ProfileInfo {
         profile,
+        transferred,
         space,
         display_name,
     }))

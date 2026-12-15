@@ -1313,8 +1313,13 @@ mod tests {
         .call1(&JsValue::NULL, &host_bridge())
         .unwrap();
         let host = document().create_element("space-create").unwrap();
+        // The `new space` dialog in the phone bar; the sheet's line opens
+        // an inline row instead.
         let markup = PROFILE_LIBRARY
-            .split_once("<space-create class=\"header-new\">")
+            .split_once("<nav class=\"mobile-nav\"")
+            .unwrap()
+            .1
+            .split_once("<space-create>")
             .unwrap()
             .1
             .split_once("</space-create>")
@@ -1658,7 +1663,7 @@ mod tests {
             let _ = host.set_attribute(name, value);
         }
         host.set_inner_html(
-            r#"<button type="button" data-space-remove-open disabled>checking…</button><fake-dialog data-space-remove-dialog heading="confirm"><form id="remove-x" data-remove></form><button type="submit" data-space-remove-submit></button></fake-dialog>"#,
+            r#"<button type="button" data-space-remove-open disabled>checking…</button><fake-dialog role="group" data-space-remove-dialog aria-label="confirm"><form id="remove-x" data-remove></form><button type="submit" data-space-remove-submit></button></fake-dialog>"#,
         );
         document()
             .body()
@@ -1687,7 +1692,7 @@ mod tests {
             Some("delete-local"),
             "a space founded here with no provider is deleted locally",
         );
-        assert_eq!(text_of(&local, "[data-space-remove-open]"), "delete");
+        assert_eq!(text_of(&local, "[data-space-remove-open]"), "delete space");
         assert!(
             local
                 .query_selector("[data-space-remove-open][disabled]")
@@ -1707,7 +1712,7 @@ mod tests {
             Some("leave"),
             "a space another account provides is left",
         );
-        assert_eq!(text_of(&invited, "[data-space-remove-open]"), "leave");
+        assert_eq!(text_of(&invited, "[data-space-remove-open]"), "leave space");
 
         let hosted = space_remove_host(&[
             ("data-space-name", "mine"),
@@ -1770,7 +1775,7 @@ mod tests {
 
         assert_eq!(shown.length(), 1, "the opener shows the row's dialog");
         assert_eq!(
-            dialog.get_attribute("heading").as_deref(),
+            dialog.get_attribute("aria-label").as_deref(),
             Some("confirm leaving space"),
             "the dialog is prepared for the row's verb",
         );
@@ -1814,7 +1819,7 @@ mod tests {
         fire(form.unchecked_ref(), "submit");
         assert!(host.has_attribute("busy"));
         assert_eq!(form.get_attribute("aria-busy").as_deref(), Some("true"));
-        assert_eq!(text_of(&host, "[data-space-remove-submit]"), "leaving…");
+        assert_eq!(text_of(&host, "[data-space-remove-submit]"), "leaving");
         assert!(
             host.query_selector("[data-space-remove-submit][disabled]")
                 .unwrap()
@@ -1856,7 +1861,7 @@ mod tests {
         );
         host.set_attribute("data-space-founded", "1").unwrap();
         fire(form.unchecked_ref(), "submit");
-        assert_eq!(text_of(&host, "[data-space-remove-submit]"), "deleting…");
+        assert_eq!(text_of(&host, "[data-space-remove-submit]"), "deleting");
         settle_until(|| claims.length() == 2).await;
         finish
             .call2(&fixture, &"removed".into(), &"".into())
@@ -2048,7 +2053,7 @@ mod tests {
         set_context(&[("origin", "https://tonk.test"), ("path", "/account")]);
         // The bar beside the panel carries the link display the door reads.
         let bar = document().create_element("nav").expect("bar");
-        bar.set_class_name("hubbar");
+        bar.set_class_name("hub-top");
         bar.set_inner_html(
             r#"<a data-account-trigger><span data-account-link data-state="loading"></span></a>"#,
         );
@@ -2091,7 +2096,7 @@ mod tests {
             ("search", "?via"),
         ]);
         let bar = document().create_element("nav").expect("bar");
-        bar.set_class_name("hubbar");
+        bar.set_class_name("hub-top");
         bar.set_inner_html(
             r#"<a data-account-trigger><span data-account-link data-state="loading"></span></a>"#,
         );
@@ -2164,7 +2169,7 @@ mod tests {
             ("search", ""),
         ]);
         let bar = document().create_element("nav").expect("bar");
-        bar.set_class_name("hubbar");
+        bar.set_class_name("hub-top");
         bar.set_inner_html(
             r#"<a data-account-trigger><span data-account-link data-state="loading"></span></a>"#,
         );
@@ -2296,17 +2301,17 @@ mod tests {
         bar.remove();
     }
 
-    /// A bare settings page with no account here goes to the account
-    /// page, where signing up happens, instead of raising the ceremony.
+    /// A bare settings page with no account here (just signed out, say)
+    /// goes back to your spaces, and never raises the ceremony itself.
     #[dialog_common::test]
-    async fn it_sends_an_unlinked_settings_page_to_the_account_page() {
+    async fn it_sends_an_unlinked_settings_page_back_to_the_spaces() {
         install_fake_host();
         install();
         let registers = record_bridge_calls("register");
         let navigations = record_bridge_calls("navigate");
         set_context(&[("origin", "https://tonk.test"), ("path", "/settings")]);
         let bar = document().create_element("nav").expect("bar");
-        bar.set_class_name("hubbar");
+        bar.set_class_name("hub-top");
         bar.set_inner_html(
             r#"<a data-account-trigger><span data-account-link data-state="loading"></span></a>"#,
         );
@@ -2325,10 +2330,7 @@ mod tests {
             .expect("the link display");
         let _ = registration.set_attribute("data-state", "empty");
         settle_until(|| navigations.length() > before).await;
-        assert_eq!(
-            navigations.get(before).as_string().as_deref(),
-            Some("/account")
-        );
+        assert_eq!(navigations.get(before).as_string().as_deref(), Some("/"));
         assert_eq!(
             registers.length(),
             registered,
@@ -2349,7 +2351,7 @@ mod tests {
         let calls = record_bridge_calls("register");
         set_context(&[("origin", "https://tonk.test"), ("path", "/account")]);
         let bar = document().create_element("nav").expect("bar");
-        bar.set_class_name("hubbar");
+        bar.set_class_name("hub-top");
         bar.set_inner_html(
             r#"<a data-account-trigger><span data-account-link data-state="empty"></span></a>"#,
         );
@@ -2478,7 +2480,7 @@ mod tests {
         assert_eq!(
             navigations.get(0).as_string().as_deref(),
             Some(
-                "http://127.0.0.1:4321/#deny=declined+in+the+browser&redirect=https%3A%2F%2Ftonk.test%2Fsettings"
+                "http://127.0.0.1:4321/#deny=declined+in+the+browser&redirect=https%3A%2F%2Ftonk.test%2Fsettings%2Flink"
             ),
             "declining answers the terminal on its callback and returns here"
         );
@@ -2513,16 +2515,10 @@ mod tests {
         settle_until(|| defined("account-settings")).await;
         settle_briefly().await;
 
-        assert_eq!(
-            text_of(&host, "[data-link-heading]"),
-            "connect to your Tonk account"
-        );
+        // The task page's title and note are its markup's own words; the
+        // pane fills in only what the request names.
         assert_eq!(text_of(&host, "[data-link-name]"), "tonk.host");
         assert_eq!(text_of(&host, "[data-link-account]"), "person@example.com");
-        assert_eq!(
-            text_of(&host, "[data-link-explanation]"),
-            "approving gives this connection the same access to your account as this browser: every space, on every device. only approve if you started this connection yourself."
-        );
 
         let decline = host
             .query_selector("[data-link-decline]")
@@ -2533,7 +2529,7 @@ mod tests {
         assert_eq!(
             navigations.get(0).as_string().as_deref(),
             Some(
-                "https://tonk.host/settings/link?via=https%3A%2F%2Ftonk.test&request=r1#deny=declined+in+the+browser&redirect=https%3A%2F%2Ftonk.test%2Fsettings"
+                "https://tonk.host/settings/link?via=https%3A%2F%2Ftonk.test&request=r1#deny=declined+in+the+browser&redirect=https%3A%2F%2Ftonk.test%2Fsettings%2Flink"
             ),
             "declining answers the page on its callback, keeping the request it named"
         );
@@ -2645,10 +2641,12 @@ mod tests {
         ]);
     }
 
-    /// Deleting is armed by the exact phrase, and what it deletes is
-    /// counted off the owned-space rows the view renders.
+    /// Deleting asks first, in place: `delete account` steps aside, the
+    /// question opens with focus on `keep account`, and the sentence counts
+    /// what goes off the owned-space rows the view renders. `keep account`
+    /// closes the question and puts `delete account` back.
     #[dialog_common::test]
-    async fn it_arms_the_deletion_on_the_exact_phrase_from_the_library() {
+    async fn it_asks_in_place_before_deleting_from_the_library() {
         set_context(&[
             ("origin", "https://tonk.test"),
             ("path", "/settings"),
@@ -2656,7 +2654,7 @@ mod tests {
             ("hash", ""),
         ]);
         let host = account_settings(
-            r#"<div class="pane" data-pane="account"><button type="button" data-delete-account-open>delete</button><div data-delete-account-dialog><span data-delete-scope>loading</span><span data-delete-owned hidden><span data-owned-space><span data-space-name>Welcome</span></span><span data-owned-space><span data-space-name>Doomed Garden</span></span></span><label>type <b data-delete-confirm-label>delete account</b></label><input data-delete-confirm type="text"><button type="button" data-delete-account-submit data-email="owner@example.com" disabled>delete</button></div></div><p data-ceremony-status hidden></p>"#,
+            r#"<div class="pane" data-pane="account"><input data-settings-name value="Alex"><p data-delete-scope>loading</p><span data-delete-owned hidden><span data-owned-space>Welcome</span><span data-owned-space>Doomed Garden</span></span><button type="button" data-delete-account-open>delete account</button><div class="hub-ask" data-delete-ask hidden><p>Delete your account? This can’t be undone.</p><button type="button" data-ask-keep>keep account</button><button type="button" data-delete-account-submit data-email="owner@example.com">delete with passkey</button></div></div><p data-ceremony-status hidden></p>"#,
         );
         settle_until(|| defined("account-settings")).await;
         settle_briefly().await;
@@ -2669,37 +2667,34 @@ mod tests {
         settle_briefly().await;
         assert_eq!(
             text_of(&host, "[data-delete-scope]"),
-            "2 owned hosted spaces will be deleted: Welcome, Doomed Garden. Spaces you joined are left intact."
+            "Deletes Alex, the 2 spaces you own."
         );
+        let ask = host
+            .query_selector("[data-delete-ask]")
+            .expect("query")
+            .expect("the ask");
+        assert!(!ask.has_attribute("hidden"), "the question opens in place");
+        assert!(opener.has_attribute("hidden"), "delete account steps aside");
         let submit = host
             .query_selector("[data-delete-account-submit]")
             .expect("query")
             .expect("the submit");
         assert!(
-            submit.has_attribute("disabled"),
-            "nothing typed, nothing armed"
+            !submit.has_attribute("disabled"),
+            "the address is on it, so the answer is ready"
         );
 
-        let field: web_sys::HtmlInputElement = host
-            .query_selector("[data-delete-confirm]")
+        let keep = host
+            .query_selector("[data-ask-keep]")
             .expect("query")
-            .expect("the field")
-            .unchecked_into();
-        field.set_value("delete");
-        fire(&field, "input");
+            .expect("the safe answer");
+        fire(&keep, "click");
         settle_briefly().await;
         assert!(
-            submit.has_attribute("disabled"),
-            "a partial phrase does not arm"
+            ask.has_attribute("hidden"),
+            "keep account closes the question"
         );
-
-        field.set_value("delete account");
-        fire(&field, "input");
-        settle_until(|| !submit.has_attribute("disabled")).await;
-        assert!(
-            !submit.has_attribute("disabled"),
-            "the exact phrase arms the submit"
-        );
+        assert!(!opener.has_attribute("hidden"), "delete account comes back");
     }
 
     /// The ceremony row is worded for the person, and a terminal state
@@ -2713,7 +2708,7 @@ mod tests {
             ("hash", ""),
         ]);
         let host = account_settings(
-            r#"<div class="pane" data-pane="account"></div><p data-ceremony-status hidden></p><span data-rows></span>"#,
+            r#"<div class="pane" data-pane="account"></div><p data-ceremony-status hidden></p><span data-rows></span><section data-account-sheet><h2 data-account-line>account settings</h2><span data-account-receipt hidden></span><button data-account-retry hidden>try again</button><button type="button" data-add-passkey>add a passkey</button></section>"#,
         );
         settle_until(|| defined("account-settings")).await;
         settle_briefly().await;
@@ -2735,12 +2730,12 @@ mod tests {
         assert_eq!(text_of(&host, "[data-ceremony-status]"), "");
 
         rows.set_inner_html(
-            r#"<span data-ceremony-row data-of="state:ceremony" data-ceremony="add-passkey" data-ceremony-state="pending-ceremony" data-ceremony-detail="" hidden></span>"#,
+            r#"<span data-ceremony-row data-of="state:ceremony" data-ceremony="sign-in-via" data-ceremony-state="pending-ceremony" data-ceremony-detail="" hidden></span>"#,
         );
         settle_until(|| !status.has_attribute("hidden")).await;
         assert_eq!(
             text_of(&host, "[data-ceremony-status]"),
-            "Adding the passkey: waiting for passkey\u{2026}"
+            "Signing in: waiting for passkey\u{2026}"
         );
         assert_eq!(
             host.get_attribute("data-ceremony-state").as_deref(),
@@ -2748,12 +2743,12 @@ mod tests {
         );
 
         rows.set_inner_html(
-            r#"<span data-ceremony-row data-of="state:ceremony" data-ceremony="add-passkey" data-ceremony-state="refused" data-ceremony-detail="no passkey" hidden></span>"#,
+            r#"<span data-ceremony-row data-of="state:ceremony" data-ceremony="sign-in-via" data-ceremony-state="refused" data-ceremony-detail="no passkey" hidden></span>"#,
         );
         settle_until(|| text_of(&host, "[data-ceremony-status]").contains("did not finish")).await;
         assert_eq!(
             text_of(&host, "[data-ceremony-status]"),
-            "Adding the passkey did not finish: no passkey"
+            "Signing in did not finish: no passkey"
         );
 
         // The cluster closing clears a transient line, not a verdict.
@@ -2761,8 +2756,368 @@ mod tests {
         settle_briefly().await;
         assert_eq!(
             text_of(&host, "[data-ceremony-status]"),
-            "Adding the passkey did not finish: no passkey",
+            "Signing in did not finish: no passkey",
             "a refusal stays on screen after the cluster closes"
         );
+
+        // Adding a passkey waits on its own button and answers in the
+        // sheet's line, in the mock's words, with try again.
+        let add = host
+            .query_selector("[data-add-passkey]")
+            .expect("query")
+            .expect("the add button");
+        // A row left from before a reload says nothing: the add it was
+        // waiting on is over.
+        rows.set_inner_html(
+            r#"<span data-ceremony-row data-of="state:ceremony" data-ceremony="add-passkey" data-ceremony-state="pending-ceremony" data-ceremony-detail="" hidden></span>"#,
+        );
+        settle_briefly().await;
+        assert!(
+            add.get_attribute("aria-disabled").is_none(),
+            "a pending add from before this page holds nothing"
+        );
+        add.dyn_ref::<web_sys::HtmlElement>()
+            .expect("a button")
+            .click();
+        rows.set_inner_html(
+            r#"<span data-ceremony-row data-of="state:ceremony" data-ceremony="add-passkey" data-ceremony-state="pending-ceremony" data-ceremony-detail="" hidden></span>"#,
+        );
+        settle_until(|| add.get_attribute("aria-disabled").as_deref() == Some("true")).await;
+        assert!(
+            status.has_attribute("hidden"),
+            "adding a passkey says nothing on the ground between the sheets"
+        );
+        rows.set_inner_html(
+            r#"<span data-ceremony-row data-of="state:ceremony" data-ceremony="add-passkey" data-ceremony-state="failed" data-ceremony-detail="cancelled" hidden></span>"#,
+        );
+        settle_until(|| text_of(&host, "[data-account-receipt]").contains("cancelled")).await;
+        assert_eq!(
+            text_of(&host, "[data-account-receipt]"),
+            "The passkey prompt was cancelled, so nothing was added."
+        );
+        let retry = host
+            .query_selector("[data-account-retry]")
+            .expect("query")
+            .expect("try again");
+        assert!(!retry.has_attribute("hidden"), "try again is offered");
+        assert!(
+            add.get_attribute("aria-disabled").is_none(),
+            "the button answers again"
+        );
+    }
+
+    const NOTEBOOK_LIBRARY: &str = include_str!("../../tonk-core/assets/library/notebook.yaml");
+
+    /// A `<notebook-save>` from the notebook library, wrapped around a
+    /// stand-in notebook whose `<tonk-prose>` editor shows `markdown`.
+    ///
+    /// The stand-in carries only what the element reads: a `<tonk-prose>`
+    /// inside a `<tonk-notebook>`, with the editor's live text as its
+    /// `value` property. Returns the element and the editor.
+    async fn notebook_save(markdown: &str) -> (Element, Element) {
+        define_from_library(NOTEBOOK_LIBRARY, "notebook-save");
+        let host = render("notebook-save").await;
+        settle_until(|| {
+            Reflect::get(&host, &"__keydown".into()).is_ok_and(|listener| listener.is_function())
+        })
+        .await;
+        assert!(
+            defined("notebook-save"),
+            "the library definition of <notebook-save> was never installed"
+        );
+        host.set_inner_html("<tonk-notebook><tonk-prose></tonk-prose></tonk-notebook>");
+        let prose = host
+            .query_selector("tonk-prose")
+            .expect("query")
+            .expect("the editor");
+        let _ = Reflect::set(&prose, &"value".into(), &markdown.into());
+        (host, prose)
+    }
+
+    /// Press S with a modifier on `target`, and say whether the press was
+    /// claimed (`defaultPrevented`). `platform` picks the platform's own
+    /// save modifier (Cmd on macOS, Ctrl elsewhere); `false` picks the
+    /// other one. `shift` adds Shift.
+    fn press_s(target: &Element, platform: bool, shift: bool) -> bool {
+        let press = js_sys::Function::new_with_args(
+            "target, platform, shift",
+            "const name = navigator.userAgentData?.platform || navigator.platform || '';
+             const mac = /mac|iphone|ipad|ipod/i.test(name);
+             const meta = platform === mac;
+             const event = new KeyboardEvent('keydown', {
+               key: 's', metaKey: meta, ctrlKey: !meta, shiftKey: shift,
+               bubbles: true, cancelable: true, composed: true,
+             });
+             target.dispatchEvent(event);
+             return event.defaultPrevented;",
+        );
+        press
+            .call3(&JsValue::NULL, target, &platform.into(), &shift.into())
+            .expect("press")
+            .is_truthy()
+    }
+
+    /// Replace `window.showSaveFilePicker` with a recorder that accepts
+    /// every save, and return the list of saves it has seen: each the
+    /// `suggestedName`, the accepted extensions, and the text written.
+    fn accept_picker() -> js_sys::Array {
+        js_sys::Function::new_no_args(
+            "const saves = [];
+             window.showSaveFilePicker = async (options) => {
+               const save = {
+                 name: options.suggestedName,
+                 accept: Object.values(options.types?.[0]?.accept ?? {}).flat().join(','),
+                 text: null,
+                 closed: false,
+               };
+               saves.push(save);
+               return {
+                 name: options.suggestedName,
+                 createWritable: async () => ({
+                   write: async (blob) => { save.text = await blob.text(); },
+                   close: async () => { save.closed = true; },
+                 }),
+               };
+             };
+             return saves;",
+        )
+        .call0(&JsValue::NULL)
+        .expect("install picker")
+        .unchecked_into()
+    }
+
+    /// Replace `window.showSaveFilePicker` with one that refuses with a
+    /// `DOMException` named `name`: `AbortError` is the person cancelling,
+    /// `SecurityError` a frame the picker is not allowed in. An empty name
+    /// removes the picker, as in a browser that has none.
+    fn refuse_picker(name: &str) {
+        js_sys::Function::new_with_args(
+            "name",
+            "window.showSaveFilePicker = name
+               ? async () => { throw new DOMException('refused', name); }
+               : undefined;",
+        )
+        .call1(&JsValue::NULL, &name.into())
+        .expect("install picker");
+    }
+
+    /// Catch every `<a download>` clicked from now on, before the browser
+    /// acts on it, and return the downloads: each the file name, the text
+    /// its Blob URL holds, and whether the link was in the document.
+    ///
+    /// The element clicks a DETACHED link (a guest relays clicks on links in
+    /// its document as navigation), so the click is caught on the anchor's
+    /// own `click`, not by a listener somewhere up a tree it is not in.
+    fn catch_downloads() -> js_sys::Array {
+        js_sys::Function::new_no_args(
+            "const downloads = [];
+             const native = HTMLAnchorElement.prototype.__nativeClick
+               ??= HTMLAnchorElement.prototype.click;
+             HTMLAnchorElement.prototype.click = function () {
+               if (!this.download) return native.call(this);
+               const download = { name: this.download, text: null, attached: this.isConnected };
+               downloads.push(download);
+               fetch(this.href).then((r) => r.text()).then((text) => { download.text = text; });
+             };
+             return downloads;",
+        )
+        .call0(&JsValue::NULL)
+        .expect("catch downloads")
+        .unchecked_into()
+    }
+
+    /// Whether the `index`th download was clicked from inside the document.
+    fn attached(list: &js_sys::Array, index: u32) -> bool {
+        Reflect::get(&list.get(index), &"attached".into()).is_ok_and(|value| value.is_truthy())
+    }
+
+    /// A string field of the `index`th entry of `list`.
+    fn entry(list: &js_sys::Array, index: u32, field: &str) -> Option<String> {
+        Reflect::get(&list.get(index), &field.into())
+            .ok()
+            .and_then(|value| value.as_string())
+    }
+
+    /// The element's `fileName` method applied to `markdown`.
+    fn file_name(host: &Element, markdown: &str) -> String {
+        let method: js_sys::Function = Reflect::get(host, &"fileName".into())
+            .expect("fileName")
+            .dyn_into()
+            .expect("fileName is a method");
+        method
+            .call1(host, &markdown.into())
+            .expect("call fileName")
+            .as_string()
+            .expect("a file name")
+    }
+
+    /// The suggested file name is the notebook's leading heading, made
+    /// safe to write on the common file systems, and `notebook.md` when
+    /// there is no usable heading.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    async fn it_names_the_saved_file_from_the_notebook_heading_from_the_library() {
+        let (host, _) = notebook_save("").await;
+        let cases = [
+            ("# Plans for Q3\n\nThe body.", "Plans for Q3.md"),
+            ("\n\n  ## Closing hashes ##\nbody", "Closing hashes.md"),
+            ("###### Six is a heading", "Six is a heading.md"),
+            ("####### Seven is not", "notebook.md"),
+            ("A paragraph first\n# Late heading", "notebook.md"),
+            ("", "notebook.md"),
+            ("#", "notebook.md"),
+            ("# a/b: c*d?", "a b c d.md"),
+            (
+                "# <tag> \"quoted\" back\\slash|pipe",
+                "tag quoted back slash pipe.md",
+            ),
+            ("# tab\there", "tab here.md"),
+            ("# ..hidden..", "hidden.md"),
+            ("# ///", "notebook.md"),
+            ("# CON", "CON_.md"),
+            ("# com1", "com1_.md"),
+            ("# Café — notes", "Café — notes.md"),
+        ];
+        for (markdown, expected) in cases {
+            assert_eq!(file_name(&host, markdown), expected, "for {markdown:?}");
+        }
+        assert_eq!(
+            file_name(&host, &format!("# {}", "a".repeat(200))),
+            format!("{}.md", "a".repeat(120)),
+            "a long heading is cut to 120 characters"
+        );
+    }
+
+    /// The save chord writes the editor's live text, exactly as shown,
+    /// including an edit not yet committed, through the picker, under the
+    /// heading's name. Only the platform's own modifier saves.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    async fn it_saves_the_editors_live_markdown_on_the_save_chord_from_the_library() {
+        let shown = "# Plans\n\nFirst paragraph.\n\n```dialog-yaml\nconcept:\n```\n";
+        let (_host, prose) = notebook_save(shown).await;
+        let saves = accept_picker();
+
+        assert!(press_s(&prose, true, false), "the save chord is claimed");
+        settle_until(|| entry(&saves, 0, "text").is_some()).await;
+        assert_eq!(saves.length(), 1, "one press, one save");
+        assert_eq!(entry(&saves, 0, "name").as_deref(), Some("Plans.md"));
+        assert_eq!(entry(&saves, 0, "accept").as_deref(), Some(".md"));
+        assert_eq!(
+            entry(&saves, 0, "text").as_deref(),
+            Some(shown),
+            "the file holds the editor's text exactly"
+        );
+        settle_until(|| Reflect::get(&saves.get(0), &"closed".into()).is_ok_and(|v| v.is_truthy()))
+            .await;
+        assert!(
+            Reflect::get(&saves.get(0), &"closed".into())
+                .expect("closed")
+                .is_truthy(),
+            "the file is closed, so the write lands"
+        );
+
+        // Typing that has not been committed is in the editor's `value`
+        // and nowhere else; the save reads it at the press.
+        let edited = "# Plans, revised\n\nTyped but not committed.";
+        let _ = Reflect::set(&prose, &"value".into(), &edited.into());
+        assert!(press_s(&prose, true, false));
+        settle_until(|| entry(&saves, 1, "text").is_some()).await;
+        assert_eq!(
+            entry(&saves, 1, "name").as_deref(),
+            Some("Plans, revised.md")
+        );
+        assert_eq!(entry(&saves, 1, "text").as_deref(), Some(edited));
+
+        assert!(
+            !press_s(&prose, false, false),
+            "the other platform's modifier is not the save chord"
+        );
+        assert!(
+            !press_s(&prose, true, true),
+            "Shift turns it into a different chord"
+        );
+        settle_briefly().await;
+        assert_eq!(saves.length(), 2, "neither of those saved");
+    }
+
+    /// Without a usable picker (none at all, or one the frame is refused,
+    /// as the sandboxed guest is) the save is a download of the same text
+    /// under the same name, from a link that is not in the document, where
+    /// the guest's link relay would take the click for navigation.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    async fn it_downloads_the_markdown_when_the_picker_is_unavailable_from_the_library() {
+        let shown = "# Field notes\n\nStill typing";
+        let (host, prose) = notebook_save(shown).await;
+        let downloads = catch_downloads();
+
+        refuse_picker("");
+        assert!(press_s(&prose, true, false));
+        settle_until(|| entry(&downloads, 0, "text").is_some()).await;
+        assert_eq!(
+            entry(&downloads, 0, "name").as_deref(),
+            Some("Field notes.md")
+        );
+        assert_eq!(entry(&downloads, 0, "text").as_deref(), Some(shown));
+        assert!(!attached(&downloads, 0), "the link is clicked detached");
+
+        refuse_picker("SecurityError");
+        assert!(press_s(&prose, true, false));
+        settle_until(|| entry(&downloads, 1, "text").is_some()).await;
+        assert_eq!(
+            entry(&downloads, 1, "name").as_deref(),
+            Some("Field notes.md")
+        );
+        assert_eq!(entry(&downloads, 1, "text").as_deref(), Some(shown));
+        assert!(!attached(&downloads, 1));
+        assert!(
+            host.query_selector("a").expect("query").is_none(),
+            "no link is left in the notebook"
+        );
+    }
+
+    /// Cancelling the picker is the person's choice: nothing is saved and
+    /// no download follows.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    async fn it_saves_nothing_when_the_picker_is_cancelled_from_the_library() {
+        let (_host, prose) = notebook_save("# Kept to myself").await;
+        let downloads = catch_downloads();
+        refuse_picker("AbortError");
+        assert!(press_s(&prose, true, false), "the chord is still claimed");
+        settle_briefly().await;
+        assert_eq!(downloads.length(), 0, "a cancel downloads nothing");
+    }
+
+    /// The chord is the notebook's only while the key reaches it: a press
+    /// elsewhere on the page keeps the browser's own behaviour, and a press
+    /// something inside already handled is left to that handler.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    async fn it_leaves_the_save_chord_alone_outside_the_notebook_from_the_library() {
+        let (_host, prose) = notebook_save("# Mine").await;
+        let saves = accept_picker();
+
+        let outside = document().create_element("textarea").expect("textarea");
+        document()
+            .body()
+            .expect("body")
+            .append_child(&outside)
+            .expect("attach");
+        assert!(
+            !press_s(&outside, true, false),
+            "a press outside the notebook is not claimed"
+        );
+
+        let claim = Closure::<dyn FnMut(web_sys::Event)>::new(|event: web_sys::Event| {
+            event.prevent_default();
+        });
+        let _ = prose.add_event_listener_with_callback("keydown", claim.as_ref().unchecked_ref());
+        assert!(press_s(&prose, true, false), "the inner handler claimed it");
+        settle_briefly().await;
+        assert_eq!(
+            saves.length(),
+            0,
+            "neither press saved: one was outside, one was the editor's"
+        );
+        let _ =
+            prose.remove_event_listener_with_callback("keydown", claim.as_ref().unchecked_ref());
+        outside.remove();
     }
 }

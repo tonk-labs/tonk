@@ -268,7 +268,7 @@ mod tests {
         assert!(
             !iframe_of(&normal)
                 .srcdoc()
-                .contains("tonk-fab{display:none!important}")
+                .contains("tonk-fab,space-line{display:none!important}")
         );
         normal.remove();
 
@@ -280,7 +280,9 @@ mod tests {
         let srcdoc = iframe_of(&host).srcdoc();
         assert!(srcdoc.contains("window.__tonkHideFab=true"));
         assert!(
-            srcdoc.find("tonk-fab{display:none!important}").unwrap()
+            srcdoc
+                .find("tonk-fab,space-line{display:none!important}")
+                .unwrap()
                 < srcdoc.find("<tonk-fab>").unwrap()
         );
         // Rebuilding the guest preserves the mount-time flag.
@@ -289,7 +291,7 @@ mod tests {
         assert!(
             iframe_of(&host)
                 .srcdoc()
-                .contains("tonk-fab{display:none!important}")
+                .contains("tonk-fab,space-line{display:none!important}")
         );
         host.remove();
     }
@@ -305,7 +307,7 @@ mod tests {
         js_sys::Reflect::set(&win, &key, &previous).unwrap();
         host.remove();
         assert!(srcdoc.contains("window.__tonkHideFab=true"));
-        assert!(srcdoc.contains("tonk-fab{display:none!important}"));
+        assert!(srcdoc.contains("tonk-fab,space-line{display:none!important}"));
     }
 
     /// Styling a guest is the EMBEDDER's call, so a `<style>` nested in the

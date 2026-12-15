@@ -94,7 +94,7 @@ pub use navigate::{navigate_to, reload_page, request_contained_task, request_reg
 #[cfg(target_arch = "wasm32")]
 mod open;
 #[cfg(target_arch = "wasm32")]
-pub use open::open_external;
+pub use open::{HUB_TAB, name_hub_tab, open_external, open_hub, open_isolated};
 #[cfg(target_arch = "wasm32")]
 mod title;
 #[cfg(target_arch = "wasm32")]
@@ -117,6 +117,9 @@ mod registry;
 pub mod space_origin;
 #[cfg(target_arch = "wasm32")]
 pub mod sse;
+// Upstream subscription streams shared by identical subscriptions.
+#[cfg(target_arch = "wasm32")]
+mod stream;
 #[cfg(target_arch = "wasm32")]
 mod url;
 

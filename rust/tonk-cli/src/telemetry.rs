@@ -44,7 +44,7 @@ impl Default for Settings {
 /// Path to `telemetry.json`. `TONK_TELEMETRY_STATE` overrides the
 /// directory so tests can isolate state.
 pub fn state_path() -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("TONK_TELEMETRY_STATE") {
+    if let Ok(dir) = crate::invocation::var("TONK_TELEMETRY_STATE") {
         return Some(PathBuf::from(dir).join("telemetry.json"));
     }
     Some(dirs::data_dir()?.join("tonk").join("telemetry.json"))
@@ -194,6 +194,25 @@ struct ProductAttempt {
     attempt_id: String,
 }
 
+/// The profile's analytics id, opened once per process: a daemon runs many
+/// commands for one profile.
+async fn distinct_id() -> String {
+    static DISTINCT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    if let Some(id) = DISTINCT.lock().expect("telemetry id lock").clone() {
+        return id;
+    }
+    let id = if crate::identity::exists() {
+        match crate::identity::open().await {
+            Ok(profile) => tonk_analytics::distinct_id(profile.did().as_ref()),
+            Err(_) => return "tonk:anonymous".to_owned(),
+        }
+    } else {
+        return "tonk:anonymous".to_owned();
+    };
+    *DISTINCT.lock().expect("telemetry id lock") = Some(id.clone());
+    id
+}
+
 /// Start recording one invocation. Returns `None` (skip everything)
 /// when telemetry is off, opted out via env, or there's no API key.
 /// Prints the first-run notice exactly once.
@@ -202,18 +221,25 @@ pub async fn begin(command: &'static str, subcommand: Option<&'static str>) -> O
     if !settings.enabled {
         return None;
     }
-    let distinct = if crate::identity::exists() {
-        match crate::identity::open().await {
-            Ok(profile) => tonk_analytics::distinct_id(profile.did().as_ref()),
-            Err(_) => "tonk:anonymous".to_owned(),
-        }
-    } else {
-        "tonk:anonymous".to_owned()
-    };
-    let mut client = tonk_analytics::native::Client::from_env(distinct, true);
-    if !client.is_enabled() {
+    // Opted out in the environment, or no key to send with: decided before
+    // the profile is opened, which costs more than the command itself.
+    if tonk_analytics::env_opt_out(|key| crate::invocation::var(key).ok()) {
         return None;
     }
+    let api_key = crate::invocation::var("TONK_POSTHOG_KEY")
+        .ok()
+        .filter(|key| !key.is_empty())
+        .or_else(tonk_analytics::api_key)?;
+    let host = ["TONK_POSTHOG_ENDPOINT", "TONK_POSTHOG_HOST"]
+        .into_iter()
+        .find_map(|name| {
+            crate::invocation::var(name)
+                .ok()
+                .filter(|host| !host.is_empty())
+        })
+        .unwrap_or_else(tonk_analytics::host);
+    let distinct = distinct_id().await;
+    let mut client = tonk_analytics::native::Client::new(host, api_key, distinct);
     if !settings.notice_shown {
         eprintln!("{NOTICE}");
         let _ = store(&Settings {

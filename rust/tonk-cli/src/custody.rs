@@ -97,11 +97,13 @@ where
             open_local_account_branch(profile, operator)
                 .await
                 .map_err(|error| format!("open: {error:#}"))?
-                .transaction()
-                .retract(principal)
-                .retract(message)
-                .commit()
-                .publish()
+                .transact(|transaction| {
+                    std::future::ready(Ok::<_, dialog_repository::CommitError>(
+                        transaction
+                            .retract(principal.clone())
+                            .retract(message.clone()),
+                    ))
+                })
                 .perform(operator)
                 .await
                 .map(|_| ())
@@ -281,6 +283,8 @@ pub async fn rotate_from_onboarding(
             Some(branch) => branch,
             None => open_local_account_branch(&profile, &operator).await?,
         };
+    // The custody rows are retracted from this branch as each key moves.
+    let _turn = crate::account_state::account_turn(&profile, store, branch.name()).await?;
     // Bound as references OUTSIDE the closure: each `async move` block
     // it produces captures a copy of the reference, so the closure can run
     // once per seed without consuming the values.

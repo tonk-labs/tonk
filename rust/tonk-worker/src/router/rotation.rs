@@ -454,6 +454,7 @@ async fn settle_space(
     if let Err(error) = super::customer::provision_or_defer(tonk, subject, &chain, None).await {
         log!("{subject}: provisioning skipped: {error}");
     }
+    tonk.transferred.lock().await.insert(subject.to_string());
     Ok(())
 }
 
@@ -503,6 +504,7 @@ async fn settle_membership(
     replace_retained_membership(tonk, &space, &prefix, &chain).await?;
     install_prefix(tonk, &space, &chain).await?;
     migrate_membership_rows(tonk, &space, onboarding, root).await?;
+    tonk.transferred.lock().await.insert(space.to_string());
     Ok(())
 }
 
@@ -977,11 +979,11 @@ async fn issued_link_entities(
     tonk: &TonkState,
     branch: &dialog_repository::Branch,
     issuer: &Did,
-) -> Result<Vec<dialog_artifacts::Entity>, TonkWorkerError> {
-    use dialog_artifacts::{ArtifactSelector, Value};
+) -> Result<Vec<dialog_corpus::Entity>, TonkWorkerError> {
+    use dialog_corpus::{Selector, Value};
     use futures_util::StreamExt as _;
 
-    let selector = ArtifactSelector::new()
+    let selector = Selector::new()
         .the(
             dialog_repository::DELEGATION_ISSUER
                 .parse()
@@ -1003,7 +1005,7 @@ async fn issued_link_entities(
         let bytes = fact.of_bytes().map_err(|error| {
             TonkWorkerError::Internal(format!("read an issued grant's entity: {error}"))
         })?;
-        let entity: dialog_artifacts::Entity =
+        let entity: dialog_corpus::Entity =
             String::from_utf8_lossy(&bytes).parse().map_err(|error| {
                 TonkWorkerError::Internal(format!("parse an issued grant's entity: {error:?}"))
             })?;
@@ -1034,7 +1036,7 @@ mod tests {
         repo: &str,
         audience: &Did,
     ) -> usize {
-        use dialog_artifacts::{ArtifactSelector, Value};
+        use dialog_corpus::{Selector, Value};
         use futures_util::StreamExt as _;
 
         let tonk = state.read().await;
@@ -1045,7 +1047,7 @@ mod tests {
             .acquire(&tonk.operator)
             .await
             .expect("the content branch opens");
-        let selector = ArtifactSelector::new()
+        let selector = Selector::new()
             .the(
                 dialog_repository::DELEGATION_AUDIENCE
                     .parse()
@@ -1085,6 +1087,12 @@ mod tests {
         let root_did = persist_test_root(&tonk).await;
         rotate_from_onboarding(&tonk).await;
 
+        assert_eq!(
+            *tonk.transferred.lock().await,
+            [created.to_string(), joined.to_string()]
+                .into_iter()
+                .collect()
+        );
         for subject in [&created, &joined] {
             let prefix = super::super::repository::space_root_prefix(&tonk, subject)
                 .await
@@ -1237,6 +1245,9 @@ mod tests {
             "the account's branch knows nothing of the space yet"
         );
         carry_from(&guard, &workspace).await;
+        let receipts = guard.transferred.lock().await.clone();
+        assert!(receipts.contains(&made_key));
+        assert!(!receipts.contains(&kept));
 
         let listed = super::super::profile_name::real_space_keys(&guard).await;
         assert!(
@@ -1372,7 +1383,7 @@ mod tests {
         tonk.reactor
             .repository(&key)
             .branch("roster-replica")
-            .pull()
+            .pull(dialog_repository::Download::MinimalRanges)
             .perform(&tonk.operator)
             .await
             .unwrap();
@@ -1387,7 +1398,7 @@ mod tests {
             .perform(&tonk.operator)
             .await
             .unwrap();
-        let initial = subscription.receiver.recv().await.unwrap();
+        let initial = subscription.recv().await.unwrap();
         assert!(String::from_utf8_lossy(&initial).contains(&old.member.0.to_string()));
         assert!(
             super::super::profile_name::project_member_name(&tonk, &key, &root, "jack")
@@ -1397,7 +1408,6 @@ mod tests {
         );
         tonk.reactor.run_scheduled_polls(&tonk.operator).await;
         let update = subscription
-            .receiver
             .try_recv()
             .expect("live roster receives repair");
         let update = String::from_utf8_lossy(&update);
@@ -1421,7 +1431,7 @@ mod tests {
         tonk.reactor
             .repository(&key)
             .branch("roster-replica")
-            .pull()
+            .pull(dialog_repository::Download::MinimalRanges)
             .perform(&tonk.operator)
             .await
             .unwrap();

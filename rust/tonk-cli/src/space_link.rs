@@ -63,6 +63,15 @@ struct BrowserLinkLock {
     _file: File,
 }
 
+impl Drop for BrowserLinkLock {
+    /// Unlock before the file closes: a child forked meanwhile (by any
+    /// thread) holds a copy of the descriptor, and closing ours alone would
+    /// keep the lock until that child execs.
+    fn drop(&mut self) {
+        let _ = self._file.unlock();
+    }
+}
+
 /// Browser-delivery choices for `tonk space link`.
 #[derive(Clone, Debug)]
 pub struct BrowserLinkOptions {
@@ -169,7 +178,7 @@ impl BrowserCallback {
         let server = axum::serve(self.listener, app).with_graceful_shutdown(async move {
             shutdown.notified().await;
         });
-        let task = tokio::spawn(async move {
+        let task = crate::invocation::spawn(async move {
             let _ = server.await;
         });
         (receiver, task)
@@ -646,7 +655,7 @@ pub async fn execute_browser(
     let (mut messages, server) = callback.serve();
 
     println!("Approve this space in Tonk:\n{approval_url}");
-    if options.open_browser && webbrowser::open(&approval_url).is_err() {
+    if options.open_browser && !crate::invocation::open_browser(&approval_url) {
         eprintln!("warning: could not open a browser; use the URL above");
     }
 
@@ -794,8 +803,14 @@ pub async fn execute_browser(
                             approved = Some(approval);
                         }
                         Err(error) => {
+                            // Its correlation already checked out, so this
+                            // is the real browser, now on an error page with
+                            // nothing to retry from: stop, don't wait.
                             let detail = format!("local-space link approval failed: {error:#}");
-                            let _ = continuation.send(Err(detail));
+                            let _ = continuation.send(Err(detail.clone()));
+                            break Err(anyhow::anyhow!(
+                                "{detail}; rerun `tonk space link {name}` to resume"
+                            ));
                         }
                     }
                 }
@@ -847,7 +862,19 @@ pub async fn execute_browser(
                         }
                         Err(error) => {
                             let detail = format!("local-space publication failed: {error:#}");
-                            let _ = continuation.send(Err(detail));
+                            let _ = continuation.send(Err(detail.clone()));
+                            // The browser is left on this callback's error
+                            // page with nothing to retry from, so stop rather
+                            // than wait out the timeout. The journal resumes.
+                            if tonk_invite::local_space_link::validate_cancellation(
+                                &request, &received,
+                            )
+                            .is_ok()
+                            {
+                                break Err(anyhow::anyhow!(
+                                    "{detail}; rerun `tonk space link {name}` to resume"
+                                ));
+                            }
                         }
                     }
                 }
@@ -887,6 +914,11 @@ pub async fn execute_browser(
                     correlation: received,
                 } => {
                     tonk_invite::local_space_link::validate_cancellation(&request, &received)?;
+                    if recovery.is_some() {
+                        bail!(
+                            "space link declined: {reason}; rerun `tonk space link {name}` to resume"
+                        );
+                    }
                     bail!("space link declined: {reason}");
                 }
             }
@@ -1145,7 +1177,7 @@ async fn prepare(
     let account = registry
         .account
         .clone()
-        .context("no account is signed in; run `tonk account login` first")?;
+        .with_context(|| format!("no account is signed in on this CLI; link the space through Tonk with `tonk space link {name}`"))?;
     let account_root: Did = account
         .root
         .parse()
@@ -1178,7 +1210,9 @@ async fn prepare(
 
     match crate::account::status_in(&site.profile, store).await? {
         crate::account::AccountStatus::Registered { root_did, .. } if root_did == account.root => {}
-        _ => bail!("this account is signed out; run `tonk account login` first"),
+        _ => bail!(
+            "this account is signed out on this CLI; link the space through Tonk with `tonk space link {name}`"
+        ),
     }
 
     let access = account
@@ -1332,7 +1366,7 @@ async fn publication_stage<T>(
 #[cfg(feature = "integration-tests")]
 fn inject_failure_after(stage: PublicationStage) -> std::result::Result<(), PublicationError> {
     const ENV: &str = "TONK_TEST_SPACE_NEW_FAIL_STAGE";
-    if std::env::var(ENV).ok().as_deref() == Some(stage.as_str()) {
+    if crate::invocation::var(ENV).ok().as_deref() == Some(stage.as_str()) {
         return Err(PublicationError {
             stage,
             source: anyhow::anyhow!(
