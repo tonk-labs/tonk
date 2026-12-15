@@ -181,7 +181,7 @@ export async function showPageHistory(page, onRestored) {
         import('/board/board.js'), import('./page.js'), import('./inline.js')]);
       boardPreview = mountBoard(surface, {
         readOnly: true, call: async () => ({ items: [] }), card: boardCard,
-        md: { toHtml: (text) => mdToHtml(text) }, storageKey: `board-history:${page.id}`,
+        md: { toHtml: (text) => mdToHtml(text, { pageLinks: true }) }, storageKey: `board-history:${page.id}`,
       });
       boardPreview.show(current.items, { animate: false });
       requestAnimationFrame(() => boardPreview.fit());
