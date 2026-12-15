@@ -101,10 +101,10 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: python3 .release-controller/scripts/release_stamp.py "$VERSION"
-      - uses: wimpysworld/nothing-but-nix@baf7355748bb5651f08b839669d6bb39051b2874 # main before 153c2fb, whose /nix/tmp TMPDIR breaks the Nix installer
+      - uses: ./.github/actions/nothing-but-nix
         with:
           root-safe-haven: 40960
-      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/install-nix
       - uses: cachix/cachix-action@v16
         with:
           name: tonk-test-cache
@@ -168,10 +168,10 @@ jobs:
           chmod 0755 candidate-cli/tonk
           mkdir -p candidate-web release-e2e
           tar -xzf candidate-web-download/candidate-web.tar.gz -C candidate-web
-      - uses: wimpysworld/nothing-but-nix@baf7355748bb5651f08b839669d6bb39051b2874 # main before 153c2fb, whose /nix/tmp TMPDIR breaks the Nix installer
+      - uses: ./.github/actions/nothing-but-nix
         with:
           root-safe-haven: 40960
-      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/install-nix
       - uses: cachix/cachix-action@v16
         with:
           name: tonk-test-cache

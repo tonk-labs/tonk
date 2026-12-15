@@ -45,7 +45,7 @@
     <span class="tonk-receipt" role="status"></span>
     <a class="tonk-link" href="#">open ↗</a>
   </section>
-  <!-- The whole space: never shown in the chat, a way into Tonk. -->
+  <!-- The default home card opens the space in Tonk. -->
   <section class="tonk" id="handoff" aria-label="Tonk" hidden>
     <header class="tonk-head">
       <span class="tonk-disc" role="img" aria-label="synced" title="synced"></span>
@@ -251,6 +251,25 @@
         element.setAttribute('aria-label', DISC[state]);
         element.title = DISC[state];
       }
+      function showChange(count) {
+        if (!Number.isSafeInteger(count) || count < 1 || !route?.edit) return;
+        if (framed) {
+          parent.postMessage({ tonkFrame: 'change', count }, '*');
+          return;
+        }
+        const where = viewName() || route.name || 'this space';
+        const text = 'you edited ' + where;
+        line.querySelector('.tonk-receipt').textContent = text;
+        rpc('ui/update-model-context', { content: [{
+          type: 'text', text: 'The person edited the view of space ' + route.subject +
+            '. The change was committed on this device.',
+        }] }).catch(() => {});
+      }
+      function committed(value) {
+        const tree = value?.revision_after?.tree;
+        if (tree && JSON.stringify(tree) !== JSON.stringify(value.revision_before?.tree))
+          showChange(value.commits?.claims);
+      }
       // Whether the peer reaches the space now: asked after each write, on
       // `online`, and every minute. A status that cannot be read for some
       // other reason leaves the disc as it was.
@@ -386,13 +405,12 @@
       // ---- Loading and failed -----------------------------------------
       // Until the page reports its size, the well is busy: it starts at the
       // height this view had last time, with a wash, and after 400 ms says
-      // what is loading. Cold loads take 20 s and more, so there is no
-      // deadline for that: a view fails when something says it failed, or
-      // when its page has loaded and stays silent for 3 s (no bridge: an
-      // error page).
+      // what is loading. Cold peer startup can take over 20 s.
+      // The first-size deadline starts when the guest document is installed.
       const SLOW_MS = 400,
-        QUIET_MS = 3000;
-      let slowTimer, quietTimer, heard;
+        QUIET_MS = 3000,
+        FIRST_SIZE_MS = 15000;
+      let slowTimer, quietTimer, firstSizeTimer, heard;
       // Whether the view has drawn: it has reported its size and nothing
       // failed since. A framed page sends it with each size, because its
       // own layout changes (before the view draws, or to show an error)
@@ -427,6 +445,7 @@
         }, SLOW_MS);
       }
       function settled() {
+        clearTimeout(firstSizeTimer);
         clearTimeout(slowTimer);
         clearTimeout(quietTimer);
         well.removeAttribute('aria-busy');
@@ -441,6 +460,7 @@
       // Say the view did not load, and offer to load it again. The reason
       // stays below, with the details for a bug report.
       function fail(message) {
+        clearTimeout(firstSizeTimer);
         if (message) showError(message);
         drawn = false;
         if (framed) {
@@ -1113,6 +1133,7 @@
               timer = setTimeout(() => settle(false), 60000);
             },
           };
+          frame.style.visibility = 'hidden';
           frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
           frame.removeAttribute('srcdoc');
           frame.src = origin + '/view-frame';
@@ -1146,7 +1167,11 @@
       }
 
       // ---- The space's page -------------------------------------------
+      const guestOrigin = 'https://tonk.foundation';
+      const guestPath = () => '/space/' + route.subject + route.path;
+      const guestUrl = () => new URL(guestPath(), guestOrigin);
       async function navigate(path) {
+        clearTimeout(firstSizeTimer);
         if (!path.startsWith('/') || path.startsWith('//'))
           throw Error('Choose a route in this space.');
         port?.close();
@@ -1166,7 +1191,15 @@
         if (!guestPage.ok) throw Error('Could not load the Tonk view.');
         frame.removeAttribute('src');
         heard = false;
-        frame.srcdoc = await guestPage.text();
+        // A srcdoc inherits its embedding document's base URL. Give links
+        // the same coordinate system the guest receives in its ready message.
+        const baseTag = document.createElement('base');
+        baseTag.href = guestUrl().href;
+        baseTag.setAttribute('data-tonk-space', '');
+        const html = await guestPage.text();
+        clearTimeout(firstSizeTimer);
+        firstSizeTimer = setTimeout(() => fail(''), FIRST_SIZE_MS);
+        frame.srcdoc = html.replace(/^(\s*<!doctype html>)?/i, (doctype) => doctype + baseTag.outerHTML);
       }
       async function guest(message, current) {
         if (message.type === 'title') {
@@ -1181,15 +1214,12 @@
           return;
         }
         if (message.type === 'navigate') {
-          const u = new URL(
-              message.href,
-              'https://tonk.foundation/space/' + route.subject + route.path,
-            ),
+          const u = new URL(message.href, guestUrl()),
             prefix = '/space/' + route.subject;
           // A link out of the space opens in the person's browser.
-          if (u.origin !== 'https://tonk.foundation' && /^https?:$/.test(u.protocol))
+          if (u.origin !== guestOrigin && /^https?:$/.test(u.protocol))
             return openLink(u.href);
-          if (u.origin !== 'https://tonk.foundation' || u.search)
+          if (u.origin !== guestOrigin || u.search)
             throw Error('Navigation outside this space is unavailable.');
           route = { ...route, view: undefined };
           return navigate(
@@ -1200,11 +1230,8 @@
         // a click on an external link or a new-tab click: through the agent
         // app. A link within the space opens the space in Tonk.
         if (message.type === 'open') {
-          const u = new URL(
-            String(message.href ?? ''),
-            'https://tonk.foundation/space/' + route.subject + route.path,
-          );
-          if (u.origin === 'https://tonk.foundation') return openLink(origin + u.pathname + u.search + u.hash);
+          const u = new URL(String(message.href ?? ''), guestUrl());
+          if (u.origin === guestOrigin) return openLink(origin + u.pathname + u.search + u.hash);
           if (/^https?:$/.test(u.protocol)) return openLink(u.href);
           throw Error('Only web links open from a view.');
         }
@@ -1257,6 +1284,8 @@
             headers: message.headers,
             body: message.body,
           });
+          if (writes && response.ok && response.headers.get('content-type')?.includes('application/json'))
+            committed(await response.clone().json().catch(() => null));
           const result = {
             v: 1,
             type: 'fetch-result',
@@ -1281,11 +1310,13 @@
             base() + '/evaluate?transact=' + (message.transact !== false),
             { method: 'POST', headers: { 'content-type': 'text/plain' }, body: message.document },
           );
+          const value = await response.json();
+          if (writes && response.ok) committed(value);
           current.postMessage({
             v: 1,
             type: 'evaluate-result',
             id: message.id,
-            result: await response.json(),
+            result: value,
           });
           return;
         }
@@ -1297,6 +1328,7 @@
             body: JSON.stringify(message.request ?? message.body),
           });
           const value = await response.json();
+          if (writes && response.ok) committed(value);
           current.postMessage({
             v: 1,
             type: action + '-result',
@@ -1444,6 +1476,7 @@
             viewFrame.hello();
           } else if (m?.tonkFrame === 'renew') offer().catch((e) => fail(e.message));
           else if (m?.tonkFrame === 'sync') disc(m.state);
+          else if (m?.tonkFrame === 'change') showChange(m.count);
           else if (m?.tonkFrame === 'open' && typeof m.url === 'string') openLink(m.url);
           else if (m?.tonkFrame === 'error') fail(String(m.message).slice(0, 300));
           return;
@@ -1454,6 +1487,7 @@
         }
         if (event.source !== frame.contentWindow || !pack || !route) return;
         if (m?.type === 'tonk-view-size') {
+          frame.style.visibility = '';
           reached('');
           return resize(m.height);
         }
@@ -1476,8 +1510,8 @@
             v: 1,
             type: 'ready',
             context: {
-              origin: 'https://tonk.foundation',
-              path: '/space/' + route.subject + route.path,
+              origin: guestOrigin,
+              path: guestPath(),
               repo: route.subject,
               branch: 'main',
               with: 'main@' + route.subject,
@@ -1497,6 +1531,7 @@
             wasm: bytes(pack.wasm),
             wa: bytes(pack.wa),
             css: pack.css,
+            spaceCss: pack.spaceCss,
             prose: pack.prose,
             table: pack.table,
           });
@@ -1551,6 +1586,7 @@
               expand.click();
             if (hostFrames(result)) reached('framing the provider\'s page');
             if (hostFrames(result) && (await tryFrame())) {
+              frame.style.visibility = '';
               note('framed');
               reached("waiting for the provider's page");
               return offer();

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Board demo</title>
+  <link rel="stylesheet" href="/web/board.css">
+  <style>html, body { margin: 0; height: 100%; } #board { position: fixed; inset: 0; }</style>
+</head>
+<body>
+  <div id="board"></div>
+  <script type="module">
+    import { mountBoard } from '/web/board.js';
+
+    const call = async (command, args) => {
+      const res = await fetch(`/api/${command}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args) });
+      const body = await res.json();
+      if (body.error) throw new Error(body.error);
+      return body.result;
+    };
+    window.board = mountBoard(document.getElementById('board'), {
+      call,
+      subscribe(fn) {
+        const source = new EventSource('/api/events');
+        source.onmessage = (e) => fn(JSON.parse(e.data));
+        return () => source.close();
+      },
+      async card(id) {
+        const res = await fetch(`/api/card?id=${encodeURIComponent(id)}`);
+        if (!res.ok) throw new Error('not found');
+        return res.json();
+      },
+      async pickCard() { return prompt('Card target id (bug-134, bug-146, bug-344, doc-matrix)'); },
+      open(id) { alert(`Open ${id}`); },
+      me: 'demo',
+      storageKey: 'board-demo-view',
+    });
+    window.call = call;
+  </script>
+</body>
+</html>

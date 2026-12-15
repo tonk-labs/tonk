@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pages</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📄</text></svg>">
+  <link rel="stylesheet" href="/css/app.css">
+  <script>
+    try {
+      const t = localStorage.getItem('theme');
+      if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
+    } catch {}
+  </script>
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar" class="sidebar"></aside>
+    <div id="sidebar-resizer" class="sidebar-resizer"></div>
+    <main id="main" class="main">
+      <header id="topbar" class="topbar"></header>
+      <div id="scroller" class="scroller"><div id="page" class="page-host"></div></div>
+    </main>
+    <div id="peek" class="peek" hidden></div>
+  </div>
+  <div id="layer" class="layer"></div>
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

@@ -196,6 +196,112 @@ fn state_bytes(store: &tonk_cli::space::SpaceStore) -> Result<Option<Vec<u8>>> {
     }
 }
 
+/// Separate processes must not append contact history on read-only queries.
+/// A live discovery document is essential: a dead endpoint skips discovery,
+/// and repeated opens in one process reuse its discovery cache.
+#[tokio::test]
+async fn connection_queries_do_not_grow_credentials() -> Result<()> {
+    use tonk_cli::{connections, eval, space};
+
+    fn snapshot(
+        root: &std::path::Path,
+    ) -> Result<std::collections::BTreeMap<std::path::PathBuf, blake3::Hash>> {
+        fn visit(
+            root: &std::path::Path,
+            dir: &std::path::Path,
+            files: &mut std::collections::BTreeMap<std::path::PathBuf, blake3::Hash>,
+        ) -> Result<()> {
+            for entry in std::fs::read_dir(dir)? {
+                let entry = entry?;
+                let path = entry.path();
+                if entry.file_type()?.is_dir() {
+                    visit(root, &path, files)?;
+                } else if entry.file_type()?.is_file() {
+                    files.insert(
+                        path.strip_prefix(root)?.to_owned(),
+                        blake3::hash(&std::fs::read(&path)?),
+                    );
+                }
+            }
+            Ok(())
+        }
+        let mut files = std::collections::BTreeMap::new();
+        visit(root, root, &mut files)?;
+        Ok(files)
+    }
+
+    let temp = tempfile::tempdir()?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let remote = url::Url::parse(&format!("http://127.0.0.1:{port}/ucan/"))?;
+    let id = format!("did:web:127.0.0.1%3A{port}");
+    let document = serde_json::json!({
+        "id": id,
+        "verificationMethod": [],
+        "service": [{
+            "id": format!("{id}#access"),
+            "type": dialog_remote_ucan::ACCESS_SERVICE,
+            "serviceEndpoint": remote.as_str(),
+        }],
+    });
+    let app = axum::Router::new().route(
+        "/.well-known/did.json",
+        axum::routing::get(move || async move { axum::Json(document) }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let store = space::SpaceStore::at(temp.path().join("state"));
+    let (link, _) = agent_link([123; 32], &remote).await?;
+    let validated = connections::validate_link(&link, &remote).await?;
+    let root = temp.path().join("connection");
+    let binding = connections::import_at(&root, &validated, store.clone()).await?;
+    let site = connections::open_bound(&root, &binding, store.clone()).await?;
+    eval::run_against_site(
+        &site,
+        eval::Source::Inline(format!(
+            "{}\n{}\ntask!: {{title: Polling, done: false}}",
+            common::ATTRIBUTE_DECL,
+            common::CONCEPT_DECL
+        )),
+        eval::Options::default(),
+    )
+    .await?;
+    drop(site);
+    space::register_connection_bound(&store, "polling", &root, None, binding)?;
+    let before = snapshot(&root.join("credentials"))?;
+    let binary = std::env::var_os("NEXTEST_BIN_EXE_tonk")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_tonk").into());
+    for attempt in 0..3 {
+        let mut command = std::process::Command::new(&binary);
+        command
+            .args(["--space", "polling", "query", "task", "--json"])
+            .env("HOME", temp.path())
+            .env("TONK_SPACES_STATE", store.root())
+            .env("TONK_DAEMON", "0")
+            .env("TONK_NO_UPDATE_CHECK", "1")
+            .env("DO_NOT_TRACK", "1");
+        let output = tokio::task::spawn_blocking(move || command.output()).await??;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("Polling"));
+        let after = snapshot(&root.join("credentials"))?;
+        let changed: Vec<_> = after
+            .iter()
+            .filter(|(path, hash)| before.get(*path) != Some(*hash))
+            .map(|(path, _)| path)
+            .collect();
+        assert!(
+            after == before,
+            "query {attempt} changed credential files: {changed:?}"
+        );
+    }
+    server.abort();
+    Ok(())
+}
+
 #[dialog_common::test]
 async fn connection_import_and_resume_ignore_all_ambient_account_states() -> Result<()> {
     use tonk_cli::connections;

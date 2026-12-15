@@ -398,6 +398,9 @@ pub struct TonkState {
     /// Read from `meta` at boot; a switch records a new active branch
     /// there and rebuilds the state, so it is fixed for one state's life.
     pub active_branch: String,
+    /// Spaces settled from the guest workspace in this account session.
+    /// Cloned requests share receipts, but switching branches starts fresh.
+    pub(crate) transferred: Arc<tokio::sync::Mutex<std::collections::BTreeSet<String>>>,
     shared: Arc<TonkShared>,
 }
 
@@ -414,6 +417,7 @@ impl TonkState {
             operator,
             session_expires_at,
             active_branch,
+            transferred: Default::default(),
             shared: Arc::new(shared),
         }
     }
@@ -519,6 +523,10 @@ pub struct TonkShared {
     /// Shared across every profile's state, as the transition lock is:
     /// raised as a swap begins, so syncs give up their guard on the state.
     pub(crate) profile_swaps: crate::router::ProfileSwaps,
+    /// Held while profile main takes over an account's content, so the
+    /// query route answers streams on it `pending` until it is whole.
+    /// See [`crate::router::ProfileHydration`].
+    pub(crate) profile_hydration: crate::router::ProfileHydration,
 }
 
 impl TonkState {
@@ -1977,6 +1985,7 @@ async fn open_state(
             profile_transition: Arc::new(Mutex::new(())),
             context_generation: Arc::new(AtomicU64::new(0)),
             profile_swaps: Default::default(),
+            profile_hydration: Default::default(),
         },
     ))
 }

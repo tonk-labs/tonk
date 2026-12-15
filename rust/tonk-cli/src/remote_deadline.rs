@@ -55,8 +55,8 @@ pub async fn run<T, E>(
     target: impl Into<String>,
     future: impl Future<Output = Result<T, E>>,
 ) -> Result<T, RunError<E>> {
-    let duration =
-        configured_duration(std::env::var_os(ENV).as_deref()).map_err(RunError::Configuration)?;
+    let duration = configured_duration(crate::invocation::var_os(ENV).as_deref())
+        .map_err(RunError::Configuration)?;
     run_with(duration, operation, target, future).await
 }
 

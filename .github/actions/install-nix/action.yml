@@ -1,0 +1,22 @@
+name: Install Nix
+description: >-
+  cachix/install-nix-action, tried a second time when the first attempt fails.
+  The installer downloads the Nix tarball once with no retry, so a dropped
+  connection to releases.nixos.org would otherwise fail the job.
+inputs:
+  nix_path:
+    description: Set NIX_PATH. Empty leaves it unset.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - id: first
+      uses: cachix/install-nix-action@v31
+      continue-on-error: true
+      with:
+        nix_path: ${{ inputs.nix_path }}
+    - if: steps.first.outcome == 'failure'
+      uses: cachix/install-nix-action@v31
+      with:
+        nix_path: ${{ inputs.nix_path }}

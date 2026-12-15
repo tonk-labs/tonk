@@ -21,11 +21,14 @@ mod common;
 #[cfg(feature = "integration-tests")]
 mod account_authority;
 #[cfg(feature = "integration-tests")]
+mod account_queue;
+#[cfg(feature = "integration-tests")]
 mod account_spaces;
 mod agents;
 mod authoring;
 mod blob;
 mod cli_space;
+mod concurrent_writers;
 mod connection_commands;
 mod connection_compatibility;
 mod connections;
@@ -40,8 +43,10 @@ mod invite_revocation;
 mod join_profile;
 mod join_routing;
 mod live_migration;
+mod log;
 mod notation;
 mod render;
+mod restore;
 #[cfg(feature = "integration-tests")]
 mod revoked_device;
 mod schema_read;

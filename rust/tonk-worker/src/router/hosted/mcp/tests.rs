@@ -299,6 +299,11 @@ async fn the_manuals_it_names_are_resources_it_serves() {
     assert!(said.contains("Tonk at https://tonk.example."));
     assert!(said.contains("`tonk_open_space` shows a route"));
     assert!(!said.contains("{origin}"));
+    // Each operation the instructions describe is its own tool: they
+    // never send the agent to a key command through tonk_evaluate.
+    for command in crate::router::hosted::propose::KEY_COMMANDS {
+        assert!(!said.contains(command), "the instructions name {command}");
+    }
     let agent = read_guide("tonk://guide/agent").unwrap();
     assert_eq!(agent["contents"][0]["text"], HOSTED);
     let answer = json!({ "revision_before": [1, 2], "revision_after": [3], "matches": [] });
@@ -442,6 +447,15 @@ async fn a_grant_in_the_token_opens_no_space() {
         assert!(error, "{tool} on an ungranted space: {text}");
         assert!(text.contains("has no access"), "{text}");
     }
+    let (text, error) = call_tool(
+        &endpoint,
+        &bearer,
+        &session,
+        "tonk_create_space",
+        json!({"name":"No permission"}),
+    )
+    .await;
+    assert!(error && text.contains("Reconnect"), "{text}");
     let (text, error) =
         call_tool(&endpoint, &bearer, &session, "tonk_list_spaces", json!({})).await;
     assert!(!error, "{text}");
@@ -498,7 +512,7 @@ async fn the_list_puts_home_first_with_names_and_expiry() {
     assert_eq!(spaces.len(), 3, "a lapsed space is not listed: {listed}");
     assert_eq!(spaces[0]["subject"], json!(agent.did().to_string()));
     assert_eq!(spaces[0]["home"], json!(true));
-    assert_eq!(spaces[0]["access"], json!("read-write"));
+    assert_eq!(spaces[0]["access"], json!("write"));
     assert_eq!(spaces[0]["name"], json!("Claude"));
     assert!(spaces[0]["about"].is_string());
     let entry = |did: &Did| {
@@ -519,7 +533,7 @@ async fn the_list_puts_home_first_with_names_and_expiry() {
     );
     assert_eq!(
         entry(&plans),
-        json!({ "subject": plans.to_string(), "access": "read-write" })
+        json!({ "subject": plans.to_string(), "access": "write" })
     );
 
     // The lapsed space is named by the error a call on it gets.
@@ -610,12 +624,12 @@ async fn every_listed_tool_has_a_title_and_annotations() {
         let hints = &tool["annotations"];
         assert!(hints["readOnlyHint"].is_boolean(), "{name}: readOnlyHint");
         assert!(hints["openWorldHint"].is_boolean(), "{name}: openWorldHint");
-        if hints["readOnlyHint"] == false {
-            assert!(
-                hints["destructiveHint"].is_boolean(),
-                "{name}: destructiveHint"
-            );
-        }
+        // The MCP spec reads destructiveHint only when readOnlyHint is
+        // false, but ChatGPT's app review wants it stated on every tool.
+        assert!(
+            hints["destructiveHint"].is_boolean(),
+            "{name}: destructiveHint"
+        );
     }
     let evaluate = tools
         .iter()
@@ -653,16 +667,22 @@ async fn a_session_id_of_another_token_is_refused() {
     assert_eq!(
         names,
         [
+            "tonk_create_share_link",
+            "tonk_create_space",
+            "tonk_create_space_confirm",
             "tonk_evaluate",
             "tonk_guide",
             "tonk_join_accept",
             "tonk_join_space",
+            "tonk_leave_space",
             "tonk_list_spaces",
             "tonk_open_space",
             "tonk_outline",
             "tonk_proposal_apply",
             "tonk_proposal_dismiss",
             "tonk_query",
+            "tonk_remove_member",
+            "tonk_rename_space",
             "tonk_view_access"
         ]
     );
@@ -754,7 +774,24 @@ async fn evaluate_offers_to_confirm_first_and_draws_its_result_in_the_card() {
         super::super::card::CARD_URI
     );
     assert_eq!(evaluate["_meta"]["openai/widgetAccessible"], true);
+    // The model can ask to leave, share, rename or remove a member. Only
+    // the card can answer.
     for tool in super::super::propose::tools() {
+        if [
+            super::super::propose::LEAVE,
+            super::super::propose::SHARE,
+            super::super::propose::RENAME,
+            super::super::propose::REMOVE_MEMBER,
+        ]
+        .contains(&tool["name"].as_str().unwrap_or_default())
+        {
+            assert_eq!(
+                tool["_meta"]["ui"]["resourceUri"],
+                super::super::card::CARD_URI
+            );
+            assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
+            continue;
+        }
         assert_eq!(tool["_meta"]["ui"]["visibility"], json!(["app"]), "{tool}");
         assert_eq!(tool["_meta"]["openai/visibility"], "private", "{tool}");
     }
@@ -853,6 +890,38 @@ mod against_a_service {
     /// An address on another origin than the configured service.
     const FOREIGN: &str = "https://elsewhere.example/ucan/";
 
+    /// What `core.yaml` declares for `tonk/rename-repository`.
+    const RENAME_SCHEMA: &str = "concept!: &tonk/repository
+  this: tonk:repository
+  description: A repository
+  with:
+    name:
+      description: The name
+      the: xyz.tonk.repo/name
+      as: text
+attribute!: &rename-repository/subject
+  description: The repository being renamed.
+  the: xyz.tonk.rename-repository/subject
+  as: entity
+attribute!: &rename-repository/name
+  description: The new name.
+  the: xyz.tonk.rename-repository/name
+  as: text
+command!: &tonk/rename-repository
+  description: Rename the repository.
+  with:
+    subject: rename-repository/subject
+    name: rename-repository/name
+rule!:
+  description: Renames the repository from a rename-repository command
+  assert!: tonk/repository
+  when:
+    - assert: tonk/rename-repository
+      where:
+        subject: ?this
+        name: ?name
+";
+
     const SCHEMA: &str = "attribute!: &mcp-note-title
   description: Title
   the: mcp.note/title
@@ -865,6 +934,8 @@ concept!: &mcp-note
 
     /// One writer per space and writer DID, as the Durable Objects are.
     struct NativeWriters {
+        pending:
+            tokio::sync::Mutex<HashMap<Did, crate::router::hosted::creation::PendingCreations>>,
         remote: url::Url,
         open: tokio::sync::Mutex<HashMap<String, Arc<SpaceWriter>>>,
         /// Each space a writer opened for, and where it mounted it.
@@ -941,6 +1012,36 @@ concept!: &mcp-note
                     Err(error) => plain(StatusCode::BAD_GATEWAY, &error.to_string()),
                 };
             }
+            if parts.uri.path() == crate::router::hosted::join::LINK_ROUTE {
+                let body = body.collect().await.unwrap().to_bytes();
+                let request = serde_json::from_slice(&body).unwrap();
+                return match writer.join_link(&request).await {
+                    Ok(answer) => rpc(StatusCode::OK, serde_json::to_value(answer).unwrap()),
+                    Err(error) => rpc(StatusCode::UNPROCESSABLE_ENTITY, json!({"error":error})),
+                };
+            }
+            if parts.uri.path() == crate::router::hosted::creation::CREATE_ROUTE {
+                let body = body.collect().await.unwrap().to_bytes();
+                let request = serde_json::from_slice(&body).unwrap();
+                let decision = {
+                    let mut pending = self.pending.lock().await;
+                    let cards = pending.entry(writer.did().clone()).or_default();
+                    match cards.decide(request, dialog_ucan_core::time::Timestamp::now().to_unix())
+                    {
+                        Ok(decision) => decision,
+                        Err(reason) => {
+                            return rpc(StatusCode::UNPROCESSABLE_ENTITY, json!({"error":reason}));
+                        }
+                    }
+                };
+                return match writer.create_space(&self.remote, decision).await {
+                    Ok(answer) => rpc(StatusCode::OK, answer),
+                    Err(error) => rpc(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        json!({"error":error.to_string()}),
+                    ),
+                };
+            }
             let grants: Vec<String> = parts
                 .headers
                 .get(GRANTS_HEADER)
@@ -980,6 +1081,13 @@ concept!: &mcp-note
                 path if path == crate::router::hosted::propose::DISMISS_ROUTE => {
                     let body = body.collect().await.unwrap().to_bytes();
                     writer.dismiss(&id(&body))
+                }
+                path if path == crate::router::hosted::propose::SHARE_ROUTE => {
+                    writer.propose_passlink()
+                }
+                path if path == crate::router::hosted::propose::LEAVE_ROUTE => {
+                    let body = body.collect().await.unwrap().to_bytes();
+                    writer.propose_leave(&body)
                 }
                 other => panic!("no writer route {other}"),
             }
@@ -1120,6 +1228,139 @@ concept!: &mcp-note
         }
     }
 
+    #[dialog_common::test]
+    async fn an_approved_passlink_opens_the_granted_space() {
+        use crate::router::hosted::{join, propose};
+        let service = AccessServiceAddress::start(Default::default())
+            .await
+            .unwrap();
+        let agent = Ed25519Signer::generate().await.unwrap();
+        let space = Ed25519Signer::generate().await.unwrap();
+        let remote = url::Url::parse(&service.address.ucan_endpoint()).unwrap();
+        for did in [agent.did(), space.did()] {
+            service
+                .address
+                .provision_subject(did.as_ref())
+                .await
+                .unwrap();
+        }
+        approve(
+            &agent,
+            &remote,
+            &space,
+            &["get", "put"],
+            Some("Notes"),
+            Some(&remote),
+            remote.as_str(),
+        )
+        .await;
+        let writers = NativeWriters {
+            pending: Default::default(),
+            remote: remote.clone(),
+            open: Default::default(),
+            mounts: Default::default(),
+        };
+        let key = SessionKey::derive("test");
+        let tickets = crate::router::hosted::view::TicketKey::derive("test");
+        let endpoint = endpoint(&key, &tickets, &writers);
+        let bearer = token(&agent, &remote).await;
+        let client = Client::connect(&endpoint, bearer.clone()).await;
+        let args = json!({"space":space.did()});
+        assert_eq!(
+            client.result(propose::SHARE, args.clone()).await["isError"],
+            true
+        );
+        let expires = Timestamp::try_from(i128::from(Timestamp::now().to_unix() + 3600)).unwrap();
+        let grant = DelegationChain::new(
+            DelegationBuilder::new()
+                .issuer(Signer::from(space.clone()))
+                .audience(&agent.did())
+                .subject(UcanSubject::Specific(space.did()))
+                .command(vec!["use".into()])
+                .meta(tonk_invite::home_address_meta(&remote))
+                .expiration(expires)
+                .try_build()
+                .await
+                .unwrap(),
+        );
+        let own = owner(&agent, &remote, "share-approval").await;
+        let approval = SpaceWriter::open(&scratch_root(), &own, &agent.did(), &remote)
+            .await
+            .unwrap();
+        approval.approve(&[grant], &[]).await.unwrap();
+        approval.close().await;
+        let proposal = client.result(propose::SHARE, args).await;
+        assert_eq!(proposal["isError"], false, "{proposal}");
+        assert!(proposal["_meta"]["passlink"].is_null());
+        let answer = proposal["structuredContent"]["card"]["answers"][1]["arguments"].clone();
+        let other_connection = Client::connect(&endpoint, token(&agent, &remote).await).await;
+        assert_eq!(
+            other_connection
+                .result(propose::APPLY, answer.clone())
+                .await["isError"],
+            true
+        );
+        let card = Client::connect(&endpoint, bearer).await;
+        let result = card.result(propose::APPLY, answer.clone()).await;
+        assert_eq!(result["isError"], false, "{}", result["content"]);
+        let link = result["_meta"]["passlink"].as_str().unwrap();
+        assert!(!result["content"].to_string().contains(link));
+        assert!(!result["structuredContent"].to_string().contains(link));
+        let offer = join::read_link(link, None).await.unwrap();
+        assert_eq!(offer.subject, space.did());
+        assert!(offer.write);
+        let recipient = Ed25519Signer::generate().await.unwrap();
+        let grants = offer
+            .grant(
+                &recipient.did(),
+                tonk_invite::connection::AgentAccess::ReadWrite,
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            grants
+                .iter()
+                .all(|chain| chain.expiration() == Some(expires))
+        );
+        assert_eq!(card.result(propose::APPLY, answer).await["isError"], true);
+        // A different account's agent redeems the bearer through MCP and writes.
+        service
+            .address
+            .provision_subject(recipient.did().as_ref())
+            .await
+            .unwrap();
+        let guest = Client::connect(&endpoint, token(&recipient, &remote).await).await;
+        let joined = guest.result(join::JOIN, json!({"link":link})).await;
+        assert_eq!(joined["isError"], false, "{}", joined["content"]);
+        let saved = guest
+            .result(
+                "tonk_evaluate",
+                json!({"space":space.did(),"document":SCHEMA}),
+            )
+            .await;
+        assert_eq!(saved["isError"], false, "{}", saved["content"]);
+        let leaving = guest
+            .result(propose::LEAVE, json!({"space":space.did()}))
+            .await;
+        assert_eq!(leaving["isError"], false, "{leaving}");
+        let action = &leaving["structuredContent"]["card"]["answers"][1];
+        assert_eq!(action["tool"], propose::APPLY);
+        assert_eq!(action["arguments"]["leave"], space.did().to_string());
+        let left = guest
+            .result(propose::APPLY, action["arguments"].clone())
+            .await;
+        assert_eq!(left["isError"], false, "{left}");
+        let refused = guest
+            .result(
+                "tonk_evaluate",
+                json!({"space":space.did(),"document":SCHEMA}),
+            )
+            .await;
+        assert_eq!(refused["isError"], true, "{refused}");
+        service.stop().await.unwrap();
+    }
+
     /// How long after a revocation the agent may still be answered. The
     /// same budgets as the hosted-agent e2e (`REVOKE_BUDGET` and
     /// `LINK_REVOKE_BUDGET` in `tests/e2e/hosted-agent/agent.test.mjs`):
@@ -1202,6 +1443,7 @@ concept!: &mcp-note
         .await;
 
         let writers = NativeWriters {
+            pending: Default::default(),
             remote: remote.clone(),
             open: Default::default(),
             mounts: Default::default(),
@@ -1342,6 +1584,7 @@ concept!: &mcp-note
         approve(&agent, &remote, &shelf, &["get"], None, None, FOREIGN).await;
 
         let writers = NativeWriters {
+            pending: Default::default(),
             remote: remote.clone(),
             open: Default::default(),
             mounts: Default::default(),
@@ -1369,7 +1612,7 @@ concept!: &mcp-note
         };
         assert_eq!(
             entry(&notes.did()),
-            json!({ "subject": notes.did().to_string(), "access": "read-write", "name": "Notes" })
+            json!({ "subject": notes.did().to_string(), "access": "write", "name": "Notes" })
         );
         assert_eq!(
             entry(&shelf.did()),
@@ -1474,6 +1717,505 @@ concept!: &mcp-note
     }
 
     #[dialog_common::test]
+    async fn chat_created_space_requires_confirmation_and_is_listed() {
+        use crate::router::hosted::creation::{CONFIRM, CREATE};
+        let service = AccessServiceAddress::start(Default::default())
+            .await
+            .unwrap();
+        let remote: url::Url = service.address.ucan_endpoint().parse().unwrap();
+        let agent = Ed25519Signer::generate().await.unwrap();
+        let owner = Ed25519Signer::generate().await.unwrap();
+        service
+            .address
+            .activate_customer(&owner, "owner@example.test")
+            .await
+            .unwrap();
+        service
+            .address
+            .provision_subject(agent.did().as_ref())
+            .await
+            .unwrap();
+        let grant = tonk_identity::created_space::permission(
+            &owner,
+            &agent.did(),
+            &remote,
+            dialog_ucan_core::time::Timestamp::five_minutes_from_now(),
+        )
+        .await
+        .unwrap();
+        let another_connection =
+            issue_agent_session_with_grants(agent.clone(), &remote, std::slice::from_ref(&grant))
+                .await
+                .unwrap()
+                .token;
+        let bearer = issue_agent_session_with_grants(agent, &remote, &[grant])
+            .await
+            .unwrap()
+            .token;
+        let writers = NativeWriters {
+            pending: Default::default(),
+            remote,
+            open: Default::default(),
+            mounts: Default::default(),
+        };
+        let key = SessionKey::derive("test");
+        let tickets = crate::router::hosted::view::TicketKey::derive("test");
+        let endpoint = endpoint(&key, &tickets, &writers);
+        let client = Client::connect(&endpoint, bearer.clone()).await;
+        let card = Client::connect(&endpoint, bearer).await;
+        let other = Client::connect(&endpoint, another_connection).await;
+        let ask = client.result(CREATE, json!({"name":"Research"})).await;
+        let buttons = &ask["structuredContent"]["card"]["answers"];
+        let approve = buttons[1]["arguments"].clone();
+        assert_eq!(
+            other.result(CONFIRM, approve.clone()).await["isError"],
+            true
+        );
+        assert_eq!(
+            client
+                .result(CONFIRM, buttons[0]["arguments"].clone())
+                .await["isError"],
+            false
+        );
+        assert_eq!(client.result(CONFIRM, approve).await["isError"], true);
+        let list = client.result("tonk_list_spaces", json!({})).await;
+        assert_eq!(
+            list["structuredContent"]["spaces"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let ask = client.result(CREATE, json!({"name":"Research"})).await;
+        let answer = &ask["structuredContent"]["card"]["answers"][1];
+        assert_eq!(answer["tool"], CONFIRM);
+        // The host may evict its warm writer while ChatGPT is showing the card.
+        writers.open.lock().await.clear();
+        let receipt = card.result(CONFIRM, answer["arguments"].clone()).await;
+        let subject = receipt["structuredContent"]["space"]
+            .as_str()
+            .expect("creation receipt");
+        let list = client.result("tonk_list_spaces", json!({})).await;
+        assert!(
+            list["structuredContent"]["spaces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["subject"] == subject
+                    && s["name"] == "Research"
+                    && s["access"] == "write")
+        );
+        service.stop().await.unwrap();
+    }
+
+    /// A command that changes who has access to a space or what it is
+    /// called is asked first, whatever the agent sends: `tonk_evaluate`
+    /// holds it and answers an ask, and only the person's answer runs it.
+    /// Leaving a space is the person's to confirm: `tonk_leave_space`
+    /// answers an ask and changes nothing, and only the card's answer
+    /// drops the grants the agent holds for it.
+    #[dialog_common::test]
+    async fn leaving_a_space_is_asked_first() {
+        let service = AccessServiceAddress::start(Default::default())
+            .await
+            .unwrap();
+        let agent = Ed25519Signer::import(&rand::random::<[u8; 32]>())
+            .await
+            .unwrap();
+        let shelf = Ed25519Signer::generate().await.unwrap();
+        for subject in [agent.did(), shelf.did()] {
+            service
+                .address
+                .provision_subject(subject.as_ref())
+                .await
+                .unwrap();
+        }
+        let remote = url::Url::parse(&service.address.ucan_endpoint()).unwrap();
+        approve(
+            &agent,
+            &remote,
+            &shelf,
+            // Read only: leaving needs no write access to the space left.
+            &["get"],
+            Some("Shelf"),
+            None,
+            FOREIGN,
+        )
+        .await;
+        let writers = NativeWriters {
+            pending: Default::default(),
+            remote: remote.clone(),
+            open: Default::default(),
+            mounts: Default::default(),
+        };
+        let key = SessionKey::derive("test");
+        let tickets = crate::router::hosted::view::TicketKey::derive("test");
+        let endpoint = endpoint(&key, &tickets, &writers);
+        let client = Client::connect(&endpoint, token(&agent, &remote).await).await;
+        let shelf_did = shelf.did().to_string();
+        let listed = || {
+            let client = &client;
+            let shelf_did = shelf_did.clone();
+            async move {
+                let (spaces, error) = client.call("tonk_list_spaces", json!({})).await;
+                assert!(!error, "{spaces}");
+                spaces["spaces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry["subject"] == json!(shelf_did))
+            }
+        };
+        assert!(listed().await, "the shelf was not granted");
+
+        // Asked: a card, and the agent still holds the space.
+        let asked = client
+            .result("tonk_leave_space", json!({ "space": shelf_did }))
+            .await;
+        assert_eq!(asked["isError"], false, "{asked}");
+        let ask = &asked["structuredContent"]["card"];
+        assert_eq!(ask["kind"], "ask", "{asked}");
+        assert_eq!(ask["say"], "leave Shelf", "{ask}");
+        assert!(listed().await, "asking left the space");
+
+        // Its own space is not one it can leave.
+        let (refused, error) = client
+            .call(
+                "tonk_leave_space",
+                json!({ "space": agent.did().to_string() }),
+            )
+            .await;
+        assert!(error, "{refused}");
+
+        // Confirmed: the grants are dropped, and the receipt says so.
+        let answers = ask["answers"].as_array().unwrap();
+        assert_eq!(answers[1]["tool"], "tonk_proposal_apply", "{ask}");
+        let left = client
+            .result("tonk_proposal_apply", answers[1]["arguments"].clone())
+            .await;
+        assert_eq!(left["isError"], false, "{left}");
+        let strip = &left["structuredContent"]["card"];
+        assert_eq!(strip["kind"], "strip", "{left}");
+        assert_eq!(strip["say"], "left Shelf", "{strip}");
+        assert!(!listed().await, "the space is still listed after leaving");
+
+        // Once only.
+        let again = client
+            .result("tonk_proposal_apply", answers[1]["arguments"].clone())
+            .await;
+        assert_eq!(again["isError"], true, "{again}");
+
+        service.stop().await.unwrap();
+    }
+
+    #[dialog_common::test]
+    async fn a_key_command_is_asked_first_even_without_confirm() {
+        let service = AccessServiceAddress::start(Default::default())
+            .await
+            .unwrap();
+        let agent = Ed25519Signer::import(&rand::random::<[u8; 32]>())
+            .await
+            .unwrap();
+        service
+            .address
+            .provision_subject(agent.did().as_ref())
+            .await
+            .unwrap();
+        let remote = url::Url::parse(&service.address.ucan_endpoint()).unwrap();
+        let writers = NativeWriters {
+            pending: Default::default(),
+            remote: remote.clone(),
+            open: Default::default(),
+            mounts: Default::default(),
+        };
+        let key = SessionKey::derive("test");
+        let tickets = crate::router::hosted::view::TicketKey::derive("test");
+        let endpoint = endpoint(&key, &tickets, &writers);
+        let bearer = token(&agent, &remote).await;
+        let client = Client::connect(&endpoint, bearer).await;
+        let space = agent.did().to_string();
+        // The part of the core library a rename needs, as every space is
+        // seeded with it.
+        let seeded = client
+            .result(
+                "tonk_evaluate",
+                json!({ "space": space, "document": RENAME_SCHEMA }),
+            )
+            .await;
+        assert_eq!(seeded["isError"], false, "{seeded}");
+        let run: u64 = rand::random();
+        let name = format!("Renamed {run}");
+        let rename = format!("tonk/rename-repository!:\n  subject: {space}\n  name: \"{name}\"\n");
+        let renamed = || {
+            let find = format!("tonk/repository:\n  this: {space}\n  name: ?name\n");
+            let client = &client;
+            let space = space.clone();
+            let name = name.clone();
+            async move {
+                let (found, error) = client
+                    .call("tonk_query", json!({ "space": space, "document": find }))
+                    .await;
+                assert!(!error, "{found}");
+                found.to_string().contains(&name)
+            }
+        };
+
+        // Sent as a plain write: held and asked, and nothing renamed.
+        let asked = client
+            .result(
+                "tonk_evaluate",
+                json!({ "space": space, "document": rename }),
+            )
+            .await;
+        assert_eq!(asked["isError"], false, "{asked}");
+        let ask = &asked["structuredContent"]["card"];
+        assert_eq!(ask["kind"], "ask", "{asked}");
+        let say = ask["say"].as_str().unwrap();
+        assert!(say.starts_with("rename "), "{say}");
+        assert!(say.contains(&name), "{say}");
+        assert!(
+            !renamed().await,
+            "the rename ran before the person answered"
+        );
+
+        // Applied: the rename runs once.
+        let answers = ask["answers"].as_array().unwrap();
+        assert_eq!(answers[1]["tool"], "tonk_proposal_apply", "{ask}");
+        let applied = client
+            .result("tonk_proposal_apply", answers[1]["arguments"].clone())
+            .await;
+        assert_eq!(applied["isError"], false, "{applied}");
+        assert_eq!(applied["structuredContent"]["card"]["kind"], "strip");
+        assert!(renamed().await, "the confirmed rename did not run");
+
+        // With another write beside it, it is refused: the person confirms
+        // the command alone.
+        let mixed =
+            format!("{rename}mcp-note!:\n  this: urn:mcp:{run}:beside\n  title: \"beside\"\n");
+        let (refused, error) = client
+            .call(
+                "tonk_evaluate",
+                json!({ "space": space, "document": SCHEMA.to_owned() + &mixed }),
+            )
+            .await;
+        assert!(error, "{refused}");
+        assert!(refused.to_string().contains("on its own"), "{refused}");
+
+        // Spelled so the source does not name it: the worker still finds
+        // the command, nothing runs, and the person is asked.
+        let other = format!("Escaped {run}");
+        let escaped = format!(
+            "\"tonk/rename-repository\\u0021\":\n  subject: {space}\n  name: \"{other}\"\n"
+        );
+        let asked = client
+            .result(
+                "tonk_evaluate",
+                json!({ "space": space, "document": escaped }),
+            )
+            .await;
+        assert_eq!(asked["isError"], false, "{asked}");
+        assert_eq!(asked["structuredContent"]["card"]["kind"], "ask", "{asked}");
+        let (found, _) = client
+            .call(
+                "tonk_query",
+                json!({ "space": space, "document": format!("tonk/repository:\n  this: {space}\n  name: ?name\n") }),
+            )
+            .await;
+        assert!(
+            !found.to_string().contains(&other),
+            "an escaped rename ran unasked: {found}"
+        );
+
+        // A query beside it could bind its inputs to other values by the
+        // time the person answers: refused, and nothing runs.
+        let queried = format!("tonk/repository:\n  this: {space}\n  name: ?name\n{rename}");
+        let (refused, error) = client
+            .call(
+                "tonk_evaluate",
+                json!({ "space": space, "document": queried }),
+            )
+            .await;
+        assert!(error, "{refused}");
+        assert!(refused.to_string().contains("on its own"), "{refused}");
+
+        service.stop().await.unwrap();
+    }
+
+    /// What `core.yaml` declares for `member/expel`.
+    const EXPEL_SCHEMA: &str = "attribute!: &expel-member/member
+  description: The DID of the member to remove.
+  the: xyz.tonk.command.expel-member/member
+  as: entity
+  role: :object
+command!: &member/expel
+  description: Remove a member from this space.
+  with:
+    member: expel-member/member
+";
+
+    /// `tonk_rename_space` holds the space's own rename for the person:
+    /// nothing is renamed until they apply it, and then it runs once. A
+    /// name that looks like more notation stays one name.
+    #[dialog_common::test]
+    async fn rename_space_asks_first_and_renames_once_applied() {
+        let service = AccessServiceAddress::start(Default::default())
+            .await
+            .unwrap();
+        let agent = Ed25519Signer::import(&rand::random::<[u8; 32]>())
+            .await
+            .unwrap();
+        service
+            .address
+            .provision_subject(agent.did().as_ref())
+            .await
+            .unwrap();
+        let remote = url::Url::parse(&service.address.ucan_endpoint()).unwrap();
+        let writers = NativeWriters {
+            pending: Default::default(),
+            remote: remote.clone(),
+            open: Default::default(),
+            mounts: Default::default(),
+        };
+        let key = SessionKey::derive("test");
+        let tickets = crate::router::hosted::view::TicketKey::derive("test");
+        let endpoint = endpoint(&key, &tickets, &writers);
+        let bearer = token(&agent, &remote).await;
+        let client = Client::connect(&endpoint, bearer).await;
+        let space = agent.did().to_string();
+        let seeded = client
+            .result(
+                "tonk_evaluate",
+                json!({ "space": space, "document": RENAME_SCHEMA }),
+            )
+            .await;
+        assert_eq!(seeded["isError"], false, "{seeded}");
+        let run: u64 = rand::random();
+        let name = format!("Plans \"{run}\"\n  name: other");
+        let find = format!("tonk/repository:\n  this: {space}\n  name: ?name\n");
+        let current = || {
+            let client = &client;
+            let space = space.clone();
+            let find = find.clone();
+            async move {
+                let (found, error) = client
+                    .call("tonk_query", json!({ "space": space, "document": find }))
+                    .await;
+                assert!(!error, "{found}");
+                found
+            }
+        };
+
+        let asked = client
+            .result("tonk_rename_space", json!({ "space": space, "name": name }))
+            .await;
+        assert_eq!(asked["isError"], false, "{asked}");
+        let ask = &asked["structuredContent"]["card"];
+        assert_eq!(ask["kind"], "ask", "{asked}");
+        assert!(ask["say"].as_str().unwrap().starts_with("rename "), "{ask}");
+        assert!(
+            !current().await.to_string().contains(&run.to_string()),
+            "the rename ran before the person answered"
+        );
+
+        let answers = ask["answers"].as_array().unwrap();
+        assert_eq!(answers[1]["tool"], "tonk_proposal_apply", "{ask}");
+        let applied = client
+            .result("tonk_proposal_apply", answers[1]["arguments"].clone())
+            .await;
+        assert_eq!(applied["isError"], false, "{applied}");
+        let found = current().await;
+        assert!(
+            found.to_string().contains(&run.to_string()),
+            "the confirmed rename did not run: {found}"
+        );
+
+        // Blank and oversized names are refused before anything is held.
+        for bad in [
+            String::from("  "),
+            "x".repeat(crate::router::hosted::propose::NAME_LIMIT + 1),
+        ] {
+            let (refused, error) = client
+                .call("tonk_rename_space", json!({ "space": space, "name": bad }))
+                .await;
+            assert!(error, "{refused}");
+        }
+
+        service.stop().await.unwrap();
+    }
+
+    /// `tonk_remove_member` holds the space's own `member/expel` for the
+    /// person: the card asks to remove that member, and a declined
+    /// removal is dropped without running.
+    #[dialog_common::test]
+    async fn remove_member_asks_first_and_runs_nothing_when_declined() {
+        let service = AccessServiceAddress::start(Default::default())
+            .await
+            .unwrap();
+        let agent = Ed25519Signer::import(&rand::random::<[u8; 32]>())
+            .await
+            .unwrap();
+        service
+            .address
+            .provision_subject(agent.did().as_ref())
+            .await
+            .unwrap();
+        let remote = url::Url::parse(&service.address.ucan_endpoint()).unwrap();
+        let writers = NativeWriters {
+            pending: Default::default(),
+            remote: remote.clone(),
+            open: Default::default(),
+            mounts: Default::default(),
+        };
+        let key = SessionKey::derive("test");
+        let tickets = crate::router::hosted::view::TicketKey::derive("test");
+        let endpoint = endpoint(&key, &tickets, &writers);
+        let bearer = token(&agent, &remote).await;
+        let client = Client::connect(&endpoint, bearer).await;
+        let space = agent.did().to_string();
+        let seeded = client
+            .result(
+                "tonk_evaluate",
+                json!({ "space": space, "document": EXPEL_SCHEMA }),
+            )
+            .await;
+        assert_eq!(seeded["isError"], false, "{seeded}");
+        let member = Ed25519Signer::generate().await.unwrap().did().to_string();
+
+        let asked = client
+            .result(
+                "tonk_remove_member",
+                json!({ "space": space, "member": member }),
+            )
+            .await;
+        assert_eq!(asked["isError"], false, "{asked}");
+        let ask = &asked["structuredContent"]["card"];
+        assert_eq!(ask["kind"], "ask", "{asked}");
+        assert!(ask["say"].as_str().unwrap().starts_with("remove "), "{ask}");
+        let answers = ask["answers"].as_array().unwrap();
+        assert_eq!(answers[0]["tool"], "tonk_proposal_dismiss", "{ask}");
+        let dismissed = client
+            .result("tonk_proposal_dismiss", answers[0]["arguments"].clone())
+            .await;
+        assert_eq!(dismissed["isError"], false, "{dismissed}");
+        // Dropped: the card's apply no longer finds it.
+        let late = client
+            .result("tonk_proposal_apply", answers[1]["arguments"].clone())
+            .await;
+        assert_eq!(late["isError"], true, "{late}");
+
+        // Only a DID names a member.
+        let (refused, error) = client
+            .call(
+                "tonk_remove_member",
+                json!({ "space": space, "member": "sam\n  member: did:key:zOther" }),
+            )
+            .await;
+        assert!(error, "{refused}");
+
+        service.stop().await.unwrap();
+    }
+
+    #[dialog_common::test]
     async fn a_proposal_is_applied_once_and_only_in_its_own_session() {
         let service = AccessServiceAddress::start(Default::default())
             .await
@@ -1488,6 +2230,7 @@ concept!: &mcp-note
             .unwrap();
         let remote = url::Url::parse(&service.address.ucan_endpoint()).unwrap();
         let writers = NativeWriters {
+            pending: Default::default(),
             remote: remote.clone(),
             open: Default::default(),
             mounts: Default::default(),

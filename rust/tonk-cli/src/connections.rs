@@ -333,12 +333,12 @@ pub(crate) fn reject_generic_open(root: &Path) -> Result<()> {
 // Release binaries do not read this environment variable.
 fn checkpoint(_phase: &str) {
     #[cfg(feature = "integration-tests")]
-    if std::env::var("TONK_TEST_CONNECTION_CHECKPOINT")
+    if crate::invocation::var("TONK_TEST_CONNECTION_CHECKPOINT")
         .ok()
         .as_deref()
         == Some(_phase)
     {
-        std::process::exit(86);
+        crate::invocation::exit(86);
     }
 }
 
@@ -405,7 +405,7 @@ fn import_lock(root: &Path) -> Result<File> {
         .truncate(false)
         .mode(0o600)
         .open(root.join(".connection.lock"))?;
-    file.lock().context("failed to lock connection import")?;
+    crate::invocation::lock(&file, true).context("failed to lock connection import")?;
     Ok(file)
 }
 

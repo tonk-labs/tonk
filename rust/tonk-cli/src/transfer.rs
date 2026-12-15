@@ -134,7 +134,7 @@ async fn export_session(
             file.write_all(&buf).await?;
             file.flush().await?;
         }
-        Destination::Stdout => write_stdout(&mut tokio::io::stdout(), &buf).await?,
+        Destination::Stdout => write_stdout(&mut crate::invocation::stdout(), &buf).await?,
     }
     Ok(len)
 }

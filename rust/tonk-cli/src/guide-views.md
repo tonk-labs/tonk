@@ -6,6 +6,20 @@ tonk-ui host renders live branch data through `<tonk-display>` and
 add` is the convenient authoring path and expands to an assertion of
 the `view` concept; use `--notation` to inspect that document.
 
+## Styling a space view
+
+Before adding a view, read a sibling view in the same space and reuse its
+layout, components and styles where they fit. For a new space, start with
+semantic HTML: headings, paragraphs, lists, labels and native controls.
+The host supplies the space's light and dark theme, including fonts, ink,
+backgrounds and control styles. Add CSS for the layout your view needs.
+An authored skin can override the defaults for its own space.
+
+For example, the heading and paragraph in the person template below pick
+up the space theme without a stylesheet. Tonk's hub and account screens
+have their own design for application controls. Use the space theme for
+content unless the user requests a custom design.
+
 ## The `view` concept
 
 A `view` instance's `this` IS the model — the concept being rendered —

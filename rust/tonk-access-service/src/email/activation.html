@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- Adapted from tonk-labs/gooey email/screens/activate.html at 564250d.
+     Address, link and expiry come from the registration service. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light only">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no,url=no">
+<title>Activate your Tonk account</title>
+<!--[if mso]><style>h1,p,a,td{{font-family:Arial,sans-serif !important;}}</style><![endif]-->
+<!--[if !mso]><!-->
+<style>
+  @font-face{{font-family:"IBM Plex Sans";font-weight:400;font-style:normal;src:url("https://tonk.network/fonts/ibm-plex-sans-400-normal.woff2") format("woff2");}}
+  @font-face{{font-family:"IBM Plex Sans Condensed";font-weight:600;font-style:normal;src:url("https://tonk.network/fonts/ibm-plex-sans-condensed-latin-600-normal.woff2") format("woff2");}}
+</style>
+<!--<![endif]-->
+<style>
+  :root{{color-scheme:light only;}}
+  a[x-apple-data-detectors]{{color:inherit !important;text-decoration:none !important;}}
+  .tonk-button:hover{{background:#4d2f3f !important;}}
+</style>
+</head>
+<body style="margin:0;padding:0;background:#e8e6e4;color:#38182a;-webkit-text-size-adjust:100%;text-size-adjust:100%;-webkit-font-smoothing:antialiased;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">Confirm {email} to finish signing up.</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#e8e6e4" style="width:100%;background:#e8e6e4;border-collapse:collapse;">
+    <tr>
+      <td align="center" style="padding:32px 16px;">
+        <!--[if mso]><table role="presentation" width="480" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f7f6f5" style="width:100%;max-width:480px;background:#f7f6f5;border:1px solid #ddd9d9;border-radius:12px;border-collapse:separate;border-spacing:0;box-shadow:0 1px 3px rgba(56,24,42,.06),0 8px 24px -12px rgba(56,24,42,.12);">
+          <tr>
+            <td style="padding:14px 16px 12px;border-bottom:1px solid #e0dbdd;">
+              <h1 style="margin:0;font-family:'IBM Plex Sans Condensed','Arial Narrow','Roboto Condensed',Arial,sans-serif;font-size:16px;font-weight:600;line-height:21px;color:#38182a;">activate your account</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:16px;">
+              <p style="margin:0 0 16px;font-family:'IBM Plex Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:16px;font-weight:400;line-height:24px;color:#38182a;overflow-wrap:anywhere;word-break:break-word;">Confirm {email} to finish signing up. {body}</p>
+              <p style="margin:0;font-family:'IBM Plex Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;font-weight:400;line-height:21px;color:#5b4953;">This link works for {lifetime}. {note}</p>
+            </td>
+          </tr>
+          <tr>
+            <td align="right" style="padding:0 16px 16px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;border-spacing:0;">
+                <tr>
+                  <td bgcolor="#38182a" style="background:#38182a;border-radius:6px;mso-padding-alt:12px 16px;">
+                    <a class="tonk-button" href="{link}" style="display:inline-block;padding:12px 16px;background:#38182a;border-radius:6px;font-family:'IBM Plex Sans Condensed','Arial Narrow','Roboto Condensed',Arial,sans-serif;font-size:14px;font-weight:600;line-height:20px;letter-spacing:.02em;color:#f7f6f5;text-decoration:none;">{action}</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

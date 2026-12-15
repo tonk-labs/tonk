@@ -32,6 +32,8 @@ use tonk_worker::mcp::{McpEndpoint, SessionKey, Verified, Writers};
 use tonk_worker::view::TicketKey;
 use worker::{Context, Env, HttpRequest, event};
 
+mod guest;
+pub use guest::GuestChat;
 mod writer;
 pub use writer::SpaceWriterObject;
 
@@ -46,7 +48,7 @@ async fn fetch(
     if path == "/" {
         return Ok(json(StatusCode::OK, serde_json::json!({ "ok": true })));
     }
-    if path != "/mcp" && path != "/mcp/" {
+    if path != "/mcp" && path != "/mcp/" && path != "/mcp/guest" {
         return Ok(json(
             StatusCode::NOT_FOUND,
             serde_json::json!({ "error": "no such route" }),
@@ -74,6 +76,18 @@ async fn fetch(
         _ => remote.trim_end_matches("/ucan/").to_owned(),
     };
     let key = SessionKey::derive(&secret);
+    if path == "/mcp/guest" {
+        // Only the configured access service may receive this connection's bearer.
+        let service = remote.trim_end_matches("/ucan/");
+        let (parts, body) = request.into_parts();
+        return guest::serve(
+            http::Request::from_parts(parts, Body::new(body)),
+            &env,
+            &key,
+            service,
+        )
+        .await;
+    }
     let tickets = TicketKey::derive(&secret);
     let writers = DurableWriters { env: &env, remote };
     let endpoint = McpEndpoint {

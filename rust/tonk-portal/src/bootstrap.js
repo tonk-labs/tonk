@@ -132,6 +132,14 @@
     open:function(href){
       ready.then(function(){port.postMessage({v:1,type:"open",href:href});});
     },
+    openIsolated:function(href){
+      ready.then(function(){port.postMessage({v:1,type:"open",href:href,noopener:true});});
+    },
+    // Open the hub in its own tab (`tonk-hub`): Tonk's line's logotype. The
+    // page opens it there, so the hub's tab is reused rather than piled up.
+    openHub:function(href){
+      ready.then(function(){port.postMessage({v:1,type:"open",href:href,target:"tonk-hub"});});
+    },
     // Carry a typed, pre-validated product event toward the top page. Every
     // parent relays the same string and the final sink validates it again.
     analytics:function(event){
@@ -419,7 +427,9 @@
     return key==="k"||(event.shiftKey&&key==="p");
   };
   window.addEventListener("keydown",function(event){
-    if(!event.isTrusted||event.defaultPrevented||!isChord(event)) return;
+    // The profile handles the chord itself on a space page. Only a
+    // nested space guest (with a synthetic base) needs to relay it up.
+    if(!tonk.context.base||!event.isTrusted||event.defaultPrevented||event.repeat||event.isComposing||!isChord(event)) return;
     window.addEventListener("keydown",function(late){
       // A listener that stopped the chord never lets this run for it; the
       // next key that comes by just retires it.

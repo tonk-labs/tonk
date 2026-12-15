@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Prepare an Amp orb for this repository: the flake's `ci` development shell
+# (Rust toolchain, wasm-bindgen, trunk, Chromium, the `dev:*`/`test:*`/`lint`
+# commands) and the Cargo dependencies, with the shell's environment exported
+# to every login shell started inside the repository.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+state_dir="$HOME/.cache/tonk-orb"
+dev_env="$state_dir/dev-env.sh"
+nix_profile="$HOME/.nix-profile"
+mkdir -p "$state_dir"
+cd "$repo_root"
+
+step() {
+  local name="$1"
+  shift
+  local start=$SECONDS
+  echo "==> $name"
+  "$@"
+  echo "<== $name ($((SECONDS - start))s)"
+}
+
+install_nix() {
+  if [[ -x "$nix_profile/bin/nix" ]]; then
+    return
+  fi
+  sudo install -d -o "$(id -u)" -g "$(id -g)" /nix
+  curl --compressed -fsSL https://nixos.org/nix/install | sh -s -- --no-daemon --yes
+}
+
+configure_nix() {
+  local conf="$HOME/.config/nix/nix.conf"
+  mkdir -p "$(dirname "$conf")"
+  touch "$conf"
+  # Flakes, and the flake's own Cachix substituters without a prompt.
+  for line in "experimental-features = nix-command flakes" "accept-flake-config = true"; do
+    grep -Fqx "$line" "$conf" || echo "$line" >>"$conf"
+  done
+}
+
+# The dev shell is realized once and its environment cached in a file, so a
+# login shell sources it instantly instead of evaluating the flake each time.
+# `--profile` keeps the shell's closure as a GC root.
+realize_dev_shell() {
+  nix print-dev-env --profile "$state_dir/dev-profile" "$repo_root#ci" >"$dev_env.tmp"
+  mv "$dev_env.tmp" "$dev_env"
+}
+
+fetch_crates() {
+  (
+    # shellcheck disable=SC1090
+    source "$dev_env" >/dev/null
+    cargo fetch --locked
+  )
+}
+
+persist_dev_env() {
+  local marker="# tonk Nix development shell (.agents/setup)"
+  if grep -Fqx "$marker" "$HOME/.bash_profile" 2>/dev/null; then
+    return
+  fi
+  cat >>"$HOME/.bash_profile" <<EOF
+
+$marker
+if [[ -z "\${IN_NIX_SHELL:-}" && -f "$dev_env" && ( "\$PWD" == "$repo_root" || "\$PWD" == "$repo_root"/* ) ]]; then
+  source "$dev_env" >/dev/null
+fi
+EOF
+}
+
+step "Install Nix" install_nix
+# The installer cannot update this running script's environment.
+# shellcheck disable=SC1091
+source "$nix_profile/etc/profile.d/nix.sh"
+step "Configure Nix" configure_nix
+step "Realize the ci development shell" realize_dev_shell
+step "Fetch Cargo dependencies" fetch_crates
+step "Export the development shell to login shells" persist_dev_env

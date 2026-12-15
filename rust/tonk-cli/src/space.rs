@@ -359,7 +359,7 @@ impl SpaceStore {
     /// data dir (`dirs::data_dir()/tonk`, the same base telemetry
     /// and update state use).
     pub fn open() -> Result<Self, SpaceError> {
-        if let Ok(dir) = std::env::var(STATE_ENV)
+        if let Ok(dir) = crate::invocation::var(STATE_ENV)
             && !dir.is_empty()
         {
             return Ok(Self { dir: dir.into() });
@@ -421,7 +421,7 @@ impl SpaceStore {
                     path.display()
                 ))
             })?;
-        file.lock().map_err(|e| {
+        crate::invocation::lock(&file, true).map_err(|e| {
             SpaceError::Io(format!(
                 "could not acquire registry lock {}: {e}",
                 path.display()
@@ -1132,6 +1132,10 @@ pub async fn create(
     // Adoption preserves the existing repository's name instead of treating
     // the local registry alias as a rename request.
     if !adopted {
+        let _turn = site
+            .active_turn()
+            .await
+            .map_err(|e| SpaceError::Init(format!("{e:#}")))?;
         site.branch()
             .await
             .map_err(|e| SpaceError::Init(format!("failed to open main branch: {e}")))?
@@ -1196,7 +1200,7 @@ fn creation_guard(store: &SpaceStore) -> Result<File, SpaceError> {
                 path.display()
             ))
         })?;
-    lock.lock().map_err(|error| {
+    crate::invocation::lock(&lock, true).map_err(|error| {
         SpaceError::Io(format!(
             "could not acquire space creation lock {}: {error}",
             path.display()
@@ -2486,7 +2490,12 @@ mod connection_registry_tests {
         // Simulate an account transition already holding its lock. Initialization
         // reaches that boundary after creating the target directory. A registry
         // mutation must still complete, or the two lock orders can deadlock.
-        let account = crate::account_session::exclusive_transition_guard(&store).unwrap();
+        let account = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(crate::account_session::exclusive_transition_guard(&store))
+            .unwrap();
         let creating = store.clone();
         let creator = std::thread::spawn(move || {
             tokio::runtime::Builder::new_current_thread()

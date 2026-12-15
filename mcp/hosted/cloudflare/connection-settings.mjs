@@ -1,6 +1,9 @@
 export function connectionSettings(config) {
   return [
-    `**Server:** \`${config.vars.TONK_MCP_ISSUER}/mcp\``,
+    `**ChatGPT or Claude with OAuth:** \`${config.vars.TONK_PROVIDER_ORIGIN}/mcp\``,
+    'Choose OAuth to discover the settings and approve spaces in your Tonk account.',
+    '',
+    `**Agent-link server:** \`${config.vars.TONK_MCP_ISSUER}/mcp\``,
     'Streamable HTTP · no OAuth configuration',
     '',
     'Copy an agent link from the desired Tonk space and supply the complete link as',

@@ -58,7 +58,9 @@ pub const NO_SHORTEN_ENV: &str = "TONK_NO_SHORTEN";
 /// `false` / `no`.
 pub fn shorten_enabled(no_shorten_flag: bool) -> bool {
     !no_shorten_flag
-        && !crate::auto_sync::env_value_opts_out(std::env::var(NO_SHORTEN_ENV).ok().as_deref())
+        && !crate::auto_sync::env_value_opts_out(
+            crate::invocation::var(NO_SHORTEN_ENV).ok().as_deref(),
+        )
 }
 
 /// Outcome of [`mint`].
@@ -496,6 +498,10 @@ pub(crate) async fn record_invitation(
             "scoped"
         },
     );
+    let _turn = site
+        .turn(META_BRANCH)
+        .await
+        .map_err(|e| InviteError::Io(format!("failed to wait for the meta branch: {e}")))?;
     let meta = site
         .repository
         .branch(META_BRANCH)
@@ -849,6 +855,10 @@ async fn record_claim_roster(
     use tonk_schema::prelude::DidExt as _;
 
     let membership = Membership::new(member.clone(), subject.clone());
+    let _turn = joined
+        .active_turn()
+        .await
+        .map_err(|e| InviteError::Io(format!("{e:#}")))?;
     let session = joined
         .branch()
         .await

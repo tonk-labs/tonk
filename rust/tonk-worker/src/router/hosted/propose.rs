@@ -16,7 +16,9 @@
 //! held change lives in the writer's memory: a writer that is evicted or
 //! recycled forgets it, and the person is told to ask again.
 //!
-//! `tonk_evaluate` with `confirm: true` is the one proposer today.
+//! `tonk_evaluate` with `confirm: true` is the one proposer today. A
+//! document that runs a [key command](KEY_COMMANDS) is proposed whatever
+//! the agent sends: the person confirms it, alone, before it runs.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -41,11 +43,47 @@ pub const APPLY_ROUTE: &str = "/api/proposals/apply";
 /// The writer's route that drops a held change (`POST`, `{"id"}`).
 pub const DISMISS_ROUTE: &str = "/api/proposals/dismiss";
 
+/// Hold a passlink request on the selected space writer.
+pub const SHARE_ROUTE: &str = "/api/proposals/share-link";
+/// Model-visible request for a passlink.
+pub const SHARE: &str = "tonk_create_share_link";
+
+/// The agent space writer's route that holds leaving a space (`POST`,
+/// `{"space"}`), answering the held proposal's id.
+pub const LEAVE_ROUTE: &str = "/api/proposals/leave";
+
+/// The model's tool that asks the person to let the agent leave a space.
+pub const LEAVE: &str = "tonk_leave_space";
+
+/// The model's tool that asks the person to rename a space: the space's
+/// own `tonk/rename-repository`, held as a key command.
+pub const RENAME: &str = "tonk_rename_space";
+
+/// The model's tool that asks the person to remove a member from a space:
+/// the space's own `member/expel`, held as a key command.
+pub const REMOVE_MEMBER: &str = "tonk_remove_member";
+
+/// The longest name [`RENAME`] takes, as `tonk_create_space` caps it.
+pub const NAME_LIMIT: usize = 100;
+
+/// The `tonk/rename-repository` document that renames `space` to `name`.
+/// The name is a JSON string, which notation reads as a quoted scalar, so
+/// no name can add a field or a block beside it.
+pub fn rename_document(space: &str, name: &str) -> String {
+    let name = serde_json::to_string(name).expect("a string serializes");
+    format!("tonk/rename-repository!:\n  subject: {space}\n  name: {name}\n")
+}
+
+/// The `member/expel` document that removes `member`.
+pub fn remove_member_document(member: &str) -> String {
+    format!("member/expel!:\n  member: {member}\n")
+}
+
 /// How long a change is held, in seconds.
 pub const LIFETIME: u64 = 30 * 60;
 
 /// The most changes one writer holds; a new one drops the oldest.
-const MOST: usize = 16;
+pub(super) const MOST: usize = 16;
 
 /// The changes an ask lists before it says how many more there are.
 const LISTED: usize = 5;
@@ -64,7 +102,25 @@ struct Held {
     revision: Value,
     /// What the preview showed the person: its matches before and after.
     seen: Value,
+    effect: Effect,
     expires: u64,
+}
+
+/// What a held proposal does once the person applies it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// Write the document onto the revision it was previewed at.
+    Document,
+    /// Write a [key command](KEY_COMMANDS), alone in its document, as a
+    /// plain write: a revision-checked one refuses commands, and the
+    /// person confirmed the command and the inputs the document spells
+    /// out, so nothing else can come along with it.
+    Command,
+    /// Mint an ordinary share link after the person approves.
+    Passlink,
+    /// Leave the space the document names: drop every grant the agent
+    /// space holds for it.
+    Leave,
 }
 
 /// A held change, taken to be answered.
@@ -76,6 +132,8 @@ pub struct Taken {
     pub revision: Value,
     /// What its preview showed: [`seen`] of the preview's evaluation.
     pub seen: Value,
+    /// What applying it does.
+    pub effect: Effect,
 }
 
 /// What a preview `evaluation` shows the person: its matches before and
@@ -93,8 +151,16 @@ pub struct Gone;
 
 impl Proposals {
     /// Hold `document`, previewed at `revision` and showing `seen`, until
-    /// `now + LIFETIME`. Answers its id and when it lapses.
-    pub fn hold(&self, document: String, revision: Value, seen: Value, now: u64) -> (String, u64) {
+    /// `now + LIFETIME`, to be applied as `effect` says. Answers its id and
+    /// when it lapses.
+    pub fn hold(
+        &self,
+        document: String,
+        revision: Value,
+        seen: Value,
+        effect: Effect,
+        now: u64,
+    ) -> (String, u64) {
         let id = B64.encode(rand::random::<[u8; 16]>());
         let expires = now + LIFETIME;
         let mut held = self.held.lock();
@@ -107,6 +173,7 @@ impl Proposals {
             document,
             revision,
             seen,
+            effect,
             expires,
         });
         (id, expires)
@@ -128,7 +195,118 @@ impl Proposals {
             document: held.document,
             revision: held.revision,
             seen: held.seen,
+            effect: held.effect,
         })
+    }
+}
+
+/// Commands that change who may use a space or what it is called. A
+/// document that runs one is asked first, whatever the agent sends, and
+/// is held only when the command is all it does.
+pub const KEY_COMMANDS: &[&str] = &["tonk/invite", "member/expel", "tonk/rename-repository"];
+
+/// Whether `document` names a [key command](KEY_COMMANDS) as a head
+/// (`tonk/invite!`), so it is proposed at once. A shortcut only: the
+/// writer refuses a key command a plain write runs, however the document
+/// spells it, and the endpoint then proposes the document instead.
+pub fn names_key_command(document: &str) -> bool {
+    KEY_COMMANDS
+        .iter()
+        .any(|name| document.contains(&format!("{name}!")))
+}
+
+/// A [key command](KEY_COMMANDS) an evaluation runs, with its inputs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyCommand {
+    /// Its name, as [`KEY_COMMANDS`] lists it.
+    pub name: &'static str,
+    /// Its fields, as the evaluation matched them.
+    fields: Value,
+}
+
+/// The first [key command](KEY_COMMANDS) `evaluation` runs (a transient
+/// match under its label), if any.
+pub fn key_command(evaluation: &Value) -> Option<KeyCommand> {
+    evaluation["matches_after"]
+        .as_array()?
+        .iter()
+        .find_map(|block| {
+            let label = block["label"].as_str()?.trim_end_matches('!');
+            let name = KEY_COMMANDS.iter().find(|name| **name == label)?;
+            let result = block["results"]
+                .as_array()?
+                .iter()
+                .find(|result| result["transient"].as_bool().unwrap_or(false))?;
+            Some(KeyCommand {
+                name,
+                fields: result["fields"].clone(),
+            })
+        })
+}
+
+/// What a key command does, in a person's words.
+struct Said {
+    ask: String,
+    act: &'static str,
+    decline: &'static str,
+    done: String,
+}
+
+impl KeyCommand {
+    fn field(&self, name: &str) -> Option<&str> {
+        self.fields[name].as_str().filter(|value| !value.is_empty())
+    }
+
+    /// Its words, about `space` (the space's name, as a card says it).
+    fn said(&self, space: &str) -> Said {
+        match self.name {
+            "tonk/rename-repository" => {
+                let name = self.field("name").unwrap_or("a new name");
+                Said {
+                    ask: format!("rename {space} to {name}"),
+                    act: "rename it",
+                    decline: "keep the name",
+                    done: format!("renamed {space} to {name}"),
+                }
+            }
+            "member/expel" => {
+                let member = self.field("member").map_or("a member".to_owned(), short);
+                Said {
+                    ask: format!("remove {member} from {space}"),
+                    act: "remove them",
+                    decline: "keep them",
+                    done: format!("removed {member} from {space}"),
+                }
+            }
+            _ => Said {
+                ask: format!("make an invite to {space}"),
+                act: "make the invite",
+                decline: "not now",
+                done: format!("made an invite to {space}"),
+            },
+        }
+    }
+
+    /// What the person is told it gives or takes away, beside its ask.
+    fn ledger(&self, space: &str) -> (&'static str, String) {
+        match self.name {
+            "tonk/rename-repository" => ("who sees it", format!("everyone in {space}")),
+            "member/expel" => ("they lose", format!("their access to {space}")),
+            _ => ("it gives", format!("a link that lets someone join {space}")),
+        }
+    }
+}
+
+/// A DID or URI short enough for a card: its last part, cut at 12.
+fn short(uri: &str) -> String {
+    let tail = uri
+        .rsplit([':', '/', '#'])
+        .find(|part| !part.is_empty())
+        .unwrap_or(uri);
+    if tail.chars().count() > 16 {
+        format!("{}…", tail.chars().take(12).collect::<String>())
+    } else {
+        tail.to_owned()
     }
 }
 
@@ -148,6 +326,12 @@ pub fn tools() -> Vec<Value> {
                 "pattern": "^did:key:[A-Za-z0-9]+$",
             },
             "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            // The space a held leave is for, so its answer can name it.
+            "share": {"type":"boolean","description":"Answer a passlink card."},
+            "leave": {
+                "type": "string",
+                "pattern": "^did:key:[A-Za-z0-9]+$",
+            },
         },
         "required": ["space", "id"],
         "additionalProperties": false,
@@ -157,6 +341,109 @@ pub fn tools() -> Vec<Value> {
         "openai/visibility": "private",
     });
     vec![
+        json!({
+            "name": SHARE, "title": "Ask to create a Tonk share link",
+            "description": "Ask the person to make a passlink for a space with sharing enabled. Anyone with the approved link can join and write. The card provides the link after approval.",
+            "inputSchema":{"type":"object","properties":{"space":{"type":"string","pattern":"^did:key:[A-Za-z0-9]+$"}},"required":["space"],"additionalProperties":false},
+            "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false},
+            "_meta":super::card::tool_meta()
+        }),
+        json!({
+            "name": LEAVE,
+            "title": "Ask to leave a Tonk space",
+            "description": "Ask the person to let you leave one of the spaces granted to you. \
+                Shows a card in the chat; nothing changes until they confirm there, and the \
+                card tells you when they do. Leaving drops your access to the space; what you \
+                added stays in it. Your own space cannot be left.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "space": {
+                        "type": "string",
+                        "pattern": "^did:key:[A-Za-z0-9]+$",
+                        "description": "The space's exact subject, from tonk_list_spaces.",
+                    },
+                },
+                "required": ["space"],
+                "additionalProperties": false,
+            },
+            // It holds the request and shows the card; it changes nothing.
+            "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+            "_meta": {
+                "ui": { "resourceUri": super::card::CARD_URI },
+                "openai/outputTemplate": super::card::CARD_URI,
+                "openai/widgetAccessible": true,
+            },
+        }),
+        json!({
+            "name": RENAME,
+            "title": "Ask to rename a Tonk space",
+            "description": "Ask the person to rename a space. Shows a card in the chat; \
+                nothing changes until they confirm there, and the card tells you when they \
+                do. The new name replaces the old one for everyone in the space. Needs write \
+                access to the space (see tonk_list_spaces).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "space": {
+                        "type": "string",
+                        "pattern": "^did:key:[A-Za-z0-9]+$",
+                        "description": "The space's exact subject, from tonk_list_spaces.",
+                    },
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": NAME_LIMIT,
+                        "description": "The space's new name.",
+                    },
+                },
+                "required": ["space", "name"],
+                "additionalProperties": false,
+            },
+            // It holds the rename and shows the card; it changes nothing.
+            // The card's tonk_proposal_apply does the rename.
+            "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+            "_meta": {
+                "ui": { "resourceUri": super::card::CARD_URI },
+                "openai/outputTemplate": super::card::CARD_URI,
+                "openai/widgetAccessible": true,
+            },
+        }),
+        json!({
+            "name": REMOVE_MEMBER,
+            "title": "Ask to remove a member from a Tonk space",
+            "description": "Ask the person to remove a member from a space. Shows a card in \
+                the chat; nothing changes until they confirm there, and the card tells you \
+                when they do. The member loses their access to the space; what they added \
+                stays in it. Find the member's DID as the `member` field of the space's \
+                `member` concept (tonk_query). Needs write access to the space (see \
+                tonk_list_spaces).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "space": {
+                        "type": "string",
+                        "pattern": "^did:key:[A-Za-z0-9]+$",
+                        "description": "The space's exact subject, from tonk_list_spaces.",
+                    },
+                    "member": {
+                        "type": "string",
+                        "pattern": "^did:key:[A-Za-z0-9]+$",
+                        "description": "The member account's DID: the `member` field of their roster row.",
+                    },
+                },
+                "required": ["space", "member"],
+                "additionalProperties": false,
+            },
+            // It holds the removal and shows the card; it changes nothing.
+            // The card's tonk_proposal_apply revokes the access.
+            "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+            "_meta": {
+                "ui": { "resourceUri": super::card::CARD_URI },
+                "openai/outputTemplate": super::card::CARD_URI,
+                "openai/widgetAccessible": true,
+            },
+        }),
         json!({
             "name": APPLY,
             "title": "Apply a confirmed change",
@@ -180,6 +467,7 @@ pub fn tools() -> Vec<Value> {
             // It forgets the held change and writes nothing to the space.
             "annotations": {
                 "readOnlyHint": true,
+                "destructiveHint": false,
                 "openWorldHint": false,
             },
             "_meta": app_only,
@@ -418,8 +706,22 @@ impl Summary {
 
 /// The ask for a change held as `id`, from its preview `evaluation`.
 pub fn ask(context: &Context, id: &str, evaluation: &Value) -> Card {
-    let changes = changed(evaluation);
     let space = context.place.label().to_owned();
+    if let Some(key) = key_command(evaluation) {
+        let said = key.said(&space);
+        let (term, value) = key.ledger(&space);
+        let arguments = json!({ "space": context.place.did, "id": id });
+        return Card::ask(
+            context.place.clone(),
+            context.role,
+            said.ask,
+            context.agent.clone(),
+        )
+        .entry(term, value)
+        .answer(said.decline, Look::Ring, DISMISS, arguments.clone())
+        .answer(said.act, Look::Main, APPLY, arguments);
+    }
+    let changes = changed(evaluation);
     let summary = Summary::of(&changes);
     let (say, act, decline) = match &summary {
         Some(summary) => (summary.ask(&space), summary.act(), summary.decline()),
@@ -449,9 +751,50 @@ pub fn ask(context: &Context, id: &str, evaluation: &Value) -> Card {
     } else {
         card.entry("who sees it", format!("everyone in {space}"))
     };
-    card.entry("undo", "from the receipt")
-        .answer(decline, Look::Ring, DISMISS, arguments.clone())
+    card.answer(decline, Look::Ring, DISMISS, arguments.clone())
         .answer(act, Look::Main, APPLY, arguments)
+}
+
+/// The ask to leave the space `context` names, held as `id` by the agent
+/// space `agent`'s writer.
+pub fn leave_ask(context: &Context, id: &str, agent: &str) -> Card {
+    let space = context.place.label();
+    let arguments = json!({ "space": agent, "id": id, "leave": context.place.did });
+    Card::ask(
+        context.place.clone(),
+        context.role,
+        format!("leave {space}"),
+        context.agent.clone(),
+    )
+    .entry("this agent", format!("loses access to {space}"))
+    .entry("what it added", "stays in the space")
+    .answer("stay", Look::Ring, DISMISS, arguments.clone())
+    .answer("leave", Look::Main, APPLY, arguments)
+}
+
+/// The receipt for leaving the space `context` names: no disc and no
+/// role, since the agent is no longer in it.
+pub fn left(context: &Context) -> Card {
+    Card::strip(
+        Some(context.place.clone()),
+        None,
+        format!("left {}", context.place.label()),
+        context.agent.clone(),
+    )
+    .by_agent()
+}
+
+/// The receipt for staying in the space `context` names.
+pub fn stayed(context: &Context) -> Card {
+    Card::strip(
+        Some(context.place.clone()),
+        context.role,
+        format!(
+            "nothing changed, and this agent stays in {}",
+            context.place.label()
+        ),
+        context.agent.clone(),
+    )
 }
 
 /// The receipt for a write whose answer is `evaluation`; `moved` says
@@ -466,6 +809,9 @@ pub fn receipt(context: &Context, evaluation: &Value, moved: bool) -> Card {
             context.agent.clone(),
         )
     };
+    if let Some(key) = key_command(evaluation) {
+        return strip(key.said(space).done).by_agent();
+    }
     match Summary::of(&changed(evaluation)) {
         Some(summary) => strip(summary.done(space)).by_agent(),
         // A write the matches do not show, such as a rule or a schema.
@@ -489,7 +835,7 @@ pub fn dismissed(context: &Context) -> Card {
     Card::strip(
         Some(context.place.clone()),
         context.role,
-        format!("nothing changed · {} stays as it is", context.place.label()),
+        format!("nothing changed in {}", context.place.label()),
         context.agent.clone(),
     )
 }
@@ -509,7 +855,7 @@ pub fn not_saved(context: &Context) -> Card {
     .answer_saying(
         "drop it",
         Look::Link,
-        format!("dropped · nothing changed in {space}"),
+        format!("dropped the change, and nothing changed in {space}"),
         "The person dropped the change that was not saved. Do not try it again unless they ask.",
     )
     .answer_saying(
@@ -608,7 +954,7 @@ fn fields(evaluation: &Value, key: &str, this: &str) -> Option<serde_json::Map<S
 }
 
 /// The fields that differ between `theirs` and `yours`, each side's
-/// values in words: "4 nights · needs parking". All of a side's fields
+/// values in words: "4 nights, needs parking". All of a side's fields
 /// where the other has none.
 fn differing(
     theirs: Option<&serde_json::Map<String, Value>>,
@@ -628,9 +974,9 @@ fn differing(
             .map(|(_, value)| words(value))
             .collect();
         Some(if shown.is_empty() {
-            this.values().map(words).collect::<Vec<_>>().join(" · ")
+            this.values().map(words).collect::<Vec<_>>().join(", ")
         } else {
-            shown.join(" · ")
+            shown.join(", ")
         })
     };
     (side(theirs, yours), side(yours, theirs))
@@ -642,7 +988,7 @@ pub fn gone(context: &Context) -> Card {
         Some(context.place.clone()),
         context.role,
         "not applied",
-        "This was already answered, or waited too long, so nothing changed. Ask me again.",
+        "This request expired or was already answered. Ask your agent for a new request.",
         context.agent.clone(),
     )
 }
@@ -690,12 +1036,12 @@ pub fn read_only(context: &Context) -> Card {
         format!("I can only read {space}, so I didn’t change it. You can make the change in Tonk, or let me write from your agents."),
         context.agent.clone(),
     )
-    .entry("this agent", "read · sees and searches only")
+    .entry("this agent", "can read and search only")
     .entry("to let it write", "your agents in Tonk")
     .answer_saying(
         "skip",
         Look::Ring,
-        format!("nothing changed · {space} stays as it is"),
+        format!("nothing changed in {space}"),
         "The person skipped the change: this connection may only read the space. Do not try \
          to write it again unless they grant write access.",
     )

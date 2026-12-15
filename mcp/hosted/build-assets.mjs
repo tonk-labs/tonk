@@ -73,6 +73,7 @@ const pack = {
   wa: cached ? cached.wa : await get('/guest/' + manifest.waJs, true),
   waCss,
   css,
+  spaceCss: await local('rust/tonk-core/assets/library/gooey/default/default.css'),
   theme,
   bootstrap: await local('rust/tonk-portal/src/bootstrap.js'),
   runtimeBootstrap: await local('rust/tonk-portal/src/runtime_bootstrap.js'),
