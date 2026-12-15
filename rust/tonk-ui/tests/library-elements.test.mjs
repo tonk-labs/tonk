@@ -553,3 +553,23 @@ test('an identical tool refusal is tied to the new command on retry', async () =
   await assert.rejects(dispatch({_session:session},session,'agent-handoff'),/refused/);
   assert.equal(session.refusal,'check your permissions');
 });
+
+test('a public visitor retries a missing repository and reads the confirmed role in place', async () => {
+  const timers = [];
+  let joined = false;
+  const load = method('space-line','load',{setTimeout: cb => timers.push(cb)});
+  const self = {
+    getAttribute: key => key === 'repo' ? 'chosen' : 'main', isConnected:true,
+    api: async path => {
+      if (!joined) throw new Error('not mounted yet');
+      return path.endsWith('/invite') ? null : [];
+    },
+    load: () => load(self), upstream() {}, pages() {}, paint() {},
+  };
+  await load(self);
+  assert.equal(method('space-line','role-words')(self),'');
+  joined = true;
+  await timers.shift()();
+  assert.equal(method('space-line','role-words')(self),'read');
+  assert.equal(timers.length,0);
+});

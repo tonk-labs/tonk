@@ -2859,10 +2859,17 @@ pub(crate) mod tests {
         );
 
         enter_guest(&driver).await?;
-        driver.execute(
-            "document.dispatchEvent(new KeyboardEvent('keydown', {key:'k',ctrlKey:true,bubbles:true}));",
-            Vec::new(),
-        ).await?;
+        // The line and palette upgrade independently. Focus the space
+        // chrome and send a trusted chord once the listener is installed.
+        element(&driver, "command-palette:defined input").await?;
+        click(&driver, "space-line .tonk-path-name").await?;
+        driver
+            .action_chain()
+            .key_down(Key::Control)
+            .send_keys("k")
+            .key_up(Key::Control)
+            .perform()
+            .await?;
         wait_for_displayed(&driver, ".space-commands[commanding] input:focus")
             .await?
             .send_keys(Key::Escape)

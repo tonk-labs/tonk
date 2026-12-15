@@ -5028,6 +5028,7 @@ element!: &space-line
         const repo = self.getAttribute('repo'), branch = self.getAttribute('branch') || 'main';
         if (!repo) return;
         const ask = Symbol();
+        clearTimeout(self._retryAccess);
         self._asked = ask;
         const field = (the, as) => ({ the, as, cardinality: 'one' });
         const base = `/api/repository/${encodeURIComponent(repo)}`;
@@ -5042,6 +5043,16 @@ element!: &space-line
         if (self._asked !== ask || !self.isConnected) return;
         if (routes) self._pages = self.pages((routes.rows ?? routes).map((row) => row.fields?.path));
         self._role = role;
+        // A public visitor mounts the line before the worker has joined
+        // the space. Retry the absent repository, never label a failed
+        // read as a read-only grant. A successful null means read-only.
+        if (role === undefined && (self._retries ?? 0) < 6) {
+          const delay = 250 * 2 ** (self._retries ?? 0);
+          self._retries = (self._retries ?? 0) + 1;
+          self._retryAccess = setTimeout(() => {
+            if (self._asked === ask && self.isConnected) return self.load();
+          }, delay);
+        } else if (role !== undefined) self._retries = 0;
         if (!self._open) self.paint();
       }
     mount: |
@@ -5065,6 +5076,7 @@ element!: &space-line
         // The name arrives and changes live; it is painted in place.
         self._name = new MutationObserver(() => {
           const name = self.spaceName();
+          if (self._role === undefined && self._retries) self.load();
           const at = bar.querySelector('.tonk-path-name');
           if (!at) return;
           at.title = name;
@@ -5152,6 +5164,8 @@ element!: &space-line
     unmount: |
       (self) => {
         self._asked = null;
+        self._retries = 0;
+        clearTimeout(self._retryAccess);
         for (const undo of self._off ?? []) undo();
         self._off = [];
         self._size?.disconnect();
@@ -7264,6 +7278,11 @@ element!: &space-links
         try {
           made = await self.mint(null, { role: self._linkRole, ...(self._linkDays ? { expiresAt: Math.floor(Date.now() / 1000) + self._linkDays * 86400 } : {}) });
         } catch (error) {
+          // The row can predate remote attachment. A cached local disc
+          // must never veto a passlink the worker would now accept.
+          const access = self.closest('.hub-row')?.querySelector('space-access');
+          const gate = access?.gate?.();
+          if (gate) access.act(gate);
           self._error = 'Couldn’t make the link. ' + error.message;
           self._focus = '[data-link-submit]';
           self.render();
@@ -7417,12 +7436,7 @@ element!: &space-links
           const button = event.target.querySelector('[data-link-submit]');
           if (button.disabled || self._busy) return;
           if (self._linkKind === 'view') self.copyView(button);
-          else {
-            const access = self.closest('.hub-row')?.querySelector('space-access');
-            const gate = access?.gate?.();
-            if (gate) access.act(gate);
-            else self.make(button);
-          }
+          else self.make(button);
         });
         self.addEventListener('keydown', event => {
           if (event.key === 'Escape' && self._linkKind) {
