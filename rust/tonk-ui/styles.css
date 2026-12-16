@@ -3634,8 +3634,7 @@ tonk-notebook-index {
 #tonk-register.register-page .register-record .k { color: var(--fp-soft); }
 #tonk-register.register-page .register-record .v { overflow-wrap: anywhere; }
 #tonk-register.register-page .register-message p { margin: 0; }
-#tonk-register.register-page .fabb-field:last-child,
-#tonk-register-email-row:has(+ #tonk-register-new-note[hidden]:last-child) { margin-bottom: 0; }
+#tonk-register.register-page .fabb-field:last-child { margin-bottom: 0; }
 #tonk-register.register-page .register-message:not([hidden]) { margin-top: 12px; }
 #tonk-register.register-page[data-fabb-task] .fabb-page { background: transparent; }
 #tonk-register.register-page[data-fabb-task] .fabb-top { display: none; }

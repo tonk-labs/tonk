@@ -1160,9 +1160,6 @@ fn clear_state() {
             return;
         }
         let _ = host.remove_attribute("data-state");
-        if let Ok(Some(note)) = host.query_selector("#tonk-register-new-note") {
-            let _ = note.set_attribute("hidden", "");
-        }
         if let Ok(Some(live)) = host.query_selector("#tonk-register-announcement") {
             live.set_text_content(None);
         }
@@ -1570,26 +1567,18 @@ fn show_answer(answer: &Answer) {
     } else if let Ok(Some(row)) = host.query_selector(NAME_ROW) {
         row.remove();
     }
-    let new_account = answer.state == tonk_schema::email_state::UNREGISTERED;
-    if let Ok(Some(note)) = host.query_selector("#tonk-register-new-note") {
-        let _ = note.toggle_attribute_with_force("hidden", !new_account);
-    }
-    set_status(if new_account {
-        ""
-    } else {
-        contained_status_for(&answer.state)
-    });
+    set_status(contained_status_for(&answer.state));
     if let Ok(Some(live)) = host.query_selector("#tonk-register-announcement") {
-        live.set_text_content(Some(if new_account {
-            "No account uses this email yet."
-        } else if matches!(
-            answer.state.as_str(),
-            tonk_schema::email_state::ACTIVE | tonk_schema::email_state::PENDING
-        ) {
-            "This email has a Tonk account."
-        } else {
-            ""
-        }));
+        live.set_text_content(Some(
+            if matches!(
+                answer.state.as_str(),
+                tonk_schema::email_state::ACTIVE | tonk_schema::email_state::PENDING
+            ) {
+                "This email has a Tonk account."
+            } else {
+                ""
+            },
+        ));
     }
 
     // The action row unfolds only once the lookup has named a step, and
@@ -1645,8 +1634,7 @@ pub(crate) fn status_for(state: &str) -> &'static str {
 fn contained_status_for(state: &str) -> &'static str {
     use tonk_schema::email_state as answer;
     match state {
-        answer::UNREGISTERED => "No account uses this email yet.",
-        answer::ACTIVE | answer::PENDING => "",
+        answer::UNREGISTERED | answer::ACTIVE | answer::PENDING => "",
         _ => status_for(state),
     }
 }
@@ -2050,9 +2038,6 @@ pub(crate) fn run_signup_ceremony() {
             CEREMONY_KIND_ATTR,
             if existing { "login" } else { "signup" },
         );
-        if let Ok(Some(note)) = host.query_selector("#tonk-register-new-note") {
-            let _ = note.set_attribute("hidden", "");
-        }
     }
     settle_named_row(EMAIL_ROW, "email", &email);
     // While the platform holds the ceremony, the action row says so
