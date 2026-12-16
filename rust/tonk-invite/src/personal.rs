@@ -72,6 +72,8 @@ impl Link {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
 pub enum Action {
+    /// Fetch pending claims without creating a link.
+    Inspect,
     /// Get the current link or create one if absent.
     Get {
         /// Initial grant scope.
@@ -246,5 +248,101 @@ impl Impact {
             revision: self.revision,
             grant: bs58::encode(grant.to_bytes()?).into_string(),
         })
+    }
+}
+
+/// A successful claim does not imply a successful join. Only a confirmed
+/// grant can enter the ordinary authenticated sync flow.
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum Admission {
+    /// Persist the slot and poll after the inviter comes online.
+    Pending,
+    /// Issued grant. Verify and sync before reporting access to the user.
+    Confirmed {
+        /// Base58 container.
+        grant: String,
+    },
+}
+
+impl Admission {
+    /// Bind delivery to the requested space, account, inviter and home.
+    /// The upstream remains authoritative for withdrawal and sync.
+    pub async fn receive(
+        self,
+        slot: &Slot,
+        account: &Did,
+        remote: &Url,
+    ) -> Result<Option<crate::Invite>> {
+        let Self::Confirmed { grant } = self else {
+            return Ok(None);
+        };
+        let bytes = bs58::decode(grant).into_vec()?;
+        let chain = DelegationChain::try_from(bytes.as_slice())?;
+        ensure!(
+            chain.subject() == Some(&slot.space)
+                && chain.audience() == account
+                && crate::inviter(&chain)?.as_ref() == Some(&slot.inviter)
+                && crate::home_address(&chain)?.as_ref() == Some(remote),
+            "misdirected delivery"
+        );
+        for proof in chain.proofs() {
+            proof
+                .verify_signature(&dialog_credentials::DidKeyResolver)
+                .await?;
+        }
+        let invite =
+            crate::Invite::new(chain, crate::InviteAudience::Scoped, Some(remote.clone())).await?;
+        ensure!(!invite.is_expired(), "expired grant");
+        Ok(Some(invite))
+    }
+}
+
+/// The transport must use the trusted access service, reject HTTP errors,
+/// and never log or forward request bodies. On error resume against the
+/// original generation; a successful rotation cannot be repeated by retry.
+impl Device<'_> {
+    /// Fetch a fresh queue and issue each pending account's grant. With
+    /// a generation, freeze first and rotate only once the queue is empty.
+    pub async fn sync<F, Fut>(
+        &self,
+        slot: &Slot,
+        path: &DelegationChain,
+        remote: &Url,
+        rotate: Option<u32>,
+        mut post: F,
+    ) -> Result<Impact>
+    where
+        F: FnMut(Vec<u8>) -> Fut,
+        Fut: Future<Output = Result<serde_json::Value>>,
+    {
+        ensure!(self.account == &slot.inviter, "wrong inviter");
+        let mut action = match rotate {
+            Some(generation) => Action::Freeze { generation },
+            None => Action::Inspect,
+        };
+        loop {
+            let finishing = matches!(action, Action::Rotate { .. });
+            let request = self.request(slot.clone(), action, Some(path)).await?;
+            let impact: Impact = serde_json::from_value(post(request).await?)?;
+            if finishing {
+                return Ok(impact);
+            }
+            if let Some(generation) = rotate {
+                ensure!(
+                    impact.generation == generation && impact.frozen,
+                    "generation changed"
+                );
+            }
+            action = if let Some(recipient) = impact.pending.first() {
+                impact
+                    .settlement(slot, self.signer, path, recipient, remote)
+                    .await?
+            } else if let Some(generation) = rotate {
+                Action::Rotate { generation }
+            } else {
+                return Ok(impact);
+            };
+        }
     }
 }

@@ -59,6 +59,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0009_created_space.sql",
         include_str!("../../migrations/0009_created_space.sql"),
     ),
+    (
+        "0010_personal_invite.sql",
+        include_str!("../../migrations/0010_personal_invite.sql"),
+    ),
 ];
 
 /// The schema every migration adds up to, as `table -> columns`.

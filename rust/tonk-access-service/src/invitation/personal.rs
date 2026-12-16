@@ -265,7 +265,7 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                         if prefix != m.prefix {
                             return Err(forbidden());
                         }
-                        if matches!(action, Action::Get { .. }) {
+                        if matches!(action, Action::Get { .. } | Action::Inspect) {
                             return m.impact(slot, revision, self.now);
                         }
                         m
