@@ -3,7 +3,7 @@
 use super::*;
 use crate::store::{SubscriptionKind, personal::Commit};
 use InvitationError::*;
-use dialog_ucan_core::subject::Subject;
+use dialog_ucan_core::{revocation::RevocationSelector, subject::Subject};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use tonk_invite::personal::{Action, Impact, Link, Request, Scope, Slot};
@@ -136,6 +136,34 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
         Ok(())
     }
 
+    // Delivery may happen long after settlement. A revoked grant is a
+    // tombstone for readmission, never a reason to mint a replacement.
+    async fn check_grant(&self, chain: &DelegationChain) -> Result<Guards, InvitationError> {
+        if chain.expiration().is_some_and(|e| e.to_unix() <= self.now) {
+            return Err(Gone);
+        }
+        let mut guards = vec![];
+        let mut principals = vec![];
+        for proof in chain.proofs() {
+            principals.push(proof.issuer().clone());
+            principals.push(proof.audience().clone());
+            let cid = proof.to_cid();
+            if self
+                .revocations
+                .query(RevocationSelector::new(cid, &principals))
+                .await
+                .map_err(|_| Unavailable)?
+                .is_some()
+            {
+                return Err(forbidden());
+            }
+            guards.extend(principals.iter().map(|p| (cid.to_string(), p.to_string())));
+            principals.pop();
+        }
+        self.live_guards(&guards).await?;
+        Ok(guards)
+    }
+
     async fn management(
         &self,
         account: &Call,
@@ -233,6 +261,7 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                     return Err(forbidden());
                 }
                 if let Some(grant) = state.issued.get(caller) {
+                    self.check_grant(&decode(grant)?).await?;
                     return Ok(json!({"status":"confirmed","grant":grant}));
                 }
                 if state.expires.is_some_and(|e| e <= self.now) {
@@ -325,6 +354,7 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                         leaf.verify_signature(&DidKeyResolver)
                             .await
                             .map_err(|_| forbidden())?;
+                        checks.extend(self.check_grant(&chain).await?);
                         self.live_guards(&pending).await?;
                         checks.extend(pending);
                         if self

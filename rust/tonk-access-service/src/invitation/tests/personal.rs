@@ -219,3 +219,35 @@ async fn personal_preserves_scope_and_rejects_stale_authority() {
         .unwrap();
     assert!(owner.send(&f, &slot, get()).await.is_err());
 }
+
+#[dialog_common::test]
+async fn personal_revoked_member_cannot_return_via_saved_link() {
+    let f = Fixture::new().await;
+    let slot = Slot {
+        space: f.space.did(),
+        inviter: f.sender.did(),
+    };
+    let path = grant(&f, &f.sender, vec![]).await;
+    let owner = Actor::new(&f.sender, Some(&path)).await;
+    let recipient = Actor::new(&f.mallory, None).await;
+    let link = owner.manage(&f, &slot, get()).await.link.unwrap();
+    recipient.send(&f, &slot, claim(&link.token)).await.unwrap();
+    let queued = owner.manage(&f, &slot, Action::Inspect).await;
+    let issue = owner.settle(&queued, &slot, &recipient.root).await;
+    owner.manage(&f, &slot, issue).await;
+    let value = recipient.send(&f, &slot, Action::Poll).await.unwrap();
+    let chain = decode(value["grant"].as_str().unwrap()).unwrap();
+    let leaf = chain.proof_cids().last().unwrap();
+    let revoke = tonk_identity::revocation::mint_root_revocation(f.space.clone(), &chain, leaf)
+        .await
+        .unwrap();
+    crate::revoke::record(&f.store, &f.revocations.0, &revoke)
+        .await
+        .unwrap();
+    let fresh = Actor::new(&f.mallory, None).await;
+    assert!(fresh.send(&f, &slot, claim(&link.token)).await.is_err());
+    assert!(fresh.send(&f, &slot, Action::Poll).await.is_err());
+    let impact = owner.manage(&f, &slot, Action::Inspect).await;
+    assert!(impact.pending.is_empty());
+    assert_eq!(impact.issued.len(), 1);
+}
