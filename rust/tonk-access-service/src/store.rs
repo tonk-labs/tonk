@@ -605,3 +605,4 @@ pub mod invitation;
 
 /// OAuth authorizations awaiting approval or redemption.
 pub mod oauth;
+pub mod personal;
