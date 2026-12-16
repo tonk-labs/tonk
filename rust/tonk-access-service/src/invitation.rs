@@ -1,5 +1,7 @@
 //! Email invitation delivery: authenticated, durable, and bound to a confirmed account.
 
+mod personal;
+
 use crate::store::{
     Store,
     invitation::{InvitationStore, PendingInvitation},
@@ -181,10 +183,6 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
             Some(Promised::String(value)) => Ok(value.as_str()),
             _ => Err(Invalid),
         };
-        let id = text("invitation")?;
-        if !valid_id(id) {
-            return Err(Invalid);
-        }
         let caller = call.subject();
         let customer = self
             .store
@@ -196,6 +194,13 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
             return Err(Unconfirmed);
         }
         let command: Vec<_> = call.command().0.iter().map(String::as_str).collect();
+        if command == ["personal-invite"] && args.len() == 1 {
+            return self.personal(&call, text("request")?, expiry).await;
+        }
+        let id = text("invitation")?;
+        if !valid_id(id) {
+            return Err(Invalid);
+        }
         if command == ["email-invitation", "prepare"] {
             if args.len() != 3 {
                 return Err(Invalid);
@@ -489,7 +494,10 @@ pub fn is_invitation(body: &[u8]) -> bool {
     InvocationChain::<AnySignature>::try_from(body)
         .ok()
         .is_some_and(|chain| {
-            chain.command().0.first().map(String::as_str) == Some("email-invitation")
+            matches!(
+                chain.command().0.first().map(String::as_str),
+                Some("email-invitation" | "personal-invite")
+            )
         })
 }
 

@@ -1324,3 +1324,4 @@ mod tests {
         assert_eq!(*claimed.chain.audience(), redeemer);
     }
 }
+pub mod personal;
