@@ -694,6 +694,7 @@ export function mountBoard(root, host) {
     if (e.target.closest('[contenteditable="true"]')) return;
     // Buttons on items (Design, Open, stamps) take their own clicks.
     if (e.target.closest('.bd-world button') && !designer && !host.readOnly) return;
+    if (!designer && !space && tool === 'select' && e.target.closest('.bd-body a[href]')) return;
     if (editing) editing.target.blur();
     closePopover();
     if (designer) {
@@ -843,10 +844,18 @@ export function mountBoard(root, host) {
     return { x: Math.round((cx - b.left) / view.z), y: Math.round((cy - b.top) / view.z) };
   }
 
+  viewport.addEventListener('click', (e) => {
+    const mention = e.target.closest('.bd-body a[data-page][href]');
+    if (mention && host.open && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      host.open(mention.dataset.page);
+    }
+  });
+
   viewport.addEventListener('dblclick', (e) => {
     if (designer || host.readOnly) return;
     const hit = hitAt(e);
-    if (hit.closest('button')) return;
+    if (hit.closest('button, .bd-body a[href]')) return;
     const node = hit.closest('.bd-item');
     if (!node) {
       const p = toBoard(e.clientX, e.clientY);
@@ -873,7 +882,7 @@ export function mountBoard(root, host) {
   }, { passive: false });
 
   viewport.addEventListener('keydown', (e) => {
-    if (designer) return;
+    if (designer || (e.key === 'Enter' && e.target.closest('.bd-body a[href]'))) return;
     if (host.readOnly) {
       const mod = e.metaKey || e.ctrlKey;
       if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoomTo(view.z * 1.25); }
