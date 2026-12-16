@@ -12,6 +12,7 @@ pub struct Commit<'a> {
     pub space: &'a str,
     pub inviter: &'a str,
     pub expected: u32,
+    pub active: &'a str,
     pub state: &'a str,
     /// JSON array of [target CID, eligible revoker DID] pairs.
     pub guards: &'a str,
@@ -35,6 +36,10 @@ INSERT INTO personal_invite(space,inviter,revision,state)
 SELECT ?1,?2,?3+1,?4
 WHERE ?3 = COALESCE((SELECT revision FROM personal_invite WHERE space=?1 AND inviter=?2),0)
   AND unixepoch() < ?6
+  AND EXISTS (SELECT 1 FROM customer WHERE account=?7 AND status='Active')
+  AND EXISTS (SELECT 1 FROM customer WHERE account=?2 AND status='Active')
+  AND EXISTS (SELECT 1 FROM subscription WHERE consumer=?1 AND kind='space'
+              AND deleted_at IS NULL AND expires_at IS NULL)
   AND NOT EXISTS (
     SELECT 1 FROM json_each(?5) AS guard
     JOIN admission_revocation AS revoked
@@ -55,6 +60,10 @@ mod tests {
         let a = open();
         a.execute_batch(include_str!("../../migrations/0010_personal_invite.sql"))
             .unwrap();
+        a.execute_batch("CREATE TABLE customer(account TEXT,status TEXT);
+            INSERT INTO customer VALUES ('alice','Active');
+            CREATE TABLE subscription(consumer TEXT,kind TEXT,deleted_at INTEGER,expires_at INTEGER);
+            INSERT INTO subscription VALUES ('space','space',NULL,NULL);").unwrap();
         let b = open();
         let write = |db: &Connection, rev: u32, state: &str| {
             db.execute(
@@ -65,7 +74,8 @@ mod tests {
                     rev,
                     state,
                     r#"[["proof","owner"]]"#,
-                    4102444800_i64
+                    4102444800_i64,
+                    "alice"
                 ],
             )
             .unwrap()

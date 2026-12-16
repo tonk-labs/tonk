@@ -12,6 +12,14 @@ type Call = InvocationChain<AnySignature>;
 type Guards = Vec<(String, String)>;
 
 #[derive(Serialize, Deserialize)]
+struct Pending {
+    guards: Guards,
+    // Submission authenticates the request once. Device authority itself
+    // must still be current when we prepare and publish the grant.
+    expires: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize)]
 struct Mailbox {
     token: String,
     generation: u32,
@@ -21,7 +29,9 @@ struct Mailbox {
     // Pin the authority up to the account, allowing another device of
     // that account to finish the exact same operation.
     prefix: Vec<String>,
-    pending: BTreeMap<String, Guards>,
+    pending: BTreeMap<String, Pending>,
+    prepared: Option<(String, String)>,
+    declined: BTreeSet<String>,
     issued: BTreeMap<String, String>,
     blocked: BTreeSet<String>,
 }
@@ -106,6 +116,12 @@ impl Mailbox {
             pending: self
                 .pending
                 .keys()
+                .map(|k| did(k))
+                .collect::<Result<_, _>>()?,
+            prepared: None,
+            declined: self
+                .declined
+                .iter()
                 .map(|k| did(k))
                 .collect::<Result<_, _>>()?,
             issued,
@@ -252,6 +268,7 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
             .map(|s| serde_json::from_str(&s.state))
             .transpose()
             .map_err(|_| Unavailable)?;
+        let mut active = caller.to_owned();
         let mut state;
         let response;
         match action {
@@ -279,7 +296,19 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                 if state.pending.len() >= 128 {
                     return Err(Limited);
                 }
-                state.pending.insert(caller.into(), checks.clone());
+                state.declined.remove(caller);
+                let expires = call
+                    .proofs()
+                    .iter()
+                    .filter_map(|cid| call.delegation(cid)?.expiration().map(|e| e.to_unix()))
+                    .min();
+                state.pending.insert(
+                    caller.into(),
+                    Pending {
+                        guards: checks.clone(),
+                        expires,
+                    },
+                );
                 response = json!({"status":"pending"});
             }
             _ => {
@@ -315,12 +344,40 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                             expires,
                             prefix,
                             pending: Default::default(),
+                            prepared: None,
+                            declined: Default::default(),
                             issued: Default::default(),
                             blocked: Default::default(),
                         }
                     }
                 };
+                let previous = state.prepared.take();
                 match action {
+                    Action::Prepare {
+                        revision: seen,
+                        account,
+                    } if seen == revision => {
+                        let id = account.to_string();
+                        let pending = state.pending.get(&id).ok_or(Conflict)?;
+                        let revoked = self
+                            .store
+                            .denied(&serde_json::to_string(&pending.guards).map_err(|_| Invalid)?)
+                            .await
+                            .map_err(|_| Unavailable)?;
+                        let customer = self.store.customer(&id).await.map_err(|_| Unavailable)?;
+                        if revoked
+                            || pending.expires.is_some_and(|e| e <= self.now)
+                            || customer.is_none_or(|c| c.status != CustomerStatus::Active)
+                        {
+                            state.pending.remove(&id);
+                            state.declined.insert(id);
+                        } else {
+                            checks.extend(pending.guards.clone());
+                            deadline = deadline.min(pending.expires.unwrap_or(deadline));
+                            active = id.clone();
+                            state.prepared = Some((id, call.issuer().to_string()));
+                        }
+                    }
                     Action::Get { .. } => {}
                     Action::Freeze { generation } if generation == state.generation => {
                         if state.frozen {
@@ -335,7 +392,12 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                         let chain = decode(&grant)?;
                         let leaf = chain.proofs().last().ok_or(Invalid)?;
                         let recipient = leaf.audience().as_str();
+                        if previous != Some((recipient.to_owned(), call.issuer().to_string())) {
+                            return Err(Conflict);
+                        }
                         let pending = state.pending.remove(recipient).ok_or(Conflict)?;
+                        deadline = deadline.min(pending.expires.unwrap_or(deadline));
+                        active = recipient.to_owned();
                         if chain.proof_cids().split_last().ok_or(Invalid)?.1 != path.proofs()
                             || leaf.issuer() != call.issuer()
                             || leaf.subject() != &Subject::Specific(slot.space.clone())
@@ -355,8 +417,8 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                             .await
                             .map_err(|_| forbidden())?;
                         checks.extend(self.check_grant(&chain).await?);
-                        self.live_guards(&pending).await?;
-                        checks.extend(pending);
+                        self.live_guards(&pending.guards).await?;
+                        checks.extend(pending.guards);
                         if self
                             .store
                             .customer(recipient)
@@ -389,7 +451,11 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                     }
                     _ => return Err(Conflict),
                 }
-                response = state.impact(slot.clone(), next, self.now)?;
+                let mut impact = state.impact(slot.clone(), next, self.now)?;
+                if let Some((recipient, _)) = &state.prepared {
+                    impact["prepared"] = json!(recipient);
+                }
+                response = impact;
             }
         }
         deadline = deadline.min(state.expires.unwrap_or(deadline));
@@ -404,6 +470,7 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                 space,
                 inviter,
                 expected: revision,
+                active: &active,
                 state: &state,
                 guards: &guards,
                 deadline,

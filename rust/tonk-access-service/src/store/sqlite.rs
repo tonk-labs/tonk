@@ -211,7 +211,7 @@ impl Store for SqliteStore {
             .execute(
                 personal::SAVE,
                 params![
-                    c.space, c.inviter, c.expected, c.state, c.guards, c.deadline
+                    c.space, c.inviter, c.expected, c.state, c.guards, c.deadline, c.active
                 ],
             )
             .map(|n| n == 1)

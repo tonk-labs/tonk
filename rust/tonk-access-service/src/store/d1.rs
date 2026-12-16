@@ -146,13 +146,17 @@ use super::personal;
 #[async_trait(?Send)]
 impl Store for D1Store {
     async fn fence(&self, target: &str, principal: &str) -> Result<(), StoreError> {
-        self.0
+        let result = self
+            .0
             .prepare(personal::FENCE)
             .bind(&[target.into(), principal.into()])
             .map_err(map_err)?
             .run()
             .await
             .map_err(map_err)?;
+        if !result.success() {
+            return Err(StoreError::Internal("revocation fence failed".into()));
+        }
         Ok(())
     }
     async fn denied(&self, guards: &str) -> Result<bool, StoreError> {
@@ -189,6 +193,7 @@ impl Store for D1Store {
                 c.state.into(),
                 c.guards.into(),
                 JsValue::from_f64(c.deadline as f64),
+                c.active.into(),
             ])
             .map_err(map_err)?
             .run()

@@ -48,6 +48,18 @@ impl Actor {
     async fn manage(&self, f: &Fixture, slot: &Slot, action: Action) -> Impact {
         serde_json::from_value(self.send(f, slot, action).await.unwrap()).unwrap()
     }
+    async fn prepare(&self, f: &Fixture, slot: &Slot, account: &Did) -> Impact {
+        let revision = self.manage(f, slot, Action::Inspect).await.revision;
+        self.manage(
+            f,
+            slot,
+            Action::Prepare {
+                revision,
+                account: account.clone(),
+            },
+        )
+        .await
+    }
     async fn settle(&self, state: &Impact, slot: &Slot, recipient: &Did) -> Action {
         state
             .settlement(
@@ -118,7 +130,7 @@ async fn personal_rotation_drains_once_across_devices_and_delivers_after_restart
             json!({"status":"pending"})
         );
     }
-    let queued = a.manage(&f, &slot, get()).await;
+    let queued = a.prepare(&f, &slot, &recipient.root).await;
     let stale = a.settle(&queued, &slot, &recipient.root).await;
     let frozen = b.manage(&f, &slot, Action::Freeze { generation: 1 }).await;
     assert!(frozen.frozen && frozen.link.is_none());
@@ -129,7 +141,8 @@ async fn personal_rotation_drains_once_across_devices_and_delivers_after_restart
             .is_err()
     );
     assert!(a.send(&f, &slot, stale).await.is_err());
-    let settlement = b.settle(&frozen, &slot, &recipient.root).await;
+    let prepared = b.prepare(&f, &slot, &recipient.root).await;
+    let settlement = b.settle(&prepared, &slot, &recipient.root).await;
     let accepted = b.manage(&f, &slot, settlement).await;
     assert_eq!(accepted.issued.len(), 1);
     f.store = SqliteStore::open(&f.directory.path().join("control.sqlite")).unwrap();
@@ -201,7 +214,7 @@ async fn personal_preserves_scope_and_rejects_stale_authority() {
         .link
         .unwrap();
     recipient.send(&f, &slot, claim(&link.token)).await.unwrap();
-    let mut queued = owner.manage(&f, &slot, get()).await;
+    let mut queued = owner.prepare(&f, &slot, &recipient.root).await;
     queued.scope = Scope::Write;
     let widened = owner.settle(&queued, &slot, &recipient.root).await;
     assert!(owner.send(&f, &slot, widened).await.is_err());
@@ -232,7 +245,7 @@ async fn personal_revoked_member_cannot_return_via_saved_link() {
     let recipient = Actor::new(&f.mallory, None).await;
     let link = owner.manage(&f, &slot, get()).await.link.unwrap();
     recipient.send(&f, &slot, claim(&link.token)).await.unwrap();
-    let queued = owner.manage(&f, &slot, Action::Inspect).await;
+    let queued = owner.prepare(&f, &slot, &recipient.root).await;
     let issue = owner.settle(&queued, &slot, &recipient.root).await;
     owner.manage(&f, &slot, issue).await;
     let value = recipient.send(&f, &slot, Action::Poll).await.unwrap();
@@ -250,4 +263,35 @@ async fn personal_revoked_member_cannot_return_via_saved_link() {
     let impact = owner.manage(&f, &slot, Action::Inspect).await;
     assert!(impact.pending.is_empty());
     assert_eq!(impact.issued.len(), 1);
+}
+
+#[dialog_common::test]
+async fn personal_rotation_discards_a_withdrawn_device_before_signing() {
+    let f = Fixture::new().await;
+    let slot = Slot {
+        space: f.space.did(),
+        inviter: f.sender.did(),
+    };
+    let path = grant(&f, &f.sender, vec![]).await;
+    let owner = Actor::new(&f.sender, Some(&path)).await;
+    let recipient = Actor::new(&f.mallory, None).await;
+    let link = owner.manage(&f, &slot, get()).await.link.unwrap();
+    recipient.send(&f, &slot, claim(&link.token)).await.unwrap();
+    owner
+        .manage(&f, &slot, Action::Freeze { generation: 1 })
+        .await;
+    f.store
+        .fence(
+            &recipient.identity.proof_cids()[0].to_string(),
+            recipient.root.as_str(),
+        )
+        .await
+        .unwrap();
+    let impact = owner.prepare(&f, &slot, &recipient.root).await;
+    assert!(impact.prepared.is_none() && impact.pending.is_empty() && impact.issued.is_empty());
+    assert_eq!(impact.declined, [recipient.root.clone()]);
+    let reset = owner
+        .manage(&f, &slot, Action::Rotate { generation: 1 })
+        .await;
+    assert_eq!(reset.generation, 2);
 }

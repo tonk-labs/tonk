@@ -74,6 +74,13 @@ impl Link {
 pub enum Action {
     /// Fetch pending claims without creating a link.
     Inspect,
+    /// Check a queued claim and order the decision before signing.
+    Prepare {
+        /// Exact queue revision.
+        revision: u32,
+        /// Pending recipient.
+        account: Did,
+    },
     /// Get the current link or create one if absent.
     Get {
         /// Initial grant scope.
@@ -207,6 +214,10 @@ pub struct Impact {
     pub frozen: bool,
     /// Exact account queue.
     pub pending: Vec<Did>,
+    /// Only present after a successful pre-signing check.
+    pub prepared: Option<Did>,
+    /// Claims discarded because their account or device was no longer valid.
+    pub declined: Vec<Did>,
     /// Account and grant CID for each issued path, including blocked paths
     /// that may still require UCAN revocation.
     pub issued: Vec<(Did, String)>,
@@ -229,7 +240,10 @@ impl Impact {
         recipient: &Did,
         remote: &Url,
     ) -> Result<Action> {
-        ensure!(self.pending.contains(recipient), "account is not pending");
+        ensure!(
+            self.prepared.as_ref() == Some(recipient) && self.pending.contains(recipient),
+            "account was not prepared"
+        );
         let mut meta = crate::home_address_meta(remote);
         meta.extend(crate::inviter_meta(&slot.inviter));
         let mut builder = DelegationBuilder::new()
@@ -322,6 +336,7 @@ impl Device<'_> {
             None => Action::Inspect,
         };
         loop {
+            let preparing = matches!(action, Action::Prepare { .. });
             let finishing = matches!(action, Action::Rotate { .. });
             let request = self.request(slot.clone(), action, Some(path)).await?;
             let impact: Impact = serde_json::from_value(post(request).await?)?;
@@ -334,10 +349,15 @@ impl Device<'_> {
                     "generation changed"
                 );
             }
-            action = if let Some(recipient) = impact.pending.first() {
+            action = if let Some(recipient) = impact.prepared.as_ref().filter(|_| preparing) {
                 impact
                     .settlement(slot, self.signer, path, recipient, remote)
                     .await?
+            } else if let Some(account) = impact.pending.first() {
+                Action::Prepare {
+                    revision: impact.revision,
+                    account: account.clone(),
+                }
             } else if let Some(generation) = rotate {
                 Action::Rotate { generation }
             } else {
