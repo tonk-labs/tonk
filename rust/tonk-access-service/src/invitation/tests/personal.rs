@@ -159,6 +159,7 @@ async fn personal_rotation_drains_once_across_devices_and_delivers_after_restart
     let new = replaced.link.unwrap().token;
     assert_ne!(token, new);
     assert!(late.send(&f, &slot, claim(&token)).await.is_err());
+    assert!(recipient.send(&f, &slot, claim(&token)).await.is_err());
     let result = recipient.send(&f, &slot, Action::Poll).await.unwrap();
     assert_eq!(result["status"], "confirmed");
     let chain = decode(result["grant"].as_str().unwrap()).unwrap();
@@ -178,7 +179,7 @@ async fn personal_rotation_drains_once_across_devices_and_delivers_after_restart
             },
         )
         .await;
-    assert_eq!(blocked.blocked, [recipient.root.clone()]);
+    assert_eq!(blocked.blocked, std::slice::from_ref(&recipient.root));
     assert!(recipient.send(&f, &slot, claim(&new)).await.is_err());
     assert!(recipient.send(&f, &slot, Action::Poll).await.is_err());
     assert_eq!(
@@ -225,6 +226,18 @@ async fn personal_preserves_scope_and_rejects_stale_authority() {
     let chain = decode(value["grant"].as_str().unwrap()).unwrap();
     assert_eq!(chain.ability(), "/use/get");
     assert_eq!(chain.expiration().map(|e| e.to_unix()), expires);
+    // A second reset preserves even the exact bytes of an already
+    // delivered grant and the original signed deadline.
+    owner
+        .manage(&f, &slot, Action::Freeze { generation: 1 })
+        .await;
+    owner
+        .manage(&f, &slot, Action::Rotate { generation: 1 })
+        .await;
+    assert_eq!(
+        value,
+        recipient.send(&f, &slot, Action::Poll).await.unwrap()
+    );
     // The KV index still says yes. The synchronous fence must win.
     f.store
         .fence(&path.proof_cids()[0].to_string(), slot.space.as_str())
@@ -289,7 +302,7 @@ async fn personal_rotation_discards_a_withdrawn_device_before_signing() {
         .unwrap();
     let impact = owner.prepare(&f, &slot, &recipient.root).await;
     assert!(impact.prepared.is_none() && impact.pending.is_empty() && impact.issued.is_empty());
-    assert_eq!(impact.declined, [recipient.root.clone()]);
+    assert_eq!(impact.declined, std::slice::from_ref(&recipient.root));
     let reset = owner
         .manage(&f, &slot, Action::Rotate { generation: 1 })
         .await;

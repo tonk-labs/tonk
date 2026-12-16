@@ -95,7 +95,19 @@ mod tests {
         );
         c.execute(FENCE, ["proof", "unrelated"]).unwrap();
         assert_eq!(write(&c, 3, "settled"), 1);
+        // Two devices really do attempt to install a successor at once.
+        let start = std::sync::Barrier::new(2);
+        let race = |label: &str| {
+            let db = open();
+            start.wait();
+            write(&db, 4, label)
+        };
+        std::thread::scope(|threads| {
+            let left = threads.spawn(|| race("first replacement"));
+            let right = threads.spawn(|| race("second replacement"));
+            assert_eq!(left.join().unwrap() + right.join().unwrap(), 1);
+        });
         c.execute(FENCE, ["proof", "owner"]).unwrap();
-        assert_eq!(write(&b, 4, "stale signer"), 0);
+        assert_eq!(write(&b, 5, "stale signer"), 0);
     }
 }

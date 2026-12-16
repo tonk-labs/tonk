@@ -180,6 +180,33 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
         Ok(guards)
     }
 
+    // A claim may have arrived before an older KV withdrawal became
+    // visible. Recheck both sources before signing and publishing. Only
+    // definite withdrawals can discard a claim, never a lookup failure.
+    async fn withdrawn(&self, pending: &Pending) -> Result<bool, InvitationError> {
+        if self
+            .store
+            .denied(&serde_json::to_string(&pending.guards).map_err(|_| Invalid)?)
+            .await
+            .map_err(|_| Unavailable)?
+        {
+            return Ok(true);
+        }
+        for (target, principal) in &pending.guards {
+            let cid = target.parse().map_err(|_| Unavailable)?;
+            if self
+                .revocations
+                .query(RevocationSelector::new(cid, &[did(principal)?]))
+                .await
+                .map_err(|_| Unavailable)?
+                .is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     async fn management(
         &self,
         account: &Call,
@@ -277,6 +304,13 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                 if authority.is_some() || caller == inviter || state.blocked.contains(caller) {
                     return Err(forbidden());
                 }
+                // Recovery uses Poll. A closed token must never look
+                // usable, even to an account with a surviving grant.
+                if let Action::Claim { token } = &action
+                    && (state.frozen || token != &state.token)
+                {
+                    return Err(Gone);
+                }
                 if let Some(grant) = state.issued.get(caller) {
                     self.check_grant(&decode(grant)?).await?;
                     return Ok(json!({"status":"confirmed","grant":grant}));
@@ -287,10 +321,7 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                 if state.pending.contains_key(caller) {
                     return Ok(json!({"status":"pending"}));
                 }
-                let Action::Claim { token } = action else {
-                    return Err(Gone);
-                };
-                if state.frozen || token != state.token {
+                if matches!(action, Action::Poll) {
                     return Err(Gone);
                 }
                 if state.pending.len() >= 128 {
@@ -359,11 +390,7 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                     } if seen == revision => {
                         let id = account.to_string();
                         let pending = state.pending.get(&id).ok_or(Conflict)?;
-                        let revoked = self
-                            .store
-                            .denied(&serde_json::to_string(&pending.guards).map_err(|_| Invalid)?)
-                            .await
-                            .map_err(|_| Unavailable)?;
+                        let revoked = self.withdrawn(pending).await?;
                         let customer = self.store.customer(&id).await.map_err(|_| Unavailable)?;
                         if revoked
                             || pending.expires.is_some_and(|e| e <= self.now)
@@ -417,7 +444,9 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                             .await
                             .map_err(|_| forbidden())?;
                         checks.extend(self.check_grant(&chain).await?);
-                        self.live_guards(&pending.guards).await?;
+                        if self.withdrawn(&pending).await? {
+                            return Err(forbidden());
+                        }
                         checks.extend(pending.guards);
                         if self
                             .store
