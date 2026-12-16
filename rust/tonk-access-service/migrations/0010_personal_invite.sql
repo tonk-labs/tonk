@@ -14,3 +14,11 @@ CREATE TABLE admission_revocation (
     principal TEXT NOT NULL,
     PRIMARY KEY (target, principal)
 );
+
+-- A returning space must never revive a previous mailbox. Keep a revision
+-- fence so an in-flight write cannot overwrite a fresh mailbox.
+CREATE TRIGGER purge_personal_invites AFTER DELETE ON subscription
+BEGIN
+    UPDATE personal_invite SET revision = revision + 1, state = 'null'
+     WHERE space = OLD.consumer OR inviter = OLD.consumer;
+END;

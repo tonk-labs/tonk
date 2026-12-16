@@ -308,3 +308,77 @@ async fn personal_rotation_discards_a_withdrawn_device_before_signing() {
         .await;
     assert_eq!(reset.generation, 2);
 }
+
+#[dialog_common::test]
+async fn personal_poll_rechecks_device_fences_and_reports_checker_outages() {
+    use dialog_ucan_core::revocation::{RevocationChecker, RevocationMatch, RevocationSelector};
+    struct Offline;
+    impl RevocationChecker for Offline {
+        type Error = std::io::Error;
+        async fn query(
+            &self,
+            _: RevocationSelector<'_>,
+        ) -> Result<Option<RevocationMatch>, Self::Error> {
+            Err(std::io::Error::other("offline"))
+        }
+    }
+    let f = Fixture::new().await;
+    let slot = Slot {
+        space: f.space.did(),
+        inviter: f.sender.did(),
+    };
+    let path = grant(&f, &f.sender, vec![]).await;
+    let owner = Actor::new(&f.sender, Some(&path)).await;
+    let recipient = Actor::new(&f.mallory, None).await;
+    let second = Actor::new(&f.mallory, None).await;
+    let link = owner.manage(&f, &slot, get()).await.link.unwrap();
+    recipient.send(&f, &slot, claim(&link.token)).await.unwrap();
+    let queued = owner.prepare(&f, &slot, &recipient.root).await;
+    let service = f.service.did();
+    let request = Device {
+        account: &second.root,
+        signer: &second.signer,
+        identity: Some(&second.identity),
+        service: &service,
+    }
+    .request(slot.clone(), Action::Poll, None)
+    .await
+    .unwrap();
+    f.store
+        .fence(
+            &second.identity.proof_cids()[0].to_string(),
+            second.root.as_str(),
+        )
+        .await
+        .unwrap();
+    owner
+        .manage(
+            &f,
+            &slot,
+            owner.settle(&queued, &slot, &recipient.root).await,
+        )
+        .await;
+    let mut endpoint = f.service();
+    endpoint.now = Timestamp::now().to_unix();
+    assert!(matches!(
+        endpoint.handle(&request).await,
+        Err(InvitationError::Forbidden(_))
+    ));
+    assert_eq!(
+        recipient.send(&f, &slot, Action::Poll).await.unwrap()["status"],
+        "confirmed"
+    );
+    let unavailable = InvitationService {
+        store: &f.store,
+        email: &f.email,
+        service: &f.service,
+        service_seed: &f.seed,
+        origin: "https://tonk.example",
+        now: endpoint.now,
+        revocations: &Offline,
+    };
+    assert!(matches!(
+        unavailable.handle(&request).await,
+        Err(InvitationError::Unavailable)
+    ));
+}

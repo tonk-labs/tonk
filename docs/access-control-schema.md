@@ -125,6 +125,9 @@ statement checks rather than a foreign key.
 Each inviting account has at most one mailbox per space. Keep the
 revision across resets so an offline device cannot overwrite a newer
 queue or publish a second result. Treat the state as confidential.
+Deleting a subscription clears its personal invitation state to JSON
+`null` and increments the revision. Reprovisioning the same space can
+create a fresh link without reviving a previous token or pending request.
 The access service checks each admission write against
 `admission_revocation` in the same statement. A withdrawal enters this
 table before propagation to the existing KV index. The principal matters

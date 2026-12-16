@@ -271,7 +271,6 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
         let space = slot.space.as_str();
         let inviter = slot.inviter.as_str();
         let mut checks = guards(call, &mut deadline)?;
-        self.live_guards(&checks).await?;
         let subscription = self
             .store
             .consumer(space)
@@ -289,11 +288,14 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
             .personal(space, inviter)
             .await
             .map_err(|_| Unavailable)?;
+        // Check after the read, including recovery on a second device.
+        self.live_guards(&checks).await?;
         let revision = snapshot.as_ref().map_or(0, |s| s.revision);
         let next = revision.checked_add(1).ok_or(Limited)?;
         let loaded: Option<Mailbox> = snapshot
-            .map(|s| serde_json::from_str(&s.state))
+            .map(|s| serde_json::from_str::<Option<Mailbox>>(&s.state))
             .transpose()
+            .map(Option::flatten)
             .map_err(|_| Unavailable)?;
         let mut active = caller.to_owned();
         let mut state;

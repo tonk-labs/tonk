@@ -457,7 +457,10 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                 self.revocations,
             )))
             .await
-            .map_err(|_| InvitationError::Forbidden(refusal))?;
+            .map_err(|error| match error {
+                dialog_ucan_core::ContainerError::Configuration(_) => InvitationError::Unavailable,
+                _ => InvitationError::Forbidden(refusal),
+            })?;
         Ok(())
     }
 
