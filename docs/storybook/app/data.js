@@ -665,6 +665,14 @@ window.STORYBOOK_DATA = {
       "variants": "Fresh or returning visitor; no account or an account; raw or percent-encoded DID (a normalizing deployment redirects to the encoded form); the bare address or a route of the space (/space/{did}/notebook/…); already a member; space unpublished before or after the first visit."
     },
     {
+      "evidence": "Local Hub browser test covers reload, pending requests, replacement and retained membership.",
+      "gaps": "Hosted deployment and concurrent inviter devices in a browser.",
+      "group": "Spaces: account directory, sync, and collaboration",
+      "id": "COLLAB-08",
+      "title": "Copy and replace a personal space link from Hub Sharing.",
+      "variants": "Inviter present or away, existing grant or new request."
+    },
+    {
       "evidence": "Strong authoring/process coverage.",
       "gaps": "Concurrent definition, remote conflict, malformed Unicode/large schema, crash after commit.",
       "group": "Authoring, data, rendering, and transfer",
@@ -918,7 +926,9 @@ window.STORYBOOK_DATA = {
         "SPACE-14",
         "SPACE-15",
         "SPACE-16",
-        "UI-04"
+        "UI-04",
+        "COLLAB-02",
+        "COLLAB-08"
       ],
       "name": "Space directory",
       "source_paths": [
@@ -929,7 +939,7 @@ window.STORYBOOK_DATA = {
         "rust/tonk-worker/src/router/repository/duplication.rs"
       ],
       "status": "captured",
-      "summary": "The Hub lists local, owned, and joined spaces and offers create, duplicate, and Discover template-copy actions. Visited homes can show cached blurred thumbnails without opening spaces from the Hub. The screenshot predates duplication, Discover, and real previews.",
+      "summary": "The Hub lists local, owned, and joined spaces and offers create, duplicate, and Discover template-copy actions. Visited homes can show cached blurred thumbnails without opening spaces from the Hub. Expand a space to manage Members, Sharing and Settings, including personal links. The screenshot predates these controls, duplication, Discover and real previews.",
       "surface": "browser"
     },
     {

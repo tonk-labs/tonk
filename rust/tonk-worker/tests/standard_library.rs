@@ -964,11 +964,11 @@ fn it_builds_a_responsive_hub_collection_with_a_settings_route() {
         "aria-expanded=\"false\" aria-controls=\"account-sheet\">",
         "<section class=\"hub-sheet\" data-spaces-sheet aria-label=\"your spaces\">",
         "<div class=\"hub-line\">",
-        "<h2 class=\"hub-line-name\" tabindex=\"-1\" data-spaces-line>spaces <span class=\"hub-count\" data-space-count></span></h2>",
+        "<h2 class=\"hub-line-name\" tabindex=\"-1\" data-spaces-line>Spaces <span class=\"hub-count\" data-space-count></span></h2>",
         "<button class=\"hub-btn hub-btn--main\" type=\"button\" data-new-space data-space-create-open>new space</button>",
         "<hub-collection class=\"hub-rows\"",
         "<div class=\"hub-row space-card\"",
-        "<button type=\"button\" class=\"hub-row-line hub-toggle\" aria-expanded=\"false\" aria-controls=\"body-{subject}\">",
+        "<button type=\"button\" class=\"hub-btn hub-toggle\" aria-label=\"Manage {name}\" aria-expanded=\"false\" aria-controls=\"body-{subject}\" disabled>",
         "<span class=\"hub-name\" title=\"{name}\">{name}</span>",
         "with=\"main@profile:tonk\"",
         "<nav class=\"mobile-nav\"",
@@ -1080,32 +1080,19 @@ fn it_deals_stable_weighted_frames_from_space_identity() {
 }
 
 #[dialog_common::test]
-fn it_copies_a_hub_spaces_address_without_minting() {
-    assert!(
-        PROFILE_LIBRARY.contains(
-            r#"<button class="hub-btn" type="button" data-space-copy-link data-space={subject}>"#
-        ),
-        "the Hub copy action is a footer button that names its space"
-    );
-    assert!(
-        !PROFILE_LIBRARY.contains("<tonk-share space={subject}>"),
-        "the Hub menu must not mint an invite to copy: that waits on a link"
-    );
-    let actions = PROFILE_LIBRARY
-        .split("element!: &space-actions")
-        .nth(1)
-        .expect("space-actions element");
-    assert!(
-        actions.contains("const url = `${origin}/space/${button.dataset.space}`;"),
-        "the copy action copies the space's own address"
-    );
-    for (state, label) in [("copied", "copied"), ("failed", "failed")] {
-        assert!(
-            PROFILE_LIBRARY.contains(&format!(
-                "[data-space-copy-link][data-copy=\"{state}\"] [data-copy-label=\"{label}\"]"
-            )),
-            "the Hub copy action must display its `{label}` answer"
-        );
+fn it_separates_space_management_from_opening_and_sharing() {
+    assert!(!PROFILE_LIBRARY.contains("data-space-copy-link"));
+    assert!(!PROFILE_LIBRARY.contains("People already in the space stay in."));
+    for control in [
+        "data-space-search",
+        r#"data-section="members""#,
+        r#"data-section="sharing""#,
+        r#"data-section="settings""#,
+        "data-member-search",
+        "data-email-invite",
+        "data-agent-search",
+    ] {
+        assert!(PROFILE_LIBRARY.contains(control), "missing {control}");
     }
 }
 
@@ -1159,7 +1146,7 @@ fn it_aligns_the_hub_space_actions_in_one_flex_context() {
         "authority-aware removal must remain in the row footer"
     );
     assert!(
-        PROFILE_LIBRARY.contains("<space-actions class=\"hub-own\">"),
+        PROFILE_LIBRARY.contains("<space-actions class=\"hub-own\" hidden>"),
         "the space controls must share the row footer"
     );
 }
@@ -1289,7 +1276,8 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
         "<button class=\"hub-btn\" type=\"button\" data-account-retry hidden>try again</button>",
         "<h2 class=\"hub-line-name\" tabindex=\"-1\" data-account-line>account settings</h2>",
         "<a class=\"hub-btn\" href=\"/\" data-return-spaces data-account-close>close</a>",
-        "<h3 id=\"sec-conn\">connections</h3>",
+        "<h3 id=\"sec-conn\">Connected tools</h3>",
+        r#"data-account-tab="agents" aria-pressed="false">Connected agents</button>"#,
         "<h3 id=\"sec-device\">this device</h3><button class=\"hub-btn\" type=\"button\" data-sign-out-open>sign out on this device</button>",
         "<p>Sign out on this device? Your spaces stay in your account.</p>",
         "<button class=\"hub-btn\" type=\"button\" data-ask-keep>stay signed in</button><button class=\"hub-btn hub-btn--ring\" type=\"button\" data-sign-out-submit on:sign-out=tonk:sign-out>sign out</button>",
@@ -2351,9 +2339,9 @@ fn it_derives_each_hub_rows_sync_disc_and_no_unrecorded_role() {
 #[dialog_common::test]
 fn it_unfolds_a_hub_row_and_opens_its_space_separately() {
     for contract in [
-        "<button type=\"button\" class=\"hub-row-line hub-toggle\" aria-expanded=\"false\" aria-controls=\"body-{subject}\">",
-        "<a class=\"hub-btn hub-launch\" href=\"/space/{subject}\" target=\"_blank\" rel=\"noopener\"",
-        "aria-label=\"open {name} in a new tab\"",
+        "<button type=\"button\" class=\"hub-btn hub-toggle\" aria-label=\"Manage {name}\" aria-expanded=\"false\" aria-controls=\"body-{subject}\" disabled>",
+        "<a class=\"hub-open hub-launch\" href=\"/space/{subject}\" target=\"_blank\" rel=\"noopener\"",
+        "opens in a new tab",
         "<div class=\"hub-body\" id=\"body-{subject}\" inert>",
     ] {
         assert!(
@@ -2443,7 +2431,7 @@ fn it_gives_a_receipt_in_the_spaces_line_after_a_change() {
 fn it_lists_a_spaces_links_in_its_open_hub_row() {
     for contract in [
         "element!: &space-links",
-        "<space-links data-space={subject} data-name={name}></space-links>",
+        "<space-links data-space={subject} data-name={name} hidden></space-links>",
         "self.api(`${base}/invites`)",
         "member: field('xyz.tonk.membership/member', 'Entity'),",
         "self.api('/api/account/connections')",
@@ -2481,8 +2469,8 @@ fn it_makes_a_new_space_from_an_inline_row_under_the_line() {
         // An error clears as the name is typed.
         "if (error?.textContent) error.textContent = '';",
         "self.closest('hub-discover')?.receipt?.(['made', parameters.name]);",
-        "await links.makeDefault();",
-        "self.querySelector('[data-link-copy]')?.focus();",
+        "<personal-link hidden></personal-link>",
+        "row.querySelector('[data-section=sharing]')?.focus();",
     ] {
         assert!(
             PROFILE_LIBRARY.contains(contract),

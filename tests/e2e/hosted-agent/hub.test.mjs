@@ -1,0 +1,176 @@
+// Storybook COLLAB-02 and COLLAB-08. Use the same disposable profiles and captured .test inbox as agent.test.mjs.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { boot, launch, signUp, createSpace, syncedSpaces } from './lib/browser.mjs';
+import { inbox } from './lib/inbox.mjs';
+
+const origin = new URL(process.env.TONK_E2E_ORIGIN ?? 'http://localhost:8787').origin;
+const base = process.env.TONK_E2E_CAPTURED_EMAILS ?? origin;
+
+test('Hub keeps space management in one row and sends a scoped email invite', async (t) => {
+  const browser = await launch();
+  t.after(() => browser.close());
+  const { page } = browser;
+  const owner = inbox({ base, run: crypto.randomUUID() });
+  await signUp(page, { origin, address: owner.address, inbox: owner });
+  for (const name of ['Garden', 'Library']) await createSpace(page, { origin, name });
+  await syncedSpaces(page, ['Garden', 'Library']);
+  await boot(page, origin);
+  const hub = page.frameLocator('tonk-site > iframe');
+  const garden = hub.locator('.space-card').filter({ hasText: 'Garden' });
+  const library = hub.locator('.space-card').filter({ hasText: 'Library' });
+  await library.locator('.hub-toggle').waitFor();
+  const search = hub.locator('[data-space-search]');
+  const count = hub.locator('[data-space-count]');
+  await count.filter({ hasText: /^2$/ }).waitFor();
+  await search.fill('gArD');
+  await library.waitFor({ state: 'hidden' });
+  assert.equal(await count.innerText(), '2');
+  await search.fill('no matching space');
+  await hub.locator('[data-no-spaces]').waitFor();
+  await search.clear();
+  await garden.locator('.hub-toggle').click();
+  await garden.locator('[data-member-search]').fill('no matching member');
+  await garden.locator('[data-no-members]').waitFor();
+  await garden.locator('[data-member-search]').clear();
+  await garden.locator('[data-access=agents]').click();
+  await garden.locator('[data-access=agents][aria-pressed=true]').waitFor();
+  await garden.locator('[data-section=sharing]').click();
+  await garden.locator('[data-access=public]').click();
+  await garden.locator('[data-access=publish]').waitFor();
+  await garden.locator('[data-access=close]').click();
+  await garden.locator('[data-section=settings]').click();
+  await garden.locator('[data-space-rename-open]').click();
+  await garden.locator('[data-space-rename-dialog] [data-row-cancel]').click();
+  await library.locator('.hub-toggle').click();
+  await garden.locator('.hub-toggle[aria-expanded=false]').waitFor();
+  await page.setViewportSize({ width: 375, height: 760 });
+  await garden.locator('.hub-toggle').click();
+  await garden.locator('[data-access=invite]').click();
+  const recipient = inbox({ base, run: crypto.randomUUID() });
+  await garden.locator('[name=email]').fill(recipient.address);
+  await garden.locator('[data-email-invite] button[type=submit]').click();
+  await garden.getByText(/Invitation sent to/).waitFor({ timeout: 65000 });
+  const invitation = new URL(await recipient.link(recipient.address));
+  assert.equal(invitation.pathname, '/email-invite');
+  assert.ok(invitation.hash);
+  assert.equal(await garden.evaluate(el => el.ownerDocument.documentElement.scrollWidth <= el.ownerDocument.documentElement.clientWidth), true);
+  await hub.locator('[data-account-trigger]').click();
+  await hub.locator('[data-account-tab=agents]').click();
+  await hub.getByText('No hosted agents connected yet.').waitFor();
+  assert.equal(await hub.locator('[data-agent-search]').isVisible(), false);
+  await hub.locator('[data-account-close]').click();
+  await garden.locator('[data-member-search]').waitFor();
+
+  const opened = page.waitForEvent('popup');
+  await garden.locator('.hub-launch').click();
+  const space = await opened;
+  const shell = space.frameLocator('tonk-site > iframe');
+  const blank = shell.frameLocator('tonk-site > iframe').locator('blank-space');
+  await blank.getByText('Copy prompt').click({ timeout: 20000 });
+  await blank.getByText('Copied', { exact: true }).waitFor({ timeout: 5000 });
+  await space.close();
+
+  // A new account claims the emailed invitation. The owner must see it
+  // without opening the space or manually syncing from the test.
+  const guest = await launch();
+  t.after(() => guest.close());
+  await signUp(guest.page, { origin, address: recipient.address, inbox: recipient });
+  await guest.page.goto(origin + invitation.pathname + invitation.hash);
+  await guest.page.locator('#email-invite-join').click();
+  await guest.page.waitForURL(url => url.pathname.startsWith('/space/'));
+  const guestView = guest.page.frameLocator('tonk-site > iframe').frameLocator('tonk-site > iframe');
+  await guestView.locator('blank-space').waitFor();
+  await page.bringToFront();
+  await boot(page, origin);
+  await garden.locator('.hub-toggle').click();
+  await garden.locator('[data-access=remove]').click();
+  await garden.locator('[data-access=remove-member]').waitFor();
+  await garden.getByText('Cancel', { exact: true }).click();
+  await garden.locator('[data-member-row]').nth(1).waitFor();
+  assert.equal(await garden.locator('[data-member-row]').count(), 2);
+
+  // A confirmed account uses its own ticket. Confirmation is explicit and
+  // no second email is sent. Opening the ticket is separate from membership.
+  await library.locator('.hub-toggle').click();
+  await library.locator('[data-access=invite]').click();
+  await library.locator('[name=email]').fill(recipient.address);
+  await library.locator('[data-email-invite] button[type=submit]').click();
+  await library.locator('[data-access=invite-account]').click();
+  await library.getByText(/No email was sent/).waitFor();
+  await library.locator('[data-access=copy-invitation]').click();
+  await library.getByText('Copied', { exact: true }).waitFor();
+  const address = await library.locator('.hub-launch').getAttribute('href');
+  await guest.page.goto(new URL(address, origin).href);
+  const guestShell = guest.page.frameLocator('tonk-site > iframe');
+  await guestShell.frameLocator('tonk-site > iframe').locator('blank-space').waitFor();
+  await page.bringToFront();
+  await library.locator('[data-section=sharing]').click();
+  await library.locator('[data-kind=scoped]').first().click();
+  await library.getByText('Revoke invitation', { exact: true }).waitFor();
+});
+
+test('personal link replacement settles pending requests and preserves access', async (t) => {
+  const makeAccount = async () => {
+    const browser = await launch();
+    t.after(() => browser.close());
+    const mail = inbox({ base, run: crypto.randomUUID() });
+    await signUp(browser.page, { origin, address: mail.address, inbox: mail });
+    return browser;
+  };
+  const owner = await makeAccount();
+  const page = owner.page;
+  await createSpace(page, { origin, name: 'Orchard' });
+  await syncedSpaces(page, ['Orchard']);
+  const row = page.frameLocator('tonk-site > iframe').locator('.space-card').filter({ hasText: 'Orchard' });
+  const personal = row.locator('personal-link');
+  const action = name => personal.locator(`[data-personal="${name}"]`);
+  const openSharing = async () => {
+    await boot(page, origin);
+    await row.locator('.hub-toggle').click();
+    await row.locator('[data-section=sharing]').click();
+  };
+  await owner.context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  const copy = async () => {
+    await action('copy').click();
+    await personal.getByText('Copied', { exact: true }).waitFor();
+    const url = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+    assert.equal(url.origin, origin);
+    assert.equal(url.pathname, '/join');
+    assert.ok(url.hash.startsWith('#personal-v1='));
+    return url.href;
+  };
+  await openSharing();
+  await action('choose').click();
+  await action('write').click();
+  const link = await copy();
+  await openSharing();
+  assert.ok(await copy() === link, 'the same inviter recovers the same link after reload');
+  await row.locator('[data-section=settings]').click();
+  const guest = await makeAccount();
+  await guest.page.goto(link);
+  await guest.page.getByRole('button', { name: 'Request access' }).click();
+  await guest.page.getByText(/Request sent/).waitFor();
+  await guest.page.goto(origin);
+  await openSharing();
+  await action('rotate').click();
+  await action('confirm').click();
+  await personal.getByText(/Link replaced/).waitFor();
+  const replacement = await copy();
+  assert.ok(replacement !== link);
+  const newcomer = await makeAccount();
+  await newcomer.page.goto(link);
+  await newcomer.page.getByRole('button', { name: 'Request access' }).click();
+  await newcomer.page.getByText(/no longer available/).waitFor();
+  await newcomer.page.goto(replacement);
+  await newcomer.page.getByRole('button', { name: 'Request access' }).click();
+  await newcomer.page.getByText(/Request sent/).waitFor();
+  await newcomer.page.waitForURL(url => url.pathname.startsWith('/space/'));
+  await guest.page.goto(link);
+  await guest.page.getByRole('button', { name: 'Request access' }).click();
+  await guest.page.waitForURL(url => url.pathname.startsWith('/space/'));
+  const view = guest.page.frameLocator('tonk-site > iframe').frameLocator('tonk-site > iframe');
+  await view.locator('blank-space').waitFor();
+  await guest.page.reload();
+  await view.locator('blank-space').waitFor();
+});

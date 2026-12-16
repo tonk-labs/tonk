@@ -156,6 +156,27 @@ concept!: &blank
       the: dialog.replica/subject
       as: entity
 
+element!: &blank-space
+  description: Offers an example for an agent that already has write access.
+  method:
+    connected: |
+      (self) => {
+        if (self._wired) return;
+        self._wired = true;
+        self.addEventListener('click', async event => {
+          const button = event.target.closest('button');
+          if (!button) return;
+          const status = self.querySelector('[role=status]');
+          const example = self.querySelector('blockquote').textContent;
+          try {
+            await navigator.clipboard.writeText('In the Tonk space ' + self.dataset.subject + ', ' + example);
+            status.textContent = 'Copied';
+          } catch (_) {
+            status.textContent = 'Clipboard unavailable. Copy the example and tell your agent which space to use.';
+          }
+        });
+      }
+
 view!:
   this: tonk:blank
   show:
@@ -163,13 +184,26 @@ view!:
       <div class="blank-canvas">
         <style>
           .blank-canvas {
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            min-height: 100dvh;
-            width: 100%;
+            display:grid; place-items:center; min-height:100dvh; width:100%;
+            padding:24px 16px 64px; box-sizing:border-box;
           }
+          .blank-canvas blank-space {
+            display:block; width:min(100%,440px); padding:20px; box-sizing:border-box;
+            border:1px solid color-mix(in srgb,currentColor 12%,transparent); border-radius:12px;
+            background:light-dark(#faf8f8,#2b2529); color:light-dark(#381b2b,#fff8fa);
+            font:400 16px/1.45 var(--tonk-font-label,system-ui); box-shadow:0 3px 12px #2410210a;
+          }
+          .blank-canvas p { margin:0; }
+          .blank-canvas blockquote { margin:18px 0; padding:0 12px; border-left:2px solid currentColor; font:inherit; }
+          .blank-canvas footer { display:flex; align-items:center; justify-content:flex-end; gap:12px; font-size:14px; }
+          .blank-canvas button { flex:none; background:light-dark(#381b2b,#fff8fa); color:light-dark(white,#381b2b);
+            border:0; padding:10px 14px; border-radius:6px; font:600 14px var(--tonk-font-label,system-ui); cursor:pointer; }
         </style>
+        <blank-space data-subject={subject}>
+          <p>This space is empty. Paste this prompt into an agent with write access to create your first page.</p>
+          <blockquote>Make a reading list with a title, a link and a checkbox for each book.</blockquote>
+          <footer><span role="status"></span><button type="button">Copy prompt</button></footer>
+        </blank-space>
       </div>
 
 # The Enable-sync command. Submitting the sync chip's "Enable sync" form
