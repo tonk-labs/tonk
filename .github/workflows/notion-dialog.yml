@@ -12,19 +12,12 @@ on:
       - 'notion-dialog/**'
       - '.github/workflows/notion-dialog.yml'
   pull_request:
-    types: [opened, synchronize, reopened]
-    paths:
-      - 'notion-dialog/**'
-      - '.github/workflows/notion-dialog.yml'
-  # Cleanup must still run when a PR is closed with merge conflicts. This event
-  # uses the trusted base-branch workflow rather than checking out PR code.
-  pull_request_target:
-    types: [closed]
+    types: [opened, synchronize, reopened, closed]
     paths:
       - 'notion-dialog/**'
       - '.github/workflows/notion-dialog.yml'
 
-# A newer commit supersedes the preview of an older one.
+# A close cancels an in-flight preview. Deploy cleans up both sets of resources.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: true
@@ -32,7 +25,7 @@ concurrency:
 jobs:
   check:
     name: Check and build
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: (github.event_name == 'pull_request' && github.event.action != 'closed') || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # The image the preview runs is Debian bookworm, so the binary is built
@@ -80,7 +73,7 @@ jobs:
     name: Preview
     needs: check
     # Fork PRs get no deploy token.
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -245,36 +238,3 @@ jobs:
           done
           echo "::error::the team workspace did not answer at $URL"
           exit 1
-
-  cleanup:
-    name: Delete preview
-    if: github.event_name == 'pull_request_target' && github.event.action == 'closed'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      WRANGLER_SEND_METRICS: 'false'
-      WORKER: notion-dialog-pr-${{ github.event.pull_request.number }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Install wrangler
-        run: npm ci --prefix notion-dialog/deploy
-      - name: Delete the container and the Worker
-        working-directory: notion-dialog/deploy
-        run: |
-          set -euo pipefail
-          wrangler=./node_modules/.bin/wrangler
-          name="$WORKER-notiondialog"
-          ids="$($wrangler containers list --json \
-            | jq -r --arg name "$name" '.[] | select(.name == $name) | .id')"
-          for id in $ids; do
-            $wrangler containers delete "$id"
-          done
-          [ -n "$ids" ] || echo "No preview container $name to delete"
-          $wrangler delete --name "$WORKER" --force \
-            || echo "No preview worker $WORKER to delete"

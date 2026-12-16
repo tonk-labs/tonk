@@ -2,19 +2,14 @@ name: Deploy
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
-  # Cleanup must still run when a PR is closed with merge conflicts. This event
-  # uses the trusted base-branch workflow rather than checking out PR code.
-  pull_request_target:
-    types: [closed]
-  # Run by hand to delete the KV namespaces of every closed pull request
-  # (`scripts/preview-kv.sh sweep`): previews from before their cleanup
-  # deleted them still fill the account's quota. A dry run, the default,
-  # only lists what it would delete.
+    types: [opened, synchronize, reopened, closed]
+  # Retry partial failures and catch closes missed because of merge conflicts.
+  schedule:
+    - cron: '23 4 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
-        description: List the namespaces a sweep would delete, delete none
+        description: List closed PR preview resources without deleting them
         type: boolean
         default: true
   # `main` deploys dev on tonk.foundation. A `v*` tag is a release: a
@@ -36,7 +31,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -60,6 +55,10 @@ jobs:
         if: github.ref_type == 'tag'
         id: release
         uses: ./.github/actions/resolve-release
+
+      - name: Test preview cleanup
+        if: github.event_name == 'pull_request'
+        run: node --test scripts/tests/preview-cleanup.test.mjs
 
       # Every pull request comment names the commit it deployed. A reviewer
       # who opens the comment while a newer run is still uploading otherwise
@@ -594,7 +593,7 @@ jobs:
   # release the container runs, so the binary links the same glibc.
   agent-worker:
     name: MCP runtime build
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     container: rust:1.93.0-bookworm
@@ -639,7 +638,7 @@ jobs:
   mcp:
     name: MCP deployment
     needs: [deploy, agent-worker]
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -717,7 +716,7 @@ jobs:
     name: Hosted agent end to end
     needs: [deploy]
     # Secrets do not reach pull requests from forks.
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -747,60 +746,29 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  cleanup-preview-databases:
-    if: github.event_name == 'pull_request_target' && github.event.action == 'closed'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/nothing-but-nix
-      - uses: ./.github/actions/install-nix
-        with:
-          nix_path: nixpkgs=channel:nixos-unstable
-      - name: Delete preview databases and worker
-        run: |
-          set -euo pipefail
-          for database in \
-            "tonk-access-control-pr-${{ github.event.pull_request.number }}" \
-            "tonk-access-ingest-pr-${{ github.event.pull_request.number }}"; do
-            database_id="$({
-              nix --accept-flake-config develop .#ci --command wrangler d1 list --json
-            } | jq -r --arg name "$database" '.[] | select(.name == $name) | .uuid' | head -n 1)"
-            if [ -n "$database_id" ]; then
-              nix --accept-flake-config develop .#ci --command \
-                wrangler d1 delete "$database" --skip-confirmation
-            fi
-          done
-          # The pull request's own worker, and with it its Durable Object
-          # namespace. A worker that was never deployed is nothing to delete.
-          worker="tonk-access-service-pr-${{ github.event.pull_request.number }}"
-          nix --accept-flake-config develop .#ci --command \
-            wrangler delete "$worker" --force \
-            || echo "No preview worker $worker to delete"
-          host="tonk-mcp-worker-pr-${{ github.event.pull_request.number }}"
-          nix --accept-flake-config develop .#ci --command \
-            wrangler delete "$host" --force \
-            || echo "No preview worker $host to delete"
-          # Its KV namespaces. The account holds at most 1000, and a
-          # preview's three outliving it used them up.
-          scripts/preview-kv.sh pr "${{ github.event.pull_request.number }}"
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-
-  sweep-preview-kv:
-    if: github.event_name == 'workflow_dispatch'
+  cleanup-preview:
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && github.event.action == 'closed' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
     steps:
       - uses: actions/checkout@v4
-      - name: Delete the KV namespaces of closed pull requests
-        run: scripts/preview-kv.sh sweep
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Remove closed PR previews
+        run: node scripts/preview-cleanup.mjs
         env:
           GH_TOKEN: ${{ github.token }}
-          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          PREVIEW_PR: ${{ github.event_name != 'pull_request' && 'sweep' || github.event.pull_request.number }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
