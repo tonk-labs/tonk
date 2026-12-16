@@ -2620,3 +2620,21 @@ pub mod email_invitation_status {
     #[domain("xyz.tonk.email-invitation-status")]
     pub struct Message(pub String);
 }
+
+/// Profile-only personal invitations. The request can contain a bearer secret.
+pub mod personal_invite {
+    use super::Entity;
+    use dialog_query::Attribute;
+    /// Expected active account.
+    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[domain("xyz.tonk.personal-invite")]
+    pub struct Account(pub Entity);
+    /// Transient operation parameters.
+    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[domain("xyz.tonk.personal-invite")]
+    pub struct Request(pub String);
+    /// Session-only result.
+    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[domain("xyz.tonk.personal-invite")]
+    pub struct Answer(pub String);
+}

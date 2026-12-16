@@ -98,7 +98,10 @@ async fn call(
     serde_json::from_slice(&response.body).map_err(|_| unavailable())
 }
 
-async fn account(env: &CommandEnv, expected: &str) -> Result<LocalRoot, TonkWorkerError> {
+pub(super) async fn account(
+    env: &CommandEnv,
+    expected: &str,
+) -> Result<LocalRoot, TonkWorkerError> {
     let tonk = env.state().read().await;
     let root = super::identity::local_root(&tonk).await?;
     if !env.from_profile()

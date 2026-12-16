@@ -810,6 +810,7 @@ pub fn command_providers() -> CommandProviders {
         .command::<tonk_schema::command::EnrollCustomer>(Profile)
         .command::<tonk_schema::command::ResendActivation>(Profile)
         .command::<tonk_schema::command::DeleteAccount>(Profile)
+        .command::<tonk_schema::command::PersonalInvite>(Profile)
         .command::<tonk_schema::command::SendEmailInvitation>(Profile)
         .command::<tonk_schema::command::ClaimEmailInvitation>(Profile)
         .command::<super::ceremony::AuthorizeDeviceRequest>(Profile)

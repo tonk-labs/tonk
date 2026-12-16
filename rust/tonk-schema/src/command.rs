@@ -1431,3 +1431,37 @@ impl std::fmt::Debug for EmailInvitationStatus {
         f.write_str("EmailInvitationStatus { .. }")
     }
 }
+
+/// Manage or redeem a personal invitation from the active profile.
+#[derive(Concept, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PersonalInvite {
+    /// Request entity.
+    pub this: Entity,
+    /// The selected account.
+    pub account: crate::domain::personal_invite::Account,
+    /// The request, possibly including a secret.
+    pub request: crate::domain::personal_invite::Request,
+}
+impl Command for PersonalInvite {
+    type Input = Self;
+    type Output = crate::invocation::Outcome;
+}
+impl std::fmt::Debug for PersonalInvite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PersonalInvite { .. }")
+    }
+}
+
+/// An answer in the profile overlay, never in replicated data.
+#[derive(Concept, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PersonalInviteResult {
+    /// Identifies the request.
+    pub this: Entity,
+    /// Safe status or account-private management response.
+    pub result: crate::domain::personal_invite::Answer,
+}
+impl std::fmt::Debug for PersonalInviteResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PersonalInviteResult { .. }")
+    }
+}
