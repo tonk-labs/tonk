@@ -24,6 +24,12 @@ pub(super) const LOAD: &str =
 pub(super) const FENCE: &str =
     "INSERT OR IGNORE INTO admission_revocation(target,principal) VALUES (?1,?2)";
 
+pub(super) const DENIED: &str = "
+SELECT 1 AS denied FROM json_each(?1) AS guard
+JOIN admission_revocation AS revoked
+ON revoked.target=json_extract(guard.value,'$[0]')
+AND revoked.principal=json_extract(guard.value,'$[1]') LIMIT 1";
+
 pub(super) const SAVE: &str = "
 INSERT INTO personal_invite(space,inviter,revision,state)
 SELECT ?1,?2,?3+1,?4
