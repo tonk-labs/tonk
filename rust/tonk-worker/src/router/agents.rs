@@ -2,8 +2,10 @@
 //!
 //! An agent is a space marked [`AgentSpace`]; what it can reach is the
 //! grants this profile issued to that space's DID, as retained in the
-//! profile or in the agent's own space. Nothing else is recorded: the
-//! list reads the delegations themselves, not a summary of them.
+//! profile or in the agent's own space. A copy of the mark in the account
+//! directory lets another device mount the agent's space and read its grants.
+use std::collections::BTreeSet;
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -129,15 +131,22 @@ pub(super) async fn is_agent(tonk: &TonkState, did: &Did) -> bool {
 /// The agent space at routing key `key`, when it is one of this
 /// account's spaces and carries the agent-space mark.
 pub(super) async fn find(tonk: &TonkState, key: &str) -> Result<Did, TonkWorkerError> {
-    let agent = spaces(tonk)
+    if let Some(agent) = spaces(tonk)
         .await?
         .into_iter()
         .find(|did| did.repo_key() == key)
-        .ok_or_else(|| TonkWorkerError::NotFound(format!("no agent {key}")))?;
-    if !is_agent(tonk, &agent).await {
-        return Err(TonkWorkerError::NotFound(format!("no agent {key}")));
+        && is_agent(tonk, &agent).await
+    {
+        return Ok(agent);
     }
-    Ok(agent)
+    if let Some(agent) = super::adopt::space_subject(key)
+        && agent.repo_key() == key
+        && directory_agent_marks(tonk).await?.contains(agent.as_str())
+        && super::adopt::ensure_space_mounted(tonk, agent.as_str()).await?
+    {
+        return Ok(agent);
+    }
+    Err(TonkWorkerError::NotFound(format!("no agent {key}")))
 }
 
 /// The name the agent space `agent` gives `space` in its directory.
@@ -285,14 +294,29 @@ pub(super) async fn grants(
 pub async fn list(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<AgentSummary>>, TonkWorkerError> {
-    let tonk = state.read().await;
-    let mut agents = Vec::new();
-    let mut marked = Vec::new();
-    for did in spaces(&tonk).await? {
-        if !is_agent(&tonk, &did).await {
+    // First use can pull an agent space. Release the state guard before I/O.
+    let tonk = state.read().await.clone();
+    let marked = directory_agent_marks(&tonk).await?;
+    let mut candidates = spaces(&tonk).await?;
+    for agent in marked.iter().filter_map(|mark| mark.parse::<Did>().ok()) {
+        if candidates.contains(&agent) {
             continue;
         }
-        marked.push(did.clone());
+        match super::adopt::ensure_space_mounted(&tonk, agent.as_str()).await {
+            Ok(true) => candidates.push(agent),
+            Ok(false) => {}
+            Err(error) => tonk_common::log!("agent {agent} could not be mounted: {error}"),
+        }
+    }
+    let mut agents = Vec::new();
+    let mut unmarked = Vec::new();
+    for did in candidates {
+        if !marked.contains(did.as_str()) {
+            if !is_agent(&tonk, &did).await {
+                continue;
+            }
+            unmarked.push(did.clone());
+        }
         let mut by_space =
             std::collections::BTreeMap::<String, (Did, bool, Option<u64>, bool, bool)>::new();
         for (chain, _, issued) in grants(&tonk, &did).await? {
@@ -345,23 +369,14 @@ pub async fn list(
     }
     // An agent made before the profile held the mark gets it now, so the
     // palette can name it. The listing stands whether or not it lands.
-    if let Err(error) = mark_on_profile(&tonk, &marked).await {
+    if let Err(error) = mark_on_profile(&tonk, &unmarked).await {
         tonk_common::log!("agents: the profile did not take the agent marks: {error}");
     }
     Ok(Json(agents))
 }
 
-/// Mark each of `agents` as an agent on the profile too, on its
-/// directory entity, as its own space marks it: what the profile's
-/// `agent` concept reads, and so what the palette's "invite" can name.
-/// Writes only the marks the profile does not hold yet.
-pub(super) async fn mark_on_profile(
-    tonk: &TonkState,
-    agents: &[Did],
-) -> Result<(), TonkWorkerError> {
-    if agents.is_empty() {
-        return Ok(());
-    }
+/// Read the agent marks recorded on the account's directory entities.
+async fn directory_agent_marks(tonk: &TonkState) -> Result<BTreeSet<String>, TonkWorkerError> {
     let session = tonk
         .reactor
         .profile_repository()
@@ -369,7 +384,7 @@ pub(super) async fn mark_on_profile(
         .acquire(&tonk.operator)
         .await
         .map_err(failure)?;
-    let held: std::collections::BTreeSet<String> = session
+    let rows = session
         .handle()
         .query()
         .select(Query::<AgentSpace> {
@@ -379,10 +394,19 @@ pub(super) async fn mark_on_profile(
         .perform(&tonk.operator)
         .try_vec()
         .await
-        .map_err(failure)?
-        .into_iter()
-        .map(|row| row.this.to_string())
-        .collect();
+        .map_err(failure)?;
+    Ok(rows.into_iter().map(|row| row.this.to_string()).collect())
+}
+
+/// Writes only the marks the account directory does not hold yet.
+pub(super) async fn mark_on_profile(
+    tonk: &TonkState,
+    agents: &[Did],
+) -> Result<(), TonkWorkerError> {
+    if agents.is_empty() {
+        return Ok(());
+    }
+    let held = directory_agent_marks(tonk).await?;
     let missing: Vec<&Did> = agents
         .iter()
         .filter(|agent| !held.contains(agent.as_str()))
@@ -444,6 +468,7 @@ pub async fn revoke(
         ));
     }
     if !leaves.is_empty() {
+        super::adopt::ensure_space_mounted(&tonk, request.space.as_str()).await?;
         revoke_issued(&tonk, &agent, &request.space, leaves).await?;
     }
     if links.is_empty() {
@@ -610,6 +635,92 @@ mod tests {
     use dialog_varsig::Principal as _;
     use std::sync::Arc;
     use tonk_invite::connection::{AgentAccess, DEFAULT_GRANT_TTL_SECONDS};
+
+    #[dialog_common::test]
+    async fn it_lists_an_agent_another_device_approved() -> anyhow::Result<()> {
+        let state = crate::router::command::tests::native::test_state().await;
+        let key = super::super::repository::create_space_inner(&state, "Notes", None).await?;
+        let agent = Ed25519Signer::generate().await?.did();
+        let removed = Ed25519Signer::generate().await?.did();
+        let remote: url::Url = "https://sync.example.test/ucan/".parse()?;
+        let configuration = super::super::repository::RepositoryConfiguration::default()
+            .remote(
+                "origin",
+                super::super::repository::RemoteConfiguration::new(
+                    dialog_repository::SiteAddress::from(dialog_remote_ucan::UcanAddress::new(
+                        remote.as_str(),
+                    )),
+                )
+                .subject(agent.clone()),
+            )
+            .branch(
+                CONTENT_BRANCH,
+                super::super::repository::BranchConfiguration::default()
+                    .upstream("origin", CONTENT_BRANCH),
+            );
+        let subject = {
+            let tonk = state.read().await;
+            let subject = tonk
+                .profile
+                .space(&key)
+                .load()
+                .perform(&tonk.operator)
+                .await?
+                .did();
+            let now = Timestamp::now();
+            let expires = Timestamp::try_from((now.to_unix() + DEFAULT_GRANT_TTL_SECONDS) as i128)?;
+            let chains = super::super::agent_session::grant(
+                &tonk,
+                &tonk.profile.credential().signer().clone(),
+                &agent,
+                &subject,
+                AgentAccess::Read,
+                &remote,
+                now,
+                expires,
+            )
+            .await?;
+            tonk.reactor
+                .profile_repository()
+                .branch(&tonk.active_branch)
+                .acquire(&tonk.operator)
+                .await?
+                .handle()
+                .delegations()
+                .retain_all(chains.into_iter().map(UcanDelegation).collect())
+                .perform(&tonk.operator)
+                .await?;
+            super::super::repository::record_created_space_mount(
+                &tonk,
+                &agent,
+                &configuration,
+                Some("Claude"),
+            )
+            .await?;
+            mark_on_profile(&tonk, &[agent.clone(), removed.clone()]).await?;
+            assert!(!super::super::join::find_replica_for_subject(&tonk, &agent).await?);
+            subject
+        };
+
+        let Json(agents) = list(State(state.clone())).await?;
+        assert_eq!(
+            agents.len(),
+            1,
+            "list the directory agent and ignore the orphan mark"
+        );
+        assert_eq!(agents[0].did, agent);
+        assert_eq!(agents[0].spaces.len(), 1);
+        assert_eq!(agents[0].spaces[0].subject, subject);
+        assert_eq!(agents[0].spaces[0].access, "read");
+        let tonk = state.read().await;
+        assert!(super::super::join::find_replica_for_subject(&tonk, &agent).await?);
+        assert_eq!(find(&tonk, agent.repo_key()).await?, agent);
+        assert!(matches!(
+            find(&tonk, removed.repo_key()).await,
+            Err(TonkWorkerError::NotFound(_))
+        ));
+        Ok(())
+    }
 
     /// A marked space with grants retained to it lists as an agent, with
     /// each space at the access it was given; an unmarked space does not.
