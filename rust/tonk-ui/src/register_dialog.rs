@@ -3033,8 +3033,14 @@ fn submit_phrase_login() {
     if ACTION_PENDING.with(|pending| pending.replace(true)) {
         return;
     }
-    let words = host_element()
-        .and_then(|host| host.query_selector("#tonk-register-phrase").ok().flatten())
+    let Some(host) = host_element() else {
+        ACTION_PENDING.with(|pending| pending.set(false));
+        return;
+    };
+    let words = host
+        .query_selector("#tonk-register-phrase")
+        .ok()
+        .flatten()
         .and_then(|field| js_sys::Reflect::get(&field, &"value".into()).ok())
         .and_then(|value| value.as_string())
         .unwrap_or_default();
@@ -3066,8 +3072,10 @@ fn submit_phrase_login() {
             Ok(()) => {
                 announce_account_change();
                 LAST_FABB_TASK_SUCCESS.with(|success| success.set(true));
-                set_status("Signed in.");
-                close();
+                if host.is_connected() {
+                    set_status("Signed in.");
+                    finish_account_navigation(&host);
+                }
             }
             Err(error) => {
                 tonk_common::log!(

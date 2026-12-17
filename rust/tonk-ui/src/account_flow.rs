@@ -2301,7 +2301,7 @@ pub(crate) mod tests {
                                  notice: shown(document.querySelector('[data-account-linking]')),
                                  empty: [...document.querySelectorAll('[data-spaces-sheet] .hub-empty:not(.hub-failed)')].some(shown),
                                  spaces: document.querySelectorAll('[data-spaces-sheet] [data-id]').length,
-                                 home: [...document.querySelectorAll('a[href="/"]')].some(shown),
+                                 home: shown(document.querySelector('[data-spaces-line]')),
                                };"#,
                             Vec::new(),
                         )
@@ -2327,7 +2327,7 @@ pub(crate) mod tests {
         let deadline = until(60);
         loop {
             let seen = look(&second).await?;
-            if seen["notice"] == true && seen["home"] == true {
+            if seen["path"] == "/" && seen["notice"] == true && seen["home"] == true {
                 break;
             }
             anyhow::ensure!(
