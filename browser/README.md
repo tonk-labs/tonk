@@ -57,7 +57,11 @@ It boosts titles and annotations, then shows the best matching field per page,
 up to 30 pages. Titles, URLs, page text, quotes and comments are searchable.
 The worker reopens the root for the same revision and reconciles changed or
 deleted fields on the next query after an edit or sync. Blocks live in IndexedDB.
-Chrome local storage holds the revision, root and field fingerprints.
+Chrome local storage holds the index format, revision, root and field fingerprints.
+Format 2 packs document IDs and token positions into compressed posting blocks.
+The first search after upgrading rebuilds older checkpoints from the space.
+Only source records sync. Each browser builds its own index, so the first search
+can require reading all indexed pages and annotations in the space.
 No embeddings are generated and no search terms go to a search service.
 
 ## Account access

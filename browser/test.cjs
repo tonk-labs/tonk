@@ -78,6 +78,22 @@ async function test(root) {
           assert.equal(await panel.locator("#saved a").getAttribute("href"),"https://example.org/one")
           if (query === "useful note") assert.match(await panel.innerText("#saved"),/Note · A useful note/)
         }
+        if (!restart) {
+          // A legacy checkpoint lacks a format. Simulate a readable but
+          // empty index at the current revision to rule out reuse.
+          const key = await worker.evaluate(async () => {
+            const {space} = await chrome.storage.local.get("space")
+            const key = "search-v1-" + space
+            const {revision} = (await chrome.storage.local.get(key))[key]
+            const snapshot = JSON.stringify({root:Array(32).fill(0), fields:{}})
+            await chrome.storage.local.set({[key]:{revision,snapshot}})
+            return key
+          })
+          await search("useful note")
+          assert.match(await panel.innerText("#saved"),/Note · A useful note/)
+          assert.equal(await worker.evaluate(async key =>
+            (await chrome.storage.local.get(key))[key].format, key), 2)
+        }
         await search("nonexistentterm")
         assert.match(await panel.innerText("#saved"),/No matches/)
         await panel.click("#library")

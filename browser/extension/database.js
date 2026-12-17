@@ -127,7 +127,11 @@ function pageRows(rows) {
 // A new branch revision requires reconciling the resolved pages and notes.
 async function search(space, base, revision, query, exclude, pages, notes, context) {
   const key = "search-v1-" + space
-  const saved = (await chrome.storage.local.get(key))[key]
+  // Keep the storage key stable so a successful rebuild replaces the old
+  // checkpoint even when the space revision hasn't changed.
+  const format = 2
+  const cached = (await chrome.storage.local.get(key))[key]
+  const saved = cached?.format === format ? cached : undefined
   const version = revision && JSON.stringify(revision)
   const current = version && saved?.revision === version && saved.snapshot
   async function run(snapshot, reuse) {
@@ -137,7 +141,7 @@ async function search(space, base, revision, query, exclude, pages, notes, conte
     }
     const [checkpoint, hits] = await searchPassages(space, reuse ? undefined : pages,
       reuse ? undefined : notes, snapshot, query, exclude, context)
-    if (checkpoint) await chrome.storage.local.set({[key]:{revision:version, snapshot:checkpoint}})
+    if (checkpoint) await chrome.storage.local.set({[key]:{format, revision:version, snapshot:checkpoint}})
     return hits
   }
   try {
