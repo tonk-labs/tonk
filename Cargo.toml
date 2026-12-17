@@ -215,25 +215,26 @@ web-sys = { version = "0.3" }
 # durable layer is a tree the primary points at, and a stack shares
 # one evaluation of a query among its subscribers (`Stack::subscribe`,
 # `Stack::settle`).
-dialog-stack = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-corpus = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-capability = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-common = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-credentials = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-csv = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-effects = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-peer = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-query = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-remote-s3 = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-remote-ucan-s3 = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-remote-ucan = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-did-web = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-repository = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-search-tree = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-storage = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-ucan = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-ucan-core = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
-dialog-varsig = { git = "https://github.com/dialog-db/dialog-db.git", rev = "875cc7f15dbd360e7fd4324cb9e1e9afbce3d42b", version = "0.5.0" }
+dialog-stack = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-corpus = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-capability = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-common = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-credentials = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-csv = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-effects = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-peer = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-query = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-remote-s3 = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-remote-ucan-s3 = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-remote-ucan = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-did-web = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-repository = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-retrieval = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-search-tree = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-storage = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-ucan = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-ucan-core = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
+dialog-varsig = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c56d43f41b675aaae54a38b9b42e6c1fc6438408", version = "0.5.0" }
 
 [profile.dev]
 opt-level = 1

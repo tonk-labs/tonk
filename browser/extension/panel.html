@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en" class="tonk-desk">
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tonk Trails</title>
+<link rel="stylesheet" href="library/gooey/tonk-look.css">
+<link rel="stylesheet" href="panel.css">
+<header><strong>‡ &nbsp;Trails</strong><button id="manage">Spaces</button></header>
+<select hidden id="spaces" aria-label="Destination space"></select>
+<section id="setup" hidden>
+  <h2>Tonk account</h2>
+  <p id="identity">Checking account…</p>
+  <button id="login" hidden>Sign in with Tonk</button>
+  <button id="refreshAccount" hidden>Refresh spaces</button>
+  <button id="logout" hidden>Sign out of Trails</button>
+  <p id="auth" role="status"></p>
+  <h2>Connect a space</h2>
+  <p>Paste a space passlink from <a href="https://tonk.network" target="_blank" rel="noopener">Tonk</a>. Trails keeps its own copy in this browser and syncs with the space. Use a passlink with write access to save pages.</p>
+  <form id="join"><input required type="password" autocomplete="off" aria-label="Tonk passlink" placeholder="Paste a Tonk passlink"><button>Connect</button></form>
+  <h2>Create a space</h2>
+  <form id="create"><input required pattern="[a-z0-9][a-z0-9_\-]*" aria-label="Space name" placeholder="reading-list"><button>Create</button></form>
+  <p id="local-info">Local spaces stay in this browser. Removing the extension deletes local data.</p>
+</section>
+<nav hidden>
+  <form id="search" role="search">
+    <input type="search" aria-label="Search this space" placeholder="Search pages and notes…" maxlength="500" required>
+    <button>Search</button>
+  </form>
+  <div class="tools">
+    <button id="library">Saved pages</button>
+    <button id="sync" hidden title="Sync now"><span role="status"></span></button>
+  </div>
+</nav>
+<section id="saved" hidden></section>
+<p role="status" id="status">Opening Dialog…</p>
+<main hidden>
+  <small id="host"></small>
+  <h1></h1>
+  <blockquote hidden></blockquote>
+  <textarea maxlength="3000" rows="3" placeholder="Add a thought about this page or selection…" aria-label="Annotation"></textarea>
+  <button id="save">Index page</button>
+  <p>Saving includes the URL, title, readable text and links. Anyone with access to this space may see them.</p>
+  <button id="auto"></button>
+  <section id="results"></section>
+</main>
+<script type="module" src="panel.js"></script>
+</html>

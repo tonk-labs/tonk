@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Tonk Trails",
+  "version": "0.5.0",
+  "minimum_chrome_version": "137",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApSzoCXjEjVZiFwXQvr77tE4JhGj19YyItfrj5pBmO54ecgv5n9leIVFH2U8OFRJpioratwjAy6APZfLqJ/7FR4jgiE4zb92xNMF4CaW+B/NCjCUmZmxitUAafKuYf+8Nd4wnobvp3Qa7UwFFhogrCoYnppRggQglPJ1jxQM5eEFKqi7f5p8TNYyySgfAWPflPb+iqEiy3Edzlptz0GnOscZmwotXMiGfX2qmsKWJTuIndpAZfw6IMJxCpr+rqxvlb8yoqrUNDOAeclQHJLhDBmaVjrxHSF8Bic5v7orq41o6XQvuMstTTiIVpOFEkZdNd+JBvz/v7Hm66Y4EaDc0fQIDAQAB",
+  "description": "Save passages and rediscover connections in a Tonk space.",
+  "permissions": [
+    "identity",
+    "scripting",
+    "storage",
+    "sidePanel",
+    "unlimitedStorage",
+    "alarms"
+  ],
+  "action": {
+    "default_title": "Open Tonk Trails"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}

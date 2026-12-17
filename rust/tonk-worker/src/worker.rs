@@ -2032,6 +2032,46 @@ pub struct TonkServiceWorker {
 
 #[wasm_bindgen]
 impl TonkServiceWorker {
+    /// List account spaces without mounting or downloading each one.
+    #[wasm_bindgen(js_name = "directorySpaces")]
+    pub async fn directory_spaces(&self) -> Result<JsValue, JsError> {
+        let state = self.state.read().await;
+        let rows = crate::router::directory_spaces(&state).await?;
+        Ok(serde::Serialize::serialize(
+            &rows,
+            &serde_wasm_bindgen::Serializer::json_compatible(),
+        )?)
+    }
+
+    /// Reconcile the account directory before an explicit refresh.
+    #[wasm_bindgen(js_name = "syncAccount")]
+    pub async fn sync_account(&self) -> Result<(), JsError> {
+        let state = self.state.read().await;
+        let (_, result) = crate::router::account_state::ensure_account_state_swept(&state).await;
+        result.map_err(|error| JsError::new(&error))
+    }
+
+    /// Begin a browser-managed approval with a dedicated HTTPS callback origin.
+    #[wasm_bindgen(js_name = "startSignIn")]
+    pub async fn start_sign_in(&self, via: String, redirect: String) -> Result<String, JsError> {
+        let here = url::Url::parse(&redirect)?;
+        if here.scheme() != "https" || here.host_str().is_none() {
+            return Err(JsError::new("Expected an HTTPS callback origin"));
+        }
+        let state = self.state.read().await;
+        crate::router::sign_in_via::start_at(&state, &via, &here)
+            .await
+            .map_err(|error| JsError::new(&error))
+    }
+
+    /// Consume the one-shot answer using the same account checks as the website.
+    #[wasm_bindgen(js_name = "finishSignIn")]
+    pub async fn finish_sign_in(&self, answer: String) -> Result<(), JsError> {
+        crate::router::sign_in_via::finish(&self.state, None, &answer)
+            .await
+            .map_err(|error| JsError::new(&error))
+    }
+
     /// Creates a new service worker instance.
     ///
     /// Initializes the user profile and operator — no repositories

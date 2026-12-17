@@ -176,6 +176,8 @@ mod error;
 pub use error::*;
 
 mod worker;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod retrieval;
 pub use worker::*;
 
 pub mod device;
