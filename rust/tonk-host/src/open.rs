@@ -282,7 +282,8 @@ fn open_link(href: &str, isolated: bool) {
                 }
                 let _ = tab.close();
             }
-            confirm_then_open(&url, &page_origin);
+            // A blocked tab still has a safe same-origin destination.
+            crate::navigate_to(&url);
         }
         Destination::SameOrigin(url) => open_same_origin(&url),
         Destination::External { url, label } => confirm_then_open(&url, &label),

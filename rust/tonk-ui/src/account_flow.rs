@@ -3351,7 +3351,7 @@ pub(crate) mod tests {
     }
 
     #[dialog_common::test]
-    async fn it_opens_a_hub_space_in_an_isolated_tab_and_preserves_the_row(
+    async fn it_opens_a_hub_space_in_an_isolated_tab_or_in_place_if_blocked(
         env: TestEnvironment,
     ) -> Result<()> {
         let driver = driver_with_prf(&env).await?;
@@ -3391,13 +3391,8 @@ pub(crate) mod tests {
         enter_hub(&driver).await?;
         click(&driver, &open).await?;
         driver.enter_default_frame().await?;
-        wait_for_displayed(&driver, "dialog.tonk-open[open] .tonk-open__cancel")
-            .await?
-            .click()
-            .await?;
-        assert_eq!(driver.current_url().await?.path(), "/");
-        enter_hub(&driver).await?;
-        wait_for_displayed(&driver, &format!("{row} .hub-toggle[aria-expanded=true]")).await?;
+        await_url_containing(&driver, &format!("/space/{key}")).await?;
+        assert_eq!(driver.windows().await?.len(), 1);
         driver.quit().await?;
         Ok(())
     }

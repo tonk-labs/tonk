@@ -7,14 +7,14 @@ dialog.tonk-open {
   --open-ring: var(--fabb-ring, rgb(56 24 42 / 85%));
   color-scheme: light;
   box-sizing: border-box;
-  border: 0;
-  border-radius: 0;
-  padding: 1px;
+  border: 1px solid color-mix(in srgb, var(--open-ink) 14%, transparent);
+  border-radius: 12px;
+  padding: 0;
   width: min(432px, calc(100vw - 32px));
   max-width: none;
   max-height: calc(100dvh - 32px);
-  background: transparent;
-  box-shadow: none;
+  background: var(--open-card);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 14%);
   color: var(--open-ink);
   font: 400 13.5px/1.5 var(--sans, "IBM Plex Sans", Helvetica, Arial, sans-serif);
   -webkit-font-smoothing: antialiased;
@@ -23,10 +23,9 @@ dialog.tonk-open[open] {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 7px;
 }
 dialog.tonk-open::backdrop {
-  background: var(--fabb-dim, rgb(56 24 42 / 32%));
+  background: rgb(24 12 18 / 32%);
 }
 .tonk-open *, .tonk-open *::before, .tonk-open *::after {
   box-sizing: border-box;
@@ -45,24 +44,17 @@ dialog.tonk-open::backdrop {
   min-width: 0;
 }
 .tonk-open h2 {
-  display: flex;
-  align-items: flex-end;
   flex: none;
-  justify-content: flex-end;
-  min-height: 36px;
   margin: 0;
-  padding: 10px 10px 9px 16px;
-  text-wrap: balance;
-  background: var(--open-card);
-  color: var(--open-ink);
-  box-shadow: 0 0 0 1px var(--open-ring);
+  padding: 14px 16px;
+  font-size: 16px;
+  line-height: 1.25;
+  border-bottom: 1px solid color-mix(in srgb, var(--open-ink) 12%, transparent);
 }
 .tonk-open__body {
   min-height: 0;
   padding: 16px;
   overflow-y: auto;
-  background: var(--open-card);
-  box-shadow: 0 0 0 1px var(--open-ring);
 }
 /* Both strings are untrusted: keep the full destination readable, including
    the end of long hostnames. Never truncate or transform their case. */
@@ -77,23 +69,19 @@ dialog.tonk-open::backdrop {
   display: flex;
   justify-content: flex-end;
   flex: none;
-  gap: 0;
+  gap: 8px;
+  padding: 0 16px 16px;
 }
 .tonk-open button {
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  width: 144px;
-  max-width: 50%;
   min-height: 36px;
   margin: 0;
-  padding: 0 10px 9px 16px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 0;
+  border-radius: 6px;
+  font-size: 14px;
   appearance: none;
   background: var(--open-card);
   color: var(--open-ink);
-  box-shadow: 0 0 0 1px var(--open-ring);
   cursor: pointer;
   transition: background-color 150ms ease-out, scale 150ms ease-out;
 }
