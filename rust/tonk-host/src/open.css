@@ -2,7 +2,7 @@ dialog.tonk-open {
   /* Embedded chrome shares the FABB palette, independent of the guest theme. */
   --open-ink: var(--fabb-ink, #38182a);
   --open-on-ink: var(--fabb-on-ink, #f7f6f5);
-  --open-card: var(--fabb-panel, rgb(247 246 245 / 92%));
+  --open-card: var(--open-on-ink);
   --open-soft: var(--fabb-ink-soft, #5b4953);
   --open-ring: var(--fabb-ring, rgb(56 24 42 / 85%));
   color-scheme: light;
