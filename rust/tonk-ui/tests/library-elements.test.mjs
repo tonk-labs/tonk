@@ -562,3 +562,46 @@ test('a public visitor retries a missing repository and reads the confirmed role
   assert.equal(method('space-line','role-words')(self),'read');
   assert.equal(timers.length,0);
 });
+
+test('Members retries a delayed scoped join while idle and stops after it appears', async () => {
+  const timers = [];
+  let pulls = 0;
+  const roster = method('space-access', 'roster', {
+    document: { activeElement: null },
+    window: { tonk: { context: { origin: 'https://tonk.test' } } },
+    setTimeout: (run, ms) => timers.push({ run, ms }),
+    fetch: async () => ({ ok: ++pulls !== 2 }),
+  });
+  const session = {
+    subject: 'garden', panel: 'people', admin: true,
+    query: async fields => !fields.member ? [] : [
+      { fields: { member: 'owner', name: 'Owner' } },
+      ...(pulls < 4 ? [] : [{ fields: { member: 'guest', name: 'Guest', invitation: 'i' } }]),
+    ],
+    api: async path => path.endsWith('/invites')
+      ? [{ kind: 'scoped', status: 'active', invitation: 'i' }] : [],
+  };
+  let draws = 0;
+  const self = {
+    _session: session, dataset: { section: 'members' }, contains: () => false,
+    roster: (...args) => roster(self, ...args), draw: () => draws++,
+  };
+  await self.roster(session);
+  assert.equal(session.members.length, 1);
+  for (const delay of [3000, 6000, 12000]) {
+    const timer = timers.shift();
+    assert.equal(timer?.ms, delay);
+    await timer.run();
+  }
+  assert.equal(session.members.length, 2);
+  assert.equal(session.stale, false);
+  assert.equal(draws, 1);
+  assert.equal(timers.length, 0);
+
+  pulls = 0;
+  await self.roster(session);
+  session.search = 'owner';
+  await timers.shift().run();
+  assert.equal(pulls, 1);
+  assert.equal(timers.length, 0);
+});
