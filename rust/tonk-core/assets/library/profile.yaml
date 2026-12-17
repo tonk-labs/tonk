@@ -8821,7 +8821,8 @@ element!: &account-settings
         const client = self._agentClient ?? 'an app';
         const counter = pane.querySelector('[data-agent-counter]');
         counter.hidden = !['agent', 'spaces'].includes(step);
-        counter.textContent = step === 'spaces' ? '2 of 2' : '1 of 2';
+        // The settings observer calls describe again for every replaced text node.
+        self.text('[data-agent-counter]', step === 'spaces' ? '2 of 2' : '1 of 2');
         const title = {
           agent: `connect ${client}`,
           spaces: `what ${client} can reach`,
@@ -8853,9 +8854,11 @@ element!: &account-settings
           row.dataset.step = index < at ? 'done' : index === at ? 'now' : 'todo';
           if (index === at) row.setAttribute('aria-current', 'step');
           else row.removeAttribute('aria-current');
-          if (row.dataset.agentPhase === 'access') row.textContent =
+          let label;
+          if (row.dataset.agentPhase === 'access') label =
             !reusing && !spaces ? 'making the agent’s own space' : 'giving it access';
-          if (row.dataset.agentPhase === 'app') row.textContent = `taking you back to ${client}`;
+          if (row.dataset.agentPhase === 'app') label = `taking you back to ${client}`;
+          if (label && row.textContent !== label) row.textContent = label;
         }
         const show = () => {
           const seconds = Math.floor((Date.now() - self._agentPhaseAt) / 1000);
