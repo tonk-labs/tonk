@@ -4291,8 +4291,19 @@ pub(crate) mod tests {
             .send_keys("One card creation")
             .await?;
         click(&driver, &format!("{form} [data-space-create-submit]")).await?;
-        // The hub stays: the receipt says what was made.
+        // The receipt must leave the heading and count visible.
         wait_for_text_containing(&driver, "[data-hub-receipt]", "made").await?;
+        wait_for_text_containing(&driver, "[data-space-count]", "1").await?;
+        assert_eq!(
+            driver
+                .execute(
+                    "return document.querySelector('[data-spaces-line]').offsetWidth > 1",
+                    vec![]
+                )
+                .await?
+                .json(),
+            true
+        );
         driver.enter_default_frame().await?;
         // Both handlers finish asynchronously; allow a second creation to surface.
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -7848,6 +7859,18 @@ pub(crate) mod tests {
             .await?;
         let prompt = wait_for_displayed(browser, "[data-start-prompt]").await?;
         assert!(prompt.text().await?.contains("https://tonk.network/mcp"));
+        let layout = browser
+            .execute(
+                r#"const toggle = document.querySelector('[data-start-toggle]');
+                   const panel = document.querySelector('[data-start-sheet]');
+                   const spaces = document.querySelector('[data-spaces-sheet]');
+                   return toggle.offsetWidth === panel.offsetWidth &&
+                     !panel.querySelector('#start-title').getClientRects().length &&
+                     spaces.getBoundingClientRect().top - panel.getBoundingClientRect().bottom >= 12;"#,
+                vec![],
+            )
+            .await?;
+        assert_eq!(layout.json(), true);
         click(browser, "[aria-controls=help-body]").await?;
         click(browser, "[aria-controls=help-connect]").await?;
         wait_for_displayed(browser, "#help-connect p").await?;

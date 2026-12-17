@@ -961,14 +961,18 @@ view!:
       [data-spaces-sheet]:not([data-list="ready"]) .hub-line [data-new-space] { display:none; }
       [data-spaces-sheet]:not([data-list]) [data-space-count]::before { content:"loading"; }
       [data-spaces-sheet][data-list="failed"] [data-space-count] { display:none; }
-      [data-start-sheet] { display:none; }
-      [data-start-toggle][aria-expanded="true"] + [data-start-sheet] { display:block; }
-      /* The starter and the spaces sheet are alternate views in the same slot. */
-      [data-start-sheet] + [data-spaces-sheet] { margin-top:0; }
+      [data-start-sheet], [data-start-sheet] > .hub-line { display:none; }
+      [data-start-toggle] { justify-content:space-between; border-radius:inherit; }
+      [data-start-toggle][aria-expanded="true"] { border-radius:var(--tonk-radius-sheet) var(--tonk-radius-sheet) 0 0; }
+      [data-start-toggle][aria-expanded="true"] .hub-ic { transform:rotate(180deg); }
+      [data-start-toggle][aria-expanded="true"] + [data-start-sheet] { display:block; border-top:1px solid var(--tonk-rule-soft); }
+      .tonk-hub .hub-line .hub-result { flex-basis:100%; order:5; }
+      .hub-result:has([data-hub-receipt][hidden]) { display:none; }
       [data-start-feedback]:empty { display:none; }
       .hub-page:has([data-account-link][data-state="empty"]):has([data-spaces-sheet][data-list="ready"][data-empty]):not(:has([data-inline] form:not([hidden]))) {
         --hub-width:480px;
-        [data-start-sheet] { display:block; }
+        [data-start-sheet] { display:block; border:0; }
+        [data-start-sheet] > .hub-line { display:flex; }
         [data-start-toggle], [data-spaces-sheet], .hub-me .hub-ic, .mobile-nav { display:none; }
       }
       /* an empty list is one quiet line in the sheet */
@@ -3227,7 +3231,7 @@ element!: &hub-discover
         self.list();
         self.querySelector('[data-spaces-line]')?.focus();
       }
-    # A receipt in the spaces line, in place of its name: `words` alternate
+    # A receipt below the spaces controls: `words` alternate
     # plain and bold (`['renamed', 'Old', 'to', 'New']`). Only you act here.
     # A new receipt replaces the last. `undo`, when a change gives one, is
     # an async function; no hub change gives one yet.
@@ -3244,7 +3248,6 @@ element!: &hub-discover
         });
         slot.replaceChildren(...parts);
         slot.hidden = false;
-        sheet.querySelector('[data-spaces-line]')?.classList.add('hub-sr');
         const button = sheet.querySelector('[data-hub-undo]');
         self._undo = typeof undo === 'function' ? { run: undo, words } : null;
         if (button) {
@@ -3255,7 +3258,7 @@ element!: &hub-discover
         const live = sheet.querySelector('[data-hub-live]');
         if (live) live.textContent = slot.textContent;
       }
-    # A sentence in the line in place of its name, with no `by you` and
+    # A sentence below the controls, with no `by you` and
     # no button: what happened that isn't a change, such as a copy that
     # couldn't be made.
     note: |
@@ -3265,7 +3268,6 @@ element!: &hub-discover
         if (!slot) return;
         slot.textContent = text;
         slot.hidden = false;
-        sheet.querySelector('[data-spaces-line]')?.classList.add('hub-sr');
         const button = sheet.querySelector('[data-hub-undo]');
         self._undo = null;
         if (button) button.hidden = true;
@@ -3364,8 +3366,7 @@ element!: &hub-discover
       (self, open) => {
         const toggle = self.querySelector('[data-start-toggle]');
         toggle.setAttribute('aria-expanded', String(open));
-        if (open) self.querySelector('#start-title').focus();
-        else toggle.focus();
+        toggle.focus();
       }
     start-help: |
       (self, toggle, open) => {
@@ -3452,7 +3453,7 @@ element!: &hub-discover
         // An agent approved in another tab shows on coming back here.
         window.addEventListener('focus', () => { if (self.isConnected) self.agents(); });
         self.addEventListener('keydown', event => {
-          if (event.key !== 'Escape' || !event.target.closest('[data-start-sheet]')) return;
+          if (event.key !== 'Escape' || !event.target.closest('[data-start-sheet], [data-start-toggle][aria-expanded=true]')) return;
           if (event.repeat) { event.stopPropagation(); return; }
           const fold = event.target.closest('[data-fold][data-open]');
           const toggle = fold?.querySelector(':scope > .hub-help-h > button');
@@ -3905,8 +3906,9 @@ view!:
                re-renders nothing here: the bar and the panel follow the
                host's context on their own, and the rows keep their hover
                and their focus across the move. -->
-          <button type="button" class="hub-btn" data-start-toggle aria-expanded="false" aria-controls="agent-setup">connect an agent app</button>
-          <section class="hub-sheet" id="agent-setup" data-start-sheet aria-labelledby="start-title">
+          <section class="hub-sheet">
+            <button type="button" class="hub-help-toggle" data-start-toggle aria-expanded="false" aria-controls="agent-setup"><span>connect an agent app</span><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <div id="agent-setup" data-start-sheet>
               <div class="hub-line"><div class="hub-line-l" id="start-line"><h1 class="hub-line-name" id="start-title" tabindex="-1">connect an agent app</h1></div></div>
               <div class="hub-start">
                 <div class="hub-start-read">
@@ -3970,7 +3972,8 @@ view!:
                   </div>
                 </div></div></div>
               </div>
-            </section>
+            </div>
+          </section>
           <section class="hub-sheet" data-spaces-sheet aria-label="your spaces">
             <div class="hub-sr" role="status" aria-live="polite" data-hub-live></div>
             <!-- Tonk's line and, under it, the new space row. One
@@ -3979,14 +3982,13 @@ view!:
                  stays at the top while the sheet scrolls. -->
             <space-create data-inline>
               <div class="hub-line">
-                <!-- After a change, the receipt takes the name's place: what
-                     changed and by whom (`hub-discover` receipt). -->
-                <div class="hub-line-l"><h2 class="hub-line-name" tabindex="-1" data-spaces-line>Spaces <span class="hub-count" data-space-count></span></h2><span class="hub-receipt" tabindex="-1" data-hub-receipt hidden></span> <button class="hub-btn" type="button" data-hub-undo data-wait="undoing" hidden>undo</button></div>
+                <h2 class="hub-line-name" tabindex="-1" data-spaces-line>Spaces <span class="hub-count" data-space-count></span></h2>
                 <input class="hub-search" type="search" placeholder="Find a space" aria-label="Find a space" data-space-search>
                 <hub-preferences><select class="hub-btn" aria-label="sort spaces" data-space-sort>
                   <option value="name">alphabetical</option><option value="recent">recently opened</option>
                 </select></hub-preferences>
                 <button class="hub-btn hub-btn--main" type="button" data-new-space data-space-create-open>new space</button>
+                <div class="hub-line-l hub-result"><span class="hub-receipt" tabindex="-1" data-hub-receipt hidden></span> <button class="hub-btn" type="button" data-hub-undo data-wait="undoing" hidden>undo</button></div>
               </div>
               <form class="hub-new" data-space-create-form novalidate hidden>
                 <label for="new-space-name">name</label>
