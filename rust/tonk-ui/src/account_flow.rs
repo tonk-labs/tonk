@@ -5208,7 +5208,8 @@ pub(crate) mod tests {
         let settings = driver
             .execute(
                 r#"const sheet = document.querySelector('[data-account-sheet]').getBoundingClientRect();
-                   const spaces = document.querySelector('[data-spaces-sheet]')?.getBoundingClientRect();
+                   const overlay = document.querySelector('[data-settings-view]');
+                   const spaces = document.querySelector('[data-spaces-sheet]');
                    const sections = [...document.querySelectorAll('[data-account-sheet] .hub-sec')]
                      .filter((node) => node.getBoundingClientRect().height > 0)
                      .map((node) => node.getBoundingClientRect());
@@ -5216,7 +5217,9 @@ pub(crate) mod tests {
                      line: document.querySelector('[data-account-line]')?.textContent,
                      close: !!document.querySelector('[data-account-sheet] .hub-line [data-account-close]'),
                      saveButton: !!document.querySelector('[data-profile-rename-submit]'),
-                     spacesBelow: !!spaces && spaces.height > 0 && spaces.top >= sheet.bottom,
+                     accountOverlay: getComputedStyle(overlay).position === 'fixed' &&
+                       sheet.width > 0 && sheet.height > 0 && spaces?.getBoundingClientRect().height > 0 &&
+                       !overlay.contains(spaces),
                      oneColumn: sections.every((box) => Math.abs(box.left - sections[0].left) <= 1),
                      inOrder: sections.every((box, i) => i === 0 || box.top >= sections[i - 1].bottom - 1),
                      agentAccess: !!document.querySelector('[data-agent-connections]'),
@@ -5237,8 +5240,8 @@ pub(crate) mod tests {
             "the name saves on leave: {settings}"
         );
         assert_eq!(
-            settings["spacesBelow"], true,
-            "the account sheet opens above your spaces: {settings}"
+            settings["accountOverlay"], true,
+            "account settings overlay the space directory: {settings}"
         );
         assert_eq!(settings["oneColumn"], true, "{settings}");
         assert_eq!(settings["inOrder"], true, "{settings}");
@@ -6905,7 +6908,12 @@ pub(crate) mod tests {
         let (key, first) = create_hub_space_with_link(&driver, &env, "Linked Space").await?;
         let row = format!(".space-card[data-space-subject='{key}']");
         enter_guest(&driver).await?;
-        wait_for_text_containing(&driver, "[data-hub-receipt]", "made Linked Space").await?;
+        wait_for_text_containing(
+            &driver,
+            "[data-hub-receipt]",
+            "made a passlink for Linked Space",
+        )
+        .await?;
         wait_for_displayed(&driver, &format!("{row} .hub-link [data-link-copy]")).await?;
 
         // A second open link is not the default: it is removed, not reset.
