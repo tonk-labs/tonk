@@ -1,5 +1,4 @@
-//! Search derived from a space's resolved Trails records. Only the source
-//! records sync. Each browser can independently rebuild the same Dialog tree.
+//! Search a shared corpus projection or derive a local fallback from resolved Trails records.
 use dialog_capability::Subject;
 use dialog_effects::{
     archive::prelude::ArchiveScope,
@@ -237,4 +236,232 @@ pub async fn search_passages(
         None
     };
     Ok(serde_wasm_bindgen::to_value(&(saved, results))?)
+}
+
+use crate::worker::TonkState;
+use anyhow::{Context as _, ensure};
+use dialog_corpus::{
+    Selector,
+    tree::{Corpus, CorpusExt, spill_cache},
+};
+use dialog_retrieval::replica::{Projection, Replica};
+use futures_util::TryStreamExt;
+
+fn namespace() -> [u8; 32] {
+    *blake3::hash(b"xyz.tonk.trails/lexical/2:page-title-url-body:note-quote-comment").as_bytes()
+}
+
+#[derive(Serialize, Deserialize)]
+struct Locator {
+    entity: String,
+    page: String,
+    kind: String,
+}
+
+fn corpus(branch: &dialog_repository::Branch, revision: &dialog_corpus::Revision) -> Corpus {
+    Corpus::at(
+        ArchiveScope::new(branch.subject()).index(),
+        (*revision.tree.hash()).into(),
+    )
+}
+
+pub(crate) async fn publish(
+    state: &TonkState,
+    space: &str,
+    source: JsValue,
+    pages: JsValue,
+    notes: JsValue,
+) -> anyhow::Result<()> {
+    let source: [u8; 32] =
+        serde_wasm_bindgen::from_value(source).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let pages: Vec<Page> =
+        serde_wasm_bindgen::from_value(pages).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let notes: Vec<Note> =
+        serde_wasm_bindgen::from_value(notes).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let line = state.reactor.repository(space).branch("main");
+    let session = line.acquire(&state.operator).await?;
+    let branch = session.handle();
+    let head = branch.revision().context("missing search source")?;
+    ensure!(
+        *head.tree.hash() == source,
+        "space changed while reading search fields"
+    );
+    let tree = corpus(branch, &head);
+    if Replica::open(namespace(), &head, &tree, &state.operator)
+        .await?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let mut projection = Projection::default();
+    let mut add = |entity: &str, page: &str, kind: &str, text: &str| -> anyhow::Result<()> {
+        if !text.is_empty() {
+            let locator = Locator {
+                entity: entity.into(),
+                page: page.into(),
+                kind: kind.into(),
+            };
+            projection.add(field_id(entity, kind), text, serde_json::to_vec(&locator)?)?;
+        }
+        Ok(())
+    };
+    for p in pages {
+        add(&p.id, &p.id, "title", &p.title)?;
+        add(&p.id, &p.id, "url", &p.url)?;
+        add(&p.id, &p.id, "body", &p.body)?;
+    }
+    for n in notes {
+        add(&n.id, &n.page, "quote", &n.quote)?;
+        add(&n.id, &n.page, "comment", &n.comment)?;
+    }
+    let changes = projection
+        .prepare(namespace(), &head, &tree, &state.operator)
+        .await?;
+    branch
+        .publish_search(changes)
+        .perform(&state.operator)
+        .await?;
+    Ok(())
+}
+
+// Keep locator reads and source text on the very same immutable tree, even
+// if the account's background sync advances the live branch during a query.
+async fn field(tree: &Corpus, state: &TonkState, id: &str, kind: &str) -> anyhow::Result<String> {
+    let concept = match kind {
+        "title" | "url" | "body" => "trail-page",
+        "quote" | "comment" => "trail-note",
+        _ => anyhow::bail!("unknown search field"),
+    };
+    let selector = Selector::new()
+        .the(format!("xyz.tonk.{concept}/{kind}").parse()?)
+        .of(id.parse()?);
+    let rows = tree
+        .clone()
+        .scan(state.operator.clone(), spill_cache(), selector);
+    futures_util::pin_mut!(rows);
+    let value = rows
+        .try_next()
+        .await?
+        .context("missing search field")?
+        .value()?;
+    ensure!(rows.try_next().await?.is_none(), "ambiguous search field");
+    Ok(String::try_from(value)?)
+}
+
+pub(crate) async fn shared(
+    state: &TonkState,
+    space: &str,
+    query: String,
+    exclude: Option<String>,
+    context: JsValue,
+) -> anyhow::Result<JsValue> {
+    let line = state.reactor.repository(space).branch("main");
+    let session = line.acquire(&state.operator).await?;
+    let branch = session.handle();
+    let Some(head) = branch.revision() else {
+        return Ok(JsValue::UNDEFINED);
+    };
+    let tree = corpus(branch, &head);
+    // Joining a space writes a roster claim. Walk only a short linear run
+    // on this pinned tree, stopping at the first Trails edit or merge.
+    let pinned = &tree;
+    let version = head.version();
+    let unchanged = |sealed| async move {
+        use dialog_corpus::history::{History, TreeHistory};
+        let history = TreeHistory::new(pinned.clone(), &state.operator);
+        let mut current = version;
+        for _ in 0..16 {
+            let Some(record) = history.revision_record(&current).await? else {
+                return Ok(false);
+            };
+            let [parent] = record.parents.as_slice() else {
+                return Ok(false);
+            };
+            let changes = history.select(current);
+            futures_util::pin_mut!(changes);
+            while let Some((_, change)) = changes.try_next().await? {
+                let name = change.claim().the.as_str();
+                if name.starts_with("xyz.tonk.trail-page/")
+                    || name.starts_with("xyz.tonk.trail-note/")
+                {
+                    return Ok(false);
+                }
+            }
+            current = *parent;
+            if current == sealed {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    let Some(index) =
+        Replica::open_with(namespace(), &head, &tree, &state.operator, unchanged).await?
+    else {
+        return Ok(JsValue::UNDEFINED);
+    };
+    let related = !context.is_undefined();
+    let query = if related {
+        let (title, body): (String, String) =
+            serde_wasm_bindgen::from_value(context).map_err(|e| anyhow::anyhow!("{e}"))?;
+        dialog_retrieval::page_keywords(&title, &body)
+    } else {
+        query
+    };
+    let limit = if related { 5 } else { 30 };
+    let mut winners = BTreeMap::new();
+    // No field can multiply its score by more than three. Once even a
+    // title cannot enter the top pages, stop hydrating locators.
+    for (id, raw) in index.search(&query, usize::MAX, related).await? {
+        if winners.len() > limit && winners.values().all(|(score, _, _)| *score > raw * 3.) {
+            break;
+        }
+        let loc: Locator = serde_json::from_slice(&index.locator(id).await?)?;
+        ensure!(
+            field_id(&loc.entity, &loc.kind) == id,
+            "invalid field locator"
+        );
+        if related && loc.kind == "url" {
+            continue;
+        }
+        let score = raw * weight(&loc.kind);
+        let rank = (score, std::cmp::Reverse(id));
+        if winners
+            .get(&loc.page)
+            .is_none_or(|(s, i, _)| rank > (*s, *i))
+        {
+            winners.insert(loc.page.clone(), (score, rank.1, loc));
+        }
+        if winners.len() > limit + 1 {
+            let key = winners
+                .iter()
+                .min_by(|a, b| a.1.0.total_cmp(&b.1.0).then(a.1.1.cmp(&b.1.1)))
+                .unwrap()
+                .0
+                .clone();
+            winners.remove(&key);
+        }
+    }
+    let mut ranked: Vec<_> = winners.into_values().collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
+    let mut hits = Vec::new();
+    for (_, _, loc) in ranked {
+        let url = field(&tree, state, &loc.page, "url").await?;
+        if Some(&url) == exclude.as_ref()
+            || !(url.starts_with("https://") || url.starts_with("http://"))
+        {
+            continue;
+        }
+        let title = field(&tree, state, &loc.page, "title").await?;
+        let text = field(&tree, state, &loc.entity, &loc.kind).await?;
+        hits.push(Hit {
+            url,
+            title,
+            detail: snippet(&text, &query),
+            kind: loc.kind,
+        });
+        if hits.len() == limit {
+            break;
+        }
+    }
+    serde_wasm_bindgen::to_value(&hits).map_err(|e| anyhow::anyhow!("{e}"))
 }

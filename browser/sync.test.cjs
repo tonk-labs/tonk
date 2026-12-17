@@ -39,7 +39,7 @@ async function test() {
     fs.writeFileSync(source,fs.readFileSync(source,"utf8")
       .replace("url: approval.href", 'url: "http://127.0.0.1:' + approval.address().port + '/" + approval.search')
       .replaceAll("https://tonk.network/",origin + "/") +
-      "\nObject.assign(self, {api,database})\n")
+      "\nObject.assign(self, {api,database,service,search})\n")
     async function peer() {
       const context = await chromium.launchPersistentContext("", {headless:true,channel:"chromium",
         args:["--disable-extensions-except=" + ext, "--load-extension=" + ext]})
@@ -66,8 +66,10 @@ async function test() {
         root:space => worker.evaluate(async space => {
           const key = "search-v1-" + space
           const saved = (await chrome.storage.local.get(key))[key]
-          return JSON.parse(saved.snapshot).root
+          return saved && JSON.parse(saved.snapshot).root
         }, space),
+        rebuild:space => worker.evaluate(space => self.search(space,"repository/"+space+"/branch/main",null,"Read"),space),
+        shared:(space,query) => worker.evaluate(async ([space,query]) => (await self.service()).sharedSearch(space,query),[space,query]),
         async panel() {
           const page = await context.newPage()
           await page.goto(new URL("panel.html",worker.url()).href)
@@ -100,10 +102,11 @@ async function test() {
     })
     await provision(repo.subject)
     const dest = {space:repo.name,subject:repo.subject}
-    const page = {url:"https://example.org/",title:"Paper",links:[],body:"Read me"}
+    const page = {url:"https://example.org/",title:"Paper",links:[],body:"Read me carefully. Coastal navigation and maritime charts."}
     const saved = await owner.send({...dest,action:"save",page})
     assert.equal(saved.state,"saved locally")
     await owner.synced(dest.space)
+    assert.equal((await owner.shared(dest.space,"Read me"))?.[0]?.url,page.url)
     console.log("Saved to remote")
     const {url} = await owner.api("repository/" + repo.name + "/invite","POST",{})
     assert(url.startsWith(origin + "/space/") && url.includes("#"))
@@ -112,8 +115,11 @@ async function test() {
     const space = await reader.send({action:"join",invite:url})
     console.log("Joined")
     const remote = {space,subject:repo.subject}
-    assert.equal((await reader.send({...remote,action:"library"}))[0].url,page.url)
     assert.equal((await reader.send({...remote,action:"search",query:"Read me"}))[0].url,page.url)
+    const other = {...page,url:"https://example.org/other",title:"Navigation",body:"Coastal navigation charts"}
+    assert.equal((await reader.send({...remote,action:"read",page:other})).similar[0].url,page.url)
+    assert.equal(await reader.root(space),undefined)
+    assert.equal((await reader.send({...remote,action:"library"}))[0].url,page.url)
     assert.equal((await owner.send({...dest,action:"search",query:"peer two"})).length,0)
     const open = await owner.panel()
     await open.selectOption("#spaces",dest.space)
@@ -129,6 +135,7 @@ async function test() {
     const note = {quote:"Read",comment:"From peer two",prefix:"",suffix:""}
     assert.equal((await reader.send({...remote,action:"save",page,note})).state,"saved locally")
     await reader.synced(space)
+    assert.equal((await reader.shared(space,"peer two"))?.[0]?.detail,note.comment)
     assert.equal(await owner.alarm(),1)
     await open.locator("#saved").getByText(/From peer two/).waitFor()
     assert.deepEqual(await open.evaluate(() => transitions.slice(-2)),["syncing…","synced"])
@@ -136,6 +143,11 @@ async function test() {
     assert.equal((await owner.send({...dest,action:"read",page})).notes[0].comment,note.comment)
     assert.equal((await owner.send({...dest,action:"search",query:"peer two"}))[0].detail,note.comment)
     assert.equal((await reader.send({...remote,action:"search",query:"peer two"}))[0].detail,note.comment)
+    assert.equal((await owner.shared(dest.space,"peer two"))?.[0]?.detail,note.comment)
+    assert.equal(await owner.root(dest.space),undefined)
+    await owner.rebuild(dest.space)
+    await reader.rebuild(space)
+    assert.ok(await owner.root(dest.space))
     assert.deepEqual(await owner.root(dest.space),await reader.root(remote.space))
     console.log("Passlink, bidirectional Dialog sync and matching search roots passed")
     await owner.send({action:"refreshAccount"})
@@ -164,6 +176,21 @@ async function test() {
     assert.equal(await second.send({action:"account"}),null)
     assert.equal((await second.send({action:"list"})).length,0)
     console.log("Account login, space discovery and logout passed")
+
+    // Simulate a separate application writing a page without publishing.
+    // An old negative result must never hide a new document.
+    const base = "repository/" + space + "/branch/main"
+    await reader.api(base + "/evaluate?transact=true","POST",`trail-page!:
+  this: urn:uuid:7e24607c-e703-49d7-9836-abc702867fab
+  url: "https://example.org/external"
+  title: "Unpublished"
+  links: "[]"
+  body: "lighthouse"
+`)
+    assert.equal(await reader.shared(space,"lighthouse"),undefined)
+    const hits = await reader.send({...remote,action:"search",query:"lighthouse"})
+    assert.equal(hits[0].url,"https://example.org/external")
+    console.log("External edit rejected stale postings and rebuilt locally")
   } finally {
     for (const profile of profiles) await profile.close()
     approval.close()

@@ -103,12 +103,17 @@ function assertion(concept, id, values) {
   return doc
 }
 
-async function read(base, concept) {
-  const query = concept + ":\n  this: ?id\n" +
-    Object.keys(schema[concept]).map(k => "  " + k + ": ?" + k).join("\n")
+async function read(base, concept, source, fields = Object.keys(schema[concept]), filter = {}) {
+  const query = concept + ":\n  this: " + (filter.id ? entity(filter.id) : "?id") + "\n" +
+    fields.map(k => "  " + k + ": " + (filter[k] ? entity(filter[k]) : "?" + k)).join("\n")
   try {
     const result = await api(base + "/evaluate?transact=false", "POST", query)
-    return result.matches_after[0].results.map(row => ({...row.fields, id: row.this}))
+    if (source) {
+      const tree = result.revision_after?.tree
+      if (source.tree && JSON.stringify(source.tree) !== JSON.stringify(tree)) source.changed = true
+      source.tree = tree
+    }
+    return result.matches_after[0].results.map(row => ({...row.fields, id: row.this, ...filter}))
   } catch (error) {
     if (/unknown concept|not found on the branch/i.test(error.message)) return null
     throw error
@@ -126,6 +131,16 @@ function pageRows(rows) {
 // Chrome keeps one opaque checkpoint per space. Dialog owns the index blocks.
 // A new branch revision requires reconciling the resolved pages and notes.
 async function search(space, base, revision, query, exclude, pages, notes, context) {
+  // A miss (undefined) permits a local rebuild. An empty list is a
+  // definitive answer from the shared index and needs no document scan.
+  if (revision) {
+    try {
+      const hits = await (await service()).sharedSearch(space, query, exclude, context)
+      if (hits !== undefined) return hits
+    } catch {
+      console.warn("Shared Trails search unavailable, using the local index.")
+    }
+  }
   const key = "search-v1-" + space
   // Keep the storage key stable so a successful rebuild replaces the old
   // checkpoint even when the space revision hasn't changed.
@@ -167,7 +182,7 @@ async function trackedSync(message) {
   return state
 }
 
-async function dispatch({action, invite, space, subject, page, note, query}) {
+async function dispatch({action, invite, space, subject, page, note, query, publication}) {
   if (action === "account") return account()
   if (action === "refreshAccount") {
     if (await account()) await (await service()).syncAccount()
@@ -217,17 +232,65 @@ async function dispatch({action, invite, space, subject, page, note, query}) {
   const base = "repository/" + space + "/branch/main"
   if (action === "sync") {
     if (selected.local) return "local only"
-    const result = await api(base + "/sync", "POST")
+    const sync = () => api(base + "/sync", "POST")
+    async function publish(snapshot) {
+      if (!snapshot.tree || snapshot.changed) return false
+      await (await service()).publishSearch(space, snapshot.tree, snapshot.pages, snapshot.notes)
+      return true
+    }
+    const head = async () => JSON.stringify((await api("repository/" + space)).branch?.main?.revision?.tree)
+    let published
+    if (publication) {
+      try {
+        if (await publish(publication)) published = await head()
+      } catch {
+        // Source records must still sync if publication loses a race.
+        console.warn("Trails could not publish search for this revision.")
+      }
+    }
+    let result = await sync()
+    if (publication && result.success && result.disposition === "completed") {
+      // A pull can merge concurrent changes. Never combine either parent's
+      // postings. Retry once using the newly resolved records.
+      let retry = false
+      try {
+        if (!published || await head() !== published) {
+          const merged = {}
+          merged.pages = pageRows(await read(base, "trail-page", merged))
+          merged.notes = await read(base, "trail-note", merged) || []
+          retry = await publish(merged)
+        }
+      } catch {
+        console.warn("Trails could not refresh search after sync.")
+      }
+      if (retry) result = await sync()
+    }
     if (result.success && result.disposition === "completed") return "synced"
     return ["paused", "offline"].includes(result.disposition) ? result.disposition : "sync pending"
   }
   const revision = repo.branch?.main?.revision
   if (action === "search") return search(space, base, revision, query)
-  const stored = await read(base, "trail-page")
+  // Navigation needs the link graph, but unrelated page bodies and notes
+  // can stay remote. A local fallback must still read the complete fields.
+  const browse = action === "read"
+  const fields = action === "library" ? ["url","title"] : browse ? ["url","title","links"] : undefined
+  const stored = await read(base, "trail-page", undefined, fields)
   let pages = pageRows(stored)
   if (action === "library") return pages.map(({url,title}) => ({url,title}))
   if (!["read","save"].includes(action) || !/^https?:\/\//.test(page.url)) throw Error("Open a web page first.")
-  const annotations = await read(base, "trail-note")
+  const annotations = browse ? [] : await read(base, "trail-note")
+  if (browse) {
+    const targets = new Set(page.links)
+    for (const other of pages) {
+      other.body = ""
+      if (other.url === page.url) {
+        annotations.push(...await read(base, "trail-note", undefined, undefined, {page:other.id}) || [])
+      } else if (other.links.some(link => link === page.url || targets.has(link))) {
+        const rows = await read(base, "trail-page", undefined, ["body"], {id:other.id})
+        other.body = rows?.[0]?.body || ""
+      }
+    }
+  }
   let notes = annotations || []
   let state = selected.local ? "local only" : "connected"
   if (action === "save") {
@@ -240,16 +303,17 @@ async function dispatch({action, invite, space, subject, page, note, query}) {
       docs.push(assertion("trail-page", id, {...page, links: JSON.stringify(page.links)}))
     }
     if (note) docs.push(assertion("trail-note", "urn:uuid:" + crypto.randomUUID(), {...note, page: id}))
-    if (docs.length) {
-      await api(base + "/evaluate?transact=true", "POST", docs.join("\n"))
-      pages = pageRows(await read(base, "trail-page"))
+    const publication = {}
+    if (docs.length) await api(base + "/evaluate?transact=true", "POST", docs.join("\n"))
+    if (docs.length || !selected.local) {
+      pages = pageRows(await read(base, "trail-page", publication))
       if (!pages.some(p => p.id === id)) throw Error("Could not verify the saved page.")
-      if (note) notes = await read(base, "trail-note") || []
+      notes = await read(base, "trail-note", publication) || []
     }
     if (!selected.local) {
       // Queue behind this transaction without delaying local confirmation.
       state = "saved locally"
-      database({action:"sync", space, subject}).catch(() => {})
+      database({action:"sync", space, subject, publication:{...publication,pages,notes}}).catch(() => {})
     }
   }
   const selection = query?.trim()
@@ -259,7 +323,8 @@ async function dispatch({action, invite, space, subject, page, note, query}) {
     // A failed derived search must not hide a confirmed save or backlinks.
     try {
       data[selection ? "matches" : "similar"] = await search(space, base,
-        action === "save" ? null : revision, selection || "", page.url, pages, notes, context)
+        action === "save" ? null : revision, selection || "", page.url,
+        browse ? undefined : pages, browse ? undefined : notes, context)
     } catch {
       data.searchError = "Could not load similar pages."
     }

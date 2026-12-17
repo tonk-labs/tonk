@@ -2032,6 +2032,36 @@ pub struct TonkServiceWorker {
 
 #[wasm_bindgen]
 impl TonkServiceWorker {
+    /// Publish Trails postings against the exact tree the fields came from.
+    #[wasm_bindgen(js_name = publishSearch)]
+    pub async fn publish_search(
+        &self,
+        space: String,
+        source: JsValue,
+        pages: JsValue,
+        notes: JsValue,
+    ) -> Result<(), JsError> {
+        let state = self.state.read().await.clone();
+        crate::retrieval::publish(&state, &space, source, pages, notes)
+            .await
+            .map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    /// Query a revision-bound projection, returning undefined when absent.
+    #[wasm_bindgen(js_name = sharedSearch)]
+    pub async fn shared_search(
+        &self,
+        space: String,
+        query: String,
+        exclude: Option<String>,
+        context: JsValue,
+    ) -> Result<JsValue, JsError> {
+        let state = self.state.read().await.clone();
+        crate::retrieval::shared(&state, &space, query, exclude, context)
+            .await
+            .map_err(|e| JsError::new(&e.to_string()))
+    }
+
     /// List account spaces without mounting or downloading each one.
     #[wasm_bindgen(js_name = "directorySpaces")]
     pub async fn directory_spaces(&self) -> Result<JsValue, JsError> {
