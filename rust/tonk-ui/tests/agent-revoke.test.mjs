@@ -25,9 +25,7 @@ function fixture(answers) {
   };
   const self = {
     isConnected: true,
-    getAttribute: () => 'contacts',
-    querySelector: selector => selector === '[data-contacts-status]' ? status
-      : selector === '[data-contacts-list]' ? list : null,
+    querySelector: () => null,
     agents: async () => {},
   };
   for (const name of ['agents-revoke', 'agents-watch', 'agents-render']) {
@@ -40,7 +38,14 @@ function fixture(answers) {
     const answer = answers.shift();
     return { ok: true, status: 200, json: async () => answer, text: async () => JSON.stringify(answer) };
   };
+  const elements = {
+    '[data-contacts-status]': status,
+    '[data-contacts-list]': list,
+    '[data-agent-index]': { closest: () => ({}), replaceChildren() {}, append() {} },
+    '[data-agent-search]': { value: '' },
+  };
   globalThis.document = {
+    querySelector: selector => elements[selector],
     createElement: () => {
       const node = { dataset: {}, children: [], className: '', textContent: '', append(child) { this.children.push(child); }, setAttribute() {} };
       return node;
@@ -50,7 +55,7 @@ function fixture(answers) {
 }
 
 function button() {
-  return { dataset: { agentRevoke: 'agent-key', agentSpace: SPACE, agentLink: 'true' }, textContent: 'revoke', disabled: false };
+  return { before() {}, closest: () => ({ querySelector: () => ({ textContent: 'Trip' }) }), dataset: { agentRevoke: 'agent-key', agentSpace: SPACE, agentLink: 'true' }, textContent: 'revoke', disabled: false };
 }
 
 const listed = removal => [{ did: AGENT, key: 'agent-key', name: 'Claude', spaces: [{ subject: SPACE, name: 'Trip', access: 'read', viaLink: true, ...(removal ? { removal } : {}) }] }];
@@ -62,7 +67,7 @@ test('the first press says the passkey is asked for and the link stays usable', 
   assert.equal(calls.length, 0, 'nothing is sent before confirming');
   assert.equal(revoke.textContent, 'confirm revoke');
   assert.match(status.textContent, /passkey/);
-  assert.match(status.textContent, /does not end the passlink/);
+  assert.match(status.textContent, /original passlink stays active/);
 });
 
 test('a pending removal is watched until the space leaves the list', async () => {
@@ -88,7 +93,7 @@ test('a failed removal keeps the space listed with its reason and a retry', asyn
   globalThis.setTimeout = () => assert.fail('a failure is not watched further');
   await self.agentsWatch('agent-key', SPACE, Date.now());
   assert.match(status.textContent, /did not finish, so it is still listed: the access service did not answer/);
-  const space = rows[0].children.find(child => child.className === 'contact-spaces').children[0];
+  const space = rows[0].children.find(child => child.className === 'hub-directory').children[0];
   const control = space.children.find(child => child.dataset.agentRevoke);
   assert.equal(control.textContent, 'retry revoke');
   assert.equal(control.disabled, false);

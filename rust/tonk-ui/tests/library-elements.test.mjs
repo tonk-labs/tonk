@@ -55,35 +55,12 @@ const methodSource = (element, method) => {
   return match[1];
 };
 
-test("the hub menu's copy link copies the space's address at once, waiting on nothing", async () => {
-  const written = [];
-  const window = {
-    tonk: { context: { origin: 'https://tonk.example' } },
-    location: { origin: 'null' },
-    fetch: () => { throw new Error('copy link must not fetch'); },
-  };
-  const navigator = { clipboard: { writeText: async (text) => { written.push(text); } } };
-  const timers = [];
-  const copyLink = Function('window', 'navigator', 'setTimeout', 'clearTimeout',
-    `return (${methodSource('space-actions', 'copy-link')})`)(
-    window, navigator, (run, ms) => { timers.push(ms); return 1; }, () => {});
-  const attrs = new Map();
-  const button = {
-    dataset: { space: 'did:key:z6Mkspace' },
-    setAttribute: (name, value) => attrs.set(name, value),
-    removeAttribute: (name) => attrs.delete(name),
-  };
-  const self = { close: () => {} };
-  const result = await copyLink(self, button);
-  assert.deepEqual(written, ['https://tonk.example/space/did:key:z6Mkspace']);
-  assert.deepEqual(result, { url: 'https://tonk.example/space/did:key:z6Mkspace', copied: true });
-  assert.equal(attrs.get('data-copy'), 'copied');
-  assert.deepEqual(timers, [900]);
-
-  navigator.clipboard.writeText = async () => { throw new Error('denied'); };
-  const refused = await copyLink(self, button);
-  assert.equal(refused.copied, false);
-  assert.equal(attrs.get('data-copy'), 'failed');
+test('space settings omit the address action and sharing keeps personal and legacy links separate', () => {
+  const row = library.split('id="body-{subject}" inert>')[1].split('</space-actions>')[0];
+  assert.doesNotMatch(row, /data-space-address|data-copy-link/);
+  assert.match(row, /data-section="sharing"/);
+  assert.match(row, /<personal-link hidden>/);
+  assert.match(row, /<space-links [^>]*hidden>/);
 });
 
 test("only the designated passlink is the default, including after removal or reload", () => {
@@ -182,7 +159,7 @@ test('a reset asks the worker to list the new link in the place of the one it re
   assert.deepEqual(bodies, [{ replaces: 'bafy-a' }, {}]);
 });
 
-test('the copy note shows only while no listed link can be copied', () => {
+test('the copy note explains legacy passlinks unavailable in this tab', () => {
   const note = (made) => {
     const self = linksSelf({ made: () => made, _rows: [{ kind: 'open', target: 'bafy-a', default: true, used: [] }, { kind: 'open', target: 'bafy-b', used: [] }] });
     self.esc = (text) => method('space-links', 'esc')(self, text);
@@ -192,10 +169,11 @@ test('the copy note shows only while no listed link can be copied', () => {
     self.askHtml = () => '';
     self.querySelector = () => null;
     method('space-links', 'render', { Intl })(self);
-    return /Only a link made in this tab can be copied/.test(self.innerHTML);
+    return /Only legacy passlinks made in this tab can be copied/.test(self.innerHTML);
   };
   assert.equal(note(new Map()), true);
-  assert.equal(note(new Map([['bafy-b', 'https://tonk.example/space/x#key']])), false);
+  assert.equal(note(new Map([['bafy-b', 'https://tonk.example/space/x#key']])), true);
+  assert.equal(note(new Map([['bafy-a', 'https://tonk.example/space/x#a'], ['bafy-b', 'https://tonk.example/space/x#b']])), false);
 });
 
 test('a passlink row shows its host and the start of its key, never the key', () => {
@@ -255,7 +233,7 @@ test('the seed page is a hub page, so its dialog wears the hub look', () => {
 
 test('space actions and confirmations live inside the expanded row', () => {
   const body = library.split('id="body-{subject}" inert>')[1].split('</space-actions>')[0];
-  assert.match(body, /<space-actions class="hub-own">/);
+  assert.match(body, /<space-actions class="hub-own" hidden>/);
   for (const action of ['rename', 'create', 'remove']) {
     assert.match(body, new RegExp('<hub-row-task hidden[^>]*data-space-' + action + '-dialog'));
   }
@@ -321,10 +299,11 @@ test('New link submits the chosen role and expiry, preserving the unbounded opti
     mint: async (_replacement, body) => { calls.push(body); return { copied: true }; },
   };
   await make(self, null);
+  self._rows = [{ default: true }];
   self._linkRole = 'admin';
   self._linkDays = 0;
   await make(self, null);
-  assert.deepEqual(calls, [{ role: 'read', expiresAt: now / 1000 + 7 * 86400 }, { role: 'admin' }]);
+  assert.deepEqual(calls, [{ isDefault: true, role: 'read', expiresAt: now / 1000 + 7 * 86400 }, { isDefault: false, role: 'admin' }]);
 });
 
 test('passlink sharing shows its full authority and preserves the legacy wire role', () => {
@@ -462,15 +441,25 @@ test('a late invitation cannot be copied from a closed row or committed after a 
   assert.equal(session.invite, undefined);
 });
 
-test('invitation graph escapes names and draws only known relationships', () => {
-  const self = {_session: {links: {esc: value => method('space-links','esc')({},value)}}};
-  const graph = method('space-access','graph')(self, [
-    {id:'a',name:'<script>',parent:'missing'}, {id:'b',name:'B',parent:'a'},
-    {id:'c',name:'C',parent:'c'}
-  ], 1.5);
-  assert.equal(graph.match(/<path/g).length,1);
-  assert.ok(!graph.includes('<script>'));
-  assert.ok(graph.includes('width:150%'));
+test('member removal escapes names and lists only downstream members, including indirect invites', () => {
+  const directory = method('space-access', 'directory');
+  const members = [
+    { id: 'a', name: '<Alice>' },
+    { id: 'b', name: 'Bob', parent: 'a' },
+    { id: 'c', name: '<Carol>', parent: 'b' },
+    { id: 'd', name: 'Unrelated', parent: 'd' },
+  ];
+  const state = { members, agents: [], search: '', links: { esc: value => method('space-links', 'esc')({}, value) } };
+  const render = () => directory({ dataset: { name: 'Garden' } }, state, (_, label) => label, text => text);
+  const list = render();
+  assert.match(list, /data-member-search/);
+  assert.match(list, /Unrelated/);
+  assert.doesNotMatch(list, /<Alice>|<Carol>/);
+  Object.assign(state, { panel: 'remove', target: 'a' });
+  const review = render();
+  assert.match(review, /&lt;Alice&gt;/);
+  assert.match(review, /Bob, &lt;Carol&gt;/);
+  assert.doesNotMatch(review, /Unrelated/);
 });
 
 test('the account receipt only names visible transfers and dismissal survives rerender', async () => {
