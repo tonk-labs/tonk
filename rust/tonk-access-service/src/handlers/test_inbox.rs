@@ -3,7 +3,8 @@
 //! without reading real mail.
 //!
 //! - `GET /_test/emails?address=<email>` — `[[email, link]]` for the
-//!   latest activation link mailed to `email`, or `[]`. The same shape as
+//!   latest activation link mailed to `email`, or `[]`. Add `&kind=invitation`
+//!   to retrieve a space invitation instead. The same shape as
 //!   the helpers server's `/_test/emails`, filtered to one address.
 //!
 //! It exists only where the `TEST_INBOX` KV namespace is bound, which is
@@ -31,9 +32,23 @@ pub fn reserved(email: &str) -> bool {
         .is_some_and(|(_, domain)| domain.to_ascii_lowercase().ends_with(".test"))
 }
 
-#[cfg(target_arch = "wasm32")]
-fn key(email: &str) -> String {
-    format!("activation:{}", crate::email::normalize_email(email))
+/// Signup follows an invitation to the same address. Keep both links
+/// independently so a stale KV read cannot return the other ceremony.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(super) enum Kind {
+    Activation,
+    Invitation,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl Kind {
+    fn key(self, email: &str) -> String {
+        let prefix = match self {
+            Self::Activation => "activation",
+            Self::Invitation => "invitation",
+        };
+        format!("{prefix}:{}", crate::email::normalize_email(email))
+    }
 }
 
 /// The inbox, when this deployment binds one.
@@ -42,16 +57,17 @@ pub fn bound(env: &worker::Env) -> Option<worker::kv::KvStore> {
     env.kv(BINDING).ok()
 }
 
-/// Record `link` as the latest activation mailed to `email`.
+/// Record `link` as the latest link of its kind mailed to `email`.
 #[cfg(target_arch = "wasm32")]
-pub async fn record(
+pub(super) async fn record(
     inbox: &worker::kv::KvStore,
+    kind: Kind,
     email: &str,
     link: &str,
 ) -> Result<(), crate::email::EmailError> {
     let failed = |err: worker::kv::KvError| crate::email::EmailError::Send(err.to_string());
     inbox
-        .put(&key(email), link)
+        .put(&kind.key(email), link)
         .map_err(failed)?
         .expiration_ttl(TTL)
         .execute()
@@ -82,8 +98,13 @@ pub async fn handle(req: Request, ctx: RouteContext<()>) -> worker::Result<Respo
     if !reserved(&address) {
         return Response::error("only .test addresses are recorded", 400);
     }
+    let kind = match url.query_pairs().find(|(name, _)| name == "kind") {
+        None => Kind::Activation,
+        Some((_, value)) if value == "invitation" => Kind::Invitation,
+        _ => return Response::error("unknown email kind", 400),
+    };
     let link = inbox
-        .get(&key(&address))
+        .get(&kind.key(&address))
         .text()
         .await
         .map_err(|err| worker::Error::RustError(err.to_string()))?;
@@ -95,7 +116,20 @@ pub async fn handle(req: Request, ctx: RouteContext<()>) -> worker::Result<Respo
 
 #[cfg(test)]
 mod tests {
-    use super::reserved;
+    use super::{Kind, reserved};
+
+    #[test]
+    fn invitations_and_signup_do_not_overwrite_each_other() {
+        let address = "Visitor@Example.TEST";
+        assert_eq!(
+            Kind::Activation.key(address),
+            "activation:visitor@example.test"
+        );
+        assert_eq!(
+            Kind::Invitation.key(address),
+            "invitation:visitor@example.test"
+        );
+    }
 
     #[test]
     fn only_reserved_test_addresses_are_recorded() {

@@ -51,7 +51,7 @@ test('Hub keeps space management in one row and sends a scoped email invite', as
   await garden.locator('[name=email]').fill(recipient.address);
   await garden.locator('[data-email-invite] button[type=submit]').click();
   await garden.getByText(/Invitation sent to/).waitFor({ timeout: 65000 });
-  const invitation = new URL(await recipient.link(recipient.address));
+  const invitation = new URL(await recipient.link(recipient.address, 'invitation'));
   assert.equal(invitation.pathname, '/email-invite');
   assert.ok(invitation.hash);
   assert.equal(await garden.evaluate(el => el.ownerDocument.documentElement.scrollWidth <= el.ownerDocument.documentElement.clientWidth), true);
