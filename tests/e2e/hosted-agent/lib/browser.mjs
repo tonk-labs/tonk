@@ -158,7 +158,8 @@ const guest = (page) => page.frameLocator('tonk-site > iframe');
 
 /** Wait until the app has booted under its service worker. */
 export async function boot(page, origin) {
-  await page.goto(origin);
+  // The first preview visit can still be loading assets when Tonk is ready.
+  await page.goto(origin, { waitUntil: 'domcontentloaded', timeout: SETTLE });
   await page.waitForFunction(
     () => !!window.tonkIdentity && !!navigator.serviceWorker?.controller,
     null,
