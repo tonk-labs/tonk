@@ -3986,16 +3986,16 @@ view!:
                     <h3 class="hub-help-h"><button type="button" class="hub-help-toggle" aria-expanded="false" aria-controls="help-find"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>my agent can’t find my space</span></button></h3>
                     <div class="hub-fold" inert id="help-find"><div class="hub-fold-in"><div class="hub-help-a">
                       <p>Ask your agent to list its spaces.</p>
-                      <p>To share a missing space, give your agent a passlink for it.</p>
-                      <p>If the space is only on your device, add an account in Tonk to sync it first.</p>
-                      <p>If the passlink has expired or was removed, ask for a new one.</p>
+                      <p>In account settings, open Connected agents. Select the agent, choose Give access, then pick the space and the access level.</p>
+                      <p>Only synced spaces appear here. If the space is only on this device, sync it first.</p>
+                      <p>If your agent joined by link and the link expired, ask for a new one.</p>
                     </div></div></div>
                   </div>
                   <div class="hub-help-q" data-fold>
                     <h3 class="hub-help-h"><button type="button" class="hub-help-toggle" aria-expanded="false" aria-controls="help-write"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>my agent isn’t allowed to write</span></button></h3>
                     <div class="hub-fold" inert id="help-write"><div class="hub-fold-in"><div class="hub-help-a">
-                      <p>Your agent needs write access to edit a space. You can only grant access you have.</p>
-                      <p>If the agent joined with a read-only passlink, share a passlink with write access.</p>
+                      <p>Check the space under Connected agents in account settings. To edit, the agent needs at least Read and write.</p>
+                      <p>If the agent joined by link, check that the link allows edits.</p>
                     </div></div></div>
                   </div>
                   <div class="hub-help-q" data-fold>
