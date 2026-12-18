@@ -98,7 +98,7 @@ test('Hub keeps space management in one row and sends a scoped email invite', as
   await page.bringToFront();
   await boot(page, origin);
   await garden.locator('.hub-toggle').click();
-  await garden.locator('[data-access=remove]').click();
+  await garden.locator('[data-access=remove]').click({ timeout: 65000 });
   await garden.locator('[data-access=remove-member]').waitFor();
   await garden.getByText('Cancel', { exact: true }).click();
   await garden.locator('[data-member-row]').nth(1).waitFor();

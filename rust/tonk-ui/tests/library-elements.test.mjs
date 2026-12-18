@@ -576,7 +576,7 @@ test('Members retries a delayed scoped join while idle and stops after it appear
     subject: 'garden', panel: 'people', admin: true,
     query: async fields => !fields.member ? [] : [
       { fields: { member: 'owner', name: 'Owner' } },
-      ...(pulls < 4 ? [] : [{ fields: { member: 'guest', name: 'Guest', invitation: 'i' } }]),
+      ...(pulls < 5 ? [] : [{ fields: { member: 'guest', name: 'Guest', invitation: 'i' } }]),
     ],
     api: async path => path.endsWith('/invites')
       ? [{ kind: 'scoped', status: 'active', invitation: 'i' }] : [],
@@ -588,7 +588,7 @@ test('Members retries a delayed scoped join while idle and stops after it appear
   };
   await self.roster(session);
   assert.equal(session.members.length, 1);
-  for (const delay of [3000, 6000, 12000]) {
+  for (const delay of [3000, 6000, 12000, 24000]) {
     const timer = timers.shift();
     assert.equal(timer?.ms, delay);
     await timer.run();

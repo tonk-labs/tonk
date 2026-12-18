@@ -7028,7 +7028,7 @@ element!: &space-access
               if (changed) self.draw();
               if (!refreshed.pendingJoin) return;
             }
-            if (delay < 12000) setTimeout(() => retry(delay * 2), delay * 2);
+            if (delay < 24000) setTimeout(() => retry(delay * 2), delay * 2);
           };
           session.recheck = retry;
           setTimeout(retry, 3000);
