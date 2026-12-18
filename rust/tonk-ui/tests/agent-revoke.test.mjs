@@ -105,3 +105,29 @@ test('a dismissed passkey leaves the access listed to try again', async () => {
   await self.agentsWatch('agent-key', SPACE, Date.now());
   assert.match(status.textContent, /did not finish, so the access is still listed/);
 });
+
+test('Give access sends only the explicit grant and waits for the matching level', async t => {
+  const { self } = fixture([]);
+  const agent = { did: AGENT, key: 'agent-key', name: 'Claude', spaces: [] };
+  self._agents = [agent];
+  const grants = [];
+  t.mock.method(globalThis, 'setTimeout', fn => fn());
+  window.tonk = { transact: async request => grants.push(request.claims[0].application) };
+  for (const access of ['read', 'write', 'share']) {
+    let checks = 0;
+    self.agents = async () => {
+      checks++;
+      agent.spaces = [{ subject: SPACE, access: checks === 1 ? 'different' : access }];
+    };
+    await method('give-space')(self, agent, SPACE, 'Trip', access);
+    assert.equal(checks, 2);
+    const { parameters, predicate } = grants.at(-1);
+    assert.equal(parameters.agent, AGENT);
+    assert.equal(parameters.space, SPACE);
+    assert.equal(parameters.access, access);
+    assert.equal(predicate.concept.with.access.the, 'xyz.tonk.invite-agent/access');
+    assert.ok(!('time' in parameters), 'never match the legacy write invitation');
+  }
+  await method('give-space')(self, agent, SPACE, 'Trip', 'unknown');
+  assert.equal(grants.length, 3);
+});

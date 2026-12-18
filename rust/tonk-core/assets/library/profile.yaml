@@ -580,6 +580,16 @@ view!:
       .agent-browser .hub-note { margin:0; }
       .agent-browser .agent-detail { overflow-wrap:anywhere; }
       .agent-browser strong { color:var(--tonk-text); }
+      .agent-browser .agent-grant { display:grid; gap:12px; min-width:0; margin:0; }
+      .agent-grant fieldset { margin:0; padding:0; min-width:0; border:0; }
+      .agent-grant legend { padding:0; font-weight:600; }
+      .agent-grant label { display:flex; align-items:center; gap:9px; min-height:38px; cursor:pointer; }
+      .agent-grant input[type=radio] { appearance:auto; width:16px; height:16px; margin:0; accent-color:var(--tonk-text); }
+      .agent-grant .hub-search { margin-top:6px; }
+      .agent-grant .hub-start-acts { justify-content:flex-end; gap:8px; }
+      .agent-grant .hub-start-acts .hub-btn { margin:0; }
+      .agent-browser .hub-directory .access-row { flex-wrap:wrap; }
+      .agent-browser .contact-access { white-space:normal; }
       [data-contacts-status]:not(:empty) { margin-bottom:12px; }
       @media (max-width:560px) {
         .agent-browser:not([hidden]) { grid-template-columns:minmax(0,1fr); gap:12px; }
@@ -759,12 +769,17 @@ view!:
          quieter, but still openable — visiting replicates it */
       .hub-row[data-presence="case:seeding"] .hub-name,
       .hub-row[data-presence="case:remote"] .hub-name { color:var(--tonk-text-soft); }
-      hub-preferences { margin-left:auto; }
-      .hub-line:has(hub-preferences) { flex-wrap:wrap; }
-      .tonk-hub .hub-line select[data-space-sort] { margin:0; width:auto; max-width:100%; min-height:36px;
+      .tonk-hub [data-spaces-sheet] .hub-line {
+        display:grid; grid-template-columns:minmax(72px,max-content) minmax(0,1fr) auto auto;
+        align-items:center; gap:10px 12px; padding-block:12px;
+      }
+      .tonk-hub [data-spaces-line] { white-space:nowrap; }
+      .tonk-hub .hub-line hub-preferences { display:flex; align-items:center; }
+      .tonk-hub .hub-line [data-space-sort]:disabled { opacity:.65; cursor:default; }
+      .tonk-hub .hub-line [data-new-space] { grid-column:4; grid-row:1; justify-self:end; }
+      .tonk-hub .hub-line select[data-space-sort] { margin:0; width:auto; max-width:100%; height:36px; min-height:36px;
         padding:0 4px; background:transparent; border:0; color:var(--tonk-text-soft);
         font:500 var(--tonk-size-label)/var(--tonk-leading-label) var(--tonk-font-label); }
-      [data-spaces-sheet]:is([data-empty],:not([data-list="ready"])) hub-preferences { display:none; }
       .hub-row [data-space-group] { margin:0; padding:10px 16px 2px; color:var(--tonk-text-soft);
         font:600 var(--tonk-size-hint)/var(--tonk-leading-label) var(--tonk-font-label); }
       .hub-row:has(> [data-space-group]:not([hidden])) { border-top:0; }
@@ -873,13 +888,12 @@ view!:
         font:400 16px/1.3 var(--tonk-font-label); background:var(--tonk-sheet); color:var(--tonk-text);
         border:1px solid color-mix(in srgb,var(--tonk-text) 32%,transparent); border-radius:var(--tonk-radius-control); }
       .tonk-hub input.hub-search:focus-visible { outline:2px solid var(--tonk-text); outline-offset:1px; }
-      .tonk-hub [data-spaces-sheet] .hub-line { flex-wrap:wrap; gap:6px; padding-block:9px; }
       personal-link:not([hidden]) { display:block; margin:6px 0; padding:8px 0 12px; border-block:1px solid var(--tonk-rule-soft); }
       personal-link .hub-note { margin:4px 0 0; }
       personal-link .hub-note:empty { display:none; }
       personal-link .access-row { flex-wrap:wrap; }
       personal-link .access-row div { display:flex; flex-wrap:wrap; gap:4px; }
-      .tonk-hub input[data-space-search] { flex:1 1 145px; max-width:260px; }
+      .tonk-hub input[data-space-search] { min-width:0; }
       .tonk-hub [data-space-count] { font-weight:400; }
       .tonk-hub [data-agent-home] { display:none; }
       .tonk-hub .hub-row-line { align-items:center; min-height:54px; }
@@ -934,7 +948,10 @@ view!:
       .tonk-hub space-links .hub-links, .hub-ask .hub-directory { display:block; max-height:42dvh; overflow:auto; }
       .hub-ask .hub-directory { margin-top:10px; font-weight:600; }
       @media (max-width:560px) {
-        .tonk-hub input[data-space-search] { order:4; flex-basis:100%; max-width:none; }
+        .tonk-hub [data-spaces-sheet] .hub-line { grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+        .tonk-hub .hub-line [data-new-space] { grid-column:2; }
+        .tonk-hub .hub-line hub-preferences { justify-self:end; }
+        .tonk-hub .hub-line select[data-space-sort] { padding-inline:0; }
         .tonk-hub .hub-segments .hub-btn, .tonk-hub .hub-sections button { padding-inline:7px; }
         .tonk-hub .hub-row-line .hub-meta { display:none; }
       }
@@ -966,7 +983,7 @@ view!:
       [data-start-toggle][aria-expanded="true"] { border-radius:var(--tonk-radius-sheet) var(--tonk-radius-sheet) 0 0; }
       [data-start-toggle][aria-expanded="true"] .hub-ic { transform:rotate(180deg); }
       [data-start-toggle][aria-expanded="true"] + [data-start-sheet] { display:block; border-top:1px solid var(--tonk-rule-soft); }
-      .tonk-hub .hub-line .hub-result { flex-basis:100%; order:5; }
+      .tonk-hub .hub-line .hub-result { grid-column:1 / -1; }
       .hub-result:has([data-hub-receipt][hidden]) { display:none; }
       [data-start-feedback]:empty { display:none; }
       .hub-page:has([data-account-link][data-state="empty"]):has([data-spaces-sheet][data-list="ready"][data-empty]):not(:has([data-inline] form:not([hidden]))) {
@@ -2604,10 +2621,14 @@ element!: &hub-preferences
         select.onchange = async () => {
           self._changed = true;
           arrange();
+          sheet.setAttribute('data-sorting', '');
           select.disabled = true;
           try { await self.save('tonk:hub', 'sort', 'Text', select.value); }
           catch (_) { error(); }
-          finally { select.disabled = false; }
+          finally {
+            sheet.removeAttribute('data-sorting');
+            select.disabled = Number(sheet.querySelector('[data-space-count]').textContent) < 2;
+          }
         };
         try {
           await window.tonk.ready;
@@ -2872,6 +2893,8 @@ element!: &hub-collection
         self.filter();
         const count = String(rows.length);
         sheet.toggleAttribute('data-empty', rows.length === 0);
+        sheet.querySelector('[data-space-sort]').disabled = rows.length < 2 || sheet.hasAttribute('data-sorting');
+        sheet.querySelector('[data-space-search]').disabled = !rows.length && !sheet.querySelector('[data-space-search]').value;
         if (slot.textContent !== count) slot.textContent = count;
       }
     # A receipt, never a second handover decision. Wait for the account
@@ -3028,7 +3051,7 @@ element!: &hub-discover
             const row = el('div', 'access-row', '', spaces);
             const link = el('a', 'agent-space-name', space.name || space.subject, row);
             link.href = `/space/${space.subject}`;
-            const access = space.access === 'share' ? 'share' : space.access === 'write' ? 'write' : 'read';
+            const access = space.access === 'share' ? 'Read, write and share' : space.access === 'write' ? 'Read and write' : 'Read';
             const via = space.viaLink ? ' · from a passlink' : '';
             el('span', 'contact-access', (space.expiresAt ? `${access} · until ${date(space.expiresAt)}` : access) + via, row);
             // A removal under way or failed, as the worker reports it: the
@@ -3060,34 +3083,52 @@ element!: &hub-discover
           row.querySelector('.hub-disc')?.dataset.sync === 'synced' &&
           !agent.spaces.some(space => space.key === row.dataset.spaceSubject || space.subject === row.dataset.spaceSubject));
         card.replaceChildren();
-        const title = document.createElement('p');
-        title.textContent = available.length ? 'Give ' + (agent.name || 'this agent') + ' read and write access for 90 days. Choose a space to apply immediately.' : 'No other synced spaces available.';
-        const cancel = document.createElement('button');
-        cancel.type = 'button';
-        cancel.className = 'hub-btn';
-        cancel.textContent = 'Cancel';
-        cancel.onclick = () => self.agentsRender(self._agents);
-        const list = document.createElement('div');
-        list.className = 'hub-directory';
-        card.append(title, cancel, list);
-        for (const row of available) {
-          const line = document.createElement('div');
-          line.className = 'access-row';
-          const name = document.createElement('span');
-          name.textContent = row.querySelector('.hub-name').textContent;
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.className = 'hub-btn';
-          button.textContent = 'Give access';
-          button.onclick = () => self.giveSpace(agent, row.dataset.spaceSubject, name.textContent);
-          line.append(name, button);
-          list.append(line);
+        const form = document.createElement('form');
+        form.className = 'agent-grant';
+        form.innerHTML = `
+          <strong></strong>
+          <div><label for="grant-space">Space</label><select id="grant-space" class="hub-search" required></select></div>
+          <fieldset>
+            <legend>Access for 90 days</legend>
+            <label><input type="radio" name="access" value="read" checked>Read</label>
+            <label><input type="radio" name="access" value="write">Read and write</label>
+            <label><input type="radio" name="access" value="share">Read, write and share</label>
+            <p class="hub-note" data-grant-warning hidden>This agent can invite others and manage access to the space.</p>
+          </fieldset>
+          <div class="hub-start-acts">
+            <button type="button" class="hub-btn">Cancel</button>
+            <button type="submit" class="hub-btn hub-btn--main">Give access</button>
+          </div>`;
+        form.querySelector('strong').textContent = available.length
+          ? 'Give ' + (agent.name || 'this agent') + ' access' : 'No other synced spaces available.';
+        const cancel = form.querySelector('[type=button]');
+        cancel.onclick = () => {
+          self.agentsRender(self._agents);
+          document.querySelector('[data-give-access]')?.focus();
+        };
+        card.append(form);
+        const select = form.querySelector('select');
+        if (!available.length) {
+          select.parentElement.remove();
+          form.querySelector('fieldset').remove();
+          form.querySelector('[type=submit]').remove();
+          cancel.focus();
+          return;
         }
-        cancel.focus();
+        if (available.length > 1) select.add(new Option('Choose a space', ''));
+        for (const row of available) select.add(new Option(row.querySelector('.hub-name').textContent, row.dataset.spaceSubject));
+        form.onchange = () => {
+          form.querySelector('[data-grant-warning]').hidden = form.elements.access.value !== 'share';
+        };
+        form.onsubmit = event => {
+          event.preventDefault();
+          if (select.value) self.giveSpace(agent, select.value, select.selectedOptions[0].textContent, form.elements.access.value);
+        };
+        select.focus();
       }
     give-space: |
-      async (self, agent, space, name) => {
-        if (self._granting) return;
+      async (self, agent, space, name, access) => {
+        if (self._granting || !['read','write','share'].includes(access)) return;
         self._granting = true;
         const status = document.querySelector('[data-contacts-status]');
         status.textContent = 'Granting access…';
@@ -3096,13 +3137,13 @@ element!: &hub-discover
           const field = (key,as) => ({the:'xyz.tonk.invite-agent/' + key, as, cardinality:'one'});
           await window.tonk.transact({claims:[{op:'assert',application:{
             predicate:{kind:'transient',concept:{with:{
-              agent:field('agent','Entity'),space:field('space','Entity'),time:field('time','Float')
-            }}},parameters:{this:'request:' + crypto.randomUUID(),agent:agent.did,space,time:Date.now()}
+              agent:field('agent','Entity'),space:field('space','Entity'),access:field('access','Text')
+            }}},parameters:{this:'request:' + crypto.randomUUID(),agent:agent.did,space,access}
           }}]}, {with:'main@profile:tonk'});
           for (let i=0; i<30 && self.isConnected; i++) {
             await new Promise(resolve => setTimeout(resolve,1000));
             await self.agents();
-            if (self._agents.find(a => a.key === agent.key)?.spaces.some(item => item.subject === space || item.key === space)) {
+            if (self._agents.find(a => a.key === agent.key)?.spaces.some(item => (item.subject === space || item.key === space) && item.access === access)) {
               status.textContent = (agent.name || 'The agent') + ' now has access to ' + name + '.';
               return;
             }
@@ -3210,12 +3251,15 @@ element!: &hub-discover
         sheet.dataset.list = list;
         if (list === 'loading') sheet.setAttribute('aria-busy', 'true'); else sheet.removeAttribute('aria-busy');
         for (const button of sheet.querySelectorAll('.hub-line [data-new-space]')) button.disabled = list === 'loading';
-        // Ready, the rows count themselves (`hub-collection`); an empty
-        // list says no number, since it may still be arriving.
+        // Keep the same controls in place even when there is no collection yet.
         const collection = display.querySelector('hub-collection');
         const count = sheet.querySelector('[data-space-count]');
         if (list === 'ready' && collection?.count) collection.count();
-        else if (count) count.textContent = list === 'loading' ? 'loading' : '';
+        else if (count) {
+          count.textContent = list === 'loading' ? 'loading' : list === 'ready' ? '0' : '';
+          sheet.querySelector('[data-space-sort]').disabled = true;
+          sheet.querySelector('[data-space-search]').disabled = true;
+        }
       }
     # `try again`: a fresh display subscribes from the start, with the
     # same slots. Focus goes to the line, which now says it is loading.
@@ -3407,7 +3451,7 @@ element!: &hub-discover
           selection.removeAllRanges();
           selection.addRange(range);
           prompt.setAttribute('data-whole', '');
-          feedback.textContent = 'Copy the selected prompt and paste it into your agent app.';
+          feedback.textContent = 'Copy the selected prompt and paste it into your harness.';
         }
       }
     watch-list: |
@@ -3907,19 +3951,19 @@ view!:
                host's context on their own, and the rows keep their hover
                and their focus across the move. -->
           <section class="hub-sheet">
-            <button type="button" class="hub-help-toggle" data-start-toggle aria-expanded="false" aria-controls="agent-setup"><span>connect an agent app</span><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <button type="button" class="hub-help-toggle" data-start-toggle aria-expanded="false" aria-controls="agent-setup"><span>Connect an agent</span><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             <div id="agent-setup" data-start-sheet>
-              <div class="hub-line"><div class="hub-line-l" id="start-line"><h1 class="hub-line-name" id="start-title" tabindex="-1">connect an agent app</h1></div></div>
+              <div class="hub-line"><div class="hub-line-l" id="start-line"><h1 class="hub-line-name" id="start-title" tabindex="-1">Connect an agent</h1></div></div>
               <div class="hub-start">
                 <div class="hub-start-read">
-                  <p>Paste this prompt into Claude, ChatGPT or another agent app.</p>
+                  <p>Paste this prompt into Claude, ChatGPT or another harness.</p>
                   <p class="hub-prompt" data-start-prompt>Connect this app to the Tonk MCP server at <span data-setup-endpoint>https://tonk.network/mcp</span>. If I need to add it in settings, show me where. Once connected, tell me what you can do with Tonk.</p>
                 </div>
                 <p class="hub-note" data-start-feedback role="status"></p>
                 <div class="hub-start-acts">
                   <p class="hub-note">In your browser, choose an account and the spaces to share.</p>
                   <button type="button" class="hub-btn hub-btn--main hub-copy" data-start-copy aria-describedby="prompt-name"><span data-idle>copy prompt</span><span data-done aria-hidden="true">copied</span></button>
-                  <span class="hub-sr" id="prompt-name">the prompt for your agent app</span>
+                  <span class="hub-sr" id="prompt-name">the prompt for your harness</span>
                 </div>
               </div>
 
@@ -3984,7 +4028,7 @@ view!:
               <div class="hub-line">
                 <h2 class="hub-line-name" tabindex="-1" data-spaces-line>Spaces <span class="hub-count" data-space-count></span></h2>
                 <input class="hub-search" type="search" placeholder="Find a space" aria-label="Find a space" data-space-search>
-                <hub-preferences><select class="hub-btn" aria-label="sort spaces" data-space-sort>
+                <hub-preferences><select class="hub-btn" aria-label="sort spaces" data-space-sort disabled>
                   <option value="name">alphabetical</option><option value="recent">recently opened</option>
                 </select></hub-preferences>
                 <button class="hub-btn hub-btn--main" type="button" data-new-space data-space-create-open>new space</button>
@@ -4054,10 +4098,10 @@ view!:
                     <div class="hub-account">
                     <tonk-display model="tonk:account/registered" view="settings"></tonk-display>
                     <section class="hub-sec" aria-labelledby="sec-conn" data-agent-connections hidden>
-                      <div class="hub-sec-h"><h3 id="sec-conn">Connected tools</h3></div>
+                      <div class="hub-sec-h"><h3 id="sec-conn">Tools connected by link</h3></div>
                       <p class="hub-note" data-connections-status role="status" aria-live="polite" hidden></p>
                       <ul class="hub-items" data-connections-list></ul>
-                      <p class="hub-note" data-connections-note>Remove a connection to revoke its access.</p>
+                      <p class="hub-note" data-connections-note>Each link gives a tool access to one space. Removing it revokes access for every installation using that link.</p>
                     </section>
                     <section class="hub-sec" aria-labelledby="sec-device">
                       <div class="hub-sec-h"><h3 id="sec-device">this device</h3><button class="hub-btn" type="button" data-sign-out-open>sign out on this device</button></div>
@@ -8457,8 +8501,8 @@ element!: &account-settings
         // With none, the note says how one connects.
         const note = self.querySelector('[data-connections-note]');
         const text = list.children.length
-          ? 'Remove a connection to revoke its access.'
-          : 'No tools connected through a tool link.';
+          ? 'Each link gives a tool access to one space. Removing it revokes access for every installation using that link.'
+          : 'No tools connected through a tool link. Use Connect a tool in a space’s Sharing tab to give the Tonk CLI access to that space.';
         if (note && note.textContent !== text) note.textContent = text;
       }
     connection-record: |

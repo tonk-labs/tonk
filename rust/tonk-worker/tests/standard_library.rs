@@ -1276,7 +1276,7 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
         "<button class=\"hub-btn\" type=\"button\" data-account-retry hidden>try again</button>",
         "<h2 class=\"hub-line-name\" tabindex=\"-1\" data-account-line>account settings</h2>",
         "<a class=\"hub-btn\" href=\"/\" data-return-spaces data-account-close>close</a>",
-        "<h3 id=\"sec-conn\">Connected tools</h3>",
+        "<h3 id=\"sec-conn\">Tools connected by link</h3>",
         r#"data-account-tab="agents" aria-pressed="false">Connected agents</button>"#,
         "<h3 id=\"sec-device\">this device</h3><button class=\"hub-btn\" type=\"button\" data-sign-out-open>sign out on this device</button>",
         "<p>Sign out on this device? Your spaces stay in your account.</p>",
@@ -2384,7 +2384,7 @@ fn it_shows_loading_rows_and_a_didnt_load_sheet_for_the_spaces_list() {
         ".hub-wait { list-style:none; margin:0; padding:0; animation:hub-wait-in 400ms step-end; }",
         "<div slot=\"offline\" class=\"hub-empty hub-failed\"><p>Your spaces didn’t load. Check your connection and try again.</p><button class=\"hub-btn hub-btn--main\" type=\"button\" data-spaces-retry>try again</button></div>",
         "tonk-display:has(.space-card) > .hub-failed { display:none; }",
-        "count.textContent = list === 'loading' ? 'loading' : '';",
+        "count.textContent = list === 'loading' ? 'loading' : list === 'ready' ? '0' : '';",
         "button.disabled = list === 'loading';",
         "if (event.target?.closest?.('[data-spaces-retry]')) { self.listRetry(); return; }",
     ] {
