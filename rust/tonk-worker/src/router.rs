@@ -66,7 +66,7 @@ mod email_status;
 #[cfg(all(test, feature = "integration-tests", not(target_arch = "wasm32")))]
 mod identity_discovery_spike;
 mod link_timing;
-mod sign_in_via;
+pub(crate) mod sign_in_via;
 
 pub(crate) mod account_state;
 pub use account_state::AccountKeys;
@@ -113,6 +113,7 @@ pub use create_invite::{CreateInviteRequest, CreateInviteResponse};
 
 pub(crate) mod agent_connections;
 mod agent_session;
+pub(crate) use agent_session::grantable as directory_spaces;
 mod agents;
 mod revoke_invite;
 

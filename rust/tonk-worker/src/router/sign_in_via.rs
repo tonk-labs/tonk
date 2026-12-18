@@ -215,8 +215,13 @@ async fn forget_pending(state: &TonkState) {
 /// page to.
 async fn start(state: &TonkState, via: &str) -> Result<String, String> {
     let here = super::customer::service_origin().map_err(|error| error.to_string())?;
+    start_at(state, via, &here).await
+}
+
+/// Extensions receive HTTPS callbacks at their browser-owned redirect origin.
+pub(crate) async fn start_at(state: &TonkState, via: &str, here: &Url) -> Result<String, String> {
     let request = hex::encode(rand::random::<[u8; 16]>());
-    let approval = approval_url(via, &here, state.profile.did().as_ref(), &request)?;
+    let approval = approval_url(via, here, state.profile.did().as_ref(), &request)?;
     let origin = Url::parse(&approval)
         .map(|approval| approval.origin().ascii_serialization())
         .unwrap_or_default();
@@ -322,7 +327,7 @@ async fn adopt(
 
 /// Install the answer on `url`, then bring the account down the way a
 /// passkey sign-in does once its root is recorded.
-async fn finish(
+pub(crate) async fn finish(
     state: &super::AppState,
     source: Option<&super::ClientId>,
     url: &str,

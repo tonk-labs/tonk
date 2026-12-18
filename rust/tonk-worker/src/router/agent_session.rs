@@ -1046,7 +1046,9 @@ pub async fn request(
 /// cannot reach. This browser's agents are left out; an agent made in
 /// another browser is only known once its space is mounted, so the
 /// approval refuses it then.
-async fn grantable(tonk: &crate::TonkState) -> Result<Vec<serde_json::Value>, TonkWorkerError> {
+pub(crate) async fn grantable(
+    tonk: &crate::TonkState,
+) -> Result<Vec<serde_json::Value>, TonkWorkerError> {
     let account = tonk
         .reactor
         .profile_repository()
