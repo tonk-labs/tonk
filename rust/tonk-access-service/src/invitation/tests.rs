@@ -212,6 +212,24 @@ async fn it_dates_invocations_from_the_fixture_clock() {
 }
 
 #[dialog_common::test]
+async fn existing_account_gets_email_and_must_claim_with_the_matching_account() {
+    let f = Fixture::new().await;
+    f.enroll(&f.carol, "carol@example.com", true).await;
+    let id = "c".repeat(64);
+    let prepared = f.prepare(&id, "carol@example.com").await.unwrap();
+    let recipient = prepared["recipientRoot"].as_str().unwrap().parse().unwrap();
+    let original = f.original(&id, &recipient).await;
+    f.send(&id, &original).await.unwrap();
+    f.send(&id, &original).await.unwrap();
+    assert_eq!(f.email.0.lock().unwrap().len(), 1);
+    assert!(matches!(
+        f.claim(&id, &f.mallory).await,
+        Err(InvitationError::Forbidden(Refusal::EmailMismatch))
+    ));
+    f.claim(&id, &f.carol).await.unwrap();
+}
+
+#[dialog_common::test]
 async fn confirmed_recipient_claims_once_across_restart_and_concurrent_retries() {
     let mut f = Fixture::new().await;
     let id = "a".repeat(64);

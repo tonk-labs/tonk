@@ -6,7 +6,10 @@ use crate::invitation::{InvitationEmailSender, InvitationError, InvitationServic
 use worker::{Env, Request, Response};
 
 #[cfg(target_arch = "wasm32")]
-struct OptionalEmail(Option<crate::email::Resend>);
+struct OptionalEmail {
+    sender: Option<crate::email::Resend>,
+    inbox: Option<worker::kv::KvStore>,
+}
 #[cfg(target_arch = "wasm32")]
 #[async_trait::async_trait(?Send)]
 impl InvitationEmailSender for OptionalEmail {
@@ -16,7 +19,13 @@ impl InvitationEmailSender for OptionalEmail {
         link: &str,
         id: &str,
     ) -> Result<(), InvitationError> {
-        self.0
+        use super::test_inbox;
+        if let Some(inbox) = self.inbox.as_ref().filter(|_| test_inbox::reserved(email)) {
+            return test_inbox::record(inbox, test_inbox::Kind::Invitation, email, link)
+                .await
+                .map_err(|_| InvitationError::Unavailable);
+        }
+        self.sender
             .as_ref()
             .ok_or(InvitationError::Unavailable)?
             .send_invitation(email, link, id)
@@ -57,15 +66,16 @@ async fn inner(
         .map_err(|_| InvitationError::Unavailable)?;
     let service =
         crate::service::signer_from_hex(&seed).map_err(|_| InvitationError::Unavailable)?;
-    let email = OptionalEmail(
-        match (
+    let email = OptionalEmail {
+        inbox: super::test_inbox::bound(env),
+        sender: match (
             crate::secret::secret(env, "RESEND_API_KEY"),
             env.var("EMAIL_FROM"),
         ) {
             (Ok(key), Ok(from)) => Some(crate::email::Resend::new(key, from.to_string())),
             _ => None,
         },
-    );
+    };
     let revocations = IndexedRevocations(KvRevocationIndex::new(
         env.kv("REVOCATIONS_KV")
             .map_err(|_| InvitationError::Unavailable)?,

@@ -1,5 +1,28 @@
 # Personal invitations
 
+## Hub flow
+
+Open **Manage → Sharing → Create link** and choose read-only or read-and-edit
+access. Creating a space leaves sharing off. **Copy link** recovers the current
+personal URL. **Other link options** retains explicit legacy and view links.
+
+The recipient opens `/join#personal-v1=…` and requests access from a confirmed
+account. The browser keeps a pending marker keyed by account, space and inviter
+in local storage. Returning to that link on the same browser can resume an
+accepted request after replacement. No token is stored in that marker.
+
+The inviter's visible Sharing panel checks for requests and automatically
+signs eligible grants. Reopening the panel resumes processing. **Replace link**
+drains outstanding requests before replacing the reviewed generation. If
+interrupted after the freeze, reopen Sharing and resume replacement. A count
+of grants issued is historical and can include withdrawn access.
+
+The profile-only `PersonalInvite` command resolves the trusted service,
+performs the protocol below and writes results to the profile overlay.
+Only a confirmed grant imported through the ordinary join path opens the
+recipient's space. The browser regression is in
+[`hub.test.mjs`](../tests/e2e/hosted-agent/hub.test.mjs).
+
 ## Backend contract
 
 Use [the Rust client](../rust/tonk-invite/src/personal.rs) with the space’s
@@ -98,7 +121,7 @@ writers must use the synchronous fence before relying on it. Historical
 withdrawals still depend on the existing index. The mailbox currently
 limits pending accounts to 128 and serialized state to 1,000,000 bytes.
 Capacity, changed authority paths and expired slots require intervention.
-No background scheduler or Hub integration is installed by this change.
+Requests wait while the inviter has Sharing closed. No always-on signer is installed.
 
 ## Native verification
 

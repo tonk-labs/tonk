@@ -58,12 +58,12 @@ mod tests {
         let file = tempfile::NamedTempFile::new().unwrap();
         let open = || Connection::open(file.path()).unwrap();
         let a = open();
-        a.execute_batch(include_str!("../../migrations/0010_personal_invite.sql"))
-            .unwrap();
         a.execute_batch("CREATE TABLE customer(account TEXT,status TEXT);
             INSERT INTO customer VALUES ('alice','Active');
             CREATE TABLE subscription(consumer TEXT,kind TEXT,deleted_at INTEGER,expires_at INTEGER);
             INSERT INTO subscription VALUES ('space','space',NULL,NULL);").unwrap();
+        a.execute_batch(include_str!("../../migrations/0010_personal_invite.sql"))
+            .unwrap();
         let b = open();
         let write = |db: &Connection, rev: u32, state: &str| {
             db.execute(
@@ -107,7 +107,19 @@ mod tests {
             let right = threads.spawn(|| race("second replacement"));
             assert_eq!(left.join().unwrap() + right.join().unwrap(), 1);
         });
+        c.execute_batch(
+            "DELETE FROM subscription;
+            INSERT INTO subscription VALUES ('space','space',NULL,NULL);",
+        )
+        .unwrap();
+        assert_eq!(
+            c.query_row(LOAD, ["space", "alice"], |r| r.get::<_, String>(1))
+                .unwrap(),
+            "null"
+        );
+        assert_eq!(write(&b, 5, "old grant"), 0);
+        assert_eq!(write(&b, 6, "new mailbox"), 1);
         c.execute(FENCE, ["proof", "owner"]).unwrap();
-        assert_eq!(write(&b, 5, "stale signer"), 0);
+        assert_eq!(write(&b, 7, "stale signer"), 0);
     }
 }

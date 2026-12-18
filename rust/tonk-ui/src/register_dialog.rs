@@ -1160,9 +1160,6 @@ fn clear_state() {
             return;
         }
         let _ = host.remove_attribute("data-state");
-        if let Ok(Some(note)) = host.query_selector("#tonk-register-new-note") {
-            let _ = note.set_attribute("hidden", "");
-        }
         if let Ok(Some(live)) = host.query_selector("#tonk-register-announcement") {
             live.set_text_content(None);
         }
@@ -1570,26 +1567,18 @@ fn show_answer(answer: &Answer) {
     } else if let Ok(Some(row)) = host.query_selector(NAME_ROW) {
         row.remove();
     }
-    let new_account = answer.state == tonk_schema::email_state::UNREGISTERED;
-    if let Ok(Some(note)) = host.query_selector("#tonk-register-new-note") {
-        let _ = note.toggle_attribute_with_force("hidden", !new_account);
-    }
-    set_status(if new_account {
-        ""
-    } else {
-        contained_status_for(&answer.state)
-    });
+    set_status(contained_status_for(&answer.state));
     if let Ok(Some(live)) = host.query_selector("#tonk-register-announcement") {
-        live.set_text_content(Some(if new_account {
-            "No account uses this email yet."
-        } else if matches!(
-            answer.state.as_str(),
-            tonk_schema::email_state::ACTIVE | tonk_schema::email_state::PENDING
-        ) {
-            "This email has a Tonk account."
-        } else {
-            ""
-        }));
+        live.set_text_content(Some(
+            if matches!(
+                answer.state.as_str(),
+                tonk_schema::email_state::ACTIVE | tonk_schema::email_state::PENDING
+            ) {
+                "This email has a Tonk account."
+            } else {
+                ""
+            },
+        ));
     }
 
     // The action row unfolds only once the lookup has named a step, and
@@ -1645,8 +1634,7 @@ pub(crate) fn status_for(state: &str) -> &'static str {
 fn contained_status_for(state: &str) -> &'static str {
     use tonk_schema::email_state as answer;
     match state {
-        answer::UNREGISTERED => "No account uses this email yet.",
-        answer::ACTIVE | answer::PENDING => "",
+        answer::UNREGISTERED | answer::ACTIVE | answer::PENDING => "",
         _ => status_for(state),
     }
 }
@@ -2050,15 +2038,10 @@ pub(crate) fn run_signup_ceremony() {
             CEREMONY_KIND_ATTR,
             if existing { "login" } else { "signup" },
         );
-        if let Ok(Some(note)) = host.query_selector("#tonk-register-new-note") {
-            let _ = note.set_attribute("hidden", "");
-        }
     }
     settle_named_row(EMAIL_ROW, "email", &email);
-    // While the platform holds the ceremony, the action row says so
-    // rather than looking clickable. It blinks rather than spinning:
-    // attention is earned by blinking, never by hue.
-    set_action("waiting for device", false);
+    set_status("");
+    let progress = |label: &str| set_action(label, false);
 
     let account_action = if existing {
         AccountAction::LogIn
@@ -2085,12 +2068,12 @@ pub(crate) fn run_signup_ceremony() {
     // passkey providers require the WebAuthn request to consume the tap's
     // transient user activation synchronously; the worker handoff can finish
     // later. Account creation still follows its separate preparation path.
-    let login = existing.then(|| crate::ceremony::begin_login_ceremony(set_status));
+    let login = existing.then(|| crate::ceremony::begin_login_ceremony(progress));
     wasm_bindgen_futures::spawn_local(async move {
         let outcome = match login {
             Some(Ok(mediation)) => mediation.finish().await,
             Some(Err(error)) => Err(error),
-            None => crate::ceremony::run_account_ceremony(&email, &display_name, set_status).await,
+            None => crate::ceremony::run_account_ceremony(&email, &display_name, progress).await,
         };
         match outcome {
             // The account exists and registered, but nobody has opened
@@ -3048,8 +3031,14 @@ fn submit_phrase_login() {
     if ACTION_PENDING.with(|pending| pending.replace(true)) {
         return;
     }
-    let words = host_element()
-        .and_then(|host| host.query_selector("#tonk-register-phrase").ok().flatten())
+    let Some(host) = host_element() else {
+        ACTION_PENDING.with(|pending| pending.set(false));
+        return;
+    };
+    let words = host
+        .query_selector("#tonk-register-phrase")
+        .ok()
+        .flatten()
         .and_then(|field| js_sys::Reflect::get(&field, &"value".into()).ok())
         .and_then(|value| value.as_string())
         .unwrap_or_default();
@@ -3081,8 +3070,10 @@ fn submit_phrase_login() {
             Ok(()) => {
                 announce_account_change();
                 LAST_FABB_TASK_SUCCESS.with(|success| success.set(true));
-                set_status("Signed in.");
-                close();
+                if host.is_connected() {
+                    set_status("Signed in.");
+                    finish_account_navigation(&host);
+                }
             }
             Err(error) => {
                 tonk_common::log!(

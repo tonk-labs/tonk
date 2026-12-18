@@ -68,7 +68,7 @@ pub(crate) mod tests {
         create_space(&driver, "Navigation test").await?;
         goto(&driver, env.tonk_web.as_str()).await?;
         enter_hub(&driver).await?;
-        wait_for_displayed(&driver, ".space-card .hub-row-line.hub-toggle").await?;
+        wait_for_displayed(&driver, ".space-card .hub-row-line .hub-toggle").await?;
 
         let origin = driver
             .execute(
@@ -135,7 +135,7 @@ pub(crate) mod tests {
             driver.enter_default_frame().await?;
             driver.execute("history.back()", Vec::new()).await?;
             enter_hub(&driver).await?;
-            wait_for_displayed(&driver, ".space-card .hub-row-line.hub-toggle").await?;
+            wait_for_displayed(&driver, ".space-card .hub-row-line .hub-toggle").await?;
         }
 
         enter_guest(&driver).await?;
@@ -2301,7 +2301,7 @@ pub(crate) mod tests {
                                  notice: shown(document.querySelector('[data-account-linking]')),
                                  empty: [...document.querySelectorAll('[data-spaces-sheet] .hub-empty:not(.hub-failed)')].some(shown),
                                  spaces: document.querySelectorAll('[data-spaces-sheet] [data-id]').length,
-                                 home: [...document.querySelectorAll('a[href="/"]')].some(shown),
+                                 home: shown(document.querySelector('[data-spaces-line]')),
                                };"#,
                             Vec::new(),
                         )
@@ -2327,7 +2327,7 @@ pub(crate) mod tests {
         let deadline = until(60);
         loop {
             let seen = look(&second).await?;
-            if seen["notice"] == true && seen["home"] == true {
+            if seen["path"] == "/" && seen["notice"] == true && seen["home"] == true {
                 break;
             }
             anyhow::ensure!(
@@ -2840,7 +2840,8 @@ pub(crate) mod tests {
         assert_eq!(line["href"], "/", "{line}");
         assert_eq!(line["target"], "tonk-hub", "{line}");
         assert!(
-            ["read", "write", "share"].contains(&line["role"].as_str().unwrap_or_default()),
+            ["Access · read", "Access · write", "Access · share"]
+                .contains(&line["role"].as_str().unwrap_or_default()),
             "the role is said in the space's own words: {line}"
         );
         let (top, bottom, height) = (
@@ -3319,13 +3320,13 @@ pub(crate) mod tests {
             let layout = driver
                 .execute(
                     r#"const card = document.querySelector(arguments[0]);
-                   const row = card.querySelector('.hub-row-line.hub-toggle');
-                   const main = row.querySelector('.hub-row-main').getBoundingClientRect();
-                   const chevron = row.querySelector('.hub-chevron').getBoundingClientRect();
+                   const row = card.querySelector('.hub-row-line');
+                   const main = row.querySelector('.hub-launch').getBoundingClientRect();
+                   const chevron = row.querySelector('.hub-toggle').getBoundingClientRect();
                    return {
-                     toolbar: !!document.querySelector('.collection-heading, .collection-search'),
+                     search: !!document.querySelector('[data-space-search]'),
                      overflow: document.documentElement.scrollWidth > innerWidth,
-                     separate: !row.querySelector('a, button'),
+                     separate: !!row.querySelector('a.hub-launch + button.hub-toggle'),
                      beside: chevron.left >= main.right,
                      rowHeight: Math.round(row.getBoundingClientRect().height),
                    };"#,
@@ -3333,15 +3334,16 @@ pub(crate) mod tests {
                 )
                 .await?;
             let layout = layout.json();
-            assert_eq!(layout["toolbar"], false);
+            assert_eq!(layout["search"], true);
             assert_eq!(layout["overflow"], false);
             assert_eq!(layout["separate"], true);
             assert_eq!(layout["beside"], true, "{layout}");
             if width == 1200 {
-                assert_eq!(layout["rowHeight"], 48, "{layout}");
+                assert_eq!(layout["rowHeight"], 54, "{layout}");
             }
         }
         click(&driver, &format!("{card} .hub-toggle")).await?;
+        click(&driver, &format!("{card} [data-section=settings]")).await?;
         click(&driver, &format!("{card} [data-space-rename-open]")).await?;
         element(&driver, &format!("{card} [data-space-rename-input]")).await?;
         driver.quit().await?;
@@ -3349,7 +3351,7 @@ pub(crate) mod tests {
     }
 
     #[dialog_common::test]
-    async fn it_opens_a_hub_space_in_an_isolated_tab_and_preserves_the_row(
+    async fn it_opens_a_hub_space_in_an_isolated_tab_or_in_place_if_blocked(
         env: TestEnvironment,
     ) -> Result<()> {
         let driver = driver_with_prf(&env).await?;
@@ -3389,13 +3391,8 @@ pub(crate) mod tests {
         enter_hub(&driver).await?;
         click(&driver, &open).await?;
         driver.enter_default_frame().await?;
-        wait_for_displayed(&driver, "dialog.tonk-open[open] .tonk-open__cancel")
-            .await?
-            .click()
-            .await?;
-        assert_eq!(driver.current_url().await?.path(), "/");
-        enter_hub(&driver).await?;
-        wait_for_displayed(&driver, &format!("{row} .hub-toggle[aria-expanded=true]")).await?;
+        await_url_containing(&driver, &format!("/space/{key}")).await?;
+        assert_eq!(driver.windows().await?.len(), 1);
         driver.quit().await?;
         Ok(())
     }
@@ -4294,8 +4291,19 @@ pub(crate) mod tests {
             .send_keys("One card creation")
             .await?;
         click(&driver, &format!("{form} [data-space-create-submit]")).await?;
-        // The hub stays: the receipt says what was made.
-        wait_for_text_containing(&driver, "[data-hub-receipt]", "made").await?;
+        wait_for_displayed(&driver, ".space-card[data-open] .hub-toggle:focus").await?;
+        wait_for_displayed(&driver, ".space-card[data-open] [data-member-search]").await?;
+        wait_for_text_containing(&driver, "[data-space-count]", "1").await?;
+        assert_eq!(
+            driver
+                .execute(
+                    "return document.querySelector('[data-spaces-line]').offsetWidth > 1 && document.querySelector('[data-hub-receipt]').hidden",
+                    vec![]
+                )
+                .await?
+                .json(),
+            true
+        );
         driver.enter_default_frame().await?;
         // Both handlers finish asynchronously; allow a second creation to surface.
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -4318,6 +4326,7 @@ pub(crate) mod tests {
         enter_hub(&driver).await?;
         let card = format!(".space-card[data-space-subject='{source}']");
         click(&driver, &format!("{card} .hub-toggle")).await?;
+        click(&driver, &format!("{card} [data-section=settings]")).await?;
         click(&driver, &format!("{card} [data-space-duplicate-open]")).await?;
         let form = format!("{card} [data-space-duplicate]");
         let input = wait_for_displayed(&driver, &format!("{form} input[name=name]")).await?;
@@ -4326,8 +4335,13 @@ pub(crate) mod tests {
             Some("Copy of Original space")
         );
         click(&driver, &format!("{form} [data-space-create-submit]")).await?;
-        wait_for_text_containing(&driver, "[data-hub-receipt]", "made Copy of Original space")
-            .await?;
+        wait_for_text_containing(
+            &driver,
+            ".space-card[data-open] .hub-name",
+            "Copy of Original space",
+        )
+        .await?;
+        wait_for_displayed(&driver, ".space-card[data-open] .hub-toggle:focus").await?;
         let copied = await_new_space(&driver, &before).await?;
         enter_hub(&driver).await?;
         wait_for_displayed(
@@ -4751,6 +4765,7 @@ pub(crate) mod tests {
         wait_for_text(&driver, first, "Atlas").await?;
         let card = format!(".space-card[data-space-subject$='{zebra}']");
         click(&driver, &format!("{card} .hub-toggle")).await?;
+        click(&driver, &format!("{card} [data-section=settings]")).await?;
         click(&driver, &format!("{card} [data-space-pin]")).await?;
         wait_for_text(&driver, &format!("{card}[data-pinned] .hub-name"), "Zebra")
             .await
@@ -4764,6 +4779,7 @@ pub(crate) mod tests {
             .await
             .context("pin order did not survive reloading the hub")?;
         click(&driver, &format!("{card} .hub-toggle")).await?;
+        click(&driver, &format!("{card} [data-section=settings]")).await?;
         wait_for_text(&driver, &format!("{card} [data-space-pin]"), "unpin space").await?;
         click(&driver, &format!("{card} [data-space-pin]")).await?;
         wait_for_text(&driver, first, "Atlas").await?;
@@ -4874,6 +4890,7 @@ pub(crate) mod tests {
             )
             .await?;
         click(&driver, &format!("{card} .hub-toggle")).await?;
+        click(&driver, &format!("{card} [data-section=settings]")).await?;
         wait_for_displayed(&driver, &format!("{card} .hub-own")).await?;
         click(&driver, &format!("{card} [data-space-rename-open]")).await?;
         wait_for_displayed(&driver, &format!("{card} [data-space-rename-dialog]")).await?;
@@ -4911,6 +4928,11 @@ pub(crate) mod tests {
         let submit_selector = format!("{dialog_selector} [data-space-remove-submit]");
         hub_style_applied(&driver).await?;
         click(&driver, &format!(".hub-row:has({remove}) .hub-toggle")).await?;
+        click(
+            &driver,
+            &format!(".hub-row:has({remove}) [data-section=settings]"),
+        )
+        .await?;
         click(&driver, &opener_selector).await?;
         wait_for_displayed(&driver, &dialog_selector).await?;
 
@@ -5197,7 +5219,8 @@ pub(crate) mod tests {
         let settings = driver
             .execute(
                 r#"const sheet = document.querySelector('[data-account-sheet]').getBoundingClientRect();
-                   const spaces = document.querySelector('[data-spaces-sheet]')?.getBoundingClientRect();
+                   const overlay = document.querySelector('[data-settings-view]');
+                   const spaces = document.querySelector('[data-spaces-sheet]');
                    const sections = [...document.querySelectorAll('[data-account-sheet] .hub-sec')]
                      .filter((node) => node.getBoundingClientRect().height > 0)
                      .map((node) => node.getBoundingClientRect());
@@ -5205,7 +5228,9 @@ pub(crate) mod tests {
                      line: document.querySelector('[data-account-line]')?.textContent,
                      close: !!document.querySelector('[data-account-sheet] .hub-line [data-account-close]'),
                      saveButton: !!document.querySelector('[data-profile-rename-submit]'),
-                     spacesBelow: !!spaces && spaces.height > 0 && spaces.top >= sheet.bottom,
+                     accountOverlay: getComputedStyle(overlay).position === 'fixed' &&
+                       sheet.width > 0 && sheet.height > 0 && spaces?.getBoundingClientRect().height > 0 &&
+                       !overlay.contains(spaces),
                      oneColumn: sections.every((box) => Math.abs(box.left - sections[0].left) <= 1),
                      inOrder: sections.every((box, i) => i === 0 || box.top >= sections[i - 1].bottom - 1),
                      agentAccess: !!document.querySelector('[data-agent-connections]'),
@@ -5226,8 +5251,8 @@ pub(crate) mod tests {
             "the name saves on leave: {settings}"
         );
         assert_eq!(
-            settings["spacesBelow"], true,
-            "the account sheet opens above your spaces: {settings}"
+            settings["accountOverlay"], true,
+            "account settings overlay the space directory: {settings}"
         );
         assert_eq!(settings["oneColumn"], true, "{settings}");
         assert_eq!(settings["inOrder"], true, "{settings}");
@@ -6851,6 +6876,10 @@ pub(crate) mod tests {
         let key = await_new_space(driver, &before).await?;
         enter_hub(driver).await?;
         let row = format!(".space-card[data-space-subject='{key}']");
+        wait_for_displayed(driver, &format!("{row} [data-member-search]")).await?;
+        click(driver, &format!("{row} button[data-section=sharing]")).await?;
+        click(driver, &format!("{row} space-links [data-link-new]")).await?;
+        click(driver, &format!("{row} space-links [data-link-submit]")).await?;
         wait_for_displayed(driver, &format!("{row} .hub-link [data-link-ask='reset']")).await?;
         let first = guest_copied_text(driver).await?;
         assert!(
@@ -6891,7 +6920,12 @@ pub(crate) mod tests {
         let (key, first) = create_hub_space_with_link(&driver, &env, "Linked Space").await?;
         let row = format!(".space-card[data-space-subject='{key}']");
         enter_guest(&driver).await?;
-        wait_for_text_containing(&driver, "[data-hub-receipt]", "made Linked Space").await?;
+        wait_for_text_containing(
+            &driver,
+            "[data-hub-receipt]",
+            "made a passlink for Linked Space",
+        )
+        .await?;
         wait_for_displayed(&driver, &format!("{row} .hub-link [data-link-copy]")).await?;
 
         // A second open link is not the default: it is removed, not reset.
@@ -7831,6 +7865,18 @@ pub(crate) mod tests {
             .await?;
         let prompt = wait_for_displayed(browser, "[data-start-prompt]").await?;
         assert!(prompt.text().await?.contains("https://tonk.network/mcp"));
+        let layout = browser
+            .execute(
+                r#"const toggle = document.querySelector('[data-start-toggle]');
+                   const panel = document.querySelector('[data-start-sheet]');
+                   const spaces = document.querySelector('[data-spaces-sheet]');
+                   return toggle.offsetWidth === panel.offsetWidth &&
+                     !panel.querySelector('#start-title').getClientRects().length &&
+                     spaces.getBoundingClientRect().top - panel.getBoundingClientRect().bottom >= 12;"#,
+                vec![],
+            )
+            .await?;
+        assert_eq!(layout.json(), true);
         click(browser, "[aria-controls=help-body]").await?;
         click(browser, "[aria-controls=help-connect]").await?;
         wait_for_displayed(browser, "#help-connect p").await?;
@@ -7957,16 +8003,7 @@ pub(crate) mod tests {
         let access = open_access(&browser, &env, &key).await?;
         watch_guest_clipboard(&browser).await?;
         enter_hub(&browser).await?;
-        for action in [
-            "people",
-            "graph",
-            "in",
-            "fit",
-            "close",
-            "tool",
-            "agent-handoff",
-            "copy",
-        ] {
+        for action in ["tool", "agent-handoff", "copy"] {
             click(&browser, &format!("{access} [data-access={action}]")).await?;
         }
         let invite = guest_copied_text(&browser).await?;
@@ -8090,7 +8127,7 @@ pub(crate) mod tests {
         wait_for_text_containing(
             &browser,
             "[data-connections-note]",
-            "No agent apps are connected",
+            "No tools connected through a tool link",
         )
         .await?;
         browser.enter_default_frame().await?;
@@ -8629,7 +8666,7 @@ pub(crate) mod tests {
                 initial.legacyRemoved = true;
                 settings.api = () => Promise.resolve([expired, revoked]);
                 settings.connectionsRefresh();
-                await until(() => settings.querySelector('[data-connections-note]').textContent.startsWith('No agent apps are connected.'));
+                await until(() => settings.querySelector('[data-connections-note]').textContent.startsWith('No tools connected through a tool link.'));
                 initial.inactiveOnlyRows = settings.querySelectorAll('[data-connection-id]').length;
                 // New names come from the current projection, not the issue-time label.
                 settings.api = () => Promise.resolve([{...shared, spaceName: 'Renamed space'}, {...legacy, spaceName: null}]);
@@ -10572,6 +10609,8 @@ pub(crate) mod tests {
         enter_hub(driver).await?;
         let row = format!(".space-card[data-space-subject='{key}']");
         click(driver, &format!("{row} .hub-toggle")).await?;
+        wait_for_displayed(driver, &format!("{row} [data-member-search]")).await?;
+        click(driver, &format!("{row} [data-section=sharing]")).await?;
         Ok(format!("{row} space-access"))
     }
 
@@ -10664,7 +10703,7 @@ pub(crate) mod tests {
         })
         .await?;
         assert_ne!(
-            owned["role"], "read",
+            owned["role"], "Access · read",
             "the owner is a member, not an observer: {owned}"
         );
 
@@ -10685,7 +10724,7 @@ pub(crate) mod tests {
             .execute("window.__tonkVisitorDocument = true;", Vec::new())
             .await?;
         let observed = await_space_page(&visitor, "the visitor sees the space", |state| {
-            state["name"] == "Open Garden" && state["role"] == "read"
+            state["name"] == "Open Garden" && state["role"] == "Access · read"
         })
         .await?;
         assert_eq!(

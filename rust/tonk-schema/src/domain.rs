@@ -1233,6 +1233,11 @@ pub mod command {
         #[domain("xyz.tonk.invite-agent")]
         pub struct Space(pub Entity);
 
+        /// The explicit access level selected in account settings.
+        #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+        #[domain("xyz.tonk.invite-agent")]
+        pub struct Access(pub String);
+
         /// When it was asked, so asking again is a new command.
         #[derive(Attribute, Clone, PartialEq, PartialOrd)]
         #[domain("xyz.tonk.invite-agent")]
@@ -2619,4 +2624,22 @@ pub mod email_invitation_status {
     #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
     #[domain("xyz.tonk.email-invitation-status")]
     pub struct Message(pub String);
+}
+
+/// Profile-only personal invitations. The request can contain a bearer secret.
+pub mod personal_invite {
+    use super::Entity;
+    use dialog_query::Attribute;
+    /// Expected active account.
+    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[domain("xyz.tonk.personal-invite")]
+    pub struct Account(pub Entity);
+    /// Transient operation parameters.
+    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[domain("xyz.tonk.personal-invite")]
+    pub struct Request(pub String);
+    /// Session-only result.
+    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[domain("xyz.tonk.personal-invite")]
+    pub struct Answer(pub String);
 }

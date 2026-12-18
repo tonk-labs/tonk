@@ -119,6 +119,18 @@ minting, retention, journal, telemetry and wrong-audience rejection. Worker
 tests cover the targeted claim and the refusal. A signed-in claim of a link
 minted from Desktop has not been run end to end.
 
+### Personal links in Hub (`COLLAB-08`)
+
+In **Spaces**, expand a space and open **Sharing**. **Copy link** gives the
+inviter the same personal link after a reload. A recipient who chooses
+**Request access** waits until an authorized inviter device has Sharing open
+to sign their grant. **Replace link** settles eligible pending requests and
+closes the old link to newcomers. Members keep their independent grants and
+can reopen the space after a reload.
+
+The [Hub browser tests](../../../tests/e2e/hosted-agent/hub.test.mjs) cover
+replacement and the separate **Members** email invitation flow (`COLLAB-02`).
+
 ### Invitation sender (`COLLAB-01`, `COLLAB-02`)
 
 When Alice invites Bob and Bob mints a new invitation for Carol, Carol's

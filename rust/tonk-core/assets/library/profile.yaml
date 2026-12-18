@@ -442,7 +442,7 @@ view!:
       .hub-help-a code { background:transparent; padding:0; }
       /* selection is chrome too — ink, never the browser's blue */
       .hub-page ::selection { background:var(--ink); color:var(--on-ink); }
-      .hub-page :is(.contacts-collection, .settings,
+      .hub-page :is(.settings,
           .mobile-nav, .account-email-notice, tonk-dialog) :focus-visible { outline:none;
         box-shadow:inset 0 0 0 2px var(--on-ink), inset 0 0 0 4px var(--ink); }
       /* A real reset, not a token one. Web Awesome skins NATIVE controls
@@ -533,8 +533,6 @@ view!:
         margin-top:24px; }
       .settings[hidden] { display:none; }
       hub-discover { display:block; }
-      hub-discover .contacts-collection { padding:17px 24px 22px;
-        border:1px solid var(--sep); background:var(--collection); }
       space-create[data-inline] { display:contents; }
       space-create[data-inline]:has(form:not([hidden])) [data-new-space] { display:none; }
       /* Your spaces, loading: five rows hold the place, shown only past
@@ -553,27 +551,6 @@ view!:
       /* The list didn't load: said only while no row shows, since a
          dropped stream keeps the rows it already drew. */
       tonk-display:has(.space-card) > .hub-failed { display:none; }
-      hub-discover:not([collection="contacts"]) .contacts-collection,
-      hub-discover[collection="contacts"] > .hub-sheet { display:none; }
-      .contact-list { display:grid; gap:16px; }
-      .contact-card { border:1px solid var(--ink); background:var(--card); }
-      .contact-head { display:flex; align-items:center; gap:14px; padding:16px 19px; }
-      .contact-name { margin:0; letter-spacing:-.02em; overflow-wrap:anywhere;
-        font:300 27px/1.1 Gestalte,Georgia,serif; }
-      .contact-kind { margin:4px 0 0; color:var(--soft); font:12px/1.4 var(--cond); }
-      .contact-open { margin-left:auto; font:500 12px var(--cond); color:var(--ink); }
-      .contact-spaces { margin:0; padding:0; list-style:none; border-top:1px solid var(--sep); }
-      .contact-space { display:flex; align-items:center; gap:16px; min-height:49px;
-        padding:8px 19px; font:14px/1.4 var(--cond); }
-      .contact-space + .contact-space { border-top:1px solid var(--sep); }
-      .contact-space a { color:var(--ink); overflow-wrap:anywhere; }
-      .contact-access { margin-left:auto; color:var(--soft); white-space:nowrap; }
-      .contact-space button { min-height:32px; padding:4px 10px; font:500 12px var(--cond); }
-      .contact-none { padding:12px 19px; color:var(--soft); font:12px/1.4 var(--cond); }
-      @media (max-width:600px) {
-        .contact-space { flex-wrap:wrap; gap:4px 12px; }
-        .contact-access { margin-left:0; }
-      }
       .settings-title { margin:0 0 34px; font:300 clamp(38px,4.5vw,60px)/1.08 Gestalte,Georgia,serif;
         letter-spacing:-.02em; text-transform:none; }
       .settings-back { position:absolute; right:42px; top:28px;
@@ -587,7 +564,37 @@ view!:
       .hub-page:has(account-settings[data-pane="account"]) :is(.settings-title,.settings-back) { display:none; }
       .hub-page main { display:flex; flex-direction:column; }
       .hub-page main > [data-settings-view] { order:-1; }
-      .hub-page main > [data-settings-view]:has(account-settings[data-pane="account"]) { margin-bottom:16px; }
+      .hub-page main > [data-settings-view]:has(account-settings[data-pane="account"][data-linked="true"]) {
+        position:fixed; inset:0; z-index:20; margin:0; padding:clamp(12px,6vh,60px) 12px;
+        overflow-y:auto; background:#24102152; overscroll-behavior:contain; }
+      .hub-page account-settings[data-pane="account"] { width:100%; max-width:740px; flex:none; margin:auto; }
+      .hub-page [data-account-sheet] { overflow:clip; }
+      .hub-page [data-account-sheet] .hub-sections { margin:0; }
+      .hub-page [data-hosted-agents] { padding:14px; }
+      .agent-browser:not([hidden]) { display:grid; grid-template-columns:minmax(160px,1fr) minmax(0,2fr); gap:18px; }
+      .agent-browser [data-agent-index] { margin-top:8px; overflow:auto; max-height:48dvh; }
+      .agent-browser [data-agent-index] button { display:grid; width:100%; height:auto; text-align:left; justify-content:stretch;
+        padding:8px 10px; white-space:normal; overflow-wrap:anywhere; gap:1px; }
+      .agent-browser [aria-pressed=true] { background:var(--tonk-wash-strong); }
+      .agent-browser .agent-space-name { flex:1; min-width:0; color:var(--tonk-text); }
+      .agent-browser .hub-note { margin:0; }
+      .agent-browser .agent-detail { overflow-wrap:anywhere; }
+      .agent-browser strong { color:var(--tonk-text); }
+      .agent-browser .agent-grant { display:grid; gap:12px; min-width:0; margin:0; }
+      .agent-grant fieldset { margin:0; padding:0; min-width:0; border:0; }
+      .agent-grant legend { padding:0; font-weight:600; }
+      .agent-grant label { display:flex; align-items:center; gap:9px; min-height:38px; cursor:pointer; }
+      .agent-grant input[type=radio] { appearance:auto; width:16px; height:16px; margin:0; accent-color:var(--tonk-text); }
+      .agent-grant .hub-search { margin-top:6px; }
+      .agent-grant .hub-start-acts { justify-content:flex-end; gap:8px; }
+      .agent-grant .hub-start-acts .hub-btn { margin:0; }
+      .agent-browser .hub-directory .access-row { flex-wrap:wrap; }
+      .agent-browser .contact-access { white-space:normal; }
+      [data-contacts-status]:not(:empty) { margin-bottom:12px; }
+      @media (max-width:560px) {
+        .agent-browser:not([hidden]) { grid-template-columns:minmax(0,1fr); gap:12px; }
+        .agent-browser [data-agent-index] { max-height:150px; }
+      }
       .hub-page account-settings [data-account-sheet] tonk-display { display:contents; }
       .hub-page account-settings [data-account-sheet] [data-account-registered] { display:contents; }
       /* The account sheet is a hub sheet: its type, its 16px gutter, a rule
@@ -762,12 +769,17 @@ view!:
          quieter, but still openable — visiting replicates it */
       .hub-row[data-presence="case:seeding"] .hub-name,
       .hub-row[data-presence="case:remote"] .hub-name { color:var(--tonk-text-soft); }
-      hub-preferences { margin-left:auto; }
-      .hub-line:has(hub-preferences) { flex-wrap:wrap; }
-      .tonk-hub .hub-line select[data-space-sort] { margin:0; width:auto; max-width:100%; min-height:36px;
+      .tonk-hub [data-spaces-sheet] .hub-line {
+        display:grid; grid-template-columns:minmax(72px,max-content) minmax(0,1fr) auto auto;
+        align-items:center; gap:10px 12px; padding-block:12px;
+      }
+      .tonk-hub [data-spaces-line] { white-space:nowrap; }
+      .tonk-hub .hub-line hub-preferences { display:flex; align-items:center; }
+      .tonk-hub .hub-line [data-space-sort]:disabled { opacity:.65; cursor:default; }
+      .tonk-hub .hub-line [data-new-space] { grid-column:4; grid-row:1; justify-self:end; }
+      .tonk-hub .hub-line select[data-space-sort] { margin:0; width:auto; max-width:100%; height:36px; min-height:36px;
         padding:0 4px; background:transparent; border:0; color:var(--tonk-text-soft);
         font:500 var(--tonk-size-label)/var(--tonk-leading-label) var(--tonk-font-label); }
-      [data-spaces-sheet]:is([data-empty],:not([data-list="ready"])) hub-preferences { display:none; }
       .hub-row [data-space-group] { margin:0; padding:10px 16px 2px; color:var(--tonk-text-soft);
         font:600 var(--tonk-size-hint)/var(--tonk-leading-label) var(--tonk-font-label); }
       .hub-row:has(> [data-space-group]:not([hidden])) { border-top:0; }
@@ -775,14 +787,10 @@ view!:
       space-actions > :is(space-create, space-remove) { display:contents; }
       space-actions hub-row-task:not([hidden]) { display:block; flex:1 1 100%; }
       space-actions hub-row-task[hidden],
-      space-actions:has(hub-row-task:not([hidden])) :is(.hub-launch,[data-space-pin],[data-space-copy-link],[data-space-rename-open],[data-space-duplicate-open],[data-space-remove-open]) { display:none; }
+      space-actions:has(hub-row-task:not([hidden])) :is([data-space-pin],[data-space-rename-open],[data-space-duplicate-open],[data-space-remove-open]) { display:none; }
       space-actions hub-row-task { text-align:right; }
       space-actions hub-row-task :is(form,[role=alert]) { text-align:left; }
       space-actions hub-row-task .space-create-field { display:grid; gap:6px; }
-      space-actions [data-copy-label] { display:none; }
-      space-actions [data-space-copy-link]:not([data-copy]) [data-copy-label="idle"],
-      space-actions [data-space-copy-link][data-copy="copied"] [data-copy-label="copied"],
-      space-actions [data-space-copy-link][data-copy="failed"] [data-copy-label="failed"] { display:inline; }
       /* creation is the action in Tonk's line */
       space-create { display:block; }
       .snew { display:flex; align-items:center; justify-content:center; gap:8px;
@@ -876,8 +884,85 @@ view!:
       .access-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
         gap:0 8px; min-height:36px; color:var(--tonk-text-soft); font:400 14px/1.4 var(--tonk-font-label); overflow-wrap:anywhere; }
       .access-row > div { display:flex; flex-wrap:wrap; margin-left:auto; margin-right:-10px; }
-      .access-map { overflow:auto; max-height:300px; font:13px var(--tonk-font-label); }
-      .access-map svg { display:block; }
+      .tonk-hub input.hub-search { min-width:0; width:100%; height:38px; margin:0; padding:6px 10px;
+        font:400 16px/1.3 var(--tonk-font-label); background:var(--tonk-sheet); color:var(--tonk-text);
+        border:1px solid color-mix(in srgb,var(--tonk-text) 32%,transparent); border-radius:var(--tonk-radius-control); }
+      .tonk-hub input.hub-search:focus-visible { outline:2px solid var(--tonk-text); outline-offset:1px; }
+      personal-link:not([hidden]) { display:block; margin:6px 0; padding:8px 0 12px; border-block:1px solid var(--tonk-rule-soft); }
+      personal-link .hub-note { margin:4px 0 0; }
+      personal-link .hub-note:empty { display:none; }
+      personal-link .access-row { flex-wrap:wrap; }
+      personal-link .access-row div { display:flex; flex-wrap:wrap; gap:4px; }
+      .tonk-hub input[data-space-search] { min-width:0; }
+      .tonk-hub [data-space-count] { font-weight:400; }
+      .tonk-hub [data-agent-home] { display:none; }
+      .tonk-hub .hub-row-line { align-items:center; min-height:54px; }
+      .tonk-hub .hub-row-line .hub-toggle { width:auto; margin-right:8px; padding:0 9px; }
+      .tonk-hub .hub-open { align-self:stretch; }
+      .tonk-hub .hub-open:hover .hub-name { text-decoration:underline; text-underline-offset:3px; }
+      /* The card's margins must expose the page, including after search hides earlier rows. */
+      .tonk-hub [data-spaces-sheet]:has(.space-card[data-open]:not([hidden],[data-agent-home])) {
+        background:transparent;
+        box-shadow:none;
+        & :is(.hub-new,.space-card) { background:var(--tonk-sheet); }
+        & :is(.hub-line,.hub-new) { box-shadow:var(--tonk-shadow); }
+        & .hub-line:has(+ form[hidden]),
+        & .hub-new { border-bottom:0; border-radius:var(--tonk-radius-sheet); }
+        & .hub-new { border-start-start-radius:0; border-start-end-radius:0; }
+        & :nth-child(1 of .space-card:not([hidden],[data-agent-home])):not([data-open]) { margin-top:12px; }
+        & .space-card:not([data-open]) { box-shadow:0 0 0 1px var(--tonk-rule-soft); }
+        & :nth-child(1 of .space-card:not([hidden],[data-agent-home],[data-open])),
+        & :nth-child(1 of [data-open] ~ .space-card:not([hidden],[data-agent-home])) {
+          border-top:0;
+          border-start-start-radius:var(--tonk-radius-sheet);
+          border-start-end-radius:var(--tonk-radius-sheet);
+        }
+        & :nth-last-child(1 of .space-card:not([hidden],[data-agent-home]):has(~ [data-open])),
+        & :nth-last-child(1 of .space-card:not([hidden],[data-agent-home])) {
+          border-end-start-radius:var(--tonk-radius-sheet);
+          border-end-end-radius:var(--tonk-radius-sheet);
+        }
+        & .space-card:not([data-open]) > .hub-row-line { border-radius:inherit; }
+      }
+      .tonk-hub .hub-row { transition:margin 200ms var(--tonk-ease-open), box-shadow 200ms ease; }
+      .tonk-hub .hub-row[data-open] { position:relative; margin-block:12px; border-radius:var(--tonk-radius-sheet);
+        border-color:transparent; background:var(--tonk-sheet); box-shadow:0 0 0 1px var(--tonk-rule-soft),0 4px 16px #240d2017; }
+      .tonk-hub .hub-row[data-open] .hub-row-line { background:var(--tonk-wash); border-radius:12px 12px 0 0; }
+      .tonk-hub .hub-body { padding:0 14px 12px; }
+      .hub-sections { display:flex; gap:6px; margin:0 -14px 10px; padding:0 10px; border-bottom:1px solid var(--tonk-rule-soft); }
+      .tonk-hub .hub-sections button { height:42px; color:var(--tonk-text-soft); border-radius:0; }
+      .tonk-hub .hub-sections [aria-pressed=true] { color:var(--tonk-text); box-shadow:inset 0 -2px currentColor; }
+      .tonk-hub .hub-body :is(space-access, .hub-own) { border:0; padding:0; margin:0; }
+      .tonk-hub .hub-own { justify-content:flex-start; }
+      .tonk-hub .hub-own [data-space-remove-open] { margin-left:auto; }
+      .tonk-hub :is([data-space-action^="delete"] button:not([data-row-cancel]), .hub-danger) { color:light-dark(#a32627,#ff9797); }
+      .tonk-hub .hub-segments { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-bottom:10px; }
+      .hub-segments .hub-btn[aria-pressed=true] { background:var(--tonk-wash-strong); }
+      .hub-segments [data-access="invite"] { margin-left:auto; }
+      .hub-directory { margin-top:6px; overflow:auto; max-height:min(46dvh,430px); }
+      .hub-directory .access-row { min-height:46px; padding:5px 0; }
+      .hub-directory .access-row + .access-row { border-top:1px solid var(--tonk-rule-soft); }
+      .hub-directory .access-row > span:first-child { flex:1; min-width:0; color:var(--tonk-text); display:flex; align-items:center; gap:9px; font-weight:600; }
+      .hub-initial { display:grid; place-items:center; flex:none; width:28px; height:28px; border-radius:100%; background:var(--tonk-wash-strong); }
+      .tonk-hub .hub-body space-links { padding-top:10px; }
+      .tonk-hub space-links .hub-links, .hub-ask .hub-directory { display:block; max-height:42dvh; overflow:auto; }
+      .hub-ask .hub-directory { margin-top:10px; font-weight:600; }
+      @media (max-width:560px) {
+        .tonk-hub [data-spaces-sheet] .hub-line { grid-template-columns:1fr auto auto; gap:8px; }
+        .tonk-hub .hub-line [data-space-search] { grid-column:1 / -1; grid-row:2; }
+        .tonk-hub .hub-line [data-new-space] { grid-column:3; }
+        .tonk-hub .hub-line hub-preferences { grid-column:2; grid-row:1; }
+        .tonk-hub .hub-line select[data-space-sort] { padding-inline:0; }
+        .tonk-hub .hub-segments .hub-btn, .tonk-hub .hub-sections button { padding-inline:7px; }
+        .tonk-hub .hub-row-line .hub-meta { display:none; }
+      }
+      @media (max-width:360px) {
+        .tonk-hub [data-spaces-sheet] .hub-line { padding-inline:10px; }
+        .tonk-hub .hub-line [data-new-space] { padding-inline:7px; }
+      }
+      @media (prefers-reduced-motion:reduce) {
+        .tonk-hub .hub-row, .tonk-hub .hub-fold, .tonk-hub .hub-fold-in { transition:none; }
+      }
       /* While a question about a link is open, `new space` steps back to a
          plain button, so the question's answer is the one solid button. */
       [data-spaces-sheet]:has(:is(space-links,space-access) .hub-ask) .hub-line .hub-btn--main[data-new-space] {
@@ -898,14 +983,18 @@ view!:
       [data-spaces-sheet]:not([data-list="ready"]) .hub-line [data-new-space] { display:none; }
       [data-spaces-sheet]:not([data-list]) [data-space-count]::before { content:"loading"; }
       [data-spaces-sheet][data-list="failed"] [data-space-count] { display:none; }
-      [data-start-sheet] { display:none; }
-      [data-start-toggle][aria-expanded="true"] + [data-start-sheet] { display:block; }
-      /* The starter and the spaces sheet are alternate views in the same slot. */
-      [data-start-sheet] + [data-spaces-sheet] { margin-top:0; }
+      [data-start-sheet], [data-start-sheet] > .hub-line { display:none; }
+      [data-start-toggle] { justify-content:space-between; border-radius:inherit; }
+      [data-start-toggle][aria-expanded="true"] { border-radius:var(--tonk-radius-sheet) var(--tonk-radius-sheet) 0 0; }
+      [data-start-toggle][aria-expanded="true"] .hub-ic { transform:rotate(180deg); }
+      [data-start-toggle][aria-expanded="true"] + [data-start-sheet] { display:block; border-top:1px solid var(--tonk-rule-soft); }
+      .tonk-hub .hub-line .hub-result { grid-column:1 / -1; }
+      .hub-result:has([data-hub-receipt][hidden]) { display:none; }
       [data-start-feedback]:empty { display:none; }
       .hub-page:has([data-account-link][data-state="empty"]):has([data-spaces-sheet][data-list="ready"][data-empty]):not(:has([data-inline] form:not([hidden]))) {
         --hub-width:480px;
-        [data-start-sheet] { display:block; }
+        [data-start-sheet] { display:block; border:0; }
+        [data-start-sheet] > .hub-line { display:flex; }
         [data-start-toggle], [data-spaces-sheet], .hub-me .hub-ic, .mobile-nav { display:none; }
       }
       /* an empty list is one quiet line in the sheet */
@@ -1012,21 +1101,27 @@ view!:
                ancestors. -->
           <div class="hub-row space-card" html:data-pinned={pinned} html:data-opened={opened} data-presence={presence} data-space-subject={subject} data-id={this}>
             <h3 data-space-group hidden></h3>
-            <!-- The complete row is one disclosure button. Opening a space
-                 is a separate link inside its panel, so the hub stays put. -->
-            <button type="button" class="hub-row-line hub-toggle" aria-expanded="false" aria-controls="body-{subject}">
-              <span class="hub-row-main"><span class="hub-disc" role="img" data-sync-case={sync}></span><span class="hub-name" title="{name}">{name}</span><span class="hub-meta" data-space-opened></span></span>
-              <span class="hub-sr">links and settings</span>
-              <span class="hub-chevron"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-            </button>
-            <!-- Closed panels retain their content but stay out of the tab order. -->
+            <div class="hub-row-line">
+              <a class="hub-open hub-launch" href="/space/{subject}" target="_blank" rel="noopener">
+                <span class="hub-disc" role="img" data-sync-case={sync}></span>
+                <span class="hub-name" title="{name}">{name}</span><span class="hub-meta" data-space-opened></span>
+                <span class="hub-sr">opens in a new tab</span>
+              </a>
+              <button type="button" class="hub-btn hub-toggle" aria-label="Manage {name}" aria-expanded="false" aria-controls="body-{subject}" disabled>
+                <span data-manage-label>Manage</span><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
             <div class="hub-fold"><div class="hub-fold-in"><div class="hub-body" id="body-{subject}" inert>
-              <space-links data-space={subject} data-name={name}></space-links>
+              <div class="hub-sections" role="group" aria-label="Manage {name}">
+                <button class="hub-btn" type="button" data-section="members" aria-pressed="true">Members</button>
+                <button class="hub-btn" type="button" data-section="sharing" aria-pressed="false">Sharing</button>
+                <button class="hub-btn" type="button" data-section="settings" aria-pressed="false">Settings</button>
+              </div>
               <space-access data-space={subject} data-name={name}></space-access>
-              <space-actions class="hub-own">
-                  <a class="hub-btn hub-launch" href="/space/{subject}" target="_blank" rel="noopener" aria-label="open {name} in a new tab">open<svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5h6v6M5 11l6-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+              <personal-link hidden></personal-link>
+              <space-links data-space={subject} data-name={name} hidden></space-links>
+              <space-actions class="hub-own" hidden>
                   <button class="hub-btn" type="button" data-space-pin>pin space</button>
-                  <button class="hub-btn" type="button" data-space-copy-link data-space={subject}><span data-copy-label="idle">copy address</span><span data-copy-label="copied">copied</span><span data-copy-label="failed">couldn't copy</span></button>
                   <button class="hub-btn" type="button" data-space-rename-open>rename</button>
                   <button class="hub-btn" type="button" data-space-duplicate-open>duplicate</button>
                   <space-remove data-space-subject={subject} data-space-name={name}
@@ -2531,10 +2626,14 @@ element!: &hub-preferences
         select.onchange = async () => {
           self._changed = true;
           arrange();
+          sheet.setAttribute('data-sorting', '');
           select.disabled = true;
           try { await self.save('tonk:hub', 'sort', 'Text', select.value); }
           catch (_) { error(); }
-          finally { select.disabled = false; }
+          finally {
+            sheet.removeAttribute('data-sorting');
+            select.disabled = Number(sheet.querySelector('[data-space-count]').textContent) < 2;
+          }
         };
         try {
           await window.tonk.ready;
@@ -2679,13 +2778,39 @@ element!: &hub-collection
         if (open) row.setAttribute('data-open', ''); else row.removeAttribute('data-open');
         toggle?.setAttribute('aria-expanded', String(open));
         if (body) body.inert = !open;
-        if (open) row.querySelector('space-links')?.opened?.();
+        const label = open ? 'Collapse' : 'Manage';
+        toggle.querySelector('[data-manage-label]').textContent = label;
+        toggle.setAttribute('aria-label', label + ' ' + row.querySelector('.hub-name').textContent);
+        if (open) {
+          const target = row.querySelector('space-access')._requested;
+          self.section(row, target && target !== 'people' ? 'sharing' : 'members');
+        }
         row.querySelector('space-access')?.expandRow?.(open);
+        if (!open) row.querySelector('personal-link')?.refreshLink?.();
+      }
+    section: |
+      (self, row, section) => {
+        for (const button of row.querySelectorAll('[data-section]')) {
+          button.setAttribute('aria-pressed', String(section === button.dataset.section));
+        }
+        const links = row.querySelector('space-links');
+        links.hidden = section !== 'sharing';
+        row.querySelector('space-actions').hidden = section !== 'settings';
+        const access = row.querySelector('space-access');
+        access.hidden = section === 'settings';
+        access.dataset.section = section;
+        row.querySelector('personal-link')?.refreshLink?.();
+        if (!links.hidden) links.opened?.();
+        if (access._busy) access._switch = true;
+        else if (access._session?.ready) access.showSection();
       }
     # Keep the open row open across a re-render.
     details: |
       (self) => {
         for (const row of self.querySelectorAll('.hub-row[data-space-subject]')) {
+          // The template can paint before the collection upgrades. Only expose
+          // an enabled Manage button once this row has a disclosure handler.
+          row.querySelector('.hub-toggle').disabled = false;
           if (!self._routed) {
             const params = new URLSearchParams(window.tonk?.context?.search);
             const panel = params.get('panel');
@@ -2740,20 +2865,41 @@ element!: &hub-collection
           if (time.textContent !== age) time.textContent = age;
         }
       }
+    filter: |
+      (self) => {
+        const sheet = self.closest('[data-spaces-sheet]');
+        if (!sheet) return;
+        const query = sheet.querySelector('[data-space-search]')?.value.trim().toLocaleLowerCase() || '';
+        let matches = 0;
+        for (const row of self.querySelectorAll('.space-card')) {
+          const show = !query || row.querySelector('.hub-name').textContent.toLocaleLowerCase().includes(query);
+          if (row.hidden === show) row.hidden = !show;
+          if (show && !row.hasAttribute('data-agent-home')) matches++;
+        }
+        const empty = sheet.querySelector('[data-no-spaces]');
+        if (empty) empty.hidden = !query || matches > 0;
+      }
     # How many spaces the sheet lists, in Tonk's line: the rows that show,
     # since an agent's own space leaves the list (`hub-discover`).
     count: |
       (self) => {
         const sheet = self.closest('[data-spaces-sheet]');
         self.arrange();
+        const homes = new Set(self.closest('hub-discover')?._agents?.flatMap(agent => [agent.key, agent.did]));
+        for (const row of self.querySelectorAll('.space-card')) {
+          row.toggleAttribute('data-agent-home', homes.has(row.dataset.spaceSubject));
+        }
         const slot = sheet?.querySelector('[data-space-count]');
         // Only a list that answered has a count; loading says so, and a
         // list that didn't load says no number (`hub-discover` list).
         if (!slot || sheet.dataset.list !== 'ready') return;
         const rows = [...self.querySelectorAll('.hub-row[data-space-subject]')]
-          .filter(row => getComputedStyle(row).display !== 'none');
+          .filter(row => !row.hasAttribute('data-agent-home'));
+        self.filter();
         const count = String(rows.length);
         sheet.toggleAttribute('data-empty', rows.length === 0);
+        sheet.querySelector('[data-space-sort]').disabled = rows.length < 2 || sheet.hasAttribute('data-sorting');
+        sheet.querySelector('[data-space-search]').disabled = !rows.length && !sheet.querySelector('[data-space-search]').value;
         if (slot.textContent !== count) slot.textContent = count;
       }
     # A receipt, never a second handover decision. Wait for the account
@@ -2789,11 +2935,15 @@ element!: &hub-collection
         self.previews();
         self.count();
         self.words();
-        self.details();
         self.transfers();
         if (!self.__unfolding) {
           self.__unfolding = true;
           self.addEventListener('click', async (event) => {
+            const section = event.target.closest('button[data-section]');
+            if (section) {
+              self.section(section.closest('.hub-row'), section.dataset.section);
+              return;
+            }
             const pin = event.target.closest('[data-space-pin]');
             if (pin) {
               const row = pin.closest('.space-card');
@@ -2822,6 +2972,7 @@ element!: &hub-collection
             row.querySelector('.hub-toggle')?.focus();
           });
         }
+        self.details();
         self._observer?.disconnect();
         const observer = new MutationObserver(() => { self.deal(); self.previews(); self.count(); self.words(); self.details(); self.transfers(); });
         for (const el of document.querySelectorAll('account-settings, tonk-display[model="tonk:account/linking"]')) {
@@ -2841,7 +2992,7 @@ element!: &hub-discover
       async (self) => {
         if (self.__agentsLoading) return;
         self.__agentsLoading = true;
-        const status = self.querySelector('[data-contacts-status]');
+        const status = document.querySelector('[data-contacts-status]');
         try {
           const origin = window.tonk?.context?.origin ?? window.location.origin;
           const response = await fetch(`${origin}/api/agents`);
@@ -2850,26 +3001,21 @@ element!: &hub-discover
           if (!self.isConnected || !Array.isArray(agents)) return;
           self.agentsRender(agents);
         } catch (error) {
-          if (status && self.getAttribute('collection') === 'contacts') status.textContent = 'Couldn’t load your agents. Switch tabs to try again.';
+          if (status) status.textContent = 'Couldn’t load agents. Reopen Connected agents to try again.';
         } finally { self.__agentsLoading = false; }
       }
     agents-render: |
       (self, agents) => {
-        const tab = self.querySelector('[data-contacts-tab]');
-        const list = self.querySelector('[data-contacts-list]');
-        const status = self.querySelector('[data-contacts-status]');
-        const hide = self.querySelector('style[data-agent-spaces]');
-        // A space card carries its routing key whole (a did:key now), so
-        // match it exactly, quoted for an attribute selector.
-        const key = text => String(text ?? '').replace(/["\\]/g, '\\$&');
-        if (hide) hide.textContent = agents.map(agent => `.space-card[data-space-subject="${key(agent.key)}"]`).join(',') + (agents.length ? '{display:none}' : '');
-        if (tab) tab.hidden = agents.length === 0;
-        self.querySelector('[data-spaces-sheet] hub-collection')?.count?.();
-        if (!agents.length && self.getAttribute('collection') === 'contacts') {
-          self.querySelector('[data-collection="spaces"]')?.click();
-        }
-        if (status) status.textContent = '';
-        if (!list) return;
+        self._agents = agents;
+        self.querySelector('hub-collection')?.count?.();
+        const list = document.querySelector('[data-contacts-list]');
+        const index = document.querySelector('[data-agent-index]');
+        const status = document.querySelector('[data-contacts-status]');
+        if (!list || !index) return;
+        index.closest('.agent-browser').hidden = agents.length === 0;
+        if (status && !self._granting) status.textContent = agents.length ? '' : 'No hosted agents connected yet.';
+        index.replaceChildren();
+        if (!agents.some(a => a.key === self._selected)) self._selected = agents[0]?.key;
         const el = (tag, className, text, parent) => {
           const node = document.createElement(tag);
           if (className) node.className = className;
@@ -2882,24 +3028,39 @@ element!: &hub-discover
           return Number.isFinite(at.getTime()) ? at.toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric'}) : '';
         };
         list.textContent = '';
-        for (const agent of agents) {
+        const search = document.querySelector('[data-agent-search]').value.toLocaleLowerCase().trim();
+        const filtered = agents.filter(agent => (agent.name || 'Unnamed agent').toLocaleLowerCase().includes(search));
+        if (!filtered.some(a => a.key === self._selected)) self._selected = filtered[0]?.key;
+        if (!filtered.length && search) el('p','hub-note','No matching agents.',index);
+        for (const agent of filtered) {
           const name = agent.name || 'Unnamed agent';
-          const card = el('article', 'contact-card', '', list);
+          const pick = el('button','hub-btn',name,index);
+          pick.type = 'button';
+          pick.dataset.pickAgent = agent.key;
+          pick.setAttribute('aria-pressed',String(agent.key === self._selected));
+          el('span','hub-note',agent.spaces.length + (agent.spaces.length === 1 ? ' space' : ' spaces'),pick);
+          if (agent.key !== self._selected) continue;
+          const card = el('article','agent-detail','',list);
           card.dataset.agent = agent.did;
-          card.setAttribute('aria-label', name);
-          const head = el('div', 'contact-head', '', card);
-          const who = el('div', '', '', head);
-          el('h3', 'contact-name', name, who);
-          el('p', 'contact-kind', `bot · ${agent.did}`, who);
-          const open = el('a', 'contact-open', 'open its space ↗', head);
-          open.href = `/space/${agent.did}`;
-          const spaces = el('ul', 'contact-spaces', '', card);
-          if (!agent.spaces?.length) el('li', 'contact-none', 'No access to your spaces.', spaces);
+          const head = el('div','access-row','',card);
+          el('strong','',name,head);
+          const give = el('button','hub-btn hub-btn--main','Give access',head);
+          give.type = 'button';
+          give.dataset.giveAccess = agent.key;
+          give.disabled = !!self._granting;
+          if (self._granting === agent.key) {
+            give.textContent = 'Granting access…';
+            give.setAttribute('aria-busy','true');
+          }
+          const home = el('a','hub-note','Open agent space',card);
+          home.href = '/space/' + agent.key;
+          const spaces = el('div','hub-directory','',card);
+          if (!agent.spaces.length) el('p','hub-note','No shared spaces.',spaces);
           for (const space of agent.spaces ?? []) {
-            const row = el('li', 'contact-space', '', spaces);
-            const link = el('a', '', space.name || space.subject, row);
+            const row = el('div', 'access-row', '', spaces);
+            const link = el('a', 'agent-space-name', space.name || space.subject, row);
             link.href = `/space/${space.subject}`;
-            const access = space.access === 'share' ? 'share' : space.access === 'write' ? 'write' : 'read';
+            const access = space.access === 'share' ? 'Read, write and share' : space.access === 'write' ? 'Read and write' : 'Read';
             const via = space.viaLink ? ' · from a passlink' : '';
             el('span', 'contact-access', (space.expiresAt ? `${access} · until ${date(space.expiresAt)}` : access) + via, row);
             // A removal under way or failed, as the worker reports it: the
@@ -2908,7 +3069,7 @@ element!: &hub-discover
             const label = state === 'pending' ? 'waiting for passkey…'
               : state === 'working' ? 'revoking…'
               : state === 'failed' ? 'retry revoke' : 'revoke';
-            const revoke = el('button', 'cta', label, row);
+            const revoke = el('button', 'hub-btn hub-danger', label, row);
             revoke.type = 'button';
             // Waiting for the passkey stays pressable: a dismissed prompt
             // is not reported back, and asking again is harmless.
@@ -2922,16 +3083,110 @@ element!: &hub-discover
           }
         }
       }
+    choose-space: |
+      (self, key) => {
+        const agent = self._agents.find(a => a.key === key);
+        const card = document.querySelector('[data-contacts-list] .agent-detail');
+        if (!agent || !card) return;
+        const available = [...self.querySelectorAll('.space-card:not([data-agent-home])')].filter(row =>
+          row.querySelector('.hub-disc')?.dataset.sync === 'synced' &&
+          !agent.spaces.some(space => space.key === row.dataset.spaceSubject || space.subject === row.dataset.spaceSubject));
+        card.replaceChildren();
+        const form = document.createElement('form');
+        form.className = 'agent-grant';
+        form.innerHTML = `
+          <strong></strong>
+          <div><label for="grant-space">Space</label><select id="grant-space" class="hub-search" required></select></div>
+          <fieldset>
+            <legend>Access for 90 days</legend>
+            <label><input type="radio" name="access" value="read" checked>Read</label>
+            <label><input type="radio" name="access" value="write">Read and write</label>
+            <label><input type="radio" name="access" value="share">Read, write and share</label>
+            <p class="hub-note" data-grant-warning hidden>This agent can invite others and manage access to the space.</p>
+          </fieldset>
+          <div class="hub-start-acts">
+            <button type="button" class="hub-btn">Cancel</button>
+            <button type="submit" class="hub-btn hub-btn--main">Give access</button>
+          </div>`;
+        form.querySelector('strong').textContent = available.length
+          ? 'Give ' + (agent.name || 'this agent') + ' access' : 'No other synced spaces available.';
+        const cancel = form.querySelector('[type=button]');
+        cancel.onclick = () => {
+          self.agentsRender(self._agents);
+          document.querySelector('[data-give-access]')?.focus();
+        };
+        card.append(form);
+        const select = form.querySelector('select');
+        if (!available.length) {
+          select.parentElement.remove();
+          form.querySelector('fieldset').remove();
+          form.querySelector('[type=submit]').remove();
+          cancel.focus();
+          return;
+        }
+        if (available.length > 1) select.add(new Option('Choose a space', ''));
+        for (const row of available) select.add(new Option(row.querySelector('.hub-name').textContent, row.dataset.spaceSubject));
+        form.onchange = () => {
+          form.querySelector('[data-grant-warning]').hidden = form.elements.access.value !== 'share';
+        };
+        form.onsubmit = event => {
+          event.preventDefault();
+          if (select.value) self.giveSpace(agent, select.value, select.selectedOptions[0].textContent, form.elements.access.value);
+        };
+        select.focus();
+      }
+    give-space: |
+      async (self, agent, space, name, access) => {
+        if (self._granting || !['read','write','share'].includes(access)) return;
+        self._granting = agent.key;
+        const status = document.querySelector('[data-contacts-status]');
+        status.textContent = '';
+        self.agentsRender(self._agents);
+        try {
+          const field = (key,as) => ({the:'xyz.tonk.invite-agent/' + key, as, cardinality:'one'});
+          await window.tonk.transact({claims:[{op:'assert',application:{
+            predicate:{kind:'transient',concept:{with:{
+              agent:field('agent','Entity'),space:field('space','Entity'),access:field('access','Text')
+            }}},parameters:{this:'request:' + crypto.randomUUID(),agent:agent.did,space,access}
+          }}]}, {with:'main@profile:tonk'});
+          for (let i=0; i<30 && self.isConnected; i++) {
+            await new Promise(resolve => setTimeout(resolve,1000));
+            await self.agents();
+            if (self._agents.find(a => a.key === agent.key)?.spaces.some(item => (item.subject === space || item.key === space) && item.access === access)) {
+              status.textContent = (agent.name || 'The agent') + ' now has access to ' + name + '.';
+              return;
+            }
+          }
+          throw new Error();
+        } catch (_) {
+          status.textContent = 'Couldn’t confirm access to ' + name + '. Check the space and your sharing permissions.';
+        } finally {
+          self._granting = false;
+          const give = document.querySelector('[data-give-access]');
+          if (give) {
+            give.disabled = false;
+            give.textContent = 'Give access';
+            give.removeAttribute('aria-busy');
+          }
+        }
+      }
     agents-revoke: |
       async (self, button) => {
-        const status = self.querySelector('[data-contacts-status]');
+        const status = document.querySelector('[data-contacts-status]');
         const viaLink = button.dataset.agentLink === 'true';
         if (button.dataset.confirming !== 'true') {
           button.dataset.confirming = 'true';
           button.textContent = 'confirm revoke';
           // A share link's grant is revoked by the agent itself, whose key
           // only the passkey opens. The link stays usable either way.
-          if (viaLink && status) status.textContent = 'Tonk will ask for your passkey. This revokes the agent’s access; it does not end the passlink, which still works for whoever has it.';
+          if (status) status.textContent = 'Remove access to ' + button.closest('.access-row').querySelector('a').textContent +
+            '? Anyone relying on this grant may also lose access.' + (viaLink ? ' You’ll need your passkey. The original passlink stays active.' : '');
+          const cancel = document.createElement('button');
+          cancel.type = 'button';
+          cancel.className = 'hub-btn';
+          cancel.textContent = 'Cancel';
+          cancel.onclick = () => self.agentsRender(self._agents);
+          button.before(cancel);
           return;
         }
         button.disabled = true;
@@ -2952,8 +3207,8 @@ element!: &hub-discover
             self.agentsWatch(agent, space, Date.now());
             return;
           }
-          if (status) status.textContent = 'Access revoked. Enforcement may take a moment; anything already read stays read.';
           await self.agents();
+          if (status) status.textContent = 'Access revoked. Enforcement may take a moment. Previously read data remains available.';
         } catch (error) {
           button.disabled = false;
           button.dataset.confirming = '';
@@ -2967,7 +3222,7 @@ element!: &hub-discover
     # to try again.
     agents-watch: |
       async (self, agent, space, started) => {
-        const status = self.querySelector('[data-contacts-status]');
+        const status = document.querySelector('[data-contacts-status]');
         const again = () => setTimeout(() => self.agentsWatch(agent, space, started), 1500);
         let agents;
         try {
@@ -3009,12 +3264,15 @@ element!: &hub-discover
         sheet.dataset.list = list;
         if (list === 'loading') sheet.setAttribute('aria-busy', 'true'); else sheet.removeAttribute('aria-busy');
         for (const button of sheet.querySelectorAll('.hub-line [data-new-space]')) button.disabled = list === 'loading';
-        // Ready, the rows count themselves (`hub-collection`); an empty
-        // list says no number, since it may still be arriving.
+        // Keep the same controls in place even when there is no collection yet.
         const collection = display.querySelector('hub-collection');
         const count = sheet.querySelector('[data-space-count]');
         if (list === 'ready' && collection?.count) collection.count();
-        else if (count) count.textContent = list === 'loading' ? 'loading' : '';
+        else if (count) {
+          count.textContent = list === 'loading' ? 'loading' : list === 'ready' ? '0' : '';
+          sheet.querySelector('[data-space-sort]').disabled = true;
+          sheet.querySelector('[data-space-search]').disabled = true;
+        }
       }
     # `try again`: a fresh display subscribes from the start, with the
     # same slots. Focus goes to the line, which now says it is loading.
@@ -3030,7 +3288,7 @@ element!: &hub-discover
         self.list();
         self.querySelector('[data-spaces-line]')?.focus();
       }
-    # A receipt in the spaces line, in place of its name: `words` alternate
+    # A receipt below the spaces controls: `words` alternate
     # plain and bold (`['renamed', 'Old', 'to', 'New']`). Only you act here.
     # A new receipt replaces the last. `undo`, when a change gives one, is
     # an async function; no hub change gives one yet.
@@ -3047,7 +3305,6 @@ element!: &hub-discover
         });
         slot.replaceChildren(...parts);
         slot.hidden = false;
-        sheet.querySelector('[data-spaces-line]')?.classList.add('hub-sr');
         const button = sheet.querySelector('[data-hub-undo]');
         self._undo = typeof undo === 'function' ? { run: undo, words } : null;
         if (button) {
@@ -3058,7 +3315,7 @@ element!: &hub-discover
         const live = sheet.querySelector('[data-hub-live]');
         if (live) live.textContent = slot.textContent;
       }
-    # A sentence in the line in place of its name, with no `by you` and
+    # A sentence below the controls, with no `by you` and
     # no button: what happened that isn't a change, such as a copy that
     # couldn't be made.
     note: |
@@ -3068,7 +3325,6 @@ element!: &hub-discover
         if (!slot) return;
         slot.textContent = text;
         slot.hidden = false;
-        sheet.querySelector('[data-spaces-line]')?.classList.add('hub-sr');
         const button = sheet.querySelector('[data-hub-undo]');
         self._undo = null;
         if (button) button.hidden = true;
@@ -3092,21 +3348,21 @@ element!: &hub-discover
         button.dataset.wait = wait || 'trying';
         button.focus();
       }
-    # What goes over the network says so on its own button: it takes no
-    # second press from the start and says `word` only past 400ms, so a
-    # quick answer never flickers. Focus stays on it. Returns the undo.
+    # Keep focus on the action. Delay brief background updates to avoid flicker.
     waiting: |
-      (self, button, word) => {
+      (self, button, word, delay = 400) => {
         if (!button) return () => {};
         const label = button.innerHTML;
         button.setAttribute('aria-disabled', 'true');
-        const say = setTimeout(() => {
+        const show = () => {
           button.style.minWidth = `${button.getBoundingClientRect().width}px`;
           button.textContent = word;
           button.setAttribute('aria-busy', 'true');
-        }, 400);
+        };
+        const timer = delay ? setTimeout(show, delay) : null;
+        if (!delay) show();
         return () => {
-          clearTimeout(say);
+          clearTimeout(timer);
           if (button.getAttribute('aria-busy') === 'true') button.innerHTML = label;
           button.removeAttribute('aria-busy');
           button.removeAttribute('aria-disabled');
@@ -3167,8 +3423,7 @@ element!: &hub-discover
       (self, open) => {
         const toggle = self.querySelector('[data-start-toggle]');
         toggle.setAttribute('aria-expanded', String(open));
-        if (open) self.querySelector('#start-title').focus();
-        else toggle.focus();
+        toggle.focus();
       }
     start-help: |
       (self, toggle, open) => {
@@ -3209,7 +3464,7 @@ element!: &hub-discover
           selection.removeAllRanges();
           selection.addRange(range);
           prompt.setAttribute('data-whole', '');
-          feedback.textContent = 'Copy the selected prompt and paste it into your agent app.';
+          feedback.textContent = 'Copy the selected prompt and paste it into your harness.';
         }
       }
     watch-list: |
@@ -3249,10 +3504,13 @@ element!: &hub-discover
         self.list();
         if (self.__wired) return;
         self.__wired = true;
+        self.querySelector('[data-space-search]')?.addEventListener('input', () => {
+          self.querySelector('hub-collection')?.filter();
+        });
         // An agent approved in another tab shows on coming back here.
         window.addEventListener('focus', () => { if (self.isConnected) self.agents(); });
         self.addEventListener('keydown', event => {
-          if (event.key !== 'Escape' || !event.target.closest('[data-start-sheet]')) return;
+          if (event.key !== 'Escape' || !event.target.closest('[data-start-sheet], [data-start-toggle][aria-expanded=true]')) return;
           if (event.repeat) { event.stopPropagation(); return; }
           const fold = event.target.closest('[data-fold][data-open]');
           const toggle = fold?.querySelector(':scope > .hub-help-h > button');
@@ -3276,8 +3534,7 @@ element!: &hub-discover
           }
           if (event.target?.closest?.('[data-spaces-retry]')) { self.listRetry(); return; }
           if (event.target?.closest?.('[data-hub-undo]')) { self.undo(); return; }
-          const revoke = event.target?.closest?.('[data-agent-revoke]');
-          if (revoke && self.contains(revoke)) { self.agentsRevoke(revoke); return; }
+
         });
       }
 
@@ -3383,11 +3640,9 @@ element!: &space-create
         if (error) error.textContent = '';
         self.setAttribute('busy', '');
         if (inline) {
-          // `make space` keeps focus and takes no second press; it says
-          // `making` only past 400ms.
           const hub = self.closest('hub-discover');
           self.__waits = [...self.querySelectorAll('[data-space-create-submit]')]
-            .map((control) => hub?.waiting?.(control, self.hasAttribute('data-space-duplicate') ? 'duplicating' : 'making') ?? (() => {}));
+            .map((control) => hub?.waiting?.(control, self.hasAttribute('data-space-duplicate') ? 'duplicating' : 'Creating…', 0) ?? (() => {}));
         } else {
           for (const control of self.querySelectorAll('[data-space-create-submit]')) control.disabled = true;
         }
@@ -3455,11 +3710,8 @@ element!: &space-create
             }
             if (result?.status === 'created') {
               if (self.hasAttribute('data-inline') || self.hasAttribute('data-space-duplicate')) {
-                // The hub stays: the new space's row opens, with its
-                // default link made and its copy in focus.
                 if (self.hasAttribute('data-inline')) form.hidden = true;
                 else self.querySelector('[data-space-create-dialog]')?.close?.();
-                self.closest('hub-discover')?.receipt?.(['made', parameters.name]);
                 self.made(result.detail);
                 return;
               }
@@ -3481,9 +3733,7 @@ element!: &space-create
           for (const control of self.querySelectorAll('[data-space-create-submit]')) control.disabled = false;
         }
       }
-    # After a hub create or duplicate: wait for the new row and make its
-    # default link. Focus lands on the link's copy, or on `new link` when
-    # no link could be made (a space with no account or no remote yet).
+    # Reveal the created space even when the current search would hide it.
     made: |
       async (self, detail) => {
         const subject = String(detail ?? '').match(/did:key:[A-Za-z0-9]+/)?.[0];
@@ -3495,11 +3745,13 @@ element!: &space-create
           if (!row) await new Promise((resolve) => setTimeout(resolve, 100));
         }
         if (!row) return;
-        row.closest('hub-collection')?.unfold?.(row, true);
+        const search = sheet.querySelector('[data-space-search]');
+        if (search) search.value = '';
+        const collection = row.closest('hub-collection');
+        collection?.filter?.();
+        collection?.unfold?.(row, true);
+        row.querySelector('.hub-toggle')?.focus({ preventScroll: true });
         row.scrollIntoView?.({ block: 'nearest' });
-        const links = row.querySelector('space-links');
-        if (!links?.makeDefault) { row.querySelector('.hub-toggle')?.focus(); return; }
-        await links.makeDefault();
       }
     disconnected: |
       (self) => {
@@ -3581,6 +3833,8 @@ element!: &hub-bar
         }
         // Your name opens the account sheet and, pressed again, closes it.
         const open = String(path === '/settings');
+        const discover = page.querySelector('hub-discover');
+        if (discover) discover.inert = open === 'true';
         for (const trigger of page.querySelectorAll('.hub-top [data-account-trigger]')) {
           if (trigger.getAttribute('aria-expanded') !== open) trigger.setAttribute('aria-expanded', open);
         }
@@ -3703,19 +3957,20 @@ view!:
                re-renders nothing here: the bar and the panel follow the
                host's context on their own, and the rows keep their hover
                and their focus across the move. -->
-          <button type="button" class="hub-btn" data-start-toggle aria-expanded="false" aria-controls="agent-setup">connect an agent app</button>
-          <section class="hub-sheet" id="agent-setup" data-start-sheet aria-labelledby="start-title">
-              <div class="hub-line"><div class="hub-line-l" id="start-line"><h1 class="hub-line-name" id="start-title" tabindex="-1">connect an agent app</h1></div></div>
+          <section class="hub-sheet">
+            <button type="button" class="hub-help-toggle" data-start-toggle aria-expanded="false" aria-controls="agent-setup"><span>Connect an agent</span><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <div id="agent-setup" data-start-sheet>
+              <div class="hub-line"><div class="hub-line-l" id="start-line"><h1 class="hub-line-name" id="start-title" tabindex="-1">Connect an agent</h1></div></div>
               <div class="hub-start">
                 <div class="hub-start-read">
-                  <p>Paste this prompt into Claude, ChatGPT or another agent app.</p>
+                  <p>Paste this prompt into Claude, ChatGPT or another harness.</p>
                   <p class="hub-prompt" data-start-prompt>Connect this app to the Tonk MCP server at <span data-setup-endpoint>https://tonk.network/mcp</span>. If I need to add it in settings, show me where. Once connected, tell me what you can do with Tonk.</p>
                 </div>
                 <p class="hub-note" data-start-feedback role="status"></p>
                 <div class="hub-start-acts">
                   <p class="hub-note">In your browser, choose an account and the spaces to share.</p>
                   <button type="button" class="hub-btn hub-btn--main hub-copy" data-start-copy aria-describedby="prompt-name"><span data-idle>copy prompt</span><span data-done aria-hidden="true">copied</span></button>
-                  <span class="hub-sr" id="prompt-name">the prompt for your agent app</span>
+                  <span class="hub-sr" id="prompt-name">the prompt for your harness</span>
                 </div>
               </div>
 
@@ -3733,22 +3988,22 @@ view!:
                     <h3 class="hub-help-h"><button type="button" class="hub-help-toggle" aria-expanded="false" aria-controls="help-find"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>my agent can’t find my space</span></button></h3>
                     <div class="hub-fold" inert id="help-find"><div class="hub-fold-in"><div class="hub-help-a">
                       <p>Ask your agent to list its spaces.</p>
-                      <p>To share a missing space, give your agent a passlink for it.</p>
-                      <p>If the space is only on your device, add an account in Tonk to sync it first.</p>
-                      <p>If the passlink has expired or was removed, ask for a new one.</p>
+                      <p>In account settings, open Connected agents. Select the agent, choose Give access, then pick the space and the access level.</p>
+                      <p>Only synced spaces appear here. If the space is only on this device, sync it first.</p>
+                      <p>If your agent joined by link and the link expired, ask for a new one.</p>
                     </div></div></div>
                   </div>
                   <div class="hub-help-q" data-fold>
                     <h3 class="hub-help-h"><button type="button" class="hub-help-toggle" aria-expanded="false" aria-controls="help-write"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>my agent isn’t allowed to write</span></button></h3>
                     <div class="hub-fold" inert id="help-write"><div class="hub-fold-in"><div class="hub-help-a">
-                      <p>Your agent needs write access to edit a space. You can only grant access you have.</p>
-                      <p>If the agent joined with a read-only passlink, share a passlink with write access.</p>
+                      <p>Check the space under Connected agents in account settings. To edit, the agent needs at least Read and write.</p>
+                      <p>If the agent joined by link, check that the link allows edits.</p>
                     </div></div></div>
                   </div>
                   <div class="hub-help-q" data-fold>
                     <h3 class="hub-help-h"><button type="button" class="hub-help-toggle" aria-expanded="false" aria-controls="help-remove"><svg class="hub-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>how do I remove agent access?</span></button></h3>
                     <div class="hub-fold" inert id="help-remove"><div class="hub-fold-in"><div class="hub-help-a">
-                      <p>In account settings, open connections. Remove the connection for the agent and space.</p>
+                      <p>In account settings, open Connected agents. Select the agent and revoke its access to the space.</p>
                       <p>You can also ask the agent to leave a space.</p>
                     </div></div></div>
                   </div>
@@ -3768,7 +4023,8 @@ view!:
                   </div>
                 </div></div></div>
               </div>
-            </section>
+            </div>
+          </section>
           <section class="hub-sheet" data-spaces-sheet aria-label="your spaces">
             <div class="hub-sr" role="status" aria-live="polite" data-hub-live></div>
             <!-- Tonk's line and, under it, the new space row. One
@@ -3777,22 +4033,23 @@ view!:
                  stays at the top while the sheet scrolls. -->
             <space-create data-inline>
               <div class="hub-line">
-                <!-- After a change, the receipt takes the name's place: what
-                     changed and by whom (`hub-discover` receipt). -->
-                <div class="hub-line-l"><h2 class="hub-line-name" tabindex="-1" data-spaces-line>spaces <span class="hub-count" data-space-count></span></h2><span class="hub-receipt" tabindex="-1" data-hub-receipt hidden></span> <button class="hub-btn" type="button" data-hub-undo data-wait="undoing" hidden>undo</button></div>
-                <hub-preferences><select class="hub-btn" aria-label="sort spaces" data-space-sort>
+                <h2 class="hub-line-name" tabindex="-1" data-spaces-line>Spaces <span class="hub-count" data-space-count></span></h2>
+                <input class="hub-search" type="search" placeholder="Find a space" aria-label="Find a space" data-space-search>
+                <hub-preferences><select class="hub-btn" aria-label="sort spaces" data-space-sort disabled>
                   <option value="name">alphabetical</option><option value="recent">recently opened</option>
                 </select></hub-preferences>
                 <button class="hub-btn hub-btn--main" type="button" data-new-space data-space-create-open>new space</button>
+                <div class="hub-line-l hub-result"><span class="hub-receipt" tabindex="-1" data-hub-receipt hidden></span> <button class="hub-btn" type="button" data-hub-undo data-wait="undoing" hidden>undo</button></div>
               </div>
               <form class="hub-new" data-space-create-form novalidate hidden>
                 <label for="new-space-name">name</label>
                 <div><input id="new-space-name" name="name" type="text" maxlength="100" autocomplete="off" spellcheck="false"
                   placeholder="space name" aria-describedby="new-space-error"><p class="hub-err" id="new-space-error" data-space-create-error role="alert"></p></div>
                 <input type="hidden" name="open" value="false">
-                <div class="hub-new-acts"><button class="hub-btn" type="button" data-space-create-cancel>not now</button><button class="hub-btn hub-btn--main" type="submit" data-space-create-submit data-wait="making">make space</button></div>
+                <div class="hub-new-acts"><button class="hub-btn" type="button" data-space-create-cancel>not now</button><button class="hub-btn hub-btn--main" type="submit" data-space-create-submit data-wait="Creating…">make space</button></div>
               </form>
             </space-create>
+            <div class="hub-empty" data-no-spaces role="status" hidden>No spaces match your search.</div>
             <aside class="hub-ask" data-transferred hidden>
               <p role="status"></p><div class="hub-ask-acts"><button type="button" class="hub-btn">done</button></div>
             </aside>
@@ -3814,13 +4071,6 @@ view!:
               <div slot="offline" class="hub-empty hub-failed"><p>Your spaces didn’t load. Check your connection and try again.</p><button class="hub-btn hub-btn--main" type="button" data-spaces-retry>try again</button></div>
             </tonk-display>
           </section>
-          <!-- The agents this account approved, each with the spaces it
-               can reach. The tab shows only once there is one. -->
-          <section class="contacts-collection" aria-label="your agents">
-            <p class="space-create-help" data-contacts-status role="status" aria-live="polite"></p>
-            <div class="contact-list" data-contacts-list></div>
-          </section>
-          <style data-agent-spaces></style>
         </hub-discover>
         <section class="settings chrome" data-settings-view>
             <a class="settings-back" href="/" data-return-spaces>‹ back to spaces</a>
@@ -3839,13 +4089,26 @@ view!:
                       <div class="hub-line-l"><h2 class="hub-line-name" tabindex="-1" data-account-line>account settings</h2><span class="hub-receipt" tabindex="-1" data-account-receipt hidden></span> <button class="hub-btn" type="button" data-account-retry hidden>try again</button></div>
                       <a class="hub-btn" href="/" data-return-spaces data-account-close>close</a>
                     </div>
+                    <div class="hub-sections" role="group" aria-label="Account settings">
+                      <button type="button" class="hub-btn" data-account-tab="account" aria-pressed="true">Account</button>
+                      <button type="button" class="hub-btn" data-account-tab="agents" aria-pressed="false">Connected agents</button>
+                    </div>
+                    <section data-hosted-agents hidden>
+                      <p class="hub-note" role="status" data-contacts-status>Loading agents…</p>
+                      <div class="agent-browser" hidden>
+                        <div><input type="search" class="hub-search" data-agent-search placeholder="Find an agent" aria-label="Find an agent">
+                          <div data-agent-index></div>
+                        </div>
+                        <div data-contacts-list></div>
+                      </div>
+                    </section>
                     <div class="hub-account">
                     <tonk-display model="tonk:account/registered" view="settings"></tonk-display>
                     <section class="hub-sec" aria-labelledby="sec-conn" data-agent-connections hidden>
-                      <div class="hub-sec-h"><h3 id="sec-conn">connections</h3></div>
+                      <div class="hub-sec-h"><h3 id="sec-conn">Tools connected by link</h3></div>
                       <p class="hub-note" data-connections-status role="status" aria-live="polite" hidden></p>
                       <ul class="hub-items" data-connections-list></ul>
-                      <p class="hub-note" data-connections-note>Remove a connection to revoke its access.</p>
+                      <p class="hub-note" data-connections-note>Each link gives a tool access to one space. Removing it revokes access for every installation using that link.</p>
                     </section>
                     <section class="hub-sec" aria-labelledby="sec-device">
                       <div class="hub-sec-h"><h3 id="sec-device">this device</h3><button class="hub-btn" type="button" data-sign-out-open>sign out on this device</button></div>
@@ -3982,10 +4245,10 @@ view!:
                     <div class="fabb-actions" data-agent-panel="agent"><button type="button" data-agent-deny>don’t allow</button><button type="button" data-agent-next disabled>choose spaces</button></div>
                     <div class="fabb-request" data-agent-panel="spaces" hidden>
                       <ul class="fabb-reach" data-agent-spaces aria-label="your spaces"><li class="fabb-reach-message">loading your spaces…</li></ul>
-                      <p class="fabb-note"><span data-agent-share-help hidden>Share lets the agent make passlinks. </span>The agent can read and write in its own space. Access lasts 90 days.</p>
+                      <p class="fabb-note" data-agent-summary aria-live="polite"></p>
+                      <p class="fabb-note"><span data-agent-share-help hidden>Share also lets the agent manage members and links. </span>The agent has its own space. New access lasts 90 days. Edits go live immediately.</p>
                       <tonk-message kind="error" heading="passkey cancelled" data-agent-cancelled hidden>You can try again or go back.</tonk-message>
                     </div>
-                    <div class="fabb-actions" data-agent-panel="spaces" hidden><button type="button" data-agent-back>back</button><button type="button" data-agent-approve>connect agent</button></div>
                     <div class="fabb-request" data-agent-panel="working" hidden>
                       <ol class="fabb-steps" aria-label="connection progress">
                         <li data-agent-phase="passkey">checking your passkey</li>
@@ -3996,6 +4259,7 @@ view!:
                       </ol>
                       <p class="fabb-note" data-agent-wait role="status">Keep this page open. It usually takes 10 to 30 seconds.</p>
                     </div>
+                    <div class="fabb-actions" data-agent-actions hidden><button type="button" data-agent-back>back</button><button type="button" data-agent-approve>connect agent</button></div>
                     <tonk-message kind="success" data-agent-panel="done" hidden data-agent-returning>Taking you back to the app.</tonk-message>
                     <tonk-message kind="error" data-agent-panel="error" hidden data-agent-error role="alert"></tonk-message>
                     <div class="fabb-actions" data-agent-panel="error" hidden><button type="button" data-agent-close>close</button></div>
@@ -4895,7 +5159,7 @@ element!: &space-line
         lis += `<li data-step="here">${at(page, ' aria-current="page"')}</li>`;
         if (page.kids?.length) lis += `<li data-step="kids">${step('kids', '<span aria-hidden="true">›</span>', ` aria-label="pages in ${esc(page.name)}"`)}</li>`;
         const role = self.roleWords();
-        return `<div class="tonk-path-line"><nav class="tonk-path-steps" aria-label="where you are"><ol>${lis}</ol></nav>${role ? `<span class="tonk-role">${esc(role)}</span>` : ''}</div>${open ? self.list() : ''}`;
+        return `<div class="tonk-path-line"><nav class="tonk-path-steps" aria-label="where you are"><ol>${lis}</ol></nav>${role ? `<span class="tonk-role">Access · ${esc(role)}</span>` : ''}</div>${open ? self.list() : ''}`;
       }
     # A row: the name goes to the page; a page with subpages has › beside it,
     # which shows them in this same list. The page you're on and the pages on
@@ -6496,21 +6760,6 @@ element!: &hub-row-task
 element!: &space-actions
   description: Controls the actions at the foot of an expanded space row.
   method:
-    # Copy the space's address at once and say so in the item; nothing is
-    # minted, so nothing is waited for. The menu closes after the answer.
-    copy-link: |
-      async (self, button) => {
-        const origin = window.tonk?.context?.origin ?? window.location.origin;
-        const url = `${origin}/space/${button.dataset.space}`;
-        let copied = false;
-        try { await navigator.clipboard.writeText(url); copied = true; } catch (_) {}
-        button.setAttribute('data-copy', copied ? 'copied' : 'failed');
-        clearTimeout(self.__copied);
-        self.__copied = setTimeout(() => {
-          button.removeAttribute('data-copy');
-        }, copied ? 900 : 1800);
-        return { url, copied };
-      }
     validate: |
       (self, event) => {
         const form = event.target;
@@ -6608,8 +6857,6 @@ element!: &space-actions
         self.__wired = true;
         self.addEventListener('submit', event => self.validate(event), true);
         self.addEventListener('click', event => {
-          const copy = event.target?.closest?.('[data-space-copy-link]');
-          if (copy) { self.copyLink(copy); return; }
           const duplicate = event.target?.closest?.('[data-space-duplicate-open]');
           if (duplicate) {
             self.querySelector('[data-space-duplicate]')?.open?.();
@@ -6653,9 +6900,21 @@ element!: &space-access
       (self) => {
         if (!self.__wired) {
           self.__wired = true;
+          self.addEventListener('input', event => {
+            if (!event.target.matches('[data-member-search]')) return;
+            self._session.search = event.target.value;
+            self.filterMembers();
+          });
+          self.addEventListener('submit', event => {
+            if (!event.target.matches('[data-email-invite]')) return;
+            event.preventDefault();
+            self.act('send-invite');
+          });
           self.addEventListener('click', event => {
-            const action = event.target.closest('[data-access]')?.dataset.access;
-            if (action && !self._busy) self.act(action);
+            const button = event.target.closest('[data-access]');
+            if (!button || self._busy) return;
+            if (button.dataset.member) self._session.target = button.dataset.member;
+            self.act(button.dataset.access);
           });
         }
         if (self.closest('.hub-row')?.hasAttribute('data-open')) self.expandRow(true);
@@ -6677,10 +6936,17 @@ element!: &space-access
       (self, open) => {
         if (open && self._session?.subject === self.dataset.space) return;
         self._session = null;
+        self._switch = false;
         self._busy = false;
         self.replaceChildren();
         if (!open || !self.dataset.space) return;
         const links = self.closest('.hub-row').querySelector('space-links');
+        // The two elements can upgrade in either order on first paint.
+        // space-links resumes an open row when its methods are installed.
+        if (!links?.api || !links.esc) {
+          self.innerHTML = '<p class="hub-note" role="status">Loading…</p>';
+          return;
+        }
         const subject = self.dataset.space;
         const base = '/api/repository/' + encodeURIComponent(subject);
         const api = (path, body) => links.api(path, body);
@@ -6704,57 +6970,161 @@ element!: &space-access
           }, { this: subject }))[0]?.fields,
           role: () => api(base + '/invite')
         };
+        self.innerHTML = '<p class="hub-note" role="status">Loading…</p>';
         self.act('refresh');
       }
+    show-section: |
+      (self) => {
+        const s = self._session;
+        if (!s || self._busy) return;
+        self.act(self.dataset.section === 'members' ? 'people' : 'close');
+      }
     roster: |
-      async (self, session) => {
-        const [members, provenance, agents] = await Promise.all([
+      async (self, active, session = active) => {
+        // A recipient can join while this Hub is open. Read their latest roster claims,
+        // falling back to the local replica when the service is slow or offline.
+        session.stale = false;
+        if (!session.local) {
+          try {
+            const origin = window.tonk.context.origin;
+            const response = await fetch(origin + '/api/repository/' + encodeURIComponent(session.subject) + '/branch/main/sync/pull',
+              {method:'POST', headers:{'content-type':'application/json'}, body:'{}', signal:AbortSignal.timeout(4000)});
+            session.stale = !response.ok;
+          } catch (_) { session.stale = true; }
+          if (active !== self._session) return;
+        }
+        const [members, provenance, tools, agents, identity, invites] = await Promise.all([
           session.query({
             member: ['xyz.tonk.membership/member', 'Entity'],
             name: ['xyz.tonk.membership/name', 'Text', true],
             role: ['xyz.tonk.membership/role', 'Entity', true],
             invitation: ['xyz.tonk.membership/invitation', 'Entity', true]
           }),
-          session.query({ inviter: ['xyz.tonk.invitation/inviter', 'Entity'] }),
-          session.api('/api/account/connections').catch(() => null)
+          session.query({ inviter: ['xyz.tonk.invitation/inviter', 'Entity'] }).catch(() => []),
+          session.api('/api/account/connections').catch(() => null),
+          session.api('/api/agents').catch(() => null),
+          session.api('/api/identity/root').catch(() => null),
+          session.admin ? session.api('/api/repository/' + encodeURIComponent(session.subject) + '/invites').catch(() => []) : []
         ]);
+        const scoped = invites.filter(invite => invite.kind === 'scoped' && invite.status === 'active');
+        session.hasScoped = scoped.length > 0;
+        // The recipient pushes the membership on a later sync tick. Retry
+        // only unmatched scoped invitations, never poll a settled directory.
+        session.pendingJoin = scoped.some(invite =>
+          !members.some(row => row.fields.invitation === invite.invitation));
+        if (session === active && session.pendingJoin && !session.local) {
+          const idle = () => self._session === session && session.recheck === retry &&
+            !self._busy && session.panel === 'people' && self.dataset.section === 'members' &&
+            !session.search && !self.contains(document.activeElement);
+          const retry = async (delay = 3000) => {
+            if (!idle()) return;
+            const refreshed = {...session};
+            try { await self.roster(session, refreshed); } catch (_) { refreshed.stale = true; }
+            if (!idle()) return;
+            if (!refreshed.stale) {
+              const changed = session.stale || JSON.stringify(session.members) !== JSON.stringify(refreshed.members);
+              session.members = refreshed.members;
+              session.stale = false;
+              if (changed) self.draw();
+              if (!refreshed.pendingJoin) return;
+            }
+            if (delay < 24000) setTimeout(() => retry(delay * 2), delay * 2);
+          };
+          session.recheck = retry;
+          setTimeout(retry, 3000);
+        }
+        session.account = identity?.rootDid;
         const inviters = new Map(provenance.map(row => [row.this, row.fields.inviter]));
         session.members = members.map(({fields: m}) => ({
           id: m.member, name: m.name || m.member, parent: inviters.get(m.invitation),
-          role: m.role === 'tonk:founder' ? 'owner' : m.role?.replace(/^tonk:/, '') || ''
-        }));
-        session.agents = agents?.filter(a => a.subject === session.subject && ['active','partial'].includes(a.status));
-        session.zoom = 1;
+          role: ({'tonk:founder':'Owner','tonk:admin':'Share'})[m.role] || 'Member'
+        })).sort((a,b) => Number(b.id === session.account) - Number(a.id === session.account) || a.name.localeCompare(b.name));
+        session.agents = [];
+        session.incomplete = !tools || !agents;
+        for (const agent of agents || []) {
+          const grant = agent.spaces.find(item => item.subject === session.subject || item.key === session.subject);
+          if (grant) session.agents.push({name:agent.name || 'Unnamed agent', role:grant.access});
+        }
+        for (const tool of tools || []) {
+          if (tool.subject === session.subject && ['active','partial'].includes(tool.status))
+            session.agents.push({name:tool.label || 'Connected tool',role:'Tool'});
+        }
       }
-    graph: |
-      (self, members, zoom) => {
-        const esc = text => self._session.links.esc(text);
-        const nodes = new Map(members.map(member => [member.id, member]));
-        const layers = [];
-        for (const node of nodes.values()) {
-          const seen = new Set([node.id]);
-          let parent = nodes.get(node.parent);
-          while (parent && !seen.has(parent.id)) {
-            seen.add(parent.id);
-            parent = nodes.get(parent.parent);
+    filter-members: |
+      (self) => {
+        const query = (self._session.search || '').toLocaleLowerCase().trim();
+        let visible = 0;
+        for (const row of self.querySelectorAll('[data-member-row]')) {
+          row.hidden = !row.dataset.memberRow.toLocaleLowerCase().includes(query);
+          if (!row.hidden) visible++;
+        }
+        const empty = self.querySelector('[data-no-members]');
+        if (empty) empty.hidden = visible > 0;
+      }
+    send-invite: |
+      async (self, s) => {
+        const email = self.querySelector('[name=email]').value.trim();
+        if (!s.account || !s.canInvite || self.gate()) throw new Error();
+        if (email !== s.email) {
+          s.email = email;
+          s.id = Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2,'0')).join('');
+        }
+        const { active: branch } = await s.api('/api/profiles');
+        if (!branch || self._session !== s) throw new Error();
+        const base = '/api/repository/profile:tonk/branch/' + encodeURIComponent(branch);
+        const request = 'request:' + crypto.randomUUID();
+        const field = (the, as) => ({ the, as, cardinality:'one' });
+        const fields = Object.fromEntries(['id','email','account','space'].map(key =>
+          [key,field('xyz.tonk.send-email-invitation/' + key, ['id','email'].includes(key) ? 'Text' : 'Entity')]));
+        self.draw();
+        await s.api(base + '/transact', {claims:[{op:'assert',application:{
+          predicate:{kind:'transient',concept:{with:fields}},
+          parameters:{this:request,id:s.id,email,account:s.account,space:s.subject}
+        }}]});
+        const deadline = Date.now() + 60000;
+        while (s === self._session && Date.now() < deadline) {
+          const result = await s.api(base + '/query', {
+            predicate:{with:{state:field('xyz.tonk.email-invitation-status/state','Text'), message:field('xyz.tonk.email-invitation-status/message','Text')}},
+            terms:{this:request,state:{'?':{name:'state'}},message:{'?':{name:'message'}}}
+          });
+          const outcome = result[0]?.fields;
+          if (outcome?.state === 'sent') {
+            s.links._rows = null;
+            s.message = 'Invitation sent to ' + email + '. They’ll appear here when they join.';
+            s.panel = 'people';
+            s.email = '';
+            return;
           }
-          const depth = parent ? 0 : seen.size - 1;
-          (layers[depth] ??= []).push(node);
+          if (outcome?.state === 'failed') {
+            s.refusal = outcome.message;
+            throw new Error();
+          }
+          await new Promise(resolve => setTimeout(resolve, 500));
         }
-        const width = Math.max(1, ...layers.map(layer => layer.length)) * 160;
-        layers.forEach((layer, level) => layer.forEach((node, i) => {
-          node.x = width * (i + .5) / layer.length;
-          node.y = 24 + level * 66;
-        }));
-        let lines = '', labels = '';
-        for (const node of nodes.values()) {
-          const {x, y, name, role} = node;
-          const parent = nodes.get(node.parent);
-          if (parent && parent.y < y) lines += `<path opacity=".4" stroke="currentColor" fill="none" d="M${parent.x} ${parent.y+12}V${y-33}H${x}V${y-14}"/>`;
-          const label = name.length > 19 ? name.slice(0,18) + '…' : name;
-          labels += `<text x="${x}" y="${y}" fill="currentColor" text-anchor="middle"><title>${esc(name)} · ${esc(role)}</title>${esc(label)}</text>`;
+        throw new Error();
+      }
+    remove-member: |
+      async (self, s) => {
+        const target = s.members.find(m => m.id === s.target);
+        if (!s.admin || !s.account || !target || target.id === s.account || target.role === 'Owner') return;
+        s.message = 'Removing access…';
+        self.draw();
+        await s.api('/api/repository/' + encodeURIComponent(s.subject) + '/branch/main/transact', {
+          claims:[{op:'assert',application:{predicate:{kind:'transient',concept:{with:{
+            member:{the:'xyz.tonk.command.expel-member/member',as:'Entity',cardinality:'one'}
+          }}},parameters:{this:'request:' + crypto.randomUUID(),member:target.id}}}]
+        });
+        for (let attempt=0; attempt<30 && self._session === s; attempt++) {
+          const remaining = await s.query({member:['xyz.tonk.membership/member','Entity']},{member:target.id});
+          if (!remaining.length) {
+            await self.roster(s);
+            s.message = target.name + ' left the roster. Access changes may take a moment.';
+            s.panel = 'people';
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve,500));
         }
-        return `<div class="access-map"><svg role="img" aria-label="Member invitations" style="width:${zoom*100}%" viewBox="0 0 ${width} ${Math.max(1,layers.length)*66}">${lines}${labels}</svg></div>`;
+        throw new Error();
       }
     dispatch: |
       async (self, session, verb) => {
@@ -6869,6 +7239,7 @@ element!: &space-access
         const s = self._session;
         if (!s || self._busy) return;
         self._busy = true;
+        s.recheck = null;
         s.message = '';
         s.refusal = '';
         self.setAttribute('aria-busy', 'true');
@@ -6877,14 +7248,16 @@ element!: &space-access
             const [remote, published, role] = await Promise.all([s.remote(), s.published(), s.role()]);
             if (s !== self._session) return;
             Object.assign(s, { local: !remote, public: published, admin: role === 'admin', canInvite: role === 'admin' || role === 'write', ready: true });
-            action = self._requested || 'close';
+            action = self._requested || (self.dataset.section === 'members' ? 'people' : 'close');
             self._requested = null;
           }
           if (action === 'share') {
             s.links.querySelector('[data-link-new]')?.click();
             action = 'close';
           }
-          if (action === 'signup') {
+          if (action === 'send-invite') await self.sendInvite(s);
+          else if (action === 'remove-member') await self.removeMember(s);
+          else if (action === 'signup') {
             document.querySelector('account-settings').link('needs-account');
           } else if (action === 'send') {
             document.querySelector('resend-activation').request();
@@ -6910,13 +7283,16 @@ element!: &space-access
             await navigator.clipboard.writeText(action === 'copy' ? s.invite.link : s.invite.prompt);
             s.copied = true;
             s.message = 'Copied';
-          } else if (['in','out','fit'].includes(action)) {
-            s.zoom = action === 'fit' ? 1 : Math.min(5, Math.max(.5, s.zoom + (action === 'in' ? .5 : -.5)));
           } else {
             s.invite = null;
             s.copied = false;
             s.panel = action === 'close' ? '' : action;
-            if (action === 'people') await self.roster(s);
+            if (action === 'people' || action === 'agents') {
+              if (s.list !== action) s.search = '';
+              s.list = action;
+              if (!s.members || action === 'people') await self.roster(s);
+            }
+            if (action === 'invite') s.panel = self.gate() || 'invite';
             if (['account','local','tool','public'].includes(action)) {
               s.panel = self.gate() || ((action === 'tool' && s.canInvite) || (action === 'public' && s.admin) ? action : '');
             }
@@ -6925,14 +7301,54 @@ element!: &space-access
           if ((action === 'copy' || action === 'prompt') && !s.copied) self._watch?.pending.delete(s.invite?.receipt);
           s.message = ['copy','prompt'].includes(action) ? 'Couldn’t copy. Check clipboard access.' : s.refusal ||
             'Couldn’t confirm the result. Check your connection and try again.';
-          if (action === 'people') s.panel = '';
+          if (action === 'people') s.members = null;
         } finally {
           if (s === self._session) {
             self._busy = false;
             self.removeAttribute('aria-busy');
-            self.draw();
+            if (self._switch && s.ready) {
+              self._switch = false;
+              self.showSection();
+            } else self.draw();
           }
         }
+      }
+    directory: |
+      (self, s, button, ask) => {
+        const esc = value => s.links.esc(value);
+        if (!s.members) return s.message ? button('people','Retry') : '<p class="hub-note">Loading members…</p>';
+        const back = button('people','Cancel');
+        if (s.panel === 'invite') return `<form data-email-invite class="hub-ask">
+          <label>Email address<input required type="email" name="email" autocomplete="email" class="hub-search" value="${esc(s.email)}"></label>
+          <p>They can read and edit ${esc(self.dataset.name)} after accepting.</p>
+          <div class="hub-ask-acts">${back}<button type="submit" class="hub-btn hub-btn--main" ${self._busy ? 'disabled aria-busy="true"' : ''}>${self._busy ? 'Sending…' : 'Send invitation'}</button></div></form>`;
+        if (s.panel === 'remove') {
+          const selected = s.members.find(m => m.id === s.target);
+          const affected = new Set([selected.id]);
+          for (const id of affected) for (const m of s.members) if (m.parent === id) affected.add(m.id);
+          const names = s.members.filter(m => m !== selected && affected.has(m.id)).map(m => esc(m.name));
+          return ask(`Remove ${esc(selected.name)} from ${esc(self.dataset.name)}? ` +
+            (names.length ? 'People invited through them may also lose access.' : 'Other people may depend on this access.') +
+            ' Other grants or active links may still let them in. Downloaded copies remain.' +
+            (names.length ? '<span class="hub-directory">' + names.join(', ') + '</span>' : ''),
+            back + button('remove-member','Remove access',true));
+        }
+        const agents = s.list === 'agents';
+        const list = agents ? s.agents : s.members;
+        const segment = (key,label) => `<button type="button" class="hub-btn" data-access="${key}" aria-pressed="${s.list === key}">${label}</button>`;
+        const placeholder = agents ? 'Find an agent' : 'Find a member';
+        return `<div class="hub-segments">${segment('people','People ' + s.members.length)}${segment('agents',s.incomplete ? 'Agents' : 'Agents ' + s.agents.length)}
+          ${!agents && s.canInvite && s.account && !self.gate() ? button('invite','Invite',true) : ''}</div>
+          <input class="hub-search" data-member-search type="search" aria-label="${placeholder}" placeholder="${placeholder}" value="${esc(s.search)}">
+          ${!agents && s.stale ? '<p class="hub-note">Couldn’t sync. This member list may be out of date.</p>' : ''}
+          ${!agents && s.admin && s.hasScoped ? '<p class="hub-note">Sharing also lists account invitations. An invitation alone doesn’t confirm membership.</p>' : ''}
+          ${agents && s.incomplete ? '<p class="hub-note">Some connections couldn’t be loaded.</p>' : ''}
+          <div class="hub-directory">${list.map(m => `<div class="access-row" data-member-row="${esc(m.name)}">
+            <span><span class="hub-initial" aria-hidden="true">${esc(Array.from(m.name)[0]?.toUpperCase())}</span>${esc(m.name)}${m.id && m.id === s.account ? ' (you)' : ''}</span>
+            <span>${esc(m.role)}</span>
+            ${!agents && s.admin && s.account && m.id !== s.account && m.role !== 'Owner' ? `<button class="hub-btn" type="button" data-access="remove" data-member="${esc(m.id)}" aria-label="Remove ${esc(m.name)}">Remove…</button>` : ''}
+          </div>`).join('')}
+          <p class="hub-note" data-no-members hidden>${list.length ? 'No matches.' : agents ? 'No agents listed for this space.' : 'No members listed.'}</p></div>`;
       }
     draw: |
       (self) => {
@@ -6944,11 +7360,13 @@ element!: &space-access
         const ask = (copy, buttons) => `<div class="hub-ask"><p>${copy}</p><div class="hub-ask-acts">${buttons}</div></div>`;
         const cancel = button('close','not now');
         let html = '';
-        if (s.ready) {
+        if (self.dataset.section === 'members' && s.ready) {
+          html = self.directory(s, button, ask);
+        } else if (s.ready) {
           const access = s.local ? button('local','connect this space') :
             s.admin ? button('public', s.public ? 'stop publishing' : 'publish') : '';
           html = row(s.local ? 'only on this browser' : s.public ? 'anyone can read' : 'private',
-            access + button('people','people') + (!s.local && s.canInvite ? button('tool','connect a tool') : ''));
+            access + (!s.local && s.canInvite ? button('tool','connect a tool') : ''));
           if (s.panel === 'public') html += s.public
             ? ask(`Stop publishing ${name}? People with their own access can still open the space.`, button('close','keep public') + button('unpublish','stop publishing',true))
             : ask(`Publish ${name}? Anyone with the address will be able to read the whole space, including pages you add later.`, button('close','keep private') + button('publish','publish space',true));
@@ -6957,21 +7375,170 @@ element!: &space-access
           if (s.panel === 'email') html += ask('Open the confirmation link in your email, then come back here.', cancel + button('send','send again') + button('check','check confirmation',true));
           if (s.panel === 'tool') html += ask(`Make a private link for a tool? It will be able to read and change ${name}. You can remove it in agent connections.`, cancel + button('agent-handoff',s.message && !self._busy ? 'try again' : 'make tool link',true));
           if (s.panel === 'ready') html += ask(`Anyone with this link can read and change ${name} until it expires or you revoke it. Keep it private.`, button('close','done') + button('copy','copy link') + button('prompt','copy prompt',true));
-          if (s.panel === 'people' || s.panel === 'graph') {
-            const graph = s.panel === 'graph';
-            const count = s.members.length;
-            const agents = s.agents ? s.agents.length + (s.agents.length === 1 ? ' agent' : ' agents') : 'agents unavailable';
-            html += row(`${count} ${count === 1 ? 'person' : 'people'} · ${agents}`,
-              (graph ? button('people','list') : button('graph','show graph')) + button('close','close'));
-            if (graph) html += self.graph(s.members,s.zoom) + row('invitations',button('out','−') + button('in','+') + button('fit','fit'));
-            else for (const m of s.members) html += row(esc(m.name), esc(m.role));
-            for (const a of s.agents || []) html += row(esc(a.label || 'an agent'), esc((a.installations || []).map(i => i.name).join(', ')));
-          }
         }
         if (s.message) html += row(`<span role="status">${esc(s.message)}</span>`, s.ready ? '' : button('refresh','try again'));
         self.innerHTML = html;
+        self.filterMembers();
+        self.closest('.hub-row')?.querySelector('personal-link')?.refreshLink?.();
+        if (!self._busy && s.panel === 'invite') self.querySelector('[name=email]')?.focus();
       }
 
+
+# The bearer URL stays in memory. The worker signs each operation using
+# the active account and publishes the result only in the profile overlay.
+element!: &personal-link
+  description: One reusable request link per inviter and space.
+  method:
+    connected: |
+      (self) => {
+        if (!self._wired) {
+          self._wired = true;
+          self.addEventListener('click', async event => {
+            const action = event.target.closest('[data-personal]')?.dataset.personal;
+            const state = self._state;
+            if (!action || !state || state.busy) return;
+            if (action === 'copy') {
+              try {
+                await navigator.clipboard.writeText(state.data.url);
+                self.notice('Copied');
+              } catch (_) { self.notice('Couldn’t copy. Allow clipboard access and try again.'); }
+            } else if (action === 'read' || action === 'write') {
+              self.updateLink({create:action === 'read' ? 'Read' : 'Write'});
+            } else if (action === 'confirm') {
+              self.updateLink({rotate:state.data.generation});
+            } else if (action === 'retry') {
+              self.updateLink('inspect');
+            } else {
+              state.panel = action === 'cancel' ? '' : action;
+              self.paint();
+              self.querySelector('[data-personal]')?.focus();
+            }
+          });
+        }
+        self.refreshLink();
+      }
+    disconnected: |
+      (self) => { clearTimeout(self._timer); self._state = null; }
+    refresh-link: |
+      (self) => {
+        const row = self.closest('.hub-row');
+        const access = row?.querySelector('space-access');
+        const s = access?._session;
+        const show = !!(row?.hasAttribute('data-open') && access.dataset.section === 'sharing' &&
+          s?.ready && s.canInvite && !access.gate() && !s.panel);
+        self.hidden = !show;
+        if (!show) {
+          clearTimeout(self._timer);
+          self._state = null;
+          self.replaceChildren();
+          return;
+        }
+        if (self._state?.session === s) return;
+        self._state = {session:s};
+        self.updateLink('inspect');
+      }
+    notice: |
+      (self, message) => {
+        const note = self.querySelector('[role=status]');
+        if (note) note.textContent = message;
+      }
+    update-link: |
+      async (self, action) => {
+        const state = self._state;
+        if (!state || state.busy) return;
+        const background = action === 'sync';
+        if (background && (state.panel || document.hidden)) { self.schedule(); return; }
+        state.busy = true;
+        clearTimeout(self._timer);
+        // A pending admission may change the reviewed counts. Do not show
+        // a confirmation against a snapshot that is being replaced.
+        if (background) {
+          for (const button of self.querySelectorAll('[data-personal]')) button.disabled = true;
+          if (state.data.pending) self.notice('Confirming access…');
+        } else {
+          state.panel = '';
+          self.innerHTML = '<p class="hub-note" role="status">Checking your invite link…</p>';
+          if (action.rotate) self.notice('Finishing outstanding requests and replacing the link…');
+        }
+        try {
+          const api = state.session.api;
+          const account = state.session.account || (await api('/api/identity/root')).rootDid;
+          const {active} = await api('/api/profiles');
+          if (!active || !account) throw new Error();
+          if (self._state !== state) return;
+          const base = '/api/repository/profile:tonk/branch/' + encodeURIComponent(active);
+          const id = 'request:' + crypto.randomUUID();
+          const field = (name, as='Text') => ({the:'xyz.tonk.personal-invite/'+name,as,cardinality:'one'});
+          const request = JSON.stringify({op:'manage',space:state.session.subject,action});
+          await api(base+'/transact',{claims:[{op:'assert',application:{
+            predicate:{kind:'transient',concept:{with:{request:field('request'),account:field('account','Entity')}}},
+            parameters:{this:id,request,account}
+          }}]});
+          for (let i=0;i<120 && self._state === state;i++) {
+            const rows = await api(base+'/query',{predicate:{with:{answer:field('answer')}},
+              terms:{this:id,answer:{'?':{name:'answer'}}}});
+            if (!rows.length) { await new Promise(resolve=>setTimeout(resolve,500)); continue; }
+            if (self._state !== state) return;
+            const data = JSON.parse(rows[0].fields.answer);
+            if (data.state === 'error') throw Object.assign(new Error(), {status:data.status});
+            const changed = JSON.stringify(state.data) !== JSON.stringify(data);
+            state.data = data;
+            if (!background || changed) self.paint();
+            if (action.rotate) self.notice('Link replaced. Copy the new link to share it.');
+            else if (action.create) self.notice('Your link is ready.');
+            return;
+          }
+          throw new Error();
+        } catch (error) {
+          if (self._state !== state) return;
+          state.data = null;
+          self.paint();
+          self.notice(error.status === 403 ? 'This account can’t manage this link.' :
+            'Couldn’t confirm link status. Check again before sharing.');
+        } finally {
+          state.busy = false;
+          if (self._state === state) {
+            for (const button of self.querySelectorAll('[data-personal]')) button.disabled = false;
+            self.schedule();
+          }
+        }
+      }
+    schedule: |
+      (self) => {
+        clearTimeout(self._timer);
+        const data = self._state?.data;
+        if (data?.url && !data.frozen) self._timer = setTimeout(()=>self.updateLink('sync'),data.pending ? 100 : 10000);
+      }
+    paint: |
+      (self) => {
+        const {data,panel} = self._state;
+        const button = (key,name,main=false) => '<button type="button" class="hub-btn'+(main?' hub-btn--main':'')+'" data-personal="'+key+'">'+name+'</button>';
+        let detail = 'Anyone with your link can request access. Keep Sharing open to let people in automatically.';
+        let actions = button('retry','Check again');
+        if (data?.state === 'empty') {
+          if (panel === 'choose') {
+            detail = 'Choose what people can do when they join. This permission applies to everyone using your link.';
+            actions = button('cancel','Cancel') + button('read','Read only') + button('write','Read and edit');
+          } else actions = button('choose','Create link',true);
+        } else if (data?.state === 'ready') {
+          const role = data.scope === 'Read' ? 'Read only' : 'Read and edit';
+          const expiry = data.expires ? ' · Until '+new Date(data.expires*1000).toLocaleDateString() : '';
+          detail = role + expiry + ' · ' + data.pending + ' waiting · ' + data.issued + (data.issued === 1 ? ' grant issued.' : ' grants issued.') + ' Keep Sharing open to let people in automatically.';
+          if (data.declined) detail += ' Unable to confirm ' + data.declined + ' requests.';
+          actions = button('rotate','Replace link') + button('copy','Copy link',true);
+          if (data.frozen || panel === 'rotate') {
+            detail = (data.frozen ? 'New requests are paused. Finish replacing your link.' : 'Replace your link? The old link will stop accepting requests.') +
+              ' Eligible requests already received will be granted first. Existing members keep their access.';
+            actions = (data.frozen ? '' : button('cancel','Cancel')) + button('confirm',data.frozen?'Resume replacement':'Replace link',true);
+          } else if (!data.url) {
+            detail = 'This link has expired.';
+            actions = '';
+          }
+        }
+        self.innerHTML = '<div class="access-row"><strong>Your invite link</strong><div>'+actions+'</div></div>'+
+          '<p class="hub-note" data-personal-detail></p><p class="hub-note" role="status"></p>';
+        self.querySelector('[data-personal-detail]').textContent = detail;
+      }
 
 # A space's links, in its open hub row: what the worker records for the
 # space (`/invites`), who joined through each (the roster's
@@ -7088,7 +7655,7 @@ element!: &space-links
           if (invite.kind === 'scoped') {
             const named = roster.find((m) => m.member === invite.recipientRoot)?.name?.trim();
             const used = usedBy(invite);
-            rows.push({ kind: 'scoped', target: invite.targetCid, who: named || (used?.length === 1 ? used[0] : 'one person'), used });
+            rows.push({ kind: 'scoped', target: invite.targetCid, who: named || (used?.length === 1 ? used[0] : 'account …' + String(invite.recipientRoot).slice(-8)), used });
           } else {
             rows.push({ kind: 'open', default: invite.isDefault === true, target: invite.targetCid, role: invite.role ?? 'write', until: invite.expiresAt, used: usedBy(invite) });
           }
@@ -7107,7 +7674,7 @@ element!: &space-links
     # What a row's link is called, for its buttons and its failures.
     link-name: |
       (self, row) => row.kind === 'agent' ? 'agent link'
-        : row.kind === 'scoped' ? `passlink for ${row.who}`
+        : row.kind === 'scoped' ? `invitation for ${row.who}`
         : row.default ? 'default passlink' : 'passlink'
     # A passlink is a key: the row shows its address and the start of the
     # key only. Shown whole (after a copy that failed), it is cut to fit and
@@ -7138,7 +7705,7 @@ element!: &space-links
         const dates = [0, 1, 7, 30].map(days => option(days, days ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(Date.now() + days * 86400000)) : 'never', self._linkDays === days));
         return `<form class="hub-linkform" aria-label="new link">
           <div class="hub-lf-row"><span class="hub-lf-label">type</span><div class="hub-opts" role="radiogroup" aria-label="link type">
-            ${self._shareRole ? radio('kind', 'pass', 'passlink', 'gives access', !view) : ''}${radio('kind', 'view', 'view', 'shows one view', view)}</div></div>
+            ${self._shareRole ? radio('kind', 'pass', 'Legacy passlink', 'removal can end member access', !view) : ''}${radio('kind', 'view', 'view', 'shows one view', view)}</div></div>
           ${view ? `<div class="hub-lf-row"><label class="hub-lf-label" for="${id}-view">shows</label><select id="${id}-view" name="view">${(self._views ?? []).map(item => option(item.path, item.name, item.path === self._linkView)).join('')}</select></div>`
           : `<div class="hub-lf-row"><span class="hub-lf-label">role</span><div class="hub-opts" role="radiogroup" aria-label="role">${roles.map(r => radio('role', r, self.roleLabel(r), r === 'admin' ? 'full space access, including managing members and links' : '', role === r)).join('')}</div></div>
           <div class="hub-lf-row"><label class="hub-lf-label" for="${id}-exp">expires</label><select id="${id}-exp" name="expires">${dates.join('')}</select></div>`}
@@ -7182,10 +7749,10 @@ element!: &space-links
         const items = (self._rows ?? []).map((row) => {
           const url = made.get(row.target);
           const what = row.kind === 'agent' ? `agent link <span class="hub-bot">bot</span>`
-            : row.kind === 'scoped' ? `passlink for ${esc(row.who)}`
+            : row.kind === 'scoped' ? `invitation for ${esc(row.who)}`
             : `passlink <span class="hub-link-role">${esc(self.roleLabel(row.role ?? 'write'))}</span>${row.default ? ' <span class="hub-tag">default</span>' : ''}`;
           const gives = row.kind === 'agent' ? `${esc(row.who)} can reach this space`
-            : row.kind === 'scoped' ? `only ${esc(row.who)} can join with it` : 'anyone with it can join';
+            : row.kind === 'scoped' ? `only this account can use it` : 'anyone with it can join';
           const until = row.until ? `until ${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(row.until * 1000))}` : '';
           const used = row.used == null ? '' : row.used.length ? `${row.kind === 'agent' ? 'connected' : 'used by'} ${esc(self.names(row.used))}` : 'not used yet';
           const name = `the ${esc(self.linkName(row))}`;
@@ -7206,13 +7773,13 @@ element!: &space-links
         const note = self._failed ? 'This space’s links didn’t load. Close and open it to try again.'
           : !self._rows ? ''
           : !rows.length ? ''
-          : !rows.some((row) => made.has(row.target)) ? 'Only a link made in this tab can be copied. Reset the default passlink, or make a new link, to get one to copy.'
+          : rows.some(row => row.kind === 'open' && !made.has(row.target)) ? 'Only legacy passlinks made in this tab can be copied.'
           : '';
         self.innerHTML = `${items ? `<ul class="hub-links">${items}</ul>` : ''}`
           + (note ? `<p class="hub-note">${note}</p>` : '')
           + `<p class="hub-err" data-links-err role="alert">${esc(self._error ?? '')}</p>`
           + (self._linkKind ? self.linkForm()
-            : '<button type="button" class="hub-btn hub-new-link" data-link-new>new link</button>');
+            : '<button type="button" class="hub-btn hub-new-link" data-link-new>Other link options</button>');
         // A question that just opened comes in; one already open stays put.
         const ask = self.querySelector('.hub-ask');
         if (ask && self._entering) ask.classList.add('hub-enter');
@@ -7226,10 +7793,19 @@ element!: &space-links
       (self, row) => {
         const name = self.esc(self.dataset.name || 'this space');
         let [sentence, safe, yes, main] = self._ask.what === 'reset'
-          ? [`Reset the default passlink of ${name}? Anyone holding the old one can’t join with it any more. People already in the space stay in.`, 'keep the link', 'reset passlink', true]
+          ? [`Reset the default passlink of ${name}? Anyone holding the old one can’t join with it any more. People who rely on the old link will lose sync. They keep downloaded copies. The change may take a moment.`, 'keep the link', 'reset passlink', true]
           : row.kind === 'agent'
-            ? [`Remove the agent link? ${self.esc(row.who)} loses its access to ${name} at once.`, 'keep the link', 'remove link', false]
-            : [`Remove this passlink? Anyone holding it can’t join ${name} with it any more. People already in the space stay in.`, 'keep the link', 'remove link', false];
+            ? [`Remove the agent link? ${self.esc(row.who)} will lose access to ${name}. This may take a moment.`, 'keep the link', 'remove link', false]
+            : [`Remove this passlink? Anyone holding it can’t join ${name} with it any more. People who rely on this link will lose sync. They keep downloaded copies. The change may take a moment.`, 'keep the link', 'remove link', false];
+        if (row.kind === 'scoped') {
+          sentence = 'Revoke the invitation for ' + self.esc(row.who) + '? Anyone relying on this grant will lose sync. Downloaded copies remain.';
+          safe = 'Cancel';
+          yes = 'Revoke invitation';
+        }
+        if (row.kind !== 'agent') {
+          sentence += row.used?.length ? ' Listed as having joined here — ' + self.esc(row.used.join(', ')) + '. Other grants may preserve access.'
+            : ' The full effect on members is unknown.';
+        }
         if (self._ask.failed) { sentence = self.esc(self._ask.failed); yes = 'try again'; }
         return `<div class="hub-ask" role="group" aria-label="${sentence}"><p>${sentence}</p><div class="hub-ask-acts">`
           + `<button type="button" class="hub-btn" data-link-keep>${safe}</button>`
@@ -7276,7 +7852,7 @@ element!: &space-links
         self._error = '';
         let made;
         try {
-          made = await self.mint(null, { role: self._linkRole, ...(self._linkDays ? { expiresAt: Math.floor(Date.now() / 1000) + self._linkDays * 86400 } : {}) });
+          made = await self.mint(null, { isDefault: !self._rows?.some(row => row.default), role: self._linkRole, ...(self._linkDays ? { expiresAt: Math.floor(Date.now() / 1000) + self._linkDays * 86400 } : {}) });
         } catch (error) {
           // The row can predate remote attachment. A cached local disc
           // must never veto a passlink the worker would now accept.
@@ -7294,32 +7870,6 @@ element!: &space-links
         self._focus = made.target ? `[data-link-copy="${made.target}"]` : '[data-link-new]';
         await self.load();
       })
-    # A new space's default link, made right after the space. The remote
-    # can take a moment to attach, so a refusal is tried again for a while;
-    # one that persists is left unsaid (`new link` is there), since a
-    # space with no account cannot have a link.
-    make-default: |
-      async (self) => {
-        for (let tries = 0; tries < 10; tries++) {
-          try {
-            await self.mint(null, { isDefault: true });
-            // Opening the row started a read; wait for it, then read again.
-            while (self._loading) await new Promise((resolve) => setTimeout(resolve, 100));
-            await self.load();
-            self.querySelector('[data-link-copy]')?.focus();
-            return;
-          } catch (_) {
-            await new Promise((resolve) => setTimeout(resolve, 2000));
-            if (!self.isConnected) return;
-          }
-        }
-        await self.load();
-        // Only if focus has not moved on in the meantime.
-        const row = self.closest('.hub-row');
-        if (!document.activeElement || document.activeElement === document.body || row?.contains(document.activeElement)) {
-          self.querySelector('[data-link-new]')?.focus();
-        }
-      }
     # Reset the default: make its replacement, then revoke it. A reset that
     # made the new link but couldn't revoke the old one tries the revoke
     # again, not a second link.
@@ -7411,7 +7961,11 @@ element!: &space-links
         // The actions draw at once, open or not; the links fill in when
         // the row opens.
         if (!self.querySelector('[data-link-new], [data-link-submit]')) self.render();
-        if (self.closest('.hub-row')?.hasAttribute('data-open')) self.opened();
+        const row = self.closest('.hub-row');
+        if (row?.hasAttribute('data-open')) {
+          row.querySelector('space-access')?.expandRow?.(true);
+          if (!self.hidden) self.opened();
+        }
         if (self.__wired) return;
         self.__wired = true;
         // Copying a link shown whole by hand takes the whole link.
@@ -7896,8 +8450,8 @@ element!: &account-settings
         // With none, the note says how one connects.
         const note = self.querySelector('[data-connections-note]');
         const text = list.children.length
-          ? 'Remove a connection to revoke its access.'
-          : 'No agent apps are connected. Add Tonk in your agent app’s settings, then approve the connection.';
+          ? 'Each link gives a tool access to one space. Removing it revokes access for every installation using that link.'
+          : 'No tools connected through a tool link. Use Connect a tool in a space’s Sharing tab to give the Tonk CLI access to that space.';
         if (note && note.textContent !== text) note.textContent = text;
       }
     connection-record: |
@@ -8255,12 +8809,30 @@ element!: &account-settings
       (self, step) => {
         const pane = self.querySelector('[data-agent-approval]');
         if (!pane) return;
-        if (pane.dataset.agentStep !== step) pane.dataset.agentStep = step;
+        if (pane.dataset.agentStep !== step) {
+          pane.dataset.agentStep = step;
+          const working = step === 'working';
+          const actions = pane.querySelector('[data-agent-actions]');
+          if (actions) {
+            actions.hidden = !working && step !== 'spaces';
+            actions.querySelector('[data-agent-back]').hidden = working;
+            const approve = actions.querySelector('[data-agent-approve]');
+            approve.disabled = working;
+            if (working) {
+              approve.setAttribute('aria-busy', 'true');
+              self.text('[data-agent-approve]', 'Connecting…');
+            } else {
+              approve.removeAttribute('aria-busy');
+              if (step === 'spaces') self.agentCount();
+            }
+          }
+        }
         for (const panel of pane.querySelectorAll('[data-agent-panel]')) panel.hidden = panel.dataset.agentPanel !== step;
         const client = self._agentClient ?? 'an app';
         const counter = pane.querySelector('[data-agent-counter]');
         counter.hidden = !['agent', 'spaces'].includes(step);
-        counter.textContent = step === 'spaces' ? '2 of 2' : '1 of 2';
+        // The settings observer calls describe again for every replaced text node.
+        self.text('[data-agent-counter]', step === 'spaces' ? '2 of 2' : '1 of 2');
         const title = {
           agent: `connect ${client}`,
           spaces: `what ${client} can reach`,
@@ -8292,9 +8864,11 @@ element!: &account-settings
           row.dataset.step = index < at ? 'done' : index === at ? 'now' : 'todo';
           if (index === at) row.setAttribute('aria-current', 'step');
           else row.removeAttribute('aria-current');
-          if (row.dataset.agentPhase === 'access') row.textContent =
+          let label;
+          if (row.dataset.agentPhase === 'access') label =
             !reusing && !spaces ? 'making the agent’s own space' : 'giving it access';
-          if (row.dataset.agentPhase === 'app') row.textContent = `taking you back to ${client}`;
+          if (row.dataset.agentPhase === 'app') label = `taking you back to ${client}`;
+          if (label && row.textContent !== label) row.textContent = label;
         }
         const show = () => {
           const seconds = Math.floor((Date.now() - self._agentPhaseAt) / 1000);
@@ -8414,7 +8988,6 @@ element!: &account-settings
       (self) => {
         const field = self.querySelector('[data-agent-name]');
         if (!self.agentChosen() && !(field?.value ?? '').trim()) { field?.focus(); return; }
-        self.agentCount();
         self.agentStep('spaces');
       }
     # One row per space in the account's directory, a three-way choice per
@@ -8495,7 +9068,10 @@ element!: &account-settings
       }
     agent-count: |
       (self) => {
-        const count = self.querySelectorAll('[data-agent-spaces] input:checked:not([data-access="none"])').length;
+        const selected = [...self.querySelectorAll('[data-agent-spaces] input:checked:not([data-access="none"])')];
+        const count = selected.length;
+        const labels = selected.map(input => input.closest('[data-key]').querySelector('.fabb-reach-name').textContent + ' (' + input.dataset.access + ')');
+        self.text('[data-agent-summary]', count ? 'New access · ' + labels.join(', ') : self.agentChosen() ? 'Existing access stays the same.' : 'Only its own space.');
         const zero = self.agentChosen() ? 'reconnect agent' : 'connect to its own space';
         self.text('[data-agent-approve]', count ? `connect to ${count} ${count === 1 ? 'space' : 'spaces'}` : zero);
       }
@@ -9127,10 +9703,34 @@ element!: &account-settings
       }
     connected: |
       (self) => {
+        self.closest('[data-settings-view]')?.addEventListener('click', event => {
+          if (event.target === event.currentTarget && self.dataset.pane === 'account') self.querySelector('[data-account-close]')?.click();
+        });
+        self.addEventListener('input', event => {
+          if (!event.target.matches('[data-agent-search]')) return;
+          const hub = document.querySelector('hub-discover');
+          if (hub._agents) hub.agentsRender(hub._agents);
+        });
         self.addEventListener('submit', (event) => self.profileNameSubmit(event), true);
         self.addEventListener('click', (event) => {
           const hit = (selector) => event.target.closest(selector);
-          if (hit('[data-account-retry]')) {
+          const hub = document.querySelector('hub-discover');
+          if (hit('[data-account-tab]')) {
+            const tab = hit('[data-account-tab]');
+            const agents = tab.dataset.accountTab === 'agents';
+            for (const item of self.querySelectorAll('[data-account-tab]')) item.setAttribute('aria-pressed',String(item === tab));
+            self.querySelector('[data-hosted-agents]').hidden = !agents;
+            self.querySelector('.hub-account').hidden = agents;
+            if (agents) hub.agents();
+          } else if (hit('[data-pick-agent]')) {
+            hub._selected = hit('[data-pick-agent]').dataset.pickAgent;
+            hub.agentsRender(hub._agents);
+            self.querySelector('[data-pick-agent][aria-pressed=true]')?.focus();
+          } else if (hit('[data-give-access]')) {
+            hub.chooseSpace(hit('[data-give-access]').dataset.giveAccess);
+          } else if (hit('[data-agent-revoke]')) {
+            hub.agentsRevoke(hit('[data-agent-revoke]'));
+          } else if (hit('[data-account-retry]')) {
             const retry = self._retry;
             self._retry = null;
             hit('[data-account-retry]').hidden = true;

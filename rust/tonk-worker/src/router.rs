@@ -66,6 +66,7 @@ mod email_status;
 #[cfg(all(test, feature = "integration-tests", not(target_arch = "wasm32")))]
 mod identity_discovery_spike;
 mod link_timing;
+mod personal_invite;
 mod sign_in_via;
 
 pub(crate) mod account_state;

@@ -22,17 +22,17 @@ use dialog_repository::{RepositoryExt as _, SiteAddress};
 use dialog_ucan_core::time::Timestamp;
 use dialog_varsig::Did;
 use tonk_common::log;
-use tonk_invite::connection::{AgentAccess, DEFAULT_GRANT_TTL_SECONDS};
+use tonk_invite::connection::DEFAULT_GRANT_TTL_SECONDS;
 use tonk_schema::invocation::{Done, Failure, Outcome};
 use tonk_schema::prelude::DidExt as _;
 use url::Url;
 
-use super::agent_session::{Granted, grant, record_grants};
+use super::agent_session::{Granted, access, approval_scopes, grant_scopes, record_grants};
 use super::create_invite::{RemoteRequirement, explain_refusal, resolve_remote_url};
 use super::http::{HttpError, get};
 use crate::{TonkWorkerError, router::AppState};
 
-/// Let the agent `agent` read and write the space at `repo`.
+/// Delegate the chosen level of access to the hosted agent.
 ///
 /// # Errors
 ///
@@ -46,7 +46,9 @@ pub(crate) async fn invite_agent(
     state: &AppState,
     agent: &Did,
     repo: &str,
+    level: &str,
 ) -> Result<(), TonkWorkerError> {
+    let permissions = access(level)?;
     // A clone, not a guard: inviting pulls, proves and pushes over the network.
     let tonk = state.read().await.clone();
     // Either may be listed in the account's directory and not be on this
@@ -87,12 +89,11 @@ pub(crate) async fn invite_agent(
     let expires = Timestamp::try_from((now.to_unix() + DEFAULT_GRANT_TTL_SECONDS) as i128)
         .map_err(|error| TonkWorkerError::Internal(error.to_string()))?;
     let signer = tonk.profile.credential().signer().clone();
-    let chains = grant(
+    let chains = grant_scopes(
         &tonk,
         &signer,
         &agent,
-        &subject,
-        AgentAccess::ReadWrite,
+        &approval_scopes(&subject, permissions, level == "share"),
         &remote,
         now,
         expires,
@@ -112,7 +113,7 @@ pub(crate) async fn invite_agent(
     // The hosted agent reads its grants from the agent space's remote.
     tonk.sync_queue
         .mark_dirty(agent.repo_key(), super::sync::now_millis());
-    log!("invited agent {agent} into '{repo}' to read and write");
+    log!("invited agent {agent} into '{repo}' with {level} access");
     Ok(())
 }
 
@@ -260,26 +261,44 @@ fn account_in_document(body: &[u8]) -> Option<Did> {
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::InviteAgent> for crate::router::CommandEnv {
     async fn execute(&self, command: tonk_schema::command::InviteAgent) -> Outcome {
-        let (Ok(agent), Ok(space)) = (
-            command.agent.0.to_string().parse::<Did>(),
-            command.space.0.to_string().parse::<Did>(),
-        ) else {
-            log!("space/invite-agent: the command names no agent or no space; skipping");
-            return Err(Failure::new("the invitation names no agent or no space"));
-        };
-        let key = space.repo_key().to_owned();
-        if !self.may_target_space(&key) {
-            log!("space/invite-agent: refused to target '{key}' from another space");
-            return Err(Failure::new(
-                "a space can only invite to itself, not to another space",
-            ));
-        }
-        if let Err(error) = invite_agent(self.state(), &agent, &key).await {
-            log!("space/invite-agent '{key}' failed: {error}");
-            return Err(Failure::new(format!("couldn't invite the agent: {error}")));
-        }
-        Done::with(space.this())
+        grant_access(self, command.agent, command.space, "write").await
     }
+}
+
+#[dialog_capability::provider]
+impl dialog_capability::Provider<tonk_schema::command::GrantAgentAccess>
+    for crate::router::CommandEnv
+{
+    async fn execute(&self, command: tonk_schema::command::GrantAgentAccess) -> Outcome {
+        grant_access(self, command.agent, command.space, &command.access.0).await
+    }
+}
+
+async fn grant_access(
+    env: &crate::router::CommandEnv,
+    agent: tonk_schema::domain::command::invite_agent::Agent,
+    space: tonk_schema::domain::command::invite_agent::Space,
+    level: &str,
+) -> Outcome {
+    let (Ok(agent), Ok(space)) = (
+        agent.0.to_string().parse::<Did>(),
+        space.0.to_string().parse::<Did>(),
+    ) else {
+        log!("space/invite-agent: the command names no agent or no space; skipping");
+        return Err(Failure::new("the invitation names no agent or no space"));
+    };
+    let key = space.repo_key().to_owned();
+    if !env.may_target_space(&key) {
+        log!("space/invite-agent: refused to target '{key}' from another space");
+        return Err(Failure::new(
+            "a space can only invite to itself, not to another space",
+        ));
+    }
+    if let Err(error) = invite_agent(env.state(), &agent, &key, level).await {
+        log!("space/invite-agent '{key}' failed: {error}");
+        return Err(Failure::new(format!("couldn't invite the agent: {error}")));
+    }
+    Done::with(space.this())
 }
 
 /// Run the [`InviteByEmail`] command for the space it names.
@@ -556,7 +575,9 @@ mod integration {
                 .unwrap();
         }
 
-        let refused = invite_agent(&state, &agent, &agent_key).await.unwrap_err();
+        let refused = invite_agent(&state, &agent, &agent_key, "share")
+            .await
+            .unwrap_err();
         assert!(
             matches!(refused, TonkWorkerError::Forbidden(_)),
             "{refused}"
@@ -567,7 +588,7 @@ mod integration {
             "the refusal granted nothing"
         );
 
-        invite_agent(&state, &agent, &key)
+        invite_agent(&state, &agent, &key, "write")
             .await
             .expect("the owner invites its agent");
         let agents = listed(&state).await;
@@ -580,5 +601,18 @@ mod integration {
             .expect("the space is listed among the agent's");
         assert_eq!(granted["access"], "write");
         assert_eq!(granted["name"], "Agent garden");
+        for level in ["read", "share"] {
+            let (key, subject) = synced_space(&state, level, &remote).await;
+            assert!(invite_agent(&state, &agent, &key, "unknown").await.is_err());
+            invite_agent(&state, &agent, &key, level).await.unwrap();
+            let agents = listed(&state).await;
+            let grant = agents[0]["spaces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|space| space["subject"] == subject.as_str())
+                .unwrap();
+            assert_eq!(grant["access"], level);
+        }
     }
 }

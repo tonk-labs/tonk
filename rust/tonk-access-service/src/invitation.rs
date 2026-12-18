@@ -229,15 +229,8 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                     json!({"invitation":id,"recipientRoot":self.key(id).await?.did(),"expiresAt":row.expires_at,"original":row.original}),
                 );
             }
-            if self
-                .store
-                .customer_by_email(&email)
-                .await
-                .map_err(|_| Unavailable)?
-                .is_some()
-            {
-                return Err(Conflict);
-            }
+            // New and existing addresses get the same invitation. Claim checks
+            // the active account and binds the delivery to its verified email.
             if !self
                 .store
                 .servability(space.as_str())
@@ -457,7 +450,10 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
                 self.revocations,
             )))
             .await
-            .map_err(|_| InvitationError::Forbidden(refusal))?;
+            .map_err(|error| match error {
+                dialog_ucan_core::ContainerError::Configuration(_) => InvitationError::Unavailable,
+                _ => InvitationError::Forbidden(refusal),
+            })?;
         Ok(())
     }
 

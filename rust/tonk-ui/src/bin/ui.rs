@@ -230,7 +230,12 @@ fn render_root(shell: &web_sys::Element) {
     // The activation email lands here on any device, signed in or not,
     // so the page bypasses sealed guests. Everything else, the account's
     // settings included, renders inside the routed site.
-    if activate_route || path == "/email-invite" {
+    let personal = path == "/join"
+        && window
+            .location()
+            .hash()
+            .is_ok_and(|hash| hash.starts_with("#personal-v1="));
+    if activate_route || path == "/email-invite" || personal {
         let tag = if activate_route {
             "tonk-activate"
         } else {

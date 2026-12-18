@@ -25,9 +25,7 @@ function fixture(answers) {
   };
   const self = {
     isConnected: true,
-    getAttribute: () => 'contacts',
-    querySelector: selector => selector === '[data-contacts-status]' ? status
-      : selector === '[data-contacts-list]' ? list : null,
+    querySelector: () => null,
     agents: async () => {},
   };
   for (const name of ['agents-revoke', 'agents-watch', 'agents-render']) {
@@ -40,7 +38,14 @@ function fixture(answers) {
     const answer = answers.shift();
     return { ok: true, status: 200, json: async () => answer, text: async () => JSON.stringify(answer) };
   };
+  const elements = {
+    '[data-contacts-status]': status,
+    '[data-contacts-list]': list,
+    '[data-agent-index]': { closest: () => ({}), replaceChildren() {}, append() {} },
+    '[data-agent-search]': { value: '' },
+  };
   globalThis.document = {
+    querySelector: selector => elements[selector],
     createElement: () => {
       const node = { dataset: {}, children: [], className: '', textContent: '', append(child) { this.children.push(child); }, setAttribute() {} };
       return node;
@@ -50,7 +55,7 @@ function fixture(answers) {
 }
 
 function button() {
-  return { dataset: { agentRevoke: 'agent-key', agentSpace: SPACE, agentLink: 'true' }, textContent: 'revoke', disabled: false };
+  return { before() {}, closest: () => ({ querySelector: () => ({ textContent: 'Trip' }) }), dataset: { agentRevoke: 'agent-key', agentSpace: SPACE, agentLink: 'true' }, textContent: 'revoke', disabled: false };
 }
 
 const listed = removal => [{ did: AGENT, key: 'agent-key', name: 'Claude', spaces: [{ subject: SPACE, name: 'Trip', access: 'read', viaLink: true, ...(removal ? { removal } : {}) }] }];
@@ -62,7 +67,7 @@ test('the first press says the passkey is asked for and the link stays usable', 
   assert.equal(calls.length, 0, 'nothing is sent before confirming');
   assert.equal(revoke.textContent, 'confirm revoke');
   assert.match(status.textContent, /passkey/);
-  assert.match(status.textContent, /does not end the passlink/);
+  assert.match(status.textContent, /original passlink stays active/);
 });
 
 test('a pending removal is watched until the space leaves the list', async () => {
@@ -88,7 +93,7 @@ test('a failed removal keeps the space listed with its reason and a retry', asyn
   globalThis.setTimeout = () => assert.fail('a failure is not watched further');
   await self.agentsWatch('agent-key', SPACE, Date.now());
   assert.match(status.textContent, /did not finish, so it is still listed: the access service did not answer/);
-  const space = rows[0].children.find(child => child.className === 'contact-spaces').children[0];
+  const space = rows[0].children.find(child => child.className === 'hub-directory').children[0];
   const control = space.children.find(child => child.dataset.agentRevoke);
   assert.equal(control.textContent, 'retry revoke');
   assert.equal(control.disabled, false);
@@ -99,4 +104,30 @@ test('a dismissed passkey leaves the access listed to try again', async () => {
   globalThis.setTimeout = () => assert.fail('nothing is left to watch');
   await self.agentsWatch('agent-key', SPACE, Date.now());
   assert.match(status.textContent, /did not finish, so the access is still listed/);
+});
+
+test('Give access sends only the explicit grant and waits for the matching level', async t => {
+  const { self } = fixture([]);
+  const agent = { did: AGENT, key: 'agent-key', name: 'Claude', spaces: [] };
+  self._agents = [agent];
+  const grants = [];
+  t.mock.method(globalThis, 'setTimeout', fn => fn());
+  window.tonk = { transact: async request => grants.push(request.claims[0].application) };
+  for (const access of ['read', 'write', 'share']) {
+    let checks = 0;
+    self.agents = async () => {
+      checks++;
+      agent.spaces = [{ subject: SPACE, access: checks === 1 ? 'different' : access }];
+    };
+    await method('give-space')(self, agent, SPACE, 'Trip', access);
+    assert.equal(checks, 2);
+    const { parameters, predicate } = grants.at(-1);
+    assert.equal(parameters.agent, AGENT);
+    assert.equal(parameters.space, SPACE);
+    assert.equal(parameters.access, access);
+    assert.equal(predicate.concept.with.access.the, 'xyz.tonk.invite-agent/access');
+    assert.ok(!('time' in parameters), 'never match the legacy write invitation');
+  }
+  await method('give-space')(self, agent, SPACE, 'Trip', 'unknown');
+  assert.equal(grants.length, 3);
 });

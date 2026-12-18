@@ -171,3 +171,85 @@ test('agent approval opens the passkey once, and a cancellation permits a retry'
   assert.deepEqual(steps, ['working', 'spaces', 'working']);
   assert.equal(requests.length, 2);
 });
+
+// The settings observer calls describe again on every childList mutation.
+// Even writing identical textContent replaces the text node in a browser.
+test('agent progress settles after the passkey and can advance to done', () => {
+  const { self, row } = fixture();
+  let writes = 0;
+  const label = (dataset = {}) => {
+    let text = '';
+    const node = attributes({ dataset });
+    return Object.defineProperty(node, 'textContent', {
+      get: () => text,
+      set: value => { writes++; text = value; },
+    });
+  };
+  const phases = ['access', 'app'].map(agentPhase => label({ agentPhase }));
+  const nodes = {
+    '[data-agent-counter]': label(),
+    '[data-agent-title]': label(),
+    '[data-agent-wait]': label(),
+  };
+  const query = self.querySelector;
+  self.querySelector = selector => selector === '[data-agent-approval]' ? self : nodes[selector] ?? query(selector);
+  self.querySelectorAll = selector => selector === '[data-agent-phase]' ? phases : [];
+  self.dataset = {};
+  self.request = null;
+  self._agentAsked = 'one';
+  self.agentRequest = () => 'one';
+  for (const name of ['agent-step', 'agent-phase', 'agent-ceremony', 'text']) {
+    self[name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = (...args) => method(name)(self, ...args);
+  }
+  try {
+    row.dataset.ceremony = 'authorize-agent';
+    for (const [state, detail] of [
+      ['working', JSON.stringify({ request: 'one', phase: 'access' })],
+      ['done', 'one'],
+    ]) {
+      row.dataset.ceremonyState = state;
+      row.dataset.ceremonyDetail = detail;
+      self.describe();
+      assert.equal(self.dataset.agentStep, state);
+      const before = writes;
+      self.describe();
+      assert.equal(writes, before, 'rendering the same progress must not trigger the observer again');
+    }
+  } finally {
+    clearInterval(self._agentTick);
+  }
+});
+
+test('Connect stays busy during approval and restores the selected action on refusal', () => {
+  const approve = attributes({ textContent: 'connect to 2 spaces' });
+  const back = {};
+  const actions = { querySelector: selector => selector === '[data-agent-back]' ? back : approve };
+  const nodes = {
+    '[data-agent-actions]': actions,
+    '[data-agent-counter]': {},
+    '[data-agent-approve]': approve,
+  };
+  const self = {
+    dataset: { agentStep: 'spaces' },
+    querySelector: selector => selector === '[data-agent-approval]' ? self : nodes[selector],
+    querySelectorAll: () => [],
+    agentPhase() {},
+    agentCount() { approve.textContent = 'connect to 2 spaces'; },
+    agentStep: step => method('agent-step')(self, step),
+    text: (selector, value) => method('text')(self, selector, value),
+    _agentAsked: 'test',
+    agentRequest: () => 'test',
+  };
+  nodes['[data-agent-cancelled]'] = {};
+  self.agentStep('working');
+  assert.equal(approve.textContent, 'Connecting…');
+  assert.equal(approve.disabled, true);
+  assert.equal(approve.getAttribute('aria-busy'), 'true');
+  assert.equal(actions.hidden, false);
+  assert.equal(back.hidden, true);
+  method('agent-ceremony')(self, 'refused', '');
+  assert.equal(approve.textContent, 'connect to 2 spaces');
+  assert.equal(approve.disabled, false);
+  assert.equal(approve.hasAttribute('aria-busy'), false);
+  assert.equal(back.hidden, false);
+});

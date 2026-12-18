@@ -9,10 +9,19 @@ use web_sys::{HtmlButtonElement, HtmlElement};
 /// Accept only the exact local invitation route and opaque locator.
 #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn destination(value: &str) -> bool {
+    if let Some(fragment) = value.strip_prefix("/join#") {
+        return personal_link(fragment).is_some();
+    }
     let Some(id) = value.strip_prefix("/email-invite#") else {
         return false;
     };
     valid_id(id)
+}
+
+fn personal_link(fragment: &str) -> Option<tonk_invite::personal::Link> {
+    let mut url = url::Url::parse("https://local.invalid/join").ok()?;
+    url.set_fragment(Some(fragment));
+    tonk_invite::personal::Link::parse(&url).ok()
 }
 
 fn valid_id(id: &str) -> bool {
@@ -217,6 +226,20 @@ fn show(host: &HtmlElement, stage: Stage, email: Option<&str>) {
         (host.query_selector("#email-invite-body"), document.as_ref())
     {
         node.set_text_content(None);
+        let personal = locator().starts_with("personal-v1=");
+        let body: &[&str] = match stage {
+            Stage::SignedOut if personal => {
+                &["Create an account or sign in, then return here to request access."]
+            }
+            Stage::Ready if personal => &[
+                "Request access with this account. You can open the space once the inviter comes online and confirms access.",
+            ],
+            Stage::Incomplete if personal => &["Ask the person who invited you for a new link."],
+            _ => body,
+        };
+        if personal && let Some(join) = button(host, JOIN) {
+            join.set_text_content(Some("Request access"));
+        }
         for line in body {
             if let Ok(p) = document.create_element("p") {
                 p.set_text_content(Some(line));
@@ -275,7 +298,7 @@ impl CustomElement for EmailInvite {
             return;
         }
         let _ = this.set_attribute("data-bound", "");
-        if !valid_id(&locator()) {
+        if !valid_id(&locator()) && personal_link(&locator()).is_none() {
             show(this, Stage::Incomplete, None);
             return;
         }
@@ -481,7 +504,121 @@ async fn sleep(ms: i32) {
     let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 }
 
+// Persist only the slot of an accepted request. Poll remains valid after
+// rotation, and a new visitor can never exchange a retired token for a grant.
+async fn claim_personal(
+    host: &HtmlElement,
+    fragment: &str,
+    link: tonk_invite::personal::Link,
+) -> Result<(), String> {
+    resolve_profile().await;
+    let retry = "Couldn’t check access. Reopen this invitation to try again.";
+    let tonk_worker_api::RootStatus::Ready { root_did, .. } =
+        crate::api::root_status().await.map_err(|_| retry)?
+    else {
+        return Err("Sign in and try again.".into());
+    };
+    let branch = crate::api::profile_branch();
+    let key = format!(
+        "tonk.personal.{root_did}.{}.{}",
+        link.slot.space, link.slot.inviter
+    );
+    let storage = web_sys::window().and_then(|w| w.local_storage().ok().flatten());
+    let mut waiting = storage
+        .as_ref()
+        .and_then(|s| s.get_item(&key).ok().flatten())
+        .is_some();
+    while host.is_connected() && locator() == fragment {
+        if host.owner_document().is_some_and(|doc| doc.hidden()) {
+            sleep(3000).await;
+            continue;
+        }
+        let op = if waiting {
+            json!({"op":"poll","slot":link.slot})
+        } else {
+            json!({"op":"claim","fragment":fragment})
+        };
+        let request = format!(
+            "request:personal-{}-{}",
+            js_sys::Date::now() as u64,
+            (js_sys::Math::random() * u64::MAX as f64) as u64
+        );
+        crate::api::transact_profile(json!({"claims":[{"op":"assert","application":{
+            "predicate":{"kind":"transient","concept":{"with":{
+              "request":{"the":"xyz.tonk.personal-invite/request","as":"Text","cardinality":"one"},
+              "account":{"the":"xyz.tonk.personal-invite/account","as":"Entity","cardinality":"one"}
+            }}},"parameters":{"this":request,"request":op.to_string(),"account":root_did}
+        }}]}))
+        .await
+        .map_err(|_| retry)?;
+        let query = json!({"predicate":{"with":{"answer":{"the":"xyz.tonk.personal-invite/answer","as":"Text","cardinality":"one"}}},
+          "terms":{"this":request,"answer":{"?":{"name":"answer"}}}});
+        let mut answer = None;
+        for _ in 0..60 {
+            if !host.is_connected() || locator() != fragment {
+                return Ok(());
+            }
+            let rows: Value = reqwest::Client::new()
+                .post(format!(
+                    "{}/api/repository/profile:tonk/branch/{branch}/query",
+                    crate::api::origin()
+                ))
+                .json(&query)
+                .send()
+                .await
+                .map_err(|_| retry)?
+                .json()
+                .await
+                .map_err(|_| retry)?;
+            if let Some(data) = rows[0]["fields"]["answer"].as_str() {
+                answer = Some(serde_json::from_str::<Value>(data).map_err(|_| retry)?);
+                break;
+            }
+            sleep(500).await;
+        }
+        let result = answer.ok_or(retry)?;
+        match result["state"].as_str() {
+            Some("joined") => {
+                let path = format!("/space/{}", result["key"].as_str().ok_or(retry)?);
+                if let Some(s) = &storage {
+                    let _ = s.remove_item(&key);
+                }
+                web_sys::window()
+                    .ok_or(retry)?
+                    .location()
+                    .replace(&path)
+                    .map_err(|_| retry)?;
+                return Ok(());
+            }
+            Some("waiting") => {
+                waiting = true;
+                if let Some(s) = &storage {
+                    let _ = s.set_item(&key, "pending");
+                }
+                status(
+                    host,
+                    "Request sent. Waiting for the inviter to open Sharing. Keep this page open or revisit the same link.",
+                );
+                sleep(4000).await;
+            }
+            _ => {
+                if matches!(result["status"].as_u64(), Some(403 | 410)) {
+                    if let Some(s) = &storage {
+                        let _ = s.remove_item(&key);
+                    }
+                    return Err("This invitation is no longer available to this account. Ask the inviter for a new link.".into());
+                }
+                return Err(retry.into());
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn claim(host: &HtmlElement, id: &str) -> Result<(), String> {
+    if let Some(link) = personal_link(id) {
+        return claim_personal(host, id, link).await;
+    }
     if !valid_id(id) {
         return Err(
             "This invitation link is incomplete. Open the exact link from your email.".into(),

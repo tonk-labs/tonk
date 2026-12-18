@@ -972,6 +972,25 @@ impl Command for InviteAgent {
     type Output = crate::invocation::Outcome;
 }
 
+/// Grant a hosted agent an explicit level of access. This shape omits
+/// InviteAgent's time attribute so a legacy worker cannot grant write instead.
+#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
+pub struct GrantAgentAccess {
+    /// A fresh request per grant.
+    pub this: Entity,
+    /// The agent selected in settings.
+    pub agent: crate::domain::command::invite_agent::Agent,
+    /// The selected space.
+    pub space: crate::domain::command::invite_agent::Space,
+    /// One of read, write, or share.
+    pub access: crate::domain::command::invite_agent::Access,
+}
+
+impl Command for GrantAgentAccess {
+    type Input = Self;
+    type Output = crate::invocation::Outcome;
+}
+
 /// Let the account registered under an email address read and write a
 /// space.
 ///
@@ -1429,5 +1448,39 @@ impl std::fmt::Debug for ClaimEmailInvitation {
 impl std::fmt::Debug for EmailInvitationStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("EmailInvitationStatus { .. }")
+    }
+}
+
+/// Manage or redeem a personal invitation from the active profile.
+#[derive(Concept, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PersonalInvite {
+    /// Request entity.
+    pub this: Entity,
+    /// The selected account.
+    pub account: crate::domain::personal_invite::Account,
+    /// The request, possibly including a secret.
+    pub request: crate::domain::personal_invite::Request,
+}
+impl Command for PersonalInvite {
+    type Input = Self;
+    type Output = crate::invocation::Outcome;
+}
+impl std::fmt::Debug for PersonalInvite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PersonalInvite { .. }")
+    }
+}
+
+/// An answer in the profile overlay, never in replicated data.
+#[derive(Concept, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PersonalInviteResult {
+    /// Identifies the request.
+    pub this: Entity,
+    /// Safe status or account-private management response.
+    pub result: crate::domain::personal_invite::Answer,
+}
+impl std::fmt::Debug for PersonalInviteResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PersonalInviteResult { .. }")
     }
 }
