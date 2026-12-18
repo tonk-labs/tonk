@@ -2030,6 +2030,7 @@ pub struct TonkServiceWorker {
     push_loop: std::cell::Cell<bool>,
 }
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[wasm_bindgen]
 impl TonkServiceWorker {
     /// Apply a verified page or annotation edit, returning false if a rebuild is needed.
@@ -2070,7 +2071,10 @@ impl TonkServiceWorker {
             .await
             .map_err(|e| JsError::new(&e.to_string()))
     }
+}
 
+#[wasm_bindgen]
+impl TonkServiceWorker {
     /// List account spaces without mounting or downloading each one.
     #[wasm_bindgen(js_name = "directorySpaces")]
     pub async fn directory_spaces(&self) -> Result<JsValue, JsError> {
