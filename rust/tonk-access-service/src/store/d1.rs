@@ -142,8 +142,66 @@ impl TryFrom<SubscriptionRowD1> for Subscription {
     }
 }
 
+use super::personal;
 #[async_trait(?Send)]
 impl Store for D1Store {
+    async fn fence(&self, target: &str, principal: &str) -> Result<(), StoreError> {
+        let result = self
+            .0
+            .prepare(personal::FENCE)
+            .bind(&[target.into(), principal.into()])
+            .map_err(map_err)?
+            .run()
+            .await
+            .map_err(map_err)?;
+        if !result.success() {
+            return Err(StoreError::Internal("revocation fence failed".into()));
+        }
+        Ok(())
+    }
+    async fn denied(&self, guards: &str) -> Result<bool, StoreError> {
+        self.0
+            .prepare(personal::DENIED)
+            .bind(&[guards.into()])
+            .map_err(map_err)?
+            .first::<f64>(Some("denied"))
+            .await
+            .map(|v| v.is_some())
+            .map_err(map_err)
+    }
+    async fn personal(
+        &self,
+        space: &str,
+        inviter: &str,
+    ) -> Result<Option<personal::Snapshot>, StoreError> {
+        self.0
+            .prepare(personal::LOAD)
+            .bind(&[space.into(), inviter.into()])
+            .map_err(map_err)?
+            .first(None)
+            .await
+            .map_err(map_err)
+    }
+    async fn publish(&self, c: personal::Commit<'_>) -> Result<bool, StoreError> {
+        let result = self
+            .0
+            .prepare(personal::SAVE)
+            .bind(&[
+                c.space.into(),
+                c.inviter.into(),
+                c.expected.into(),
+                c.state.into(),
+                c.guards.into(),
+                JsValue::from_f64(c.deadline as f64),
+                c.active.into(),
+            ])
+            .map_err(map_err)?
+            .run()
+            .await
+            .map_err(map_err)?;
+        Ok(changed_rows(&result) == 1)
+    }
+
     async fn customer(&self, did: &str) -> Result<Option<Customer>, StoreError> {
         let row: Option<CustomerRowD1> = self
             .0

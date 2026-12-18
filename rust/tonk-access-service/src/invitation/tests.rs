@@ -444,3 +444,5 @@ async fn lost_transport_acknowledgement_retries_the_same_delivery_once() {
         "transport idempotency suppresses the duplicate"
     );
 }
+
+mod personal;

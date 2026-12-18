@@ -199,6 +199,19 @@ impl SubscriptionKind {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait Store {
+    /// Order proof withdrawal before eventual KV propagation.
+    async fn fence(&self, target: &str, principal: &str) -> Result<(), StoreError>;
+    /// Has a proof already been withdrawn?
+    async fn denied(&self, guards: &str) -> Result<bool, StoreError>;
+    /// Load from the primary, never a lookup replica.
+    async fn personal(
+        &self,
+        space: &str,
+        inviter: &str,
+    ) -> Result<Option<personal::Snapshot>, StoreError>;
+    /// Publish only against the exact snapshot and live authority.
+    async fn publish(&self, commit: personal::Commit<'_>) -> Result<bool, StoreError>;
+
     /// Look up a customer by DID.
     async fn customer(&self, did: &str) -> Result<Option<Customer>, StoreError>;
 
@@ -605,3 +618,4 @@ pub mod invitation;
 
 /// OAuth authorizations awaiting approval or redemption.
 pub mod oauth;
+pub mod personal;

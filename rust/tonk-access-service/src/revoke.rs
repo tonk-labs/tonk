@@ -142,6 +142,13 @@ pub async fn record<S: Store, I: RevocationIndex + ConditionalSync>(
             })?;
     }
 
+    // A failed KV write can be retried. Never acknowledge withdrawal
+    // while a stale admission writer can still commit against this proof.
+    store
+        .fence(&verified.target_cid, &subject)
+        .await
+        .map_err(internal)?;
+
     let recorded = if already_recorded {
         // A fact recorded before documents were kept gains its document
         // from a replay. The container verified above, so it is evidence

@@ -119,6 +119,18 @@ async fn it_pushes_and_pulls_via_ucan(env: AccessServiceAddress) -> anyhow::Resu
 /// Alice pulls Bob's changes.
 #[dialog_common::test]
 async fn it_collaborates_via_ucan_delegation(env: AccessServiceAddress) -> anyhow::Result<()> {
+    collaborate(env, false).await
+}
+
+#[dialog_common::test]
+async fn personal_invite_sync_after_rotation() -> anyhow::Result<()> {
+    use tonk_access_service::helpers::{AccessServiceSettings, access_service};
+    let service = access_service(AccessServiceSettings::default()).await?;
+    collaborate(service.address.clone(), true).await
+}
+
+async fn collaborate(env: AccessServiceAddress, personal: bool) -> anyhow::Result<()> {
+    use dialog_varsig::Principal as _;
     let (alice_op, alice_profile) = test_session_with_peer().await;
 
     // Alice creates repo and delegates ownership to her profile
@@ -177,13 +189,23 @@ async fn it_collaborates_via_ucan_delegation(env: AccessServiceAddress) -> anyho
     // Bob creates his own profile and operator
     let (bob_op, bob_profile) = test_session_with_peer().await;
 
-    // Alice delegates repo access to Bob
-    let invite = alice_profile
-        .access()
-        .claim(&alice_repo)
-        .delegate(bob_profile.did())
-        .perform(&alice_op)
-        .await?;
+    let invite = if personal {
+        let inviter = dialog_credentials::Ed25519Signer::generate().await?;
+        let path = alice_profile
+            .access()
+            .claim(&alice_repo)
+            .delegate(inviter.did())
+            .perform(&alice_op)
+            .await?;
+        personal_delivery(&env, inviter, path.into_chain(), &bob_profile.did()).await?
+    } else {
+        alice_profile
+            .access()
+            .claim(&alice_repo)
+            .delegate(bob_profile.did())
+            .perform(&alice_op)
+            .await?
+    };
 
     bob_profile.access().save(invite).perform(&bob_op).await?;
 
@@ -971,4 +993,87 @@ async fn it_stops_serving_an_account_once_it_is_purged(
         "a repeat purge is still a deleted account"
     );
     Ok(())
+}
+
+async fn personal_delivery(
+    env: &AccessServiceAddress,
+    inviter: dialog_credentials::Ed25519Signer,
+    path: dialog_ucan_core::DelegationChain,
+    bob: &dialog_varsig::Did,
+) -> anyhow::Result<dialog_ucan::UcanDelegation> {
+    use dialog_credentials::{Ed25519Signer, Signer};
+    use dialog_varsig::Principal as _;
+    use tonk_invite::personal::{Action, Admission, Device, Impact, Scope, Slot};
+    let recipient = Ed25519Signer::generate().await?;
+    env.activate_customer(&inviter, "inviter@example.org")
+        .await?;
+    env.activate_customer(&recipient, "recipient@example.org")
+        .await?;
+    let service = env.service_did.parse()?;
+    let slot = Slot {
+        space: path.subject().unwrap().clone(),
+        inviter: inviter.did(),
+    };
+    let remote = env.ucan_endpoint().parse()?;
+    let sender = Device {
+        signer: &Signer::from(inviter),
+        account: &slot.inviter,
+        identity: None,
+        service: &service,
+    };
+    let member = Device {
+        signer: &Signer::from(recipient.clone()),
+        account: &recipient.did(),
+        identity: None,
+        service: &service,
+    };
+    let post = |body: Vec<u8>| async move {
+        let response = reqwest::Client::new()
+            .post(env.ucan_endpoint())
+            .header("content-type", "application/cbor")
+            .body(body)
+            .send()
+            .await?;
+        let status = response.status();
+        let value: serde_json::Value = response.json().await?;
+        anyhow::ensure!(status.is_success(), "personal invitation {status}: {value}");
+        Ok::<_, anyhow::Error>(value)
+    };
+    let created: Impact = serde_json::from_value(
+        post(
+            sender
+                .request(
+                    slot.clone(),
+                    Action::Get {
+                        scope: Scope::Write,
+                        expires: None,
+                    },
+                    Some(&path),
+                )
+                .await?,
+        )
+        .await?,
+    )?;
+    let token = created.link.unwrap().token;
+    let claim = member
+        .request(slot.clone(), Action::Claim { token }, None)
+        .await?;
+    let pending: Admission = serde_json::from_value(post(claim).await?)?;
+    assert!(matches!(pending, Admission::Pending));
+    let reset = sender
+        .sync(&slot, &path, &remote, Some(created.generation), post)
+        .await?;
+    assert_eq!(reset.generation, 2);
+    let delivery: Admission = serde_json::from_value(
+        post(member.request(slot.clone(), Action::Poll, None).await?).await?,
+    )?;
+    let grant = delivery
+        .receive(&slot, &recipient.did(), &remote)
+        .await?
+        .context("missing grant")?
+        .claim(&recipient.did())
+        .await?
+        .chain;
+    let device = tonk_identity::delegation::mint_device_delegation(recipient, bob).await?;
+    Ok(grant.push(device.proofs().next().unwrap().clone())?.into())
 }

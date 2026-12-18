@@ -141,6 +141,12 @@ impl SqliteStore {
             conn.pragma_update(None, "user_version", 9)
                 .map_err(map_err)?;
         }
+        if version < 10 {
+            conn.execute_batch(include_str!("../../migrations/0010_personal_invite.sql"))
+                .map_err(map_err)?;
+            conn.pragma_update(None, "user_version", 10)
+                .map_err(map_err)?;
+        }
         Ok(Self(Mutex::new(conn)))
     }
 }
@@ -161,8 +167,57 @@ fn map_err(err: rusqlite::Error) -> StoreError {
     StoreError::Internal(err.to_string())
 }
 
+use super::personal;
 #[async_trait]
 impl Store for SqliteStore {
+    async fn fence(&self, target: &str, principal: &str) -> Result<(), StoreError> {
+        self.0
+            .lock()
+            .unwrap()
+            .execute(personal::FENCE, [target, principal])
+            .map_err(map_err)?;
+        Ok(())
+    }
+    async fn denied(&self, guards: &str) -> Result<bool, StoreError> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(personal::DENIED, [guards], |_| Ok(()))
+            .optional()
+            .map(|v| v.is_some())
+            .map_err(map_err)
+    }
+    async fn personal(
+        &self,
+        space: &str,
+        inviter: &str,
+    ) -> Result<Option<personal::Snapshot>, StoreError> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(personal::LOAD, [space, inviter], |row| {
+                Ok(personal::Snapshot {
+                    revision: row.get(0)?,
+                    state: row.get(1)?,
+                })
+            })
+            .optional()
+            .map_err(map_err)
+    }
+    async fn publish(&self, c: personal::Commit<'_>) -> Result<bool, StoreError> {
+        self.0
+            .lock()
+            .unwrap()
+            .execute(
+                personal::SAVE,
+                params![
+                    c.space, c.inviter, c.expected, c.state, c.guards, c.deadline, c.active
+                ],
+            )
+            .map(|n| n == 1)
+            .map_err(map_err)
+    }
+
     async fn customer(&self, did: &str) -> Result<Option<Customer>, StoreError> {
         let conn = self.0.lock().expect("store mutex poisoned");
         let row = conn

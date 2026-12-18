@@ -63,6 +63,18 @@ erDiagram
         INTEGER deleted_at "when deletion began; the row goes when it finishes"
     }
 
+    personal_invite {
+        TEXT space PK "DID (did:key) of the shared space"
+        TEXT inviter PK "DID (did:key) of the inviting account"
+        INTEGER revision "strictly increases on every change"
+        TEXT state "private JSON with request token, authority, queue, grants and exclusions"
+    }
+
+    admission_revocation {
+        TEXT target PK "CID of the withdrawn delegation"
+        TEXT principal PK "DID (did:key) of the revoking principal"
+    }
+
     email_invitation {
         TEXT id PK "not a DID: 32 random bytes, hex"
         TEXT sender "DID (did:key) of the sending account"
@@ -107,6 +119,16 @@ read by the gate, and neither references another table. An invitation
 names its sender and recipient by DID, and is completed only while a
 customer with the invited address is `Active`, which the completing
 statement checks rather than a foreign key.
+
+## Personal invitations
+
+Each inviting account has at most one mailbox per space. Keep the
+revision across resets so an offline device cannot overwrite a newer
+queue or publish a second result. Treat the state as confidential.
+The access service checks each admission write against
+`admission_revocation` in the same statement. A withdrawal enters this
+table before propagation to the existing KV index. The principal matters
+because only certain issuers and the recipient can revoke each hop.
 
 ## OAuth authorizations
 
