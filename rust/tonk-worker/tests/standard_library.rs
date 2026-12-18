@@ -2451,8 +2451,7 @@ fn it_lists_a_spaces_links_in_its_open_hub_row() {
 
 /// `new space` opens a row under the spaces line: a name, `make space` and
 /// `not now`. An empty name and a name you already have are said under the
-/// field; the hub stays, and the new space's row opens with its default
-/// link made.
+/// field; the hub stays, and the new space's row expands and receives focus.
 #[dialog_common::test]
 fn it_makes_a_new_space_from_an_inline_row_under_the_line() {
     for contract in [
@@ -2461,16 +2460,16 @@ fn it_makes_a_new_space_from_an_inline_row_under_the_line() {
         "<label for=\"new-space-name\">name</label>",
         "<input type=\"hidden\" name=\"open\" value=\"false\">",
         "<button class=\"hub-btn\" type=\"button\" data-space-create-cancel>not now</button>",
-        "data-space-create-submit data-wait=\"making\">make space</button>",
+        "data-space-create-submit data-wait=\"Creating…\">make space</button>",
         "(inline ? 'Give the space a name.' : 'Enter a name for this space.')",
         ": `You already have a space called ${name.value}.`;",
-        // `make space` keeps focus and says `making` only past 400ms.
-        ".map((control) => hub?.waiting?.(control, self.hasAttribute('data-space-duplicate') ? 'duplicating' : 'making') ?? (() => {}));",
+        // `make space` keeps focus and says `Creating…` only past 400ms.
+        ".map((control) => hub?.waiting?.(control, self.hasAttribute('data-space-duplicate') ? 'duplicating' : 'Creating…') ?? (() => {}));",
         // An error clears as the name is typed.
         "if (error?.textContent) error.textContent = '';",
-        "self.closest('hub-discover')?.receipt?.(['made', parameters.name]);",
+        "self.made(result.detail);",
         "<personal-link hidden></personal-link>",
-        "row.querySelector('[data-section=sharing]')?.focus();",
+        "row.querySelector('.hub-toggle')?.focus({ preventScroll: true });",
     ] {
         assert!(
             PROFILE_LIBRARY.contains(contract),

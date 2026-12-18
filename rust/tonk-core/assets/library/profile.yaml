@@ -3632,11 +3632,9 @@ element!: &space-create
         if (error) error.textContent = '';
         self.setAttribute('busy', '');
         if (inline) {
-          // `make space` keeps focus and takes no second press; it says
-          // `making` only past 400ms.
           const hub = self.closest('hub-discover');
           self.__waits = [...self.querySelectorAll('[data-space-create-submit]')]
-            .map((control) => hub?.waiting?.(control, self.hasAttribute('data-space-duplicate') ? 'duplicating' : 'making') ?? (() => {}));
+            .map((control) => hub?.waiting?.(control, self.hasAttribute('data-space-duplicate') ? 'duplicating' : 'Creating…') ?? (() => {}));
         } else {
           for (const control of self.querySelectorAll('[data-space-create-submit]')) control.disabled = true;
         }
@@ -3704,11 +3702,8 @@ element!: &space-create
             }
             if (result?.status === 'created') {
               if (self.hasAttribute('data-inline') || self.hasAttribute('data-space-duplicate')) {
-                // The hub stays: the new space's row opens, with its
-                // default link made and its copy in focus.
                 if (self.hasAttribute('data-inline')) form.hidden = true;
                 else self.querySelector('[data-space-create-dialog]')?.close?.();
-                self.closest('hub-discover')?.receipt?.(['made', parameters.name]);
                 self.made(result.detail);
                 return;
               }
@@ -3730,7 +3725,7 @@ element!: &space-create
           for (const control of self.querySelectorAll('[data-space-create-submit]')) control.disabled = false;
         }
       }
-    # Open Sharing without issuing a bearer grant or altering the clipboard.
+    # Reveal the created space even when the current search would hide it.
     made: |
       async (self, detail) => {
         const subject = String(detail ?? '').match(/did:key:[A-Za-z0-9]+/)?.[0];
@@ -3747,9 +3742,8 @@ element!: &space-create
         const collection = row.closest('hub-collection');
         collection?.filter?.();
         collection?.unfold?.(row, true);
-        collection?.section?.(row, 'sharing');
+        row.querySelector('.hub-toggle')?.focus({ preventScroll: true });
         row.scrollIntoView?.({ block: 'nearest' });
-        row.querySelector('[data-section=sharing]')?.focus();
       }
     disconnected: |
       (self) => {
@@ -4044,7 +4038,7 @@ view!:
                 <div><input id="new-space-name" name="name" type="text" maxlength="100" autocomplete="off" spellcheck="false"
                   placeholder="space name" aria-describedby="new-space-error"><p class="hub-err" id="new-space-error" data-space-create-error role="alert"></p></div>
                 <input type="hidden" name="open" value="false">
-                <div class="hub-new-acts"><button class="hub-btn" type="button" data-space-create-cancel>not now</button><button class="hub-btn hub-btn--main" type="submit" data-space-create-submit data-wait="making">make space</button></div>
+                <div class="hub-new-acts"><button class="hub-btn" type="button" data-space-create-cancel>not now</button><button class="hub-btn hub-btn--main" type="submit" data-space-create-submit data-wait="Creating…">make space</button></div>
               </form>
             </space-create>
             <div class="hub-empty" data-no-spaces role="status" hidden>No spaces match your search.</div>

@@ -220,8 +220,8 @@ test('duplicate preserves a failed name, retries once, and opens the new row wit
   assert.equal(success.sent().name, 'My copy');
   assert.equal(success.cancelled(), 1);
   assert.equal(f.error.textContent, '');
-  assert.deepEqual(f.events.slice(-5), [
-    ['waiting', 'duplicating'], ['closed'], ['receipt', ['made', 'My copy']],
+  assert.deepEqual(f.events.slice(-4), [
+    ['waiting', 'duplicating'], ['closed'],
     ['made', '/space/did:key:copy'], ['ready'],
   ]);
 });
@@ -242,4 +242,21 @@ test('agent setup keeps focus on its toggle while opening and closing', () => {
   assert.equal(focus, 'toggle');
   assert.match(library, /data-start-toggle aria-expanded="false" aria-controls="agent-setup"/);
   assert.match(library, /id="agent-setup" data-start-sheet/);
+});
+
+test('creation clears the filter and focuses the expanded space without opening Sharing', () => {
+  const events = [];
+  const search = { value: 'another space' };
+  const collection = {
+    filter: () => events.push(search.value),
+    unfold: (target, open) => events.push(target === row && open),
+  };
+  const row = {
+    closest: () => collection,
+    querySelector: selector => ({ focus: () => events.push(selector) }),
+    scrollIntoView: () => events.push('visible'),
+  };
+  const sheet = { querySelector: selector => selector === '[data-space-search]' ? search : row };
+  return method('space-create', 'made')({ closest: () => sheet }, '/space/did:key:Library')
+    .then(() => assert.deepEqual(events, ['', true, '.hub-toggle', 'visible']));
 });
