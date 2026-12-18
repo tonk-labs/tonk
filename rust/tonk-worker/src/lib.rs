@@ -175,9 +175,9 @@ mod onboarding;
 mod error;
 pub use error::*;
 
-mod worker;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod retrieval;
+mod worker;
 pub use worker::*;
 
 pub mod device;
