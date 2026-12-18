@@ -1445,7 +1445,10 @@ fn agent_consent_uses_the_task_sheet_for_both_steps() {
         "<fieldset class=\"fabb-group\" data-agent-options",
         "<ul class=\"fabb-reach\" data-agent-spaces",
         "class=\"fabb-actions\" data-agent-panel=\"agent\"",
-        "class=\"fabb-actions\" data-agent-panel=\"spaces\"",
+        "class=\"fabb-request\" data-agent-panel=\"spaces\"",
+        "class=\"fabb-request\" data-agent-panel=\"working\"",
+        "class=\"fabb-actions\" data-agent-actions hidden",
+        "data-agent-approve>connect agent</button>",
     ] {
         assert!(
             sheet.contains(part),
