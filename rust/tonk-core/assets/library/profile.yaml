@@ -948,12 +948,17 @@ view!:
       .tonk-hub space-links .hub-links, .hub-ask .hub-directory { display:block; max-height:42dvh; overflow:auto; }
       .hub-ask .hub-directory { margin-top:10px; font-weight:600; }
       @media (max-width:560px) {
-        .tonk-hub [data-spaces-sheet] .hub-line { grid-template-columns:minmax(0,1fr) auto; gap:8px; }
-        .tonk-hub .hub-line [data-new-space] { grid-column:2; }
-        .tonk-hub .hub-line hub-preferences { justify-self:end; }
+        .tonk-hub [data-spaces-sheet] .hub-line { grid-template-columns:1fr auto auto; gap:8px; }
+        .tonk-hub .hub-line [data-space-search] { grid-column:1 / -1; grid-row:2; }
+        .tonk-hub .hub-line [data-new-space] { grid-column:3; }
+        .tonk-hub .hub-line hub-preferences { grid-column:2; grid-row:1; }
         .tonk-hub .hub-line select[data-space-sort] { padding-inline:0; }
         .tonk-hub .hub-segments .hub-btn, .tonk-hub .hub-sections button { padding-inline:7px; }
         .tonk-hub .hub-row-line .hub-meta { display:none; }
+      }
+      @media (max-width:360px) {
+        .tonk-hub [data-spaces-sheet] .hub-line { padding-inline:10px; }
+        .tonk-hub .hub-line [data-new-space] { padding-inline:7px; }
       }
       @media (prefers-reduced-motion:reduce) {
         .tonk-hub .hub-row, .tonk-hub .hub-fold, .tonk-hub .hub-fold-in { transition:none; }

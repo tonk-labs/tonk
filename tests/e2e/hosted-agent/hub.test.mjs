@@ -46,6 +46,11 @@ test('Hub keeps space management in one row and sends a scoped email invite', as
   await garden.locator('.hub-toggle[aria-expanded=false]').waitFor();
   await page.setViewportSize({ width: 375, height: 760 });
   await garden.locator('.hub-toggle').click();
+  const sort = await hub.locator('[data-space-sort]').boundingBox();
+  const create = await hub.locator('.hub-line [data-new-space]').boundingBox();
+  const field = await search.boundingBox();
+  assert.ok(sort.x + sort.width <= create.x && Math.abs(sort.y - create.y) < 2);
+  assert.ok(field.y >= create.y + create.height && field.width > sort.width + create.width);
   await garden.locator('[data-access=invite]').click();
   const recipient = inbox({ base, run: crypto.randomUUID() });
   await garden.locator('[name=email]').fill(recipient.address);
