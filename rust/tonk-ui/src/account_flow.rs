@@ -4291,13 +4291,13 @@ pub(crate) mod tests {
             .send_keys("One card creation")
             .await?;
         click(&driver, &format!("{form} [data-space-create-submit]")).await?;
-        // The receipt must leave the heading and count visible.
-        wait_for_text_containing(&driver, "[data-hub-receipt]", "made").await?;
+        wait_for_displayed(&driver, ".space-card[data-open] .hub-toggle:focus").await?;
+        wait_for_displayed(&driver, ".space-card[data-open] [data-member-search]").await?;
         wait_for_text_containing(&driver, "[data-space-count]", "1").await?;
         assert_eq!(
             driver
                 .execute(
-                    "return document.querySelector('[data-spaces-line]').offsetWidth > 1",
+                    "return document.querySelector('[data-spaces-line]').offsetWidth > 1 && document.querySelector('[data-hub-receipt]').hidden",
                     vec![]
                 )
                 .await?
@@ -4335,8 +4335,13 @@ pub(crate) mod tests {
             Some("Copy of Original space")
         );
         click(&driver, &format!("{form} [data-space-create-submit]")).await?;
-        wait_for_text_containing(&driver, "[data-hub-receipt]", "made Copy of Original space")
-            .await?;
+        wait_for_text_containing(
+            &driver,
+            ".space-card[data-open] .hub-name",
+            "Copy of Original space",
+        )
+        .await?;
+        wait_for_displayed(&driver, ".space-card[data-open] .hub-toggle:focus").await?;
         let copied = await_new_space(&driver, &before).await?;
         enter_hub(&driver).await?;
         wait_for_displayed(
@@ -6871,7 +6876,8 @@ pub(crate) mod tests {
         let key = await_new_space(driver, &before).await?;
         enter_hub(driver).await?;
         let row = format!(".space-card[data-space-subject='{key}']");
-        // Legacy link creation is now explicit.
+        wait_for_displayed(driver, &format!("{row} [data-member-search]")).await?;
+        click(driver, &format!("{row} button[data-section=sharing]")).await?;
         click(driver, &format!("{row} space-links [data-link-new]")).await?;
         click(driver, &format!("{row} space-links [data-link-submit]")).await?;
         wait_for_displayed(driver, &format!("{row} .hub-link [data-link-ask='reset']")).await?;
