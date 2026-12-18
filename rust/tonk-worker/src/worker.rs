@@ -2032,6 +2032,15 @@ pub struct TonkServiceWorker {
 
 #[wasm_bindgen]
 impl TonkServiceWorker {
+    /// Apply a verified page or annotation edit, returning false if a rebuild is needed.
+    #[wasm_bindgen(js_name = patchSearch)]
+    pub async fn patch_search(&self, space: String, save: JsValue) -> Result<bool, JsError> {
+        let state = self.state.read().await.clone();
+        crate::retrieval::patch(&state, &space, save)
+            .await
+            .map_err(|e| JsError::new(&e.to_string()))
+    }
+
     /// Publish Trails postings against the exact tree the fields came from.
     #[wasm_bindgen(js_name = publishSearch)]
     pub async fn publish_search(

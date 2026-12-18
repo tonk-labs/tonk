@@ -240,11 +240,12 @@ pub async fn search_passages(
 
 use crate::worker::TonkState;
 use anyhow::{Context as _, ensure};
+use dialog_corpus::history::{History, TreeHistory, Version};
 use dialog_corpus::{
     Selector,
     tree::{Corpus, CorpusExt, spill_cache},
 };
-use dialog_retrieval::replica::{Projection, Replica};
+use dialog_retrieval::replica::{Edits, Projection, Replica};
 use futures_util::TryStreamExt;
 
 fn namespace() -> [u8; 32] {
@@ -263,6 +264,144 @@ fn corpus(branch: &dialog_repository::Branch, revision: &dialog_corpus::Revision
         ArchiveScope::new(branch.subject()).index(),
         (*revision.tree.hash()).into(),
     )
+}
+
+/// A save replaces at most one page and adds at most one annotation.
+/// Before accepting an older seal, check every intervening revision on
+/// this immutable tree. A merge or any other Trails write needs a rebuild.
+async fn covered(
+    tree: &Corpus,
+    state: &TonkState,
+    mut current: Version,
+    sealed: Version,
+    page: Option<&str>,
+    note: Option<&str>,
+) -> anyhow::Result<bool> {
+    let history = TreeHistory::new(tree.clone(), &state.operator);
+    for _ in 0..16 {
+        let Some(record) = history.revision_record(&current).await? else {
+            return Ok(false);
+        };
+        let [parent] = record.parents.as_slice() else {
+            return Ok(false);
+        };
+        let changes = history.select(current);
+        futures_util::pin_mut!(changes);
+        while let Some((_, change)) = changes.try_next().await? {
+            let claim = change.claim();
+            let allowed = match claim.the.domain() {
+                "xyz.tonk.trail-page" => page,
+                "xyz.tonk.trail-note" => note,
+                _ => continue,
+            };
+            if allowed != Some(claim.of.as_str()) {
+                return Ok(false);
+            }
+        }
+        current = *parent;
+        if current == sealed {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[derive(Deserialize)]
+struct Save {
+    tree: [u8; 32],
+    previous: Option<Page>,
+    page: Page,
+    note: Option<Note>,
+}
+
+pub(crate) async fn patch(state: &TonkState, space: &str, save: JsValue) -> anyhow::Result<bool> {
+    let Save {
+        tree: source,
+        previous,
+        page,
+        note,
+    } = serde_wasm_bindgen::from_value(save).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let line = state.reactor.repository(space).branch("main");
+    let session = line.acquire(&state.operator).await?;
+    let branch = session.handle();
+    let head = branch.revision().context("missing search source")?;
+    if *head.tree.hash() != source {
+        return Ok(false);
+    }
+    let tree = corpus(branch, &head);
+    if Replica::open(namespace(), &head, &tree, &state.operator)
+        .await?
+        .is_some()
+    {
+        return Ok(true);
+    }
+    let mut edits = Edits::default();
+    let old = previous.as_ref();
+    ensure!(old.is_none_or(|p| p.id == page.id), "changed page identity");
+    for (kind, before, after) in [
+        ("title", old.map(|p| &p.title), &page.title),
+        ("url", old.map(|p| &p.url), &page.url),
+        ("body", old.map(|p| &p.body), &page.body),
+    ] {
+        change(
+            &mut edits,
+            &page.id,
+            &page.id,
+            kind,
+            before.map(String::as_str),
+            after,
+        )?;
+    }
+    if let Some(n) = &note {
+        ensure!(n.page == page.id, "annotation belongs to another page");
+        change(&mut edits, &n.id, &page.id, "quote", None, &n.quote)?;
+        change(&mut edits, &n.id, &page.id, "comment", None, &n.comment)?;
+    }
+    let Some(publication) = edits
+        .prepare(namespace(), &head, &tree, &state.operator, |sealed| {
+            covered(
+                &tree,
+                state,
+                head.version(),
+                sealed,
+                Some(&page.id),
+                note.as_ref().map(|n| n.id.as_str()),
+            )
+        })
+        .await?
+    else {
+        return Ok(false);
+    };
+    branch
+        .publish_search(publication)
+        .perform(&state.operator)
+        .await?;
+    Ok(true)
+}
+
+fn change<'a>(
+    edits: &mut Edits<'a>,
+    entity: &str,
+    page: &str,
+    kind: &str,
+    before: Option<&'a str>,
+    after: &'a str,
+) -> anyhow::Result<()> {
+    let before = before.filter(|s| !s.is_empty());
+    let next = if after.is_empty() {
+        None
+    } else {
+        Some((after, locator(entity, page, kind)?))
+    };
+    edits.change(field_id(entity, kind), before, next)
+}
+
+fn locator(entity: &str, page: &str, kind: &str) -> anyhow::Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&Locator {
+        entity: entity.into(),
+        page: page.into(),
+        kind: kind.into(),
+    })?)
 }
 
 pub(crate) async fn publish(
@@ -296,12 +435,7 @@ pub(crate) async fn publish(
     let mut projection = Projection::default();
     let mut add = |entity: &str, page: &str, kind: &str, text: &str| -> anyhow::Result<()> {
         if !text.is_empty() {
-            let locator = Locator {
-                entity: entity.into(),
-                page: page.into(),
-                kind: kind.into(),
-            };
-            projection.add(field_id(entity, kind), text, serde_json::to_vec(&locator)?)?;
+            projection.add(field_id(entity, kind), text, locator(entity, page, kind)?)?;
         }
         Ok(())
     };
@@ -362,38 +496,7 @@ pub(crate) async fn shared(
         return Ok(JsValue::UNDEFINED);
     };
     let tree = corpus(branch, &head);
-    // Joining a space writes a roster claim. Walk only a short linear run
-    // on this pinned tree, stopping at the first Trails edit or merge.
-    let pinned = &tree;
-    let version = head.version();
-    let unchanged = |sealed| async move {
-        use dialog_corpus::history::{History, TreeHistory};
-        let history = TreeHistory::new(pinned.clone(), &state.operator);
-        let mut current = version;
-        for _ in 0..16 {
-            let Some(record) = history.revision_record(&current).await? else {
-                return Ok(false);
-            };
-            let [parent] = record.parents.as_slice() else {
-                return Ok(false);
-            };
-            let changes = history.select(current);
-            futures_util::pin_mut!(changes);
-            while let Some((_, change)) = changes.try_next().await? {
-                let name = change.claim().the.as_str();
-                if name.starts_with("xyz.tonk.trail-page/")
-                    || name.starts_with("xyz.tonk.trail-note/")
-                {
-                    return Ok(false);
-                }
-            }
-            current = *parent;
-            if current == sealed {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    };
+    let unchanged = |sealed| covered(&tree, state, head.version(), sealed, None, None);
     let Some(index) =
         Replica::open_with(namespace(), &head, &tree, &state.operator, unchanged).await?
     else {

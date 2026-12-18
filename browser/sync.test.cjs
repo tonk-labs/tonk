@@ -37,6 +37,11 @@ async function test() {
     fs.writeFileSync(manifest,JSON.stringify(settings))
     const source = path.join(ext,"database.js")
     fs.writeFileSync(source,fs.readFileSync(source,"utf8")
+      .replace("  const query = concept +", `
+        if ((!filter.id && fields.includes("body")) || (concept === "trail-note" && !filter.page)) {
+          self.fullReads = (self.fullReads || 0) + 1
+        }
+        const query = concept +`)
       .replace("url: approval.href", 'url: "http://127.0.0.1:' + approval.address().port + '/" + approval.search')
       .replaceAll("https://tonk.network/",origin + "/") +
       "\nObject.assign(self, {api,database,service,search})\n")
@@ -50,6 +55,7 @@ async function test() {
           setTimeout(() => reject(Error("Timed out waiting for worker")),30000).unref())])
       }
       return {
+        fullReads:() => worker.evaluate(() => self.fullReads || 0),
         async synced(space) {
           return timed(worker.evaluate(async space => {
             const key = "sync:" + space
@@ -107,7 +113,20 @@ async function test() {
     assert.equal(saved.state,"saved locally")
     await owner.synced(dest.space)
     assert.equal((await owner.shared(dest.space,"Read me"))?.[0]?.url,page.url)
-    console.log("Saved to remote")
+    const initialReads = await owner.fullReads()
+    assert(initialReads > 0, "Initial publication needs a full build")
+    page.body = page.body.replace("maritime", "nautical")
+    await owner.send({...dest,action:"save",page})
+    // A queued query observes the completed publication and background sync.
+    assert.equal((await owner.send({...dest,action:"search",query:"nautical"}))[0].url,page.url)
+    assert.deepEqual(await owner.shared(dest.space,"maritime"),[])
+    assert.equal(await owner.fullReads(),initialReads,"An ordinary edit scanned all sources")
+    const first = {quote:"Coastal",comment:"Check tide tables",prefix:"",suffix:""}
+    await owner.send({...dest,action:"save",page,note:first})
+    assert.equal((await owner.send({...dest,action:"search",query:"tide"}))[0].detail,first.comment)
+    assert.equal(await owner.fullReads(),initialReads,"An ordinary annotation scanned all sources")
+    assert.equal(await owner.root(dest.space),undefined)
+    console.log("Published a replacement and an annotation without full document scans")
     const {url} = await owner.api("repository/" + repo.name + "/invite","POST",{})
     assert(url.startsWith(origin + "/space/") && url.includes("#"))
     console.log("Ticket issued")
@@ -140,7 +159,8 @@ async function test() {
     await open.locator("#saved").getByText(/From peer two/).waitFor()
     assert.deepEqual(await open.evaluate(() => transitions.slice(-2)),["syncing…","synced"])
     await open.close()
-    assert.equal((await owner.send({...dest,action:"read",page})).notes[0].comment,note.comment)
+    const received = (await owner.send({...dest,action:"read",page})).notes
+    assert.deepEqual(received.map(n => n.comment).sort(),[first.comment,note.comment].sort())
     assert.equal((await owner.send({...dest,action:"search",query:"peer two"}))[0].detail,note.comment)
     assert.equal((await reader.send({...remote,action:"search",query:"peer two"}))[0].detail,note.comment)
     assert.equal((await owner.shared(dest.space,"peer two"))?.[0]?.detail,note.comment)

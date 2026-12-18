@@ -51,14 +51,21 @@ space, inline previews also work with the panel closed. Trails reads the
 active page locally to find matches. It only saves pages you explicitly
 index or annotate, or pages on sites you enable for auto-indexing.
 
-When you save in a connected space, Trails reads the resolved pages and notes
-and publishes a lexical index in a separate region of the same Dialog tree.
-The publication is a second commit conditional on the source revision.
-If sync changes the head, the saving device retries once from resolved data.
-The index includes compressed postings, positions and field references.
-People with access to the space can read this data. Search runs in Rust
-using positional BM25, phrase scoring and boosts for titles and annotations.
-No embeddings are generated and no search terms go to a search service.
+Trails stores compressed posting lists in a separate region of the same
+Dialog tree as the space’s facts. The first connected save builds the index
+from the resolved pages and notes. Subsequent saves read the link graph,
+the current page and its annotations, plus excerpts for connected pages.
+The worker checks the old text against field fingerprints and updates only
+affected posting blocks. Content-defined boundaries let other blocks keep
+their existing hashes. A publication is a second commit conditional on the
+source revision. After a sync merge the saving device retries once from
+the resolved records.
+
+The index exposes term hashes, positions, field fingerprints and references
+to space readers. Rust scores matches using positional BM25, phrase scoring
+and boosts for titles and annotations. Suggestions use term frequency in
+the space to screen out common words. No embeddings are generated and no
+search terms go to a search service.
 
 A new device can fetch just the index blocks needed for a query and load
 matching fields for the top 30 pages or 5 suggestions. Browsing also reads
@@ -66,8 +73,9 @@ the link graph for connections. Previously fetched blocks can be reused
 offline. A query that needs missing blocks requires access to the remote.
 
 Trails checks up to 16 intervening single-parent commits so that joining a
-space can preserve an existing index. After a Trails edit, merge, longer gap
-or missing publication, search falls back to a local index in IndexedDB.
+space can preserve an existing index. An unaccounted edit, merge, longer
+gap or missing publication makes search fall back to a local index in IndexedDB.
+The first edit of a format 2 projection rebuilds it in format 3.
 That fallback can read all pages and notes. The next connected save can
 publish a fresh index. Local-only spaces always use the local index.
 
