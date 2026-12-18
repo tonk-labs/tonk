@@ -14,7 +14,7 @@ test('Hub keeps space management in one row and sends a scoped email invite', as
   const owner = inbox({ base, run: crypto.randomUUID() });
   await signUp(page, { origin, address: owner.address, inbox: owner });
   for (const name of ['Garden', 'Library']) await createSpace(page, { origin, name });
-  await syncedSpaces(page, ['Garden', 'Library']);
+  const spaces = await syncedSpaces(page, ['Garden', 'Library']);
   await boot(page, origin);
   const hub = page.frameLocator('tonk-site > iframe');
   const garden = hub.locator('.space-card').filter({ hasText: 'Garden' });
@@ -95,24 +95,20 @@ test('Hub keeps space management in one row and sends a scoped email invite', as
   await garden.locator('[data-member-row]').nth(1).waitFor();
   assert.equal(await garden.locator('[data-member-row]').count(), 2);
 
-  // A confirmed account uses its own ticket. Confirmation is explicit and
-  // no second email is sent. Opening the ticket is separate from membership.
+  // Existing accounts get a new invitation email and must accept it too.
   await library.locator('.hub-toggle').click();
   await library.locator('[data-access=invite]').click();
   await library.locator('[name=email]').fill(recipient.address);
   await library.locator('[data-email-invite] button[type=submit]').click();
-  await library.locator('[data-access=invite-account]').click();
-  await library.getByText(/No email was sent/).waitFor();
-  await library.locator('[data-access=copy-invitation]').click();
-  await library.getByText('Copied', { exact: true }).waitFor();
-  const address = await library.locator('.hub-launch').getAttribute('href');
-  await guest.page.goto(new URL(address, origin).href);
-  const guestShell = guest.page.frameLocator('tonk-site > iframe');
-  await guestShell.frameLocator('tonk-site > iframe').locator('blank-space').waitFor();
-  await page.bringToFront();
-  await library.locator('[data-section=sharing]').click();
-  await library.locator('[data-kind=scoped]').first().click();
-  await library.getByText('Revoke invitation', { exact: true }).waitFor();
+  await library.getByText(/Invitation sent to/).waitFor({ timeout: 65000 });
+  const second = new URL(await recipient.link(recipient.address, 'invitation'));
+  assert.equal(second.pathname, '/email-invite');
+  assert.ok(second.hash && second.hash !== invitation.hash);
+  await guest.page.goto(origin + second.pathname + second.hash);
+  await guest.page.locator('#email-invite-join').click();
+  await guest.page.waitForURL(url => url.pathname.startsWith('/space/'));
+  assert.equal((await syncedSpaces(guest.page, ['Library'])).Library, spaces.Library);
+  await guestView.locator('blank-space').waitFor();
 });
 
 test('personal link replacement settles pending requests and preserves access', async (t) => {

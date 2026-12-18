@@ -82,7 +82,7 @@ async fn call(
                     }
                     403 => tonk_worker_api::email_invitation::WRONG_ACCOUNT,
                     409 if sender => {
-                        "This address already has a Tonk account, or the invitation changed. Look up the address again."
+                        "The invitation changed. Refresh the space and try again."
                     }
                     409 => tonk_worker_api::email_invitation::UNCONFIRMED,
                     410 => tonk_worker_api::email_invitation::GONE,
@@ -201,7 +201,7 @@ impl Provider<SendEmailInvitation> for CommandEnv {
         publish(self, &command.this, "pending", "Sending invitation…").await;
         match send(self, &command).await {
             Ok(()) => {
-                publish(self, &command.this, "sent", "Invitation sent. They can create an account, confirm their email, and join this space.").await;
+                publish(self, &command.this, "sent", "Invitation sent. They can sign in or create an account to join this space.").await;
                 Done::with(command.space.0.clone())
             }
             Err(error) => {

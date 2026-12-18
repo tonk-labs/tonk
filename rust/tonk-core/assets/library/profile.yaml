@@ -7068,7 +7068,6 @@ element!: &space-access
         const field = (the, as) => ({ the, as, cardinality:'one' });
         const fields = Object.fromEntries(['id','email','account','space'].map(key =>
           [key,field('xyz.tonk.send-email-invitation/' + key, ['id','email'].includes(key) ? 'Text' : 'Entity')]));
-        s.message = 'Sending invitation…';
         self.draw();
         await s.api(base + '/transact', {claims:[{op:'assert',application:{
           predicate:{kind:'transient',concept:{with:fields}},
@@ -7089,56 +7088,10 @@ element!: &space-access
             return;
           }
           if (outcome?.state === 'failed') {
-            if (outcome.message?.includes('already has a Tonk account')) {
-              s.message = '';
-              s.panel = 'registered';
-              return;
-            }
             s.refusal = outcome.message;
             throw new Error();
           }
           await new Promise(resolve => setTimeout(resolve, 500));
-        }
-        throw new Error();
-      }
-    invite-account: |
-      async (self, s) => {
-        if (s.panel !== 'registered' || !s.email || !s.canInvite || self.gate()) return;
-        const id = 'urn:uuid:' + crypto.randomUUID();
-        const field = (the, as) => ({the, as, cardinality:'one'});
-        const at = Date.now();
-        s.message = 'Checking the account and granting access…';
-        self.draw();
-        const branch = {with:'main@profile:tonk'};
-        await window.tonk.transact({claims:[{op:'assert',application:{
-          predicate:{kind:'transient',concept:{with:{
-            email:field('xyz.tonk.invite-email/email','Text'),
-            space:field('xyz.tonk.invite-email/space','Entity'),
-            time:field('xyz.tonk.invite-email/time','Float'),
-            at:field('xyz.tonk.command/invoked-at','Float'),
-            concept:field('xyz.tonk.command/concept','Entity')
-          }}},
-          parameters:{this:id,email:s.email,space:s.subject,time:at,at,concept:'tonk:space/invite-email'}
-        }}]}, branch);
-        // Follow this specific command. A successful transaction alone doesn't confirm ticket issuance.
-        const fields = Object.fromEntries([['invoked','Float'],['answered','Entity'],['failed','Text']].map(([key,as]) =>
-          [key,{...field('xyz.tonk.invocation/'+key,as),in:'session:',optional:key!=='invoked'}]));
-        const terms = Object.fromEntries(Object.keys(fields).map(name=>[name,{'?':{name}}]));
-        for (let i=0; i<60 && self._session === s; i++) {
-          const rows = await window.tonk.query({predicate:{with:fields},terms:{this:id,...terms}},branch);
-          const result = (rows.rows || rows)[0]?.fields;
-          if (result?.failed) {
-            s.refusal = 'Couldn’t grant access. Check the address and whether the account is confirmed.';
-            throw new Error();
-          }
-          if (result?.answered) {
-            s.links._rows = null;
-            s.hasScoped = true;
-            s.panel = 'granted';
-            s.message = '';
-            return;
-          }
-          await new Promise(resolve => setTimeout(resolve,500));
         }
         throw new Error();
       }
@@ -7295,11 +7248,6 @@ element!: &space-access
             action = 'close';
           }
           if (action === 'send-invite') await self.sendInvite(s);
-          else if (action === 'invite-account') await self.inviteAccount(s);
-          else if (action === 'copy-invitation') {
-            await navigator.clipboard.writeText(new URL('/space/' + encodeURIComponent(s.subject),window.tonk.context.origin).href);
-            s.message = 'Copied';
-          }
           else if (action === 'remove-member') await self.removeMember(s);
           else if (action === 'signup') {
             document.querySelector('account-settings').link('needs-account');
@@ -7343,7 +7291,7 @@ element!: &space-access
           }
         } catch (_) {
           if ((action === 'copy' || action === 'prompt') && !s.copied) self._watch?.pending.delete(s.invite?.receipt);
-          s.message = ['copy','prompt','copy-invitation'].includes(action) ? 'Couldn’t copy. Check clipboard access.' : s.refusal ||
+          s.message = ['copy','prompt'].includes(action) ? 'Couldn’t copy. Check clipboard access.' : s.refusal ||
             'Couldn’t confirm the result. Check your connection and try again.';
           if (action === 'people') s.members = null;
         } finally {
@@ -7362,16 +7310,10 @@ element!: &space-access
         const esc = value => s.links.esc(value);
         if (!s.members) return s.message ? button('people','Retry') : '<p class="hub-note">Loading members…</p>';
         const back = button('people','Cancel');
-        if (s.panel === 'registered') return ask(
-          'Email delivery wasn’t available. Grant read and write access to the confirmed Tonk account for ' + esc(s.email) +
-          '? You’ll need to send them the link yourself.',back + button('invite-account','Grant access',true));
-        if (s.panel === 'granted') return ask(
-          'Access granted. Send this link to ' + esc(s.email) + ' to open the space. No email was sent. Manage this invitation in Sharing.',
-          button('people','Done') + button('copy-invitation','Copy link',true));
         if (s.panel === 'invite') return `<form data-email-invite class="hub-ask">
           <label>Email address<input required type="email" name="email" autocomplete="email" class="hub-search" value="${esc(s.email)}"></label>
           <p>They can read and edit ${esc(self.dataset.name)} after accepting.</p>
-          <div class="hub-ask-acts">${back}<button type="submit" class="hub-btn hub-btn--main" ${self._busy ? 'disabled' : ''}>Send invitation</button></div></form>`;
+          <div class="hub-ask-acts">${back}<button type="submit" class="hub-btn hub-btn--main" ${self._busy ? 'disabled aria-busy="true"' : ''}>${self._busy ? 'Sending…' : 'Send invitation'}</button></div></form>`;
         if (s.panel === 'remove') {
           const selected = s.members.find(m => m.id === s.target);
           const affected = new Set([selected.id]);
