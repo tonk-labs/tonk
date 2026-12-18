@@ -2463,8 +2463,8 @@ fn it_makes_a_new_space_from_an_inline_row_under_the_line() {
         "data-space-create-submit data-wait=\"Creating…\">make space</button>",
         "(inline ? 'Give the space a name.' : 'Enter a name for this space.')",
         ": `You already have a space called ${name.value}.`;",
-        // `make space` keeps focus and says `Creating…` only past 400ms.
-        ".map((control) => hub?.waiting?.(control, self.hasAttribute('data-space-duplicate') ? 'duplicating' : 'Creating…') ?? (() => {}));",
+        // `make space` keeps focus and says `Creating…` immediately.
+        ".map((control) => hub?.waiting?.(control, self.hasAttribute('data-space-duplicate') ? 'duplicating' : 'Creating…', 0) ?? (() => {}));",
         // An error clears as the name is typed.
         "if (error?.textContent) error.textContent = '';",
         "self.made(result.detail);",

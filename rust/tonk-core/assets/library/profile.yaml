@@ -3048,6 +3048,10 @@ element!: &hub-discover
           give.type = 'button';
           give.dataset.giveAccess = agent.key;
           give.disabled = !!self._granting;
+          if (self._granting === agent.key) {
+            give.textContent = 'Granting access…';
+            give.setAttribute('aria-busy','true');
+          }
           const home = el('a','hub-note','Open agent space',card);
           home.href = '/space/' + agent.key;
           const spaces = el('div','hub-directory','',card);
@@ -3134,9 +3138,9 @@ element!: &hub-discover
     give-space: |
       async (self, agent, space, name, access) => {
         if (self._granting || !['read','write','share'].includes(access)) return;
-        self._granting = true;
+        self._granting = agent.key;
         const status = document.querySelector('[data-contacts-status]');
-        status.textContent = 'Granting access…';
+        status.textContent = '';
         self.agentsRender(self._agents);
         try {
           const field = (key,as) => ({the:'xyz.tonk.invite-agent/' + key, as, cardinality:'one'});
@@ -3159,7 +3163,11 @@ element!: &hub-discover
         } finally {
           self._granting = false;
           const give = document.querySelector('[data-give-access]');
-          if (give) give.disabled = false;
+          if (give) {
+            give.disabled = false;
+            give.textContent = 'Give access';
+            give.removeAttribute('aria-busy');
+          }
         }
       }
     agents-revoke: |
@@ -3340,21 +3348,21 @@ element!: &hub-discover
         button.dataset.wait = wait || 'trying';
         button.focus();
       }
-    # What goes over the network says so on its own button: it takes no
-    # second press from the start and says `word` only past 400ms, so a
-    # quick answer never flickers. Focus stays on it. Returns the undo.
+    # Keep focus on the action. Delay brief background updates to avoid flicker.
     waiting: |
-      (self, button, word) => {
+      (self, button, word, delay = 400) => {
         if (!button) return () => {};
         const label = button.innerHTML;
         button.setAttribute('aria-disabled', 'true');
-        const say = setTimeout(() => {
+        const show = () => {
           button.style.minWidth = `${button.getBoundingClientRect().width}px`;
           button.textContent = word;
           button.setAttribute('aria-busy', 'true');
-        }, 400);
+        };
+        const timer = delay ? setTimeout(show, delay) : null;
+        if (!delay) show();
         return () => {
-          clearTimeout(say);
+          clearTimeout(timer);
           if (button.getAttribute('aria-busy') === 'true') button.innerHTML = label;
           button.removeAttribute('aria-busy');
           button.removeAttribute('aria-disabled');
@@ -3634,7 +3642,7 @@ element!: &space-create
         if (inline) {
           const hub = self.closest('hub-discover');
           self.__waits = [...self.querySelectorAll('[data-space-create-submit]')]
-            .map((control) => hub?.waiting?.(control, self.hasAttribute('data-space-duplicate') ? 'duplicating' : 'Creating…') ?? (() => {}));
+            .map((control) => hub?.waiting?.(control, self.hasAttribute('data-space-duplicate') ? 'duplicating' : 'Creating…', 0) ?? (() => {}));
         } else {
           for (const control of self.querySelectorAll('[data-space-create-submit]')) control.disabled = true;
         }
@@ -4241,7 +4249,6 @@ view!:
                       <p class="fabb-note"><span data-agent-share-help hidden>Share also lets the agent manage members and links. </span>The agent has its own space. New access lasts 90 days. Edits go live immediately.</p>
                       <tonk-message kind="error" heading="passkey cancelled" data-agent-cancelled hidden>You can try again or go back.</tonk-message>
                     </div>
-                    <div class="fabb-actions" data-agent-panel="spaces" hidden><button type="button" data-agent-back>back</button><button type="button" data-agent-approve>connect agent</button></div>
                     <div class="fabb-request" data-agent-panel="working" hidden>
                       <ol class="fabb-steps" aria-label="connection progress">
                         <li data-agent-phase="passkey">checking your passkey</li>
@@ -4252,6 +4259,7 @@ view!:
                       </ol>
                       <p class="fabb-note" data-agent-wait role="status">Keep this page open. It usually takes 10 to 30 seconds.</p>
                     </div>
+                    <div class="fabb-actions" data-agent-actions hidden><button type="button" data-agent-back>back</button><button type="button" data-agent-approve>connect agent</button></div>
                     <tonk-message kind="success" data-agent-panel="done" hidden data-agent-returning>Taking you back to the app.</tonk-message>
                     <tonk-message kind="error" data-agent-panel="error" hidden data-agent-error role="alert"></tonk-message>
                     <div class="fabb-actions" data-agent-panel="error" hidden><button type="button" data-agent-close>close</button></div>
@@ -8801,7 +8809,24 @@ element!: &account-settings
       (self, step) => {
         const pane = self.querySelector('[data-agent-approval]');
         if (!pane) return;
-        if (pane.dataset.agentStep !== step) pane.dataset.agentStep = step;
+        if (pane.dataset.agentStep !== step) {
+          pane.dataset.agentStep = step;
+          const working = step === 'working';
+          const actions = pane.querySelector('[data-agent-actions]');
+          if (actions) {
+            actions.hidden = !working && step !== 'spaces';
+            actions.querySelector('[data-agent-back]').hidden = working;
+            const approve = actions.querySelector('[data-agent-approve]');
+            approve.disabled = working;
+            if (working) {
+              approve.setAttribute('aria-busy', 'true');
+              self.text('[data-agent-approve]', 'Connecting…');
+            } else {
+              approve.removeAttribute('aria-busy');
+              if (step === 'spaces') self.agentCount();
+            }
+          }
+        }
         for (const panel of pane.querySelectorAll('[data-agent-panel]')) panel.hidden = panel.dataset.agentPanel !== step;
         const client = self._agentClient ?? 'an app';
         const counter = pane.querySelector('[data-agent-counter]');
@@ -8963,7 +8988,6 @@ element!: &account-settings
       (self) => {
         const field = self.querySelector('[data-agent-name]');
         if (!self.agentChosen() && !(field?.value ?? '').trim()) { field?.focus(); return; }
-        self.agentCount();
         self.agentStep('spaces');
       }
     # One row per space in the account's directory, a three-way choice per

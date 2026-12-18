@@ -219,3 +219,37 @@ test('agent progress settles after the passkey and can advance to done', () => {
     clearInterval(self._agentTick);
   }
 });
+
+test('Connect stays busy during approval and restores the selected action on refusal', () => {
+  const approve = attributes({ textContent: 'connect to 2 spaces' });
+  const back = {};
+  const actions = { querySelector: selector => selector === '[data-agent-back]' ? back : approve };
+  const nodes = {
+    '[data-agent-actions]': actions,
+    '[data-agent-counter]': {},
+    '[data-agent-approve]': approve,
+  };
+  const self = {
+    dataset: { agentStep: 'spaces' },
+    querySelector: selector => selector === '[data-agent-approval]' ? self : nodes[selector],
+    querySelectorAll: () => [],
+    agentPhase() {},
+    agentCount() { approve.textContent = 'connect to 2 spaces'; },
+    agentStep: step => method('agent-step')(self, step),
+    text: (selector, value) => method('text')(self, selector, value),
+    _agentAsked: 'test',
+    agentRequest: () => 'test',
+  };
+  nodes['[data-agent-cancelled]'] = {};
+  self.agentStep('working');
+  assert.equal(approve.textContent, 'Connecting…');
+  assert.equal(approve.disabled, true);
+  assert.equal(approve.getAttribute('aria-busy'), 'true');
+  assert.equal(actions.hidden, false);
+  assert.equal(back.hidden, true);
+  method('agent-ceremony')(self, 'refused', '');
+  assert.equal(approve.textContent, 'connect to 2 spaces');
+  assert.equal(approve.disabled, false);
+  assert.equal(approve.hasAttribute('aria-busy'), false);
+  assert.equal(back.hidden, false);
+});

@@ -13,7 +13,16 @@ test('Hub keeps space management in one row and sends a scoped email invite', as
   const { page } = browser;
   const owner = inbox({ base, run: crypto.randomUUID() });
   await signUp(page, { origin, address: owner.address, inbox: owner });
-  for (const name of ['Garden', 'Library']) await createSpace(page, { origin, name });
+  await createSpace(page, { origin, name: 'Garden' });
+  await boot(page, origin);
+  const home = page.frameLocator('tonk-site > iframe');
+  const inline = home.locator('space-create[data-inline]');
+  await inline.locator('[data-new-space]').click();
+  await inline.locator('#new-space-name').fill('Library');
+  await inline.locator('[data-space-create-submit]').click();
+  await home.locator('.space-card[data-open]').filter({ hasText: 'Library' })
+    .locator('.hub-toggle:focus').waitFor();
+  assert.equal(await home.locator('[data-hub-receipt]').isVisible(), false);
   const spaces = await syncedSpaces(page, ['Garden', 'Library']);
   await boot(page, origin);
   const hub = page.frameLocator('tonk-site > iframe');

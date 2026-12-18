@@ -2040,10 +2040,8 @@ pub(crate) fn run_signup_ceremony() {
         );
     }
     settle_named_row(EMAIL_ROW, "email", &email);
-    // While the platform holds the ceremony, the action row says so
-    // rather than looking clickable. It blinks rather than spinning:
-    // attention is earned by blinking, never by hue.
-    set_action("waiting for device", false);
+    set_status("");
+    let progress = |label: &str| set_action(label, false);
 
     let account_action = if existing {
         AccountAction::LogIn
@@ -2070,12 +2068,12 @@ pub(crate) fn run_signup_ceremony() {
     // passkey providers require the WebAuthn request to consume the tap's
     // transient user activation synchronously; the worker handoff can finish
     // later. Account creation still follows its separate preparation path.
-    let login = existing.then(|| crate::ceremony::begin_login_ceremony(set_status));
+    let login = existing.then(|| crate::ceremony::begin_login_ceremony(progress));
     wasm_bindgen_futures::spawn_local(async move {
         let outcome = match login {
             Some(Ok(mediation)) => mediation.finish().await,
             Some(Err(error)) => Err(error),
-            None => crate::ceremony::run_account_ceremony(&email, &display_name, set_status).await,
+            None => crate::ceremony::run_account_ceremony(&email, &display_name, progress).await,
         };
         match outcome {
             // The account exists and registered, but nobody has opened
