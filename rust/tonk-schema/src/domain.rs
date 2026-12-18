@@ -1233,6 +1233,11 @@ pub mod command {
         #[domain("xyz.tonk.invite-agent")]
         pub struct Space(pub Entity);
 
+        /// The explicit access level selected in account settings.
+        #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+        #[domain("xyz.tonk.invite-agent")]
+        pub struct Access(pub String);
+
         /// When it was asked, so asking again is a new command.
         #[derive(Attribute, Clone, PartialEq, PartialOrd)]
         #[domain("xyz.tonk.invite-agent")]

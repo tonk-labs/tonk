@@ -120,8 +120,8 @@ impl std::fmt::Display for Laps {
     }
 }
 
-fn access(choice: &AgentSpaceChoice) -> Result<AgentAccess, TonkWorkerError> {
-    match choice.access.as_str() {
+pub(super) fn access(choice: &str) -> Result<AgentAccess, TonkWorkerError> {
+    match choice {
         "read" => Ok(AgentAccess::Read),
         "write" | "share" => Ok(AgentAccess::ReadWrite),
         other => Err(TonkWorkerError::Router(format!(
@@ -198,7 +198,7 @@ async fn targets(
     }
     let mut targets = Vec::new();
     for space in spaces {
-        let access = access(space)?;
+        let access = access(&space.access)?;
         // How long each check of this space took, in one log line, to see
         // which one an approval waits on.
         let mut clock = Laps::start();
@@ -1101,6 +1101,7 @@ pub async fn deny(
 /// signed by this device, as `space/invite-agent` signs it, it runs
 /// `space → … → device → agent`.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(super) async fn grant(
     tonk: &crate::TonkState,
     issuer: &Signer,
@@ -1139,7 +1140,7 @@ pub(super) fn approval_scopes(
     scopes
 }
 
-async fn grant_scopes(
+pub(super) async fn grant_scopes(
     tonk: &crate::TonkState,
     issuer: &Signer,
     agent: &Did,

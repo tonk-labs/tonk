@@ -972,6 +972,25 @@ impl Command for InviteAgent {
     type Output = crate::invocation::Outcome;
 }
 
+/// Grant a hosted agent an explicit level of access. This shape omits
+/// InviteAgent's time attribute so a legacy worker cannot grant write instead.
+#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
+pub struct GrantAgentAccess {
+    /// A fresh request per grant.
+    pub this: Entity,
+    /// The agent selected in settings.
+    pub agent: crate::domain::command::invite_agent::Agent,
+    /// The selected space.
+    pub space: crate::domain::command::invite_agent::Space,
+    /// One of read, write, or share.
+    pub access: crate::domain::command::invite_agent::Access,
+}
+
+impl Command for GrantAgentAccess {
+    type Input = Self;
+    type Output = crate::invocation::Outcome;
+}
+
 /// Let the account registered under an email address read and write a
 /// space.
 ///

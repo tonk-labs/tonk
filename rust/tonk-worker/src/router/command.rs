@@ -806,6 +806,7 @@ pub fn command_providers() -> CommandProviders {
         .command::<tonk_schema::command::PublishSpace>(Profile)
         .command::<tonk_schema::command::UnpublishSpace>(Profile)
         .command::<tonk_schema::command::InviteAgent>(Profile)
+        .command::<tonk_schema::command::GrantAgentAccess>(Profile)
         .command::<tonk_schema::command::InviteByEmail>(Profile)
         .command::<tonk_schema::command::EnrollCustomer>(Profile)
         .command::<tonk_schema::command::ResendActivation>(Profile)
