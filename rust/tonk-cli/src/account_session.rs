@@ -496,6 +496,30 @@ async fn projected_active(
     }))
 }
 
+/// Whether [`ensure_initialized`] would leave `state` as it is: no
+/// replacement to finish, the current version, and no legacy root left to
+/// record.
+async fn is_settled(
+    profile: &Peer<NativeSpace>,
+    operator: &Peer<NativeSpace, Session>,
+    state: &AccountSessionState,
+) -> Result<bool> {
+    if state.replacement.is_some() || state.version != VERSION {
+        return Ok(false);
+    }
+    if state.legacy_repository_root.is_some() {
+        return Ok(true);
+    }
+    // With no legacy root recorded, initialization records the active
+    // account's root, else the local one, when there is either.
+    if state.active.is_some() {
+        return Ok(false);
+    }
+    Ok(crate::identity::local_root_with_operator(profile, operator)
+        .await?
+        .is_none())
+}
+
 /// Initialize canonical state once, migrating the legacy root/provider
 /// projection while the caller holds the exclusive lock.
 pub async fn ensure_initialized(
@@ -550,11 +574,26 @@ pub async fn ensure_initialized(
 }
 
 /// Read one canonical generation after finishing interrupted projections.
+///
+/// A state with nothing left to finish is read under the shared lock: a
+/// remote dispatch holds that lock for as long as its remote takes to
+/// answer, and a read that only needs the state must not queue behind it
+/// (in the daemon, a write's account-directory update would otherwise wait
+/// out the background push it has just queued). Only a state that
+/// [`ensure_initialized`] would rewrite takes the exclusive lock.
 pub async fn snapshot(
     profile: &Peer<NativeSpace>,
     operator: &Peer<NativeSpace, Session>,
     store: &SpaceStore,
 ) -> Result<AccountSessionState> {
+    {
+        let _read = shared_remote_guard(store).await?;
+        if let Some(state) = load_raw(profile, operator, store).await?
+            && is_settled(profile, operator, &state).await?
+        {
+            return Ok(state);
+        }
+    }
     let guard = exclusive_transition_guard(store).await?;
     ensure_initialized(profile, operator, &guard).await?;
     load_raw(profile, operator, store)
