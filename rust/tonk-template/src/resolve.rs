@@ -794,9 +794,9 @@ mod tests {
         let descriptor = r#"{
             "with": {
                 "id":     { "the": "xyz.tonk.site/id", "as": "Text" },
-                "items":  { "the": "x/items", "as": "Text", "select": "all" },
+                "items":  { "the": "x/items", "as": "Text", "pick": "all" },
                 "status": { "the": "x/status", "as": ["case:active", "case:registered"] },
-                "newest": { "the": "x/newest", "as": "Text", "select": "last" }
+                "newest": { "the": "x/newest", "as": "Text", "pick": "last" }
             },
             "maybe": {
                 "rest":   { "the": "xyz.tonk.site/rest", "as": "Text" }

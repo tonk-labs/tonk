@@ -632,7 +632,7 @@ async fn fragments<Env: SelectProvider>(
                 env,
                 json!({
                     "predicate": { "with": { name: {
-                        "the": selector, "as": "Entity", "select": "all"
+                        "the": selector, "as": "Entity", "cardinality": "many"
                     } } },
                     "terms": { "this": intent, name: var(name) }
                 }),

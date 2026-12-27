@@ -443,6 +443,14 @@ impl TonkSite {
                         upgraded.rules.reinstalled.len()
                     );
                 }
+                for (rule, reasons) in &upgraded.rules.unmapped {
+                    eprintln!(
+                        "warning: rule {rule} answers nothing until it is written again: {reasons:?}"
+                    );
+                }
+                for rule in &upgraded.rules.undecodable {
+                    eprintln!("warning: rule {rule} does not read and answers nothing");
+                }
                 if !upgraded.rules.rewritten.is_empty() {
                     eprintln!(
                         "note: rewrote {} rule body(ies) in the current format",

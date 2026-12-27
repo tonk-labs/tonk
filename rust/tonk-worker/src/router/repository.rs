@@ -16871,7 +16871,7 @@ route!:
         let moved = |now: dialog_corpus::Entity| {
             moves
                 .iter()
-                .find(|(_, current)| *current == now)
+                .rfind(|(_, current)| *current == now)
                 .cloned()
                 .expect("its identity moved")
         };

@@ -150,6 +150,18 @@ pub(super) async fn migrate_while_opening(
                     branch.repository.name()
                 );
             }
+            for (rule, reasons) in &upgraded.rules.unmapped {
+                tonk_common::log!(
+                    "rule {rule} on '{}' answers nothing until it is written again: {reasons:?}",
+                    branch.repository.name()
+                );
+            }
+            for rule in &upgraded.rules.undecodable {
+                tonk_common::log!(
+                    "rule {rule} on '{}' does not read and answers nothing",
+                    branch.repository.name()
+                );
+            }
             if !upgraded.rules.rewritten.is_empty() {
                 tonk_common::log!(
                     "rewrote {} rule body(ies) on '{}' in the current format",

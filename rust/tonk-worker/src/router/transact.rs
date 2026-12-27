@@ -788,8 +788,8 @@ mod channel_layer {
         let effect = landed(pending).expect("the dispatch landed its command");
         assert_eq!(
             rows(&effect, "tonk.session/client"),
-            vec!["control: client:tab-7".to_owned()],
-            "the client is a row of the control: entity in the command's tick"
+            vec!["channel: client:tab-7".to_owned()],
+            "the client is a row of the channel: entity in the command's tick"
         );
 
         run_commands(
