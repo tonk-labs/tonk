@@ -526,6 +526,32 @@ impl AttributeByName {
     }
 }
 
+/// Write one fact of a definition into `update`. dialog keeps what it reads
+/// of a rule or a command's concept under `dialog.`, and since 0.6 refuses
+/// an application's write there: those are recorded as its own.
+pub fn write_fact(
+    update: &mut impl Update,
+    the: CorpusRelation,
+    of: Entity,
+    is: Value,
+    cardinality: dialog_corpus::Cardinality,
+) {
+    if dialog_corpus::tree::is_engine_written(the.as_str()) {
+        update.record(the, of, is, cardinality);
+    } else {
+        update.associate(the, of, is, cardinality);
+    }
+}
+
+/// Withdraw a fact [`write_fact`] wrote.
+pub fn withdraw_fact(update: &mut impl Update, the: CorpusRelation, of: Entity, is: Value) {
+    if dialog_corpus::tree::is_engine_written(the.as_str()) {
+        update.unrecord(the, of, is);
+    } else {
+        update.dissociate(the, of, is);
+    }
+}
+
 /// The pick tonk stores for `descriptor`. 0.6 holds a cardinality and the
 /// listed values; an attribute that lists its values and keeps every claim
 /// is what 0.5 read as `top`.

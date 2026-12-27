@@ -474,11 +474,11 @@ struct Raw {
 
 impl Statement for Raw {
     fn assert(self, update: &mut impl Update) {
-        update.associate(self.the, self.of, self.is, self.pick);
+        crate::concept::write_fact(update, self.the, self.of, self.is, self.pick);
     }
 
     fn retract(self, update: &mut impl Update) {
-        update.dissociate(self.the, self.of, self.is);
+        crate::concept::withdraw_fact(update, self.the, self.of, self.is);
     }
 }
 
@@ -515,7 +515,7 @@ mod tests {
         let descriptor: ConceptDescriptor = serde_json::from_value(serde_json::json!({
             "with": {
                 "title": { "the": "xyz.tonk.note/title", "as": "text:", "description": "A title" },
-                "tags": { "the": "xyz.tonk.note/tags", "as": "text:", "pick": "all:" }
+                "tags": { "the": "xyz.tonk.note/tags", "as": "text:", "pick": "all" }
             }
         }))?;
         let earlier_concept = concept_identity_v0(&descriptor);

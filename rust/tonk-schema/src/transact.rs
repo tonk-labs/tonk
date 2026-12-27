@@ -690,14 +690,15 @@ fn emit_predicate_facts<U: Update>(query: &ConceptQuery, update: &mut U, assert:
             // A write follows the field's policy: `all` appends, and a
             // choosing policy (`last`, `max`, `min`, `top`) succeeds the
             // claim it elects, which dialog resolves at commit.
-            update.associate(
+            crate::concept::write_fact(
+                update,
                 the,
                 this_entity.clone(),
                 value.clone(),
                 attribute.descriptor().cardinality(),
             );
         } else {
-            update.dissociate(the, this_entity.clone(), value.clone());
+            crate::concept::withdraw_fact(update, the, this_entity.clone(), value.clone());
         }
     }
 }

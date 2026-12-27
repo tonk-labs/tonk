@@ -108,11 +108,11 @@ pub(crate) struct RawClaim {
 
 impl Statement for RawClaim {
     fn assert(self, update: &mut impl Update) {
-        update.associate(self.the, self.of, self.is, self.policy);
+        tonk_schema::concept::write_fact(update, self.the, self.of, self.is, self.policy);
     }
 
     fn retract(self, update: &mut impl Update) {
-        update.dissociate(self.the, self.of, self.is);
+        tonk_schema::concept::withdraw_fact(update, self.the, self.of, self.is);
     }
 }
 
@@ -228,6 +228,11 @@ pub async fn assert_claim(
     let attribute: Relation = attribute_str
         .parse()
         .map_err(|e| TonkWorkerError::Router(format!("Invalid attribute: {}", e)))?;
+    if dialog_corpus::tree::is_reserved(attribute.as_str()) {
+        return Err(TonkWorkerError::Forbidden(format!(
+            "{attribute} is dialog's own"
+        )));
+    }
 
     // Get content type and parse value
     let content_type = headers.get("content-type").and_then(|v| v.to_str().ok());
@@ -311,6 +316,11 @@ pub async fn retract_claim(
     let attribute: Relation = attribute_str
         .parse()
         .map_err(|e| TonkWorkerError::Router(format!("Invalid attribute: {}", e)))?;
+    if dialog_corpus::tree::is_reserved(attribute.as_str()) {
+        return Err(TonkWorkerError::Forbidden(format!(
+            "{attribute} is dialog's own"
+        )));
+    }
 
     let claim = RawClaim {
         the: attribute,

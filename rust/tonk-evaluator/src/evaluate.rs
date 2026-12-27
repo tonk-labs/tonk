@@ -785,10 +785,16 @@ struct RawClaim {
 
 impl dialog_corpus::Statement for RawClaim {
     fn assert(self, update: &mut impl dialog_corpus::Update) {
-        update.associate(self.the, self.of, self.is, dialog_corpus::Cardinality::Many);
+        tonk_schema::concept::write_fact(
+            update,
+            self.the,
+            self.of,
+            self.is,
+            dialog_corpus::Cardinality::Many,
+        );
     }
     fn retract(self, update: &mut impl dialog_corpus::Update) {
-        update.dissociate(self.the, self.of, self.is);
+        tonk_schema::concept::withdraw_fact(update, self.the, self.of, self.is);
     }
 }
 

@@ -378,7 +378,6 @@ mod tests {
         // Install one assert-polarity rule on the branch.
         let rule = InductiveRule::new(counter_head(), increment_body()).expect("rule compiles");
         let rule_entity = rule.this();
-        let expected = rule.descriptor();
         branch
             .transaction()
             .assert(&rule)
@@ -422,7 +421,10 @@ mod tests {
         .expect("definition binding must be a string");
         let definition: RuleDefinition = serde_json::from_str(&definition_json)?;
         assert_eq!(definition.polarity, Some(RulePolarity::Assert));
-        assert_eq!(definition.rule, expected);
+        // 0.6 stores a rule under canonical names, so what is read back is
+        // the same rule, not the same spelling.
+        let read: InductiveRule = serde_json::from_value(serde_json::to_value(&definition.rule)?)?;
+        assert_eq!(read.this(), rule_entity);
         Ok(())
     }
 }
