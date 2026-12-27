@@ -103,7 +103,7 @@ pub(crate) struct RawClaim {
     pub(crate) the: Relation,
     pub(crate) of: Entity,
     pub(crate) is: Value,
-    pub(crate) policy: Pick,
+    pub(crate) policy: Cardinality,
 }
 
 impl Statement for RawClaim {
@@ -193,6 +193,9 @@ fn value_to_json(value: &Value) -> serde_json::Value {
             serde_json::Value::String(encoded)
         }
         Value::Symbol(s) => serde_json::Value::String(s.to_string()),
+        // As text: a JSON number would round it.
+        Value::Decimal(d) => serde_json::Value::String(d.to_string()),
+        Value::Composite(_) => serde_json::to_value(value).unwrap_or(serde_json::Value::Null),
     }
 }
 

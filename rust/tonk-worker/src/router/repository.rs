@@ -5366,7 +5366,8 @@ async fn stage_reinstall(
     let mut last = installed.transaction();
     for instruction in record(&version) {
         last = match instruction {
-            dialog_corpus::Instruction::Assert(artifact, _) => {
+            dialog_corpus::Instruction::Assert(artifact, _)
+            | dialog_corpus::Instruction::AssertThrough(artifact, _) => {
                 last.assert(super::claim::RawClaim {
                     the: artifact.the,
                     of: artifact.of,
@@ -7524,6 +7525,12 @@ async fn library_claims_after(
                     is: artifact.is,
                     policy,
                 }),
+                Instruction::AssertThrough(artifact, _) => Some(super::claim::RawClaim {
+                    the: artifact.the,
+                    of: artifact.of,
+                    is: artifact.is,
+                    policy: dialog_corpus::Cardinality::One,
+                }),
                 Instruction::Retract(_) => None,
             })
             .collect()
@@ -7690,6 +7697,7 @@ fn raw_seed_metadata(installation: &ProfileInstallation) -> Vec<super::claim::Ra
         .map(|instruction| {
             let artifact = match instruction {
                 dialog_corpus::Instruction::Assert(artifact, _)
+                | dialog_corpus::Instruction::AssertThrough(artifact, _)
                 | dialog_corpus::Instruction::Retract(artifact) => artifact,
             };
             super::claim::RawClaim {

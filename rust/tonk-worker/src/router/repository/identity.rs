@@ -245,9 +245,11 @@ fn attribute_descriptor(claims: &[(Relation, Value)]) -> Option<AttributeDescrip
         shape.insert("as".to_owned(), serde_json::Value::String(kind.to_string()));
     }
     if let Some(Value::Entity(pick)) = fact("db.attribute/pick") {
+        // An attribute 0.5 ranked has no descriptor in 0.6: it is left.
+        let pick = tonk_notation::Pick::from_wire(&pick.to_string())?;
         shape.insert(
-            "pick".to_owned(),
-            serde_json::Value::String(pick.to_string()),
+            "cardinality".to_owned(),
+            serde_json::Value::String(pick.cardinality()?.to_owned()),
         );
     }
     serde_json::from_value(serde_json::Value::Object(shape)).ok()
@@ -261,7 +263,7 @@ fn push_move(moves: &mut Vec<(Entity, Entity)>, earlier: String, now: &Entity) {
     }
 }
 
-fn raw(the: &Relation, of: &Entity, is: &Value, policy: Pick) -> RawClaim {
+fn raw(the: &Relation, of: &Entity, is: &Value, policy: Cardinality) -> RawClaim {
     RawClaim {
         the: the.clone(),
         of: of.clone(),

@@ -150,6 +150,10 @@ fn body_for(value: Value) -> Body {
         Value::SignedInt(i) => Body::from(i.to_string()),
         Value::UnsignedInt(u) => Body::from(u.to_string()),
         Value::Float(f) => Body::from(f.to_string()),
+        Value::Decimal(d) => Body::from(d.to_string()),
+        value @ Value::Composite(_) => {
+            Body::from(serde_json::to_string(&value).unwrap_or_default())
+        }
     }
 }
 

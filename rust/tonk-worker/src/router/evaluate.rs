@@ -474,7 +474,8 @@ fn record_claims(
     instructions
         .into_iter()
         .map(|instruction| match instruction {
-            dialog_corpus::Instruction::Assert(artifact, _) => (
+            dialog_corpus::Instruction::Assert(artifact, _)
+            | dialog_corpus::Instruction::AssertThrough(artifact, _) => (
                 true,
                 crate::router::claim::RawClaim {
                     the: artifact.the,

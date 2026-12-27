@@ -601,10 +601,8 @@ fn render_concept(out: &mut String, concept: &ConceptInfo, uri_to_name: &HashMap
                 } else if let Some(t) = attr_descriptor.content_type() {
                     let _ = writeln!(out, "      as:          {}", type_to_notation(&t));
                 }
-                let pick = attr_descriptor.descriptor().pick();
-                let implied = if among.is_empty() { "last" } else { "top" };
-                if pick.name() != implied {
-                    let _ = writeln!(out, "      pick:        :{}", pick.name());
+                if attr_descriptor.cardinality() == dialog_query::Cardinality::Many {
+                    let _ = writeln!(out, "      pick:        :all");
                 }
                 let desc = attr_descriptor.description();
                 if !desc.is_empty() {
@@ -630,7 +628,7 @@ pub(crate) fn value_to_notation(value: &dialog_corpus::Value) -> String {
 /// slots: `text`, `natural`, ..., and a sized number type by its
 /// entity, `natural:64`.
 pub(crate) fn type_to_notation(ty: &Type) -> String {
-    tonk_notation::type_anchor(ty.uri()).to_string()
+    tonk_notation::type_anchor(&ty.uri()).to_string()
 }
 
 fn quote_string(s: &str) -> String {

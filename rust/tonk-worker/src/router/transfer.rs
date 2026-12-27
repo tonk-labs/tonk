@@ -196,7 +196,10 @@ async fn export_branch_snapshot(
     //
     // With no remote configured there is nothing to reach for; sparse is
     // then the honest answer.
-    let export = repository.snapshot(revision).export();
+    let export = repository
+        .snapshot(revision)
+        .map_err(|e| TonkWorkerError::Internal(e.to_string()))?
+        .export();
     let upstream = match (
         super::identity::local_root(tonk_state).await,
         super::account_state::account_remote(tonk_state).await,
