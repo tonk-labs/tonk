@@ -1,5 +1,7 @@
 //! Private native worker host. The outer service owns user authentication and
 //! scopes requests to a selected space; this loopback API is never public.
+// The futures of dialog 0.6 nest deeper than the default limit.
+#![recursion_limit = "256"]
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
