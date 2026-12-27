@@ -3,11 +3,11 @@ resolver = "2"
 members = ["server", "board"]
 
 [workspace.dependencies]
-dialog-capability = { git = "https://github.com/dialog-db/dialog-db.git", rev = "cadb4479368e94812f6273b69cd4c6fc42231cdb", version = "0.5.0" }
-dialog-common = { git = "https://github.com/dialog-db/dialog-db.git", rev = "cadb4479368e94812f6273b69cd4c6fc42231cdb", version = "0.5.0" }
-dialog-corpus = { git = "https://github.com/dialog-db/dialog-db.git", rev = "cadb4479368e94812f6273b69cd4c6fc42231cdb", version = "0.5.0" }
-dialog-credentials = { git = "https://github.com/dialog-db/dialog-db.git", rev = "cadb4479368e94812f6273b69cd4c6fc42231cdb", version = "0.5.0" }
-dialog-effects = { git = "https://github.com/dialog-db/dialog-db.git", rev = "cadb4479368e94812f6273b69cd4c6fc42231cdb", version = "0.5.0" }
-dialog-peer = { git = "https://github.com/dialog-db/dialog-db.git", rev = "cadb4479368e94812f6273b69cd4c6fc42231cdb", version = "0.5.0", features = ["helpers"] }
-dialog-repository = { git = "https://github.com/dialog-db/dialog-db.git", rev = "cadb4479368e94812f6273b69cd4c6fc42231cdb", version = "0.5.0" }
-dialog-storage = { git = "https://github.com/dialog-db/dialog-db.git", rev = "cadb4479368e94812f6273b69cd4c6fc42231cdb", version = "0.5.0" }
+dialog-capability = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c729ee3fd339130151edf55821e5c6a3af384b45", version = "0.5.0" }
+dialog-common = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c729ee3fd339130151edf55821e5c6a3af384b45", version = "0.5.0" }
+dialog-corpus = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c729ee3fd339130151edf55821e5c6a3af384b45", version = "0.5.0" }
+dialog-credentials = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c729ee3fd339130151edf55821e5c6a3af384b45", version = "0.5.0" }
+dialog-effects = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c729ee3fd339130151edf55821e5c6a3af384b45", version = "0.5.0" }
+dialog-peer = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c729ee3fd339130151edf55821e5c6a3af384b45", version = "0.5.0", features = ["helpers"] }
+dialog-repository = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c729ee3fd339130151edf55821e5c6a3af384b45", version = "0.5.0" }
+dialog-storage = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c729ee3fd339130151edf55821e5c6a3af384b45", version = "0.5.0" }
