@@ -7,7 +7,7 @@
 
 //! Invocations: what became of a command someone ran.
 //!
-//! A command lands in its stack's `control:` layer for one tick, and dialog
+//! A command lands in its stack's `channel:` layer for one tick, and dialog
 //! writes each change in its life there as a `dialog.command/*` row of the
 //! command's entity, again for one tick: `invoked` when it lands, then
 //! `answered`, `failed` or `unhandled` once the providers ran, and
@@ -32,7 +32,7 @@ use dialog_corpus::Entity;
 use dialog_query::Attribute;
 
 /// What the invoker stamps on the command it runs, beside the command's
-/// own fields, in `control:`.
+/// own fields, in `channel:`.
 pub mod command {
     use super::{Attribute, Entity};
 
@@ -109,7 +109,7 @@ pub struct Output(pub Entity);
 pub struct Status(pub String);
 
 /// The words for a [`State`] as its provider reported it, beside the
-/// command's progress in `control:` for one tick; a rule keeps them as the
+/// command's progress in `channel:` for one tick; a rule keeps them as the
 /// state's [`Status`].
 #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[domain("xyz.tonk.state")]

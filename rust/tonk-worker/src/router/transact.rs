@@ -2,8 +2,8 @@
 //! [`TransactRequest`] and drives the reactor's
 //! [`TransactionBuilder`] directly, preserving per-mutation
 //! durable/transient classification: a transient claim is a command,
-//! written `.at(control_layer())`, and the commit is one dispatch
-//! through the branch's session that lands it in `control:`.
+//! written `.at(channel_layer())`, and the commit is one dispatch
+//! through the branch's session that lands it in `channel:`.
 //!
 //! See `plan/transact-endpoint.md`. Unlike `/evaluate`, this
 //! route bypasses tonk-notation: callers send a typed wire
@@ -119,7 +119,7 @@ pub async fn transact(
     //
     // This is not hypothetical: every page load fires the transient
     // `tonk:load` site stamp through this route. A command lands in
-    // `control:`, never in the tree, so the commit lands with an IDENTICAL
+    // `channel:`, never in the tree, so the commit lands with an IDENTICAL
     // tree hash (only the revision's `moment` ticks) — yet it used to
     // enqueue the repo, so every single reload scheduled a push of nothing.
     if response.0.revision_before.as_ref().map(|r| &r.tree)
@@ -129,7 +129,7 @@ pub async fn transact(
         tonk_state.sync_queue.mark_dirty(&path.repo, now_millis());
     }
     announce_local_commit(&path.branch, &response.0);
-    // Run the commands the dispatch landed in `control:` (now that the
+    // Run the commands the dispatch landed in `channel:` (now that the
     // state lock is released, so each command's `execute` can re-acquire
     // it) and then drain the polls this request scheduled. `run_commands`
     // always drains — even with no commands — so the durable commit's
@@ -308,7 +308,7 @@ async fn transact_on_branch<'a>(
     // this device does not hold is a genuine error, not an absence.
     //
     // A command on a branch this device does not hold has no session to
-    // land in `control:`, so these two paths hand the command's facts to
+    // land in `channel:`, so these two paths hand the command's facts to
     // the providers directly (`transient_changes`) instead of reading them
     // back from the layer. That is the one place a command reaches a
     // provider without going through dialog.
@@ -374,7 +374,7 @@ async fn transact_on_branch<'a>(
         ));
     }
 
-    // The asking client rides on the tick, a row of `control:` itself
+    // The asking client rides on the tick, a row of `channel:` itself
     // beside the commands, so their providers read it from the tick.
     let mut builder = tonk_branch.transaction();
     if let Some(entity) = client
@@ -400,7 +400,7 @@ async fn transact_on_branch<'a>(
     // the reactor's `commit().dispatch()` (so no commit path — route or direct
     // handler — can sidestep it). Taking it here too would deadlock: the
     // mutex is not re-entrant. The dispatch answers with the head it left
-    // and the effect of the commands it landed in the stack's `control:`
+    // and the effect of the commands it landed in the stack's `channel:`
     // layer: this dispatch's alone. Empty → nothing to run.
     let landed = builder
         .commit()
@@ -607,13 +607,13 @@ fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
 }
 
 /// A command asserted through `/transact` reaches its provider by way
-/// of the branch's stack: the route writes it `.at(control_layer())`,
-/// the dispatch lands it in `control:` once it has published, the
+/// of the branch's stack: the route writes it `.at(channel_layer())`,
+/// the dispatch lands it in `channel:` once it has published, the
 /// dispatch's report names it, and the route performs the stack's
 /// providers over it after answering. Natively, against a real space,
 /// so the chain is dialog's and not a mirror of the request.
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
-mod control_layer {
+mod channel_layer {
     use axum::body::Bytes;
     use dialog_corpus::Value;
 
@@ -736,7 +736,7 @@ mod control_layer {
             response.0.revision_before, response.0.revision_after,
             "a command moves no head"
         );
-        // What came back is what stood in `control:` for this dispatch:
+        // What came back is what stood in `channel:` for this dispatch:
         // the command's own facts, as the dispatch's report names them.
         let effect = landed(pending).expect("the dispatch landed its command in control:");
         assert_eq!(
@@ -764,7 +764,7 @@ mod control_layer {
     }
 
     /// The client a request came from rides on its commands' tick: the
-    /// route stamps it on the `control:` entity beside them, and the
+    /// route stamps it on the `channel:` entity beside them, and the
     /// provider takes it from the tick — the way a navigation command
     /// finds the tab to post back to.
     #[dialog_common::test]

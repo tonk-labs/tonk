@@ -251,7 +251,7 @@ pub async fn evaluate(
     }
 
     // Run the commands the document's commit landed in the branch's
-    // `control:` layer, mirroring `/transact`: detached so a slow
+    // `channel:` layer, mirroring `/transact`: detached so a slow
     // handler never delays the response, with the origin carrying the
     // branch this commit landed in and the client that asked.
     if let Some(effect) = commands {
@@ -438,7 +438,7 @@ impl Staged<'_> {
         }
     }
 
-    /// Write `rows`, rows of the `control:` entity, into the tick the
+    /// Write `rows`, rows of the `channel:` entity, into the tick the
     /// transaction's commands land in. A private handle lands no tick,
     /// so it takes none.
     fn on_tick(self, rows: Changes) -> Self {
@@ -507,7 +507,7 @@ fn record_claims(
 /// ever observes a library without the record describing it.
 ///
 /// A chain through the branch's stack answers, beside the revision, the
-/// effect of the commands its links landed on `control:`, which the
+/// effect of the commands its links landed on `channel:`, which the
 /// stack's providers perform as they do a transact's.
 #[cfg_attr(
     not(all(target_arch = "wasm32", target_os = "unknown")),
@@ -578,7 +578,7 @@ pub(super) async fn stage_and_publish(
 /// the only difference between the two routes.
 ///
 /// Alongside the response, returns the effect of the commands the
-/// committed document landed in the branch's `control:` layer — `None`
+/// committed document landed in the branch's `channel:` layer — `None`
 /// for dry runs, pure queries, and documents that carried none. The
 /// caller performs it after answering, exactly as `/transact` does.
 async fn evaluate_on_branch<'a>(
@@ -841,7 +841,7 @@ async fn evaluate_on_branch_with<'a>(
         //
         // The transaction comes from the branch's dialog stack and answers
         // the document's reads; the committing path below publishes it,
-        // and its report names the commands that landed on `control:`
+        // and its report names the commands that landed on `channel:`
         // for the providers. A
         // conditional evaluation commits on its private handle, outside
         // the stack, and so refuses a document with any command below.
@@ -1098,10 +1098,10 @@ async fn evaluate_on_branch_with<'a>(
             let t_commit = web_time::Instant::now();
             // The evaluated transaction commits as it stands: through the
             // branch's stack, its publish reports what it landed on
-            // `control:` — the document's commands and the ones its rules
+            // `channel:` — the document's commands and the ones its rules
             // dispatched — and the report's effect runs the stack's
             // providers over exactly those, as a transact's does. The
-            // asking client rides on the tick, a row of `control:` itself,
+            // asking client rides on the tick, a row of `channel:` itself,
             // beside the document's commands. A publish that lost its
             // compare-and-swap lands nothing and is re-evaluated against
             // the new head by the retry arm below. A conditional commit
@@ -1247,7 +1247,7 @@ pub async fn evaluate_body(
 }
 
 /// [`evaluate_body`], additionally returning the effect of the commands
-/// the committed document landed in the branch's `control:` layer, the
+/// the committed document landed in the branch's `channel:` layer, the
 /// asking `client` on each command's rows. The bridge's
 /// evaluate handler uses this so a sealed guest's document reaches the
 /// command providers the same way the HTTP `/evaluate` route does;
@@ -2262,7 +2262,7 @@ command!: &counter/+1
         );
     }
 
-    /// A committed document's commands land in the branch's `control:`
+    /// A committed document's commands land in the branch's `channel:`
     /// layer and come back for the post-commit command providers — the
     /// seam the route and the bridge hand to
     /// `router::command::run_commands`, mirroring `/transact`. A

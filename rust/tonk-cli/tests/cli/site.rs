@@ -1077,7 +1077,7 @@ mod when_authoring_an_html_view {
                 Term::from(the_term),
                 Term::<dialog_corpus::Entity>::var("of"),
                 Term::<dialog_query::Any>::var("is"),
-                Term::<attribute::Cause>::blank(),
+                Term::<Vec<u8>>::blank(),
                 None,
             ))
             .perform(&site.operator)

@@ -32,7 +32,7 @@ async fn select_claims(test: &TestSite, the: &str) -> Result<Vec<dialog_query::C
             Term::from(the_term),
             Term::<dialog_corpus::Entity>::var("of"),
             Term::<dialog_query::Any>::var("is"),
-            Term::<attribute::Cause>::blank(),
+            Term::<Vec<u8>>::blank(),
             None,
         ))
         .perform(&test.site.operator)

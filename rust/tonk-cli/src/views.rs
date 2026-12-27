@@ -149,7 +149,7 @@ pub async fn entity_has_text_html(site: &TonkSite, entity: &Entity) -> Result<bo
             Term::from(the_term),
             Term::from(entity.clone()),
             Term::<dialog_query::Any>::var("is"),
-            Term::<attribute::Cause>::blank(),
+            Term::<Vec<u8>>::blank(),
             None,
         ))
         .perform(&site.operator)
@@ -236,7 +236,7 @@ async fn claims_for_attribute(site: &TonkSite, uri: &str) -> Result<Vec<dialog_q
             Term::from(the_term),
             Term::<Entity>::var("of"),
             Term::<dialog_query::Any>::var("is"),
-            Term::<attribute::Cause>::blank(),
+            Term::<Vec<u8>>::blank(),
             None,
         ))
         .perform(&site.operator)
@@ -283,7 +283,7 @@ async fn name_claims_by_entity(site: &TonkSite) -> Result<HashMap<Entity, String
             Term::from(the_term),
             Term::<Entity>::var("of"),
             Term::<dialog_query::Any>::var("is"),
-            Term::<attribute::Cause>::blank(),
+            Term::<Vec<u8>>::blank(),
             None,
         ))
         .perform(&site.operator)
@@ -411,7 +411,7 @@ pub async fn facts_for_entity(
             Term::<attribute::Relation>::var("the"),
             Term::from(entity.clone()),
             Term::<dialog_query::Any>::var("is"),
-            Term::<attribute::Cause>::blank(),
+            Term::<Vec<u8>>::blank(),
             None,
         ))
         .perform(&site.operator)

@@ -403,7 +403,7 @@ impl TryFrom<SourceClaim> for Claim {
 pub struct TransactRequest {
     /// In document order. Each claim contributes facts to the
     /// transaction; the reactor writes a transient application's into
-    /// the `control:` layer, where they are the dispatch's stimulus and
+    /// the `channel:` layer, where they are the dispatch's stimulus and
     /// never reach durable storage.
     pub claims: Vec<SourceClaim>,
 }

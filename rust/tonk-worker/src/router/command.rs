@@ -11,9 +11,9 @@
 //! worker drains the polls the request scheduled after.
 //!
 //! A command is a claim of a transient concept. A transaction through
-//! the reactor writes it `.at(control_layer())`, so dialog takes it as
+//! the reactor writes it `.at(channel_layer())`, so dialog takes it as
 //! the dispatch's stimulus (the branch's rules read it for one tick) and,
-//! once the dispatch has published, lands it in the stack's `control:`
+//! once the dispatch has published, lands it in the stack's `channel:`
 //! layer for one instant, which the dispatch's report names
 //! ([`Landed::effect`](crate::reactor::Landed::effect)). Nothing of a
 //! command is stored or replicated.
@@ -120,7 +120,7 @@ impl CommandOrigin {
     }
 }
 
-/// What the `control:` entity's rows say of one tick: who asked for its
+/// What the `channel:` entity's rows say of one tick: who asked for its
 /// commands, and which branch they were sent for when it is not the
 /// stack's own. Read from the rows dialog hands each command of the
 /// tick ([`Tick::of_rows`] over `Command::tick`).
@@ -137,7 +137,7 @@ pub struct Tick {
 }
 
 impl Tick {
-    /// The tick whose `control:` entity's rows are `rows` (a command's
+    /// The tick whose `channel:` entity's rows are `rows` (a command's
     /// `tick()`); `None` when the tick carries none.
     pub fn of_rows(rows: &[Fact]) -> Option<Self> {
         if rows.is_empty() {
@@ -161,8 +161,8 @@ impl Tick {
         })
     }
 
-    /// Write this tick's rows on the `control:` entity into `changes`'
-    /// `control:` share, beside the commands written there.
+    /// Write this tick's rows on the `channel:` entity into `changes`'
+    /// `channel:` share, beside the commands written there.
     fn stamp(&self, changes: &mut Changes) {
         if let Some(client) = &self.client {
             client_row(changes, client);
@@ -177,7 +177,7 @@ impl Tick {
 }
 
 /// Write the asking `client` as the tick's `control: tonk.session/client
-/// client:<id>` row into `changes`' `control:` share, beside the
+/// client:<id>` row into `changes`' `channel:` share, beside the
 /// commands written there. A client id that makes no URI is not
 /// written.
 pub(crate) fn client_row(changes: &mut Changes, client: &crate::router::ClientId) {
@@ -194,7 +194,7 @@ pub(crate) fn client_row(changes: &mut Changes, client: &crate::router::ClientId
 /// invoker that follows it (see [`tonk_schema::invocation`]).
 ///
 /// A followed command's report is dialog's `dialog.command/progress` row
-/// of the command's entity in `control:`, naming a state entity, with
+/// of the command's entity in `channel:`, naming a state entity, with
 /// the state's words beside it in the stack's `session:` layer; a rule
 /// copies the progress into the invocation. A command nobody stamped as
 /// followed reports nothing, so asking costs nothing.
@@ -232,7 +232,7 @@ impl Task {
             Value::Entity(state.clone()),
             Cardinality::One,
         );
-        // Everything an invocation carries lands in `control:` for one
+        // Everything an invocation carries lands in `channel:` for one
         // tick; the library's rules keep the state and its words.
         report.associate(
             tonk_schema::invocation::Reported::the().into(),
@@ -1584,7 +1584,7 @@ pub(crate) mod tests {
 
         /// A command reaches its provider with the client that invoked
         /// it: the route stamps the client on the tick, a row of the
-        /// `control:` entity beside the command, and the provider takes
+        /// `channel:` entity beside the command, and the provider takes
         /// it from the tick. This is the path a navigation command
         /// (`tonk:home`) takes to post back to the tab that asked.
         #[dialog_common::test]

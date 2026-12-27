@@ -453,7 +453,7 @@ async fn claims_by_entity(
             Term::from(the),
             Term::<Entity>::var("of"),
             Term::<dialog_query::Any>::var("is"),
-            Term::<attribute::Cause>::blank(),
+            Term::<Vec<u8>>::blank(),
             None,
         ))
         .perform(&site.operator)

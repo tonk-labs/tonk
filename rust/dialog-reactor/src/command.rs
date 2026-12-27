@@ -7,7 +7,7 @@
 //! that to effects that run arbitrary `async` Rust — repo creation,
 //! key generation, network IO — which a rule body can't express.
 //!
-//! The commands a dispatch lands in a stack's `control:` layer are run
+//! The commands a dispatch lands in a stack's `channel:` layer are run
 //! by the stack's own providers
 //! ([`dialog_repository::Provider`]), one per concept, registered on
 //! the stack by the embedder. What this module keeps is the decode
@@ -19,8 +19,8 @@
 //! accepts the deprecated shape on the current one's behalf.
 //!
 //! The asking client, and the branch a command was sent for when it
-//! was sent through another branch's stack, are rows of the `control:`
-//! entity itself for the tick ([`control`]), written `.at(control_layer())`
+//! was sent through another branch's stack, are rows of the `channel:`
+//! entity itself for the tick ([`control`]), written `.at(channel_layer())`
 //! beside the commands, so a rule can join on them and a provider's
 //! embedder reads them from the tick.
 
@@ -30,8 +30,8 @@ use dialog_corpus::{Entity, Fact};
 use dialog_query::concept::Concept;
 use dialog_query::{Application, ConceptDescriptor, Conclusion, Descriptor, Match, Term};
 
-/// The `tonk.session/*` rows of the `control:` entity for one tick,
-/// written `.at(control_layer())` with the tick's commands so they land
+/// The `tonk.session/*` rows of the `channel:` entity for one tick,
+/// written `.at(channel_layer())` with the tick's commands so they land
 /// in the same tick: who asked, and for which branch. They are rows of
 /// the channel's own entity, not of any command, so a rule premised on a
 /// command joins them by the tick and a provider reads them from the

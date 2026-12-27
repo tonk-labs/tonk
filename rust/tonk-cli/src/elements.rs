@@ -101,7 +101,7 @@ async fn claims_for_attribute(site: &TonkSite, uri: &str) -> Result<Vec<dialog_q
             Term::from(the_term),
             Term::<Entity>::var("of"),
             Term::<dialog_query::Any>::var("is"),
-            Term::<attribute::Cause>::blank(),
+            Term::<Vec<u8>>::blank(),
             None,
         ))
         .perform(&site.operator)

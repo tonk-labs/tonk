@@ -568,7 +568,7 @@ concept!: &tree-inspector/probe
       description: The node asked about.
       the: dialog.node.probe/node
       as: entity
-      in: "control:"
+      in: "channel:"
 
 concept!: &tree-inspector/fetch
   description: dialog's command asking for a node to be brought local.
@@ -577,7 +577,7 @@ concept!: &tree-inspector/fetch
       description: The node to bring local.
       the: dialog.node.fetch/node
       as: entity
-      in: "control:"
+      in: "channel:"
 
 concept!: &tree-inspector/probed
   description: dialog's answer to a probe.

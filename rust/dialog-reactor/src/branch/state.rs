@@ -26,7 +26,7 @@ pub struct BranchState {
     pub branch: Branch,
     /// The [`Stack`] every commit on this branch goes through: the
     /// branch as primary with the layers its schema declares, and the
-    /// `control:` loopback a committed command lands in for one tick.
+    /// `channel:` loopback a committed command lands in for one tick.
     /// Opened with the branch ([`acquire`]) and shared by every writer
     /// after; see [`Self::stack`].
     ///
@@ -135,7 +135,7 @@ impl BranchState {
 
     /// The stack every commit on this branch goes through, opened over
     /// [`Self::branch`] when the branch was: it holds a layer for each
-    /// the primary's schema declares and the `control:` loopback. A
+    /// the primary's schema declares and the `channel:` loopback. A
     /// clone shares the layers, so the one stack serves every writer and
     /// every reader of what their dispatches land.
     pub fn stack(&self) -> &Stack {

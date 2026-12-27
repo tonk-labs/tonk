@@ -390,7 +390,7 @@ pub(crate) async fn name_claims_by_entity(site: &TonkSite) -> Result<HashMap<Ent
             Term::from(the_term),
             Term::<Entity>::var("of"),
             Term::<dialog_query::Any>::var("is"),
-            Term::<attribute::Cause>::blank(),
+            Term::<Vec<u8>>::blank(),
             None,
         ))
         .perform(&site.operator)
@@ -480,7 +480,7 @@ async fn descriptions_by_entity(site: &TonkSite) -> Result<HashMap<String, Strin
             Term::from(attribute::Relation::from(attribute)),
             Term::<Entity>::var("of"),
             Term::<dialog_query::Any>::var("is"),
-            Term::<attribute::Cause>::blank(),
+            Term::<Vec<u8>>::blank(),
             None,
         ))
         .perform(&site.operator)

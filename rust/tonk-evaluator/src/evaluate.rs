@@ -442,7 +442,7 @@ impl<'s, T: Staging> Evaluate<'s, T> {
         let transient_entities = document.transient_entities();
         let mut claim_count = 0usize;
         // How many commands the document dispatched. A command lands in
-        // the session's `control:` layer once the transaction publishes,
+        // the session's `channel:` layer once the transaction publishes,
         // where the caller reads it back; the count is only for a caller
         // that must refuse a document carrying any before it commits.
         let mut commands = 0usize;
@@ -545,7 +545,7 @@ impl<'s, T: Staging> Evaluate<'s, T> {
         // transaction's delta (durable changes and dispatched
         // transients alike) and folds their durable novelty into the
         // commit, while transients are dropped, never written: a
-        // transaction from a session lands them in its `control:` layer
+        // transaction from a session lands them in its `channel:` layer
         // once it publishes. The caller's txn is returned with the
         // dispatch staged; they commit or drop.
         Ok(Evaluated {
@@ -586,7 +586,7 @@ pub struct Evaluated<T> {
     /// How many commands (transient-concept assertions) the document
     /// dispatched into the transaction. The commit never writes them;
     /// a transaction from a branch's session lands them in its
-    /// `control:` layer once it publishes, and a caller running
+    /// `channel:` layer once it publishes, and a caller running
     /// providers reads them back from there. A caller that cannot land
     /// them (one committing outside a session) refuses a document with
     /// any.
@@ -850,7 +850,7 @@ async fn resolve_retraction_targets<Env: EvaluateEnv>(
             Term::Constant(Value::Symbol(the)),
             Term::from(this_entity.clone()),
             Term::<dialog_query::Any>::var("v"),
-            Term::<dialog_query::attribute::Cause>::blank(),
+            Term::<Vec<u8>>::blank(),
             None,
         );
         let claims: Vec<dialog_query::Claim> = txn

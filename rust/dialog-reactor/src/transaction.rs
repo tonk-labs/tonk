@@ -5,15 +5,15 @@
 //! Routes call this instead of `Branch::transaction()`. A commit is one
 //! invocation through the stack ([`Stack::assert`]): the durable writes
 //! land in the primary; a command (a claim of a transient concept,
-//! written `.at(control_layer())`) is the dispatch's stimulus and, once
+//! written `.at(channel_layer())`) is the dispatch's stimulus and, once
 //! the dispatch has published, lands on the outside end of the stack's
-//! `control:` channel for one tick. The dispatch's report names that
+//! `channel:` channel for one tick. The dispatch's report names that
 //! tick's commands, and [`Commit::dispatch`] hands them to the caller
 //! as [`Landed::effect`]: the stack's providers over exactly the
 //! commands this dispatch landed, to perform when the caller chooses
 //! ([`Effect::perform`](dialog_repository::Effect::perform)).
 //!
-//! A tick that carries commands may carry rows of the `control:` entity
+//! A tick that carries commands may carry rows of the `channel:` entity
 //! itself beside them, written into the same share by
 //! [`TransactionBuilder::stamp`]: the asking client, for one
 //! ([`control::client`](crate::control::client)).
@@ -34,7 +34,7 @@
 //! [`Stack::assert`]: dialog_repository::Stack::assert
 
 use dialog_corpus::{Changes, Cardinality, Relation, Statement, Update as _, Value};
-use dialog_repository::{Effect, Revision, control_layer};
+use dialog_repository::{Effect, Revision, channel_layer};
 use tonk_schema::claim::{Claim, PredicateApplication};
 use tonk_schema::transact::application_plan_from_predicate;
 
@@ -46,9 +46,9 @@ use super::error::ReactorError;
 /// [`Changes`] batch. Chain off `TonkBranch::transaction`.
 ///
 /// A claim of a transient concept is a command: it is written
-/// `.at(control_layer())`, so the stack's commit takes it as the
+/// `.at(channel_layer())`, so the stack's commit takes it as the
 /// dispatch's stimulus rather than a write to the primary, and it
-/// reaches `control:` once the dispatch publishes. Routes that don't
+/// reaches `channel:` once the dispatch publishes. Routes that don't
 /// carry transient classification (e.g. the legacy `/claim/*` path)
 /// keep using the raw [`Self::assert`] / [`Self::retract`] entries,
 /// which write to the primary.
@@ -56,9 +56,9 @@ pub struct TransactionBuilder<'a> {
     /// The branch the transaction will commit to.
     pub branch: BranchReference<'a>,
     /// Accumulated claims, durable and commands alike: a command's
-    /// facts are in the `control:` share.
+    /// facts are in the `channel:` share.
     pub changes: Changes,
-    /// Rows of the `control:` entity for the tick, written beside the
+    /// Rows of the `channel:` entity for the tick, written beside the
     /// commands when there are any. See [`stamp`](Self::stamp).
     stamps: Vec<(Relation, Value)>,
     /// Whether a command has been applied, so the stamps have a tick to
@@ -77,8 +77,8 @@ impl<'a> TransactionBuilder<'a> {
         }
     }
 
-    /// Write the row `the is` on the `control:` entity, into the same
-    /// `control:` share the transaction's commands go in, so it lands in
+    /// Write the row `the is` on the `channel:` entity, into the same
+    /// `channel:` share the transaction's commands go in, so it lands in
     /// their tick and whoever performs them reads it from the tick's
     /// rows: the asking client ([`control::client`](crate::control::client)),
     /// for one. Written only when the transaction asserts a command; a
@@ -106,7 +106,7 @@ impl<'a> TransactionBuilder<'a> {
     /// Apply a typed [`Claim`] from the wire format. Each application
     /// is planned into raw EAV facts (same emitter the
     /// asserted-notation planner uses); a transient predicate's land
-    /// in `control:`, a durable one's in the primary.
+    /// in `channel:`, a durable one's in the primary.
     pub fn apply(self, claim: Claim) -> Self {
         match claim {
             Claim::Assert(application) => self.apply_assert(application),
@@ -115,12 +115,12 @@ impl<'a> TransactionBuilder<'a> {
     }
 
     /// Assert a [`PredicateApplication`]. A transient predicate is a
-    /// command, written `.at(control_layer())`.
+    /// command, written `.at(channel_layer())`.
     pub fn apply_assert(mut self, application: PredicateApplication) -> Self {
         if application.is_transient() {
             self.commands = true;
             application_plan_from_predicate(application)
-                .at(control_layer())
+                .at(channel_layer())
                 .assert(&mut self.changes);
         } else {
             application_plan_from_predicate(application).assert(&mut self.changes);
@@ -130,12 +130,12 @@ impl<'a> TransactionBuilder<'a> {
 
     /// Retract a [`PredicateApplication`]. Routed by the same rule as
     /// [`Self::apply_assert`] — a retraction of a transient predicate
-    /// goes to `control:` so it pairs with whatever assertion the same
+    /// goes to `channel:` so it pairs with whatever assertion the same
     /// predicate emitted earlier in the document.
     pub fn apply_retract(mut self, application: PredicateApplication) -> Self {
         if application.is_transient() {
             application_plan_from_predicate(application)
-                .at(control_layer())
+                .at(channel_layer())
                 .retract(&mut self.changes);
         } else {
             application_plan_from_predicate(application).retract(&mut self.changes);
@@ -160,14 +160,14 @@ impl<'a> TransactionBuilder<'a> {
     }
 }
 
-/// Write the row `the is` on the `control:` entity into `changes`'
-/// `control:` share, where it lands in the tick of the commands written
+/// Write the row `the is` on the `channel:` entity into `changes`'
+/// `channel:` share, where it lands in the tick of the commands written
 /// there with it. What [`TransactionBuilder::stamp`] does at commit; for
 /// a caller that invokes commands through the stack itself.
 pub fn stamp(changes: &mut Changes, the: Relation, is: Value) {
     let mut row = Changes::new();
-    row.associate(the, control_layer(), is, Cardinality::Many);
-    row.at(control_layer()).assert(changes);
+    row.associate(the, channel_layer(), is, Cardinality::Many);
+    row.at(channel_layer()).assert(changes);
 }
 
 /// Commit effect — performs one dispatch through the branch's stack,
@@ -179,15 +179,15 @@ pub struct Commit<'a> {
     /// The branch the commit applies to.
     pub branch: BranchReference<'a>,
     /// The claims: durable ones for the primary, commands in the
-    /// `control:` share.
+    /// `channel:` share.
     pub changes: Changes,
 }
 
 /// What a dispatch left behind: the head it left the primary at, and
-/// the effect of the commands that landed on the stack's `control:`
+/// the effect of the commands that landed on the stack's `channel:`
 /// channel for it.
 ///
-/// The commands are the ones this dispatch wrote `.at(control_layer())`
+/// The commands are the ones this dispatch wrote `.at(channel_layer())`
 /// and the ones its rules dispatched in any tick, as rows: a provider
 /// decodes a command from the facts of its entity, since nothing of a
 /// command stays anywhere a later read could find it. Nothing runs
@@ -198,7 +198,7 @@ pub struct Landed {
     /// The revision the dispatch published, or the unchanged head when
     /// it wrote nothing durable.
     pub revision: Revision,
-    /// The stack's providers over the commands that stood in `control:`
+    /// The stack's providers over the commands that stood in `channel:`
     /// for this dispatch; empty when it dispatched none.
     pub effect: Effect,
 }
@@ -216,14 +216,14 @@ impl Commit<'_> {
     }
 
     /// Execute the commit as one dispatch through the branch's stack and
-    /// read back what it landed in `control:`.
+    /// read back what it landed in `channel:`.
     ///
     /// The stack's commit runs induction over the user's claims and the
     /// branch's rules, routes each write to its layer, publishes the
     /// primary's share with one compare-and-swap, and re-runs the whole
     /// dispatch from the new head when a sync moved it meanwhile (see
     /// [`Invocation`](dialog_repository::Invocation)). Once it has
-    /// published, its commands land on `control:`'s outside end as one
+    /// published, its commands land on `channel:`'s outside end as one
     /// tick, which its report names; [`Landed::effect`] is the stack's
     /// providers over exactly those. Rows, not one concept's
     /// conclusions: a provider decodes a command from the shape of its
@@ -246,7 +246,7 @@ impl Commit<'_> {
         // direct handler commits: invite, join, pause, …) line up here rather
         // than racing the head CAS. The lock lives on `.commit()` so no caller
         // can sidestep it. Held across the whole induce+commit, and across
-        // the read of `control:` after it, so the commands read are this
+        // the read of `channel:` after it, so the commands read are this
         // dispatch's alone. Sync does NOT take it — it coordinates via the
         // CAS and retries — so a commit never waits on a sync.
         let _transacting = cached.state.transactor().lock().await;
