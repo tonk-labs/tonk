@@ -60,6 +60,10 @@ pub struct BranchState {
     ///
     /// [`BranchReference::migrate_once`]: crate::BranchReference::migrate_once
     migration_claimed: std::sync::atomic::AtomicBool,
+    /// Whether that migration ended in a failure, so that it is run again
+    /// when there is reason to think it can finish
+    /// ([`Self::retry_migration`]).
+    migration_failed: std::sync::atomic::AtomicBool,
     /// Whether this branch was found to hold nothing of an earlier release
     /// beside its layout: asking reads every rule and definition, so the
     /// answer is kept until a pull brings something else.
@@ -102,6 +106,7 @@ impl BranchState {
             listeners: Mutex::new(Vec::new()),
             transactor: tokio::sync::Mutex::new(()),
             migration_claimed: std::sync::atomic::AtomicBool::new(false),
+            migration_failed: std::sync::atomic::AtomicBool::new(false),
             current: std::sync::atomic::AtomicBool::new(false),
             migrating: std::sync::atomic::AtomicBool::new(false),
             holds: std::sync::atomic::AtomicUsize::new(0),
@@ -119,6 +124,26 @@ impl BranchState {
     pub(crate) fn claim_migration(&self) {
         self.migration_claimed
             .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Mark that migration as failed.
+    pub(crate) fn fail_migration(&self) {
+        self.migration_failed
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Let a migration that failed run again. Called where a cause may be
+    /// gone or somebody waits for the answer: a pull that succeeded, a
+    /// commit. A read does not call it, so a cause that stays is not met
+    /// on every read.
+    pub(crate) fn retry_migration(&self) {
+        if self
+            .migration_failed
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            self.migration_claimed
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
     }
 
     /// Keep the answer that the branch holds nothing of an earlier release.

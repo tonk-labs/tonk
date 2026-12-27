@@ -248,10 +248,10 @@ impl<'a> BranchReference<'a> {
     /// run, so a head laid out the earlier way that a pull adopts later in
     /// the process is still moved. Once a migration has run, a later call
     /// returns `None` at once; a second caller during the migration waits
-    /// for it and then returns `None`. A failed migration is not retried
-    /// until the branch is opened again (the next worker or CLI start): a
-    /// cause like an unreachable remote would otherwise repeat on every
-    /// read. Schedules a poll when it commits.
+    /// for it and then returns `None`. A failed migration runs again at the
+    /// next commit and after the next pull that succeeds, and not on a
+    /// read: a cause like an unreachable remote would otherwise repeat on
+    /// every one. Schedules a poll when it commits.
     ///
     /// Every commit through the reactor runs this first (see
     /// [`crate::transaction::Commit`]), since a commit into a tree laid
@@ -295,7 +295,7 @@ impl<'a> BranchReference<'a> {
         session.state.set_migrating(true);
         let outcome = migrate_branch(branch, env).await;
         session.state.set_migrating(false);
-        let upgraded = outcome?;
+        let upgraded = outcome.inspect_err(|_| session.state.fail_migration())?;
         self.reactor().schedule_poll(Arc::clone(&session.state));
         Ok(Some(upgraded))
     }

@@ -238,7 +238,9 @@ impl Commit<'_> {
         let cached = self.branch.acquire(env).await?;
         // A tree laid out the way an earlier release wrote is read, never
         // written into: move it first, once per branch per process. A
-        // no-op after the first commit or read that ran it.
+        // no-op after the first commit or read that ran it. One that failed
+        // is tried again: a save waits for it.
+        cached.state.retry_migration();
         self.branch.migrate_once(env).await?;
 
         // Serialize every commit on this branch through the per-branch

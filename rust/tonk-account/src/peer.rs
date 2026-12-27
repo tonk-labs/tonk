@@ -519,8 +519,11 @@ where
     S: PeerSpace,
     CredentialStore<S>: Provider<storage_fx::Load> + Provider<storage_fx::Create>,
 {
-    if peer.authority().await.is_ok() {
-        return Ok(());
+    match peer.authority().await {
+        Ok(_) => return Ok(()),
+        Err(CredentialError::NotFound(_)) => {}
+        // Not known to have none: a failed read is not a new person.
+        Err(error) => return Err(error),
     }
     let custodian = open_kept_key::<S>(&peer.did(), &custodian_name(peer.state().name()), true)
         .await?
