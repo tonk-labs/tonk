@@ -36,7 +36,7 @@ pub struct BranchReference<'a> {
 }
 
 /// What [`BranchReference::migrate_once`] moved.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Upgraded {
     /// The revision the storage rewrite published: the head's tree laid
     /// out in the number band this release writes.
@@ -49,12 +49,10 @@ pub struct Upgraded {
 
 /// Move what an earlier release stored in `branch` to the shape this
 /// release reads and writes, if its head is laid out the earlier way: the
-/// storage rewrite under the number band ([`Branch::migrate_storage`]),
-/// then the attribute and concept definitions recorded the earlier way
-/// ([`tonk_schema::upgrade::upgrade_definitions`]), then the rules stored
-/// under an identity an earlier dialog release gave them
-/// ([`Branch::upgrade_rules`]). `None` when the head is already in this
-/// release's layout, after one root read ([`Branch::needs_migration`]).
+/// dialog's own migration ([`Branch::migration`]), with the attribute and
+/// concept definitions recorded the earlier way moved in it
+/// ([`tonk_schema::upgrade::stage_definitions`]). `None` when nothing an
+/// earlier release wrote is left ([`Branch::needs_migration`]).
 ///
 /// For a write into a branch opened outside the reactor (a meta branch a
 /// repository route records into, a blob import, the CLI's account branch),
@@ -63,9 +61,8 @@ pub struct Upgraded {
 /// first. Through the reactor, prefer `migrate_once`, which also runs once
 /// per process and tells pages that the upgrade is taking place.
 ///
-/// [`Branch::migrate_storage`]: dialog_repository::Branch::migrate_storage
+/// [`Branch::migration`]: dialog_repository::Branch::migration
 /// [`Branch::needs_migration`]: dialog_repository::Branch::needs_migration
-/// [`Branch::upgrade_rules`]: dialog_repository::Branch::upgrade_rules
 pub async fn migrate<Env>(
     branch: &dialog_repository::Branch,
     env: &Env,
@@ -80,9 +77,9 @@ where
 }
 
 /// Whether `branch` holds anything an earlier release wrote that this one
-/// reads otherwise: its layout, a definition under an earlier identity, or
-/// a rule in an earlier format. The layout alone does not tell: 0.5 wrote
-/// the one 0.6 writes, and its rules answer nothing until they are moved.
+/// reads otherwise: what dialog has to migrate before it takes a commit,
+/// which this replica's own record says, or a definition under an earlier
+/// identity.
 async fn needs_upgrade<Env>(
     branch: &dialog_repository::Branch,
     env: &Env,
@@ -90,20 +87,15 @@ async fn needs_upgrade<Env>(
 where
     Env: LoadProvider + BranchOpenProvider + CommitProvider,
 {
-    let upgrade = |reason: String| ReactorError::Upgrade { reason };
-    Ok(branch
-        .needs_migration(env)
-        .await
-        .map_err(|error| upgrade(error.to_string()))?
-        || tonk_schema::upgrade::holds_earlier_rules(branch, env)
-            .await
-            .map_err(upgrade)?
+    Ok(branch.needs_migration(env).await?
         || tonk_schema::upgrade::has_legacy_definitions(branch, env)
             .await
-            .map_err(upgrade)?)
+            .map_err(|reason| ReactorError::Upgrade { reason })?)
 }
 
-/// The three steps of a migration, unconditionally.
+/// The migration, unconditionally: dialog's own, with the definitions moved
+/// in it, published as one move of the head. A branch dialog has nothing to
+/// migrate on moves its definitions in a commit.
 async fn migrate_branch<Env>(
     branch: &dialog_repository::Branch,
     env: &Env,
@@ -111,15 +103,32 @@ async fn migrate_branch<Env>(
 where
     Env: LoadProvider + BranchOpenProvider + CommitProvider,
 {
-    let storage = branch.migrate_storage().perform(env).await?;
-    let definitions = tonk_schema::upgrade::upgrade_definitions(branch, env)
-        .await
-        .map_err(|reason| ReactorError::Upgrade { reason })?;
-    let rules = branch.upgrade_rules().perform(env).await?;
+    let upgrade = |reason: String| ReactorError::Upgrade { reason };
+    let begun = if branch.needs_migration(env).await? {
+        branch.migration().perform(env).await?
+    } else {
+        None
+    };
+    let Some(migration) = begun else {
+        return Ok(Upgraded {
+            definitions: tonk_schema::upgrade::upgrade_definitions(branch, env)
+                .await
+                .map_err(upgrade)?,
+            ..Upgraded::default()
+        });
+    };
+    let encoding = branch.storage_encoding(env).await?;
+    let (definitions, batch) =
+        tonk_schema::upgrade::stage_definitions(branch, migration.batch, env)
+            .await
+            .map_err(upgrade)?;
+    let migrated = batch.migrate().perform(env).await?;
     Ok(Upgraded {
-        storage,
+        storage: migrated
+            .revision
+            .filter(|_| encoding != Some(dialog_corpus::NUMBER_BAND)),
         definitions,
-        rules,
+        rules: migrated.rules,
     })
 }
 
@@ -233,16 +242,11 @@ impl<'a> BranchReference<'a> {
 
     /// Move what an earlier release stored to the shape this one reads
     /// and writes, once per branch while the reactor holds it open: the
-    /// storage rewrite under the number band
-    /// ([`Branch::migrate_storage`]), then the attribute and concept
-    /// definitions recorded the earlier way
-    /// ([`tonk_schema::upgrade::upgrade_definitions`]), then the rules
-    /// stored under an identity an earlier dialog release gave them
-    /// ([`Branch::upgrade_rules`]). Everything runs under the branch's
-    /// transactor lock, as a commit does, so a write that reaches the
-    /// branch meanwhile waits for it.
+    /// migration of [`migrate`], under the branch's transactor lock, as a
+    /// commit does, so a write that reaches the branch meanwhile waits for
+    /// it.
     ///
-    /// Gated on the head's storage layout ([`Branch::needs_migration`]):
+    /// Gated on which release wrote the head ([`Branch::needs_migration`]):
     /// a branch this release wrote has nothing an earlier release left, so
     /// the gate is one root read, paid by every call while nothing has
     /// run, so a head laid out the earlier way that a pull adopts later in
@@ -258,9 +262,7 @@ impl<'a> BranchReference<'a> {
     /// out the earlier way is refused; a read does not need it, and the
     /// worker's query route runs it to tell the page what is happening.
     ///
-    /// [`Branch::migrate_storage`]: dialog_repository::Branch::migrate_storage
     /// [`Branch::needs_migration`]: dialog_repository::Branch::needs_migration
-    /// [`Branch::upgrade_rules`]: dialog_repository::Branch::upgrade_rules
     pub async fn migrate_once<Env>(&self, env: &Env) -> Result<Option<Upgraded>, ReactorError>
     where
         Env: LoadProvider + BranchOpenProvider + CommitProvider,
