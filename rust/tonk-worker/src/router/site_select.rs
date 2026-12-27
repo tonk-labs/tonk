@@ -53,7 +53,7 @@ async fn record(
         .filter(|(entity, attribute, _)| *entity == site && attribute.to_string() == SELECTION)
         .filter_map(|(_, _, change)| match change {
             Change::Assert(value, _) | Change::AssertThrough(value, _) => Some(value.clone()),
-            Change::Retract(_) | Change::RetractThrough(_, _) => None,
+            Change::Retract(_) | Change::RetractThrough(..) => None,
         })
         .collect();
     let mut overlay = branch.overlay();
