@@ -907,14 +907,16 @@ mod when_syncing_with_an_upstream {
             the: the.parse()?,
             of: of.parse()?,
             is: Value::String(is.to_owned()),
-            cause: None,
         };
         branch
             .transaction()
             .integrate(
-                vec![Instruction::Assert(artifact, dialog_corpus::Cardinality::Many)]
-                    .into_iter()
-                    .collect(),
+                vec![Instruction::Assert(
+                    artifact,
+                    dialog_corpus::Cardinality::Many,
+                )]
+                .into_iter()
+                .collect(),
             )
             .commit()
             .publish()

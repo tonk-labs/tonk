@@ -3209,7 +3209,6 @@ pub(crate) mod tests {
                                 .parse()
                                 .expect("a valid entity"),
                             is: Value::UnsignedInt(round),
-                            cause: None,
                         },
                         dialog_corpus::Cardinality::Many,
                     ))
@@ -3292,7 +3291,6 @@ pub(crate) mod tests {
                         the: "test/fact".parse().expect("a valid attribute"),
                         of: format!("test:{n}").parse().expect("a valid entity"),
                         is: Value::UnsignedInt(n),
-                        cause: None,
                     },
                     dialog_corpus::Cardinality::Many,
                 )

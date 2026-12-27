@@ -421,20 +421,8 @@ mod tests {
         )
         .expect("definition binding must be a string");
         let definition: RuleDefinition = serde_json::from_str(&definition_json)?;
-        assert_eq!(definition.polarity, RulePolarity::Assert);
-        assert_eq!(
-            definition
-                .rule
-                .assert
-                .as_ref()
-                .map(dialog_query::ConceptDescriptor::this),
-            expected
-                .assert
-                .as_ref()
-                .map(dialog_query::ConceptDescriptor::this)
-        );
-        assert_eq!(definition.rule.when.len(), expected.when.len());
-        assert_eq!(definition.rule.unless.len(), expected.unless.len());
+        assert_eq!(definition.polarity, Some(RulePolarity::Assert));
+        assert_eq!(definition.rule, expected);
         Ok(())
     }
 }

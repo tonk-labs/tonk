@@ -1395,7 +1395,7 @@ mod tests {
             .expect("analyze should succeed");
 
         let effect = only_installed_effect(&analysis);
-        assert_eq!(effect.polarity(), Polarity::Assert);
+        assert_eq!(effect.polarity(), Some(Polarity::Assert));
         // Head concept entity matches the pong descriptor.
         assert_eq!(
             effect.conclusion().this(),
@@ -1765,7 +1765,7 @@ rule!:
 
         assert_eq!(
             only_installed_effect(&analysis).polarity(),
-            Polarity::Retract
+            Some(Polarity::Retract)
         );
     }
 
@@ -2047,7 +2047,7 @@ rule!:
             .expect("analyze should succeed");
         assert_eq!(
             only_installed_effect(&analysis).polarity(),
-            Polarity::Assert
+            Some(Polarity::Assert)
         );
     }
 
@@ -2084,7 +2084,7 @@ rule!:
             .expect("analyze should succeed");
         assert_eq!(
             only_installed_effect(&analysis).polarity(),
-            Polarity::Assert
+            Some(Polarity::Assert)
         );
     }
 
@@ -2184,7 +2184,7 @@ rule!:
             .expect("analyze should succeed");
         assert_eq!(
             only_installed_effect(&analysis).polarity(),
-            Polarity::Assert
+            Some(Polarity::Assert)
         );
     }
 
@@ -2241,7 +2241,7 @@ rule!:
                 .unwrap_or_else(|e| panic!("`{predicate}` should analyze: {e:?}"));
             assert_eq!(
                 only_installed_effect(&analysis).polarity(),
-                Polarity::Assert,
+                Some(Polarity::Assert),
                 "`{predicate}` should lift into an asserting rule"
             );
         }
@@ -2275,7 +2275,7 @@ rule!:
             .expect("`starts-with` should analyze");
         assert_eq!(
             only_installed_effect(&analysis).polarity(),
-            Polarity::Assert
+            Some(Polarity::Assert)
         );
     }
 
@@ -2323,7 +2323,7 @@ rule!:
             .expect("a joined pair of resolvers should analyze");
         assert_eq!(
             only_installed_effect(&analysis).polarity(),
-            Polarity::Assert
+            Some(Polarity::Assert)
         );
     }
 

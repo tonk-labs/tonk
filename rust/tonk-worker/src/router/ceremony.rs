@@ -757,7 +757,6 @@ mod authorization_tests {
                 .unwrap(),
             of: "urn:test:approval".parse().unwrap(),
             is: value,
-            cause: None,
         })
         .collect::<Vec<_>>();
         assert_eq!(decode_authorization(&facts).unwrap().expected_account, None);
@@ -767,7 +766,6 @@ mod authorization_tests {
                 .unwrap(),
             of: "urn:test:approval".parse().unwrap(),
             is: Value::Entity(did.parse().unwrap()),
-            cause: None,
         });
         assert_eq!(
             decode_authorization(&facts)

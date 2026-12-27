@@ -49,7 +49,6 @@ fn facts(pairs: Vec<(&str, Value)>) -> Vec<Fact> {
                 Value::Entity(source) => dialog_corpus::Value::Entity(entity(&source)),
                 Value::Float(number) => dialog_corpus::Value::Float(number),
             },
-            cause: None,
         })
         .collect()
 }

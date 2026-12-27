@@ -26,7 +26,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use dialog_corpus::{
-    Entity, Fact, Cardinality, Relation as CorpusRelation, Selector, Statement, Update, Value,
+    Cardinality, Entity, Fact, Relation as CorpusRelation, Selector, Statement, Update, Value,
 };
 use dialog_query::{AttributeDescriptor, ConceptDescriptor, ConceptFieldDescriptor};
 use dialog_repository::Branch;
@@ -257,11 +257,7 @@ async fn plan<Env: QueryEnv>(
             };
             with.push((
                 field.clone(),
-                if optional.contains(field) {
-                    ConceptFieldDescriptor::optional(descriptor)
-                } else {
-                    ConceptFieldDescriptor::required(descriptor)
-                },
+                crate::concept::field_of(descriptor, optional.contains(field)),
             ));
         }
         if !complete {
@@ -494,7 +490,7 @@ mod tests {
     use dialog_query::migration::{attribute_uri_v0, concept_identity_v0};
     use tonk_core::meta::{Name, name};
 
-    fn raw(the: &str, of: &Entity, is: Value, pick: Pick) -> anyhow::Result<Raw> {
+    fn raw(the: &str, of: &Entity, is: Value, pick: Cardinality) -> anyhow::Result<Raw> {
         Ok(Raw {
             the: the.parse()?,
             of: of.clone(),

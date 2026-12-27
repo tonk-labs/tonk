@@ -8,10 +8,10 @@ use super::BranchReference;
 use super::env::{BranchOpenProvider, LoadProvider, PushProvider};
 use super::error::ReactorError;
 use dialog_capability::Provider;
+use dialog_capability::Subject;
 use dialog_common::Blake3Hash as NodeHash;
 use dialog_common::ConditionalSync;
 use dialog_corpus::Index;
-use dialog_capability::Subject;
 use dialog_repository::{PushError, Revision, Upstream};
 use dialog_search_tree::{DialogSearchTreeError, TreeDifference};
 
@@ -237,7 +237,6 @@ mod tests {
                     the: "item/title".parse().unwrap(),
                     of: format!("item:{index}").parse().unwrap(),
                     is: Value::String(format!("Item {index}")),
-                    cause: None,
                 },
                 dialog_corpus::Cardinality::Many,
             )
@@ -259,7 +258,8 @@ mod tests {
     async fn it_hydrates_only_the_divergent_paths_before_push() -> anyhow::Result<()> {
         let remote = Blocks::new();
         let catalog = remote.catalog().clone();
-        let mut tree = Index::empty_in(catalog.clone());
+        let subject = remote.subject();
+        let mut tree = Index::empty_in(subject.clone());
 
         // A wide base the two heads share, then a single-item divergence:
         // the shape of a lazily adopted branch pushing one commit.
@@ -271,7 +271,7 @@ mod tests {
         let remote_reads = Arc::new(AtomicUsize::new(0));
         let local = Blocks::in_catalog(catalog.clone());
         hydrate_divergence(
-            &catalog,
+            &subject,
             &base_root,
             &current_root,
             &CachingStore {
@@ -282,8 +282,8 @@ mod tests {
         )
         .await?;
 
-        let base = Index::at(catalog.clone(), base_root);
-        let current = Index::at(catalog, current_root);
+        let base = Index::at(subject.clone(), base_root);
+        let current = Index::at(subject, current_root);
         if let Err(error) = TreeDifference::compute(&base, &current, &local, &local).await {
             panic!("push's local-only tree differential must succeed after hydration: {error:?}");
         }

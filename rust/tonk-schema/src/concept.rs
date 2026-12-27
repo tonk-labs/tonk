@@ -312,11 +312,7 @@ impl ConceptByEntity {
                     entity: attribute_entity.to_string(),
                 });
             };
-            let field = if optional_fields.contains(&field_name) {
-                ConceptFieldDescriptor::optional(facts.descriptor)
-            } else {
-                ConceptFieldDescriptor::required(facts.descriptor)
-            };
+            let field = field_of(facts.descriptor, optional_fields.contains(&field_name));
             fields.push((field_name, field));
         }
 
@@ -530,6 +526,39 @@ impl AttributeByName {
     }
 }
 
+/// The pick tonk stores for `descriptor`. 0.6 holds a cardinality and the
+/// listed values; an attribute that lists its values and keeps every claim
+/// is what 0.5 read as `top`.
+pub fn pick_of(descriptor: &AttributeDescriptor) -> tonk_notation::Pick {
+    match descriptor.cardinality() {
+        dialog_query::Cardinality::One => tonk_notation::Pick::Last,
+        dialog_query::Cardinality::Many if descriptor.among().is_empty() => {
+            tonk_notation::Pick::All
+        }
+        dialog_query::Cardinality::Many => tonk_notation::Pick::Top,
+    }
+}
+
+/// `descriptor` as a concept's field. The ranking an attribute carried in
+/// 0.5 is the field's in 0.6, so a listed attribute is picked here.
+pub fn field_of(descriptor: AttributeDescriptor, optional: bool) -> ConceptFieldDescriptor {
+    let ranked = pick_of(&descriptor) == tonk_notation::Pick::Top;
+    let field = if optional {
+        ConceptFieldDescriptor::optional(descriptor)
+    } else {
+        ConceptFieldDescriptor::required(descriptor)
+    };
+    if ranked {
+        // Refused only for a keyed collection, which lists nothing.
+        field
+            .clone()
+            .picking(dialog_query::selective::Selective::Top)
+            .unwrap_or(field)
+    } else {
+        field
+    }
+}
+
 /// The facts an attribute entity carries for `descriptor`, under its
 /// identity: `db.attribute/id`, `db.attribute/as` when it has a type,
 /// `db.attribute/pick`, `db.attribute/among` when its `as:` lists
@@ -560,12 +589,7 @@ pub fn attribute_statements(
             .map_err(|e| format!("type is no entity: {e}"))?;
         statements.push(claim(the!("db.attribute/as"), Value::Entity(kind)));
     }
-    // The words this fact has always held; what 0.6 calls a cardinality.
-    let pick = match descriptor.cardinality() {
-        dialog_query::Cardinality::One => tonk_notation::Pick::Last,
-        dialog_query::Cardinality::Many => tonk_notation::Pick::All,
-    };
-    let pick: Entity = pick
+    let pick: Entity = pick_of(descriptor)
         .uri()
         .parse()
         .map_err(|e| format!("pick is no entity: {e}"))?;
@@ -611,8 +635,13 @@ fn build_attribute_descriptor(
     // A ranking pick has no cardinality: it is passed on as it is, and
     // dialog refuses it by name.
     let pick = facts.pick.0.to_string();
-    let (key, word) = match tonk_notation::Pick::from_wire(&pick).and_then(|p| p.cardinality()) {
+    let named = tonk_notation::Pick::from_wire(&pick);
+    let (key, word) = match named.and_then(|pick| pick.cardinality()) {
         Some(cardinality) => ("cardinality", cardinality.to_owned()),
+        // Ranked by its listed values: the field picks (`field_of`).
+        None if named == Some(tonk_notation::Pick::Top) && policy.among.is_some() => {
+            ("cardinality", "many".to_owned())
+        }
         None => ("pick", pick),
     };
     shape.insert(key.to_owned(), serde_json::Value::String(word));
@@ -691,7 +720,9 @@ impl Statement for AnonymousConcept {
             &self.this,
             &self.descriptor,
             update,
-            |update, the, of, is| Update::associate(update, the, of, is, dialog_corpus::Cardinality::Many),
+            |update, the, of, is| {
+                Update::associate(update, the, of, is, dialog_corpus::Cardinality::Many)
+            },
         );
     }
     fn retract(self, update: &mut impl Update) {
@@ -794,7 +825,9 @@ impl Statement for TransientConcept {
             &self.this,
             &self.descriptor,
             update,
-            |update, the, of, is| Update::associate(update, the, of, is, dialog_corpus::Cardinality::Many),
+            |update, the, of, is| {
+                Update::associate(update, the, of, is, dialog_corpus::Cardinality::Many)
+            },
         );
         dialog_repository::Transient(self.this).assert(update);
     }
@@ -1443,11 +1476,7 @@ where
         let policy = AttributePolicyFacts::from_claims(policy);
         let descriptor =
             build_attribute_descriptor(&facts, &policy).map_err(EvaluationError::Store)?;
-        let field = if optional_fields.contains(&field_name) {
-            ConceptFieldDescriptor::optional(descriptor)
-        } else {
-            ConceptFieldDescriptor::required(descriptor)
-        };
+        let field = field_of(descriptor, optional_fields.contains(&field_name));
         fields.push((field_name, field));
     }
 
@@ -2182,8 +2211,8 @@ mod tests {
         let descriptor: ConceptDescriptor = serde_json::from_str(
             r#"{
                 "with": {
-                    "status": { "the": "xyz.tonk.job/status", "as": ["case:suspended", "case:active"] },
-                    "tags": { "the": "xyz.tonk.job/tags", "as": "text:", "pick": "all:" },
+                    "status": { "the": "xyz.tonk.job/status", "as": ["case:suspended", "case:active"], "pick": "top" },
+                    "tags": { "the": "xyz.tonk.job/tags", "as": "text:", "pick": "all" },
                     "name": { "the": "xyz.tonk.job/name", "as": "text:" }
                 }
             }"#,
@@ -2221,7 +2250,7 @@ mod tests {
                 .clone()
         };
         let status = field("status");
-        assert_eq!(status.pick().name(), "top");
+        assert_eq!(crate::concept::pick_of(&status), tonk_notation::Pick::Top);
         assert_eq!(
             status.among(),
             &[
@@ -2241,9 +2270,9 @@ mod tests {
             declared.to_uri(),
             "the rebuilt descriptor keeps the declared identity"
         );
-        assert_eq!(field("tags").pick().name(), "all");
+        assert_eq!(field("tags").cardinality(), dialog_query::Cardinality::Many);
         let name = field("name");
-        assert_eq!(name.pick().name(), "last");
+        assert_eq!(name.cardinality(), dialog_query::Cardinality::One);
         assert!(name.among().is_empty());
         Ok(())
     }

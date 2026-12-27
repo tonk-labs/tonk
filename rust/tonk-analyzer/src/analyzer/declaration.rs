@@ -344,6 +344,19 @@ pub(crate) fn parse_attribute_fields(
         }
         .into());
     }
+    // Listed values rank, best first, unless the author names another pick:
+    // the relation keeps every candidate, and the field picks among them.
+    if shape.get("as").is_some_and(serde_json::Value::is_array) {
+        if shape.get("pick").and_then(serde_json::Value::as_str) == Some("top") {
+            shape.remove("pick");
+        }
+        if !shape.contains_key("pick") && !shape.contains_key("cardinality") {
+            shape.insert(
+                "cardinality".into(),
+                serde_json::Value::String("many".into()),
+            );
+        }
+    }
     let descriptor: AttributeDescriptor = serde_json::from_value(serde_json::Value::Object(shape))
         .map_err(|e| AnalyzeErrorKind::InvalidAttributeBody {
             reason: e.to_string(),
@@ -547,13 +560,11 @@ pub(crate) fn parse_concept_body(
     let with_obj: serde_json::Map<String, serde_json::Value> = fields
         .iter()
         .map(|(name, attr, optional)| {
-            let mut value = serde_json::to_value(&attr.descriptor)
-                .expect("AttributeDescriptor is serializable");
-            // The optional flag is flattened into each field object
-            // on the wire; required fields omit it entirely.
-            if *optional && let Some(obj) = value.as_object_mut() {
-                obj.insert("optional".into(), serde_json::Value::Bool(true));
-            }
+            // The field carries what the attribute does not: whether it is
+            // optional, and the pick over listed values.
+            let field = tonk_schema::concept::field_of(attr.descriptor.clone(), *optional);
+            let value =
+                serde_json::to_value(&field).expect("ConceptFieldDescriptor is serializable");
             (name.clone(), value)
         })
         .collect();
@@ -853,11 +864,10 @@ pub(crate) fn attribute_application(
     // The pick the attribute reads under, as the entity dialog names
     // it (`all:`), and the values its `as:` lists as a JSON list, best
     // first: a reader reconstructing the descriptor needs both.
-    let pick = match descriptor.cardinality() {
-        dialog_query::Cardinality::One => tonk_notation::Pick::Last,
-        dialog_query::Cardinality::Many => tonk_notation::Pick::All,
-    };
-    if let Ok(pick) = pick.uri().parse::<Entity>() {
+    if let Ok(pick) = tonk_schema::concept::pick_of(descriptor)
+        .uri()
+        .parse::<Entity>()
+    {
         terms.insert("pick".into(), Term::Constant(Value::Entity(pick)));
     }
     if !descriptor.among().is_empty()

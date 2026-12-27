@@ -9369,7 +9369,9 @@ mod remote_from_facts_tests {
             .into_instructions()
             .into_iter()
             .map(|instruction| match instruction {
-                Instruction::Assert(artifact, _) | Instruction::Retract(artifact) => artifact,
+                Instruction::Assert(artifact, _)
+                | Instruction::AssertThrough(artifact, _)
+                | Instruction::Retract(artifact) => artifact,
             })
             .collect()
     }
@@ -9603,7 +9605,9 @@ mod invite_space_from_facts_tests {
             .into_instructions()
             .into_iter()
             .map(|instruction| match instruction {
-                Instruction::Assert(artifact, _) | Instruction::Retract(artifact) => artifact,
+                Instruction::Assert(artifact, _)
+                | Instruction::AssertThrough(artifact, _)
+                | Instruction::Retract(artifact) => artifact,
             })
             .collect()
     }
@@ -15045,6 +15049,7 @@ mod seed_tests {
             .iter()
             .map(|instruction| match instruction {
                 dialog_corpus::Instruction::Assert(artifact, _)
+                | dialog_corpus::Instruction::AssertThrough(artifact, _)
                 | dialog_corpus::Instruction::Retract(artifact) => artifact.the.to_string(),
             })
             .collect()
@@ -15108,6 +15113,7 @@ mod seed_tests {
             .iter()
             .map(|instruction| match instruction {
                 dialog_corpus::Instruction::Assert(artifact, _)
+                | dialog_corpus::Instruction::AssertThrough(artifact, _)
                 | dialog_corpus::Instruction::Retract(artifact) => artifact.the.to_string(),
             })
             .collect();

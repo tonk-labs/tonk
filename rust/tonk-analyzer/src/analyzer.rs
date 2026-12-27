@@ -425,8 +425,7 @@ fn expand(
                             // identity, the same as on any other head. It
                             // does not travel the assertion path, so it is
                             // recorded here or nowhere.
-                            if let Some(name) = &anchor
-                            {
+                            if let Some(name) = &anchor {
                                 let entity = rule.this();
                                 working.declarations.insert(name.clone(), entity);
                             }

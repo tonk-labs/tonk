@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use dialog_corpus::{Entity, Fact, Cardinality, Relation, Selector, Value};
+use dialog_corpus::{Cardinality, Entity, Fact, Relation, Selector, Value};
 use dialog_query::migration::{attribute_uri_v0, concept_identity_v0};
 use dialog_query::{AttributeDescriptor, ConceptDescriptor, ConceptFieldDescriptor};
 use futures_util::StreamExt as _;
@@ -123,11 +123,7 @@ pub(super) fn moves_in(facts: &Facts) -> Vec<(Entity, Entity)> {
                 let descriptor = attributes.get(attribute)?.clone();
                 Some((
                     field.clone(),
-                    if optional.contains(field) {
-                        ConceptFieldDescriptor::optional(descriptor)
-                    } else {
-                        ConceptFieldDescriptor::required(descriptor)
-                    },
+                    tonk_schema::concept::field_of(descriptor, optional.contains(field)),
                 ))
             })
             .collect();
@@ -184,7 +180,12 @@ pub(super) async fn rekey(
                 continue;
             }
             retract.push(raw(&claim.the, &claim.of, &claim.is, Cardinality::Many));
-            assert.push(raw(&claim.the, &claim.of, &follow(&claim.is), Cardinality::Many));
+            assert.push(raw(
+                &claim.the,
+                &claim.of,
+                &follow(&claim.is),
+                Cardinality::Many,
+            ));
         }
 
         let about = select(tonk, batch, Selector::new().of(earlier.clone())).await?;

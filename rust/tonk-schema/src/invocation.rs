@@ -267,7 +267,6 @@ mod tests {
             the: the.parse().unwrap(),
             of: of.clone(),
             is,
-            cause: None,
         };
         let stamped = [
             fact(
