@@ -292,11 +292,17 @@ where
         Some(caches) => builder.with(caches.clone()).build().await?,
         None => builder.build().await?,
     };
-    migrate_state(&peer, upgrade).await?;
-    onboard(&peer)
-        .await
-        .map_err(|error| PeerError::State(error.to_string()))?;
-    Ok(peer)
+    // A move that fails leaves the records as they were, readable, so the
+    // profile opens without it: what the move needs may be out of reach
+    // now. The reactor tries it again at a save and after a pull, and says
+    // why nothing is saved until then. Only a profile that has to be
+    // written before it can act fails to open, and then for this reason.
+    let moved = migrate_state(&peer, upgrade).await;
+    match (onboard(&peer).await, moved) {
+        (Ok(_), _) => Ok(peer),
+        (Err(error), Ok(())) => Err(PeerError::State(error.to_string())),
+        (Err(error), Err(cause)) => Err(PeerError::Upgrade(format!("{cause}; {error}"))),
+    }
 }
 
 /// Move `peer`'s state branch with `upgrade`, which finds whatever an

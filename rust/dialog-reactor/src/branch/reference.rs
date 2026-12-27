@@ -434,6 +434,11 @@ mod tests {
     /// library definition recorded that release's way, on a branch laid
     /// out before the number band.
     async fn write_earlier_profile(directory: &Directory) -> anyhow::Result<()> {
+        write_earlier_profile_with(directory, 0).await
+    }
+
+    /// The same, with `notes` more facts.
+    async fn write_earlier_profile_with(directory: &Directory, notes: usize) -> anyhow::Result<()> {
         let peer = open(directory, &ProfileUpgrade).await?;
         let attribute: dialog_query::AttributeDescriptor = serde_json::from_value(
             serde_json::json!({ "the": "xyz.tonk.note/title", "as": "text:" }),
@@ -449,6 +454,13 @@ mod tests {
                 the: the.parse()?,
                 of: earlier.clone(),
                 is: Value::String(is.into()),
+            });
+        }
+        for note in 0..notes {
+            transaction = transaction.assert(Raw {
+                the: "xyz.tonk.note/title".parse()?,
+                of: format!("note:earlier-{note}").parse()?,
+                is: Value::String(format!("the title of the earlier note {note}")),
             });
         }
         transaction.commit().publish().perform(&peer).await?;
@@ -531,21 +543,114 @@ mod tests {
     }
 
     /// A move that rewrites the storage and then fails leaves a branch the
-    /// storage gate no longer flags. Opening reports the failure, and the
-    /// next open finishes the move from the definitions still left.
+    /// storage gate no longer flags. The profile opens all the same, with
+    /// the definitions still left, and the next open finishes the move.
     #[dialog_common::test]
     async fn it_finishes_a_move_an_earlier_open_left_half_done() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let directory = Directory::At(temp.path().to_string_lossy().into_owned());
         write_earlier_profile(&directory).await?;
 
-        let Err(error) = open(&directory, &Stranded).await else {
-            panic!("opening reports the failed move");
+        let peer = open(&directory, &Stranded).await?;
+        assert!(super::needs_upgrade(peer.state(), &peer).await?);
+        drop(peer);
+
+        assert_moved(&open(&directory, &ProfileUpgrade).await?).await
+    }
+
+    /// Fails without moving anything, as a move that needs what is out of
+    /// reach does.
+    struct OutOfReach;
+
+    impl Upgrade<NativeSpace> for OutOfReach {
+        fn upgrade<'a>(
+            &'a self,
+            _branch: &'a Branch,
+            _peer: &'a Peer<NativeSpace>,
+        ) -> StepFuture<'a> {
+            Box::pin(async { Err(PeerError::Upgrade("out of reach".into())) })
+        }
+    }
+
+    /// Every block file under `root`, by its path.
+    fn blocks(root: &std::path::Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(root)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                found.extend(blocks(&path)?);
+            } else if path.components().any(|part| part.as_os_str() == "archive") {
+                found.push(path);
+            }
+        }
+        Ok(found)
+    }
+
+    /// A profile whose move fails opens and reads. A save says why it is
+    /// refused, and once what the move needs is back, the next save runs
+    /// the move and goes through, in the same process.
+    #[dialog_common::test]
+    async fn it_moves_at_a_later_save_what_failed_to_move_before() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let directory = Directory::At(temp.path().to_string_lossy().into_owned());
+        // Enough that the root, which opening reads, is not the whole tree.
+        write_earlier_profile_with(&directory, 2_000).await?;
+
+        let peer = open(&directory, &OutOfReach).await?;
+        let reactor = crate::Reactor::new(peer.credential().clone());
+        let name = peer.state().name().to_owned();
+        let state = || reactor.profile_repository().branch(&name);
+        let note = |entity: &str| -> anyhow::Result<Raw> {
+            Ok(Raw {
+                the: "xyz.tonk.note/title".parse()?,
+                of: entity.parse()?,
+                is: Value::String("kept".into()),
+            })
         };
-        assert!(
-            error.to_string().contains("the definitions did not move"),
-            "{error}"
-        );
+
+        // Reads the root, which says that the branch has to move.
+        assert!(state().migration_pending(&peer).await?);
+
+        let head = state().acquire(&peer).await?.handle().revision();
+        let hidden = blocks(temp.path())?;
+        assert!(!hidden.is_empty());
+        for path in &hidden {
+            std::fs::rename(path, path.with_extension("hidden"))?;
+        }
+        for attempt in ["note:1", "note:2"] {
+            let refused = state()
+                .transaction()
+                .assert(note(attempt)?)
+                .commit()
+                .perform(&peer)
+                .await;
+            let Err(error) = refused else {
+                panic!("a save waits for the move");
+            };
+            // The block that is missing, and not that a move is due.
+            assert!(
+                matches!(
+                    error,
+                    crate::ReactorError::Commit(dialog_repository::CommitError::Fact(_))
+                ),
+                "{error:?}"
+            );
+        }
+
+        assert_eq!(state().acquire(&peer).await?.handle().revision(), head);
+
+        for path in &hidden {
+            std::fs::rename(path.with_extension("hidden"), path)?;
+        }
+        state()
+            .transaction()
+            .assert(note("note:3")?)
+            .commit()
+            .perform(&peer)
+            .await?;
+        assert!(!state().migration_pending(&peer).await?);
+        drop(reactor);
+        drop(peer);
 
         assert_moved(&open(&directory, &ProfileUpgrade).await?).await
     }
