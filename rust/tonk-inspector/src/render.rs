@@ -610,10 +610,11 @@ fn revision_badge(revision: Option<&Revision>) -> String {
 
 /// An attribute type, as stored, the way it is typed in notation: by
 /// its built-in anchor.
-fn type_name_to_notation(stored: &str) -> &str {
-    dialog_corpus::ValueDataType::named(stored)
-        .map(|kind| tonk_notation::type_anchor(kind.uri()))
-        .unwrap_or(stored)
+fn type_name_to_notation(stored: &str) -> String {
+    match dialog_corpus::ValueDataType::named(stored) {
+        Some(kind) => tonk_notation::type_anchor(&kind.uri()).to_owned(),
+        None => stored.to_owned(),
+    }
 }
 
 /// Rewrite every `as` value in a descriptor tree to its notation surface form.
@@ -624,7 +625,7 @@ fn notation_normalize(value: &mut Value) {
                 if key == "as"
                     && let Value::String(s) = child
                 {
-                    *s = type_name_to_notation(s).to_owned();
+                    *s = type_name_to_notation(s);
                 } else {
                     notation_normalize(child);
                 }

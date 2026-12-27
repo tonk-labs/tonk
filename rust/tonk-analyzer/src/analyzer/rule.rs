@@ -430,7 +430,11 @@ pub(crate) fn lift_rule(
     // and similar structural issues.
     match body.head {
         RuleHead::Inductive(polarity) => {
-            let inductive = InductiveRule::new(head_descriptor, dialog_premises).map_err(|e| {
+            let compiled = match polarity {
+                Polarity::Assert => InductiveRule::new(head_descriptor, dialog_premises),
+                Polarity::Retract => InductiveRule::retracting(head_descriptor, dialog_premises),
+            };
+            let inductive = compiled.map_err(|e| {
                 AnalyzeError::at(
                     AnalyzeErrorKind::RuleCompileFailed {
                         reason: e.to_string(),
@@ -438,7 +442,7 @@ pub(crate) fn lift_rule(
                     application.range,
                 )
             })?;
-            Ok(LiftedRule::Inductive(inductive.with_polarity(polarity)))
+            Ok(LiftedRule::Inductive(inductive))
         }
         RuleHead::Deductive => {
             let deductive =

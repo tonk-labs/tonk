@@ -426,8 +426,8 @@ fn expand(
                             // does not travel the assertion path, so it is
                             // recorded here or nowhere.
                             if let Some(name) = &anchor
-                                && let Some(entity) = rule.try_this()
                             {
+                                let entity = rule.this();
                                 working.declarations.insert(name.clone(), entity);
                             }
                             rule_effect = Some((*rule).clone());

@@ -11,7 +11,7 @@ use ::axum::{
 };
 use axum::extract::Query as AxumQuery;
 use base64::Engine;
-use dialog_corpus::{Entity, Pick, Relation, Selector, Statement, Update, Value};
+use dialog_corpus::{Entity, Cardinality, Relation, Selector, Statement, Update, Value};
 use dialog_repository::RepositoryExt as _;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -239,7 +239,7 @@ pub async fn assert_claim(
         the: attribute,
         of: entity,
         is: value,
-        policy: dialog_corpus::Pick::All,
+        policy: dialog_corpus::Cardinality::Many,
     };
 
     tonk_state
@@ -313,7 +313,7 @@ pub async fn retract_claim(
         the: attribute,
         of: entity,
         is: value,
-        policy: dialog_corpus::Pick::All,
+        policy: dialog_corpus::Cardinality::Many,
     };
 
     tonk_state

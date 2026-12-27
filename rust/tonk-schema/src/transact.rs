@@ -694,7 +694,7 @@ fn emit_predicate_facts<U: Update>(query: &ConceptQuery, update: &mut U, assert:
                 the,
                 this_entity.clone(),
                 value.clone(),
-                attribute.descriptor().pick().clone(),
+                attribute.descriptor().cardinality(),
             );
         } else {
             update.dissociate(the, this_entity.clone(), value.clone());
@@ -881,7 +881,7 @@ mod tests {
         let saw_meta_name = changes
             .into_instructions()
             .into_iter()
-            .any(|inst| matches!(inst, Instruction::Assert(a, dialog_corpus::Pick::All) if a.the == meta_name));
+            .any(|inst| matches!(inst, Instruction::Assert(a, dialog_corpus::Cardinality::Many) if a.the == meta_name));
         assert!(
             !saw_meta_name,
             "anonymous bindings should not emit any db.meta/name claim"

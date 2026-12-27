@@ -55,9 +55,10 @@ impl From<Polarity> for RulePolarity {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuleDefinition {
     /// The inductive rule descriptor: head concept + premises.
-    pub rule: dialog_query::InductiveRuleDescriptor,
-    /// Whether the head asserts or retracts when the body matches.
-    pub polarity: RulePolarity,
+    pub rule: dialog_query::rule::InduceDescriptor,
+    /// Whether the head asserts or retracts when the body matches, `None`
+    /// for a rule that does both.
+    pub polarity: Option<RulePolarity>,
 }
 
 impl RuleDefinition {
@@ -65,7 +66,7 @@ impl RuleDefinition {
     fn from_rule(rule: &InductiveRule) -> Self {
         Self {
             rule: rule.descriptor(),
-            polarity: rule.polarity().into(),
+            polarity: rule.polarity().map(Into::into),
         }
     }
 }

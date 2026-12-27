@@ -197,10 +197,10 @@ pub(crate) fn parse_attribute_fields(
                         ),
                     }
                 })?;
-                if normalized == "many" && !shape.contains_key("pick") {
+                if normalized == "many" && !shape.contains_key("cardinality") {
                     shape.insert(
-                        "pick".into(),
-                        serde_json::Value::String(tonk_notation::Pick::All.uri().into()),
+                        "cardinality".into(),
+                        serde_json::Value::String("many".into()),
                     );
                 }
             }
@@ -246,7 +246,12 @@ pub(crate) fn parse_attribute_fields(
                         ),
                     }
                 })?;
-                shape.insert("pick".into(), serde_json::Value::String(pick.uri().into()));
+                // A ranking pick is refused by dialog, by name.
+                let (key, word) = match pick.cardinality() {
+                    Some(cardinality) => ("cardinality", cardinality),
+                    None => ("pick", pick.anchor()),
+                };
+                shape.insert(key.into(), serde_json::Value::String(word.into()));
             }
             "select" => {
                 return Err(AnalyzeErrorKind::InvalidAttributeBody {
@@ -848,7 +853,11 @@ pub(crate) fn attribute_application(
     // The pick the attribute reads under, as the entity dialog names
     // it (`all:`), and the values its `as:` lists as a JSON list, best
     // first: a reader reconstructing the descriptor needs both.
-    if let Ok(pick) = descriptor.pick().uri().parse::<Entity>() {
+    let pick = match descriptor.cardinality() {
+        dialog_query::Cardinality::One => tonk_notation::Pick::Last,
+        dialog_query::Cardinality::Many => tonk_notation::Pick::All,
+    };
+    if let Ok(pick) = pick.uri().parse::<Entity>() {
         terms.insert("pick".into(), Term::Constant(Value::Entity(pick)));
     }
     if !descriptor.among().is_empty()

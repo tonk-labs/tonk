@@ -422,7 +422,8 @@ impl<'s, T: Staging> Evaluate<'s, T> {
         // derived from its body — so it would otherwise be the one
         // installed thing a caller cannot name afterwards.
         for (index, rule) in document.rule_installs().iter().enumerate() {
-            if let Some(entity) = rule.try_this() {
+            {
+                let entity = rule.this();
                 commits
                     .entities
                     .insert(format!("!rule-{index}"), entity.to_string());
@@ -784,7 +785,7 @@ struct RawClaim {
 
 impl dialog_corpus::Statement for RawClaim {
     fn assert(self, update: &mut impl dialog_corpus::Update) {
-        update.associate(self.the, self.of, self.is, dialog_corpus::Pick::All);
+        update.associate(self.the, self.of, self.is, dialog_corpus::Cardinality::Many);
     }
     fn retract(self, update: &mut impl dialog_corpus::Update) {
         update.dissociate(self.the, self.of, self.is);

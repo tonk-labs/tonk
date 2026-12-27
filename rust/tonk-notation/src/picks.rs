@@ -39,6 +39,17 @@ impl Pick {
         }
     }
 
+    /// The cardinality dialog 0.6 reads in this pick's place on an
+    /// attribute: `one` for `last`, `many` for `all`. `None` for a
+    /// ranking pick, which 0.6 moved to the concept field.
+    pub fn cardinality(self) -> Option<&'static str> {
+        match self {
+            Pick::Last => Some("one"),
+            Pick::All => Some("many"),
+            Pick::Top | Pick::Max | Pick::Min => None,
+        }
+    }
+
     /// The built-in anchor the notation spells this pick by, such as
     /// `all`, which is also the plain name dialog 0.2 wrote.
     pub fn anchor(self) -> &'static str {

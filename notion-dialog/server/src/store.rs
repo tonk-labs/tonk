@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use dialog_capability::Subject;
-use dialog_corpus::{Changes, Entity, Fact, Instruction, Pick, Relation, Selector, Value};
+use dialog_corpus::{Changes, Entity, Fact, Instruction, Cardinality, Relation, Selector, Value};
 use dialog_credentials::{Ed25519Signer, SignerCredential};
 use dialog_effects::storage::{Directory, Location};
 use dialog_peer::{Peer, Session};
@@ -27,7 +27,7 @@ use tokio::sync::Mutex;
 pub const PREFIX: &str = "notion.";
 
 /// The attributes of one entity, keyed by relation name. Each is
-/// cardinality-one: the app always writes under `Pick::Last`.
+/// cardinality-one: the app always writes under `Cardinality::One`.
 pub type Attrs = BTreeMap<String, Value>;
 
 tokio::task_local! {
@@ -634,7 +634,7 @@ impl Store {
                     is,
                     cause: None,
                 },
-                Pick::Last,
+                Cardinality::One,
             ));
         }
         let instructions: Changes = instructions.into_iter().collect();
@@ -692,7 +692,7 @@ impl Store {
                         is,
                         cause: None,
                     },
-                    Pick::Last,
+                    Cardinality::One,
                 )),
                 Change::Unset(of, the) => {
                     let current = self

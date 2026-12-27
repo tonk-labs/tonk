@@ -11,7 +11,7 @@ use dialog_capability::Provider;
 use dialog_common::Blake3Hash as NodeHash;
 use dialog_common::ConditionalSync;
 use dialog_corpus::Index;
-use dialog_effects::archive::prelude::CatalogScope;
+use dialog_capability::Subject;
 use dialog_repository::{PushError, Revision, Upstream};
 use dialog_search_tree::{DialogSearchTreeError, TreeDifference};
 
@@ -28,7 +28,7 @@ fn is_missing_local_tree_node(error: &PushError) -> bool {
 }
 
 /// Materialize the search-tree nodes push's novelty diff will visit —
-/// the divergent paths between `base` and `current` in `catalog` — by
+/// the divergent paths between `base` and `current` in `subject` — by
 /// reading them through `store`, whose load answers a node locally or
 /// hydrates it from the remote and caches it.
 ///
@@ -39,7 +39,7 @@ fn is_missing_local_tree_node(error: &PushError) -> bool {
 /// re-replicated the entire space one authorized round trip per block to
 /// satisfy a diff that needed a handful of nodes.
 async fn hydrate_divergence<S>(
-    catalog: &CatalogScope,
+    subject: &Subject,
     base: &NodeHash,
     current: &NodeHash,
     store: &S,
@@ -49,8 +49,8 @@ where
         + Provider<dialog_search_tree::nodes::Preload<dialog_corpus::tree::CorpusNode>>
         + ConditionalSync,
 {
-    let base_tree = Index::at(catalog.clone(), base.clone());
-    let current_tree = Index::at(catalog.clone(), current.clone());
+    let base_tree = Index::at(subject.clone(), base.clone());
+    let current_tree = Index::at(subject.clone(), current.clone());
     // The compute itself performs every read: each node it expands passes
     // through the caching store, so by the time it returns, the local
     // store holds the divergent paths and the retry's local-only diff
@@ -145,7 +145,7 @@ impl<'a> Push<'a> {
         // are cached — referenced blob payloads are still transferred by
         // push's normal shipment phase.
         hydrate_divergence(
-            &cached.handle().archive().index(),
+            &cached.handle().subject(),
             &NodeHash::from(*base.hash()),
             &NodeHash::from(*revision.tree.hash()),
             env,
@@ -239,7 +239,7 @@ mod tests {
                     is: Value::String(format!("Item {index}")),
                     cause: None,
                 },
-                dialog_corpus::Pick::All,
+                dialog_corpus::Cardinality::Many,
             )
         });
         tree.apply(remote, &mut delta, stream::iter(instructions))

@@ -1606,6 +1606,8 @@ fn is_missing(error: &CredentialError) -> bool {
         CredentialError::Storage(message) => {
             message.contains("No such file or directory") || message.contains("not found")
         }
-        CredentialError::Corrupted(_) | CredentialError::Withheld(_) => false,
+        CredentialError::AlreadyExists(_)
+        | CredentialError::Corrupted(_)
+        | CredentialError::Withheld(_) => false,
     }
 }

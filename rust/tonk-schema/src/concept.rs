@@ -547,9 +547,7 @@ pub fn attribute_statements(
         the,
         of: entity.clone(),
         is: value,
-        cause: None,
-        cardinality: None,
-        pick: Some(dialog_query::Pick::Last),
+        cardinality: Some(dialog_query::Cardinality::One),
     };
     let mut statements = vec![claim(
         the!("db.attribute/id"),
@@ -562,8 +560,12 @@ pub fn attribute_statements(
             .map_err(|e| format!("type is no entity: {e}"))?;
         statements.push(claim(the!("db.attribute/as"), Value::Entity(kind)));
     }
-    let pick: Entity = descriptor
-        .pick()
+    // The words this fact has always held; what 0.6 calls a cardinality.
+    let pick = match descriptor.cardinality() {
+        dialog_query::Cardinality::One => tonk_notation::Pick::Last,
+        dialog_query::Cardinality::Many => tonk_notation::Pick::All,
+    };
+    let pick: Entity = pick
         .uri()
         .parse()
         .map_err(|e| format!("pick is no entity: {e}"))?;
@@ -606,10 +608,14 @@ fn build_attribute_descriptor(
             serde_json::Value::String(kind.0.to_string()),
         );
     }
-    shape.insert(
-        "pick".to_owned(),
-        serde_json::Value::String(facts.pick.0.to_string()),
-    );
+    // A ranking pick has no cardinality: it is passed on as it is, and
+    // dialog refuses it by name.
+    let pick = facts.pick.0.to_string();
+    let (key, word) = match tonk_notation::Pick::from_wire(&pick).and_then(|p| p.cardinality()) {
+        Some(cardinality) => ("cardinality", cardinality.to_owned()),
+        None => ("pick", pick),
+    };
+    shape.insert(key.to_owned(), serde_json::Value::String(word));
     if !facts.description.0.is_empty() {
         shape.insert(
             "description".to_owned(),
@@ -685,7 +691,7 @@ impl Statement for AnonymousConcept {
             &self.this,
             &self.descriptor,
             update,
-            |update, the, of, is| Update::associate(update, the, of, is, dialog_corpus::Pick::All),
+            |update, the, of, is| Update::associate(update, the, of, is, dialog_corpus::Cardinality::Many),
         );
     }
     fn retract(self, update: &mut impl Update) {
@@ -788,7 +794,7 @@ impl Statement for TransientConcept {
             &self.this,
             &self.descriptor,
             update,
-            |update, the, of, is| Update::associate(update, the, of, is, dialog_corpus::Pick::All),
+            |update, the, of, is| Update::associate(update, the, of, is, dialog_corpus::Cardinality::Many),
         );
         dialog_repository::Transient(self.this).assert(update);
     }
