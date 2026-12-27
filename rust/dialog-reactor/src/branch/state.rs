@@ -60,6 +60,10 @@ pub struct BranchState {
     ///
     /// [`BranchReference::migrate_once`]: crate::BranchReference::migrate_once
     migration_claimed: std::sync::atomic::AtomicBool,
+    /// Whether this branch was found to hold nothing of an earlier release
+    /// beside its layout: asking reads every rule and definition, so the
+    /// answer is kept until a pull brings something else.
+    current: std::sync::atomic::AtomicBool,
     /// Whether that migration is running now: claimed, found needed, and
     /// not yet finished. A page asking whether to show an upgrade notice
     /// reads it.
@@ -98,6 +102,7 @@ impl BranchState {
             listeners: Mutex::new(Vec::new()),
             transactor: tokio::sync::Mutex::new(()),
             migration_claimed: std::sync::atomic::AtomicBool::new(false),
+            current: std::sync::atomic::AtomicBool::new(false),
             migrating: std::sync::atomic::AtomicBool::new(false),
             holds: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -114,6 +119,25 @@ impl BranchState {
     pub(crate) fn claim_migration(&self) {
         self.migration_claimed
             .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Keep the answer that the branch holds nothing of an earlier release.
+    pub(crate) fn mark_current(&self) {
+        self.current
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether that answer is kept.
+    pub(crate) fn is_current(&self) -> bool {
+        self.current.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Ask again: a pull may have brought what an earlier release wrote.
+    pub(crate) fn reopen_migration(&self) {
+        self.current
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.migration_claimed
+            .store(false, std::sync::atomic::Ordering::Release);
     }
 
     /// Whether the migration has run, to completion or to a failure.

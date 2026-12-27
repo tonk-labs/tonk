@@ -18,7 +18,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use dialog_corpus::{Cardinality, Entity, Fact, Relation, Selector, Value};
-use dialog_query::migration::{attribute_uri_v0, concept_identity_v0};
+use dialog_query::migration::{
+    attribute_uri_v0, attribute_uri_v1, concept_identity_v0, concept_identity_v1,
+    picked_attribute_uri_v1,
+};
 use dialog_query::{AttributeDescriptor, ConceptDescriptor, ConceptFieldDescriptor};
 use futures_util::StreamExt as _;
 
@@ -93,6 +96,12 @@ pub(super) fn moves_in(facts: &Facts) -> Vec<(Entity, Entity)> {
     for (entity, claims) in facts {
         if let Some(descriptor) = attribute_descriptor(claims) {
             push_move(&mut moves, attribute_uri_v0(&descriptor), entity);
+            let v1 = if tonk_schema::concept::pick_of(&descriptor) == tonk_notation::Pick::Top {
+                picked_attribute_uri_v1(&descriptor, dialog_query::selective::Selective::Top)
+            } else {
+                attribute_uri_v1(&descriptor)
+            };
+            push_move(&mut moves, v1, entity);
             attributes.insert(entity, descriptor);
         }
     }
@@ -133,6 +142,11 @@ pub(super) fn moves_in(facts: &Facts) -> Vec<(Entity, Entity)> {
         push_move(
             &mut moves,
             concept_identity_v0(&descriptor).to_string(),
+            entity,
+        );
+        push_move(
+            &mut moves,
+            concept_identity_v1(&descriptor).to_string(),
             entity,
         );
     }
@@ -246,12 +260,20 @@ fn attribute_descriptor(claims: &[(Relation, Value)]) -> Option<AttributeDescrip
         shape.insert("as".to_owned(), serde_json::Value::String(kind.to_string()));
     }
     if let Some(Value::Entity(pick)) = fact("db.attribute/pick") {
-        // An attribute 0.5 ranked has no descriptor in 0.6: it is left.
+        // A listed attribute kept every claim and ranked them; one ranked by
+        // `max` or `min` has no descriptor in 0.6 and is left.
         let pick = tonk_notation::Pick::from_wire(&pick.to_string())?;
+        let cardinality = match pick {
+            tonk_notation::Pick::Top => "many",
+            other => other.cardinality()?,
+        };
         shape.insert(
             "cardinality".to_owned(),
-            serde_json::Value::String(pick.cardinality()?.to_owned()),
+            serde_json::Value::String(cardinality.to_owned()),
         );
+    }
+    if let Some(Value::String(among)) = fact("db.attribute/among") {
+        shape.insert("as".to_owned(), serde_json::from_str(among).ok()?);
     }
     serde_json::from_value(serde_json::Value::Object(shape)).ok()
 }

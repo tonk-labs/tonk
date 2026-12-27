@@ -66,6 +66,53 @@ const LEGACY_ATTRIBUTE: [&str; 3] = [
     "db.attribute/select",
 ];
 
+/// Whether `branch` holds a rule whose body is not in the format this
+/// release writes, which answers nothing until dialog's
+/// `Branch::upgrade_rules` moves it. Reads every rule.
+pub async fn holds_earlier_rules<Env: QueryEnv>(
+    branch: &Branch,
+    env: &Env,
+) -> Result<bool, String> {
+    use dialog_query::rule::body::{FORMAT, format_of};
+    let source = relation_named("dialog.rule/source")?;
+    Ok(select(branch, env, Selector::new().the(source))
+        .await?
+        .iter()
+        .any(|claim| match &claim.is {
+            Value::Bytes(body) => format_of(body).is_some_and(|format| format < FORMAT),
+            _ => false,
+        }))
+}
+
+/// Attributes recorded the way this release records them but under the
+/// identity 0.5 gave them, with the descriptor their facts spell.
+async fn earlier_identities<Env: QueryEnv>(
+    branch: &Branch,
+    env: &Env,
+) -> Result<Vec<(Entity, AttributeDescriptor)>, String> {
+    let mut found = Vec::new();
+    let picks = select(
+        branch,
+        env,
+        Selector::new().the(relation_named("db.attribute/pick")?),
+    )
+    .await?;
+    let source = Source::from(branch);
+    for entity in picks.into_iter().map(|c| c.of).collect::<BTreeSet<_>>() {
+        // One that does not read (0.5's `max:` on an attribute) is left.
+        let Ok(Some(attribute)) = AttributeByEntity::new(entity.clone())
+            .resolve(&source, env)
+            .await
+        else {
+            continue;
+        };
+        if entity.as_str().starts_with("the:") && attribute.descriptor.to_uri() != entity.as_str() {
+            found.push((entity, attribute.descriptor));
+        }
+    }
+    Ok(found)
+}
+
 /// Whether `branch` still holds an attribute recorded the earlier way that
 /// [`upgrade_definitions`] would move: one index read per earlier relation
 /// when there is none. One this release cannot decode is left as it is,
@@ -86,7 +133,7 @@ pub async fn has_legacy_definitions<Env: QueryEnv>(
             return Ok(true);
         }
     }
-    Ok(false)
+    Ok(!earlier_identities(branch, env).await?.is_empty())
 }
 
 /// Upgrade every attribute and concept definition `branch` holds in the
@@ -171,10 +218,17 @@ async fn plan<Env: QueryEnv>(
             legacy.insert(claim.of);
         }
     }
+    let earlier: HashMap<Entity, AttributeDescriptor> =
+        earlier_identities(branch, env).await?.into_iter().collect();
+    legacy.extend(earlier.keys().cloned());
     let mut attributes: HashMap<Entity, AttributeDescriptor> = HashMap::new();
     for entity in legacy {
         let claims = select(branch, env, Selector::new().of(entity.clone())).await?;
-        let Some(descriptor) = legacy_descriptor(&claims) else {
+        let descriptor = match earlier.get(&entity) {
+            Some(descriptor) => Some(descriptor.clone()),
+            None => legacy_descriptor(&claims),
+        };
+        let Some(descriptor) = descriptor else {
             upgraded.undecodable.push(entity);
             continue;
         };

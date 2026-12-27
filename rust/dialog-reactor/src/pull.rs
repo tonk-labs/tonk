@@ -154,6 +154,7 @@ impl<'a> Pull<'a> {
             None => false,
         };
         if changed {
+            cached.state.reopen_migration();
             cached.poll(env).await;
         }
 

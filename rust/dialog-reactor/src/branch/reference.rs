@@ -73,16 +73,34 @@ pub async fn migrate<Env>(
 where
     Env: LoadProvider + BranchOpenProvider + CommitProvider,
 {
-    let needed = branch
-        .needs_migration(env)
-        .await
-        .map_err(|error| ReactorError::Upgrade {
-            reason: error.to_string(),
-        })?;
-    if !needed {
+    if !needs_upgrade(branch, env).await? {
         return Ok(None);
     }
     migrate_branch(branch, env).await.map(Some)
+}
+
+/// Whether `branch` holds anything an earlier release wrote that this one
+/// reads otherwise: its layout, a definition under an earlier identity, or
+/// a rule in an earlier format. The layout alone does not tell: 0.5 wrote
+/// the one 0.6 writes, and its rules answer nothing until they are moved.
+async fn needs_upgrade<Env>(
+    branch: &dialog_repository::Branch,
+    env: &Env,
+) -> Result<bool, ReactorError>
+where
+    Env: LoadProvider + BranchOpenProvider + CommitProvider,
+{
+    let upgrade = |reason: String| ReactorError::Upgrade { reason };
+    Ok(branch
+        .needs_migration(env)
+        .await
+        .map_err(|error| upgrade(error.to_string()))?
+        || tonk_schema::upgrade::holds_earlier_rules(branch, env)
+            .await
+            .map_err(upgrade)?
+        || tonk_schema::upgrade::has_legacy_definitions(branch, env)
+            .await
+            .map_err(upgrade)?)
 }
 
 /// The three steps of a migration, unconditionally.
@@ -130,13 +148,7 @@ where
     ) -> dialog_peer::StepFuture<'a> {
         Box::pin(async move {
             let failed = |error: ReactorError| dialog_peer::PeerError::Upgrade(error.to_string());
-            let needed = branch
-                .needs_migration(peer)
-                .await
-                .map_err(|error| failed(error.into()))?
-                || tonk_schema::upgrade::has_legacy_definitions(branch, peer)
-                    .await
-                    .map_err(|reason| failed(ReactorError::Upgrade { reason }))?;
+            let needed = needs_upgrade(branch, peer).await.map_err(failed)?;
             if !needed {
                 return Ok(());
             }
@@ -256,12 +268,14 @@ impl<'a> BranchReference<'a> {
         let session = self.acquire(env).await?;
         let branch = &session.state.branch;
         let needs_migration = || async {
-            branch
-                .needs_migration(env)
-                .await
-                .map_err(|error| ReactorError::Upgrade {
-                    reason: error.to_string(),
-                })
+            if session.state.is_current() {
+                return Ok::<_, ReactorError>(false);
+            }
+            let needed = needs_upgrade(branch, env).await?;
+            if !needed {
+                session.state.mark_current();
+            }
+            Ok(needed)
         };
         // Without the lock first: a branch already moved, or one with
         // nothing to move, is the common case, and a read that only
@@ -300,17 +314,10 @@ impl<'a> BranchReference<'a> {
         if session.state.is_migrating() {
             return Ok(true);
         }
-        if session.state.migration_claimed() {
+        if session.state.migration_claimed() || session.state.is_current() {
             return Ok(false);
         }
-        session
-            .state
-            .branch
-            .needs_migration(env)
-            .await
-            .map_err(|error| ReactorError::Upgrade {
-                reason: error.to_string(),
-            })
+        needs_upgrade(&session.state.branch, env).await
     }
 
     /// The reactor that owns this branch's cache — so leaf effects can
