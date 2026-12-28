@@ -2185,7 +2185,19 @@ impl TonkServiceWorker {
         let lsp = self.lsp.clone();
         let state = self.state.clone();
         future_to_promise(async move {
-            // Latch query retirement before the first independent await. If
+            // Write the overlay while the query streams are still open. They
+            // are what keeps this worker alive: this runs in no event that
+            // extends its life, and the browser stops a worker with no work
+            // left once a successor waits, about 50 ms after its streams
+            // end, which is often before the write below has landed.
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            let earlier = {
+                let overlays = state.read().await.reactor.export_overlays();
+                let earlier = crate::handoff::earlier().await;
+                crate::handoff::save(earlier.as_deref(), overlays).await;
+                earlier
+            };
+            // Latch query retirement before LSP shutdown. If
             // LSP shutdown ran first, the successor could activate and clear
             // `registration.waiting` while query reconnects still saw this
             // generation as live. The reactor gate makes the latch and every
@@ -2197,14 +2209,15 @@ impl TonkServiceWorker {
                 tonk.retire();
                 overlays
             };
-            // Written even when empty, so the successor finds a snapshot
+            // Written again, for a row written since, and even when empty,
+            // so the successor finds a snapshot
             // whenever this worker announced one; the JS shim releases the
             // successor's activation once this promise resolves. Written
             // before the language-server stream is released: an open
             // stream is what keeps this worker alive, and a worker with
             // none left may be stopped before a later write lands.
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-            crate::handoff::save(overlays).await;
+            crate::handoff::save(earlier.as_deref(), overlays).await;
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             drop(overlays);
             lsp.shutdown().await;
