@@ -228,6 +228,9 @@ async fn update(notice: Element) {
     if let Some(button) = &button {
         button.set_disabled(true);
     }
+    // The browser may take up to a minute to answer: it lets the running
+    // worker finish what it does for a page that has just loaded.
+    say(&notice, "Looking for the new version…");
     let outcome = match check().await {
         Ok(true) => {
             tonk_host::reload_page();
@@ -239,12 +242,17 @@ async fn update(notice: Element) {
             "The new version could not be fetched. Check your connection and try again."
         }
     };
+    say(&notice, outcome);
+    if let Some(button) = &button {
+        button.set_disabled(false);
+    }
+}
+
+/// How the update goes, under the notice's statement.
+fn say(notice: &Element, outcome: &str) {
     if let Ok(Some(line)) = notice.query_selector("[data-update-outcome]") {
         line.set_text_content(Some(outcome));
         let _ = line.remove_attribute("hidden");
-    }
-    if let Some(button) = &button {
-        button.set_disabled(false);
     }
 }
 

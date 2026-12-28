@@ -149,6 +149,10 @@ pub fn classify(
 /// Dialog refuses such a head and leaves what is stored here as it was, so
 /// the space goes on being read and written locally. Only an update of the
 /// app syncs it again: trying again with this release cannot succeed.
+///
+/// Some layers keep only an error's words (dialog's `PeerError::State`,
+/// tonk's own "acquire branch: …"), so an error that is not one of the types
+/// is judged by [`says_newer_format`].
 pub fn is_newer_format(error: &(dyn std::error::Error + 'static)) -> bool {
     let mut current = Some(error);
     while let Some(node) = current {
@@ -161,12 +165,21 @@ pub fn is_newer_format(error: &(dyn std::error::Error + 'static)) -> bool {
         ) || matches!(
             node.downcast_ref(),
             Some(HistoryError::NewerFormat { .. } | HistoryError::UnknownField { .. })
-        ) {
+        ) || says_newer_format(&node.to_string())
+        {
             return true;
         }
         current = node.source();
     }
     false
+}
+
+/// Whether `text` holds dialog's refusal of a head in a newer format.
+///
+/// For an error whose type was lost on the way. All of dialog's refusals of
+/// such a head end in the same words, which a test holds to them.
+pub fn says_newer_format(text: &str) -> bool {
+    text.contains("upgrade dialog to read it")
 }
 
 /// [`classify`] over `local` and `remote` with their contexts resolved
@@ -500,5 +513,27 @@ mod tests {
         for (state, expected) in cases {
             assert_eq!(serde_json::to_string(&state).unwrap(), expected);
         }
+    }
+
+    /// Every one of dialog's refusals is known by its words, for the layers
+    /// that keep only those. A release that words one differently fails here.
+    #[dialog_common::test]
+    fn it_knows_a_newer_format_by_its_words() {
+        let (level, reads_up_to, code) = (1, 0, 7);
+        for refusal in [
+            HistoryError::NewerFormat { level, reads_up_to }.to_string(),
+            HistoryError::UnknownField { code }.to_string(),
+            DialogCorpusError::NewerFormat { level, reads_up_to }.to_string(),
+            DialogCorpusError::UnknownField { code }.to_string(),
+            ResolveError::NewerFormat { level, reads_up_to }.to_string(),
+            ResolveError::UnknownField { code }.to_string(),
+        ] {
+            assert!(says_newer_format(&refusal), "{refusal}");
+            let kept = std::io::Error::other(format!("State error: {refusal}"));
+            assert!(is_newer_format(&kept), "{kept}");
+        }
+        assert!(!says_newer_format(
+            "State error: the storage is unavailable"
+        ));
     }
 }

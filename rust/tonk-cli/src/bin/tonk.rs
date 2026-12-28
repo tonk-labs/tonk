@@ -1854,7 +1854,7 @@ async fn space_op(command: Option<SpaceCommand>, json: bool, flag: Option<&str>)
                 Err(error) => return print_failure(error),
             };
             for diagnostic in &report.diagnostics {
-                eprintln!("warning: {diagnostic}");
+                eprintln!("warning: {}", sync::or_device_moved(diagnostic));
             }
             if json {
                 return print_json(&Rows::new("tonk.space-list.v1", report.rows));
@@ -4248,7 +4248,7 @@ async fn update(disable_check: bool, enable_check: bool) -> ExitCode {
 }
 
 fn print_error(message: impl Into<String>) -> ExitCode {
-    eprintln!("error: {}", message.into());
+    eprintln!("error: {}", sync::or_device_moved(message.into()));
     ExitCode::IoError
 }
 
@@ -4262,6 +4262,14 @@ fn print_error(message: impl Into<String>) -> ExitCode {
 fn failure_text(error: &anyhow::Error) -> String {
     if let Some(newer @ sync::SyncError::NewerFormat) = error.downcast_ref() {
         return newer.to_string();
+    }
+    // Any other step that met it met it here, in what this device stores:
+    // the outer context would name a missing or corrupt credential.
+    if error
+        .chain()
+        .any(|cause| tonk_worker_api::says_newer_format(&cause.to_string()))
+    {
+        return sync::DEVICE_MOVED.to_owned();
     }
     if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
         format!("{error:#}")
@@ -4387,6 +4395,32 @@ async fn open_selected(
         Err(err) => Err(print_error(format!(
             "could not open the active space: {err:#}"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod failure_text_tests {
+    use super::*;
+
+    /// The step that stopped calls the credential missing or corrupt, which
+    /// would send someone to replace a good one.
+    #[test]
+    fn it_asks_for_an_update_when_a_newer_version_moved_this_device() {
+        let newer = anyhow::anyhow!(
+            "State error: This head needs format level 1, and this release reads up to level 0; \
+             upgrade dialog to read it"
+        );
+        let wrapped = newer
+            .context("failed to open profile 'invitation'")
+            .context("connection credential is missing or corrupt");
+        assert_eq!(failure_text(&wrapped), sync::DEVICE_MOVED);
+
+        let corrupt = anyhow::anyhow!("the key does not decode")
+            .context("connection credential is missing or corrupt");
+        assert_eq!(
+            failure_text(&corrupt),
+            "connection credential is missing or corrupt"
+        );
     }
 }
 

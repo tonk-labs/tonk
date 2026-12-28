@@ -14,7 +14,7 @@ use dialog_repository::{
 };
 use thiserror::Error;
 use tonk_schema::SyncState;
-use tonk_worker_api::{compare_heads, is_newer_format};
+use tonk_worker_api::{compare_heads, is_newer_format, says_newer_format};
 
 use crate::ExitCode;
 use crate::site::TonkSite;
@@ -615,6 +615,22 @@ fn map_pull_error(error: PullError) -> SyncError {
     }
 }
 
+/// What a person reads when what is stored on this device was moved by a newer
+/// version of tonk, so this one cannot open it.
+pub const DEVICE_MOVED: &str = "what tonk keeps on this device was moved by a newer version of \
+     tonk, so this version cannot open it; run `tonk update`. Nothing was lost";
+
+/// `text`, or [`DEVICE_MOVED`] in its place where `text` holds dialog's
+/// refusal of a head in a newer format.
+pub fn or_device_moved(text: impl std::fmt::Display) -> String {
+    let text = text.to_string();
+    if says_newer_format(&text) {
+        DEVICE_MOVED.to_owned()
+    } else {
+        text
+    }
+}
+
 fn classify_failure(error: &(dyn std::error::Error + 'static)) -> SyncError {
     if is_newer_format(error) {
         return SyncError::NewerFormat;
@@ -706,6 +722,19 @@ mod tests {
 
     mod classifying_a_newer_format {
         use super::*;
+
+        #[dialog_common::test]
+        fn it_puts_an_update_in_place_of_dialogs_words_only() {
+            let refusal = PullError::from(newer());
+            assert_eq!(
+                or_device_moved(format!("failed to open profile: {refusal}")),
+                DEVICE_MOVED
+            );
+            assert_eq!(
+                or_device_moved("failed to open profile: permission denied"),
+                "failed to open profile: permission denied"
+            );
+        }
         use dialog_corpus::DialogCorpusError;
         use dialog_repository::FetchRemoteBranchError;
 

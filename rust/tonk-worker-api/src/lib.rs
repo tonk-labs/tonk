@@ -65,7 +65,7 @@ pub use repository::{
 use serde_json::{Value, json};
 pub use sync::{
     Comparison, SyncDisposition, SyncResponse, SyncState, SyncStatusResponse, classify,
-    compare_heads, head_context, is_newer_format,
+    compare_heads, head_context, is_newer_format, says_newer_format,
 };
 
 /// The `space/create` claim, in the shape the seeded descriptor decodes.

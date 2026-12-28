@@ -1647,12 +1647,17 @@ async function routeFetch(event, path) {
 
 function failurePage() {
     const detail = String(workerHealth.error || "unknown error");
+    // Dialog's refusal of a head in a newer format: this browser's data was
+    // moved by a newer version of tonk (one a rolled back deploy replaced).
+    // Trying again with this one cannot succeed. `says_newer_format` in
+    // tonk-worker-api judges by the same words.
+    const outdated = detail.includes("upgrade dialog to read it");
     const escaped = detail
         .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     return new Response(
         `<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tonk failed to start</title>
+<title>${outdated ? "Tonk needs an update" : "Tonk failed to start"}</title>
 <style>
   body { font: 16px/1.5 system-ui, sans-serif; margin: 0; display: grid;
          place-items: center; min-height: 100vh; min-height: 100dvh;
@@ -1667,10 +1672,30 @@ function failurePage() {
            cursor: pointer; }
   p.hint { color: #999; font-size: 0.85rem; }
 </style></head><body><main>
-<h1>Tonk failed to start</h1>
+${outdated ? `<h1>This app needs an update</h1>
+<p>What tonk keeps in this browser was moved by a newer version of tonk, so this version cannot open it. Nothing was lost.</p>
+<button id="update">Update</button>
+<p id="outcome" role="status"></p>
+<script>
+  document.getElementById("update").onclick = async event => {
+    const button = event.currentTarget, outcome = document.getElementById("outcome");
+    button.disabled = true;
+    outcome.textContent = "Looking for the new version\u2026";
+    navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
+    try {
+      const registration = await navigator.serviceWorker.getRegistration("/");
+      await registration?.update();
+      if (registration?.installing || registration?.waiting) return;
+      outcome.textContent = "There is no newer version here yet. Try again later.";
+    } catch {
+      outcome.textContent = "The new version could not be reached. Try again later.";
+    }
+    button.disabled = false;
+  };
+</script>` : `<h1>Tonk failed to start</h1>
 <p>The storage worker could not initialize. Attempt ${workerHealth.attempts}.</p>
 <pre>${escaped}</pre>
-<button onclick="location.reload()">Try again</button>
+<button onclick="location.reload()">Try again</button>`}
 <p class="hint"><a href="/doctor">Open Doctor</a> for diagnostics and worker tools. <code>/api/health</code> has the full log ring.</p>
 </main>
 </body></html>`,
