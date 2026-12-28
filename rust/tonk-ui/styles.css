@@ -3664,7 +3664,8 @@ tonk-email-invite #email-invite-status:empty { margin: 0; }
     position: fixed;
     z-index: 2147483000;
     left: 50%;
-    bottom: 16px;
+    /* clear of the space's own bar along the foot */
+    bottom: 56px;
     transform: translateX(-50%);
     box-sizing: border-box;
     width: min(560px, calc(100vw - 32px));

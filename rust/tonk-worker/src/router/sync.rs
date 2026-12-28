@@ -1105,7 +1105,9 @@ pub async fn push(
     let pushed = unless_swapped(&state, work)
         .await
         .unwrap_or_else(|| Err(gave_way("push", &params)));
-    note_version(&state, &params, &pushed, completed).await;
+    // A push with nothing new to send succeeds without asking the remote, so
+    // it says nothing about the format there.
+    note_version(&state, &params, &pushed, |_| false).await;
     pushed
 }
 
