@@ -1859,7 +1859,11 @@ async fn space_op(command: Option<SpaceCommand>, json: bool, flag: Option<&str>)
             if json {
                 return print_json(&Rows::new("tonk.space-list.v1", report.rows));
             }
-            println!("{}", tonk_cli::inventory::render(&report.rows));
+            if report.rows.is_empty() && !report.diagnostics.is_empty() {
+                println!("(none of the spaces registered here could be opened)");
+            } else {
+                println!("{}", tonk_cli::inventory::render(&report.rows));
+            }
             let registry = match store.load() {
                 Ok(registry) => registry,
                 Err(error) => return print_failure(error),
@@ -4269,7 +4273,11 @@ fn failure_text(error: &anyhow::Error) -> String {
         .chain()
         .any(|cause| tonk_worker_api::says_newer_format(&cause.to_string()))
     {
-        return sync::DEVICE_MOVED.to_owned();
+        return if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
+            format!("{} ({error:#})", sync::DEVICE_MOVED)
+        } else {
+            sync::DEVICE_MOVED.to_owned()
+        };
     }
     if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
         format!("{error:#}")

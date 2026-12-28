@@ -1178,13 +1178,18 @@ view!:
     # The name is the directory mirror (`xyz.tonk.space/name`), written
     # at create and kept current by rename, which exists so a device
     # that has not replicated a space can still label it.
+    #
+    # A space a newer version of tonk moved before its content got here does
+    # not open by itself: only an update of the app brings it. The headless
+    # status puts how its sync stands on the panel, whose words follow it.
     downloading: |
       <div class="space-unknown">
         <tab-title text="{name} — Tonk"></tab-title>
         <a class="space-unknown-mast" href="/" aria-label="Tonk home"><img src="/images/tonk-wordmark.svg" alt=""></a>
         <div class="space-unknown-wall">
-          <h1 class="space-unknown-statement">downloading {name}</h1>
-          <p class="space-unknown-narrator">Syncing this space. It will open automatically.</p>
+          <ui-sync-status headless hidden with="main@{subject}"></ui-sync-status>
+          <h1 class="space-unknown-statement"><span data-arriving>downloading {name}</span><span data-outdated>{name} needs an app update</span></h1>
+          <p class="space-unknown-narrator"><span data-arriving>Syncing this space. It will open automatically.</span><span data-outdated>A newer version of tonk moved this space. Update the app to open it.</span></p>
         </div>
       </div>
 
@@ -4789,6 +4794,10 @@ view!:
         .space-unknown-narrator, .branch-missing-narrator { padding:10px 14px; color:var(--edge-soft);
           font-family:'IBM Plex Sans',system-ui,sans-serif; font-size:13px;
           font-weight:400; line-height:1.55; text-wrap:pretty; }
+        /* On the wall, not on `.space-unknown`: this panel sits in another
+           one, which has no status, and each would hide one of the two. */
+        .space-unknown-wall[data-sync-status="sync:outdated"] [data-arriving],
+        .space-unknown-wall:not([data-sync-status="sync:outdated"]) [data-outdated] { display:none; }
         .space-unknown-run { display:flex; }
         .space-unknown-run space-login { display:block; width:100%; }
         .space-unknown-back { align-self:flex-start; min-height:44px;

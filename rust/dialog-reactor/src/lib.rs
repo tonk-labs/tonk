@@ -383,11 +383,7 @@ impl Reactor {
             .branch
             .refresh(env)
             .await
-            .map_err(|e| ReactorError::BranchNotFound {
-                repo: repo.to_owned(),
-                branch: branch.to_owned(),
-                reason: e.to_string(),
-            })?;
+            .map_err(|error| ReactorError::unopened(repo, branch, error))?;
 
         // The head or upstream may have moved, outside the stack: schedule
         // the branch's subscriptions. Nothing else polls on their behalf —

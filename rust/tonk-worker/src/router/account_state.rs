@@ -1220,7 +1220,7 @@ async fn sweep_account_state(
     // Only an updated tonk can sync this account. What the device already
     // took from it stays in use; say so again, to a page opened since.
     if tonk.sync_queue.is_account_held() {
-        super::navigate::notify_outdated(None);
+        super::navigate::notify_outdated(None, true);
         let status = match trusted_marker(tonk).await {
             Ok(marker) if marker_matches(marker.as_deref(), &root.root_did) => {
                 AccountStateStatus::Ready

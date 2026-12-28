@@ -204,13 +204,15 @@ pub(crate) fn notify_profile_changed(_except: Option<&crate::router::ClientId>) 
 /// newer version of tonk, so the page can ask for the update: it owns the
 /// reload, and no guest frame can perform one. The message is
 /// `{ type: "update-needed", space }`; a page shows it for the space it is
-/// on, and for the account wherever it is.
+/// on, and for the account wherever it is. With `arrived` false none of the
+/// space's content is on this device, and the message says so
+/// (`arrived: false`): there is nothing here to go on reading.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) fn notify_outdated(space: Option<&str>) {
+pub(crate) fn notify_outdated(space: Option<&str>, arrived: bool) {
     use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_futures::{JsFuture, spawn_local};
 
-    let message = outdated_message(space);
+    let message = outdated_message(space, arrived);
     let Ok(global) = js_sys::global().dyn_into::<web_sys::ServiceWorkerGlobalScope>() else {
         return;
     };
@@ -237,18 +239,21 @@ pub(crate) fn notify_outdated(space: Option<&str>) {
         }
     });
 
-    fn outdated_message(space: Option<&str>) -> JsValue {
+    fn outdated_message(space: Option<&str>, arrived: bool) -> JsValue {
         let message = js_sys::Object::new();
         let _ = js_sys::Reflect::set(&message, &"type".into(), &"update-needed".into());
         if let Some(space) = space {
             let _ = js_sys::Reflect::set(&message, &"space".into(), &space.into());
+        }
+        if !arrived {
+            let _ = js_sys::Reflect::set(&message, &"arrived".into(), &JsValue::FALSE);
         }
         message.into()
     }
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) fn notify_outdated(_space: Option<&str>) {}
+pub(crate) fn notify_outdated(_space: Option<&str>, _arrived: bool) {}
 
 /// Tell the page a join ran on that the space it opens was moved by a newer
 /// version of tonk: `{ type: "update-needed", join: true }`.

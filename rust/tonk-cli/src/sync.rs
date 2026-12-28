@@ -624,7 +624,7 @@ pub const DEVICE_MOVED: &str = "what tonk keeps on this device was moved by a ne
 /// refusal of a head in a newer format.
 pub fn or_device_moved(text: impl std::fmt::Display) -> String {
     let text = text.to_string();
-    if says_newer_format(&text) {
+    if says_newer_format(&text) && !text.starts_with(DEVICE_MOVED) {
         DEVICE_MOVED.to_owned()
     } else {
         text

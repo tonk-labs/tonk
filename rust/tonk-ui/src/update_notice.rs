@@ -9,7 +9,7 @@
 //! can still be read and edited behind it.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
@@ -26,15 +26,23 @@ struct UpdateNeeded {
     /// The space, by the key its address carries. Absent for the account.
     #[serde(default)]
     space: Option<String>,
+    /// `false` when none of the space is on this device yet.
+    #[serde(default = "here")]
+    arrived: bool,
     /// The page's own join is what could not go on.
     #[serde(default)]
     join: bool,
 }
 
+fn here() -> bool {
+    true
+}
+
 /// What this page has been told since it loaded.
 #[derive(Default)]
 struct Told {
-    spaces: BTreeSet<String>,
+    /// Each space, and whether any of it is on this device.
+    spaces: BTreeMap<String, bool>,
     account: bool,
     /// The address a join could not open.
     join: Option<String>,
@@ -51,7 +59,8 @@ thread_local! {
 enum About {
     Space,
     Account,
-    Join,
+    /// A space of which nothing is here: a join, or one never opened here.
+    Unopened,
 }
 
 impl About {
@@ -67,7 +76,7 @@ impl About {
                  You can still use what is here. Changes you make are kept on this device and \
                  sent after the update."
             }
-            Self::Join => {
+            Self::Unopened => {
                 "This space was moved by a newer version of tonk. Update the app to open it."
             }
         }
@@ -81,14 +90,23 @@ impl Told {
             return None;
         }
         if self.join.as_deref() == Some(path) {
-            return Some(About::Join);
+            return Some(About::Unopened);
         }
         let mut segments = path.split('/').skip(1);
         let shown = (segments.next() == Some("space"))
             .then(|| segments.next())
             .flatten();
-        if shown.is_some_and(|shown| self.spaces.iter().any(|space| same_space(space, shown))) {
-            return Some(About::Space);
+        if let Some(shown) = shown
+            && let Some((_, arrived)) = self
+                .spaces
+                .iter()
+                .find(|(space, _)| same_space(space, shown))
+        {
+            return Some(if *arrived {
+                About::Space
+            } else {
+                About::Unopened
+            });
         }
         self.account.then_some(About::Account)
     }
@@ -140,7 +158,7 @@ fn receive(data: JsValue) {
     }
     TOLD.with_borrow_mut(|told| match message.space {
         Some(space) => {
-            told.spaces.insert(space);
+            told.spaces.insert(space, message.arrived);
         }
         None if message.join => told.join = Some(path()),
         None => told.account = true,
@@ -290,7 +308,8 @@ mod tests {
     #[dialog_common::test]
     fn it_speaks_of_the_space_the_page_shows() {
         let mut told = Told::default();
-        told.spaces.insert("z6MkSpace".to_owned());
+        told.spaces.insert("z6MkSpace".to_owned(), true);
+        told.spaces.insert("z6MkUnopened".to_owned(), false);
 
         for shown in [
             "/space/did:key:z6MkSpace",
@@ -299,6 +318,8 @@ mod tests {
         ] {
             assert_eq!(told.about(shown), Some(About::Space), "{shown}");
         }
+        // Nothing of it is here, so nothing here can be read.
+        assert_eq!(told.about("/space/z6MkUnopened"), Some(About::Unopened));
         for other in ["/", "/space", "/space/did:key:z6MkOther", "/settings"] {
             assert_eq!(told.about(other), None, "{other}");
         }
@@ -312,7 +333,7 @@ mod tests {
             ..Told::default()
         };
         assert_eq!(told.about("/"), Some(About::Account));
-        assert_eq!(told.about("/join"), Some(About::Join));
+        assert_eq!(told.about("/join"), Some(About::Unopened));
     }
 
     #[dialog_common::test]

@@ -472,6 +472,13 @@ fn newer_format_failure() -> TonkWorkerError {
     }
 }
 
+/// The space `repo` is on this device in the newer format, so nothing of it
+/// can be read: its pages are asked for the update.
+pub(crate) fn newer_format_here(repo: &str) -> TonkWorkerError {
+    super::navigate::notify_outdated(Some(repo), false);
+    newer_format_failure()
+}
+
 fn is_newer_format_failure(error: &TonkWorkerError) -> bool {
     matches!(error, TonkWorkerError::Upstream { code: Some(code), .. } if code == NEWER_FORMAT)
 }
@@ -485,13 +492,16 @@ async fn note_version<T>(
     result: &Result<T, TonkWorkerError>,
     completed: impl FnOnce(&T) -> bool,
 ) {
-    let queue = &state.read().await.sync_queue;
+    let tonk = state.read().await.clone();
     match result {
         Err(error) if is_newer_format_failure(error) => {
-            queue.hold(&params.repo, &params.branch);
-            super::navigate::notify_outdated(Some(&params.repo));
+            tonk.sync_queue.hold(&params.repo, &params.branch);
+            let arrived = super::repository::has_arrived(&tonk, &params.repo).await;
+            super::navigate::notify_outdated(Some(&params.repo), arrived);
         }
-        Ok(answer) if completed(answer) => queue.release(&params.repo, &params.branch),
+        Ok(answer) if completed(answer) => {
+            tonk.sync_queue.release(&params.repo, &params.branch);
+        }
         _ => {}
     }
 }
@@ -857,7 +867,8 @@ async fn hold_stands(state: &AppState, repo: &str, branch: &str) -> bool {
         return false;
     }
     publish_sync_status_attr(&tonk, repo, branch, tonk_schema::Replica::outdated_status()).await;
-    super::navigate::notify_outdated(Some(repo));
+    let arrived = super::repository::has_arrived(&tonk, repo).await;
+    super::navigate::notify_outdated(Some(repo), arrived);
     true
 }
 
@@ -1860,7 +1871,7 @@ impl SyncQueue {
         if is_newer_format(error) {
             self.account_held
                 .store(true, std::sync::atomic::Ordering::Relaxed);
-            super::navigate::notify_outdated(None);
+            super::navigate::notify_outdated(None, true);
         }
     }
 

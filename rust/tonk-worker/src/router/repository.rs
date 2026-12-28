@@ -8032,6 +8032,17 @@ where
     }
 }
 
+/// Whether the content of the space `key` ever got to this device: it brings
+/// the space's own name.
+pub(super) async fn has_arrived(tonk: &TonkState, key: &str) -> bool {
+    match tonk.profile.space(key).load().perform(&tonk.operator).await {
+        Ok(repository) => repository_display_name(tonk, &repository, key)
+            .await
+            .is_some(),
+        Err(_) => false,
+    }
+}
+
 /// Construct [`RepositoryInfo`] for an open repository by
 /// reading the schema concepts off its `meta` branch.
 ///

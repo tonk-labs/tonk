@@ -596,6 +596,7 @@ fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
         ReactorError::RepositoryNotFound { .. } | ReactorError::BranchNotFound { .. } => {
             TonkWorkerError::NotFound(err.to_string())
         }
+        ReactorError::NewerFormat { repo, .. } => super::sync::newer_format_here(&repo),
         ReactorError::QueryFailed(_)
         | ReactorError::Commit(_)
         | ReactorError::Pull(_)

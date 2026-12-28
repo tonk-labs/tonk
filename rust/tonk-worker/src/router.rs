@@ -2672,6 +2672,13 @@ pub mod tests {
         };
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].status, tonk_schema::Replica::outdated_status());
+
+        // What is here can still be read, so a query that matches nothing
+        // says just that.
+        assert!(super::repository::has_arrived(&tonk, &repo).await);
+        // Of a space whose content never got here, "nothing matched" would
+        // read as an empty one.
+        assert!(!super::repository::has_arrived(&tonk, "did:key:z6MkNeverHere").await);
     }
 
     #[dialog_common::test]
