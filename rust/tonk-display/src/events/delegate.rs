@@ -172,19 +172,46 @@ fn handle_event(
             return;
         }
     };
+    let overlay = Overlay::of(event);
+    if overlay.as_ref().is_some_and(Overlay::saving) {
+        return;
+    }
+    if let Some(overlay) = &overlay {
+        overlay.begin();
+    }
+    let notice = Notice::of(event, host);
     let host = host.clone();
     spawn_local(async move {
-        if let Err(e) = host_consumer::claim(&host, &request_js).await {
-            log_error(format!("event handler: tonk-claim: {}", e.message));
+        let answer = host_consumer::claim(&host, &request_js).await;
+        if let Some(overlay) = &overlay {
+            overlay.end();
+        }
+        notice.clear();
+        match answer {
+            Ok(_) => {
+                if let Some(overlay) = overlay {
+                    overlay.dismiss();
+                }
+            }
+            Err(e) => {
+                log_error(format!("event handler: tonk-claim: {}", e.message));
+                notice.show();
+            }
         }
     });
-    maybe_dismiss_overlay(event);
 }
 
-/// Opt-in overlay dismissal on the winning binding's event. The delegate
-/// only runs on events the browser actually dispatched, so on a `submit`
-/// this fires solely once native constraint validation passed — closing
-/// on a valid submit, never on an attempt a `required` field rejected.
+/// Marks an element whose save is not answered yet.
+const SAVING_ATTR: &str = "data-saving";
+
+/// Marks the callout that says a save was refused.
+const REFUSED_ATTR: &str = "data-tonk-display-refused";
+
+/// Opt-in overlay dismissal on the winning binding's event, once its claim
+/// has landed: a refused one leaves the overlay open and its fields as they
+/// are. The delegate only runs on events the browser actually dispatched, so
+/// on a `submit` this follows native constraint validation: closing on a
+/// valid submit, never on an attempt a `required` field rejected.
 /// `event.target()` is the `<form>` for a `submit` and the activated
 /// element otherwise, so `closest` finds the marker either way. Two
 /// markers, each a no-op unless present:
@@ -195,32 +222,133 @@ fn handle_event(
 ///   hides it and (since the other states deselect) resets its paging.
 ///   When the marked element is itself a `<form>`, its fields are also
 ///   reset so the next open starts blank.
-fn maybe_dismiss_overlay(event: &Event) {
-    let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
-        return;
-    };
-    if let Some(marked) = target.closest("[data-close-dialog]").ok().flatten()
-        && let Some(dialog) = marked.closest("wa-dialog").ok().flatten()
-    {
-        let _ = js_sys::Reflect::set(
-            dialog.as_ref(),
-            &wasm_bindgen::JsValue::from_str("open"),
-            &wasm_bindgen::JsValue::FALSE,
-        );
-    }
-    if let Some(marked) = target.closest("[data-close-radio]").ok().flatten()
-        && let Some(id) = marked.get_attribute("data-close-radio")
-        && let Some(doc) = marked.owner_document()
-        && let Some(radio) = doc.get_element_by_id(&id)
-    {
-        let _ = js_sys::Reflect::set(
-            radio.as_ref(),
-            &wasm_bindgen::JsValue::from_str("checked"),
-            &wasm_bindgen::JsValue::TRUE,
-        );
-        if let Some(form) = marked.dyn_ref::<web_sys::HtmlFormElement>() {
-            form.reset();
+struct Overlay {
+    /// The element marked `[data-close-dialog]`, if any.
+    dialog: Option<Element>,
+    /// The element marked `[data-close-radio]`, if any.
+    radio: Option<Element>,
+    /// What the form marked `[data-close-radio]` held when it was submitted.
+    submitted: Option<String>,
+}
+
+impl Overlay {
+    /// The overlay `event` would close, read while the event is dispatched.
+    fn of(event: &Event) -> Option<Self> {
+        let target = event.target()?.dyn_into::<Element>().ok()?;
+        let dialog = closest(&target, "[data-close-dialog]");
+        let radio = closest(&target, "[data-close-radio]");
+        if dialog.is_none() && radio.is_none() {
+            return None;
         }
+        let submitted = radio.as_ref().and_then(fields);
+        Some(Self {
+            dialog,
+            radio,
+            submitted,
+        })
+    }
+
+    fn marked(&self) -> impl Iterator<Item = &Element> {
+        self.dialog.iter().chain(&self.radio)
+    }
+
+    /// Whether an earlier save from here is still waiting for its answer.
+    fn saving(&self) -> bool {
+        self.marked()
+            .any(|marked| marked.has_attribute(SAVING_ATTR))
+    }
+
+    fn begin(&self) {
+        for marked in self.marked() {
+            let _ = marked.set_attribute(SAVING_ATTR, "");
+        }
+    }
+
+    fn end(&self) {
+        for marked in self.marked() {
+            let _ = marked.remove_attribute(SAVING_ATTR);
+        }
+    }
+
+    fn dismiss(self) {
+        // What was typed while the save was on its way is not in it: the
+        // overlay stays open on that text.
+        if self.submitted != self.radio.as_ref().and_then(fields) {
+            return;
+        }
+        if let Some(dialog) = self.dialog.and_then(|marked| closest(&marked, "wa-dialog")) {
+            let _ = js_sys::Reflect::set(
+                dialog.as_ref(),
+                &wasm_bindgen::JsValue::from_str("open"),
+                &wasm_bindgen::JsValue::FALSE,
+            );
+        }
+        if let Some(marked) = self.radio
+            && let Some(id) = marked.get_attribute("data-close-radio")
+            && let Some(doc) = marked.owner_document()
+            && let Some(radio) = doc.get_element_by_id(&id)
+        {
+            let _ = js_sys::Reflect::set(
+                radio.as_ref(),
+                &wasm_bindgen::JsValue::from_str("checked"),
+                &wasm_bindgen::JsValue::TRUE,
+            );
+            if let Some(form) = marked.dyn_ref::<web_sys::HtmlFormElement>() {
+                form.reset();
+            }
+        }
+    }
+}
+
+/// The text of every field of `element`, where it is a form.
+fn fields(element: &Element) -> Option<String> {
+    let form = element.dyn_ref::<web_sys::HtmlFormElement>()?;
+    let data = web_sys::FormData::new_with_form(form).ok()?;
+    let entries = js_sys::Array::from(&data);
+    js_sys::JSON::stringify(&entries).ok()?.as_string()
+}
+
+/// Where a refused save is shown: in the form it came from, so that it is
+/// seen where the form lies in an open dialog, and otherwise in the view.
+struct Notice {
+    place: Element,
+}
+
+impl Notice {
+    fn of(event: &Event, host: &Element) -> Self {
+        let place = event
+            .target()
+            .and_then(|target| target.dyn_into::<Element>().ok())
+            .and_then(|target| closest(&target, "form"))
+            .filter(|form| host.contains(Some(form)))
+            .unwrap_or_else(|| host.clone());
+        Self { place }
+    }
+
+    /// Take away what an earlier refusal left here.
+    fn clear(&self) {
+        let mark = format!(":scope > [{REFUSED_ATTR}]");
+        while let Ok(Some(callout)) = self.place.query_selector(&mark) {
+            callout.remove();
+        }
+    }
+
+    fn show(&self) {
+        let Some(document) = self.place.owner_document() else {
+            return;
+        };
+        let Ok(callout) = document.create_element("wa-callout") else {
+            return;
+        };
+        let _ = callout.set_attribute("variant", "danger");
+        let _ = callout.set_attribute("role", "alert");
+        let _ = callout.set_attribute(REFUSED_ATTR, "");
+        callout.set_text_content(Some(if self.place.tag_name() == "FORM" {
+            "This was not saved. What you typed is still here. Please try again."
+        } else {
+            "This change was not saved. Please try again."
+        }));
+        let _ = self.place.append_child(&callout);
     }
 }
 
@@ -319,6 +447,7 @@ fn log_error(message: String) {
 mod tests {
     use super::*;
     use js_sys::{Object, Reflect};
+    use std::cell::RefCell;
     use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_test::wasm_bindgen_test_configure;
     use web_sys::{Event, EventInit, window};
@@ -378,6 +507,174 @@ mod tests {
             out.insert((*name).to_owned(), value);
         }
         out
+    }
+
+    /// Stands in for the installed host: records each claim and answers it
+    /// when the test says so.
+    struct Answers {
+        waiting: Rc<RefCell<Vec<(js_sys::Function, js_sys::Function)>>>,
+        listener: Closure<dyn FnMut(web_sys::CustomEvent)>,
+        view: Element,
+    }
+
+    impl Answers {
+        fn install(view: &Element) -> Self {
+            let waiting = Rc::new(RefCell::new(Vec::new()));
+            let sink = Rc::clone(&waiting);
+            let listener = Closure::<dyn FnMut(web_sys::CustomEvent)>::new(
+                move |event: web_sys::CustomEvent| {
+                    event.prevent_default();
+                    let promise = js_sys::Promise::new(&mut |accept, refuse| {
+                        sink.borrow_mut().push((accept, refuse));
+                    });
+                    Reflect::set(&event.detail(), &"result".into(), &promise).unwrap();
+                },
+            );
+            view.add_event_listener_with_callback("tonk-claim", listener.as_ref().unchecked_ref())
+                .unwrap();
+            Self {
+                waiting,
+                listener,
+                view: view.clone(),
+            }
+        }
+
+        fn waiting(&self) -> usize {
+            self.waiting.borrow().len()
+        }
+
+        async fn accept(&self) {
+            let (accept, _) = self.waiting.borrow_mut().remove(0);
+            accept.call0(&JsValue::NULL).unwrap();
+            settle().await;
+        }
+
+        async fn refuse(&self) {
+            let (_, refuse) = self.waiting.borrow_mut().remove(0);
+            refuse
+                .call1(
+                    &JsValue::NULL,
+                    &JsValue::from_str("HTTP 500: commit failed"),
+                )
+                .unwrap();
+            settle().await;
+        }
+    }
+
+    impl Drop for Answers {
+        fn drop(&mut self) {
+            let _ = self.view.remove_event_listener_with_callback(
+                "tonk-claim",
+                self.listener.as_ref().unchecked_ref(),
+            );
+            self.view.remove();
+        }
+    }
+
+    /// Let every spawned future and promise run.
+    async fn settle() {
+        let promise = js_sys::Promise::new(&mut |done, _| {
+            window()
+                .unwrap()
+                .set_timeout_with_callback_and_timeout_and_arguments_0(&done, 10)
+                .unwrap();
+        });
+        wasm_bindgen_futures::JsFuture::from(promise).await.unwrap();
+    }
+
+    /// A form that closes by its radio, with one field.
+    fn form(view: &Element) -> (Delegate, web_sys::HtmlFormElement) {
+        let delegate = Delegate::install(
+            view.clone(),
+            ["submit".to_owned()],
+            descriptors(&[(
+                "note",
+                r#"{ "with": {
+                    "note": { "the": "dom.event.current-target.dataset/note", "as": "Text", "cardinality": "one" },
+                    "prevent": { "the": "dom.event.do/prevent-default" }
+                } }"#,
+            )]),
+            EventTable::default(),
+        );
+        let form = view.query_selector("form").unwrap().unwrap();
+        (delegate, form.unchecked_into())
+    }
+
+    const FORM: &str = r#"
+        <input type="radio" name="overlay" id="closed">
+        <input type="radio" name="overlay" id="opened" checked>
+        <form data-onsubmit="note" data-note="n" data-close-radio="closed">
+          <input name="text">
+        </form>"#;
+
+    async fn submit(form: &web_sys::HtmlFormElement) {
+        let init = EventInit::new();
+        init.set_bubbles(true);
+        init.set_cancelable(true);
+        let event = Event::new_with_event_init_dict("submit", &init).unwrap();
+        form.dispatch_event(&event).unwrap();
+        settle().await;
+    }
+
+    fn text(view: &Element) -> JsValue {
+        let field = view.query_selector("[name=text]").unwrap().unwrap();
+        Reflect::get(&field, &"value".into()).unwrap()
+    }
+
+    fn write(view: &Element, text: &str) {
+        let field = view.query_selector("[name=text]").unwrap().unwrap();
+        Reflect::set(&field, &"value".into(), &text.into()).unwrap();
+    }
+
+    fn closed(view: &Element) -> bool {
+        let radio = view.query_selector("#closed").unwrap().unwrap();
+        Reflect::get(&radio, &"checked".into()).unwrap().is_truthy()
+    }
+
+    fn refused(view: &Element) -> bool {
+        view.query_selector("form [role=alert]").unwrap().is_some()
+    }
+
+    /// A refused save leaves the form open with its text and says so; the
+    /// same form submitted again lands once, closes and is emptied.
+    #[dialog_common::test]
+    async fn it_keeps_a_form_and_its_text_when_the_save_is_refused() {
+        let view = mount(FORM);
+        let answers = Answers::install(&view);
+        let (_delegate, form) = form(&view);
+        write(&view, "a long note");
+
+        submit(&form).await;
+        answers.refuse().await;
+        assert_eq!(text(&view), JsValue::from_str("a long note"));
+        assert!(!closed(&view), "a refused save must not close the form");
+        assert!(refused(&view), "the person is told");
+
+        submit(&form).await;
+        assert_eq!(answers.waiting(), 1, "the form can be submitted again");
+        answers.accept().await;
+        assert_eq!(text(&view), JsValue::from_str(""));
+        assert!(closed(&view));
+        assert!(!refused(&view), "the notice goes with the next answer");
+    }
+
+    /// While a save is on its way the form sends no second one, and what is
+    /// typed meanwhile stays when the first lands.
+    #[dialog_common::test]
+    async fn it_keeps_what_is_typed_while_a_save_is_on_its_way() {
+        let view = mount(FORM);
+        let answers = Answers::install(&view);
+        let (_delegate, form) = form(&view);
+        write(&view, "first");
+
+        submit(&form).await;
+        submit(&form).await;
+        assert_eq!(answers.waiting(), 1, "one save for two submits");
+        write(&view, "first and more");
+        answers.accept().await;
+        assert_eq!(text(&view), JsValue::from_str("first and more"));
+        assert!(!closed(&view));
+        assert!(!refused(&view));
     }
 
     #[dialog_common::test]

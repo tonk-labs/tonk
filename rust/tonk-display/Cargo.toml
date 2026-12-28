@@ -76,6 +76,7 @@ web-sys = { workspace = true, features = [
     "FontFace",
     "FontFaceSet",
     "FontFaceDescriptors",
+    "FormData",
 ] }
 
 [dev-dependencies]
