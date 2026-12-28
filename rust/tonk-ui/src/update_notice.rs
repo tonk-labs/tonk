@@ -1,0 +1,343 @@
+//! The notice that this version of tonk is too old for what a page shows.
+//!
+//! A newer version of tonk can move a space, or an account, to a format an
+//! older one cannot read. The service worker then leaves its sync alone and
+//! says so (`{ type: "update-needed" }`), and this asks for the update.
+//!
+//! It is drawn by the top document because its button reloads the app, which
+//! no guest frame is allowed to do. It is not modal: what this device holds
+//! can still be read and edited behind it.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+
+use serde::Deserialize;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+use web_sys::{Document, Element, HtmlButtonElement, MessageEvent, ServiceWorkerRegistration};
+
+const NOTICE_ID: &str = "tonk-update-notice";
+
+/// What the worker says cannot be synced by this version.
+#[derive(Debug, Deserialize)]
+struct UpdateNeeded {
+    #[serde(rename = "type")]
+    kind: String,
+    /// The space, by the key its address carries. Absent for the account.
+    #[serde(default)]
+    space: Option<String>,
+    /// The page's own join is what could not go on.
+    #[serde(default)]
+    join: bool,
+}
+
+/// What this page has been told since it loaded.
+#[derive(Default)]
+struct Told {
+    spaces: BTreeSet<String>,
+    account: bool,
+    /// The address a join could not open.
+    join: Option<String>,
+    /// The person closed the notice: it stays closed until the next load.
+    dismissed: bool,
+}
+
+thread_local! {
+    static TOLD: RefCell<Told> = RefCell::default();
+}
+
+/// What the notice is about on the page at hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum About {
+    Space,
+    Account,
+    Join,
+}
+
+impl About {
+    fn statement(self) -> &'static str {
+        match self {
+            Self::Space => {
+                "This space was moved by a newer version of tonk. Update the app to sync it. \
+                 You can still read what is here. Changes you make are kept on this device and \
+                 sent after the update."
+            }
+            Self::Account => {
+                "Your account was moved by a newer version of tonk. Update the app to sync it. \
+                 You can still use what is here. Changes you make are kept on this device and \
+                 sent after the update."
+            }
+            Self::Join => {
+                "This space was moved by a newer version of tonk. Update the app to open it."
+            }
+        }
+    }
+}
+
+impl Told {
+    /// What to say at the page `path`, if anything.
+    fn about(&self, path: &str) -> Option<About> {
+        if self.dismissed {
+            return None;
+        }
+        if self.join.as_deref() == Some(path) {
+            return Some(About::Join);
+        }
+        let mut segments = path.split('/').skip(1);
+        let shown = (segments.next() == Some("space"))
+            .then(|| segments.next())
+            .flatten();
+        if shown.is_some_and(|shown| self.spaces.iter().any(|space| same_space(space, shown))) {
+            return Some(About::Space);
+        }
+        self.account.then_some(About::Account)
+    }
+}
+
+/// Whether a repository key and an address name one space: either may leave
+/// out the `did:key:` both stand for.
+fn same_space(key: &str, address: &str) -> bool {
+    let address = address.replace("%3A", ":").replace("%3a", ":");
+    let bare = |name: &str| name.strip_prefix("did:key:").unwrap_or(name).to_owned();
+    bare(key) == bare(&address)
+}
+
+/// Listen for the worker, for the life of the page.
+pub fn install() {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let container = window.navigator().service_worker();
+    let listener = Closure::<dyn FnMut(MessageEvent)>::new(|event: MessageEvent| {
+        receive(event.data());
+    });
+    let _ =
+        container.add_event_listener_with_callback("message", listener.as_ref().unchecked_ref());
+    listener.forget();
+
+    // A new worker took over in place: it is the update, and says again
+    // whatever still holds for it.
+    let replaced = Closure::<dyn FnMut()>::new(|| {
+        TOLD.with_borrow_mut(|told| *told = Told::default());
+        draw();
+    });
+    let _ = container
+        .add_event_listener_with_callback("controllerchange", replaced.as_ref().unchecked_ref());
+    replaced.forget();
+
+    // Another space, or a page of none.
+    let moved = Closure::<dyn FnMut()>::new(draw);
+    let _ = window.add_event_listener_with_callback("popstate", moved.as_ref().unchecked_ref());
+    moved.forget();
+}
+
+fn receive(data: JsValue) {
+    let Ok(message) = serde_wasm_bindgen::from_value::<UpdateNeeded>(data) else {
+        return;
+    };
+    if message.kind != "update-needed" {
+        return;
+    }
+    TOLD.with_borrow_mut(|told| match message.space {
+        Some(space) => {
+            told.spaces.insert(space);
+        }
+        None if message.join => told.join = Some(path()),
+        None => told.account = true,
+    });
+    draw();
+}
+
+fn path() -> String {
+    web_sys::window()
+        .and_then(|window| window.location().pathname().ok())
+        .unwrap_or_default()
+}
+
+/// Bring the notice in line with what was told and the page shown.
+fn draw() {
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return;
+    };
+    let about = TOLD.with_borrow(|told| told.about(&path()));
+    let standing = document.get_element_by_id(NOTICE_ID);
+    let Some(about) = about else {
+        if let Some(standing) = standing {
+            standing.remove();
+        }
+        return;
+    };
+    let Some(notice) = standing.or_else(|| build(&document).ok()) else {
+        return;
+    };
+    // The worker restates it on every round of its sync: writing the same
+    // text again would have it read out again.
+    if let Ok(Some(statement)) = notice.query_selector("[data-update-statement]")
+        && statement.text_content().as_deref() != Some(about.statement())
+    {
+        statement.set_text_content(Some(about.statement()));
+    }
+}
+
+fn build(document: &Document) -> Result<Element, JsValue> {
+    let notice = document.create_element("aside")?;
+    notice.set_id(NOTICE_ID);
+    notice.set_class_name("tonk-update-notice");
+    notice.set_attribute("role", "status")?;
+    notice.set_attribute("aria-label", "update needed")?;
+    notice.set_inner_html(
+        r#"<p data-update-statement></p>
+<p data-update-outcome hidden></p>
+<div><button type="button" data-update-dismiss>not now</button>
+<button type="button" data-update-now>update</button></div>"#,
+    );
+    let on_dismiss = Closure::<dyn FnMut()>::new(|| {
+        TOLD.with_borrow_mut(|told| told.dismissed = true);
+        draw();
+    });
+    if let Some(dismiss) = notice.query_selector("[data-update-dismiss]")? {
+        dismiss.add_event_listener_with_callback("click", on_dismiss.as_ref().unchecked_ref())?;
+    }
+    on_dismiss.forget();
+    let on_update = Closure::<dyn FnMut()>::new({
+        let notice = notice.clone();
+        move || spawn_local(update(notice.clone()))
+    });
+    if let Some(now) = notice.query_selector("[data-update-now]")? {
+        now.add_event_listener_with_callback("click", on_update.as_ref().unchecked_ref())?;
+    }
+    on_update.forget();
+    document
+        .body()
+        .ok_or_else(|| JsValue::from_str("no body"))?
+        .append_child(&notice)?;
+    Ok(notice)
+}
+
+/// Load the new version, or say there is none yet.
+///
+/// The load is what takes it: a starting page waits for the worker being
+/// installed and moves to it. With none, a load would only bring the same
+/// notice back.
+async fn update(notice: Element) {
+    let button = notice
+        .query_selector("[data-update-now]")
+        .ok()
+        .flatten()
+        .and_then(|button| button.dyn_into::<HtmlButtonElement>().ok());
+    if let Some(button) = &button {
+        button.set_disabled(true);
+    }
+    let outcome = match check().await {
+        Ok(true) => {
+            tonk_host::reload_page();
+            return;
+        }
+        Ok(false) => "There is no newer version here yet. Try again later.",
+        Err(error) => {
+            web_sys::console::warn_2(&"update check failed".into(), &error);
+            "The new version could not be fetched. Check your connection and try again."
+        }
+    };
+    if let Ok(Some(line)) = notice.query_selector("[data-update-outcome]") {
+        line.set_text_content(Some(outcome));
+        let _ = line.remove_attribute("hidden");
+    }
+    if let Some(button) = &button {
+        button.set_disabled(false);
+    }
+}
+
+/// Whether the server has a newer version than the one running.
+async fn check() -> Result<bool, JsValue> {
+    let window = web_sys::window().ok_or("no window")?;
+    let container = window.navigator().service_worker();
+    let registration: ServiceWorkerRegistration =
+        JsFuture::from(container.get_registration_with_document_url("/"))
+            .await?
+            .dyn_into()?;
+    let before = container.controller();
+    JsFuture::from(registration.update()?).await?;
+    Ok(registration.installing().is_some()
+        || registration.waiting().is_some()
+        || container.controller() != before)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wasm_bindgen_test::wasm_bindgen_test_configure;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    fn tell(message: serde_json::Value) {
+        let data = js_sys::JSON::parse(&message.to_string()).expect("message");
+        receive(data);
+    }
+
+    fn notice() -> Option<Element> {
+        web_sys::window()?.document()?.get_element_by_id(NOTICE_ID)
+    }
+
+    #[dialog_common::test]
+    fn it_speaks_of_the_space_the_page_shows() {
+        let mut told = Told::default();
+        told.spaces.insert("z6MkSpace".to_owned());
+
+        for shown in [
+            "/space/did:key:z6MkSpace",
+            "/space/did%3Akey%3Az6MkSpace/notebook/1",
+            "/space/z6MkSpace",
+        ] {
+            assert_eq!(told.about(shown), Some(About::Space), "{shown}");
+        }
+        for other in ["/", "/space", "/space/did:key:z6MkOther", "/settings"] {
+            assert_eq!(told.about(other), None, "{other}");
+        }
+    }
+
+    #[dialog_common::test]
+    fn it_speaks_of_the_account_everywhere_and_of_a_join_where_it_ran() {
+        let told = Told {
+            account: true,
+            join: Some("/join".to_owned()),
+            ..Told::default()
+        };
+        assert_eq!(told.about("/"), Some(About::Account));
+        assert_eq!(told.about("/join"), Some(About::Join));
+    }
+
+    #[dialog_common::test]
+    fn it_asks_for_the_update_once_and_stays_closed_when_closed() {
+        TOLD.with_borrow_mut(|told| *told = Told::default());
+        // What the worker says for other reasons raises nothing.
+        tell(serde_json::json!({ "type": "sync" }));
+        tell(serde_json::json!({ "type": "update-needed", "space": "z6MkElsewhere" }));
+        assert!(notice().is_none());
+
+        tell(serde_json::json!({ "type": "update-needed" }));
+        tell(serde_json::json!({ "type": "update-needed" }));
+        let standing = notice().expect("the notice");
+        let text = standing.text_content().unwrap_or_default();
+        assert!(text.contains("newer version of tonk"), "{text}");
+        assert!(text.contains("sent after the update"), "{text}");
+        assert!(
+            standing
+                .query_selector("[data-update-now]")
+                .unwrap()
+                .is_some()
+        );
+
+        standing
+            .query_selector("[data-update-dismiss]")
+            .unwrap()
+            .expect("dismiss")
+            .dyn_into::<HtmlButtonElement>()
+            .unwrap()
+            .click();
+        assert!(notice().is_none());
+        tell(serde_json::json!({ "type": "update-needed" }));
+        assert!(notice().is_none(), "closed until the next load");
+        TOLD.with_borrow_mut(|told| *told = Told::default());
+    }
+}

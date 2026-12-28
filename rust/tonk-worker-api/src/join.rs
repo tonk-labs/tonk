@@ -25,6 +25,9 @@ pub enum JoinFailureKind {
     /// which means something on THIS device went wrong: retrying or
     /// re-inviting changes nothing here, the space's owner has to act.
     Refused,
+    /// A newer version of tonk moved the space to a format this one cannot
+    /// read. The invite is good: it opens once the app is updated.
+    Outdated,
     /// A local failure stopped the join.
     ClaimFailed,
     /// The space keeps no public ticket and this account holds no access
@@ -42,6 +45,7 @@ impl JoinFailureKind {
             Self::Revoked => "revoked",
             Self::Unavailable => "unavailable",
             Self::Refused => "refused",
+            Self::Outdated => "outdated",
             Self::ClaimFailed => "claim-failed",
             Self::Private => "private",
         }
@@ -57,6 +61,9 @@ impl JoinFailureKind {
             Self::Unavailable => "Tonk could not reach this space. Try again.",
             Self::Refused => {
                 "This space's host declined the invite. Its owner needs to check the space's plan."
+            }
+            Self::Outdated => {
+                "This space was moved by a newer version of tonk. Update the app to open it."
             }
             Self::ClaimFailed => "Tonk could not join this space.",
             Self::Private => "This space is private. Ask someone in it for a passlink.",

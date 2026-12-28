@@ -2619,6 +2619,11 @@ async fn status_op(json: bool, space: Option<&str>) -> ExitCode {
     let mut access_rejected = None;
     let sync = match sync::status_with_hash(&site).await {
         Ok(status) => sync_context(status),
+        // The upstream answered: this version cannot read what it holds.
+        Err(sync::SyncError::NewerFormat) => match sync::status_offline(&site).await {
+            Ok(sync) => context::SyncContext::newer_format(sync.hash),
+            Err(error) => return print_coded(error),
+        },
         Err(error) => {
             if let sync::SyncError::Rejected { reason, .. } = &error {
                 access_rejected = Some(reason.clone());
@@ -4251,7 +4256,13 @@ fn print_error(message: impl Into<String>) -> ExitCode {
 /// context alone by default, the whole chain (`{:#}`) under `--verbose`.
 /// The difference between "failed to load the local root" and the
 /// "no mount for did:key:…" that actually explains it.
+///
+/// A space moved by a newer version of tonk is said whatever wraps it: the
+/// outer context names the step that stopped, and only an update helps.
 fn failure_text(error: &anyhow::Error) -> String {
+    if let Some(newer @ sync::SyncError::NewerFormat) = error.downcast_ref() {
+        return newer.to_string();
+    }
     if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
         format!("{error:#}")
     } else {

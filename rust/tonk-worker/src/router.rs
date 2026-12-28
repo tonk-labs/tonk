@@ -2634,6 +2634,44 @@ pub mod tests {
             message.contains(&repo),
             "the error should name the repo that failed to reconcile: {message}"
         );
+
+        // Being unreachable is no reason to ask for an update.
+        assert!(!app_state.read().await.sync_queue.is_held(&repo, "main"));
+        // A space only an updated tonk can sync is left alone: this same
+        // unreachable upstream is not asked, so the sweep has no failure to
+        // retry, and its page says why.
+        app_state.read().await.sync_queue.hold(&repo, "main");
+        super::sync_repository(&app_state, &repo)
+            .await
+            .expect("a held branch is not synced");
+        let tonk = app_state.read().await.clone();
+        let session = tonk
+            .reactor
+            .repository(&repo)
+            .branch("main")
+            .acquire(&tonk.operator)
+            .await
+            .unwrap();
+        let shown: Vec<tonk_schema::ReplicaSyncStatus> = {
+            use dialog_query::{Output as _, Query, Term};
+            session
+                .handle()
+                .query()
+                .select(Query::<tonk_schema::ReplicaSyncStatus> {
+                    this: Term::from(
+                        tonk_schema::Replica::SYNC_STATE_HERE
+                            .parse::<dialog_corpus::Entity>()
+                            .unwrap(),
+                    ),
+                    status: Term::var("status"),
+                })
+                .perform(&tonk.operator)
+                .try_vec()
+                .await
+                .unwrap()
+        };
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].status, tonk_schema::Replica::outdated_status());
     }
 
     #[dialog_common::test]

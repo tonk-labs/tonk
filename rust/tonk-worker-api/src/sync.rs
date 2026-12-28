@@ -8,12 +8,13 @@
 //! `tonk-schema` re-exports them for the native CLI and the worker.
 
 use dialog_capability::Provider;
+use dialog_capability::history::HistoryError;
 use dialog_common::{ConditionalSync, Holds};
 use dialog_corpus::history::{Context, context_in};
 use dialog_corpus::{DialogCorpusError, Revision};
 use dialog_effects::archive::Load as ArchiveLoad;
 use dialog_effects::blob::Load as BlobLoad;
-use dialog_repository::{Branch, Index};
+use dialog_repository::{Branch, Index, ResolveError};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -141,6 +142,33 @@ pub fn classify(
     }
 }
 
+/// Whether `error` says a head was written by a newer release, in a format
+/// this one would misread: it is at a format level past what this release
+/// reads, or carries a critical format field this release does not know.
+///
+/// Dialog refuses such a head and leaves what is stored here as it was, so
+/// the space goes on being read and written locally. Only an update of the
+/// app syncs it again: trying again with this release cannot succeed.
+pub fn is_newer_format(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut current = Some(error);
+    while let Some(node) = current {
+        if matches!(
+            node.downcast_ref(),
+            Some(DialogCorpusError::NewerFormat { .. } | DialogCorpusError::UnknownField { .. })
+        ) || matches!(
+            node.downcast_ref(),
+            Some(ResolveError::NewerFormat { .. } | ResolveError::UnknownField { .. })
+        ) || matches!(
+            node.downcast_ref(),
+            Some(HistoryError::NewerFormat { .. } | HistoryError::UnknownField { .. })
+        ) {
+            return true;
+        }
+        current = node.source();
+    }
+    false
+}
+
 /// [`classify`] over `local` and `remote` with their contexts resolved
 /// through `branch` ([`head_context`]). Two heads over one tree, or a
 /// side with no head, need no context and read nothing.
@@ -159,6 +187,11 @@ where
         + Holds
         + ConditionalSync,
 {
+    // A fetch answers a head as the remote holds it. One this release cannot
+    // read is not ahead, behind or diverged: nothing here can order it.
+    if let Some(theirs) = remote {
+        theirs.readable()?;
+    }
     let (Some(ours), Some(theirs)) = (local, remote) else {
         return Ok(classify(local, None, remote, None));
     };
@@ -399,6 +432,36 @@ mod tests {
             classify(Some(&local.0), Some(&local.1), Some(&remote), None),
             Comparison::Diverged
         );
+    }
+
+    #[dialog_common::test]
+    fn it_tells_a_newer_format_from_every_other_failure() {
+        use dialog_repository::{FetchRemoteBranchError, LoadBranchError, PullError, PushError};
+
+        let newer = || DialogCorpusError::NewerFormat {
+            level: 1,
+            reads_up_to: 0,
+        };
+        assert!(is_newer_format(&PullError::from(newer())));
+        assert!(is_newer_format(&PushError::from(newer())));
+        assert!(is_newer_format(&PullError::from(
+            DialogCorpusError::UnknownField { code: 7 }
+        )));
+        assert!(is_newer_format(&LoadBranchError::from(
+            ResolveError::NewerFormat {
+                level: 1,
+                reads_up_to: 0,
+            }
+        )));
+
+        assert!(!is_newer_format(&PullError::from(
+            FetchRemoteBranchError::Resolve(ResolveError::Io(std::io::Error::other(
+                "connection refused"
+            )))
+        )));
+        assert!(!is_newer_format(&PullError::from(
+            DialogCorpusError::InvalidSignature("mismatch".to_owned())
+        )));
     }
 
     #[dialog_common::test]

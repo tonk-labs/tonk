@@ -1671,7 +1671,7 @@ concept!: &join/failure
     kind:
       description: >
         The failure class: malformed, audience-mismatch, expired, revoked,
-        unavailable, refused, or claim-failed.
+        unavailable, refused, outdated, or claim-failed.
       the: xyz.tonk.join/kind
       as: text
 
@@ -1724,9 +1724,12 @@ view!:
         <header class="fabb-task-head"><h1 class="fabb-task-title" id="edge-closed-title" tabindex="-1">join a space</h1></header>
         <style>
           .join-closed[data-kind="expired"] [data-link-closed],
+          .join-closed[data-kind="outdated"] [data-link-closed],
+          .join-closed:not([data-kind="outdated"]) [data-link-outdated],
           .join-closed:not([data-kind="expired"]) [data-link-expired] { display:none; }
         </style>
         <tonk-message kind="error" heading="this passlink expired" data-link-expired>Ask whoever shared it for a new one.</tonk-message>
+        <tonk-message kind="error" heading="this app needs an update" data-link-outdated>A newer version of tonk moved this space. Update the app, then open the link again.</tonk-message>
         <tonk-message kind="error" heading="this passlink was turned off" data-link-closed tabindex="-1">Whoever shared it turned it off, so it can’t be used to join. Ask them for a new one.</tonk-message>
         <div class="fabb-actions"><a href="/">your spaces</a></div>
       </section>
@@ -5124,7 +5127,7 @@ element!: &space-line
       (self) => {
         if (self._local) return 'local only';
         const status = self.getAttribute('data-sync-status') ?? '';
-        const words = { 'sync:idle': 'synced', 'sync:pending': 'synced', 'sync:paused': 'paused', 'sync:local': 'local only' };
+        const words = { 'sync:idle': 'synced', 'sync:pending': 'synced', 'sync:paused': 'paused', 'sync:local': 'local only', 'sync:outdated': 'needs an app update' };
         return words[status] ?? (status ? status.replace(/^sync:/, '') : 'local only');
       }
     disc: |

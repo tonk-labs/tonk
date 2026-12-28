@@ -937,6 +937,10 @@ tonk-display > .site-pending:not([hidden]) {
 .sync--unavailable .disc {
     border: 2px dashed var(--sync-ink);
 }
+.sync--outdated .disc {
+    background: linear-gradient(0deg, var(--sync-ink) 0 38%, transparent 38%);
+    border: 1.5px solid var(--sync-ink);
+}
 .sync--unknown .disc {
     border: 2px dotted var(--sync-ink);
 }
@@ -3653,3 +3657,48 @@ tonk-email-invite #email-invite-status:empty { margin: 0; }
   background:transparent; color:inherit; cursor:pointer;
 }
 #tonk-register .fabb-actions:not(:has(button:not([hidden]))) { display:none; }
+
+/* The app is too old for what the page shows (`update_notice.rs`): a strip
+   over the page's foot, never a wall, since the page can still be read. */
+.tonk-update-notice {
+    position: fixed;
+    z-index: 2147483000;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    box-sizing: border-box;
+    width: min(560px, calc(100vw - 32px));
+    padding: 14px 16px;
+    background: var(--card);
+    color: var(--ink);
+    box-shadow: 0 0 0 1px var(--ring);
+    font: 400 13.5px/1.55 var(--sans);
+}
+.tonk-update-notice p {
+    margin: 0 0 10px;
+}
+.tonk-update-notice p[data-update-outcome] {
+    color: var(--soft);
+}
+.tonk-update-notice div {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+.tonk-update-notice button {
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid var(--ring);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+.tonk-update-notice button[data-update-now] {
+    background: var(--ink);
+    color: var(--on-ink);
+}
+.tonk-update-notice button:disabled {
+    opacity: 0.6;
+    cursor: default;
+}

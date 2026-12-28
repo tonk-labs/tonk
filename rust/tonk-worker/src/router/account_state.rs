@@ -707,6 +707,7 @@ async fn take_over_account(
                 .perform(&tonk.operator)
                 .await
                 .map_err(|error| {
+                    tonk.sync_queue.hold_account_on(&error);
                     TonkWorkerError::Internal(format!(
                         "failed to hydrate the account into profile main: {error}"
                     ))
@@ -746,6 +747,7 @@ async fn take_over_account(
                         .await
                         .map(|_| ())
                         .map_err(|error| {
+                            tonk.sync_queue.hold_account_on(&error);
                             TonkWorkerError::Internal(format!(
                                 "failed to adopt winning account genesis: {error}"
                             ))
@@ -817,6 +819,7 @@ async fn try_push_account_main(tonk: &TonkState) -> Result<(), PushRefused> {
         .cloned();
     observe_registration(tonk, declined).await;
     pushed.map_err(|error| {
+        tonk.sync_queue.hold_account_on(&error);
         if super::sync::is_push_out_of_date(&error) {
             PushRefused::OutOfDate(error.to_string())
         } else {
@@ -904,7 +907,10 @@ pub(crate) async fn pull_and_push_account_main(tonk: &TonkState) -> Result<Publi
         .pull(dialog_repository::Download::Operational)
         .perform(&tonk.operator)
         .await
-        .map_err(|error| format!("account pull failed: {error}"))?;
+        .map_err(|error| {
+            tonk.sync_queue.hold_account_on(&error);
+            format!("account pull failed: {error}")
+        })?;
     timing.next("migrate");
     migrate_adopted_profile_head(tonk).await;
     timing.next("push-after-pull");
@@ -1086,7 +1092,10 @@ async fn sync_ready(tonk: &TonkState, _key: &str, publish: Publish) -> Result<()
         .pull(dialog_repository::Download::Operational)
         .perform(&tonk.operator)
         .await
-        .map_err(|error| format!("account pull failed: {error}"))?;
+        .map_err(|error| {
+            tonk.sync_queue.hold_account_on(&error);
+            format!("account pull failed: {error}")
+        })?;
     migrate_adopted_profile_head(tonk).await;
     // The account's own sync is not enough on its own: the operator proves
     // from the PROFILE's access branch, so authority that arrived in the
@@ -1206,6 +1215,19 @@ async fn sweep_account_state(
         if !LEGACY_DISCARDED.swap(true, Ordering::Relaxed) {
             super::repository::delete_legacy_storage(&key).await;
         }
+    }
+
+    // Only an updated tonk can sync this account. What the device already
+    // took from it stays in use; say so again, to a page opened since.
+    if tonk.sync_queue.is_account_held() {
+        super::navigate::notify_outdated(None);
+        let status = match trusted_marker(tonk).await {
+            Ok(marker) if marker_matches(marker.as_deref(), &root.root_did) => {
+                AccountStateStatus::Ready
+            }
+            _ => AccountStateStatus::Unhydrated,
+        };
+        return (status, Ok(()));
     }
 
     match trusted_marker(tonk).await {

@@ -14,7 +14,7 @@ use dialog_repository::{
 };
 use thiserror::Error;
 use tonk_schema::SyncState;
-use tonk_worker_api::compare_heads;
+use tonk_worker_api::{compare_heads, is_newer_format};
 
 use crate::ExitCode;
 use crate::site::TonkSite;
@@ -95,6 +95,15 @@ pub enum SyncError {
         /// Definitive withdrawal/lapse, retained as a type for delivery recovery.
         permanent: Option<PermanentRejection>,
     },
+    /// The upstream holds a head a newer version of tonk wrote, in a format
+    /// this one cannot read. Nothing here was changed: the space goes on
+    /// being read and written locally. No retry helps, only an update.
+    #[error(
+        "this space was moved by a newer version of tonk, so this version can no longer sync it; \
+         run `tonk update`. What is here can still be read, and changes made here are kept and \
+         will be sent after the update"
+    )]
+    NewerFormat,
     /// The local deadline expired before one remote phase answered.
     ///
     /// Cancellation ends this process's wait but cannot prove whether the
@@ -136,6 +145,7 @@ impl crate::Coded for SyncError {
             SyncError::UpstreamNotConfigured { .. }
             | SyncError::Io(_)
             | SyncError::Rejected { .. }
+            | SyncError::NewerFormat
             | SyncError::Timeout { .. } => ExitCode::IoError,
             SyncError::NonFastForward | SyncError::RivalWriter { .. } => ExitCode::CommitError,
         }
@@ -439,7 +449,13 @@ pub async fn status_with_hash(site: &TonkSite) -> Result<SyncStatus, SyncError> 
         .and_then(|fetched| fetched.revision);
     let comparison = compare_heads(branch, local.as_ref(), remote.as_ref(), &site.operator)
         .await
-        .map_err(|e| SyncError::Io(format!("resolve the heads' contexts: {e}")))?;
+        .map_err(|e| {
+            if is_newer_format(&e) {
+                SyncError::NewerFormat
+            } else {
+                SyncError::Io(format!("resolve the heads' contexts: {e}"))
+            }
+        })?;
     Ok(SyncStatus {
         state: comparison.into(),
         hash,
@@ -600,6 +616,9 @@ fn map_pull_error(error: PullError) -> SyncError {
 }
 
 fn classify_failure(error: &(dyn std::error::Error + 'static)) -> SyncError {
+    if is_newer_format(error) {
+        return SyncError::NewerFormat;
+    }
     match rejection(error) {
         Some((reason, permanent)) => SyncError::Rejected { reason, permanent },
         None => SyncError::Io(error.to_string()),
@@ -681,6 +700,47 @@ mod tests {
                     matches!(map_push_error(error), SyncError::Io(_)),
                     "an unanswered request must not read as a denial"
                 );
+            }
+        }
+    }
+
+    mod classifying_a_newer_format {
+        use super::*;
+        use dialog_corpus::DialogCorpusError;
+        use dialog_repository::FetchRemoteBranchError;
+
+        fn newer() -> DialogCorpusError {
+            DialogCorpusError::NewerFormat {
+                level: 1,
+                reads_up_to: 0,
+            }
+        }
+
+        #[dialog_common::test]
+        fn it_asks_for_an_update_on_a_pull_and_a_push() {
+            for error in [
+                map_pull_error(PullError::from(newer())),
+                map_push_error(PushError::from(newer())),
+            ] {
+                assert!(matches!(error, SyncError::NewerFormat), "{error}");
+                let said = error.to_string();
+                assert!(said.contains("moved by a newer version of tonk"), "{said}");
+                assert!(said.contains("`tonk update`"), "{said}");
+                assert!(said.contains("can still be read"), "{said}");
+                assert!(said.contains("sent after the update"), "{said}");
+            }
+        }
+
+        #[dialog_common::test]
+        fn it_does_not_ask_for_an_update_when_the_network_failed() {
+            let unreachable = || ResolveError::Io(std::io::Error::other("connection refused"));
+            for error in [
+                map_pull_error(FetchRemoteBranchError::from(unreachable()).into()),
+                map_push_error(FetchRemoteBranchError::from(unreachable()).into()),
+                map_fetch_error(FetchRemoteBranchError::from(unreachable()).into()),
+            ] {
+                assert!(matches!(error, SyncError::Io(_)), "{error}");
+                assert!(!error.to_string().contains("tonk update"), "{error}");
             }
         }
     }
