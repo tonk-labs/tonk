@@ -114,7 +114,7 @@ impl<'a> Pull<'a> {
             // longer fetch fails here, before `hold_root` would refuse it.
             // It is the same refusal: nothing was adopted and the head
             // stays where it was.
-            Err(error) => return Err(refused(&self.branch.name.to_string(), error)),
+            Err(error) => return Err(refused(self.branch.name, error)),
         };
 
         // Hold the root of what the advance would adopt before adopting
