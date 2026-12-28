@@ -198,15 +198,16 @@ wasm-bindgen-test = "0.3"
 web-sys = { version = "0.3" }
 
 # Dialog DB
-# 0.5.0 (dialog-db#845), whose last candidate (0.5.0-rc.8, #842) brought
-# a concept read that binds stored values in place and left-merges
-# optional fields (dialog-db#825), a query that folds and a subscription
-# that keeps the fold current (#839), a subscription poll that costs what
-# it touched (#838) and `Ephemeral::frozen` (#841). Pinned to its release
-# commit on dialog's main, 875cc7f, until the tag `v0.5.0` is published;
-# then each pin becomes `tag = "v0.5.0"`. Every workspace in this
+# The head of dialog's `release/0.5` that becomes 0.5.1, by revision until
+# the tag `v0.5.1` is published; then each pin becomes `tag = "v0.5.1"`.
+# It refuses a head a newer release wrote with `NewerFormat`, which is what
+# tonk asks for an update on (dialog-db#948). Every workspace in this
 # repository pins the same commit: two dialogs in one build are two `Did`
 # types.
+# 0.5.0 (dialog-db#845) brought a concept read that binds stored values in
+# place and left-merges optional fields (dialog-db#825), a query that folds
+# and a subscription that keeps the fold current (#839), a subscription poll
+# that costs what it touched (#838) and `Ephemeral::frozen` (#841).
 # v0.5.0-rc.7 carries a search-tree node as a `node:` handle read through
 # five resolvers (dialog-db#829, #832, #833), which `tree-inspector` needs.
 # v0.5.0-rc.6 is the release that carried the layers stack (dialog-db#823):
