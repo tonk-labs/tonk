@@ -918,6 +918,23 @@ test("new page requests wait while an installed successor replaces the incumbent
   assert.equal(resumed, true);
 });
 
+test("requests held for a successor that never takes over go through when the hold ends", async () => {
+  const result = pageHarness({ mode: "warm-update" });
+  await result.ready();
+  result.registration.installing = null;
+  result.registration.waiting = result.incoming;
+  result.incoming.state = "installed";
+  await result.incoming.dispatch("statechange");
+  let resumed = false;
+  result.ready().then(() => { resumed = true; });
+  await new Promise(setImmediate);
+  assert.equal(resumed, false, "the request is held while the successor waits");
+  result.expireHold();
+  await new Promise(setImmediate);
+  assert.equal(resumed, true, "the end of the hold must release the held request");
+  await result.activateWarmWorker();
+});
+
 test("an installed successor still nudges the incumbent when waiting appears after statechange", async () => {
   const result = pageHarness({ mode: "warm-update" });
   await new Promise(setImmediate);
