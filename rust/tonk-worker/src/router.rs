@@ -2592,7 +2592,7 @@ pub mod tests {
         let state = test_state().await;
         let (app, app_state, _lsp) = super::api_router_with_state(state);
 
-        let (repo, _subject) = put_repo_info(&app, "sync-repo-unreachable").await;
+        let (repo, subject) = put_repo_info(&app, "sync-repo-unreachable").await;
 
         // A real remote address on loopback with nothing listening: the
         // connection is refused immediately (no external network, no
@@ -2673,8 +2673,21 @@ pub mod tests {
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].status, tonk_schema::Replica::outdated_status());
 
-        // What is here can still be read, so a query that matches nothing
-        // says just that.
+        // A space's content brings its name (a browser installs it after the
+        // answer to the create, so the test writes its own). What is here can
+        // still be read, so a query that matches nothing says just that.
+        tonk.reactor
+            .repository(&repo)
+            .branch("main")
+            .transaction()
+            .assert(tonk_schema::RepositoryName {
+                this: subject.parse().unwrap(),
+                name: tonk_schema::domain::repo::Name("Here".to_owned()),
+            })
+            .commit()
+            .perform(&tonk.operator)
+            .await
+            .unwrap();
         assert!(super::repository::has_arrived(&tonk, &repo).await);
         // Of a space whose content never got here, "nothing matched" would
         // read as an empty one.
