@@ -590,16 +590,46 @@ pub(crate) mod tests {
 
     /// Which guest runtime the mounted top-level site is running.
     /// Wait until the worker serving this page reports `build`.
+    /// Whether a worker is installed or being installed and does not yet
+    /// serve this scope.
+    async fn successor_pending(driver: &WebDriver) -> Result<bool> {
+        let result = driver
+            .execute_async(
+                r#"
+                const done = arguments[arguments.length - 1];
+                navigator.serviceWorker.getRegistration()
+                    .then(registration => done(Boolean(
+                        registration?.installing ||
+                        registration?.waiting ||
+                        registration?.active?.state === "activating"
+                    )))
+                    .catch(() => done(false));
+                "#,
+                vec![],
+            )
+            .await?;
+        Ok(result.json().as_bool().unwrap_or(false))
+    }
+
     async fn wait_for_worker_build(driver: &WebDriver, build: &str) -> Result<()> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
         loop {
-            let health = worker_health(driver).await?;
-            if health["body"]["build"].as_str() == Some(build) {
-                return Ok(());
-            }
+            // A request wakes a retired incumbent, which then retires once
+            // more while the successor goes on waiting. Reading the
+            // registration wakes no worker, so ask for the build only while
+            // no successor is on its way.
+            let last = if successor_pending(driver).await? {
+                Value::from("a successor is installing, waiting or activating")
+            } else {
+                let health = worker_health(driver).await?;
+                if health["body"]["build"].as_str() == Some(build) {
+                    return Ok(());
+                }
+                health
+            };
             ensure!(
                 tokio::time::Instant::now() < deadline,
-                "timed out waiting for the successor worker: {health}"
+                "timed out waiting for the successor worker: {last}"
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
