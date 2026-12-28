@@ -136,15 +136,20 @@ mod storage {
         Ok(Some(js_sys::Uint8Array::new(&buffer).to_vec()))
     }
 
-    /// Store `overlays` for the successor, after what this build already
-    /// left for it.
-    pub(crate) async fn save(overlays: Vec<OverlaySnapshot>) {
+    /// The snapshot stored before this worker began to retire, for
+    /// [`save`] to add to. One that cannot be read is none: it must not keep
+    /// a new one from being written.
+    pub(crate) async fn earlier() -> Option<Vec<u8>> {
+        stored(&cache().await.ok()?).await.unwrap_or_default()
+    }
+
+    /// Store `overlays` for the successor, after what this build left for it
+    /// in an [`earlier`] retirement. A second call replaces the first.
+    pub(crate) async fn save(earlier: Option<&[u8]>, overlays: Vec<OverlaySnapshot>) {
         let result: Result<(), JsValue> = async {
             let cache = cache().await?;
             let (build, now) = (build(), now());
-            // One that cannot be read must not keep this one from being written.
-            let earlier = stored(&cache).await.unwrap_or_default();
-            let overlays = join(earlier.as_deref(), overlays, &build, now);
+            let overlays = join(earlier, overlays, &build, now);
             let mut bytes =
                 encode(overlays, &build, now).map_err(|error| JsValue::from_str(&error))?;
             let response = Response::new_with_opt_u8_array(Some(&mut bytes))?;
@@ -191,7 +196,7 @@ mod storage {
 #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
 use storage::take_as;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) use storage::{save, take};
+pub(crate) use storage::{earlier, save, take};
 
 #[cfg(test)]
 mod tests {
@@ -316,12 +321,26 @@ mod tests {
         assert_eq!(successor.export_overlays(), exported);
     }
 
+    /// A worker writes what it holds before it ends its streams, and again
+    /// after: the second write replaces the first, and both keep what a
+    /// retirement before a restart left.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    #[dialog_common::test]
+    async fn it_replaces_its_own_snapshot_and_keeps_an_earlier_one() {
+        save(None, overlays()).await;
+        let earlier = earlier().await;
+        assert!(earlier.is_some(), "the first retirement left a snapshot");
+        save(earlier.as_deref(), overlays()).await;
+        save(earlier.as_deref(), Vec::new()).await;
+        assert_eq!(take_as("successor").await, Some(overlays()));
+    }
+
     /// The successor takes the snapshot exactly once, and the incumbent
     /// that wrote it, restarted before handing over, leaves it alone.
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     #[dialog_common::test]
     async fn it_hands_a_saved_snapshot_to_one_successor() {
-        save(overlays()).await;
+        save(None, overlays()).await;
         assert_eq!(take().await, None, "the writer does not take its own");
         assert_eq!(take_as("successor").await, Some(overlays()));
         assert_eq!(take_as("successor").await, None, "a taken snapshot is gone");
