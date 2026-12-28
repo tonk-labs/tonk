@@ -3856,15 +3856,21 @@ mod tests {
 
         let open = task_payload(crate::task::Action::Open, 10.0, 12.0);
         let reseat = task_payload(crate::task::Action::Reseat, 30.0, 36.0);
+        // The person is in the guest when they open a task: Chrome 158 and
+        // later let the opener take the focus only then. The loop below puts
+        // them there, and the guest waits for it.
         let content = format!(
             r#"<button id="opener">open task</button><main id="surface">space</main><script>
             var opener=document.getElementById('opener'),surface=document.getElementById('surface');
-            opener.focus();surface.hidden=true;
             window.addEventListener('tonk:task-closed',function(event){{
               var wasHidden=surface.hidden;surface.hidden=false;
               queueMicrotask(function(){{parent.postMessage({{__test:'task',result:event.detail.result,wasHidden:wasHidden,focused:document.activeElement===opener}},'*');}});
             }},{{once:true}});
-            tonk.task({open:?});tonk.task({reseat:?});
+            var entered=setInterval(function(){{
+              if(!document.hasFocus())return;
+              clearInterval(entered);opener.focus();surface.hidden=true;
+              tonk.task({open:?});tonk.task({reseat:?});
+            }},5);
             </script>"#
         );
         let portal = mount_portal(&host, &content, None, None, None);
@@ -3886,6 +3892,15 @@ mod tests {
                     .is_some_and(|request| request.action == crate::task::Action::Reseat)
             {
                 break;
+            }
+            if standing.borrow().is_none()
+                && let Some(frame) = portal
+                    .query_selector("iframe")
+                    .ok()
+                    .flatten()
+                    .and_then(|frame| frame.dyn_into::<HtmlElement>().ok())
+            {
+                let _ = frame.focus();
             }
             sleep(5).await;
         }
@@ -3922,6 +3937,8 @@ mod tests {
             .take()
             .expect("task return")
             .finish("completed");
+        // As the page does: an open modal keeps the focus from the guest.
+        dialog.close();
         let message = probe.wait().await;
         assert_eq!(get_str(&message, "result").as_deref(), Some("completed"));
         assert_eq!(
@@ -3938,7 +3955,6 @@ mod tests {
             Some(true),
             "focus returns through the existing port token"
         );
-        dialog.close();
         dialog.remove();
         portal.remove();
     }

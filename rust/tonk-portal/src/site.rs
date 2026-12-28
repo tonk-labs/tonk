@@ -901,6 +901,33 @@ mod tests {
         host
     }
 
+    /// Tonk's own pages may focus a field on arrival; a page of a space,
+    /// which anybody in the space writes, may not take the focus unasked.
+    #[dialog_common::test]
+    async fn it_lets_only_a_profile_page_focus_before_a_click() {
+        register();
+        let fake = FakeHost::install();
+        for (with, granted) in [("main@profile:tonk", true), ("main@did:key:zSpaceA", false)] {
+            let host = site(with);
+            fake.container.append_child(&host).expect("attach site");
+            flush().await;
+            let allow = host
+                .query_selector("iframe")
+                .unwrap()
+                .expect("the guest's frame")
+                .get_attribute("allow")
+                .expect("allow attribute present");
+            assert!(allow.contains("clipboard-write"), "{with}: {allow}");
+            assert_eq!(
+                allow.contains("focus-without-user-activation"),
+                granted,
+                "{with}: {allow}"
+            );
+            host.remove();
+        }
+        fake.container.remove();
+    }
+
     /// From the moment a guest frame is built until the guest answers the
     /// handshake, the site says it is starting; the answer ends that.
     #[dialog_common::test]

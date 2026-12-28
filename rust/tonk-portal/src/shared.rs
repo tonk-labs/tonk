@@ -117,7 +117,20 @@ pub(crate) fn connect_portal(
     // `navigator.clipboard.writeText`. This is Permissions Policy, NOT a
     // sandbox grant — orthogonal to the sandbox lockdown above; without it
     // the API is blocked outright regardless of sandbox flags.
-    let _ = iframe.set_attribute("allow", "clipboard-write");
+    //
+    // Chrome 158 and later refuse a sandboxed guest that focuses one of its
+    // fields before a click in it, unless the frame has
+    // `focus-without-user-activation`. Tonk's own pages, which are the
+    // profile's, get it: a page like `/seed` opens with its field ready to
+    // type in. A space's guest does not, since anybody in the space writes
+    // its pages; a guest cannot hand on what it does not have, so nesting
+    // does not get round that.
+    let allowed = if with.as_ref().is_some_and(Location::profile) {
+        "clipboard-write; focus-without-user-activation *"
+    } else {
+        "clipboard-write"
+    };
+    let _ = iframe.set_attribute("allow", allowed);
 
     apply_style(&iframe);
 
