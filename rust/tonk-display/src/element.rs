@@ -343,24 +343,22 @@ fn on_draw(host: &Element, state: &Shared, frame: JsValue, opts: JsValue) {
             }
         }
         Frame::Ops { nonce, from, ops } => {
-            let applied = {
-                let mut inner = state.borrow_mut();
+            let follows = {
                 let here = Place { nonce, after: from };
-                match &mut inner.page {
-                    Some(page) if page.place == here => page.apply(&ops),
-                    _ => Err(ErrorDetail::new(
-                        ErrorKind::Parse,
-                        "what draws the view has a gap",
-                    )),
+                let inner = state.borrow();
+                inner.page.as_ref().is_some_and(|page| page.place == here)
+            };
+            let applied = match follows {
+                true => write(host, state, |page| page.apply(&ops)),
+                false => {
+                    let gap = "what draws the view has a gap";
+                    Err(ErrorDetail::new(ErrorKind::Parse, gap))
                 }
             };
-            match applied {
-                Ok(()) => settled(host, state),
-                Err(error) => {
-                    // The page is no longer what the worker takes it for.
-                    tonk_common::log!("<tonk-display> asks again: {}", error.message);
-                    ask(host, state);
-                }
+            if let Err(error) = applied {
+                // The page is no longer what the worker takes it for.
+                tonk_common::log!("<tonk-display> asks again: {}", error.message);
+                ask(host, state);
             }
         }
         Frame::Absent(what) => {
@@ -390,6 +388,40 @@ fn begin(
     ops: &Array,
     reconnected: Option<u64>,
 ) -> Result<(), ErrorDetail> {
+    let shows = {
+        let inner = state.borrow();
+        !inner.holding && inner.page.as_ref().is_some_and(|page| !page.is_empty())
+    };
+    let Some(answer) = reconnected.filter(|_| shows && drawing::draws_nothing(ops)) else {
+        return tell(host, state, nonce, ops, shows);
+    };
+    diagnostics::count(names::DISPLAY_ENTITY_HELD);
+    let (host, state, ops) = (host.clone(), state.clone(), ops.clone());
+    spawn_local(async move {
+        sleep(RECONNECT_GRACE_MS).await;
+        let current = {
+            let inner = state.borrow();
+            !inner.disposed && inner.answers == answer
+        };
+        if current && let Err(error) = tell(&host, &state, nonce, &ops, true) {
+            fail(&host, &state, error);
+        }
+    });
+    Ok(())
+}
+
+/// Draw the telling `nonce`: in the page that stands, where that `shows` this
+/// same view, and in a new one otherwise.
+fn tell(
+    host: &Element,
+    state: &Shared,
+    nonce: String,
+    ops: &Array,
+    shows: bool,
+) -> Result<(), ErrorDetail> {
+    if shows {
+        return write(host, state, |page| page.retell(nonce, ops));
+    }
     let Some(events) = state.borrow().events.clone() else {
         return Ok(());
     };
@@ -409,26 +441,39 @@ fn begin(
         .get_attribute("with")
         .filter(|with| !with.is_empty() && !with.contains('{'));
     let page = Page::draw(root, nonce, ops, context.as_deref(), &events)?;
-    let kept = reconnected.filter(|_| {
-        let inner = state.borrow();
-        page.is_empty() && inner.page.as_ref().is_some_and(|page| !page.is_empty())
-    });
-    let Some(answer) = kept else {
-        stand(host, state, page);
+    stand(host, state, page);
+    Ok(())
+}
+
+/// Have `written` write in the page. The page is out of `state` meanwhile:
+/// an element that is put in it may act at once, sending an event of the view
+/// or changing what this display is to show.
+fn write(
+    host: &Element,
+    state: &Shared,
+    written: impl FnOnce(&mut Page) -> Result<(), ErrorDetail>,
+) -> Result<(), ErrorDetail> {
+    let (asked, page) = {
+        let mut inner = state.borrow_mut();
+        (inner.asked, inner.page.take())
+    };
+    let Some(mut page) = page else {
         return Ok(());
     };
-    diagnostics::count(names::DISPLAY_ENTITY_HELD);
-    let (host, state) = (host.clone(), state.clone());
-    spawn_local(async move {
-        sleep(RECONNECT_GRACE_MS).await;
-        let current = {
-            let inner = state.borrow();
-            !inner.disposed && inner.answers == answer
-        };
-        if current {
-            stand(&host, &state, page);
+    let done = written(&mut page);
+    {
+        let mut inner = state.borrow_mut();
+        if inner.disposed || inner.asked != asked {
+            drop(inner);
+            page.root.remove();
+            return Ok(());
         }
-    });
+        inner.page = Some(page);
+    }
+    done?;
+    settled(host, state);
+    // What was fired while the page was being written waits still.
+    send_events(host, state);
     Ok(())
 }
 
@@ -1127,6 +1172,52 @@ mod tests {
         type_in(&display, "again");
         settle().await;
         assert_eq!(host.sent(1)["after"], json!(4));
+    }
+
+    /// An element that acts as it is put in, as `<page-mount>` does, sends
+    /// its event once the operations that brought it are applied.
+    #[dialog_common::test]
+    async fn it_sends_what_is_fired_while_it_draws() {
+        let host = Host::new();
+        let define = Function::new_no_args(
+            "customElements.get('test-acts') || customElements.define('test-acts', \
+             class extends HTMLElement { connectedCallback() { \
+             this.dispatchEvent(new CustomEvent('mount')); } });",
+        );
+        define.call0(&JsValue::NULL).unwrap();
+        let display = host
+            .display("<tonk-display model='app.todo/list'></tonk-display>")
+            .await;
+        draw(&display, begin("1", &[])).await;
+        let bound = json!([{
+            "binding": 3, "kind": "mount", "reads": [],
+            "posts": true, "prevent_default": false, "stop_propagation": false,
+        }]);
+        let ops = [element(0, "test-acts", json!([]), bound), place(0, None)];
+        draw(&display, json!({ "nonce": "1", "from": 1, "ops": ops })).await;
+        let fired = json!({ "nonce": "1", "after": 3, "fired": { "binding": 3, "data": [] } });
+        assert_eq!(host.sent(0), fired);
+        assert_eq!(host.sent.length(), 1);
+    }
+
+    /// The worker starts over with a new telling: events go by it, and one
+    /// still waiting for an answer to the old one is let go.
+    #[dialog_common::test]
+    async fn it_goes_by_the_new_telling_once_the_worker_starts_over() {
+        let host = Host::new();
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
+        let display = host.display(markup).await;
+        draw(&display, input("1")).await;
+        let root = display.query_selector("tonk-view").unwrap().unwrap();
+        type_in(&display, "one");
+        settle().await;
+        draw(&display, input("2")).await;
+        assert!(root.is_connected(), "the same view stays where it is");
+        type_in(&display, "two");
+        settle().await;
+        assert_eq!(host.sent.length(), 2);
+        assert_eq!(host.sent(1)["nonce"], json!("2"));
+        assert_eq!(host.sent(1)["after"], json!(3));
     }
 
     #[dialog_common::test]
