@@ -6293,6 +6293,14 @@ pub(crate) async fn record_replica_local_meta<C>(
 where
     C: Principal + Clone,
 {
+    // No remote is recorded that this build may not reach, whichever way
+    // it was asked for: an invite names its service inside its chain.
+    for remote in configuration.remote.values() {
+        if let SiteAddress::Ucan(address) = &remote.address {
+            super::trial::admit(address.endpoint()).map_err(RepositoryError::Internal)?;
+        }
+    }
+
     // The repository's routing/storage key is its DID suffix; the
     // `display_name` is only used for log context here.
     let did = repository.did();

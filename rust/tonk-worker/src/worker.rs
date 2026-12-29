@@ -1893,7 +1893,7 @@ pub(crate) async fn boot_state_with_profile_library(
 ///
 /// For a hosted peer, whose profile is a throwaway signing identity that
 /// is never synced or browsed: the bootstrap's commits and its
-/// `/library/profile.yaml` fetch cost every open and serve nothing.
+/// `/library/profile.clj` fetch cost every open and serve nothing.
 #[cfg(any(feature = "volatile-storage", test))]
 pub(crate) async fn boot_unbootstrapped_state(
     storage: Storage<DefaultSpace>,

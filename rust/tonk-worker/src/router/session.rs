@@ -632,7 +632,7 @@ fn percent_decode(value: &str) -> String {
 }
 
 /// The site field saying why the branch a tab's space segment names cannot be
-/// shown (`tonk:space/missing-branch` in `profile.yaml`).
+/// shown (`tonk:space/missing-branch` in `profile.clj`).
 pub(super) const SPACE_BRANCH_STATE: &str = "space-branch-state";
 
 /// [`SPACE_BRANCH_STATE`] for a branch the space does not have.
@@ -1010,7 +1010,7 @@ mod match_route_tests {
     /// on top if given, and resolve `path` through the real router to the
     /// model it mounts.
     async fn resolve(library: &str, authored: Option<&str>, path: &str) -> Option<String> {
-        const LIBRARY: &str = include_str!("../../../tonk-core/assets/library/core.yaml");
+        const LIBRARY: &str = include_str!("../../../tonk-core/assets/library/core.clj");
 
         let (app, state, _lsp) =
             crate::router::api_router_with_state(crate::router::tests::test_state().await);
@@ -1191,11 +1191,11 @@ mod tests {
     /// The profile library, embedded at compile time — seeded so the profile
     /// branch has a `route!` table for `/` to match against. Without it the
     /// stamp is skipped entirely and nothing is written.
-    const PROFILE_LIBRARY: &str = include_str!("../../../tonk-core/assets/library/profile.yaml");
+    const PROFILE_LIBRARY: &str = include_str!("../../../tonk-core/assets/library/profile.clj");
 
     /// The standard library, embedded at compile time — the space-branch
     /// counterpart of [`PROFILE_LIBRARY`], seeded so `/` matches a route.
-    const CORE_LIBRARY: &str = include_str!("../../../tonk-core/assets/library/core.yaml");
+    const CORE_LIBRARY: &str = include_str!("../../../tonk-core/assets/library/core.clj");
 
     /// The notebook library, embedded at compile time.
     const NOTEBOOK_LIBRARY: &str = include_str!("../../../tonk-core/assets/library/notebook.yaml");
