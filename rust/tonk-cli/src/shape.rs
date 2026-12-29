@@ -334,9 +334,7 @@ impl Shape {
             // and does not come back when the one read is taken.
             let relation = field.relation(self)?;
             let relation = relation.trim_end_matches('*');
-            text += &format!(
-                "(retract ({subject} {relation}* ?value)\n  ({subject} {relation}* ?value))\n"
-            );
+            text += &format!("(retract ({subject} {relation}* _))\n");
         }
         Ok(text)
     }

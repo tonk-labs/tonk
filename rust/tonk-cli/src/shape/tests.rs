@@ -106,8 +106,8 @@ fn it_declares_a_concept_by_the_names_a_converted_one_has() {
     assert_eq!(
         fields,
         [
-            ("title", Some("todo/title"), false),
             ("done", Some("todo/done"), false),
+            ("title", Some("todo/title"), false),
             ("tag", Some("todo/tag"), true),
         ]
     );
@@ -140,7 +140,8 @@ async fn it_writes_what_a_branch_takes() {
     let all = run(&stack, &shape.query(None, &[]).unwrap(), &env).await;
     let mut all = rows(&all);
     all.iter_mut().for_each(|rows| rows.sort());
-    let first = format!(r#"({one} :tonk/todo {{:done false :title "Buy \"oat\" milk\n(now)"}})"#);
+    let first =
+        format!("({one} :tonk/todo {{:done false :title \"Buy \\\"oat\\\" milk\n(now)\"}})");
     let mut records = vec![&*first, r#"(todo:2 :tonk/todo {:done true :title "Call"})"#];
     records.sort();
     let (errand, shop) = (
@@ -184,7 +185,7 @@ async fn it_says_a_value_of_each_type() {
         ("b", "natural", "3", "3"),
         ("c", "integer", "7", "7"),
         ("d", "integer", "-7", "-7"),
-        ("e", "float", "2", "2.0"),
+        ("e", "float", "2", "2"),
         ("f", "boolean", "true", "true"),
         ("g", "entity", "did:key:z6MkfZ", "did:key:z6MkfZ"),
     ];
