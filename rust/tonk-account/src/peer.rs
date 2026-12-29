@@ -55,8 +55,8 @@ pub trait Upgrade<S: PeerSpace>: ConditionalSync {
 pub const SYSTEM_CREDENTIAL: &str = "tonk-system";
 
 /// The name of the vault a peer's space records the account it acts for
-/// in.
-pub const ACCOUNT_VAULT: &str = "persona";
+/// in, which dialog reads by this name (`Peer::authority`).
+pub const ACCOUNT_VAULT: &str = "account";
 
 /// The name the key guarding a profile's account before sign-in is kept
 /// under, beside the profile: the account's custodian until the account
