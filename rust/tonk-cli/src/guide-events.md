@@ -144,6 +144,16 @@ replaces `:item`. Use the item bound by the row as in the checkbox example.
 Event paths are restricted. Use a path the host supplies, such as
 `.target.value` for an input. A handler cannot read arbitrary browser state.
 
+An event cannot supply an entity. This example is refused because
+`.detail.item` could carry text, a number or a boolean. Take the entity
+from the view's conditions, as in the working checkbox above.
+
+```clj error="text, a number or a boolean"
+(concept :task/toggle :the demo.task/toggle :as {:item entity})
+(view/html (app:tasks :task/bad-source
+            [:button {:onclick (:task/toggle! {:item .detail.item})} "Toggle"]))
+```
+
 ## When the click appears to do nothing
 
 1. Ask for the row. A required condition without a match leaves the row out.

@@ -1,5 +1,5 @@
 //! `tonk` — local-only CLI for reading and writing tonk facts
-//! via asserted-notation.
+//! via Dialog notation.
 //!
 //! The mutating verb is `eval`: it consumes a notation document
 //! and runs the analyze → query → plan → commit pipeline against
@@ -357,11 +357,10 @@ enum Command {
     },
 
     // -- power --------------------------------------------------------
-    /// Evaluate an asserted-notation document (the full DSL)
+    /// Evaluate a Dialog notation document
     ///
     /// The escape hatch for anything the verbs don't cover: rules,
-    /// multi-statement documents, joins, retractions inside
-    /// assertions. `tonk help notation` documents the grammar.
+    /// multi-form documents, joins and retractions. `tonk help notation` documents the grammar.
     ///
     /// Given several files, evaluates them in order as one commit, so a
     /// set of documents kept in git can be re-run on every change: facts
@@ -895,14 +894,12 @@ enum ViewCommand {
     ///
     /// A first detail or directory view is auto-surfaced when the home is
     /// blank. --home explicitly replaces an existing home.
-    #[command(
-        after_help = "Examples:\n  tonk view add habit --template '<b>{name}</b>'\n  tonk view add habit --kind directory --template-file habit.html --home"
-    )]
+    #[command(after_help = "See 'tonk help views' for Dialog view definitions.")]
     Add {
         /// The concept this view renders.
         #[arg(value_name = "CONCEPT")]
         model: String,
-        /// Inline HTML template ({field} interpolation).
+        /// Inline HTML template for this command.
         #[arg(
             long,
             value_name = "HTML",
@@ -1074,7 +1071,7 @@ impl WriteArgs {
 
 #[derive(Args, Debug)]
 #[command(
-    after_help = "Examples:\n  tonk eval -c 'person:'\n  tonk eval ./doc.notation\n  tonk eval schema.yaml posts/*.yaml\n  cat doc.notation | tonk eval -\n  tonk eval -c 'person:' --json\n  tonk eval ./doc.notation --home todo\n  tonk eval ./doc.notation --no-sync\n  tonk eval ./doc.notation --dry-run"
+    after_help = "Examples:\n  tonk eval -c '(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))'\n  tonk eval ./doc.clj\n  tonk eval schema.clj posts/*.clj\n  cat doc.clj | tonk eval -\n  tonk eval -c '(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))' --json\n  tonk eval ./doc.clj --home todo\n  tonk eval ./doc.clj --no-sync\n  tonk eval ./doc.clj --dry-run"
 )]
 struct EvalArgs {
     /// Inline document. Mutually exclusive with the positional

@@ -121,9 +121,10 @@ transaction as the seed, so the two cannot disagree. See [Kernel](#kernel).
 
 #### Provision Repository
 
-Only when the command carried a remote. Adds the space as a consumer on the
-account's subscription, presenting the space's delegation to the access
-service, then attaches the remote as `main`'s upstream.
+The creation command has no remote member. When a remote is configured,
+provisioning adds the space as a consumer on the account's subscription,
+presents its delegation to the access service and attaches the remote as
+`main`'s upstream. See [Enable sync](#enable-sync).
 
 Without a remote the space stays local-only.
 

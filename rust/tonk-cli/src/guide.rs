@@ -4,7 +4,7 @@
 pub const AGENT: &str = include_str!("guide-agent.md");
 /// Tonk vocabulary and mental model.
 pub const GLOSSARY: &str = include_str!("guide-glossary.md");
-/// Asserted-notation grammar reference.
+/// Dialog notation reference.
 pub const NOTATION: &str = include_str!("../../tonk-notation/guide.md");
 /// Space selection and binding guide.
 pub const SPACES: &str = include_str!("guide-spaces.md");
@@ -12,7 +12,7 @@ pub const SPACES: &str = include_str!("guide-spaces.md");
 pub const TUTORIAL: &str = include_str!("guide-tutorial.md");
 /// Remotes and synchronization guide.
 pub const SYNC: &str = include_str!("guide-sync.md");
-/// Views and display templates guide.
+/// Views and markup guide.
 pub const VIEWS: &str = include_str!("guide-views.md");
 /// Routes: pages at paths.
 pub const ROUTES: &str = include_str!("guide-routes.md");
@@ -53,9 +53,9 @@ pub fn description(name: &str) -> Option<&'static str> {
         "spaces" => Some("Space selection, directory bindings, and resolution order"),
         "tutorial" => Some("The discover, define, write, view, and share loop"),
         "sync" => Some("Upstreams, remotes, automatic sync, and scoped connections"),
-        "views" => Some("Templates, view resolution, and web components"),
+        "views" => Some("Markup, nested views, and web components"),
         "routes" => Some("Pages at paths: route patterns and route models"),
-        "events" => Some("Effects, rules, transient concepts, and DOM events"),
+        "events" => Some("Command handlers, rules, effects, and DOM events"),
         "tonk-display" => Some("Render an entity through a view"),
         "tonk-prose" => Some("Markdown editor element"),
         "tonk-code" => Some("Code editor element"),

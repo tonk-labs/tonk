@@ -65,7 +65,7 @@ tonk branch                                 # active branch marked with *
 tonk switch main                            # return to the preserved branch
 
 # Authoring — schema, views, and the space home.
-tonk concept add habit --field name:text:one  # anchored concept + typed fields
+tonk concept add habit --field name:text:one  # define a typed field
 tonk space home habit                         # put habit's directory on the space home
 
 # CSV transfer over the active branch.

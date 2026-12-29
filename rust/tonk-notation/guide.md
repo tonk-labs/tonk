@@ -57,6 +57,28 @@ A claim names the layer, attribute (`:the`), subject (`:of`) and value (`:is`). 
 
 The first pattern supplies the answer. The second limits it to owners named Al. Two people can have that name. To restrict the read to one, use the exact entity where the first pattern has `?owner`. Changing Al's name leaves the reference intact.
 
+## Give a name to an entity
+
+A Tonk bookmark is a stored reference. The library uses `db.name/referent`.
+To give a task a name, write on the name entity. To follow it, join the
+returned entity with the task's title.
+
+```clj
+(concept :name/referent :the db.name/referent :as entity)
+(concept :task/title :the demo.task/title :as text)
+(assert (id:next :name/referent task:one))
+(select (id:next :name/referent ?item)
+  (?item :task/title ?title))
+```
+
+Changing the referent changes where the bookmark points. It leaves the
+old task intact. To remove the bookmark, retract its current referent.
+
+```clj
+(concept :name/referent :the db.name/referent :as entity)
+(retract (id:next :name/referent task:one))
+```
+
 ## Change one fact
 
 ```clj
@@ -108,6 +130,16 @@ The first question requires both facts. The second keeps a titled item even if i
 
 An ordinary stored fact is read from `:memory` by default. Tonk supplies the current replica's subject in `:session`. Check the library definition when a question that looks right comes back empty.
 
+A command passes through `:channel`. Use `:in _` to read across layers.
+The usual choice of one or many still applies. Here the first question
+asks for one value across the layers, the second for all the values.
+
+```clj
+(concept :task/title :the demo.task/title :as text)
+(select (task:one :task/title ?title :in _))
+(select (task:one :task/title* ?title :in _))
+```
+
 ## Derive a record
 
 ```clj
@@ -151,6 +183,35 @@ The exclamation mark invokes the command. Its record carries the item to change.
 ```
 
 The input record of `math-sum` holds the two addends. The result binds `?next`. The rule needs an existing count. For an example of a command that creates its subject, see `tonk help events`.
+
+## Filter by a calculation
+
+```clj
+(concept :task/title :the demo.task/title :as text)
+(select (?item :task/title ?title)
+  (?title text-length ?length)
+  (?length > 10))
+```
+
+The formula binds the length. The comparison keeps only titles longer
+than ten. The first pattern still determines what the question returns.
+
+## Seed a default once
+
+The library uses `induce` to supply a bookmark only when none is stored.
+The command carries the proposed target. Its subject is the name.
+
+```clj
+(concept :seed/name :the xyz.tonk.seed/name :as {:entity entity})
+(concept :name/referent :the db.name/referent :as entity)
+(induce {:when #{(?name :seed/name! {:entity ?target})
+                 (unless (?name :name/referent _))}
+         :assert #{(?name :name/referent ?target)}})
+(assert (id:next :seed/name! {:entity task:one}))
+```
+
+The rule writes a fact. If the user has pointed the bookmark at another
+task, sending the seed again preserves that choice.
 
 ## Present the result
 

@@ -83,6 +83,16 @@ Use the ordinary evaluator for authorized library installation. `tonk_guide` and
 Account discovery is optional; account-level creation remains a separate host
 capability. There is no arbitrary account/profile evaluator.
 
+## Checking the manuals
+
+From the Tonk root, run `node mcp/scripts/build-authoring-guides.mjs` after
+editing a CLI guide. With Dialog's `feat/notation-integration` checked out
+beside Tonk, run `python3 scripts/check-notation.py ../dialog-db`. It needs
+Python 3, Cargo and Node. It checks the documents without opening a space,
+then compares the bundled manuals with their sources. Each example stands
+alone. Use a `clj` fence and add `error="expected diagnostic text"` after
+the language for a deliberate refusal.
+
 ## Development
 
 Requires Node 22 or later. From `mcp/`:
