@@ -1,16 +1,8 @@
-//! Tokenizer for `<tonk-notation>`. Walks a parsed
-//! `tonk_notation::Syntax` tree and emits a sorted,
-//! non-overlapping list of decoration marks tagged with class
-//! names that match the dialog-yaml editor pack
-//! (`tonk-cm-effect`, `tonk-cm-name-sigil`, `tonk-cm-name`,
-//! `tonk-cm-entity`, `tonk-cm-variable`). Kept out of the
-//! wasm-only `notation.rs` so native tests can exercise it
-//! without spinning up the DOM glue.
-
-use lsp_types::{Position, Range};
-use tonk_notation::syntax::{
-    Anchor, Application, Effectful, Expression, Field, FieldValue, HeadName, Predicate, Syntax,
-};
+//! Tokenizer for `<tonk-notation>`: the words of Dialog notation, each
+//! told by its spelling, as the editor's pack tells them
+//! (`tonk-code/src-js/lang/dialog-words.ts`), and tagged with the class
+//! names it uses. Kept out of the wasm-only `notation.rs` so native tests
+//! can exercise it without spinning up the DOM glue.
 
 /// Editor decoration class names. The `class()` method returns
 /// `None` for the `Plain` variant so the renderer can fall through
@@ -19,38 +11,49 @@ use tonk_notation::syntax::{
 pub enum Decoration {
     /// No decoration — plain text between marks.
     Plain,
-    /// `head!` — the `!` plus the head name on assertions.
+    /// The word of a form that defines, asks or conditions: `rule`.
+    Keyword,
+    /// The word of a form that writes, `assert`, or a command sent,
+    /// `:todo/create!`.
     Effect,
-    /// The `&` introducing an anchor name.
-    NameSigil,
-    /// The anchor name itself (after the `&`) or a bare-symbol
-    /// field value.
+    /// A formula, an attribute in full or a bare name.
     Name,
-    /// An entity URI used as a head or field value.
+    /// An entity.
     Entity,
-    /// A `?variable` or `_` blank field value.
+    /// A `?variable`, or the blank `_`.
     Variable,
-    /// A field name (the level-3 mapping key — `this`, `message`,
-    /// `model`, etc.). In the editor these are painted by
-    /// CodeMirror's YAML grammar via the `--tonk-code-key`
-    /// variable; we don't have Lezer here so the tokenizer emits
-    /// the same class explicitly.
+    /// A relation, or the name of a member.
     Key,
+    /// A type a concept is written with.
+    Type,
+    /// A text.
+    String,
+    /// A number, `true` or `false`.
+    Number,
+    /// A `;` comment.
+    Comment,
+    /// A bracket, or the mark of a quoted form.
+    Punctuation,
 }
 
 impl Decoration {
     /// The CSS class name to apply to a `<span>` for this
     /// decoration, or `None` for plain text.
     pub fn class(self) -> Option<&'static str> {
-        match self {
-            Decoration::Plain => None,
-            Decoration::Effect => Some("tonk-cm-effect"),
-            Decoration::NameSigil => Some("tonk-cm-name-sigil"),
-            Decoration::Name => Some("tonk-cm-name"),
-            Decoration::Entity => Some("tonk-cm-entity"),
-            Decoration::Variable => Some("tonk-cm-variable"),
-            Decoration::Key => Some("tonk-cm-key"),
-        }
+        Some(match self {
+            Decoration::Plain => return None,
+            Decoration::Keyword => "tonk-cm-keyword",
+            Decoration::Effect => "tonk-cm-effect",
+            Decoration::Name => "tonk-cm-name",
+            Decoration::Entity => "tonk-cm-entity",
+            Decoration::Variable => "tonk-cm-variable",
+            Decoration::Key => "tonk-cm-key",
+            Decoration::Type => "tonk-cm-type",
+            Decoration::String => "tonk-cm-string",
+            Decoration::Number => "tonk-cm-number",
+            Decoration::Comment => "tonk-cm-comment",
+            Decoration::Punctuation => "tonk-cm-punctuation",
+        })
     }
 }
 
@@ -65,396 +68,262 @@ pub struct Mark {
     pub decoration: Decoration,
 }
 
-/// Parse `text` and collect a sorted, non-overlapping list of
-/// decoration marks. Returns an empty list when the parse
-/// produces no usable syntax tree (e.g. for an empty input).
+/// The heads that define something or ask.
+const DEFINITIONS: &[&str] = &[
+    "concept",
+    "command",
+    "rule",
+    "deduce",
+    "deduce*",
+    "induce",
+    "select",
+    "syntax",
+    "view/html",
+    "expand",
+    "refusal",
+    "quote",
+    "quasiquote",
+];
+
+/// The heads that change the branch.
+const WRITES: &[&str] = &["assert", "assert*", "retract", "retract*", "uninstall"];
+
+/// The heads that say how a condition or a value is read.
+const OPERATORS: &[&str] = &[
+    "unless",
+    "option",
+    "distinct",
+    "count",
+    "count-distinct",
+    "sum",
+    "min",
+    "max",
+    "avg",
+    "list",
+    "last",
+    "all",
+];
+
+const TYPES: &[&str] = &[
+    "text", "natural", "integer", "float", "boolean", "entity", "bytes", "symbol", "keyword",
+    "any", "position",
+];
+
+/// What the name of a formula starts with: `math-sum`.
+const FORMULAS: &[&str] = &[
+    "boolean",
+    "claim",
+    "collection",
+    "entity",
+    "float",
+    "key",
+    "layer",
+    "math",
+    "separator",
+    "syntax",
+    "text",
+    "tree",
+];
+
+const CONSTRAINTS: &[&str] = &["=", "<", "<=", ">", ">=", "starts-with", "coalesce"];
+
+/// The sorted, non-overlapping decoration marks of `text`, whether or not
+/// its forms close.
 pub fn collect_marks(text: &str) -> Vec<Mark> {
-    let parsed = tonk_notation::parse(text);
-    let Some(syntax) = parsed.syntax else {
-        return Vec::new();
-    };
-    let line_starts = compute_line_starts(text);
-    let mut marks: Vec<Mark> = Vec::new();
-    walk_syntax(&syntax, text, &line_starts, &mut marks);
-    marks.sort_by_key(|m| (m.from, m.to));
-    dedupe_overlaps(marks)
-}
-
-fn walk_syntax(syntax: &Syntax, text: &str, line_starts: &[usize], out: &mut Vec<Mark>) {
-    for expr in &syntax.expressions {
-        match expr {
-            Expression::Query(q) => {
-                walk_application(q, /*effectful=*/ false, text, line_starts, out)
+    let mut marks = Vec::new();
+    // Whether the next word is the first of a list.
+    let mut head = false;
+    let mut from = 0;
+    while let Some(first) = text[from..].chars().next() {
+        let rest = &text[from..];
+        let (length, decoration) = match first {
+            _ if first.is_whitespace() || first == ',' => (first.len_utf8(), None),
+            ';' => (
+                rest.find('\n').unwrap_or(rest.len()),
+                Some(Decoration::Comment),
+            ),
+            '"' => (quoted(rest), Some(Decoration::String)),
+            '#' if rest.starts_with("#{") => (2, Some(Decoration::Punctuation)),
+            '(' | ')' | '[' | ']' | '{' | '}' | '\'' | '`' => (1, Some(Decoration::Punctuation)),
+            _ => {
+                let length = rest.find(ends_word).unwrap_or(rest.len());
+                (length, Some(classify(&rest[..length], head)))
             }
-            Expression::Claim(Effectful { anchor, inner }) => {
-                walk_application(inner, /*effectful=*/ true, text, line_starts, out);
-                if let Some(anchor) = anchor {
-                    mark_anchor(anchor, line_starts, out);
-                }
+        };
+        if let Some(decoration) = decoration {
+            if decoration != Decoration::Comment {
+                head = first == '(';
             }
-        }
-    }
-}
-
-fn walk_application(
-    app: &Application,
-    effectful: bool,
-    text: &str,
-    line_starts: &[usize],
-    out: &mut Vec<Mark>,
-) {
-    if effectful {
-        mark_head(&app.predicate, text, line_starts, out);
-    } else {
-        // Queries get only the URI-entity mark, not the Effect mark.
-        if let HeadName::Uri(_) = app.predicate.name
-            && let Some((from, to)) = range_to_bytes(&app.predicate.range, line_starts)
-        {
-            out.push(Mark {
+            marks.push(Mark {
                 from,
-                to,
-                decoration: Decoration::Entity,
+                to: from + length,
+                decoration,
             });
         }
+        from += length;
     }
-    for field in &app.fields {
-        walk_field(field, text, line_starts, out);
-    }
+    marks
 }
 
-fn mark_head(head: &Predicate, text: &str, line_starts: &[usize], out: &mut Vec<Mark>) {
-    let Some((from, to)) = range_to_bytes(&head.range, line_starts) else {
-        return;
-    };
-    // The parser's head range covers the bare name without the
-    // trailing `!`. Extend by one byte when the next character is
-    // `!` so the Effect decoration paints both — matching how
-    // dialog-yaml.ts highlights it.
-    let extended_to = match text.as_bytes().get(to) {
-        Some(b'!') => to + 1,
-        _ => to,
-    };
-    out.push(Mark {
-        from,
-        to: extended_to,
-        decoration: Decoration::Effect,
-    });
-    if let HeadName::Uri(_) = head.name {
-        out.push(Mark {
-            from,
-            to,
-            decoration: Decoration::Entity,
-        });
-    }
-}
-
-fn mark_anchor(anchor: &Anchor, line_starts: &[usize], out: &mut Vec<Mark>) {
-    let Some((from, to)) = range_to_bytes(&anchor.range, line_starts) else {
-        return;
-    };
-    out.push(Mark {
-        from,
-        to: from + 1,
-        decoration: Decoration::NameSigil,
-    });
-    if to > from + 1 {
-        out.push(Mark {
-            from: from + 1,
-            to,
-            decoration: Decoration::Name,
-        });
-    }
-}
-
-fn walk_field(field: &Field, text: &str, line_starts: &[usize], out: &mut Vec<Mark>) {
-    if let Some((from, to)) = range_to_bytes(&field.name_range, line_starts) {
-        out.push(Mark {
-            from,
-            to,
-            decoration: Decoration::Key,
-        });
-    }
-    walk_value(&field.value, &field.value_range, text, line_starts, out);
-}
-
-fn walk_value(
-    value: &FieldValue,
-    value_range: &Range,
-    text: &str,
-    line_starts: &[usize],
-    out: &mut Vec<Mark>,
-) {
-    // Nested values are walked through their own fields' ranges. A
-    // mapping's range can run past what maps to bytes (it ends where the
-    // YAML block does), and bailing on it first left every key under a
-    // definition's `with:` unpainted.
-    match value {
-        FieldValue::Nested(fields) => {
-            for field in fields {
-                walk_field(field, text, line_starts, out);
-            }
-            return;
-        }
-        FieldValue::Premises(premises) => {
-            // A premise's `where:` bindings paint as ordinary
-            // field values; the `assert: <concept>` key paints as
-            // a key. The premise mapping's own range is its
-            // structure, no extra mark for the list itself.
-            for premise in premises {
-                for binding in &premise.bindings {
-                    walk_field(binding, text, line_starts, out);
-                }
-            }
-            return;
-        }
-        _ => {}
-    }
-    let Some((from, to)) = range_to_bytes(value_range, line_starts) else {
-        return;
-    };
-    match value {
-        FieldValue::Variable(_) | FieldValue::Blank => out.push(Mark {
-            from,
-            to,
-            decoration: Decoration::Variable,
-        }),
-        FieldValue::Symbol(_) => out.push(Mark {
-            from,
-            to,
-            decoration: Decoration::Name,
-        }),
-        // An `!include` names another resource, as a URI does.
-        FieldValue::Uri(_) | FieldValue::Include(_) => out.push(Mark {
-            from,
-            to,
-            decoration: Decoration::Entity,
-        }),
-        FieldValue::Nested(_) | FieldValue::Premises(_) => {}
-        // A list's items share the list's range (a ranked `the:` or
-        // `as:`, a command's `action:` names): the list paints as one
-        // value.
-        FieldValue::Literal(_) | FieldValue::List(_) => {}
-    }
-}
-
-fn dedupe_overlaps(marks: Vec<Mark>) -> Vec<Mark> {
-    let mut out: Vec<Mark> = Vec::with_capacity(marks.len());
-    for mark in marks {
-        let drop = matches!(out.last(), Some(prev) if mark.from < prev.to);
-        if drop {
-            continue;
-        }
-        out.push(mark);
-    }
-    out
-}
-
-fn compute_line_starts(text: &str) -> Vec<usize> {
-    let mut starts = vec![0usize];
-    for (idx, b) in text.bytes().enumerate() {
-        if b == b'\n' {
-            starts.push(idx + 1);
+/// How long the text that opens `rest` is: to its closing quote, or to the
+/// end where it has none.
+fn quoted(rest: &str) -> usize {
+    let mut escaped = false;
+    for (at, c) in rest.char_indices().skip(1) {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => return at + 1,
+            _ => {}
         }
     }
-    starts
+    rest.len()
 }
 
-fn position_to_byte(pos: &Position, line_starts: &[usize]) -> Option<usize> {
-    let line = pos.line as usize;
-    if line >= line_starts.len() {
-        return None;
-    }
-    // LSP characters are UTF-16 code units; our notation is
-    // ASCII-leaning. Approximate `character` as a byte offset
-    // within the line. Documented limitation rather than pulling
-    // in a UTF-16 lookup table.
-    Some(line_starts[line] + pos.character as usize)
+fn ends_word(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | ';' | ',' | '"')
 }
 
-fn range_to_bytes(range: &Range, line_starts: &[usize]) -> Option<(usize, usize)> {
-    let from = position_to_byte(&range.start, line_starts)?;
-    let to = position_to_byte(&range.end, line_starts)?;
-    if from > to {
-        return None;
+/// What `word` is, by its spelling. `head` says it opens a list.
+fn classify(word: &str, head: bool) -> Decoration {
+    if head {
+        if WRITES.contains(&word) {
+            return Decoration::Effect;
+        }
+        if DEFINITIONS.contains(&word) || OPERATORS.contains(&word) {
+            return Decoration::Keyword;
+        }
     }
-    Some((from, to))
+    if word.starts_with('?') || word == "_" {
+        return Decoration::Variable;
+    }
+    if word == "true" || word == "false" || is_number(word) {
+        return Decoration::Number;
+    }
+    if word == "..." {
+        return Decoration::Punctuation;
+    }
+    if word.starts_with('@') {
+        return Decoration::Keyword;
+    }
+    if word.starts_with(':') {
+        return match word.ends_with('!') {
+            true => Decoration::Effect,
+            false => Decoration::Key,
+        };
+    }
+    if is_type(word) {
+        return Decoration::Type;
+    }
+    let formula = word.strip_prefix("dialog/").unwrap_or(word);
+    let formula = formula.split_once('-');
+    if !CONSTRAINTS.contains(&word)
+        && !formula.is_some_and(|(kind, _)| FORMULAS.contains(&kind))
+        && word.contains(':')
+    {
+        return Decoration::Entity;
+    }
+    Decoration::Name
+}
+
+/// Whether `word` is a type, sized or not: `text`, `natural8`.
+fn is_type(word: &str) -> bool {
+    let bare = word.trim_end_matches(|c: char| c.is_ascii_digit());
+    let sized = matches!(bare, "natural" | "integer")
+        && matches!(&word[bare.len()..], "8" | "16" | "32" | "64" | "128");
+    sized || TYPES.contains(&word)
+}
+
+/// Digits, a fraction, an exponent.
+fn is_number(word: &str) -> bool {
+    let digits = word.strip_prefix('-').unwrap_or(word);
+    digits.starts_with(|c: char| c.is_ascii_digit())
+        && digits.ends_with(|c: char| c.is_ascii_digit())
+        && word.parse::<f64>().is_ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A definition's nested `with:` mapping is keys all the way down,
-    /// as a notebook cell shows a `concept:` row.
-    #[test]
-    fn it_decorates_keys_inside_a_nested_mapping() {
-        let text = "concept!:\n  this: db:person\n  description: \"A person.\"\n  with:\n    name:\n      as: text\n      the: xyz.person/name";
-        let keys: Vec<&str> = collect_marks(text)
-            .into_iter()
-            .filter(|m| m.decoration == Decoration::Key)
-            .map(|m| &text[m.from..m.to])
-            .collect();
-        for key in ["this", "description", "with", "name", "as", "the"] {
-            assert!(keys.contains(&key), "{key} is a key: {keys:?}");
-        }
+    /// Each word of `text` with what it is, brackets left out.
+    fn words(text: &str) -> Vec<(&str, Decoration)> {
+        let marks = collect_marks(text).into_iter();
+        marks
+            .filter(|mark| mark.decoration != Decoration::Punctuation)
+            .map(|mark| (&text[mark.from..mark.to], mark.decoration))
+            .collect()
     }
 
     #[test]
-    fn it_decorates_an_assertion_head() {
-        let text = "greeting!:\n  this: did:key:zX\n";
-        let marks = collect_marks(text);
-        assert!(
-            marks
-                .iter()
-                .any(|m| m.decoration == Decoration::Effect && &text[m.from..m.to] == "greeting!")
-        );
-        assert!(
-            marks
-                .iter()
-                .any(|m| m.decoration == Decoration::Entity && &text[m.from..m.to] == "did:key:zX")
+    fn it_tells_the_words_of_a_concept() {
+        assert_eq!(
+            words("; A title.\n(concept :todo/title :the app.todo/title :as text)"),
+            [
+                ("; A title.", Decoration::Comment),
+                ("concept", Decoration::Keyword),
+                (":todo/title", Decoration::Key),
+                (":the", Decoration::Key),
+                ("app.todo/title", Decoration::Name),
+                (":as", Decoration::Key),
+                ("text", Decoration::Type),
+            ]
         );
     }
 
     #[test]
-    fn it_decorates_an_anchor() {
-        let text = "greeting!: &demo\n  this: did:key:zX\n";
-        let marks = collect_marks(text);
-        assert!(
-            marks
-                .iter()
-                .any(|m| m.decoration == Decoration::NameSigil && &text[m.from..m.to] == "&")
-        );
-        assert!(
-            marks
-                .iter()
-                .any(|m| m.decoration == Decoration::Name && &text[m.from..m.to] == "demo")
-        );
-    }
-
-    #[test]
-    fn it_decorates_a_variable() {
-        let text = "greeting!:\n  this: ?alice\n";
-        let marks = collect_marks(text);
-        assert!(
-            marks
-                .iter()
-                .any(|m| m.decoration == Decoration::Variable && &text[m.from..m.to] == "?alice")
+    fn it_tells_the_words_of_a_write_and_its_values() {
+        assert_eq!(
+            words(
+                "(assert (did:key:zX :todo/title \"a \\\" (b\" :todo/rank -1.5 :todo/done true))"
+            ),
+            [
+                ("assert", Decoration::Effect),
+                ("did:key:zX", Decoration::Entity),
+                (":todo/title", Decoration::Key),
+                ("\"a \\\" (b\"", Decoration::String),
+                (":todo/rank", Decoration::Key),
+                ("-1.5", Decoration::Number),
+                (":todo/done", Decoration::Key),
+                ("true", Decoration::Number),
+            ]
         );
     }
 
     #[test]
-    fn it_decorates_a_bare_symbol_value() {
-        let text = "view!:\n  this: greeting\n";
-        let marks = collect_marks(text);
-        assert!(
-            marks
-                .iter()
-                .any(|m| m.decoration == Decoration::Name && &text[m.from..m.to] == "greeting")
+    fn it_tells_the_words_of_a_rule() {
+        assert_eq!(
+            words("(rule (_ :todo/toggle! ?t) (?t math-sum natural8))"),
+            [
+                ("rule", Decoration::Keyword),
+                ("_", Decoration::Variable),
+                (":todo/toggle!", Decoration::Effect),
+                ("?t", Decoration::Variable),
+                ("?t", Decoration::Variable),
+                ("math-sum", Decoration::Name),
+                ("natural8", Decoration::Type),
+            ]
         );
     }
 
+    /// A word that heads a form is one only there.
     #[test]
-    fn it_returns_no_marks_for_empty_input() {
-        assert!(collect_marks("").is_empty());
+    fn it_tells_a_head_by_its_place() {
+        assert_eq!(words("select"), [("select", Decoration::Name)]);
+        assert_eq!(words("(select"), [("select", Decoration::Keyword)]);
     }
 
-    #[test]
-    fn it_maps_decorations_to_dialog_yaml_class_names() {
-        // The whole point of this tokenizer is to share class names
-        // with the dialog-yaml editor pack — pin the mapping so a
-        // rename on either side surfaces here.
-        assert_eq!(Decoration::Plain.class(), None);
-        assert_eq!(Decoration::Effect.class(), Some("tonk-cm-effect"));
-        assert_eq!(Decoration::NameSigil.class(), Some("tonk-cm-name-sigil"));
-        assert_eq!(Decoration::Name.class(), Some("tonk-cm-name"));
-        assert_eq!(Decoration::Entity.class(), Some("tonk-cm-entity"));
-        assert_eq!(Decoration::Variable.class(), Some("tonk-cm-variable"));
-        assert_eq!(Decoration::Key.class(), Some("tonk-cm-key"));
-    }
-
-    #[test]
-    fn it_leaves_a_query_head_undecorated() {
-        // Queries (`head:` without `!`) are reads, not effects —
-        // the editor doesn't paint them with the alarm-red effect
-        // decoration, and neither do we.
-        let text = "greeting:\n  message: ?msg\n";
-        let marks = collect_marks(text);
-        assert!(
-            !marks.iter().any(|m| m.decoration == Decoration::Effect),
-            "no Effect decoration expected for a query head, got {marks:?}",
-        );
-    }
-
-    #[test]
-    fn it_decorates_a_retraction_blank_as_variable() {
-        // `_` in field-value position is a retraction in an
-        // assertion. The editor paints it with the variable
-        // decoration (italic blue); we mirror that.
-        let text = "greeting!:\n  message: _\n";
-        let marks = collect_marks(text);
-        assert!(
-            marks
-                .iter()
-                .any(|m| m.decoration == Decoration::Variable && &text[m.from..m.to] == "_")
-        );
-    }
-
-    #[test]
-    fn it_recurses_into_nested_fields() {
-        // Nested maps appear as `concept!.with` definitions and
-        // similar — the tokenizer needs to descend so inner keys
-        // and values get their own decorations.
-        let text = "concept!:\n  with:\n    message: ?inner\n";
-        let marks = collect_marks(text);
-        assert!(
-            marks
-                .iter()
-                .any(|m| m.decoration == Decoration::Variable && &text[m.from..m.to] == "?inner"),
-            "expected Variable on nested `?inner`, got {marks:?}",
-        );
-        // Outer + inner keys both surface.
-        let keys: Vec<&str> = marks
-            .iter()
-            .filter(|m| m.decoration == Decoration::Key)
-            .map(|m| &text[m.from..m.to])
-            .collect();
-        assert!(keys.contains(&"with"), "expected `with` key, got {keys:?}");
-        assert!(
-            keys.contains(&"message"),
-            "expected nested `message` key, got {keys:?}",
-        );
-    }
-
+    /// The renderer slices the text by the marks in order.
     #[test]
     fn it_yields_sorted_non_overlapping_marks() {
-        // Renderer relies on `from <= cursor` invariant to slice
-        // text without overlap; pin the contract.
-        let text = "greeting!: &demo\n  this: did:key:zX\n  message: \"Hi\"\n";
-        let marks = collect_marks(text);
-        let mut last_to = 0usize;
-        for m in &marks {
-            assert!(
-                m.from >= last_to,
-                "overlap: mark {m:?} starts before previous end {last_to}",
-            );
-            assert!(m.from <= m.to, "inverted mark: {m:?}");
-            last_to = m.to;
+        let text = "#{ '(é :a/b) , \"🍞\n;x\" } ; é\n[:li ... ?x] \"open";
+        let mut end = 0;
+        for mark in collect_marks(text) {
+            assert!(mark.from >= end && mark.to > mark.from, "{mark:?}");
+            assert!(text.get(mark.from..mark.to).is_some(), "{mark:?}");
+            end = mark.to;
         }
-    }
-
-    #[test]
-    fn it_decorates_field_names_as_keys() {
-        let text = "greeting!:\n  this: did:key:zX\n  message: \"Hi\"\n";
-        let marks = collect_marks(text);
-        let keys: Vec<&str> = marks
-            .iter()
-            .filter(|m| m.decoration == Decoration::Key)
-            .map(|m| &text[m.from..m.to])
-            .collect();
-        assert!(keys.contains(&"this"), "expected `this` key, got {keys:?}");
-        assert!(
-            keys.contains(&"message"),
-            "expected `message` key, got {keys:?}"
-        );
+        assert_eq!(end, text.len());
+        assert!(collect_marks("").is_empty());
     }
 }
