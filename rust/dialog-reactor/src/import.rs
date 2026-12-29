@@ -5,7 +5,7 @@
 //! caller supplies any [`Importer`] (e.g. `dialog_csv::CsvImporter`).
 
 use dialog_common::ConditionalSend;
-use dialog_repository::{CommitError, Importer, Revision};
+use dialog_repository::{CommitError, ImportedFacts, Importer};
 
 use super::BranchReference;
 use super::env::{
@@ -30,21 +30,21 @@ impl<'a, I: Importer + Unpin + ConditionalSend> Import<'a, I> {
 
     /// Execute the import: every artifact is committed as an
     /// assertion in one transaction, then subscriptions re-poll so
-    /// SSE clients see the new state. Returns the post-commit
-    /// revision.
-    pub async fn perform<Env>(self, env: &Env) -> Result<Revision, ImportError>
+    /// SSE clients see the new state. Returns what was
+    /// committed and what was left out.
+    pub async fn perform<Env>(self, env: &Env) -> Result<ImportedFacts, ImportError>
     where
         Env: LoadProvider + BranchOpenProvider + CommitProvider + SelectProvider + SettleProvider,
     {
         let cached = self.branch.acquire(env).await?;
-        let revision = cached
+        let imported = cached
             .handle()
             .import(self.importer)
             .perform(env)
             .await
             .map_err(ImportError::Commit)?;
         cached.poll(env).await;
-        Ok(revision)
+        Ok(imported)
     }
 }
 

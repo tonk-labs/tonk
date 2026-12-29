@@ -290,7 +290,14 @@ pub async fn import(
             .perform(&tonk_state.operator)
             .await
         {
-            Ok(revision) => break revision,
+            Ok(imported) => {
+                for left_out in &imported.left_out {
+                    log!("CSV import left out: {left_out}");
+                }
+                break imported.revision.ok_or_else(|| {
+                    TonkWorkerError::Router("nothing in the file could be imported".to_owned())
+                })?;
+            }
             Err(dialog_reactor::ImportError::Commit(dialog_repository::CommitError::Publish(
                 dialog_repository::PublishError::VersionMismatch { .. },
             ))) if attempt < IMPORT_ATTEMPTS => {

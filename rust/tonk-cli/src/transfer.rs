@@ -32,6 +32,10 @@ pub enum TransferError {
     #[error("import failed: {0}")]
     Import(dialog_repository::CommitError),
 
+    /// Nothing in the file could be imported.
+    #[error("nothing was imported")]
+    Nothing,
+
     /// Whatever read stdout closed it before the export finished, as
     /// `tonk export | head` does. Not a failure: the reader got what it
     /// asked for, but the export was not written out in full.
@@ -45,7 +49,9 @@ impl crate::Coded for TransferError {
         match self {
             TransferError::Io(_) => ExitCode::IoError,
             TransferError::ReaderClosed => ExitCode::Success,
-            TransferError::Export(_) | TransferError::Import(_) => ExitCode::CommitError,
+            TransferError::Export(_) | TransferError::Import(_) | TransferError::Nothing => {
+                ExitCode::CommitError
+            }
         }
     }
 }
@@ -159,6 +165,15 @@ where
     }
 }
 
+/// The commit an import made. What was left out is said on stderr; an import
+/// that left out everything made none, and fails.
+fn committed(imported: dialog_repository::ImportedFacts) -> Result<Revision, TransferError> {
+    for left_out in &imported.left_out {
+        eprintln!("left out: {left_out}");
+    }
+    imported.revision.ok_or(TransferError::Nothing)
+}
+
 /// Import artifacts from a CSV file at `path`, committing each row
 /// as an assertion on the site's `main` branch in one transaction.
 /// Returns the post-commit revision.
@@ -179,6 +194,7 @@ pub async fn import_branch(
         .perform(&site.operator)
         .await
         .map_err(TransferError::Import)
+        .and_then(committed)
 }
 
 /// Import artifacts from a CSV file onto the site's `main` branch,
@@ -196,6 +212,7 @@ pub async fn import(site: &TonkSite, path: &PathBuf) -> Result<Revision, Transfe
         .perform(&site.operator)
         .await
         .map_err(TransferError::Import)
+        .and_then(committed)
 }
 
 #[cfg(test)]
