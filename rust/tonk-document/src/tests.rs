@@ -5,6 +5,10 @@ use dialog_notation::apply::{Did, Writer};
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
 use dialog_repository::{Stack, StackEnv};
 
+use dialog_html::wire::WireOp;
+use dialog_html::{Datum, Fired, HtmlNode};
+
+use crate::drawing::{Drawing, Event, Shown, State};
 use crate::{Committed, Document, Failed, Match, Said, Severity, Store, Stored};
 
 #[cfg(target_arch = "wasm32")]
@@ -420,4 +424,109 @@ async fn it_tells_the_commands_of_a_document_apart() {
         .iter()
         .filter(|fact| fact.the.as_str() == "app.todo/title");
     assert_eq!(titles.count(), 0);
+}
+
+const LIST: &str = r#"(concept :todo-view/ui :the app.todo.view/ui :as {:html any})
+(view/html (?this :todo-view/ui ?view)
+  (?this :todo/title ?title)
+  (?view = [:button {:onclick (:todo/add! {:title .key})} ?title]))"#;
+
+fn todo(entity: Option<&str>) -> Shown {
+    Shown {
+        model: "app/todo".into(),
+        view: "ui".into(),
+        entity: entity.map(Into::into),
+    }
+}
+
+/// The page shows a view from when it is declared, follows what is written,
+/// and what is clicked on it is the command the view names.
+#[dialog_common::test]
+async fn it_draws_a_view_as_the_branch_changes() {
+    let (stack, env) = holding(TODO).await;
+    let mut drawing = Drawing::new(stack.clone(), &todo(Some("todo:1"))).unwrap();
+    let first = drawing.step(&env).await.unwrap().expect("a first frame");
+    assert_eq!((first.state, first.ops.len()), (State::Undefined, 0));
+    assert_eq!(drawing.step(&env).await.unwrap(), None);
+
+    run(&stack, LIST, &env).await.unwrap();
+    let declared = drawing.step(&env).await.unwrap().expect("it is declared");
+    assert_eq!(declared.state, State::Empty);
+
+    let milk = r#"(assert (todo:1 :todo/title "Milk")) (assert (todo:2 :todo/title "Tea"))"#;
+    run(&stack, milk, &env).await.unwrap();
+    let drawn = drawing.step(&env).await.unwrap().expect("it is drawn");
+    assert_eq!(drawn.state, State::Ready);
+    let said = serde_json::to_string(&drawn).unwrap();
+    assert!(said.contains("Milk") && !said.contains("Tea"), "{said}");
+
+    let binding = drawn.ops.iter().find_map(|op| match op {
+        WireOp::Create {
+            node: HtmlNode::Element { events, .. },
+            ..
+        } => events.first().map(|event| event.binding),
+        _ => None,
+    });
+    let fired = Fired {
+        binding: binding.expect("the button listens"),
+        data: vec![Datum::Text("k) (x".into())],
+    };
+    let after = drawn.from + drawn.ops.len();
+    let late = Event {
+        after: after - 1,
+        fired: fired.clone(),
+    };
+    assert_eq!(drawing.send(&late).unwrap(), None);
+    let sent = drawing.send(&Event { after, fired }).unwrap();
+    let sent = sent.expect("a command");
+    assert_eq!(sent, r#"(:todo/add! {:title "k) (x"})"#);
+    run(&stack, &sent, &env).await.unwrap();
+
+    // Written again, as another device may, the view is drawn anew.
+    let again = LIST.replace(":button", ":a").replace("(concept", ";");
+    let again = again.replace(" {:onclick (:todo/add! {:title .key})}", "");
+    run(&stack, &again, &env).await.unwrap();
+    let anew = drawing.step(&env).await.unwrap().expect("drawn anew");
+    assert!(matches!(anew.ops[0], WireOp::Begin { .. }), "{anew:?}");
+    let said = serde_json::to_string(&anew).unwrap();
+    assert!(!said.contains("button") && said.contains("Milk"), "{said}");
+}
+
+/// A name that is none asks nothing of the branch.
+#[dialog_common::test]
+async fn it_draws_no_view_a_page_misnames() {
+    let (stack, _env) = holding("").await;
+    for (model, view, entity) in [
+        ("app/todo {} x", "ui", None),
+        ("app/todo", "ui) (x", None),
+        ("app/todo", "ui", Some("no entity")),
+    ] {
+        let shown = Shown {
+            model: model.into(),
+            view: view.into(),
+            entity: entity.map(Into::into),
+        };
+        let refused = Drawing::new(stack.clone(), &shown);
+        assert!(matches!(refused, Err(Failed::Branch(_))), "{shown:?}");
+    }
+}
+
+/// The library's own page of a space's members.
+#[dialog_common::test]
+async fn it_draws_the_librarys_members() {
+    let text = library(tonk_library::SPACE).await;
+    let (stack, env) = holding(&text).await;
+    let told = r#"(assert (m:1 :membership/member did:key:zAlice))
+(assert (m:1 :membership/role role:owner))
+(assert (m:1 :membership/name "Alice"))"#;
+    run(&stack, told, &env).await.unwrap();
+    let shown = Shown {
+        model: "xyz.tonk/member".into(),
+        view: "directory".into(),
+        entity: None,
+    };
+    let mut drawing = Drawing::new(stack, &shown).unwrap();
+    let drawn = drawing.step(&env).await.unwrap().expect("a frame");
+    let said = serde_json::to_string(&drawn).unwrap();
+    assert!(said.contains("roster") && said.contains("Alice"), "{said}");
 }
