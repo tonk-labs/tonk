@@ -506,8 +506,8 @@ mod tests {
 
     /// The `#[derive(Attribute)]` naming convention (struct name to
     /// kebab-case) must land on exactly the URIs Task 8 put in
-    /// `core.yaml`'s `tonk:blob` concept. If this ever drifts, the
-    /// yaml and the derive have gone out of sync and one of them
+    /// `core.clj`'s `:tonk/blob` concept. If this ever drifts, the
+    /// library and the derive have gone out of sync and one of them
     /// needs to change — not this test.
     #[test]
     fn derived_attribute_uris_match_the_standard_library() {

@@ -308,9 +308,9 @@ fn it_runs_space_commands_through_the_daemon_by_default() {
     space.ok(&["eval", "-c", &note("inline")]);
     let work = space.dir.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
-    std::fs::write(work.join("doc.yaml"), note("from a file")).unwrap();
+    std::fs::write(work.join("doc.clj"), note("from a file")).unwrap();
     let from_file = space
-        .command(&["eval", "doc.yaml"])
+        .command(&["eval", "doc.clj"])
         .current_dir(&work)
         .output()
         .unwrap();
