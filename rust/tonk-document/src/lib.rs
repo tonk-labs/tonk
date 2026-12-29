@@ -120,6 +120,16 @@ pub struct Preview {
     pub commits: Commits,
 }
 
+/// What in `text` cannot be read, whatever a branch declares. Empty for a
+/// text that can be, though its check may still refuse it.
+pub fn misread(text: &str) -> Vec<Said> {
+    let parsed = parse_document(text);
+    let diagnostics = parsed.diagnostics.iter();
+    diagnostics
+        .map(|diagnostic| report::said(text, &parsed.written, diagnostic))
+        .collect()
+}
+
 /// What a document says: what it writes, and what it sends.
 #[derive(Clone)]
 pub struct Says {

@@ -5368,7 +5368,7 @@ async fn stage_reinstall(
 
 /// What records an install, given the version its commit was minted at.
 type SeedRecord<'a> =
-    &'a dyn Fn(&dialog_corpus::history::Version) -> Vec<dialog_corpus::Instruction>;
+    &'a (dyn Fn(&dialog_corpus::history::Version) -> Vec<dialog_corpus::Instruction> + Sync);
 
 /// `fact` as a claim beside whatever else its cell holds.
 fn claimed(fact: Fact) -> super::claim::RawClaim {
