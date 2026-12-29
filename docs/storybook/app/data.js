@@ -887,6 +887,14 @@ window.STORYBOOK_DATA = {
       "id": "UI-06",
       "title": "Run a command from the command palette and see what became of it: the bar says it is working, then done, failed with why, or that nothing handled it; a space with the tasks component lists its recent commands at /console/tasks.",
       "variants": "Provider succeeds/fails/reports progress; rule-handled (notebook retitle); nothing handles it; palette on a space page or the hub."
+    },
+    {
+      "evidence": "Partial: native tests of what counts as a newer format in the reactor, worker, join and CLI; browser tests of the notice and of guest requests held for a waiting worker; Node contracts of the failure page and of the hold's end; a manual two-device run against a build on the newer format.",
+      "gaps": "No committed test drives two builds end to end; an update asked for while another tab is mid-save; Safari.",
+      "group": "Browser shell and runtime",
+      "id": "UI-07",
+      "title": "Learn that a newer version of Tonk moved a space, an account or this device to a format this version cannot read, and update.",
+      "variants": "Space held here/never opened here/joined by link; account moved; the app itself put back to an older version; notice closed; update waiting behind an old worker; CLI on the same space."
     }
   ],
   "schemaVersion": 1,
@@ -1307,6 +1315,24 @@ window.STORYBOOK_DATA = {
       ],
       "status": "captured",
       "summary": "A command run from the command palette reports in the bar where it got to; a refused one says why instead of vanishing.",
+      "surface": "browser"
+    },
+    {
+      "area": "Spaces",
+      "artifact": "app/screens/web-20-update-needed.png",
+      "capture": "running product",
+      "id": "WEB-20",
+      "journey_ids": [
+        "UI-07"
+      ],
+      "name": "A space that needs the update",
+      "source_paths": [
+        "rust/tonk-ui/src/update_notice.rs",
+        "rust/tonk-ui/styles.css",
+        "rust/tonk-worker/src/router/sync.rs"
+      ],
+      "status": "captured",
+      "summary": "A newer version of Tonk moved this space. It can still be read and edited here, and a strip under the page asks for the update.",
       "surface": "browser"
     },
     {
@@ -2598,12 +2624,20 @@ window.STORYBOOK_DATA = {
       "id": "UI-12",
       "priority": "P1",
       "result": "Node contracts and isolated Chrome fixtures passed. Full Trunk/installed-worker lifecycle, actual account services, Safari and hosted behavior unrun."
+    },
+    {
+      "claim": "A space moved by a newer version asks for the update and loses nothing (A newer version moved a space).",
+      "device": "two-actor + newer format",
+      "file": "verification/cli-spaces-ui.md",
+      "id": "UI-13",
+      "priority": "P1",
+      "result": "Manual run on 2026-12-29 at a9f5971e0 in Chrome with a trial build on the newer format: passed. Five runs that saved during the update kept all 1,420 saves. Safari and hosted operation remain unrun."
     }
   ],
   "verificationResults": {
     "blocked": 0,
     "fail": 0,
-    "other": 19,
+    "other": 20,
     "pass": 3,
     "unrun": 107
   },
