@@ -110,7 +110,8 @@ async fn boot() -> Element {
 /// declaration that only works in isolation is not worth passing.
 async fn seed(container: &Element) {
     let core = tonk_library::document("core.clj").expect("the library's core");
-    let included = tonk_library::include(core, &tonk_library::root(), &tonk_library::Bundled);
+    let root = tonk_library::root();
+    let included = tonk_library::include(core, &root, &tonk_library::Bundled);
     let included = included.await.expect("what it includes");
     evaluate(container, &included.text).await;
 }

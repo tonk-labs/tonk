@@ -2020,6 +2020,7 @@ mod tests {
             &state,
             c_id,
             0,
+            Carries::Rows,
             format!("{URL}?depth=1"),
             query("note"),
             false,
