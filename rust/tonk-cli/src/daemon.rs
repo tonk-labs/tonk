@@ -43,6 +43,11 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
+/// The stack of each thread of the daemon, in bytes: what the main thread has,
+/// which a command runs on without a daemon. A thread's own default is a
+/// quarter of it, and a document that seeds a space takes more than that.
+pub const STACK: usize = 8 * 1024 * 1024;
+
 /// How long a daemon nothing uses stays up, unless `TONK_DAEMON_IDLE_SECS`
 /// says otherwise.
 pub const DEFAULT_IDLE: Duration = Duration::from_secs(300);
@@ -947,6 +952,7 @@ pub async fn run(handler: Handler, background: Arc<dyn Background>) -> i32 {
         let (background, runtime) = (background.clone(), runtime.clone());
         std::thread::Builder::new()
             .name("tonk-sync".into())
+            .stack_size(STACK)
             .spawn(move || {
                 runtime.block_on(async {
                     tokio::select! {
@@ -962,6 +968,7 @@ pub async fn run(handler: Handler, background: Arc<dyn Background>) -> i32 {
         let (load, handler, runtime) = (load.clone(), handler.clone(), runtime.clone());
         let spawned = std::thread::Builder::new()
             .name("tonk-command".into())
+            .stack_size(STACK)
             .spawn({
                 let load = load.clone();
                 move || {

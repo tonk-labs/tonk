@@ -82,6 +82,8 @@ impl Space {
         command
             .args(args)
             .env("HOME", self.dir.path())
+            // The stack a command has is its own to say, and not the shell's.
+            .env_remove("RUST_MIN_STACK")
             .env("TONK_SPACES_STATE", &state)
             .env("TONK_TELEMETRY_STATE", &state)
             .env("TONK_UPDATE_STATE", &state)

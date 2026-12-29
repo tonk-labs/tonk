@@ -1329,6 +1329,7 @@ fn is_daemon_run(argv: &[std::ffi::OsString]) -> bool {
 /// thread of its own, driven by it.
 fn run_daemon() -> i32 {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(tonk_cli::daemon::STACK)
         .enable_all()
         .build()
     {
