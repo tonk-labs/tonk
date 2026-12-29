@@ -1,20 +1,19 @@
-//! Evaluate route — accepts an asserted-notation document and
-//! drives the analyze → query → mutation pipeline against the
-//! branch.
+//! Evaluate route — takes a document of Dialog notation and runs it
+//! against the branch: answers what it asks, writes what it writes.
 //!
-//! The actual analyze + plan logic lives in
-//! [`tonk_evaluator::evaluate`] behind the
-//! [`SyntaxEvaluateExt::evaluate`] chain. This module is
-//! the axum adapter: parse the body, surface parse diagnostics
-//! as 400s, acquire the cached branch via the reactor, drive
-//! the chain, and assemble the JSON response. Subscription
-//! polling fires after a successful commit so SSE subscribers
-//! see the new state.
+//! The document is checked and run by [`tonk_document`]. This module is
+//! the axum adapter: a document with a fault is a 400 that names each at
+//! its line, one that writes takes its turn with the branch's other
+//! writers, and subscriptions are polled after the commit so SSE
+//! subscribers see the new state.
 //!
 //! Post-commit behavior mirrors `/transact`: the document's
 //! transient facts (commands) are dispatched to their registered
 //! providers after the commit, and a commit that moved the tree
 //! marks the repo dirty so the next sync drain pushes it.
+//!
+//! The libraries a space is seeded with go through
+//! [`evaluate_on_branch_with`].
 
 use ::axum::{
     Extension, Json,
@@ -24,13 +23,14 @@ use ::axum::{
 };
 use dialog_corpus::Changes;
 use dialog_repository::{Effect, RepositoryExt as _, Revision};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use tokio::sync::oneshot;
 use tonk_common::log;
+use tonk_document::{Document as Notation, Failed, Severity};
 use tonk_evaluator::evaluate::{EvaluateError, SyntaxEvaluateExt};
 use tonk_handler_macros::wasm_compat;
-use tonk_notation::{Parsed, Syntax, parse};
+use tonk_notation::Syntax;
 
 use super::AppState;
 use crate::TonkWorkerError;
@@ -40,28 +40,20 @@ use crate::broadcast::{Notification, broadcast};
 // (router.rs, browser clients via wasm-bindgen) name them
 // through this module rather than reaching into tonk-schema.
 pub use tonk_evaluator::evaluate::{CommitSummary, QueryMatchBlock, QueryResult};
+pub use tonk_worker_api::{Commits, EvaluateResponse};
 
-/// Wire-shape returned by `/evaluate`. Local to the worker so
-/// the JSON contract is owned at the HTTP boundary, not in the
-/// shared evaluator. Tonk owns its own copy of this shape
-/// (`tonk_cli::output`) so its `-f json` output stays byte-compatible
-/// with the HTTP body.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EvaluateResponse {
+/// What seeding a library answered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeedResponse {
     /// Revision of the branch before the commit, if any.
     pub revision_before: Option<Revision>,
-    /// Revision of the branch after the commit. Equal to
-    /// `revision_before` when the document didn't commit.
+    /// Revision of the branch after the commit.
     pub revision_after: Option<Revision>,
-    /// Per-source-expression query matches as they looked
-    /// *before* the commit.
+    /// Per-source-expression matches before the commit.
     pub matches_before: Vec<QueryMatchBlock>,
-    /// Per-source-expression query matches as they look *after*
-    /// the commit. For pure-query / dry-run docs this equals
-    /// `matches_before`.
+    /// Per-source-expression matches after it.
     pub matches_after: Vec<QueryMatchBlock>,
-    /// Commit summary — number of EAV claims plus entities the
-    /// document touched.
+    /// Number of claims plus entities the library touched.
     pub commits: CommitSummary,
 }
 
@@ -148,8 +140,8 @@ fn deserialize_bool<'de, D: serde::Deserializer<'de>>(de: D) -> Result<bool, D::
 
 /// `POST /api/repository/{repo}/branch/{branch}/evaluate`
 ///
-/// Body: an asserted-notation document — any mix of queries and
-/// mutations. Returns query matches and a commit summary in one
+/// Body: a document of Dialog notation — any mix of questions and
+/// writes. Returns what each form answers and a commit summary in one
 /// response.
 #[wasm_compat]
 pub async fn evaluate(
@@ -589,34 +581,208 @@ async fn evaluate_on_branch<'a>(
     body: Bytes,
     query: EvaluateQuery,
 ) -> Result<(Json<EvaluateResponse>, Option<Effect>), TonkWorkerError> {
-    evaluate_on_branch_with(
-        tonk_state,
-        tonk_branch,
-        Document::Text(body),
-        query,
-        Retractions::Fixed(Vec::new()),
-        None,
-        EvaluationMode::Interactive { client },
-    )
-    .await
+    let text = std::str::from_utf8(&body)
+        .map_err(|e| TonkWorkerError::Router(format!("body is not valid UTF-8: {e}")))?;
+    let env = &tonk_state.operator;
+    // A document's commits write through the session's handle, not the
+    // reactor's commit, so the once-per-process move of a branch an
+    // earlier release wrote runs here: a commit into the earlier layout
+    // is refused.
+    tonk_branch
+        .migrate_once(env)
+        .await
+        .map_err(|e| TonkWorkerError::Internal(format!("migrating the branch failed: {e}")))?;
+    let session = tonk_branch
+        .acquire(env)
+        .await
+        .map_err(|e| TonkWorkerError::NotFound(e.to_string()))?;
+    if let Some(expected) = &query.expected_revision {
+        let response =
+            evaluate_conditional_on(tonk_state, &tonk_branch, &session, text, expected).await?;
+        return Ok((Json(response), None));
+    }
+
+    // Read through the branch's stack, whose session overlay a document's
+    // questions see as a `query` or a `subscribe` does.
+    let stack = session.state.stack();
+    let document = Notation::check(stack, text, env).await.map_err(refused)?;
+
+    // A document that only asks, and a dry run, take no lock: this is the
+    // editor's evaluation at each pause in typing, which must never wait
+    // for a writer, nor make one wait.
+    if !(query.transact && document.writes()) {
+        let revision = session.handle().revision();
+        let matches_before = document.ask(stack, env).await;
+        let mut matches_after = matches_before.clone();
+        let mut commits = Commits::default();
+        if query.preview && !query.transact {
+            let would = document.preview(stack, env).await.map_err(refused)?;
+            (matches_after, commits) = (would.blocks, would.commits);
+        }
+        let response = EvaluateResponse {
+            revision_before: revision.clone(),
+            revision_after: revision,
+            matches_before,
+            matches_after,
+            commits,
+            diagnostics: document.said(),
+        };
+        return Ok((Json(response), None));
+    }
+
+    // Take turns with the branch's other committers. A sync may still move
+    // the head between the read and the publish, and is what the commit
+    // checks and stages the document again for.
+    let _committing = session.transactor().lock().await;
+    let revision_before = session.handle().revision();
+    let mut tick = Changes::new();
+    if let Some(client) = &client {
+        super::command::client_row(&mut tick, client);
+    }
+    let key = match query.refuse_key_commands {
+        true => super::command::key_command_attributes(),
+        false => Vec::new(),
+    };
+    let forbids = |command: &str| key.iter().any(|key| key == command);
+    let committed = document.commit(stack, tick, forbids, env).await;
+    let committed = committed.map_err(|failed| match failed {
+        Failed::Command(_) => TonkWorkerError::KeyCommandUnconfirmed(
+            "this document runs a command that changes who may use the space or what it \
+             is called; the person confirms it first, so nothing was written"
+                .into(),
+        ),
+        failed => refused(failed),
+    })?;
+    // Re-poll subscriptions so SSE clients see the new state: the commit
+    // went through dialog directly, and the reactor's subscription registry
+    // is the worker's responsibility.
+    session.poll(env).await;
+    let effect = committed.effect;
+    let response = EvaluateResponse {
+        revision_before,
+        revision_after: Some(committed.revision),
+        matches_before: committed.before,
+        matches_after: committed.after,
+        commits: committed.commits,
+        diagnostics: committed.said,
+    };
+    Ok((Json(response), effect))
 }
 
-/// What an evaluation runs: request text to parse, or a document already
-/// parsed where it lives with its includes inlined (a seed fetched from a
-/// URL).
+/// Write `text` only where the branch stands at `expected` still, once.
+///
+/// It runs on a private handle of the same local branch: the cached one may
+/// be refreshed by another task while the document is read, and this one
+/// never is, so the publish is held to the head that was checked. It is not
+/// another replica, account or sync path. It reads durable state alone, and
+/// sends no command.
+async fn evaluate_conditional_on(
+    tonk_state: &crate::worker::TonkState,
+    tonk_branch: &crate::reactor::BranchReference<'_>,
+    session: &crate::reactor::BranchSession,
+    text: &str,
+    expected: &Option<Revision>,
+) -> Result<EvaluateResponse, TonkWorkerError> {
+    let env = &tonk_state.operator;
+    if tonk_branch.repository.is_profile() {
+        return Err(TonkWorkerError::Router(
+            "Conditional evaluation requires a space repository".into(),
+        ));
+    }
+    let missing = |e: &dyn std::fmt::Display| TonkWorkerError::NotFound(e.to_string());
+    let space = tonk_state.profile.space(tonk_branch.repository.name());
+    let repository = space.load().perform(env).await.map_err(|e| missing(&e))?;
+    let branch = repository.branch(tonk_branch.name).open().perform(env);
+    let branch = branch.await.map_err(|e| missing(&e))?;
+
+    let _committing = session.transactor().lock().await;
+    let run = async {
+        if branch.revision() != *expected {
+            return Err(Failed::Moved);
+        }
+        let document = Notation::check(&branch, text, env).await?;
+        if document.writes() {
+            return document.commit_once(&branch, env).await.map(Ok);
+        }
+        Ok(Err(document.ask(&branch, env).await))
+    };
+    let committed = match run.await {
+        Ok(Ok(committed)) => committed,
+        Ok(Err(matches)) => {
+            return Ok(EvaluateResponse {
+                revision_before: expected.clone(),
+                revision_after: expected.clone(),
+                matches_before: matches.clone(),
+                matches_after: matches,
+                commits: Commits::default(),
+                diagnostics: Vec::new(),
+            });
+        }
+        Err(Failed::Moved) => {
+            // Never replay an authorized document on a different revision.
+            let _ = session.handle().refresh(env).await;
+            session.poll(env).await;
+            return Err(revision_conflict());
+        }
+        Err(Failed::Command(_)) => {
+            return Err(TonkWorkerError::Forbidden(
+                "Conditional builds accept durable changes only; transient commands are \
+                 unavailable"
+                    .into(),
+            ));
+        }
+        Err(failed) => return Err(refused(failed)),
+    };
+    // The private handle published into the same local storage. Refresh the
+    // cached one before polling; never repeat a committed write just because
+    // delivery to subscriptions cannot be confirmed.
+    session.handle().refresh(env).await.map_err(|e| {
+        TonkWorkerError::Internal(format!(
+            "Conditional write committed but cached-head refresh failed; do not retry: {e}"
+        ))
+    })?;
+    session.poll(env).await;
+    Ok(EvaluateResponse {
+        revision_before: expected.clone(),
+        revision_after: Some(committed.revision),
+        matches_before: committed.before,
+        matches_after: committed.after,
+        commits: committed.commits,
+        diagnostics: committed.said,
+    })
+}
+
+/// Why a document was not run. A fault in it is the author's: a 400 that says
+/// every one at its line, and carries the place of the first.
+fn refused(failed: Failed) -> TonkWorkerError {
+    let message = failed.to_string();
+    match failed {
+        Failed::Refused(said) => {
+            let errors = said.iter().filter(|said| said.severity == Severity::Error);
+            let place = |at: tonk_document::Place| lsp_types::Position::new(at.line, at.character);
+            let mut ranges = errors.filter_map(|said| said.range);
+            let range = ranges.next();
+            TonkWorkerError::Analyze {
+                code: "E_REFUSED".to_owned(),
+                message,
+                range: range.map(|at| lsp_types::Range::new(place(at.start), place(at.end))),
+            }
+        }
+        Failed::Command(_) => TonkWorkerError::Forbidden(message),
+        Failed::Moved => TonkWorkerError::Conflict(message),
+        Failed::Branch(_) => TonkWorkerError::Internal(message),
+    }
+}
+
+/// What seeding runs: the text of a library, or one already parsed where it
+/// lives with its includes inlined (a seed fetched from a URL).
 enum Document {
     Text(Bytes),
     Parsed(Syntax),
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum EvaluationMode {
-    /// A request's document: parsed strictly, committed only when it
-    /// writes, as one invocation through the branch's stack, with the
-    /// asking client on the tick when known.
-    Interactive {
-        client: Option<super::ClientId>,
-    },
     LibrarySeed,
     #[cfg(test)]
     LibrarySeedWithRace,
@@ -661,15 +827,11 @@ pub(super) async fn seed_on_branch<'a>(
     tonk_state: &'a crate::worker::TonkState,
     tonk_branch: crate::reactor::BranchReference<'a>,
     body: String,
-) -> Result<EvaluateResponse, TonkWorkerError> {
+) -> Result<SeedResponse, TonkWorkerError> {
     evaluate_on_branch_with(
         tonk_state,
         tonk_branch,
         Document::Text(Bytes::from(body.into_bytes())),
-        EvaluateQuery {
-            transact: true,
-            ..Default::default()
-        },
         Retractions::Fixed(Vec::new()),
         None,
         EvaluationMode::LibrarySeed,
@@ -685,15 +847,11 @@ pub(super) async fn seed_syntax_on_branch<'a>(
     tonk_state: &'a crate::worker::TonkState,
     tonk_branch: crate::reactor::BranchReference<'a>,
     syntax: Syntax,
-) -> Result<EvaluateResponse, TonkWorkerError> {
+) -> Result<SeedResponse, TonkWorkerError> {
     evaluate_on_branch_with(
         tonk_state,
         tonk_branch,
         Document::Parsed(syntax),
-        EvaluateQuery {
-            transact: true,
-            ..Default::default()
-        },
         Retractions::Fixed(Vec::new()),
         None,
         EvaluationMode::LibrarySeed,
@@ -728,17 +886,11 @@ async fn evaluate_on_branch_with<'a>(
     tonk_state: &'a crate::worker::TonkState,
     tonk_branch: crate::reactor::BranchReference<'a>,
     body: Document,
-    query: EvaluateQuery,
     retract: Retractions<'a>,
     record: Option<SeedRecord<'_>>,
-    mode: EvaluationMode,
-) -> Result<(Json<EvaluateResponse>, Option<Effect>), TonkWorkerError> {
+    #[cfg_attr(not(test), allow(unused_variables))] mode: EvaluationMode,
+) -> Result<(Json<SeedResponse>, Option<Effect>), TonkWorkerError> {
     let total_start = web_time::Instant::now();
-    let interactive = matches!(mode, EvaluationMode::Interactive { .. });
-    let client = match &mode {
-        EvaluationMode::Interactive { client } => client.clone(),
-        _ => None,
-    };
     let evaluation_passes = std::sync::atomic::AtomicUsize::new(0);
     let t_parse = web_time::Instant::now();
     let syntax = match body {
@@ -747,14 +899,9 @@ async fn evaluate_on_branch_with<'a>(
         Document::Text(body) => {
             let text = std::str::from_utf8(&body)
                 .map_err(|e| TonkWorkerError::Router(format!("body is not valid UTF-8: {e}")))?;
-            // A library seed is parsed where the library lives, so it can
-            // `!include` the files beside it. Anything else arrived as a
-            // request body with no location of its own, and may not.
-            if interactive {
-                surface_parse_diagnostics(parse(text))?
-            } else {
-                super::library::parse(text).await?
-            }
+            // Parsed where the library lives, so it can `!include` the
+            // files beside it.
+            super::library::parse(text).await?
         }
     };
     let parse_ms = t_parse.elapsed().as_millis();
@@ -775,46 +922,6 @@ async fn evaluate_on_branch_with<'a>(
         .await
         .map_err(|e| TonkWorkerError::NotFound(e.to_string()))?;
 
-    // Pin a private handle to the SAME local branch/storage for a conditional
-    // evaluation. A cached handle can be refreshed by another task while the
-    // evaluator awaits; its transaction only checkpoints at staging time. This
-    // handle never refreshes, so publication CAS is tied to the checked head.
-    // This is not another replica, account or sync path. Build evaluation reads
-    // durable state; session-only overlay facts do not enter this handle.
-    let conditional_branch = if query.expected_revision.is_some() {
-        if tonk_branch.repository.is_profile() {
-            return Err(TonkWorkerError::Router(
-                "Conditional evaluation requires a space repository".into(),
-            ));
-        }
-        let repository = tonk_state
-            .profile
-            .space(tonk_branch.repository.name())
-            .load()
-            .perform(&tonk_state.operator)
-            .await
-            .map_err(|e| TonkWorkerError::NotFound(e.to_string()))?;
-        Some(
-            repository
-                .branch(tonk_branch.name)
-                .open()
-                .perform(&tonk_state.operator)
-                .await
-                .map_err(|e| TonkWorkerError::NotFound(e.to_string()))?,
-        )
-    } else {
-        None
-    };
-
-    // A document commits when it writes anything. `rule!:` is a mutation (the
-    // `!` says so) and the analyzer lifts it into a `Statement::InstallEffect`,
-    // so a planned statement is the single commit signal. We can only know this
-    // after evaluating, but the WILL-commit decision also governs locking, so a
-    // committing document runs its whole evaluate+commit under the branch
-    // transactor while a dry run takes no lock — hence the two arms below share
-    // the evaluation via a closure rather than a pre-check. Library seeds are
-    // known writers and bypass the speculative evaluation.
-
     // Evaluate against the current head. Kept as a closure so the committing
     // path can replay it after a refresh (the evaluated transaction borrows the
     // pre-refresh tree, so a moved head means re-evaluating, not just
@@ -822,17 +929,8 @@ async fn evaluate_on_branch_with<'a>(
     // document's statements are idempotent asserts/retracts, so replay is safe.
     let evaluate_once = || async {
         evaluation_passes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let branch = conditional_branch
-            .as_ref()
-            .unwrap_or_else(|| session.handle());
+        let branch = session.handle();
         let revision_before = branch.revision();
-        if let Some(expected) = &query.expected_revision
-            && expected != &revision_before
-        {
-            let _ = session.handle().refresh(&tonk_state.operator).await;
-            session.poll(&tonk_state.operator).await;
-            return Err(revision_conflict());
-        }
         // The branch folds its session overlay into every read — the
         // transaction's as-if-committed view included — so the dry-run preview
         // sees the same ephemeral facts a `query`/`subscribe` does with no
@@ -841,15 +939,8 @@ async fn evaluate_on_branch_with<'a>(
         // rules automatically via the branch query's layer stack.
         //
         // The transaction comes from the branch's dialog stack and answers
-        // the document's reads; the committing path below publishes it,
-        // and its report names the commands that landed on `channel:`
-        // for the providers. A
-        // conditional evaluation commits on its private handle, outside
-        // the stack, and so refuses a document with any command below.
-        let mut txn = match conditional_branch.as_ref() {
-            Some(private) => Staged::Private(private.transaction()),
-            None => Staged::Stack(session.state.stack().transaction()),
-        };
+        // the library's reads; the committing path below publishes it.
+        let mut txn = Staged::Stack(session.state.stack().transaction());
         let desired = match &retract {
             Retractions::Planned { desired, .. } => *desired,
             Retractions::Fixed(_) => &[],
@@ -915,43 +1006,15 @@ async fn evaluate_on_branch_with<'a>(
             .perform(&tonk_state.operator)
             .await
             .map_err(map_evaluate_error)?;
-        if query.refuse_key_commands {
-            let key = super::command::key_command_attributes();
-            if evaluated
-                .dispatched
-                .iter()
-                .any(|(_, relation, _)| key.contains(&relation.to_string()))
-            {
-                return Err(TonkWorkerError::KeyCommandUnconfirmed(
-                    "this document runs a command that changes who may use the space or what it \
-                     is called; the person confirms it first, so nothing was written"
-                        .into(),
-                ));
-            }
-        }
-        if query.expected_revision.is_some() && !evaluated.dispatched.is_empty() {
-            return Err(TonkWorkerError::Forbidden(
-                "Conditional builds accept durable changes only; transient commands are unavailable".into(),
-            ));
-        }
         let eval_ms = t_eval.elapsed().as_millis();
         // Post-evaluation matches: the txn's overlay already reflects every
         // mutation and induce-pass derivation, so this is the same answer a
-        // post-commit branch query would give. A document the dry-run arm
-        // below answers commits nothing, and answers its matches before
-        // for after, so they are not computed a second time.
+        // post-commit branch query would give.
         let t_matches = web_time::Instant::now();
-        let answered_as_read = interactive
-            && !query.preview
-            && !(query.transact && evaluated.analysis.analysis.has_statements());
-        let matches_after = if answered_as_read {
-            Vec::new()
-        } else {
-            evaluated
-                .matches_after(&tonk_state.operator)
-                .await
-                .map_err(map_evaluate_error)?
-        };
+        let matches_after = evaluated
+            .matches_after(&tonk_state.operator)
+            .await
+            .map_err(map_evaluate_error)?;
         let matches_ms = t_matches.elapsed().as_millis();
         Ok::<_, TonkWorkerError>((
             evaluated,
@@ -961,42 +1024,6 @@ async fn evaluate_on_branch_with<'a>(
             matches_ms,
         ))
     };
-
-    // Dry-run fast path: evaluate once, take NO lock, drop the transaction.
-    // This is the editor's per-keystroke auto-evaluate — it must never contend
-    // with a committing writer, which is the whole point of dropping the write
-    // lock. We can't know it's a dry run until after evaluating, so a peek: if
-    // the first (lock-free) evaluation shows no commit, return it directly; only
-    // a committing document re-enters under the transactor lock.
-    if interactive {
-        let (evaluated, revision_before, matches_after, ..) = evaluate_once().await?;
-        if !(query.transact && evaluated.analysis.analysis.has_statements()) {
-            // Pure-query or dry-run: drop the transaction without committing. The
-            // pre-mutation matches double as "after". Zero out `claims` so the
-            // response reflects what *did* commit (nothing) — the editor's
-            // auto-evaluate relies on this to know the branch is untouched.
-            // A preview answers what the document would leave instead, and
-            // how many claims it would write: still nothing committed.
-            let mut commits = evaluated.commits;
-            let matches_after = if query.preview && !query.transact {
-                matches_after
-            } else {
-                commits.claims = 0;
-                evaluated.matches.clone()
-            };
-            return Ok((
-                Json(EvaluateResponse {
-                    revision_before: revision_before.clone(),
-                    revision_after: revision_before,
-                    matches_before: evaluated.matches,
-                    matches_after,
-                    commits,
-                }),
-                None,
-            ));
-        }
-        drop(evaluated);
-    }
 
     // Committing path. Serialize on the branch transactor — the same lock the
     // reactor's `Commit::perform` takes for `/transact`. This document's commit
@@ -1032,7 +1059,7 @@ async fn evaluate_on_branch_with<'a>(
         loop {
             let (evaluated, revision_before, matches_after, eval_ms, matches_ms) =
                 evaluate_once().await?;
-            if !interactive && !evaluated.analysis.analysis.has_statements() {
+            if !evaluated.analysis.analysis.has_statements() {
                 return Err(TonkWorkerError::Internal(
                     "library seed must contain mutation statements".to_owned(),
                 ));
@@ -1081,15 +1108,6 @@ async fn evaluate_on_branch_with<'a>(
                     .perform(&tonk_state.operator)
                     .await
                     .map_err(|e| TonkWorkerError::Internal(format!("test race: {e}")))?;
-                // Also advance the cached handle during evaluation: conditional
-                // publication must still CAS against its private checked head.
-                if conditional_branch.is_some() {
-                    session
-                        .handle()
-                        .refresh(&tonk_state.operator)
-                        .await
-                        .map_err(|e| TonkWorkerError::Internal(format!("test refresh: {e}")))?;
-                }
             }
             // Extract what the response needs before the commit consumes the
             // transaction (`Transaction` isn't `Clone`, and `commit()` takes it
@@ -1105,20 +1123,8 @@ async fn evaluate_on_branch_with<'a>(
             // asking client rides on the tick, a row of `channel:` itself,
             // beside the document's commands. A publish that lost its
             // compare-and-swap lands nothing and is re-evaluated against
-            // the new head by the retry arm below. A conditional commit
-            // goes through its private handle, outside the stack, with no
-            // command, and reports nothing; a library seed that records
-            // its own version chains a second commit on the first's
-            // batch before the one publish.
-            let commands = evaluated.commands;
-            let mut txn = evaluated.txn;
-            if commands > 0
-                && let Some(client) = client.as_ref()
-            {
-                let mut row = Changes::new();
-                super::command::client_row(&mut row, client);
-                txn = txn.on_tick(row);
-            }
+            // the new head by the retry arm below.
+            let txn = evaluated.txn;
             let outcome = stage_and_publish(tonk_state, txn, record).await;
             match outcome {
                 Ok((revision_after, effect)) => {
@@ -1135,22 +1141,7 @@ async fn evaluate_on_branch_with<'a>(
                     );
                 }
                 Err(e)
-                    if query.expected_revision.is_some()
-                        && matches!(
-                            &e,
-                            dialog_repository::CommitError::Publish(
-                                dialog_repository::PublishError::VersionMismatch { .. }
-                            )
-                        ) =>
-                {
-                    // Never replay an authorized document on a different revision.
-                    let _ = session.handle().refresh(&tonk_state.operator).await;
-                    session.poll(&tonk_state.operator).await;
-                    return Err(revision_conflict());
-                }
-                Err(e)
-                    if query.expected_revision.is_none()
-                        && e.to_string().contains("Version mismatch")
+                    if e.to_string().contains("Version mismatch")
                         && attempt + 1 < EVALUATE_RETRY_LIMIT =>
                 {
                     attempt += 1;
@@ -1174,21 +1165,6 @@ async fn evaluate_on_branch_with<'a>(
         }
     };
 
-    // The private conditional handle published into the same local storage.
-    // Refresh the cached handle before polling; never repeat a committed write
-    // just because delivery to subscriptions cannot be confirmed.
-    if conditional_branch.is_some() {
-        session
-            .handle()
-            .refresh(&tonk_state.operator)
-            .await
-            .map_err(|e| {
-                TonkWorkerError::Internal(format!(
-                    "Conditional write committed but cached-head refresh failed; do not retry: {e}"
-                ))
-            })?;
-    }
-
     // Re-poll subscriptions so SSE clients see the new state. The chain commits
     // via dialog directly; the reactor's subscription registry is the worker's
     // responsibility.
@@ -1210,7 +1186,7 @@ async fn evaluate_on_branch_with<'a>(
     }
 
     Ok((
-        Json(EvaluateResponse {
+        Json(SeedResponse {
             revision_before,
             revision_after: Some(revision_after),
             matches_before,
@@ -1289,18 +1265,12 @@ pub async fn evaluate_body_recording(
     branch: &str,
     body: String,
     record: SeedRecord<'_>,
-) -> Result<EvaluateResponse, TonkWorkerError> {
+) -> Result<SeedResponse, TonkWorkerError> {
     let tonk_branch = tonk_state.reactor.repository(repo).branch(branch);
-    let query = EvaluateQuery {
-        transact: true,
-        ..Default::default()
-    };
-    let bytes = Bytes::from(body.into_bytes());
     evaluate_on_branch_with(
         tonk_state,
         tonk_branch,
-        Document::Text(bytes),
-        query,
+        Document::Text(Bytes::from(body.into_bytes())),
         Retractions::Fixed(Vec::new()),
         Some(record),
         EvaluationMode::LibrarySeed,
@@ -1323,18 +1293,12 @@ pub async fn evaluate_with_retractions(
     body: String,
     retract: Vec<crate::router::claim::RawClaim>,
     record: SeedRecord<'_>,
-) -> Result<EvaluateResponse, TonkWorkerError> {
+) -> Result<SeedResponse, TonkWorkerError> {
     let tonk_branch = tonk_state.reactor.repository(repo).branch(branch);
-    let query = EvaluateQuery {
-        transact: true,
-        ..Default::default()
-    };
-    let bytes = Bytes::from(body.into_bytes());
     evaluate_on_branch_with(
         tonk_state,
         tonk_branch,
-        Document::Text(bytes),
-        query,
+        Document::Text(Bytes::from(body.into_bytes())),
         Retractions::Fixed(retract),
         Some(record),
         EvaluationMode::LibrarySeed,
@@ -1352,18 +1316,12 @@ pub async fn evaluate_profile_body_recording(
     branch: &str,
     body: String,
     record: SeedRecord<'_>,
-) -> Result<EvaluateResponse, TonkWorkerError> {
+) -> Result<SeedResponse, TonkWorkerError> {
     let tonk_branch = tonk_state.reactor.profile_repository().branch(branch);
-    let query = EvaluateQuery {
-        transact: true,
-        ..Default::default()
-    };
-    let bytes = Bytes::from(body.into_bytes());
     evaluate_on_branch_with(
         tonk_state,
         tonk_branch,
-        Document::Text(bytes),
-        query,
+        Document::Text(Bytes::from(body.into_bytes())),
         Retractions::Fixed(Vec::new()),
         Some(record),
         EvaluationMode::LibrarySeed,
@@ -1383,16 +1341,12 @@ pub(super) async fn evaluate_profile_with_retraction_plan<'a>(
     retract: RetractionPlanner<'a>,
     desired: &'a [crate::router::claim::RawClaim],
     record: SeedRecord<'a>,
-) -> Result<EvaluateResponse, TonkWorkerError> {
+) -> Result<SeedResponse, TonkWorkerError> {
     let tonk_branch = tonk_state.reactor.profile_repository().branch(branch);
     evaluate_on_branch_with(
         tonk_state,
         tonk_branch,
         Document::Text(Bytes::from(body.into_bytes())),
-        EvaluateQuery {
-            transact: true,
-            ..Default::default()
-        },
         Retractions::Planned { retract, desired },
         Some(record),
         EvaluationMode::LibrarySeed,
@@ -1429,39 +1383,6 @@ pub async fn evaluate_profile_body(
         .map(|(Json(r), _)| r)
 }
 
-/// Project [`Parsed`] onto a successful syntax or a 400 error
-/// carrying the first diagnostic's structure (code + range +
-/// message) so the editor can route it to a positioned
-/// squiggle. Subsequent diagnostics are dropped: the parser
-/// can produce a cascade from a single root cause and surfacing
-/// them all confuses more than helps. The first one is
-/// generally the proximate cause.
-fn surface_parse_diagnostics(parsed: Parsed) -> Result<Syntax, TonkWorkerError> {
-    if let Some(first) = parsed.diagnostics.first() {
-        let code = first
-            .code
-            .as_ref()
-            .and_then(|c| match c {
-                lsp_types::NumberOrString::String(s) => Some(s.clone()),
-                lsp_types::NumberOrString::Number(_) => None,
-            })
-            // Stable fallback so the client always has something
-            // to switch on. Parser diagnostics from
-            // `tonk-notation` carry codes today; this default
-            // keeps the contract honest if a future emitter
-            // forgets to set one.
-            .unwrap_or_else(|| "E_PARSE".to_owned());
-        return Err(TonkWorkerError::Analyze {
-            code,
-            message: first.message.clone(),
-            range: Some(first.range),
-        });
-    }
-    parsed
-        .syntax
-        .ok_or_else(|| TonkWorkerError::Router("empty document".to_owned()))
-}
-
 /// Map shared-evaluator errors onto worker-level HTTP failures.
 /// Analyze-time failures are the user's fault (400); query and
 /// plan failures are internal (500).
@@ -1487,8 +1408,8 @@ fn map_evaluate_error(error: EvaluateError) -> TonkWorkerError {
 /// These drive [`evaluate_body`] — the test wrapper that runs
 /// the *same* `evaluate_on_branch` logic the HTTP handler runs,
 /// including the commit guard. They guard the two bug classes that
-/// escaped to manual browser testing this session: a `rule!:`-only
-/// document silently not committing, and a rule never firing on a
+/// escaped to manual browser testing this session: a document of
+/// one rule silently not committing, and a rule never firing on a
 /// transient instance.
 ///
 /// Runs natively and in the service-worker harness.
@@ -1556,7 +1477,7 @@ mod tests {
         let (state, repo) = state_with_repo("preview").await;
         let initial = evaluate(&state, &repo, CONCEPTS, true).await.revision_after;
         let (app, _) = crate::router::api_router_from_state(state.clone());
-        let document = "person!:\n  this: id:previewed\n  name: Previewed\n  age: 1\n";
+        let document = card("id:previewed", "Previewed", 1);
         let ask = |query: &'static str| {
             let app = app.clone();
             let url = format!("/api/repository/{repo}/branch/main/evaluate?{query}");
@@ -1587,9 +1508,12 @@ mod tests {
         assert!(preview.commits.claims > 0, "{preview:?}");
         assert!(preview.matches_before[0].results.is_empty());
         assert_eq!(preview.matches_after[0].results.len(), 1);
-        assert_eq!(preview.matches_after[0].results[0].this, "id:previewed");
+        assert_eq!(
+            preview.matches_after[0].results[0].text,
+            r#"(id:previewed :person/card {:age 1 :name "Previewed"})"#
+        );
         assert_eq!(preview.revision_after, initial);
-        let read = evaluate(&state, &repo, "person:\n", false).await;
+        let read = evaluate(&state, &repo, PEOPLE, false).await;
         assert!(
             read.matches_after[0].results.is_empty(),
             "a preview committed"
@@ -1603,7 +1527,7 @@ mod tests {
         let initial = evaluate(&state, &repo, CONCEPTS, true).await.revision_after;
         let (app, _) = crate::router::api_router_from_state(state.clone());
         let url = format!("/api/repository/{repo}/branch/main/evaluate/conditional");
-        let document = "person!:\n  this: id:http\n  name: HTTP\n  age: 1\n";
+        let document = card("id:http", "HTTP", 1);
         for (body, status) in [
             (
                 serde_json::json!({"document": document}),
@@ -1633,9 +1557,7 @@ mod tests {
             assert_eq!(response.status(), status);
         }
         assert_eq!(
-            evaluate(&state, &repo, "person:\n", false)
-                .await
-                .matches_after[0]
+            evaluate(&state, &repo, PEOPLE, false).await.matches_after[0]
                 .results
                 .len(),
             1
@@ -1646,15 +1568,15 @@ mod tests {
     async fn conditional_write_commits_once_and_rejects_stale_preview() {
         let (state, repo) = state_with_repo("conditional-write").await;
         let initial = evaluate(&state, &repo, CONCEPTS, true).await;
-        let first = "person!:\n  this: id:first\n  name: First\n  age: 1\n";
-        let second = "person!:\n  this: id:second\n  name: Second\n  age: 2\n";
+        let first = &card("id:first", "First", 1);
+        let second = &card("id:second", "Second", 2);
         let response = conditional(&state, &repo, first, initial.revision_after.clone())
             .await
             .unwrap();
         assert_eq!(response.revision_before, initial.revision_after);
         assert_ne!(response.revision_before, response.revision_after);
         // The normal cached reader must immediately see this conditional commit.
-        let read = evaluate(&state, &repo, "person:\n", false).await;
+        let read = evaluate(&state, &repo, PEOPLE, false).await;
         assert_eq!(read.revision_after, response.revision_after);
         assert_eq!(read.matches_after[0].results.len(), 1);
         let error = conditional(&state, &repo, second, initial.revision_after)
@@ -1664,7 +1586,7 @@ mod tests {
             error,
             crate::TonkWorkerError::PreconditionFailed(_)
         ));
-        let after = evaluate(&state, &repo, "person:\n", false).await;
+        let after = evaluate(&state, &repo, PEOPLE, false).await;
         assert_eq!(after.revision_after, response.revision_after);
         assert_eq!(after.matches_after[0].results.len(), 1);
     }
@@ -1677,13 +1599,13 @@ mod tests {
         let error = conditional(
             &state,
             &repo,
-            "person-entered!:\n  this: id:command\n  name: Forbidden\n  age: 1\n",
+            &enter("id:command", "Forbidden", 1),
             initial.clone(),
         )
         .await
         .unwrap_err();
         assert!(matches!(error, crate::TonkWorkerError::Forbidden(_)));
-        let read = evaluate(&state, &repo, "person:\n", false).await;
+        let read = evaluate(&state, &repo, PEOPLE, false).await;
         assert_eq!(read.revision_after, initial);
         assert!(read.matches_after[0].results.is_empty());
     }
@@ -1693,18 +1615,8 @@ mod tests {
         let (state, repo) = state_with_repo("conditional-contenders").await;
         let initial = evaluate(&state, &repo, CONCEPTS, true).await.revision_after;
         let (a, b) = futures_util::future::join(
-            conditional(
-                &state,
-                &repo,
-                "person!:\n  this: id:a\n  name: A\n  age: 1\n",
-                initial.clone(),
-            ),
-            conditional(
-                &state,
-                &repo,
-                "person!:\n  this: id:b\n  name: B\n  age: 2\n",
-                initial,
-            ),
+            conditional(&state, &repo, &card("id:a", "A", 1), initial.clone()),
+            conditional(&state, &repo, &card("id:b", "B", 2), initial),
         )
         .await;
         assert_ne!(a.is_ok(), b.is_ok());
@@ -1718,50 +1630,10 @@ mod tests {
             crate::TonkWorkerError::PreconditionFailed(_)
         ));
         assert_eq!(
-            evaluate(&state, &repo, "person:\n", false)
-                .await
-                .matches_after[0]
+            evaluate(&state, &repo, PEOPLE, false).await.matches_after[0]
                 .results
                 .len(),
             1
-        );
-    }
-
-    #[dialog_common::test]
-    async fn conditional_write_does_not_retry_after_external_head_race() {
-        let (state, repo) = state_with_repo("conditional-race").await;
-        let initial = evaluate(&state, &repo, CONCEPTS, true).await.revision_after;
-        let tonk = state.read().await;
-        let result = super::evaluate_on_branch_with(
-            &tonk,
-            tonk.reactor.repository(&repo).branch("main"),
-            super::Document::Text(
-                "person!:\n  this: id:must-not-exist\n  name: Stale\n  age: 1\n"
-                    .to_owned()
-                    .into(),
-            ),
-            super::EvaluateQuery {
-                transact: true,
-                preview: false,
-                refuse_key_commands: false,
-                expected_revision: Some(initial),
-            },
-            super::Retractions::Fixed(Vec::new()),
-            None,
-            super::EvaluationMode::LibrarySeedWithRace,
-        )
-        .await;
-        assert!(matches!(
-            result,
-            Err(crate::TonkWorkerError::PreconditionFailed(_))
-        ));
-        drop(tonk);
-        assert!(
-            evaluate(&state, &repo, "person:\n", false)
-                .await
-                .matches_after[0]
-                .results
-                .is_empty()
         );
     }
 
@@ -1822,7 +1694,7 @@ mod tests {
         (state, repo)
     }
 
-    async fn seed(state: &AppState, repo: &str, body: &str) -> EvaluateResponse {
+    async fn seed(state: &AppState, repo: &str, body: &str) -> super::SeedResponse {
         let tonk = state.read().await;
         super::seed_on_branch(
             &tonk,
@@ -1833,150 +1705,15 @@ mod tests {
         .unwrap()
     }
 
-    async fn facts(state: &AppState, repo: &str) -> std::collections::BTreeSet<String> {
-        use futures_util::StreamExt;
-        let tonk = state.read().await;
-        let session = tonk
-            .reactor
-            .repository(repo)
-            .branch("main")
-            .acquire(&tonk.operator)
-            .await
-            .unwrap();
-        let stream = session
-            .handle()
-            .claims()
-            .select(dialog_corpus::Selector::new().of_starting_with(""))
-            .perform(&tonk.operator)
-            .await
-            .unwrap();
-        tokio::pin!(stream);
-        let mut artifacts = Vec::new();
-        while let Some(artifact) = stream.next().await {
-            let artifact = artifact.unwrap().to_owned().unwrap();
-            // Revision records encode the repository identity and signatures.
-            if artifact.the.to_string() != "dialog.db/revision" {
-                artifacts.push(artifact);
-            }
-        }
-        let mut rules = std::collections::BTreeMap::new();
-        for artifact in &artifacts {
-            if artifact.the.to_string() == "dialog.rule/source" {
-                let dialog_corpus::Value::Bytes(bytes) = &artifact.is else {
-                    panic!("rule source must be bytes")
-                };
-                let mut rule = match dialog_query::rule::InductiveRule::decode(bytes) {
-                    Ok(rule) => serde_json::to_value(rule).unwrap(),
-                    Err(_) => serde_json::to_value(
-                        dialog_query::rule::DeductiveRule::decode(bytes).unwrap(),
-                    )
-                    .unwrap(),
-                };
-                normalize_generated_variables(&mut rule, &mut Default::default());
-                let source = serde_json::to_string(&rule).unwrap();
-                let identity = blake3::hash(source.as_bytes()).to_string();
-                rules.insert(artifact.of.to_string(), (identity, source));
-            }
-        }
-        let mut facts = std::collections::BTreeSet::new();
-        for artifact in artifacts {
-            let subject = artifact.of.to_string();
-            let subject = rules
-                .get(&subject)
-                .map(|r| r.0.as_str())
-                .unwrap_or(&subject);
-            let value = if artifact.the.to_string() == "dialog.rule/source" {
-                rules.get(&artifact.of.to_string()).unwrap().1.clone()
-            } else {
-                format!("{:?}", artifact.is)
-            };
-            facts.insert(format!("{} {subject} {value}", artifact.the));
-        }
-        facts
-    }
-
-    // The analyzer's fresh variable counter is process-global. Alpha-rename
-    // generated variables in first-use order, preserving repeated references,
-    // user variable names, constants and all rule structure.
-    fn normalize_generated_variables(
-        value: &mut serde_json::Value,
-        names: &mut std::collections::BTreeMap<String, String>,
-    ) {
-        match value {
-            serde_json::Value::Object(object) => {
-                if let Some(serde_json::Value::Object(variable)) = object.get_mut("?")
-                    && let Some(serde_json::Value::String(name)) = variable.get_mut("name")
-                    && name.strip_prefix("__").is_some_and(|suffix| {
-                        !suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_digit())
-                    })
-                {
-                    let next = format!("__{}", names.len());
-                    *name = names.entry(name.clone()).or_insert(next).clone();
-                }
-                for child in object.values_mut() {
-                    normalize_generated_variables(child, names);
-                }
-            }
-            serde_json::Value::Array(array) => {
-                for child in array {
-                    normalize_generated_variables(child, names);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    #[dialog_common::test]
-    async fn library_seeds_match_interactive_facts_and_rules() {
-        let (single, single_repo) = state_with_repo("single-pass").await;
-        let (interactive, interactive_repo) = state_with_repo("interactive").await;
-        // Compare each real first-boot library, including the durable db.rule/*
-        // artifacts, without comparing identity-specific commit revisions.
-        // Interactive notation has no location to `!include` from, so the
-        // profile library's included styles are inlined for both runs.
-        let profile = crate::router::library::inline_includes(include_str!(
-            "../../../tonk-core/assets/library/profile.yaml"
-        ));
-        for library in [
-            include_str!("../../../tonk-core/assets/library/core.yaml"),
-            profile.as_str(),
-        ] {
-            let single_before = facts(&single, &single_repo).await;
-            let interactive_before = facts(&interactive, &interactive_repo).await;
-            let seeded = seed(&single, &single_repo, library).await;
-            let evaluated = evaluate(&interactive, &interactive_repo, library, true).await;
-            assert_eq!(seeded.commits.claims, evaluated.commits.claims);
-            let single_after = facts(&single, &single_repo).await;
-            let interactive_after = facts(&interactive, &interactive_repo).await;
-            let single_added = single_after
-                .difference(&single_before)
-                .collect::<std::collections::BTreeSet<_>>();
-            let interactive_added = interactive_after
-                .difference(&interactive_before)
-                .collect::<std::collections::BTreeSet<_>>();
-            assert_eq!(single_added.len(), interactive_added.len());
-            assert!(
-                single_added == interactive_added,
-                "single-only: {:?}; interactive-only: {:?}",
-                single_added
-                    .difference(&interactive_added)
-                    .collect::<Vec<_>>(),
-                interactive_added
-                    .difference(&single_added)
-                    .collect::<Vec<_>>()
-            );
-        }
-    }
-
     #[dialog_common::test]
     async fn seeded_rules_fire_and_concurrent_seeds_preserve_both_writes() {
         let (state, repo) = state_with_repo("seed-rules").await;
-        seed(&state, &repo, CONCEPTS).await;
-        seed(&state, &repo, RULE).await;
+        seed(&state, &repo, SEED).await;
+        seed(&state, &repo, SEED_RULE).await;
         let first = "person-entered!:\n  this: did:key:zFirst\n  name: First\n  age: 1\n";
         let second = "person-entered!:\n  this: did:key:zSecond\n  name: Second\n  age: 2\n";
         futures_util::future::join(seed(&state, &repo, first), seed(&state, &repo, second)).await;
-        let query = evaluate(&state, &repo, "person:\n", false).await;
+        let query = evaluate(&state, &repo, SEEDED, false).await;
         assert_eq!(query.matches_after[0].results.len(), 2);
     }
 
@@ -2002,11 +1739,7 @@ mod tests {
         let response = super::evaluate_on_branch_with(
             &tonk,
             tonk.reactor.repository(&repo).branch("main"),
-            super::Document::Text(CONCEPTS.to_owned().into()),
-            super::EvaluateQuery {
-                transact: true,
-                ..Default::default()
-            },
+            super::Document::Text(SEED.to_owned().into()),
             super::Retractions::Planned {
                 retract: &retractions,
                 desired: &[],
@@ -2025,7 +1758,7 @@ mod tests {
             "the retry recomputes its ownership plan against the refreshed head"
         );
         drop(tonk);
-        seed(&state, &repo, RULE).await;
+        seed(&state, &repo, SEED_RULE).await;
         seed(
             &state,
             &repo,
@@ -2033,9 +1766,7 @@ mod tests {
         )
         .await;
         assert_eq!(
-            evaluate(&state, &repo, "person:\n", false)
-                .await
-                .matches_after[0]
+            evaluate(&state, &repo, SEEDED, false).await.matches_after[0]
                 .results
                 .len(),
             1
@@ -2046,7 +1777,7 @@ mod tests {
     #[dialog_common::test]
     async fn interactive_queries_and_dry_runs_do_not_wait_for_the_writer() {
         let (state, repo) = state_with_repo("lock-free-preview").await;
-        seed(&state, &repo, CONCEPTS).await;
+        evaluate(&state, &repo, CONCEPTS, true).await;
         let tonk = state.read().await;
         let session = tonk
             .reactor
@@ -2056,7 +1787,7 @@ mod tests {
             .await
             .unwrap();
         let _writer = session.transactor().lock().await;
-        for (body, transact) in [("person:\n", true), (RULE, false)] {
+        for (body, transact) in [(PEOPLE, true), (RULE, false)] {
             let response = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
                 evaluate_body(&tonk, &repo, "main", body.to_owned(), transact),
@@ -2083,11 +1814,35 @@ mod tests {
             .unwrap_or_else(|e| panic!("evaluate_body failed: {e}"))
     }
 
-    /// A document declaring the transient `person-entered` concept,
-    /// the durable `person` concept, and the attributes the rule's
-    /// premise and head bind. Committing this first lets a separate
-    /// `rule!:` document resolve both concepts by bookmark name.
-    const CONCEPTS: &str = r#"concept!: &person-entered
+    /// A command a person enters by, and the card of a person.
+    const CONCEPTS: &str = "(concept :person/enter :the xyz.tonk.person/enter :as
+  {:who entity :name text :age integer})
+(concept :person/card :the xyz.tonk.person/card :as {:name text :age integer})";
+
+    /// The rule that a person who entered has a card.
+    const RULE: &str = "(rule (_ :person/enter! {:who ?who :name ?name :age ?age})
+  (assert (?who :person/card {:name ?name :age ?age})))";
+
+    /// Every card.
+    const PEOPLE: &str = "(select (?person :person/card ?card))";
+
+    /// Every person the seeded library knows.
+    const SEEDED: &str = "(concept :seeded/name :the xyz.tonk.person/name :as text)
+(select (?person :seeded/name ?name))";
+
+    /// The card of `person`, asserted.
+    fn card(person: &str, name: &str, age: u8) -> String {
+        format!(r#"(assert ({person} :person/card {{:name "{name}" :age {age}}}))"#)
+    }
+
+    /// `person` enters.
+    fn enter(person: &str, name: &str, age: u8) -> String {
+        format!(r#"(:person/enter! {{:who {person} :name "{name}" :age {age}}})"#)
+    }
+
+    /// A library as seeds are written until they are converted: the
+    /// transient `person-entered` and the durable `person`.
+    const SEED: &str = r#"concept!: &person-entered
   transient:
   with:
     name:
@@ -2121,15 +1876,15 @@ concept!: &person
 "#;
 
     /// The rule person <- person-entered, as its own document.
-    const RULE: &str = r#"rule!:
+    const SEED_RULE: &str = r#"rule!:
   assert!: person
   when:
     - assert: person-entered
       where: { this: ?this, name: ?name, age: ?age }
 "#;
 
-    /// Regression: a document that is *only* a `rule!:` is a
-    /// mutation document — the `!` says so. It must commit. Before
+    /// Regression: a document that is *only* a rule writes, and must
+    /// commit. Before
     /// the fix the commit guard checked the wrong condition and
     /// rule-only documents were silently dropped: the rule never
     /// reached the branch.
@@ -2173,11 +1928,7 @@ concept!: &person
 
         // Assert a transient `person-entered` instance. The write
         // seeds the effects fixpoint that drives the rule.
-        let instance = r#"person-entered!:
-  this: did:key:zPersonEnteredSubject
-  name: "Tester Joe"
-  age: 42
-"#;
+        let instance = &enter("id:joe", "Tester Joe", 42);
         let asserted = evaluate(&state, repo, instance, true).await;
         assert!(
             asserted.commits.claims > 0,
@@ -2187,7 +1938,7 @@ concept!: &person
 
         // Query the durable `person` — the rule should have landed
         // a row driven by the transient.
-        let query = evaluate(&state, repo, "person:\n", false).await;
+        let query = evaluate(&state, repo, PEOPLE, false).await;
         assert_eq!(
             query.matches_after.len(),
             1,
@@ -2201,66 +1952,80 @@ concept!: &person
         );
     }
 
-    /// A committed command (`counter/+1!: subject: demo/c1`) hands its
-    /// entity back in the response, with `subject` resolved through the
-    /// name `demo/c1`, but never writes that entity to the branch.
-    ///
-    /// Anything that draws a result by re-reading the entity from the
-    /// store (the notebook's per-result `<tonk-display>`) therefore finds
-    /// a command's entity without its `subject` and reports "Concept
-    /// mismatch: required attribute missing". The response is the only
-    /// place the command's fields exist, so a renderer has to use it.
+    /// A command comes back in the response, flagged, and is never written
+    /// to the branch: whoever draws a result by reading its entity again
+    /// (the notebook's `<tonk-display>` for each) would find nothing.
     #[dialog_common::test]
-    async fn it_returns_a_commands_entity_in_the_response_but_not_the_store() {
+    async fn it_returns_a_command_in_the_response_but_not_the_store() {
         let (state, repo) = state_with_repo("test-evaluate-command-entity").await;
         let repo = repo.as_str();
-        let declarations = r#"concept!: &counter/model
-  description: Basic counter
-  with:
-    count:
-      description: Current count
-      the: io.gozala.counter/count
-      as: signed-integer
+        evaluate(&state, repo, CONCEPTS, true).await;
+        let made = evaluate(&state, repo, &card("id:joe", "Joe", 9), true).await;
+        assert!(!made.matches_after[0].results[0].transient);
 
-command!: &counter/+1
-  description: Add one.
-  with:
-    subject:
-      description: Which counter.
-      the: xyz.tonk.counter.increment/subject
-      as: entity
-"#;
-        evaluate(&state, repo, declarations, true).await;
-        let made = evaluate(&state, repo, "counter/model!: &demo/c1\n  count: 0\n", true).await;
-        assert!(
-            !made.matches_after[0].results[0].transient,
-            "a durable entity is not flagged transient",
-        );
-        let counter = made.matches_after[0].results[0].this.clone();
-
-        let run = evaluate(&state, repo, "counter/+1!:\n  subject: demo/c1\n", true).await;
-        let results = &run.matches_after[0].results;
+        let sent = evaluate(&state, repo, &enter("id:ann", "Ann", 8), true).await;
+        let [row] = &sent.matches_after[0].results[..] else {
+            panic!("the command alone: {sent:?}");
+        };
+        assert!(row.transient);
         assert_eq!(
-            results.len(),
-            1,
-            "the response carries the command's entity"
+            row.text,
+            r#"(:person/enter! {:age 8 :name "Ann" :who id:ann})"#
         );
-        assert!(
-            results[0].transient,
-            "the command's entity is flagged transient, so a renderer knows not to re-read it",
-        );
-        assert_eq!(
-            results[0].fields.get("subject"),
-            Some(&serde_json::Value::String(counter)),
-            "`demo/c1` resolves to the named counter entity",
-        );
+        assert_eq!(sent.matches_after[0].label, "person/enter!");
 
-        let reread = evaluate(&state, repo, "counter/+1:\n", false).await;
-        assert!(
-            reread.matches_after[0].results.is_empty(),
-            "a command's entity is not persisted, got {:?}",
-            reread.matches_after[0].results,
+        let again = evaluate(&state, repo, "(select (?c :person/enter! ?sent))", false).await;
+        assert_eq!(again.matches_after[0].results, []);
+    }
+
+    /// Somebody changes a view, dislikes it and saves the old text again: it
+    /// is stored already, under the newer one, so the page does not change,
+    /// and the answer says why, with the form that brings it back.
+    #[dialog_common::test]
+    async fn it_says_that_a_view_saved_again_is_not_in_force() {
+        let (state, repo) = state_with_repo("test-evaluate-not-in-force").await;
+        let view = |text: &str| {
+            format!(
+                r#"(concept :person/row :the xyz.tonk.person.view/row :as {{:html any}})
+(view/html (?p :person/row [:p "{text}" ?name]) (?p :person/card {{:name ?name}}))"#
+            )
+        };
+        evaluate(&state, &repo, CONCEPTS, true).await;
+        evaluate(&state, &repo, &view("old"), true).await;
+        let edited = evaluate(&state, &repo, &view("new"), true).await;
+        assert_eq!(edited.diagnostics, []);
+        let again = evaluate(&state, &repo, &view("old"), true).await;
+        let [said] = &again.diagnostics[..] else {
+            panic!("one warning: {:?}", again.diagnostics);
+        };
+        assert!(said.message.contains("(uninstall rule:"), "{said}");
+        assert_eq!(said.range.map(|range| range.start.line), Some(1));
+    }
+
+    /// Every fault is named at its line, the place of the first is carried
+    /// for an editor, and nothing of the document is written.
+    #[dialog_common::test]
+    async fn it_refuses_a_document_with_a_fault_whole() {
+        let (state, repo) = state_with_repo("test-evaluate-refused").await;
+        let before = evaluate(&state, &repo, CONCEPTS, true).await.revision_after;
+        let text = format!(
+            "{}\n(assert (id:b :person/card 3))\n(select (?p :person/none ?x))",
+            card("id:a", "A", 1)
         );
+        let tonk = state.read().await;
+        let refused = evaluate_body(&tonk, &repo, "main", text, true).await;
+        drop(tonk);
+        let Err(crate::TonkWorkerError::Analyze { message, range, .. }) = refused else {
+            panic!("refused: {refused:?}");
+        };
+        assert!(
+            message.contains("line 2: ") && message.contains("line 3: "),
+            "{message}"
+        );
+        assert_eq!(range.unwrap().start.line, 1);
+        let read = evaluate(&state, &repo, PEOPLE, false).await;
+        assert_eq!(read.revision_after, before);
+        assert_eq!(read.matches_after[0].results, []);
     }
 
     /// A committed document's commands land in the branch's `channel:`
@@ -2276,56 +2041,30 @@ command!: &counter/+1
         evaluate(&state, repo, CONCEPTS, true).await;
 
         let guard = state.read().await;
-        let instance = r#"person-entered!:
-  this: did:key:zPersonEnteredDispatch
-  name: "Dispatch Joe"
-  age: 9
-"#;
-        let (_, commands) = super::evaluate_body_with_commands(
-            &guard,
-            repo,
-            "main",
-            None,
-            instance.to_owned(),
-            true,
-        )
-        .await
-        .expect("transient instance evaluates");
+        let instance = enter("id:joe", "Dispatch Joe", 9);
+        let (_, commands) =
+            super::evaluate_body_with_commands(&guard, repo, "main", None, instance.clone(), true)
+                .await
+                .expect("transient instance evaluates");
         assert!(
             commands.is_some(),
             "a committed transient-concept assertion lands in control: and comes back",
         );
 
-        let durable = r#"person!:
-  this: did:key:zPersonDurableDispatch
-  name: "Durable Joe"
-  age: 9
-"#;
-        let (_, commands) = super::evaluate_body_with_commands(
-            &guard,
-            repo,
-            "main",
-            None,
-            durable.to_owned(),
-            true,
-        )
-        .await
-        .expect("durable instance evaluates");
+        let durable = card("id:durable", "Durable Joe", 9);
+        let (_, commands) =
+            super::evaluate_body_with_commands(&guard, repo, "main", None, durable, true)
+                .await
+                .expect("durable instance evaluates");
         assert!(
             commands.is_none(),
             "a durable-only document lands no command",
         );
 
-        let (_, commands) = super::evaluate_body_with_commands(
-            &guard,
-            repo,
-            "main",
-            None,
-            instance.to_owned(),
-            false,
-        )
-        .await
-        .expect("dry run evaluates");
+        let (_, commands) =
+            super::evaluate_body_with_commands(&guard, repo, "main", None, instance, false)
+                .await
+                .expect("dry run evaluates");
         assert!(commands.is_none(), "a dry run lands no command");
     }
 
@@ -2340,7 +2079,7 @@ command!: &counter/+1
         // Install a concept so the query resolves.
         evaluate(&state, repo, CONCEPTS, true).await;
 
-        let query = evaluate(&state, repo, "person:\n", true).await;
+        let query = evaluate(&state, repo, PEOPLE, true).await;
         assert_eq!(
             query.commits.claims, 0,
             "query-only document must not commit any claims",
