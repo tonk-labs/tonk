@@ -11,7 +11,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         let checked = check(&analyzer, source);
         let errors: Vec<_> = checked.refusals().collect();
         let ok = if expected.is_empty() {
-            errors.is_empty() && !checked.steps().is_empty()
+            errors.is_empty() && (!checked.steps().is_empty() || !checked.declarations().is_empty())
         } else {
             errors.len() == 1 && errors[0].message.contains(expected)
         };

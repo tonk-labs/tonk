@@ -4,17 +4,10 @@
 
 ### Command
 
-Creation is triggered by asserting a `space/create` command on the profile
+The profile handles `:space/create!`. These examples declare command shapes. They do not invoke them.
 
-```yaml
-command!: &space/create
-  description: A request to create a new space.
-  with:
-    name:
-      the: dom.event.current-target.elements.name/value
-      as: text
-    prevent-default:
-      ...
+```clj
+(concept :space/create :the xyz.tonk.space/create :as {:name text :open text :description (option text) :copy-from (option entity) :template (option text) :seed (option text)})
 ```
 
 
@@ -161,7 +154,7 @@ space.
 > can revert it.
 
 The kernel is the library of concepts, views, rules and routes a space is
-seeded with — `core.yaml` and the files it pulls in.
+seeded with — the core library and its dependencies.
 
 ### Where it lives
 
@@ -190,16 +183,12 @@ On the kernel version's entity:
 
 Each is cardinality-many, valued by the component's entity. The entity itself
 is the kernel's source URL carrying its content hash, e.g.
-`/library/core.yaml#42c2be0f…` — provenance and fingerprint in one, so the
+`/library/core.clj#42c2be0f…` — provenance and fingerprint in one, so the
 source can be re-fetched to compare or re-seed, and a custom kernel is just a
 different URL.
 
-The kinds are split rather than folded into one `component` because retraction
-differs by kind — a `view!:` retracts from a pin, a `concept!:` needs the
-concept already on the branch, a `rule!:` wants its effect URI — and the order
-matters, since a concept retracted before the views naming it would dangle.
-Separate attributes carry the kind in the data, so an upgrade never re-derives
-it.
+Keep the component kind so an upgrade can remove dependants before the
+concepts they name.
 
 The facts are generated from the kernel source at seed time rather than
 written beside each definition: which components came from the kernel is
@@ -279,14 +268,8 @@ group the order is by entity URI, so every device builds the same table.
 
 `tonk/join` redeems an invite URL and joins its space.
 
-```yaml
-command!: &tonk/join
-  this: tonk:join
-  description: Redeem an invite URL and join its space.
-  with:
-    url:
-      the: dom.event.detail/href
-      as: text
+```clj
+(concept :tonk/join :the xyz.tonk/join :as {:url text})
 ```
 
 The whole invite — including the fragment carrying the secret — rides in
@@ -304,50 +287,22 @@ from a created one.
 
 `space/enable-sync` attaches a sync remote to an existing local-only space.
 
-```yaml
-command!: &space/enable-sync
-  description: A request to attach a sync remote to the current space.
-  with:
-    subject:
-      the: dom.event.current-target.dataset/subject
-      as: entity
-    prevent-default:
-      ...
+```clj
+(concept :space/enable-sync :the xyz.tonk.space/enable-sync :as {:name text :remote text})
 ```
 
-Runs the same [Provision Repository](#provision-repository) effect as create —
-the two share one handler, which is why `space/create` carries no remote field
-of its own. Writes `xyz.tonk.space/provider`, `xyz.tonk.space/home-address` and
-the mount anchors.
-
-> **Not implemented yet.** Today the command carries `name` (the space's local
-> repository name) and `remote` (a sync URL typed into the form).
->
-> `remote` goes away: the endpoint is the account's provider, so it is inferred
-> rather than supplied. A user-typed URL is also the one path that can attach a
-> space to an upstream the account cannot prove for.
->
-> `name` becomes `subject`, the space DID — the identity `space/remove`,
-> `tonk/rename-repository` and `tonk/pause-sync` all already use. `enable-sync`
-> is the only command addressing a space by local name.
+Supply the local repository name in `:name` and the sync URL in `:remote`.
+Provisioning from the account provider by subject is a proposed change.
 
 ## Rename
 
 `tonk/rename-repository` renames a space.
 
-```yaml
-command!: &tonk/rename-repository
-  description: Rename the repository.
-  with:
-    subject:
-      the: dom.event.current-target.dataset/subject
-      as: entity
-    name:
-      the: dom.event.current-target/value
-      as: text
+```clj
+(concept :tonk/rename-repository :the xyz.tonk/rename-repository :as {:subject entity :name text})
 ```
 
-A rule binds `subject` to `?this` so the name lands on the space entity
+This is the content branch declaration. The profile uses `:space` in place of\n`:subject`. A content rule binds `:subject` to `?this` so the name lands on the space entity
 directly. `name` is cardinality-one, so it overwrites in place.
 
 The editable source of truth is `tonk/repository` on the space's own content
@@ -356,49 +311,24 @@ label a space it has not replicated.
 
 ## Toggle sync
 
-`tonk/toggle-sync` toggles auto-sync for one space on one device — the same
+`:tonk/pause-sync!` toggles auto-sync for one space on one device — the same
 command pauses and resumes, flipping the replica's `enabled` preference.
 
-```yaml
-command!: &tonk/toggle-sync
-  this: tonk:toggle-sync
-  description: Toggle auto-sync (pause ⇄ resume) for a space.
-  with:
-    time:
-      the: dom.event/time-stamp
-      as: float
-    space:
-      the: xyz.tonk.toggle-sync/space
-      as: entity
-    marker:
-      the: dom.event.current-target.dataset/toggle-sync
-      as: entity
+```clj
+(concept :tonk/pause-sync :the xyz.tonk/pause-sync :as {:time float :space entity})
 ```
 
-The preference is per replica, not per space: pausing on one device does not
-pause the others. `time` makes each click a distinct transient so the handler
-re-fires — without it a second click would be an identical fact and do nothing.
-`marker` keeps the shape distinct from `tonk:invite`, which otherwise matches
-the same `{this, time}` shape.
-
-> **Not implemented yet.** Today this is named `tonk/pause-sync`
-> (`tonk:pause-sync`, `xyz.tonk.pause-sync/space`), which reads as one-way
-> despite being a toggle.
+The preference belongs to the replica. Pausing on one device leaves other
+devices alone. Supply the activation timestamp in `:time` and the space
+entity in `:space`. Repeating the command can reverse the change.
 
 ## Removal
 
 `space/remove` removes a space from this device — its list entry and its local
 data.
 
-```yaml
-command!: &space/remove
-  description: A request to remove a space from this device (its list entry and local data).
-  with:
-    subject:
-      the: dom.event.current-target.dataset/remove
-      as: entity
-    prevent-default:
-      ...
+```clj
+(concept :space/remove :the xyz.tonk.space/remove :as {:subject entity})
 ```
 
 Only the profile branch may fire it: a matching fact arriving from a content

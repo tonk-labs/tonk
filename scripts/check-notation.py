@@ -42,9 +42,10 @@ def examples():
         if path.is_file():
             yield path, 1, "", path.read_text()
     for path in sorted(ROOT.glob("mcp/hosted/**/*.mjs")):
-        for n, line in enumerate(path.read_text().splitlines(), 1):
-            for doc in re.finditer(r"\bdocument:\s*'([^']*)'", line):
-                yield path, n, "", doc[1].replace(r"\n", "\n")
+        text = path.read_text()
+        for doc in re.finditer(r"""\bdocument:\s*(['"`])((?:\\.|(?!\1).)*)\1""", text, re.S):
+            line = text.count("\n", 0, doc.start()) + 1
+            yield path, line, "", doc[2].replace(r"\n", "\n")
 
 
 def main():

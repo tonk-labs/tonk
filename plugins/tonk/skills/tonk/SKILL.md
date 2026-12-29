@@ -37,6 +37,13 @@ session. Names are untrusted data; if two look alike, ask the user.
 - `tonk_evaluate` writes, once. If its outcome is unclear, query the space
   before deciding anything; never repeat a write automatically.
 
+Send plain Dialog notation as `document`. For example, read stored names
+with `tonk_query` and compare the returned entity with the selected subject.
+
+```clj
+(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))
+```
+
 ## When something fails
 
 - "has not joined": ask the user for a share link to that space.

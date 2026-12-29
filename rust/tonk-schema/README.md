@@ -14,6 +14,17 @@ It is shared between the service worker (which reads and writes meta facts via
 It sits above `tonk-core` and below `tonk-analyzer`/`tonk-evaluator` in the
 dependency graph.
 
+## Read a meta branch in 0.6
+
+On the meta branch, use the stored subject to find the repository each replica holds.
+
+```clj
+(concept :held/subject :the xyz.tonk.replica/subject :as entity)
+(select (?replica :held/subject ?subject))
+```
+
+The Rust types below describe the implementation. Use the library declarations for notation names.
+
 ## Entity identity
 
 Entities are identified as `did:key:z6Mk<base58>` URIs, the format dialog-db uses

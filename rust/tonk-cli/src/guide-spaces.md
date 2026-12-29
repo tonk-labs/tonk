@@ -25,7 +25,7 @@ when a sync operation uses it; removing or losing access keeps aliases,
 downloaded data and unsynced edits.
 
 In the browser a space's pages live under `/space/<space>/`: `/` is its
-home, `/<model>` a model's directory, and a path a `route!` claims renders
+home, `/<model>` a model's directory, and a path a route claims renders
 that route's page (`tonk help routes`).
 
 Account management belongs in the Tonk UI. Existing replicas and credentials
@@ -33,34 +33,26 @@ remain on disk; importing an invitation does not sign into an account, move
 ownership or transfer local edits into the newly connected replica. CLI-created
 spaces remain local until an authorized remote is configured.
 
-## Renaming through the shared worker tools
+## Renaming a space
 
-Read the current name with `tonk/repository:` and the authorized space DID as
-`this:`. For a rename, use the worker command below through `tonk_evaluate` (or
-`tonk eval`). Replace `urn:example:authorized-space` with that exact DID and
-choose the quoted name. This command updates both the space's own name and its
-account-directory label. The older space-library `tonk/rename-repository` rule
-only changes the space fact and can leave the picker label stale.
+Read the stored names and match the authorized space DID.
 
-<!-- tested-example: rename-space -->
-```yaml tonk=parse
-command!: &agent/rename-space
-  description: Rename the authorized space and its account-directory label.
-  with:
-    space:
-      description: The authorized space DID.
-      the: xyz.tonk.rename-repository/space
-      as: entity
-    name:
-      description: The new space name.
-      the: xyz.tonk.command.rename-repository/name
-      as: text
-agent/rename-space!:
-  space: urn:example:authorized-space
-  name: "New space name"
+```clj
+(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))
 ```
 
-The worker rejects commands targeting a different space from a content branch.
-Query `tonk/repository:` again and check the host's picker after its catalog
-refreshes. Command effects can settle after the evaluation response. Never
-repeat a rename merely because the response was lost; query first.
+The content library's rename rule writes the name on the space itself.
+The profile command below uses `:space` where the content rule uses `:subject`.
+Check which command the host exposes. A connection limited to space data
+does not grant permission to edit the account directory.
+
+<!-- tested-example: rename-space -->
+```clj
+(concept :tonk/rename-repository :the xyz.tonk/rename-repository :as {:name text :space entity})
+(:tonk/rename-repository! {:space urn:example:authorized-space :name "New space name"})
+```
+
+Use this only in an authorized profile context. Replace the example entity
+with the exact space DID. Read the space name again and check the picker
+after its catalog refreshes. A successful content write alone cannot prove
+the directory changed. If the reply was lost, query before taking any action.
