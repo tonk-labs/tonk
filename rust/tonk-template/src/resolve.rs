@@ -10,9 +10,9 @@
 
 use std::collections::BTreeMap;
 
+use dialog_corpus::ValueDataType;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
-use tonk_notation::ValueType;
 use tonk_schema::query::Query;
 
 /// The facet a `<tonk-display>` with an `entity` renders when no
@@ -307,7 +307,7 @@ pub fn scalar_field_names(descriptor_json: &str) -> std::collections::BTreeSet<S
 fn is_scalar_field(spec: &Value) -> bool {
     let text = |key: &str| spec.get(key).and_then(Value::as_str);
     match text("pick").or(text("select")) {
-        Some(pick) => tonk_notation::Pick::from_wire(pick) != Some(tonk_notation::Pick::All),
+        Some(pick) => !matches!(pick, "all:" | "all"),
         None => text("cardinality") != Some("many"),
     }
 }
@@ -679,17 +679,17 @@ fn coerce_filter_value(
 ) -> Result<serde_json::Value, Phase2Error> {
     // A sized number type (`natural:64`) parses as the numbers it
     // stores.
-    let coerced = match as_type.and_then(tonk_notation::type_storage) {
-        Some(ValueType::Natural) => raw.parse::<u64>().ok().map(|n| json!(n)),
-        Some(ValueType::Integer) => raw.parse::<i64>().ok().map(|n| json!(n)),
+    let coerced = match as_type.and_then(tonk_schema::value_type::stored) {
+        Some(ValueDataType::UnsignedInt) => raw.parse::<u64>().ok().map(|n| json!(n)),
+        Some(ValueDataType::SignedInt) => raw.parse::<i64>().ok().map(|n| json!(n)),
         // Reject non-finite floats too: `serde_json` can't represent
         // `inf`/`NaN` and would silently serialize them as `null`.
-        Some(ValueType::Float) => raw
+        Some(ValueDataType::Float) => raw
             .parse::<f64>()
             .ok()
             .filter(|n| n.is_finite())
             .map(|n| json!(n)),
-        Some(ValueType::Boolean) => match raw {
+        Some(ValueDataType::Boolean) => match raw {
             "true" => Some(json!(true)),
             "false" => Some(json!(false)),
             _ => None,
@@ -699,7 +699,7 @@ fn coerce_filter_value(
     };
     coerced.ok_or_else(|| Phase2Error::Filter {
         field: field.to_owned(),
-        as_type: as_type.unwrap_or(ValueType::Text.uri()).to_owned(),
+        as_type: as_type.unwrap_or("text:").to_owned(),
         value: raw.to_owned(),
     })
 }

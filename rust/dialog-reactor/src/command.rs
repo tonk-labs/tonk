@@ -1,5 +1,5 @@
 //! Command decode — the typed-Rust sibling of the declarative
-//! `rule!:` effects in [`tonk_evaluator::effects`].
+//! `rule!:` effects.
 //!
 //! A *command* is a transient [`Concept`] asserted to trigger an
 //! effect. The induce loop already dispatches transients to

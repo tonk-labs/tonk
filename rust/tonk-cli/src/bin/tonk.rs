@@ -2397,7 +2397,14 @@ async fn import_op(
             }
             let from = file.display();
             match &imported.revision {
-                None => println!("nothing imported"),
+                None => {
+                    println!("nothing imported from {from}");
+                    // An empty file is no failure. One that nothing of could
+                    // be taken from is.
+                    if !imported.left_out.is_empty() {
+                        return ExitCode::CommitError;
+                    }
+                }
                 Some(_) if write.quiet => println!("imported"),
                 Some(revision) => {
                     println!("imported {from} -> revision {}", revision.edition.value());

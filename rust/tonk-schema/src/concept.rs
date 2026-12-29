@@ -552,23 +552,21 @@ pub fn withdraw_fact(update: &mut impl Update, the: CorpusRelation, of: Entity, 
     }
 }
 
-/// The pick tonk stores for `descriptor`. 0.6 holds a cardinality and the
-/// listed values; an attribute that lists its values and keeps every claim
-/// is what 0.5 read as `top`.
-pub fn pick_of(descriptor: &AttributeDescriptor) -> tonk_notation::Pick {
+/// The entity of the pick tonk stores for `descriptor`. 0.6 holds a
+/// cardinality and the listed values; an attribute that lists its values and
+/// keeps every claim is what 0.5 read as `top:`.
+pub fn pick_of(descriptor: &AttributeDescriptor) -> &'static str {
     match descriptor.cardinality() {
-        dialog_query::Cardinality::One => tonk_notation::Pick::Last,
-        dialog_query::Cardinality::Many if descriptor.among().is_empty() => {
-            tonk_notation::Pick::All
-        }
-        dialog_query::Cardinality::Many => tonk_notation::Pick::Top,
+        dialog_query::Cardinality::One => "last:",
+        dialog_query::Cardinality::Many if descriptor.among().is_empty() => "all:",
+        dialog_query::Cardinality::Many => "top:",
     }
 }
 
 /// `descriptor` as a concept's field. The ranking an attribute carried in
 /// 0.5 is the field's in 0.6, so a listed attribute is picked here.
 pub fn field_of(descriptor: AttributeDescriptor, optional: bool) -> ConceptFieldDescriptor {
-    let ranked = pick_of(&descriptor) == tonk_notation::Pick::Top;
+    let ranked = pick_of(&descriptor) == "top:";
     let field = if optional {
         ConceptFieldDescriptor::optional(descriptor)
     } else {
@@ -616,7 +614,6 @@ pub fn attribute_statements(
         statements.push(claim(the!("db.attribute/as"), Value::Entity(kind)));
     }
     let pick: Entity = pick_of(descriptor)
-        .uri()
         .parse()
         .map_err(|e| format!("pick is no entity: {e}"))?;
     statements.push(claim(the!("db.attribute/pick"), Value::Entity(pick)));
@@ -661,14 +658,12 @@ fn build_attribute_descriptor(
     // A ranking pick has no cardinality: it is passed on as it is, and
     // dialog refuses it by name.
     let pick = facts.pick.0.to_string();
-    let named = tonk_notation::Pick::from_wire(&pick);
-    let (key, word) = match named.and_then(|pick| pick.cardinality()) {
-        Some(cardinality) => ("cardinality", cardinality.to_owned()),
+    let (key, word) = match pick.as_str() {
+        "last:" | "last" => ("cardinality", "one".to_owned()),
+        "all:" | "all" => ("cardinality", "many".to_owned()),
         // Ranked by its listed values: the field picks (`field_of`).
-        None if named == Some(tonk_notation::Pick::Top) && policy.among.is_some() => {
-            ("cardinality", "many".to_owned())
-        }
-        None => ("pick", pick),
+        "top:" | "top" if policy.among.is_some() => ("cardinality", "many".to_owned()),
+        _ => ("pick", pick),
     };
     shape.insert(key.to_owned(), serde_json::Value::String(word));
     if !facts.description.0.is_empty() {
@@ -2276,7 +2271,7 @@ mod tests {
                 .clone()
         };
         let status = field("status");
-        assert_eq!(crate::concept::pick_of(&status), tonk_notation::Pick::Top);
+        assert_eq!(crate::concept::pick_of(&status), "top:");
         assert_eq!(
             status.among(),
             &[

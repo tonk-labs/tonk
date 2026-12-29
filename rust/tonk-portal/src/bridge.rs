@@ -635,11 +635,7 @@ fn find_relative_imports(src: &str) -> Vec<String> {
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 async fn fetch_tonk_code_bundles() -> Vec<(String, String)> {
     // Entry points with stable (unhashed) names served at `/tonk-code/`.
-    fetch_bundle_graph(
-        "/tonk-code",
-        &["tonk-code.js", "tonk-code-lang-dialog.js"],
-    )
-    .await
+    fetch_bundle_graph("/tonk-code", &["tonk-code.js", "tonk-code-lang-dialog.js"]).await
 }
 
 /// Fetch ONLY the `<tonk-prose>` registration shell for the guest boot

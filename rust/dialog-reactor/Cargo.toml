@@ -30,7 +30,6 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tonk-account = { workspace = true }
-tonk-evaluator = { workspace = true }
 tonk-intent = { workspace = true }
 tonk-schema = { workspace = true }
 web-time = { workspace = true }

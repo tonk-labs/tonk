@@ -311,6 +311,13 @@ pub async fn import(
         }
     };
 
+    if let (None, Some(first)) = (&imported.revision, imported.left_out.first()) {
+        let count = imported.left_out.len();
+        return Err(TonkWorkerError::Router(format!(
+            "nothing in the file could be imported; {count} left out, the first: {first}"
+        )));
+    }
+
     // Announce the moved head on the branch channel so subscribed
     // UIs refresh their revision/sync badges, the same as
     // `evaluate`. The reactor already re-polled SSE subscriptions.

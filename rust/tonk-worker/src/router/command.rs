@@ -2229,18 +2229,16 @@ pub(crate) mod tests {
                 &tonk,
                 &key,
                 "main",
-                "xyz.test.seed:\n  this: id:seeded\n  body: ?body\n".to_owned(),
+                "(concept :seed/body :the xyz.test.seed/body :as text)
+(select (id:seeded :seed/body ?body))"
+                    .to_owned(),
                 false,
             )
             .await
             .unwrap();
-            let body = response.matches_after[0].results[0]
-                .fields
-                .get("body")
-                .cloned();
             assert_eq!(
-                body,
-                Some(serde_json::Value::String("hello from a seed\n".to_owned())),
+                response.matches_after[1].results[0].text,
+                "(id:seeded :seed/body \"hello from a seed\n\")",
                 "the seed's included text must be in the new space"
             );
         }

@@ -10,6 +10,7 @@ description = "<tonk-display> custom element — renders a single entity using a
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+dialog-corpus = { workspace = true }
 custom-elements = { workspace = true }
 indexmap = { workspace = true }
 ipld-core = { workspace = true }
@@ -21,7 +22,6 @@ serde_json = { workspace = true }
 serde_ipld_dagjson = { workspace = true }
 tonk-common = { workspace = true }
 tonk-host = { workspace = true }
-tonk-notation = { workspace = true }
 tonk-schema = { workspace = true }
 tonk-template = { workspace = true }
 wasm-bindgen = { workspace = true }

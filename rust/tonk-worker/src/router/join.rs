@@ -4216,12 +4216,10 @@ name!:
 "#;
         {
             let guard = state.read().await;
-            crate::router::evaluate::evaluate_body(
+            crate::router::evaluate::seed_on_branch(
                 &guard,
-                &repo,
-                "main",
+                guard.reactor.repository(&repo).branch("main"),
                 SPACE_MODEL.to_owned(),
-                true,
             )
             .await
             .expect("the space model commits");

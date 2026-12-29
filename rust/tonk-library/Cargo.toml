@@ -7,10 +7,8 @@ license.workspace = true
 edition.workspace = true
 
 [dependencies]
-tonk-notation = { workspace = true }
 
 [build-dependencies]
-tonk-notation = { workspace = true }
 
 [dev-dependencies]
 dialog-common = { workspace = true, features = ["helpers"] }

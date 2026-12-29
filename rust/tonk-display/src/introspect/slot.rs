@@ -284,8 +284,8 @@ impl Field {
     /// the type by the anchor the notation writes it with.
     pub fn signature(&self) -> String {
         let mut out = match self.value_type.as_deref() {
-            Some(wire) => tonk_notation::ValueType::from_wire(wire)
-                .map(|kind| kind.anchor().to_owned())
+            Some(wire) => dialog_corpus::ValueDataType::named(wire)
+                .map(tonk_schema::value_type::spelled)
                 .unwrap_or_else(|| wire.to_owned()),
             None => "?".to_owned(),
         };
@@ -348,10 +348,7 @@ pub fn declared_fields(descriptor_json: &str) -> Vec<Field> {
                 attribute: text("the"),
                 value_type: text("as"),
                 cardinality: text("pick")
-                    .map(|pick| match tonk_notation::Pick::from_wire(&pick) {
-                        Some(pick) => pick.anchor().to_owned(),
-                        None => pick,
-                    })
+                    .map(|pick| pick.strip_suffix(':').unwrap_or(&pick).to_owned())
                     .or_else(|| text("cardinality")),
                 optional,
             });
