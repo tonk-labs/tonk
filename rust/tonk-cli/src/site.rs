@@ -34,81 +34,46 @@ use tonk_account::prefix::{
     SPACE_ROOT_SITE_PREFIX, space_root_site, validate_prefix as verify_prefix,
 };
 
-/// The standard-library notation document seeded into a freshly
-/// created repository: the built-in concepts, views, commands, and
-/// rules. Embedded at compile time (`include_str!`, not a runtime
-/// file read) so it travels with the binary and with test archives.
-/// This is the same `core.yaml` the worker fetches and lowers at
-/// repository creation.
-const STANDARD_LIBRARY: &str = include_str!("../../tonk-core/assets/library/core.yaml");
+/// The standard library seeded into a freshly created repository, by the
+/// names of its files: the built-in concepts, commands and rules, and then
+/// the views. Embedded at compile time so it travels with the binary and with
+/// test archives. The worker seeds the same.
+const STANDARD_LIBRARY: [(&str, &str); 2] = [
+    (
+        "core.clj",
+        include_str!("../../tonk-core/assets/library/core.clj"),
+    ),
+    (
+        "views.clj",
+        include_str!("../../tonk-core/assets/library/views.clj"),
+    ),
+];
 
-/// Whether the seeded standard library declares a concept (or a
-/// command, its transient sibling) called `name`.
+/// Whether the seeded standard library declares a concept called `name`.
 ///
 /// Live schema enumeration also sees these runtime concepts, and on a
 /// fresh space they outnumber the author's own by forty to one.
 /// Agent-facing listings use this to keep the application vocabulary
 /// short — see [`crate::schema::is_system_concept`].
-///
-/// Only `concept!:` and `command!:` anchors count. The library also
-/// anchors attributes, views, and routes, but those live in a
-/// different namespace: a concept named after one of them is the
-/// author's, not the library's.
 pub(crate) fn standard_library_declares_concept(name: &str) -> bool {
     STANDARD_LIBRARY_CONCEPTS.contains(name)
 }
 
-/// Every concept and command anchor the library declares, scanned
-/// once. See [`STANDARD_LIBRARY_PINS`] for why these are sets and not
-/// a scan per lookup.
+/// Every concept the library declares, scanned once: a listing asks for each
+/// concept of the branch.
 static STANDARD_LIBRARY_CONCEPTS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     STANDARD_LIBRARY
-        .lines()
+        .iter()
+        .flat_map(|(_, text)| text.lines())
         .filter_map(declared_concept)
         .collect()
 });
 
-/// The concept (or command) anchor declared on one standard-library
-/// line. `None` for every other line.
+/// The concept declared on one line of the library. `None` for every other
+/// line.
 fn declared_concept(line: &str) -> Option<&str> {
-    let anchor = line
-        .strip_prefix("concept!: &")
-        .or_else(|| line.strip_prefix("command!: &"))?;
-    anchor
-        .split_ascii_whitespace()
-        .next()
-        .map(|anchor| anchor.trim_end_matches(':'))
-}
-
-/// Whether the seeded standard library pins `uri` as the `this:` of
-/// one of its own declarations.
-///
-/// Every library declaration that matters here — its views above all —
-/// carries an explicit `this:`, so the set of pinned URIs is exactly
-/// the set of entities the library seeded. Listings of branch data
-/// (`tonk view`) use it to tell the library's twenty-five views
-/// from the author's own.
-///
-/// Query variables (`this: ?this`, inside the library's rules) are not
-/// entities and never match a claim's subject, so they are skipped.
-pub(crate) fn standard_library_pins_entity(uri: &str) -> bool {
-    STANDARD_LIBRARY_PINS.contains(uri)
-}
-
-/// Every entity the library pins, scanned once.
-///
-/// The listing that calls this asks per claim row and per renderable
-/// attribute, so a scan per lookup would walk the whole embedded
-/// document a few thousand times to list a handful of views.
-static STANDARD_LIBRARY_PINS: LazyLock<HashSet<&'static str>> =
-    LazyLock::new(|| STANDARD_LIBRARY.lines().filter_map(pinned_entity).collect());
-
-/// The `this:` value declared on one standard-library line, at any
-/// indentation. `None` for every other line, and for the query
-/// variables the library's rule bodies bind.
-fn pinned_entity(line: &str) -> Option<&str> {
-    let value = line.trim_start().strip_prefix("this:")?.trim();
-    (!value.is_empty() && !value.starts_with('?')).then_some(value)
+    let name = line.strip_prefix("(concept :")?;
+    name.split_ascii_whitespace().next()
 }
 
 /// Name of the dialog repository tonk uses inside `.tonk/`.
@@ -346,8 +311,7 @@ impl TonkSite {
         };
 
         // Seed the standard library into a freshly-created repo, the
-        // same way the worker does at repository creation (it fetches
-        // and lowers `/library/core.yaml`). Without this, a tonk-only
+        // same way the worker does at repository creation. Without this, a tonk-only
         // repo lacks the built-in concepts (`tonk:view`, etc.) that
         // `tonk render` / `<tonk-display>` resolve against.
         if fresh {
@@ -357,15 +321,10 @@ impl TonkSite {
         Ok(site)
     }
 
-    /// Lower the standard library (`tonk-core/assets/library/core.yaml`)
-    /// into the main branch via the evaluate pipeline, committing the
-    /// built-in concepts/views/rules in one pass.
+    /// Run the standard library against the main branch, as one commit.
     async fn seed_standard_library(&self) -> Result<()> {
-        crate::eval::run_against_site(
-            self,
-            crate::eval::Source::Library(STANDARD_LIBRARY.to_string()),
-            crate::eval::Options::default(),
-        )
+        let library = STANDARD_LIBRARY.map(|(name, text)| crate::eval::Source::Library(name, text));
+        crate::eval::run_documents(self, library.into(), crate::eval::Options::default())
         .await
         .map(|_| ())
         .map_err(|e| anyhow::anyhow!("failed to seed standard library: {e}"))

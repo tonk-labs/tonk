@@ -9,7 +9,9 @@ use serde::Serialize;
 
 use crate::auto_sync;
 use crate::eval::{self, Options, Source};
-use crate::schema;
+use crate::output::instances;
+use crate::schema::{self, Schema};
+use crate::shape::quote;
 use crate::site::TonkSite;
 
 /// Pinned standard-library concept carrying the Markdown claim.
@@ -25,20 +27,13 @@ pub const SOURCE: &str = "dialog-claim";
 /// instruction budget.
 pub const MAX_MARKDOWN_BYTES: usize = 32 * 1024;
 
-const SCHEMA_DOCUMENT: &str = r#"attribute!: &tonk/agents-markdown
-  the: xyz.tonk.repo/agents
-  description: >
-    Markdown working context for agents using this repository.
-    Keep durable concepts, workflows, decisions, and recurring pitfalls here;
-    omit credentials, invite links, transient status, and one-off completions.
-  as: text
-
-concept!: &tonk/agents
-  this: tonk:agents
-  description: AGENTS.md context attached to the repository subject DID.
-  with:
-    markdown: tonk/agents-markdown
-"#;
+const SCHEMA_DOCUMENT: &str = "\
+(concept :repo/agents :the xyz.tonk.repo/agents :as text)
+(concept :tonk/agents :the xyz.tonk/agents :as {:markdown text}
+  @description \"AGENTS.md context attached to the repository subject DID.\")
+(rule (deduce (?this :tonk/agents {:markdown ?markdown}))
+  (?this :repo/agents ?markdown))
+";
 
 /// Current agent context for one space.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -76,7 +71,7 @@ pub async fn get(site: &TonkSite) -> Result<Option<SpaceAgents>> {
 /// Read the claim when the caller already knows the concept is declared.
 pub(crate) async fn get_declared(site: &TonkSite) -> Result<Option<SpaceAgents>> {
     let entity = site.repository.did().to_string();
-    let doc = format!("{CONCEPT_NAME}:\n  this: {entity}\n  markdown: ?markdown\n");
+    let doc = format!("(select ({entity} :{CONCEPT_NAME} {{:markdown ?markdown}}))");
     let outcome = eval::run_against_site(site, Source::Inline(doc), Options::default())
         .await
         .context("query space AGENTS.md claim")?;
@@ -86,22 +81,13 @@ pub(crate) async fn get_declared(site: &TonkSite) -> Result<Option<SpaceAgents>>
         .as_ref()
         .map(|revision| revision.tree.to_string())
         .ok_or_else(|| anyhow!("space AGENTS.md query returned no branch revision"))?;
-    let Some(row) = outcome
-        .response
-        .matches_after
-        .iter()
-        .find(|block| block.label == CONCEPT_NAME)
-        .and_then(|block| block.results.first())
-    else {
+    let shape = Schema::read(site).await?.find(CONCEPT_NAME)?;
+    let shape = shape.context("the concept of AGENTS.md went away")?.shape;
+    let found = instances(&shape, &outcome.response.matches_after)?;
+    let Some(found) = found.into_iter().next() else {
         return Ok(None);
     };
-    if row.this != entity {
-        return Err(anyhow!(
-            "space AGENTS.md resolved on {}, expected repository subject {entity}",
-            row.this
-        ));
-    }
-    let markdown = row
+    let markdown = found
         .fields
         .get("markdown")
         .and_then(|value| value.as_str())
@@ -145,13 +131,9 @@ pub async fn set(
         SCHEMA_DOCUMENT
     };
     let entity = site.repository.did();
-    let encoded = serde_json::to_string(markdown).context("encode AGENTS.md Markdown")?;
     let doc = format!(
-        r#"{schema_document}
-tonk/agents!:
-  this: {entity}
-  markdown: {encoded}
-"#
+        "{schema_document}(assert ({entity} :repo/agents {}))\n",
+        quote(markdown)
     );
     let outcome = auto_sync::run_eval(site, Source::Inline(doc), write.eval(), write.sync())
         .await

@@ -2,16 +2,14 @@
 //! `bin/tonk.rs` handlers call. Each returns rendered stdout; the
 //! binary maps errors to exit codes.
 
-use crate::authoring::{
-    AuthoringError, ElementParts, ViewKind, build_concept_decl, build_element_decl,
-    build_home_recipe, build_view_decl, lint_view_template, parse_attr_spec,
-};
+use crate::authoring::{self, AuthoringError, ViewKind, check_element, parse_attr_spec};
 use crate::auto_sync;
-use crate::data::{build_assert, build_retract, build_supersede};
 use crate::eval::{self, Options, Source};
-use crate::output::Format;
-use crate::schema;
+use crate::output::{Format, Instance, instances, render_instances};
+use crate::schema::{self, ConceptInfo, Schema};
+use crate::shape::{self, Shape, ShapeError, Texts};
 use crate::site::TonkSite;
+use crate::views;
 
 pub mod flags;
 mod receipt;
@@ -107,9 +105,12 @@ pub enum DataOpError {
     /// the entity — clap's own message points at the wrong fix.
     #[error("{}\nto update an existing instance, pass the entity before the flags: tonk assert <concept> <entity> --<field> <value>", strip_clap_error_header(.0))]
     MissingRequired(clap::Error),
-    /// A field/value error from the notation builders.
+    /// A name, a field or a value that the concept can't take.
     #[error(transparent)]
-    Data(#[from] crate::data::DataError),
+    Shape(#[from] ShapeError),
+    /// A `--where` that isn't a field and a value.
+    #[error("invalid filter '{0}'; expected FIELD=VALUE")]
+    BadFilter(String),
     /// A `--field` flag on `concept add` failed to parse (malformed
     /// spec, unknown type, or bad cardinality).
     #[error(transparent)]
@@ -185,7 +186,8 @@ impl crate::Coded for DataOpError {
             | DataOpError::Read(_) => crate::ExitCode::IoError,
             // A bad field/value, or a rejected flag parse, is an
             // analysis-level rejection, not an I/O failure.
-            DataOpError::Data(_)
+            DataOpError::Shape(_)
+            | DataOpError::BadFilter(_)
             | DataOpError::Flags(_)
             | DataOpError::NoFields
             | DataOpError::MissingRequired(_)
@@ -202,25 +204,18 @@ impl crate::Coded for DataOpError {
 pub async fn require_concept(
     site: &TonkSite,
     concept: &str,
-) -> Result<schema::ConceptInfo, DataOpError> {
-    match schema::find_concept(site, concept)
+) -> Result<ConceptInfo, DataOpError> {
+    let schema = Schema::read(site)
         .await
-        .map_err(|e| DataOpError::Io(e.to_string()))?
-    {
-        Some(info) => Ok(info),
-        None => {
-            let known = schema::list_concepts(site)
-                .await
-                .map_err(|e| DataOpError::Io(e.to_string()))?
-                .into_iter()
-                .map(|c| c.name)
-                .collect();
-            Err(DataOpError::NoConcept {
-                name: concept.to_string(),
-                known,
-            })
-        }
+        .map_err(|e| DataOpError::Io(e.to_string()))?;
+    if let Some(info) = schema.find(concept)? {
+        return Ok(info);
     }
+    let known = schema.list().into_iter().map(|known| known.shape.name);
+    Err(DataOpError::NoConcept {
+        name: concept.to_string(),
+        known: known.filter(|name| !schema::is_system_concept(name)).collect(),
+    })
 }
 
 /// Render one concept's schema subset — same notation as bare
@@ -228,47 +223,27 @@ pub async fn require_concept(
 /// The human field/type table this replaces lives in
 /// `tonk assert <concept> --help`, where the flags are.
 pub async fn schema_subset(site: &TonkSite, concept: &str) -> Result<String, DataOpError> {
-    require_concept(site, concept).await?;
-    match schema::render_one(site, concept).await {
-        Ok(Some(text)) => Ok(text),
-        Ok(None) => Err(DataOpError::Io(format!(
-            "concept '{concept}' vanished between lookup and render"
-        ))),
-        Err(e) => Err(DataOpError::Io(e.to_string())),
-    }
+    let info = require_concept(site, concept).await?;
+    schema::render_one(site, &info)
+        .await
+        .map_err(|error| DataOpError::Io(error.to_string()))
 }
 
-/// Build a query-notation document that binds every field of
-/// `concept`'s descriptor: `this: ?e` (or `this: <entity>` when a
-/// specific instance is requested) followed by one `<field>:
-/// ?<field>` line per field. No `!` head, so evaluating the
-/// document is a pure query — nothing commits.
-fn query_doc(
-    descriptor: &dialog_query::ConceptDescriptor,
-    concept: &str,
-    entity: Option<&str>,
-) -> String {
-    let mut doc = format!("{concept}:\n");
-    match entity {
-        Some(e) => doc.push_str(&format!("  this: {}\n", tonk_notation::spell_uri(e))),
-        None => doc.push_str("  this: ?e\n"),
-    }
-    for (field, _) in descriptor.with().iter() {
-        doc.push_str(&format!("  {field}: ?{field}\n"));
-    }
-    doc
-}
-
-/// Run a read-only query and return only current instances.
+/// The instances `doc`, a question of `shape`, finds.
 async fn run_read(
     site: &TonkSite,
     doc: String,
-    concept: &str,
-    json: bool,
-) -> Result<String, DataOpError> {
+    shape: &Shape,
+) -> Result<Vec<Instance>, DataOpError> {
     let outcome = eval::run_against_site(site, Source::Inline(doc), Options::default()).await?;
+    instances(shape, &outcome.response.matches_after)
+        .map_err(|error| DataOpError::Read(error.to_string()))
+}
+
+/// `found` as the verb prints it.
+fn printed(found: &[Instance], json: bool, concept: &str) -> Result<String, DataOpError> {
     let format = if json { Format::Json } else { Format::Notation };
-    crate::output::render_results(&outcome.response, format, concept)
+    render_instances(found, format, concept)
         .map_err(|error| DataOpError::Io(format!("output rendering failed: {error}")))
 }
 
@@ -287,44 +262,16 @@ pub async fn query_filtered(
     filters: &[String],
 ) -> Result<String, DataOpError> {
     let info = require_concept(site, concept).await?;
-    run_read(
-        site,
-        crate::data::build_query(&info.descriptor, concept, None, filters)?,
-        concept,
-        json,
-    )
-    .await
-}
-
-/// True iff `entity` currently matches `concept` — every `with:`
-/// field bound, the same completeness [`get`] requires. A partial
-/// instance (a field retracted) does not count; repairing one is
-/// `tonk eval` territory.
-async fn instance_exists(
-    site: &TonkSite,
-    descriptor: &dialog_query::ConceptDescriptor,
-    concept: &str,
-    entity: &str,
-) -> Result<bool, DataOpError> {
-    let doc = query_doc(descriptor, concept, Some(entity));
-    let outcome = match eval::run_against_site(site, Source::Inline(doc), Options::default()).await
-    {
-        Ok(outcome) => outcome,
-        // `entity` is the only untrusted input in this document, so
-        // any analyzer rejection of it (most commonly `this:` naming
-        // a bookmark that was never declared — `UnknownNameReference`)
-        // means the same thing a query with no results would: there's
-        // no instance there. Any other failure (I/O, commit) still
-        // propagates.
-        Err(eval::EvalError::Analyze(_)) => return Ok(false),
-        Err(e) => return Err(e.into()),
-    };
-    Ok(outcome
-        .response
-        .matches_after
-        .iter()
-        .find(|block| block.label == concept)
-        .is_some_and(|block| !block.results.is_empty()))
+    let mut pairs = Vec::new();
+    for filter in filters {
+        let (field, value) = filter
+            .split_once('=')
+            .filter(|(field, _)| !field.is_empty())
+            .ok_or_else(|| DataOpError::BadFilter(filter.clone()))?;
+        pairs.push((field.to_string(), value.to_string()));
+    }
+    let found = run_read(site, info.shape.query(None, &pairs)?, &info.shape).await?;
+    printed(&found, json, concept)
 }
 
 /// Fetch a single instance of `concept` by `entity`, with every
@@ -337,13 +284,8 @@ pub async fn get(
     json: bool,
 ) -> Result<String, DataOpError> {
     let info = require_concept(site, concept).await?;
-    run_read(
-        site,
-        query_doc(&info.descriptor, concept, Some(entity)),
-        concept,
-        json,
-    )
-    .await
+    let found = run_read(site, info.shape.query(Some(entity), &[])?, &info.shape).await?;
+    printed(&found, json, concept)
 }
 
 /// Assert claims against `concept` — dialog's one write operation.
@@ -352,7 +294,7 @@ pub async fn get(
 /// clap's required-argument check before anything is built. With
 /// `entity: Some(_)`, asserts superseding claims on that entity:
 /// every field is optional, but the entity must already match the
-/// concept ([`instance_exists`]) — checked first, so a bad entity
+/// concept — checked first, so a bad entity
 /// surfaces as [`DataOpError::NoInstance`] instead of silently
 /// minting a partial orphan. Only once that holds does at least
 /// one field need to be supplied, or the call is rejected as
@@ -381,7 +323,7 @@ pub async fn assert_op(
 ) -> Result<String, DataOpError> {
     let info = require_concept(site, concept).await?;
     let all_required = entity.is_none();
-    let parsed = match flags::parse_field_flags(&info.descriptor, concept, argv, all_required) {
+    let parsed = match flags::parse_field_flags(&info, concept, argv, all_required) {
         Ok(parsed) => parsed,
         Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelp => return Ok(e.to_string()),
         Err(e) if all_required && e.kind() == clap::error::ErrorKind::MissingRequiredArgument => {
@@ -390,20 +332,24 @@ pub async fn assert_op(
         Err(e) => return Err(DataOpError::Flags(e)),
     };
     let (pairs, write) = (parsed.pairs, parsed.write);
-    let doc = if let Some(entity) = entity {
-        if !instance_exists(site, &info.descriptor, concept, entity).await? {
-            return Err(DataOpError::NoInstance {
-                concept: concept.into(),
-                entity: entity.into(),
-            });
+    let shape = &info.shape;
+    let entity = match entity {
+        Some(entity) => {
+            let found = run_read(site, shape.query(Some(entity), &[])?, shape).await?;
+            if found.is_empty() {
+                return Err(DataOpError::NoInstance {
+                    concept: concept.into(),
+                    entity: entity.into(),
+                });
+            }
+            if pairs.is_empty() {
+                return Err(DataOpError::NoFields);
+            }
+            entity.to_string()
         }
-        if pairs.is_empty() {
-            return Err(DataOpError::NoFields);
-        }
-        build_supersede(&info.descriptor, concept, entity, &pairs)?
-    } else {
-        build_assert(&info.descriptor, concept, &pairs)?
+        None => shape.mint(&pairs)?,
     };
+    let doc = shape.assert(&entity, &pairs)?;
     if write.notation {
         return Ok(doc);
     }
@@ -413,9 +359,10 @@ pub async fn assert_op(
     receipt::render(
         site,
         receipt::Request {
-            descriptor: &info.descriptor,
+            shape,
             concept,
-            entity,
+            entity: &entity,
+            new: all_required,
             pairs: &pairs,
             write,
             json: parsed.json,
@@ -429,10 +376,9 @@ pub async fn assert_op(
 /// Retract one field, or the whole instance, from `entity`. A
 /// retraction is itself an assertion — a claim invalidating an old
 /// one — not a deletion. With `field: Some(f)`, retracts `f`
-/// (validated against `concept`'s descriptor first, enumerating the
-/// valid fields on a miss); on a many-cardinality field this
-/// retracts every value. With `field: None`, retracts the whole
-/// instance ([`build_retract`]'s `..: _` form).
+/// (validated against `concept`'s fields first, enumerating the
+/// valid ones on a miss); on a field of many values this retracts
+/// every one. With `field: None`, retracts them all.
 ///
 /// Commits sync to the upstream like `tonk eval` (pull-before /
 /// push-after; `TONK_NO_SYNC` opts out).
@@ -444,23 +390,7 @@ pub async fn retract(
     write: WriteOptions,
 ) -> Result<String, DataOpError> {
     let info = require_concept(site, concept).await?;
-    if let Some(f) = field {
-        let valid: Vec<String> = info
-            .descriptor
-            .with()
-            .iter()
-            .map(|(name, _)| name.to_string())
-            .collect();
-        if !valid.iter().any(|v| v == f) {
-            return Err(crate::data::DataError::UnknownField {
-                concept: concept.to_string(),
-                field: f.to_string(),
-                valid,
-            }
-            .into());
-        }
-    }
-    let doc = build_retract(concept, entity, field);
+    let doc = info.shape.retract(entity, field)?;
     if write.notation {
         return Ok(doc);
     }
@@ -475,12 +405,10 @@ pub async fn retract(
 
 /// Author a new concept: parse every raw `--field field:type:card`
 /// flag ([`parse_attr_spec`]), reject a name already on the branch
-/// ([`DataOpError::ConceptExists`]), then build and commit the
-/// anchored `concept!:`/`attribute!:` declaration
-/// ([`build_concept_decl`]) via the same auto-sync pattern as
-/// `assert_op`/`retract`. The concept and its fields resolve by
-/// name immediately afterward — `tonk assert <name> --help` shows
-/// the typed flags.
+/// ([`DataOpError::ConceptExists`]), then declare it ([`shape::declare`])
+/// via the same auto-sync pattern as `assert_op`/`retract`. The concept and
+/// its fields resolve by name immediately afterward — `tonk assert <name>
+/// --help` shows the typed flags.
 pub async fn concept_add(
     site: &TonkSite,
     name: &str,
@@ -492,16 +420,18 @@ pub async fn concept_add(
         .iter()
         .map(|raw| parse_attr_spec(raw))
         .collect::<Result<Vec<_>, _>>()?;
-    if schema::find_concept(site, name)
+    let doc = shape::declare(name, description, &attrs)?;
+    let held = Schema::read(site)
         .await
-        .map_err(|e| DataOpError::Io(e.to_string()))?
-        .is_some()
-    {
-        return Err(DataOpError::ConceptExists {
-            name: name.to_string(),
-        });
+        .map_err(|e| DataOpError::Io(e.to_string()))?;
+    // Neither its name nor that of a field may be taken: a name stands for
+    // one relation, and every use of one given two is refused.
+    if held.find(name)?.is_some() {
+        return Err(DataOpError::ConceptExists { name: name.into() });
     }
-    let doc = build_concept_decl(name, description, &attrs);
+    if let Some(taken) = held.taken_by(&doc) {
+        return Err(DataOpError::ConceptExists { name: taken });
+    }
     if write.notation {
         return Ok(doc);
     }
@@ -517,61 +447,61 @@ pub async fn concept_add(
     ))
 }
 
-/// Resolve a published bookmark name (`name!: {this: id:<name>, entity:
-/// …}`) to the entity it currently points at, or `None` if the name
-/// was never published. Pure query — nothing commits. Always re-reads
-/// the branch rather than trusting an assertion's own echoed matches,
-/// because a `name!:` assertion can print a stale pre-commit echo.
-async fn resolve_name(site: &TonkSite, name: &str) -> Result<Option<String>, DataOpError> {
-    let doc = format!("name:\n  this: id:{name}\n  entity: ?e\n");
-    let outcome = eval::run_against_site(site, Source::Inline(doc), Options::default()).await?;
-    Ok(outcome
-        .response
-        .matches_after
-        .iter()
-        .find(|block| block.label == "name")
-        .and_then(|block| block.results.first())
-        .and_then(|row| row.fields.get("entity"))
-        .and_then(|value| value.as_str())
-        .map(str::to_owned))
+/// Whether the name a space opens by, `tonk/space`, refers to nothing yet or
+/// to the page a new space shows. `tonk view add` gives such a space a home,
+/// and leaves one that somebody set.
+async fn home_is_unset(site: &TonkSite) -> Result<bool, DataOpError> {
+    let home = views::entity_for_name(site, "tonk/space")
+        .await
+        .map_err(|error| DataOpError::Read(error.to_string()))?;
+    Ok(home.is_none_or(|home| home.as_str() == "xyz.tonk/blank:"))
 }
 
-/// True when the `tonk/space` alias is either unpublished or still
-/// pointing at the fresh-repo default (`tonk:blank`) — the two cases
-/// where `tonk view add`'s auto-surface is safe to repoint the home
-/// without clobbering something a human explicitly set.
-async fn home_is_unset(site: &TonkSite) -> Result<bool, DataOpError> {
-    let Some(space) = resolve_name(site, "tonk/space").await? else {
-        return Ok(true);
-    };
-    // The alias value renders as whatever shape the claim stored: on a
-    // fresh repo the core.yaml seed stores the `tonk:blank` symbol
-    // itself, so match the literal first; a claim that stored the
-    // resolved entity instead is covered by comparing against
-    // `tonk:blank`'s own name-table resolution.
-    if space == "tonk:blank" {
-        return Ok(true);
+/// The document that makes `models` the home, in place of the one there is.
+pub(crate) async fn home_document(
+    site: &TonkSite,
+    schema: &Schema,
+    models: &[String],
+) -> Result<String, DataOpError> {
+    let mut pages = Vec::new();
+    for model in models {
+        let Some(info) = schema.find(model)? else {
+            let known = schema.list().into_iter().map(|known| known.shape.name);
+            return Err(DataOpError::NoConcept {
+                name: model.clone(),
+                known: known.filter(|name| !schema::is_system_concept(name)).collect(),
+            });
+        };
+        pages.push((model.as_str(), info.shape.full));
     }
-    let blank = resolve_name(site, "tonk:blank").await?;
-    Ok(blank.as_deref() == Some(space.as_str()))
+    let pages: Vec<(&str, &str)> = pages.iter().map(|(name, full)| (*name, &**full)).collect();
+    let before = drawn_by(site, authoring::SPACE_HOME_VIEW).await?;
+    Ok(authoring::home(&pages, &before))
+}
+
+/// The rules that draw the view `relation` now, for a document that draws it
+/// another way to uninstall.
+async fn drawn_by(site: &TonkSite, relation: &str) -> Result<Vec<String>, DataOpError> {
+    let rules = views::rules_of(site, relation)
+        .await
+        .map_err(|error| DataOpError::Read(error.to_string()))?;
+    Ok(rules.iter().map(ToString::to_string).collect())
 }
 
 /// Put one or more concepts' directories on the space home: validate
 /// every model exists first ([`require_concept`], so a typo'd name
 /// fails before anything is asserted), then author and commit the
-/// verified origin-keyed root-concept recipe
-/// ([`build_home_recipe`]) that re-points the `tonk/space` alias.
-/// Cardinality-one — safe to re-run; each call replaces the home
-/// wholesale.
+/// page ([`authoring::home`]) the name `tonk/space` then refers to. Safe to
+/// re-run; each call replaces the home wholesale.
 pub async fn home(
     site: &TonkSite,
     models: &[String],
     write: WriteOptions,
 ) -> Result<String, DataOpError> {
-    for model in models {
-        require_concept(site, model).await?;
-    }
-    let doc = build_home_recipe(models);
+    let schema = Schema::read(site)
+        .await
+        .map_err(|e| DataOpError::Io(e.to_string()))?;
+    let doc = home_document(site, &schema, models).await?;
     if write.notation {
         return Ok(doc);
     }
@@ -585,14 +515,12 @@ pub async fn home(
     ))
 }
 
-/// Author a declarative view for `concept`: a `view!:` writing
-/// `template` under the kind's facet of the model's `show`
-/// dictionary (cardinality one per entry, so re-authoring the same
-/// facet supersedes rather than duplicates). When the space home is
-/// unset (a fresh repo still showing `tonk:blank`, or nothing
-/// published at all), the concept is auto-surfaced onto the home via
-/// [`home`] so an agent's first view build actually lands somewhere
-/// visible; an explicitly-set home is left alone.
+/// Draw `concept`: `template` is a form of markup, `[:li ?title]`, whose
+/// `?name`s are the fields of those names. It takes the place of the view of
+/// that kind there was. When the space home is unset (a fresh repo still
+/// showing the blank page, or nothing published at all), the concept is
+/// auto-surfaced onto the home so an agent's first view build actually lands
+/// somewhere visible; an explicitly-set home is left alone.
 pub async fn view_add(
     site: &TonkSite,
     model: &str,
@@ -605,19 +533,18 @@ pub async fn view_add(
     if template.trim().is_empty() {
         return Err(AuthoringError::EmptyTemplate.into());
     }
-    let fields: Vec<String> = info
-        .descriptor
-        .with()
-        .iter()
-        .map(|(field, _)| field.to_string())
-        .collect();
-    let lint = lint_view_template(template, &fields);
     let auto_surface = !set_home && kind.can_auto_surface() && home_is_unset(site).await?;
     let surface_home = set_home || auto_surface;
-    let mut doc = build_view_decl(kind, model, template);
+    let mut doc = String::new();
+    for rule in drawn_by(site, &info.shape.drawn(kind.facet())).await? {
+        doc.push_str(&format!("(uninstall {rule})\n"));
+    }
+    doc.push_str(&info.shape.view(kind.facet(), template)?);
     if surface_home {
-        doc.push('\n');
-        doc.push_str(&build_home_recipe(&[model.to_string()]));
+        let schema = Schema::read(site)
+            .await
+            .map_err(|e| DataOpError::Io(e.to_string()))?;
+        doc.push_str(&home_document(site, &schema, &[model.to_string()]).await?);
     }
     if write.notation {
         return Ok(doc);
@@ -631,9 +558,6 @@ pub async fn view_add(
             kind.facet()
         ))
     );
-    for warning in &lint {
-        out.push_str(&format!("warning: {warning}\n"));
-    }
     out.push_str(&outcome.stdout);
     if surface_home {
         let did = site.repository.did();
@@ -647,51 +571,22 @@ pub async fn view_add(
     Ok(out)
 }
 
-/// Author a custom element: an `element!: &<tag>` describing itself as
-/// `description` and carrying `methods` and `attributes`.
+/// Author a custom element, described as `description`, with the texts
+/// `authored`.
 ///
-/// The body derives the entity, `description` and methods alike, so
-/// the value this mints IS this exact element. Two consequences:
-///
-/// - Two tags with different methods derive different entities, and a
-///   tag re-authored with different methods derives a new one. The
-///   anchor repoints, and every live instance follows.
-/// - A body is the whole element, never a patch. So `methods` and
-///   `attributes` are each MERGED over whatever the tag currently
-///   resolves to before the notation is built: authoring `connected`
-///   alone on an existing tag still carries `disconnected` forward
-///   rather than dropping it, and leaves its defaults alone.
-///
-/// Authors writing notation by hand keep the finer-grained road —
-/// `element!: this: <entity>` with one `method:` entry supersedes just
-/// that fact, since naming the entity means nothing has to be derived.
-/// The CLI cannot take it: it works in tags, and a tag is a name, not
-/// an entity.
-///
-/// The anchor publishes `id:<tag>`, which is how the browser finds the
-/// definition — by name, on first sight of the tag, never ahead of
-/// time.
+/// Each text is a fact of its own on the element's entity, so authoring
+/// `connected` alone on a tag that has a `disconnected` leaves that one. The
+/// tag is a name that refers to the entity, which is how the browser finds
+/// the definition, on first sight of the tag.
 pub async fn element_add(
     site: &TonkSite,
     tag: &str,
     description: &str,
-    authored: &ElementParts<'_>,
+    authored: Texts<'_>,
     write: WriteOptions,
 ) -> Result<String, DataOpError> {
-    let merged = carry_forward(site, tag, "method", authored.methods).await?;
-    let attributes = carry_forward(site, tag, "attribute", authored.attributes).await?;
-    let getters = carry_forward(site, tag, "getter", authored.getters).await?;
-    let setters = carry_forward(site, tag, "setter", authored.setters).await?;
-    let doc = build_element_decl(
-        tag,
-        description,
-        &ElementParts {
-            methods: &merged,
-            attributes: &attributes,
-            getters: &getters,
-            setters: &setters,
-        },
-    )?;
+    check_element(tag, description, &authored)?;
+    let doc = shape::element(tag, Some(description), authored);
     if write.notation {
         return Ok(doc);
     }
@@ -702,19 +597,13 @@ pub async fn element_add(
         .iter()
         .map(|(key, _)| key.as_str())
         .collect();
-    let carried = merged.len() - named.len();
     let mut out = format!(
         "{}\n",
         write.summarize(format_args!(
-            "authored {n} method{s} on <{tag}>: {list}{also}",
+            "authored {n} method{s} on <{tag}>: {list}",
             n = named.len(),
             s = if named.len() == 1 { "" } else { "s" },
             list = named.join(", "),
-            also = if carried == 0 {
-                String::new()
-            } else {
-                format!(" (carrying {carried} forward)")
-            },
         ))
     );
     out.push_str(&outcome.stdout);
@@ -722,40 +611,6 @@ pub async fn element_add(
         "\nuse it in any view as <{tag}>; the browser resolves it by name on first render\n"
     ));
     Ok(out)
-}
-
-/// `authored` followed by whichever of `tag`'s current `field` entries
-/// it does not replace.
-///
-/// Needed because the entity is derived from the whole body: rebuilding
-/// an element from only the entries being edited would mint a value
-/// that HAS only those, and repointing the tag at it would silently
-/// drop the rest. Reading first makes the CLI's edit additive again.
-///
-/// Authored entries come first, in the order they were typed, so a
-/// `--notation` dry run still reads the way it was asked for and the
-/// carried ones trail behind it.
-///
-/// Resolution goes through the name, so an entity the tag used to point
-/// at contributes nothing — carrying forward means carrying forward
-/// what `<tag>` means now. A tag nobody has defined reads as no
-/// entries, which is how a first authoring works.
-async fn carry_forward(
-    site: &TonkSite,
-    tag: &str,
-    field: &str,
-    authored: &[(String, String)],
-) -> Result<Vec<(String, String)>, DataOpError> {
-    let current = crate::elements::entries_of(site, tag, field)
-        .await
-        .map_err(|e| DataOpError::Read(format!("could not read <{tag}>'s {field}s: {e}")))?;
-    let mut merged: Vec<(String, String)> = authored.to_vec();
-    for (key, value) in current {
-        if !merged.iter().any(|(named, _)| *named == key) {
-            merged.push((key, value));
-        }
-    }
-    Ok(merged)
 }
 
 #[cfg(test)]

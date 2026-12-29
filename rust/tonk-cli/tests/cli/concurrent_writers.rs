@@ -258,7 +258,7 @@ fn it_lands_a_long_eval_against_short_ones_through_the_daemon() {
 fn lands_a_long_eval_against_back_to_back_short_ones(space: Space, notes: usize, writers: usize) {
     let space = Arc::new(space);
     let long: String = (0..notes)
-        .map(|i| format!("note!: &b{i}\n  title: \"big {i}\"\n"))
+        .map(|i| format!("(assert (note:b{i} :note/title \"big {i}\"))"))
         .collect();
     let done = Arc::new(AtomicBool::new(false));
     let short: Vec<_> = (0..writers)

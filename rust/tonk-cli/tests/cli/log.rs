@@ -12,7 +12,7 @@ async fn site_with_an_edited_task() -> Result<TestSite> {
     let test = TestSite::new().await?;
     test.eval_inline(ATTRIBUTE_DECL).await?;
     test.eval_inline(CONCEPT_DECL).await?;
-    test.eval_inline("task!: &t\n  title: \"old\"\n  done: false\n")
+    test.eval_inline("(assert (task:t :task/title \"old\" :task/done false))")
         .await?;
     tonk_cli::data_ops::assert_op(
         &test.site,
@@ -102,7 +102,7 @@ mod when_listing_the_changes_of_a_concept {
     #[dialog_common::test]
     async fn it_narrows_to_one_entity() -> Result<()> {
         let test = site_with_an_edited_task().await?;
-        test.eval_inline("task!: &other\n  title: \"other\"\n  done: true\n")
+        test.eval_inline("(assert (task:other :task/title \"other\" :task/done true))")
             .await?;
         let filter = log::filter_for(&test.site, Some("task"), Some("other"), None).await?;
         let rows = log::changes(&test.site, &filter, 100).await?;

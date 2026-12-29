@@ -45,6 +45,7 @@ dialog-credentials = { workspace = true }
 dialog-csv = { workspace = true }
 dialog-did-web = { workspace = true }
 dialog-effects = { workspace = true }
+dialog-notation = { workspace = true, features = ["repository"] }
 dialog-peer = { workspace = true }
 dialog-query = { workspace = true }
 dialog-reactor = { workspace = true }
@@ -70,7 +71,6 @@ os_info = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_ipld_dagcbor = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
-serde_yaml = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 axum = { workspace = true, features = ["form", "http1", "json", "query", "tokio"] }
@@ -80,12 +80,11 @@ tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "io-s
 tokio-util = { workspace = true }
 tonk-account = { workspace = true }
 tonk-analytics = { workspace = true }
-tonk-evaluator = { workspace = true }
+tonk-document = { workspace = true }
 tonk-identity = { workspace = true }
 zeroize = { workspace = true }
 tonk-invite = { workspace = true }
 tonk-library = { workspace = true }
-tonk-notation = { workspace = true }
 tonk-render = { workspace = true }
 tonk-schema = { workspace = true }
 tonk-template = { workspace = true }

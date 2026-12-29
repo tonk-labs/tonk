@@ -805,7 +805,7 @@ mod when_a_background_pull_runs_beside_writes {
         for round in 0..ROUNDS {
             let outcome = test
                 .eval_inline(&format!(
-                    "task!:\n  title: \"round {round}\"\n  done: false\n"
+                    "(assert (task:one :task/title \"round {round}\" :task/done false))"
                 ))
                 .await?;
             let committed = outcome.response.revision_after.clone();

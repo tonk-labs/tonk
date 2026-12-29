@@ -116,7 +116,7 @@ mod when_reading_instances {
         test.eval_inline(ATTRIBUTE_DECL).await?;
         test.eval_inline(CONCEPT_DECL).await?;
         test.eval_inline(
-            "task!:\n  title: \"alpha\"\n  done: false\ntask!:\n  title: \"beta\"\n  done: false\n",
+            "(assert (task:one :task/title \"alpha\" :task/done false))(assert (task:one :task/title \"beta\" :task/done false))",
         )
         .await?;
         let out = tonk_cli::data_ops::query(&test.site, "task", false).await?;
@@ -132,7 +132,7 @@ mod when_reading_instances {
         let test = TestSite::new().await?;
         test.eval_inline(ATTRIBUTE_DECL).await?;
         test.eval_inline(CONCEPT_DECL).await?;
-        test.eval_inline("task!:\n  title: \"gamma\"\n  done: false\n")
+        test.eval_inline("(assert (task:one :task/title \"gamma\" :task/done false))")
             .await?;
         let out = tonk_cli::data_ops::query(&test.site, "task", true).await?;
         assert!(
@@ -148,7 +148,7 @@ mod when_reading_instances {
         test.eval_inline(ATTRIBUTE_DECL).await?;
         test.eval_inline(CONCEPT_DECL).await?;
         let outcome = test
-            .eval_inline("task!: &t\n  title: \"delta\"\n  done: false\n")
+            .eval_inline("(assert (task:t :task/title \"delta\" :task/done false))")
             .await?;
         let entity = outcome
             .response
@@ -243,7 +243,7 @@ mod when_asserting_a_new_instance {
 
         // The supersede form takes the entity between the concept and
         // the flags, so its usage line has to show that too.
-        test.eval_inline("task!: &chore\n  title: \"Chore\"\n  done: false\n")
+        test.eval_inline("(assert (task:chore :task/title \"Chore\" :task/done false))")
             .await?;
         let supersede = tonk_cli::data_ops::assert_op(&test.site, "task", Some("chore"), &argv)
             .await
@@ -276,7 +276,7 @@ mod when_superseding_and_retracting {
         test.eval_inline(CONCEPT_DECL).await?;
         // Seed a named task `t1` with an anchor so it is addressable
         // by name across separate eval calls.
-        test.eval_inline("task!: &t1\n  title: \"old\"\n  done: false\n")
+        test.eval_inline("(assert (task:t1 :task/title \"old\" :task/done false))")
             .await?;
         let updated = tonk_cli::data_ops::assert_op(
             &test.site,
@@ -301,7 +301,7 @@ mod when_superseding_and_retracting {
         let test = TestSite::new().await?;
         test.eval_inline(ATTRIBUTE_DECL).await?;
         test.eval_inline(CONCEPT_DECL).await?;
-        test.eval_inline("task!: &t1b\n  title: \"old\"\n  done: false\n")
+        test.eval_inline("(assert (task:t1b :task/title \"old\" :task/done false))")
             .await?;
         let err = tonk_cli::data_ops::assert_op(&test.site, "task", Some("t1b"), &[])
             .await
@@ -319,7 +319,7 @@ mod when_superseding_and_retracting {
         let test = TestSite::new().await?;
         test.eval_inline(ATTRIBUTE_DECL).await?;
         test.eval_inline(CONCEPT_DECL).await?;
-        test.eval_inline("task!: &t2\n  title: \"retract-me\"\n  done: false\n")
+        test.eval_inline("(assert (task:t2 :task/title \"retract-me\" :task/done false))")
             .await?;
         tonk_cli::data_ops::retract(&test.site, "task", "t2", Some("title"), Default::default())
             .await?;
@@ -355,7 +355,7 @@ mod when_superseding_and_retracting {
         let test = TestSite::new().await?;
         test.eval_inline(ATTRIBUTE_DECL).await?;
         test.eval_inline(CONCEPT_DECL).await?;
-        test.eval_inline("task!: &t3\n  title: \"gone-entirely\"\n  done: false\n")
+        test.eval_inline("(assert (task:t3 :task/title \"gone-entirely\" :task/done false))")
             .await?;
         tonk_cli::data_ops::retract(&test.site, "task", "t3", None, Default::default()).await?;
         let out = tonk_cli::data_ops::query(&test.site, "task", false).await?;
@@ -384,7 +384,7 @@ mod when_superseding_and_retracting {
         let test = TestSite::new().await?;
         test.eval_inline(ATTRIBUTE_DECL).await?;
         test.eval_inline(CONCEPT_DECL).await?;
-        test.eval_inline("task!: &t4\n  title: \"x\"\n  done: false\n")
+        test.eval_inline("(assert (task:t4 :task/title \"x\" :task/done false))")
             .await?;
         let err =
             tonk_cli::data_ops::retract(&test.site, "task", "t4", Some("nope"), Default::default())
@@ -491,7 +491,7 @@ mod when_asserting_many_cardinality_fields {
         test.eval_inline(NOTE_CONCEPT_DECL).await?;
         // Anchor the mint through eval so the entity is addressable
         // by name across calls (the flag surface can't set anchors).
-        test.eval_inline("note!: &n1\n  body: \"hello\"\n  tag: \"a\"\n")
+        test.eval_inline("(assert (note:n1 :note/body \"hello\" :note/tag* \"a\"))")
             .await?;
         tonk_cli::data_ops::assert_op(
             &test.site,
@@ -520,7 +520,7 @@ mod when_asserting_many_cardinality_fields {
         let test = TestSite::new().await?;
         test.eval_inline(NOTE_ATTRIBUTE_DECL).await?;
         test.eval_inline(NOTE_CONCEPT_DECL).await?;
-        test.eval_inline("note!: &n2\n  body: \"hello\"\n  tag: \"a\"\n  tag: \"b\"\n")
+        test.eval_inline("(assert (note:n2 :note/body \"hello\" :note/tag* \"a\" :note/tag* \"b\"))")
             .await?;
         tonk_cli::data_ops::retract(&test.site, "note", "n2", Some("tag"), Default::default())
             .await?;
@@ -607,7 +607,7 @@ mod when_previewing_a_write {
         let test = TestSite::new().await?;
         test.eval_inline(ATTRIBUTE_DECL).await?;
         test.eval_inline(CONCEPT_DECL).await?;
-        test.eval_inline("task!: &t1\n  title: \"Still here\"\n  done: false\n")
+        test.eval_inline("(assert (task:t1 :task/title \"Still here\" :task/done false))")
             .await?;
         let before = revision(&test).await?;
 
@@ -821,7 +821,7 @@ mod when_printing_notation_for_a_write {
         assert!(home.contains("tonk/space"), "{home}");
         assert_eq!(revision(&test).await?, before);
 
-        test.eval_inline("habit!: &reading\n  name: \"Read\"\n")
+        test.eval_inline("(assert (habit:reading :habit/name \"Read\"))")
             .await?;
         let before = revision(&test).await?;
         let retracted =
@@ -842,7 +842,7 @@ mod when_filtering_queries {
         let test = TestSite::new().await?;
         test.eval_inline(ATTRIBUTE_DECL).await?;
         test.eval_inline(CONCEPT_DECL).await?;
-        test.eval_inline("task!: &a\n  title: \"Launch=ready\"\n  done: false\ntask!: &b\n  title: \"Launch=ready\"\n  done: true\ntask!: &c\n  title: \"Other\"\n  done: false\n").await?;
+        test.eval_inline("(assert (task:a :task/title \"Launch=ready\" :task/done false))(assert (task:b :task/title \"Launch=ready\" :task/done true))(assert (task:c :task/title \"Other\" :task/done false))").await?;
         let before = test.tree_root().await?;
         let rows: serde_json::Value = serde_json::from_str(
             &query_filtered(
@@ -1031,7 +1031,7 @@ async fn many_value_filters_select_a_value_and_receipts_preserve_the_other_value
     let test = TestSite::new().await?;
     test.eval_inline(NOTE_ATTRIBUTE_DECL).await?;
     test.eval_inline(NOTE_CONCEPT_DECL).await?;
-    test.eval_inline("note!: &n\n  body: \"Keep both tags\"\n  tag: \"first\"\n")
+    test.eval_inline("(assert (note:n :note/body \"Keep both tags\" :note/tag* \"first\"))")
         .await?;
     let receipt: serde_json::Value = serde_json::from_str(
         &tonk_cli::data_ops::assert_op(

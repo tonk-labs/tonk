@@ -1,63 +1,31 @@
-//! `tonk show --notation` — read every attribute and concept asserted on
-//! the branch, emit a notation document that re-submits cleanly.
-//!
-//! Two query passes:
-//!
-//! 1. The built-in `attribute` concept enumerates every attribute
-//!    (named or not). For each, a separate lookup against
-//!    `db.name/referent` recovers the bookmark name where one
-//!    exists.
-//! 2. The built-in `concept` concept enumerates every concept
-//!    *with* a name claim — the concept-of-concept descriptor
-//!    requires a `name` field, so anonymous concepts fall through.
-//!    Each row's `source` is the JSON-encoded
-//!    [`ConceptDescriptor`], deserialized to recover the full
-//!    `with:` map.
-//!
-//! Anonymous attribute and concept emission is intentionally
-//! out of scope — the typical workflow names everything via
-//! bookmark form, and adding the URI-binding round-trip path
-//! would multiply the test surface for a corner case we haven't
-//! seen in real schemas yet.
-//!
-//! The reconstructed `concept:` source may omit its description. A separate
-//! batched metadata read recovers stored descriptions without excluding concepts
-//! that have none. Attribute descriptions come from the attribute query itself.
+//! The concepts a branch holds: what `tonk concept` lists, `tonk show`
+//! describes, and the data verbs write by.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 use anyhow::{Context, Result, anyhow};
 use dialog_corpus::Entity;
-use dialog_query::{
-    AttributeQuery, Cardinality, ConceptDescriptor, Output as _, Term, Type, attribute,
-};
-use serde_json::Value as Json;
-use tonk_evaluator::evaluate::{QueryMatchBlock, SyntaxEvaluateExt};
-use tonk_notation::parse;
+use dialog_notation::phase::{Claim, Type};
+use dialog_notation::{StoredClaim, Syntax, parse_document};
+use dialog_query::{AttributeQuery, Output as _, Term, attribute};
+use tonk_document::names::{Concept, concepts};
 
-use crate::output::EvaluateResponse;
-
+use crate::shape::{self, Shape, quote};
 use crate::site::TonkSite;
 
 /// Slim summary of one named concept on the branch — just enough
-/// for `tonk concept` to print. The full descriptor stays internal
-/// to [`render`] (which needs it to re-emit the `with:` map as
-/// notation).
+/// for `tonk concept` to print.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConceptSummary {
-    /// Bookmark name published via `db.name/referent` on
-    /// the matching `id:<name>` entity.
+    /// Its short name: `tonk/todo`.
     pub name: String,
-    /// Entity identifier of the concept descriptor.
+    /// The entity of what it declares.
     pub entity: String,
-    /// Human description claim (`db.meta/description`), if
-    /// asserted. Concept descriptions are optional in the
-    /// analyzer.
+    /// What is said of it, where something is.
     pub description: Option<String>,
-    /// Field names from the concept's `with:` map, in the order
-    /// the descriptor yields them.
+    /// The names of its fields.
     pub fields: Vec<String>,
     /// Typed field details for workflow-oriented clients.
     pub field_specs: Vec<FieldSummary>,
@@ -69,20 +37,155 @@ pub struct ConceptSummary {
 pub struct FieldSummary {
     /// Flag name accepted by `tonk assert`.
     pub name: String,
-    /// Asserted-notation value type.
+    /// The type of a value, as notation writes it.
     pub value_type: String,
     /// `one` or `many`.
     pub cardinality: String,
     /// Whether minting a new instance requires this field.
     pub required: bool,
-    /// Human description from the attribute descriptor.
+    /// What is said of the field's own concept, where something is.
     pub description: String,
 }
 
+/// One concept of the branch.
+#[derive(Clone, Debug)]
+pub struct ConceptInfo {
+    /// Its fields and how each is written.
+    pub shape: Shape,
+    /// The entity of what it declares.
+    pub entity: String,
+    /// What is said of it, where something is.
+    pub description: Option<String>,
+    /// What is said of its fields, by their names.
+    pub said: BTreeMap<String, String>,
+}
+
+impl ConceptInfo {
+    /// Its fields, typed.
+    pub fn field_specs(&self) -> Vec<FieldSummary> {
+        let fields = self.shape.fields.iter();
+        fields
+            .map(|field| FieldSummary {
+                name: field.name.clone(),
+                value_type: field.spelled(),
+                cardinality: if field.many { "many" } else { "one" }.into(),
+                required: !field.optional,
+                description: self.said.get(&field.name).cloned().unwrap_or_default(),
+            })
+            .collect()
+    }
+}
+
+/// Every concept a branch holds.
+#[derive(Clone, Debug, Default)]
+pub struct Schema {
+    concepts: Vec<Concept>,
+}
+
+impl Schema {
+    /// What the active branch of `site` holds.
+    pub async fn read(site: &TonkSite) -> Result<Schema> {
+        let session = site.branch().await?;
+        let read = concepts(session.state.stack(), &site.operator).await;
+        let read = read.map_err(|error| anyhow!("read the concepts of the branch: {error}"))?;
+        Ok(Schema {
+            // Two that peers gave one name are told apart by nothing a flag
+            // can say. The checker refuses a use of the name, and says so.
+            concepts: read.into_values().flatten().collect(),
+        })
+    }
+
+    /// With those `text` declares, as a document that isn't written yet.
+    pub fn with(mut self, text: &str) -> Schema {
+        for form in parse_document(text).trees {
+            let form = match form {
+                Syntax::Said(form, _) => *form,
+                form => form,
+            };
+            if let Ok(claim) = Claim::read(&form) {
+                self.concepts.push(Concept {
+                    claim,
+                    description: None,
+                });
+            }
+        }
+        self
+    }
+
+    fn claims(&self) -> Vec<Claim> {
+        self.concepts.iter().map(|one| one.claim.clone()).collect()
+    }
+
+    fn info(&self, shape: Shape) -> ConceptInfo {
+        let named = |name: &str| self.concepts.iter().find(|one| one.claim.name == name);
+        let own = named(&shape.name);
+        let entity = own.and_then(|own| StoredClaim::of(&own.claim).ok());
+        let said = shape.fields.iter().filter_map(|field| {
+            let said = named(field.claim.as_deref()?)?.description.clone()?;
+            Some((field.name.clone(), said))
+        });
+        ConceptInfo {
+            entity: entity.map_or_else(String::new, |own| own.this.to_string()),
+            description: own.and_then(|own| own.description.clone()),
+            said: said.collect(),
+            shape,
+        }
+    }
+
+    /// The concept `name` says: its short name, or the last part of a
+    /// record's, `todo` for `tonk/todo`.
+    pub fn find(&self, name: &str) -> Result<Option<ConceptInfo>, shape::ShapeError> {
+        let found = shape::find(&self.claims(), name)?;
+        Ok(found.map(|shape| self.info(shape)))
+    }
+
+    /// A name `text` declares that stands for another relation here.
+    pub fn taken_by(&self, text: &str) -> Option<String> {
+        let declared = Schema::default().with(text);
+        let other = |one: &Concept| {
+            let held = self.concepts.iter().map(|held| &held.claim);
+            held.clone()
+                .any(|held| held.name == one.claim.name && *held != one.claim)
+        };
+        let taken = declared.concepts.iter().find(|one| other(one));
+        taken.map(|one| one.claim.name.clone())
+    }
+
+    /// Every concept but the fields of another and the views, which are
+    /// listed with what they are of.
+    pub fn list(&self) -> Vec<ConceptInfo> {
+        let claims = self.claims();
+        let shapes: Vec<Shape> = claims
+            .iter()
+            .filter(|claim| !draws(claim))
+            .map(|claim| Shape::of(&claims, claim))
+            .collect();
+        let fields: BTreeSet<&str> = shapes
+            .iter()
+            .flat_map(|shape| &shape.fields)
+            .filter_map(|field| field.claim.as_deref())
+            .collect();
+        let shapes = shapes.iter().filter(|shape| !fields.contains(&*shape.name));
+        shapes.map(|shape| self.info(shape.clone())).collect()
+    }
+
+    /// The concepts that are the relation of a view, `todo-view/ui`.
+    pub fn views(&self) -> impl Iterator<Item = &Claim> {
+        let claims = self.concepts.iter().map(|one| &one.claim);
+        claims.filter(|claim| draws(claim))
+    }
+}
+
+/// Whether the values of `claim` are markup.
+fn draws(claim: &Claim) -> bool {
+    matches!(&claim.value, Type::Record(members)
+        if matches!(&members[..], [(name, _)] if name == "html"))
+}
+
 /// Enumerate the concepts this space's author defined, returning a
-/// slim per-concept summary. Runtime concepts — analyzer built-ins,
-/// the seeded standard library, the CLI's own space-home recipe — are
-/// filtered out; see [`is_system_concept`].
+/// slim per-concept summary. Those of the standard library and of the
+/// CLI's own space-home recipe are filtered out; see
+/// [`is_system_concept`].
 ///
 /// The filter is presentational, not a scoping rule: a system concept
 /// is still addressable by name through [`find_concept`], so
@@ -94,50 +197,23 @@ pub async fn list_concepts(site: &TonkSite) -> Result<Vec<ConceptSummary>> {
     Ok(concepts)
 }
 
-/// Every concept on the branch bar the analyzer's built-ins: the
-/// author's own, plus the runtime vocabulary the standard library
-/// seeds. `command` is the one built-in kept — see
-/// [`is_builtin_concept`] for why the rest are dropped here.
+/// Every concept on the branch: the author's own, plus those the standard
+/// library seeds.
 ///
 /// For callers that need to answer a question about a system concept
 /// and list the author's in the same pass — `tonk status` reads the
 /// `tonk/agents` claim and prints the author's concepts, and would
 /// otherwise enumerate the branch twice.
 pub async fn list_all_concepts(site: &TonkSite) -> Result<Vec<ConceptSummary>> {
-    let infos = enumerate_concepts(site).await?;
-    Ok(infos
-        .into_iter()
-        .map(|info| ConceptSummary {
-            name: info.name,
-            entity: info.entity,
-            description: info.description,
-            fields: info
-                .descriptor
-                .with()
-                .iter()
-                .map(|(field, _)| field.to_string())
-                .collect(),
-            field_specs: info
-                .descriptor
-                .with()
-                .iter()
-                .map(|(field, descriptor)| FieldSummary {
-                    name: field.to_string(),
-                    value_type: descriptor
-                        .content_type()
-                        .map(|value_type| type_to_notation(&value_type).to_ascii_lowercase())
-                        .unwrap_or_else(|| "value".to_string()),
-                    cardinality: match descriptor.cardinality() {
-                        Cardinality::One => "one",
-                        Cardinality::Many => "many",
-                    }
-                    .to_string(),
-                    required: !descriptor.is_optional(),
-                    description: descriptor.description().to_string(),
-                })
-                .collect(),
-        })
-        .collect())
+    let infos = Schema::read(site).await?.list();
+    let summary = |info: ConceptInfo| ConceptSummary {
+        name: info.shape.name.clone(),
+        fields: info.shape.fields.iter().map(|field| field.name.clone()).collect(),
+        field_specs: info.field_specs(),
+        entity: info.entity,
+        description: info.description,
+    };
+    Ok(infos.into_iter().map(summary).collect())
 }
 
 /// Compact schema orientation, without reading any concept's instances.
@@ -211,159 +287,46 @@ pub fn render_overview(space: &str, concepts: &[ConceptSummary], all: bool) -> S
     out
 }
 
-/// Render the site's full schema as a re-submittable notation
-/// document. Output is a sequence of `attribute! …:` heads
-/// followed by `concept! …:` heads — attributes first so concept
-/// `with:` references resolve in document scope.
+/// The concepts of the branch as the notation that declares them, which
+/// another branch takes as it is.
 pub async fn render(site: &TonkSite) -> Result<String> {
-    let attrs = enumerate_attributes(site).await?;
-    let concepts = enumerate_concepts(site).await?;
-
-    // URI → bookmark name, used to render `with: { field: name }`
-    // when a referenced attribute has a published name.
-    let uri_to_name: HashMap<String, String> = attrs
-        .iter()
-        .filter_map(|a| a.name.as_ref().map(|n| (a.the.clone(), n.clone())))
-        .collect();
-
-    let mut out = String::new();
-    for attr in &attrs {
-        render_attribute(&mut out, attr);
-    }
-    for concept in &concepts {
-        render_concept(&mut out, concept, &uri_to_name);
+    let schema = Schema::read(site).await?;
+    let own = |one: &&Concept| !is_system_concept(&one.claim.name);
+    let mut out = "; The rules of the space are not among these: `tonk export` copies them.\n".into();
+    for concept in schema.concepts.iter().filter(own) {
+        declare(&mut out, concept);
     }
     Ok(out)
 }
 
-/// Render one named concept's schema subset — the `attribute!:`
-/// declarations it references followed by its `concept!:` block —
-/// in the same re-submittable notation as [`render`]. Returns
-/// `Ok(None)` when no user concept has that name.
-pub async fn render_one(site: &TonkSite, name: &str) -> Result<Option<String>> {
-    let attrs = enumerate_attributes(site).await?;
-    let concepts = enumerate_concepts(site).await?;
-    let Some(concept) = concepts.iter().find(|c| c.name == name) else {
-        return Ok(None);
-    };
-    let uri_to_name: HashMap<String, String> = attrs
-        .iter()
-        .filter_map(|a| a.name.as_ref().map(|n| (a.the.clone(), n.clone())))
-        .collect();
-    let referenced: std::collections::HashSet<String> = concept
-        .descriptor
-        .with()
-        .iter()
-        .map(|(_, ad)| ad.the().to_string())
-        .collect();
+/// The notation that declares `info` and each of its fields.
+pub async fn render_one(site: &TonkSite, info: &ConceptInfo) -> Result<String> {
+    let schema = Schema::read(site).await?;
+    let mut names: BTreeSet<&str> = [&*info.shape.name].into();
+    let fields = info.shape.fields.iter();
+    names.extend(fields.filter_map(|field| field.claim.as_deref()));
     let mut out = String::new();
-    for attr in attrs.iter().filter(|a| referenced.contains(&a.the)) {
-        render_attribute(&mut out, attr);
-    }
-    render_concept(&mut out, concept, &uri_to_name);
-    Ok(Some(out))
-}
-
-// ---------------------------------------------------------------- //
-// Data shapes                                                      //
-// ---------------------------------------------------------------- //
-
-#[derive(Debug)]
-struct AttributeInfo {
-    /// Bookmark name (the `<n>` from an `id:<n>` `db.name/referent`
-    /// claim pointing at this entity), when one is published.
-    name: Option<String>,
-    /// Attribute URI (`xyz.tonk.task/title`).
-    the: String,
-    /// Value type tag (`Text`, `UnsignedInteger`, `Boolean`,
-    /// `Entity`, …) — the same string the analyzer accepts as
-    /// `as:`. Empty if the attribute carries no type constraint.
-    type_name: String,
-    /// `one` / `many`, matching the analyzer's accepted values.
-    cardinality: String,
-    /// Human description claim (`db.meta/description`).
-    description: String,
-}
-
-/// A single named concept's schema — fields, types, cardinalities,
-/// and description — as read off the branch.
-#[derive(Debug)]
-pub struct ConceptInfo {
-    /// Bookmark name. Required — anonymous concepts aren't yet
-    /// surfaced.
-    pub name: String,
-    /// Entity identifier of the concept descriptor.
-    pub entity: String,
-    /// `db.meta/description` when present.
-    pub description: Option<String>,
-    /// Decoded descriptor — the source of truth for the rendered
-    /// `with:` map.
-    pub descriptor: ConceptDescriptor,
-}
-
-/// Find a single user-defined concept by its bookmark name,
-/// returning its full descriptor (fields, types, cardinalities,
-/// descriptions) or `None`. Built-in concepts are excluded, matching
-/// `enumerate_concepts`.
-pub async fn find_concept(site: &TonkSite, name: &str) -> Result<Option<ConceptInfo>> {
-    Ok(enumerate_concepts(site)
-        .await?
-        .into_iter()
-        .find(|c| c.name == name))
-}
-
-// ---------------------------------------------------------------- //
-// Attribute enumeration                                            //
-// ---------------------------------------------------------------- //
-
-/// Run the built-in `attribute` query plus a name-claim lookup
-/// and merge the two by entity.
-async fn enumerate_attributes(site: &TonkSite) -> Result<Vec<AttributeInfo>> {
-    const QUERY: &str = r#"attribute:
-  this:        ?a
-  id:          ?the
-  as:          ?type
-  pick:        ?pick
-  description: ?desc
-"#;
-    let response = run_query(site, QUERY).await?;
-    let names = name_claims_by_entity(site).await?;
-
-    let block = expect_block(&response, "attribute")?;
-    let mut out: Vec<AttributeInfo> = Vec::with_capacity(block.results.len());
-    for row in &block.results {
-        let entity: Entity = row
-            .this
-            .parse()
-            .with_context(|| format!("attribute row had unparseable entity: {}", row.this))?;
-        out.push(AttributeInfo {
-            name: names.get(&entity).cloned(),
-            the: take_string(&row.fields, "id"),
-            type_name: {
-                let wire = take_string(&row.fields, "as");
-                tonk_notation::ValueType::from_wire(&wire)
-                    .map(|kind| kind.anchor().to_owned())
-                    .unwrap_or(wire)
-            },
-            cardinality: {
-                let wire = take_string(&row.fields, "pick");
-                tonk_notation::Pick::from_wire(&wire)
-                    .map(|pick| pick.anchor().to_owned())
-                    .unwrap_or(wire)
-            },
-            description: take_string(&row.fields, "description"),
-        });
-    }
-    out.sort_by(|a, b| {
-        // Named attrs first (alphabetical), anonymous after (by URI).
-        match (&a.name, &b.name) {
-            (Some(x), Some(y)) => x.cmp(y),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => a.the.cmp(&b.the),
+    for concept in &schema.concepts {
+        if names.contains(&*concept.claim.name) {
+            declare(&mut out, concept);
         }
-    });
+    }
     Ok(out)
+}
+
+/// `concept` as the form that declares it.
+fn declare(out: &mut String, concept: &Concept) {
+    let Claim { name, the, value } = &concept.claim;
+    let _ = write!(out, "(concept :{name} :the {the} :as {}", value.form());
+    if let Some(description) = &concept.description {
+        let _ = write!(out, " @description {}", quote(description));
+    }
+    out.push_str(")\n");
+}
+
+/// Find a concept by its name (see [`Schema::find`]).
+pub async fn find_concept(site: &TonkSite, name: &str) -> Result<Option<ConceptInfo>> {
+    Ok(Schema::read(site).await?.find(name)?)
 }
 
 /// Pull every name-publication claim and return a `target →
@@ -410,297 +373,22 @@ pub(crate) async fn name_claims_by_entity(site: &TonkSite) -> Result<HashMap<Ent
     Ok(out)
 }
 
-// ---------------------------------------------------------------- //
-// Concept enumeration                                              //
-// ---------------------------------------------------------------- //
-
-async fn enumerate_concepts(site: &TonkSite) -> Result<Vec<ConceptInfo>> {
-    const QUERY: &str = r#"concept:
-  this:        ?c
-  concept:     ?cc
-  name:        ?name
-  description: ?desc
-  source:      ?source
-"#;
-    let response = run_query(site, QUERY).await?;
-    let descriptions = descriptions_by_entity(site).await?;
-    let block = expect_block(&response, "concept")?;
-    let mut out: Vec<ConceptInfo> = Vec::with_capacity(block.results.len());
-    for row in &block.results {
-        let source = match row.fields.get("source") {
-            Some(Json::String(s)) => s.clone(),
-            _ => continue, // skip rows lacking a parsable source
-        };
-        let descriptor: ConceptDescriptor = serde_json::from_str(&source).with_context(|| {
-            format!(
-                "failed to deserialize concept source for entity {}",
-                row.this
-            )
-        })?;
-        let name = match row.fields.get("name") {
-            Some(Json::String(s)) => s.clone(),
-            _ => continue,
-        };
-        // Built-in concepts are baked into the analyzer's
-        // registry — every branch already resolves them without
-        // needing them in the document. Skipping them keeps the
-        // emitted schema portable to a fresh branch (no
-        // duplicate-shadow attempts) and short.
-        if is_builtin_concept(&name) {
-            continue;
-        }
-        let description =
-            descriptions
-                .get(&row.this)
-                .cloned()
-                .or_else(|| match row.fields.get("description") {
-                    Some(Json::String(s)) if !s.is_empty() => Some(s.clone()),
-                    _ => None,
-                });
-        out.push(ConceptInfo {
-            name,
-            entity: row.this.to_string(),
-            description,
-            descriptor,
-        });
-    }
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(out)
-}
-
-/// Read optional descriptions once rather than adding a required description
-/// join (which would hide undescribed concepts) or a per-concept query.
-async fn descriptions_by_entity(site: &TonkSite) -> Result<HashMap<String, String>> {
-    let attribute: dialog_corpus::Relation = "db.meta/description".parse()?;
-    let session = site.branch().await?;
-    let claims: Vec<dialog_query::Claim> = session
-        .handle()
-        .query()
-        .select(AttributeQuery::new(
-            Term::from(attribute::Relation::from(attribute)),
-            Term::<Entity>::var("of"),
-            Term::<dialog_query::Any>::var("is"),
-            Term::<Vec<u8>>::blank(),
-            None,
-        ))
-        .perform(&site.operator)
-        .try_vec()
-        .await
-        .map_err(|error| anyhow!("concept descriptions query failed: {error:?}"))?;
-    Ok(claims
-        .into_iter()
-        .filter_map(|claim| {
-            let description = String::try_from(claim.is).ok()?;
-            (!description.is_empty()).then(|| (claim.of.to_string(), description))
-        })
-        .collect())
-}
-
-/// Built-in concept names hard-coded in
-/// `tonk_schema::builtin::concept_registry`. Documents can't
-/// shadow a built-in (the registry wins on lookup), so re-emitting
-/// them in `tonk show --notation` output would be both wasteful and
-/// rejected — built-ins carry attributes without descriptions, and
-/// the analyzer's `attribute!` validator requires non-empty
-/// descriptions.
-///
-/// Deliberately not the whole registry: `command` is a queryable view
-/// over the branch's transient concepts, and dropping it here would
-/// also drop it from [`find_concept`], breaking `tonk query command`.
-/// [`is_system_concept`] reads the registry instead, because hiding a
-/// name from a listing costs nothing.
-fn is_builtin_concept(name: &str) -> bool {
-    matches!(
-        name,
-        "attribute"
-            | "concept"
-            | "name"
-            | "rule"
-            | "branch"
-            | "replica"
-            | "remote"
-            | "tracking-branch"
-    )
-}
-
-/// Name of the concept `tonk space home` authors to key the space home.
-/// Machinery for the home recipe, not vocabulary the author asserts
-/// against, so it is filtered out of agent-facing listings alongside
-/// the standard library.
-pub const SPACE_HOME_CONCEPT: &str = "space-home";
-
 /// Whether `name` belongs to the runtime rather than to this space's
-/// author: an analyzer built-in, a standard-library concept or
-/// command, or the CLI's own space-home recipe.
+/// author: a concept of the standard library, or of the CLI's own
+/// space-home recipe.
 ///
-/// A fresh space carries forty-one of these. Listing them alongside
+/// A fresh space carries some forty of these. Listing them alongside
 /// the one concept an agent just defined — and pasting the same list
 /// into every "no concept named X" error — buries the answer, so
 /// every agent-facing surface filters on this.
 pub fn is_system_concept(name: &str) -> bool {
-    tonk_schema::builtin::concept_registry()
-        .iter()
-        .any(|(builtin, _)| *builtin == name)
-        || name == SPACE_HOME_CONCEPT
-        || crate::site::standard_library_declares_concept(name)
+    matches!(
+        name,
+        crate::authoring::SPACE_HOME | "home/subject" | "space-home-view/ui"
+    ) || crate::site::standard_library_declares_concept(name)
 }
 
-// ---------------------------------------------------------------- //
-// Rendering                                                        //
-// ---------------------------------------------------------------- //
-
-fn render_attribute(out: &mut String, attr: &AttributeInfo) {
-    let head = match &attr.name {
-        Some(name) => format!("attribute!: &{name}"),
-        None => "attribute!:".to_string(),
-    };
-    let _ = writeln!(out, "{head}");
-    if !attr.description.is_empty() {
-        let _ = writeln!(out, "  description: {}", quote_string(&attr.description));
-    }
-    if !attr.the.is_empty() {
-        let _ = writeln!(out, "  the:         {}", attr.the);
-    }
-    if !attr.type_name.is_empty() {
-        let _ = writeln!(out, "  as:          {}", attr.type_name);
-    }
-    if !attr.cardinality.is_empty() && attr.cardinality != "last" {
-        let _ = writeln!(out, "  pick:        :{}", attr.cardinality);
-    }
-    out.push('\n');
-}
-
-fn render_concept(out: &mut String, concept: &ConceptInfo, uri_to_name: &HashMap<String, String>) {
-    let _ = writeln!(out, "concept!: &{name}", name = concept.name);
-    if let Some(desc) = &concept.description {
-        let _ = writeln!(out, "  description: {}", quote_string(desc));
-    }
-    out.push_str("  with:\n");
-    for (field, attr_descriptor) in concept.descriptor.with().iter() {
-        let uri = attr_descriptor.the().to_string();
-        match uri_to_name.get(&uri) {
-            // Named — use the bare-symbol reference; the
-            // analyzer resolves it through the published name
-            // table on the branch.
-            Some(name) => {
-                let _ = writeln!(out, "    {field}: {name}");
-            }
-            // Anonymous — emit the inline definition so the
-            // re-submitted document carries enough information to
-            // reconstruct the attribute. Uses `the:` URI plus the
-            // type, or the values it lists, and the pick.
-            None => {
-                let _ = writeln!(out, "    {field}:");
-                let _ = writeln!(out, "      the:         {uri}");
-                let among = attr_descriptor.descriptor().among();
-                if !among.is_empty() {
-                    let _ = writeln!(out, "      as:");
-                    for value in among {
-                        let _ = writeln!(out, "        - {}", value_to_notation(value));
-                    }
-                } else if let Some(t) = attr_descriptor.content_type() {
-                    let _ = writeln!(out, "      as:          {}", type_to_notation(&t));
-                }
-                if attr_descriptor.cardinality() == dialog_query::Cardinality::Many {
-                    let _ = writeln!(out, "      pick:        :all");
-                }
-                let desc = attr_descriptor.description();
-                if !desc.is_empty() {
-                    let _ = writeln!(out, "      description: {}", quote_string(desc));
-                }
-            }
-        }
-    }
-    out.push('\n');
-}
-
-/// A listed value as the notation writes it: an entity as its URI, text
-/// quoted, anything else as dialog spells it.
+/// A value as the notation writes it.
 pub(crate) fn value_to_notation(value: &dialog_corpus::Value) -> String {
-    match value {
-        dialog_corpus::Value::Entity(entity) => entity.to_string(),
-        dialog_corpus::Value::String(text) => quote_string(text),
-        other => serde_json::to_string(&other.untagged()).unwrap_or_default(),
-    }
-}
-
-/// Map a dialog `Type` onto the anchor the analyzer accepts in `as:`
-/// slots: `text`, `natural`, ..., and a sized number type by its
-/// entity, `natural:64`.
-pub(crate) fn type_to_notation(ty: &Type) -> String {
-    tonk_notation::type_anchor(&ty.uri()).to_string()
-}
-
-fn quote_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-// ---------------------------------------------------------------- //
-// Eval-driven query helpers                                        //
-// ---------------------------------------------------------------- //
-
-async fn run_query(site: &TonkSite, doc: &str) -> Result<EvaluateResponse> {
-    let parsed = parse(doc);
-    let syntax = parsed
-        .syntax
-        .ok_or_else(|| anyhow!("internal tonk-schema query failed to parse: {doc}"))?;
-    if !parsed.diagnostics.is_empty() {
-        return Err(anyhow!(
-            "internal tonk-schema query produced diagnostics: {:?}",
-            parsed
-                .diagnostics
-                .iter()
-                .map(|d| &d.message)
-                .collect::<Vec<_>>()
-        ));
-    }
-    let session = site.branch().await?;
-    let branch = session.handle();
-    let revision = branch.revision();
-    let evaluated = syntax
-        .evaluate(branch.transaction())
-        .perform(&site.operator)
-        .await
-        .map_err(|e| anyhow!("tonk-schema query failed: {e}"))?;
-    // schema-internal docs are pure-query; nothing is committed
-    // and the txn is dropped here. before == after.
-    Ok(EvaluateResponse {
-        revision_before: revision.clone(),
-        revision_after: revision,
-        matches_before: evaluated.matches.clone(),
-        matches_after: evaluated.matches,
-        commits: evaluated.commits,
-    })
-}
-
-/// Extract the matches block whose source-expression head label
-/// matches `label`. Schema queries always issue a single named
-/// expression, so finding the right block is straightforward.
-fn expect_block<'a>(response: &'a EvaluateResponse, label: &str) -> Result<&'a QueryMatchBlock> {
-    response
-        .matches_after
-        .iter()
-        .find(|b| b.label == label)
-        .ok_or_else(|| anyhow!("expected `{label}` block in matches_after"))
-}
-
-fn take_string(fields: &BTreeMap<String, Json>, key: &str) -> String {
-    match fields.get(key) {
-        Some(Json::String(s)) => s.clone(),
-        Some(other) => other.to_string(),
-        None => String::new(),
-    }
+    Syntax::Constant(value.clone()).to_string()
 }

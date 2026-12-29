@@ -121,7 +121,7 @@ async fn connection_candidate_grants_cover_cli_authoring_and_remote_sync() -> Re
     tonk_cli::eval::run_against_site(
         &writer,
         tonk_cli::eval::Source::Inline(
-            "task!: &first-task\n  title: Scoped build\n  done: false\n\npage!: &agent-page\n  body: '<h1>Scoped build</h1>'\n".into(),
+            "(assert (task:first-task :task/title \"Scoped build\" :task/done false))\npage!: &agent-page\n  body: '<h1>Scoped build</h1>'\n".into(),
         ),
         tonk_cli::eval::Options::default(),
     ).await?;

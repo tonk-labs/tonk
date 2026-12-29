@@ -864,15 +864,15 @@ enum BlobCommand {
 enum ConceptCommand {
     /// Assert a new concept with typed attributes
     ///
-    /// Attributes are anchored (`&{concept}-{field}`), so the
-    /// concept and its fields resolve by name immediately —
-    /// `tonk assert <name> --help` shows the typed flags right
-    /// after this succeeds.
+    /// A field `one` is part of the concept's record: an instance has every
+    /// one of them. A field `many` is in no record, holds any number of
+    /// values, and each assert adds one. `tonk assert <name> --help` shows
+    /// the typed flags right after this succeeds.
     #[command(
         after_help = "Types: text, entity, natural, integer... run with a bad type to see the list.\n\nExamples:\n  tonk concept add habit --field name:text:one --field target:text:one --description \"a tracked habit\"\n  tonk concept add note --field body:text:one --field tag:text:many"
     )]
     Add {
-        /// Name for the concept (also the anchor).
+        /// Name for the concept, `habit` or `health/habit`.
         #[arg(value_name = "NAME")]
         name: String,
         /// One field as `<field>:<type>:<cardinality>`; repeatable.
@@ -896,16 +896,17 @@ enum ViewCommand {
     /// A first detail or directory view is auto-surfaced when the home is
     /// blank. --home explicitly replaces an existing home.
     #[command(
-        after_help = "Examples:\n  tonk view add habit --template '<b>{name}</b>'\n  tonk view add habit --kind directory --template-file habit.html --home"
+        after_help = "Examples:\n  tonk view add habit --template '[:b ?name]'\n  tonk view add habit --kind directory --template-file habit.clj --home"
     )]
     Add {
         /// The concept this view renders.
         #[arg(value_name = "CONCEPT")]
         model: String,
-        /// Inline HTML template ({field} interpolation).
+        /// The markup, one form of notation: `[:li ?title]`, where `?title`
+        /// is the field of that name.
         #[arg(
             long,
-            value_name = "HTML",
+            value_name = "MARKUP",
             conflicts_with = "template_file",
             required_unless_present = "template_file"
         )]
@@ -950,12 +951,9 @@ impl From<ViewKindArg> for tonk_cli::authoring::ViewKind {
 enum ElementCommand {
     /// Define a custom element's methods
     ///
-    /// The tag names the definition and can be repointed; the
-    /// definition itself is a value derived from its description and
-    /// its methods. Re-running this against a tag that already exists
-    /// reads its current methods, lays the ones named here over them,
-    /// and points the tag at the result — so naming one method edits
-    /// it without dropping the others.
+    /// Each method, attribute, getter and setter is a fact of its own, so
+    /// re-running this against a tag that already exists changes the ones
+    /// named here and leaves the others.
     #[command(
         after_help = "Lifecycle keys: connected, disconnected, adopted, attribute-changed.\nAny other key becomes a method on the element, camelCased.\n\nExamples:\n  tonk element add tally-widget --description 'A running tally' --method-file connected=tally.js\n  tonk element add tally-widget --description 'A running tally' --method 'connected=(self) => { self.textContent = \"hi\"; }'\n  tonk element add tally-widget --description 'A running tally' --getter 'value=(self) => self.textContent'\n  tonk element add tally-widget --description 'A running tally' --method 'bump=(self) => 1' --notation"
     )]
@@ -1074,7 +1072,7 @@ impl WriteArgs {
 
 #[derive(Args, Debug)]
 #[command(
-    after_help = "Examples:\n  tonk eval -c 'person:'\n  tonk eval ./doc.notation\n  tonk eval schema.yaml posts/*.yaml\n  cat doc.notation | tonk eval -\n  tonk eval -c 'person:' --json\n  tonk eval ./doc.notation --home todo\n  tonk eval ./doc.notation --no-sync\n  tonk eval ./doc.notation --dry-run"
+    after_help = "Examples:\n  tonk eval -c '(select (?this :todo/title ?title))'\n  tonk eval ./doc.clj\n  tonk eval schema.clj posts/*.clj\n  cat doc.clj | tonk eval -\n  tonk eval -c '(select (?this :todo/title ?title))' --json\n  tonk eval ./doc.clj --home todo\n  tonk eval ./doc.clj --no-sync\n  tonk eval ./doc.clj --dry-run"
 )]
 struct EvalArgs {
     /// Inline document. Mutually exclusive with the positional
@@ -1111,7 +1109,7 @@ struct EvalArgs {
 
     /// Run the document without committing: analyze, query, and
     /// plan, then drop the transaction. Query matches are returned
-    /// and the commit summary shows zero claims; the branch is left
+    /// and the summary says what would be written; the branch is left
     /// untouched. Implies `--no-sync` (a preview never touches the
     /// remote). Mirrors the worker's `transact=false` preview the
     /// notebook editor uses to render results as you type.
@@ -2393,15 +2391,17 @@ async fn import_op(
     let sync = branch == active && auto_sync::enabled(write.no_sync);
     match auto_sync::around_commit(&site, sync, transfer::import_branch(&site, branch, &file)).await
     {
-        Ok(revision) => {
-            if write.quiet {
-                println!("imported");
-            } else {
-                println!(
-                    "imported {} -> revision {}",
-                    file.display(),
-                    revision.edition.value(),
-                );
+        Ok(imported) => {
+            for line in transfer::left_out(&imported) {
+                eprintln!("{line}");
+            }
+            let from = file.display();
+            match &imported.revision {
+                None => println!("nothing imported"),
+                Some(_) if write.quiet => println!("imported"),
+                Some(revision) => {
+                    println!("imported {from} -> revision {}", revision.edition.value());
+                }
             }
             ExitCode::Success
         }
@@ -3642,10 +3642,8 @@ struct ShowEntityReport {
 #[serde(rename_all = "camelCase")]
 struct ShowViewReport {
     schema_version: &'static str,
-    anchor: String,
-    entity: String,
-    model: Option<String>,
-    template: String,
+    #[serde(flatten)]
+    view: views::ViewSummary,
 }
 
 async fn show_op(
@@ -3694,26 +3692,23 @@ async fn show_op(
         let view_names = match views::list(&site).await {
             Ok(rows) => rows
                 .into_iter()
-                .filter(|view| view.model.as_deref() == Some(name.as_str()))
-                .map(|view| view.name.unwrap_or_else(|| view.entity.to_string()))
+                .filter(|view| concept.shape.drawn(&view.facet) == view.relation)
+                .map(|view| view.name)
                 .collect(),
             Err(error) => return print_failure(error),
         };
         let fields = concept
-            .descriptor
-            .with()
-            .iter()
-            .map(|(name, field)| ShowField {
-                name: name.to_string(),
-                r#type: field
-                    .content_type()
-                    .map(|value| format!("{value:?}"))
-                    .unwrap_or_else(|| "Value".to_owned()),
-                cardinality: format!("{:?}", field.cardinality()).to_lowercase(),
-                optional: field.is_optional(),
-                description: field.description().to_owned(),
+            .field_specs()
+            .into_iter()
+            .map(|field| ShowField {
+                name: field.name,
+                r#type: field.value_type,
+                cardinality: field.cardinality,
+                optional: !field.required,
+                description: field.description,
             })
             .collect();
+        let name = concept.shape.name.clone();
         let report = ShowConceptReport {
             schema_version: "tonk.show-concept.v1",
             name: name.clone(),
@@ -3762,21 +3757,20 @@ async fn show_op(
     };
     if let Some(view) = view {
         let report = ShowViewReport {
-            schema_version: "tonk.show-view.v1",
-            anchor: view.anchor,
-            entity: view.entity.to_string(),
-            model: view.model,
-            template: view.template,
+            schema_version: "tonk.show-view.v2",
+            view,
         };
         if json {
             return print_json(&report);
         }
-        println!("view: {}", report.anchor);
-        println!("entity: {}", report.entity);
-        if let Some(model) = &report.model {
-            println!("model: {model}");
+        let view = report.view;
+        println!("view: {}", view.name);
+        println!("model: {}", view.model);
+        println!("facet: {}", view.facet);
+        println!("relation: {}", view.relation);
+        for rule in &view.rules {
+            println!("rule: {rule}");
         }
-        println!("template:\n{}", report.template);
         return ExitCode::Success;
     }
     let facts = match views::facts_for_entity(&site, &name).await {
@@ -4012,10 +4006,8 @@ async fn view_op(command: Option<ViewCommand>, json: bool, space: Option<&str>) 
 }
 
 /// Author a custom element definition, as rendered by
-/// [`data_ops::element_add`]. `--module-file` is read here (the thin
-/// binary owns I/O); an empty module surfaces as
-/// [`tonk_cli::authoring::AuthoringError::EmptyModule`] from the
-/// builder itself.
+/// [`data_ops::element_add`]. `--method-file` is read here (the thin
+/// binary owns I/O).
 async fn element_op(command: Option<ElementCommand>, json: bool, space: Option<&str>) -> ExitCode {
     let (_, site) = match open_selected(space).await {
         Ok(opened) => opened,
@@ -4079,7 +4071,7 @@ async fn element_op(command: Option<ElementCommand>, json: bool, space: Option<&
                 &site,
                 &tag,
                 &description,
-                &tonk_cli::authoring::ElementParts {
+                tonk_cli::shape::Texts {
                     methods: &methods,
                     attributes: &attributes,
                     getters,
@@ -4110,27 +4102,21 @@ async fn list_elements_op(site: &site::TonkSite, json: bool) -> ExitCode {
         Err(err) => return print_failure(err),
     };
     if json {
-        return print_json(&Rows::new("tonk.element-ls.v1", listed));
+        return print_json(&Rows::new("tonk.element-ls.v2", listed));
     }
     let mut listing = Listing::new(
-        &["TAG", "ENTITY", "METHODS", "CONCEPT"],
+        &["TAG", "ENTITY", "METHODS"],
         "no custom elements on this branch; define one with `tonk element add <tag> --method-file connected=<path>`",
     );
     for row in &listed {
         listing.push([
-            listing::cell(row.tag.as_deref()),
+            row.tag.clone(),
             row.entity.to_string(),
             if row.methods.is_empty() {
                 "-".to_string()
             } else {
                 row.methods.join(" ")
             },
-            if row.deprecated {
-                "component"
-            } else {
-                "element"
-            }
-            .to_string(),
         ]);
     }
     println!("{}", listing.render());
@@ -4162,27 +4148,26 @@ async fn home_op(
     }
 }
 
-/// List renderable entities (`tonk view`), one aligned
-/// `name  entity  model  bytes` row per template-claim
-/// carrier.
+/// List the views (`tonk view`), one aligned
+/// `name  model  facet  rules` row per view.
 async fn list_views_op(site: &site::TonkSite, json: bool) -> ExitCode {
     let listed = match views::list(site).await {
         Ok(v) => v,
         Err(err) => return print_failure(err),
     };
     if json {
-        return print_json(&Rows::new("tonk.view-ls.v1", listed));
+        return print_json(&Rows::new("tonk.view-ls.v2", listed));
     }
     let mut listing = Listing::new(
-        &["NAME", "ENTITY", "MODEL", "BYTES"],
-        "no renderable entities on this branch; author one with `tonk view add <concept> --template <html>`",
+        &["NAME", "MODEL", "FACET", "RULES"],
+        "no views on this branch; author one with `tonk view add <concept> --template '[:p ?field]'`",
     );
     for row in &listed {
         listing.push([
-            listing::cell(row.name.as_deref()),
-            row.entity.to_string(),
-            listing::cell(row.model.as_deref()),
-            row.body_bytes.to_string(),
+            row.name.clone(),
+            row.model.clone(),
+            row.facet.clone(),
+            row.rules.len().to_string(),
         ]);
     }
     println!("{}", listing.render());
@@ -4555,7 +4540,7 @@ mod account_spaces_parser_tests {
                 "add",
                 "note",
                 "--template",
-                "<p>{title}</p>",
+                "[:p ?title]",
             ],
             vec!["tonk", "space", "home", "note"],
             vec!["tonk", "retract", "note", "id:note"],
@@ -4589,7 +4574,7 @@ mod account_spaces_parser_tests {
                 "add",
                 "note",
                 "--template",
-                "<p>{title}</p>",
+                "[:p ?title]",
                 "--notation",
             ],
             &["tonk", "space", "home", "note", "--notation"],
@@ -4767,7 +4752,7 @@ mod account_spaces_parser_tests {
                 "add",
                 "note",
                 "--template",
-                "<p>{title}</p>",
+                "[:p ?title]",
             ],
             &["tonk", "space", "home", "note"],
             &["tonk", "space", "new", "scratch", "--site", "./scratch"],
@@ -4847,7 +4832,7 @@ mod account_spaces_parser_tests {
                 "--kind",
                 value,
                 "--template",
-                "<p>{title}</p>",
+                "[:p ?title]",
                 "--home",
             ])
             .expect("view kind parses");
@@ -4868,7 +4853,7 @@ mod account_spaces_parser_tests {
             "add",
             "note",
             "--template",
-            "<p>{title}</p>",
+            "[:p ?title]",
         ])
         .expect("default view kind parses");
         assert!(matches!(
@@ -4891,7 +4876,7 @@ mod account_spaces_parser_tests {
                 "--kind",
                 "gallery",
                 "--template",
-                "<p>{title}</p>",
+                "[:p ?title]",
             ])
             .is_err()
         );
@@ -4908,7 +4893,7 @@ mod account_spaces_parser_tests {
                 "--anchor",
                 "note-card",
                 "--template",
-                "<p>{title}</p>",
+                "[:p ?title]",
             ])
             .is_err(),
             "a view has no entity of its own to anchor"
@@ -4923,7 +4908,7 @@ mod account_spaces_parser_tests {
                 "--name",
                 "note-card",
                 "--template",
-                "<p>{title}</p>",
+                "[:p ?title]",
             ])
             .is_err(),
             "the removed view-specific --name spelling must be rejected"

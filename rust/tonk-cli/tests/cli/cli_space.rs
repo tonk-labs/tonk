@@ -88,7 +88,7 @@ fn history_checkout_persists_selection_and_keeps_main_intact() {
     let site = state.path().join("history-site");
     invoke(&["space", "new", "history", "--site", site.to_str().unwrap()]);
     let document = format!(
-        "{}\n{}\ntask!: &laundry\n  title: \"Pick up the laundry\"\n  done: false\n",
+        "{}\n{}\n(assert (task:laundry :task/title \"Pick up the laundry\" :task/done false))",
         crate::common::ATTRIBUTE_DECL,
         crate::common::CONCEPT_DECL
     );
@@ -104,7 +104,7 @@ fn history_checkout_persists_selection_and_keeps_main_intact() {
         "eval",
         "--no-sync",
         "-c",
-        "task!:\n  this: laundry\n  title: \"Changed on main\"\n",
+        "(assert (task:laundry :task/title \"Changed on main\"))",
     ]);
     let preview: serde_json::Value = serde_json::from_str(&invoke(&[
         "--space",
@@ -142,7 +142,7 @@ fn history_checkout_persists_selection_and_keeps_main_intact() {
         "history",
         "eval",
         "-c",
-        "task!:\n  this: laundry\n  title: \"Changed on restored branch\"\n",
+        "(assert (task:laundry :task/title \"Changed on restored branch\"))",
     ]);
     let exported = invoke(&["--space", "history", "export"]);
     assert!(

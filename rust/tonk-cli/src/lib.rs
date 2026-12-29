@@ -14,17 +14,16 @@
 //!   disk, so deleting it can say what it costs.
 //! - [`identity`] — local profile management.
 //! - [`agents`] — claim-backed space context and `AGENTS.md` projection data.
-//! - [`authoring`] — pure notation builders (concept, view, and the
-//!   space-home recipe) consumed by the noun-first authoring verbs.
-//! - [`data`] — pure notation builders (value rendering + doc
-//!   assembly) consumed by the argument-based data verbs.
+//! - [`authoring`] — what the noun-first authoring verbs check before they
+//!   write, and the space home.
+//! - [`shape`] — the notation the argument-based verbs write and ask.
 //! - [`data_ops`] — the testable handlers behind the argument-based
 //!   data verbs (`tonk assert`, `tonk query`, …); `bin/tonk.rs` is a thin
 //!   parser→call shim over these.
-//! - [`eval`] — read source, drive [`tonk_evaluator::evaluate`],
+//! - [`eval`] — read source, run it as one [`tonk_document::Document`],
 //!   render output.
-//! - [`output`] — render an [`tonk_evaluator::evaluate::EvaluateResponse`]
-//!   as YAML notation or JSON.
+//! - [`output`] — render a [`tonk_worker_api::EvaluateResponse`] as notation
+//!   or JSON.
 //! - [`schema`] — branch introspection: dump every named
 //!   attribute and concept as a re-submittable notation document.
 //! - [`migrate`] — copy a `.carry/` directory to `.tonk/`.
@@ -55,7 +54,6 @@ pub mod context;
 pub mod custody;
 pub mod customer;
 pub mod daemon;
-pub mod data;
 pub mod data_ops;
 pub mod deployment;
 pub mod elements;

@@ -13,7 +13,7 @@ async fn fixture() -> Result<TestSite> {
     let test = TestSite::new().await?;
     test.eval_inline(ATTRIBUTE_DECL).await?;
     test.eval_inline(CONCEPT_DECL).await?;
-    test.eval_inline("task!: &laundry\n  title: \"Pick up the laundry\"\n  done: false\n")
+    test.eval_inline("(assert (task:laundry :task/title \"Pick up the laundry\" :task/done false))")
         .await?;
     Ok(test)
 }
@@ -25,14 +25,14 @@ async fn head(site: &TonkSite) -> Result<Revision> {
 #[dialog_common::test]
 async fn it_checks_out_the_exact_tree_preserves_main_and_writes_on_a_new_origin() -> Result<()> {
     let test = fixture().await?;
-    test.eval_inline("task!: &other\n  title: \"Keep this task\"\n  done: false\n")
+    test.eval_inline("(assert (task:other :task/title \"Keep this task\" :task/done false))")
         .await?;
     let target = head(&test.site).await?;
     let target_log = log::revisions(&test.site, 100).await?;
-    test.eval_inline("task!:\n  this: laundry\n  title: \"Wednesday laundry\"\n  done: true\n")
+    test.eval_inline("(assert (task:laundry :task/title \"Wednesday laundry\" :task/done true))")
         .await?;
-    test.eval_inline("task!:\n  this: other\n  ..: _\n").await?;
-    test.eval_inline("task!: &later\n  title: \"Added later\"\n  done: true\n")
+    test.eval_inline("(retract (task:other :task/title* _))(retract (task:other :task/done* _))").await?;
+    test.eval_inline("(assert (task:later :task/title \"Added later\" :task/done true))")
         .await?;
     test.eval_inline(crate::common::NOTE_ATTRIBUTE_DECL).await?;
     test.eval_inline(crate::common::NOTE_CONCEPT_DECL).await?;
@@ -65,7 +65,7 @@ async fn it_checks_out_the_exact_tree_preserves_main_and_writes_on_a_new_origin(
         before_log.len()
     );
 
-    test.eval_inline("task!:\n  this: laundry\n  title: \"Collect it tomorrow\"\n")
+    test.eval_inline("(assert (task:laundry :task/title \"Collect it tomorrow\"))")
         .await?;
     let edited = head(&test.site).await?;
     assert_ne!(
@@ -97,7 +97,7 @@ async fn it_checks_out_the_exact_tree_preserves_main_and_writes_on_a_new_origin(
 async fn it_accepts_a_tree_hash_and_can_return_to_a_later_saved_revision() -> Result<()> {
     let test = fixture().await?;
     let target = head(&test.site).await?;
-    test.eval_inline("task!:\n  this: laundry\n  done: true\n")
+    test.eval_inline("(assert (task:laundry :task/done true))")
         .await?;
     let later = head(&test.site).await?;
     let plan = restore::plan(&test.site, &target.tree.to_string()).await?;
@@ -150,14 +150,14 @@ async fn it_refuses_missing_snapshots_and_unknown_branches_without_switching() -
 async fn it_refuses_a_plan_after_another_writer_advances_the_source() -> Result<()> {
     let test = fixture().await?;
     let target = head(&test.site).await?;
-    test.eval_inline("task!:\n  this: laundry\n  done: true\n")
+    test.eval_inline("(assert (task:laundry :task/done true))")
         .await?;
     let plan = restore::plan(&test.site, &target.version().to_string()).await?;
     let other = TonkSite::open_with(&test.site.root, test.config.clone()).await?;
     tonk_cli::eval::run_against_site(
         &other,
         tonk_cli::eval::Source::Inline(
-            "task!:\n  this: laundry\n  title: \"Another writer\"\n".into(),
+            "(assert (task:laundry :task/title \"Another writer\"))".into(),
         ),
         tonk_cli::eval::Options::default(),
     )
@@ -216,7 +216,7 @@ async fn it_restores_many_valued_claims_without_reconstructing_their_history() -
 async fn it_does_not_inherit_the_old_branch_upstream() -> Result<()> {
     let test = fixture().await?;
     let target = head(&test.site).await?;
-    test.eval_inline("task!:\n  this: laundry\n  done: true\n")
+    test.eval_inline("(assert (task:laundry :task/done true))")
         .await?;
     let main = test.site.branch().await?;
     let upstream = test.site.named_branch("upstream").await?;

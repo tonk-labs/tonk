@@ -1,23 +1,11 @@
-//! Pure notation builders for the noun-first authoring verbs
-//! (`tonk concept add`, `tonk view add`, `tonk space home`). No I/O — every
-//! function here takes already-parsed arguments and returns (or
-//! errors on) a `String` of asserted notation; callers (later tasks)
-//! own reading CLI flags and handing the result to
-//! `eval::run_against_site`.
-//!
-//! `build_home_recipe` in particular reproduces a verified shape.
-//! The root concept's
-//! one `with:` field must map to `the: dialog.replica/subject` /
-//! `as: entity` — the only attribute guaranteed already-asserted on
-//! the entity the space-home route renders — and the inline
-//! attribute under `with:` must carry its own `description:` (a hard
-//! analyzer requirement, independent of the concept's own
-//! description). Deviating from the recipe reproduces the "blank
-//! canvas" or "Concept mismatch" failures documented there.
+//! What the authoring verbs (`tonk concept add`, `tonk view add`,
+//! `tonk element add`, `tonk space home`) check before anything is written:
+//! flags, tags, and the names of methods. No I/O. What they write is
+//! [`crate::shape`]'s.
 
 use std::fmt::Write as _;
 
-use crate::schema::SPACE_HOME_CONCEPT;
+use crate::shape::{NewField, Texts};
 
 /// One of the four standard `show` facets `tonk view add` authors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,19 +36,6 @@ impl ViewKind {
     pub fn can_auto_surface(self) -> bool {
         matches!(self, Self::Detail | Self::Directory)
     }
-}
-
-/// One parsed `--field field:type:cardinality` flag, ready to render
-/// into an `attribute!:` block and a `with:` entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AttrSpec {
-    /// Field name — the key under the owning concept's `with:` map.
-    pub field: String,
-    /// Canonical `as:` type spelling (e.g. `Text`, `UnsignedInteger`),
-    /// matched case-insensitively from the raw input.
-    pub type_name: String,
-    /// Cardinality: `one` or `many`.
-    pub cardinality: String,
 }
 
 /// Error parsing a raw `--field` flag or building notation from it.
@@ -137,231 +112,39 @@ pub enum AuthoringError {
     },
 }
 
-/// Canonical `as:` type spellings the analyzer accepts: the built-in
-/// type anchors, matching `schema::type_to_notation`'s output (which
-/// `tonk show --notation` proves re-submittable). Input is matched
-/// case-insensitively, and the names an earlier release used
-/// (`UnsignedInteger`, `signed-integer`, ...) normalize to these.
-const VALID_TYPES: &[&str] = &[
-    "text", "entity", "natural", "integer", "float", "boolean", "symbol",
-];
+/// The types a field may have, as the notation writes them. One is taken in
+/// any case, and by the names earlier releases had (`UnsignedInteger`,
+/// `signed-integer`).
+const VALID_TYPES: &[&str] = &["text", "entity", "natural", "integer", "float", "boolean"];
 
-/// Parse a raw `--field field:type:cardinality` flag value into an
-/// [`AttrSpec`]. The type segment is matched case-insensitively
-/// against [`VALID_TYPES`] and normalized to its canonical spelling;
-/// the cardinality segment must be exactly `one` or `many`.
-pub fn parse_attr_spec(raw: &str) -> Result<AttrSpec, AuthoringError> {
+/// Parse a raw `--field field:type:cardinality` flag value.
+pub fn parse_attr_spec(raw: &str) -> Result<NewField, AuthoringError> {
     let parts: Vec<&str> = raw.split(':').collect();
     let [field, ty, card] = parts.as_slice() else {
         return Err(AuthoringError::BadAttrSpec { raw: raw.into() });
     };
-    let lowered = ty.to_ascii_lowercase();
-    let spelled_together = match lowered.as_str() {
-        "unsignedinteger" => Some(tonk_notation::ValueType::Natural),
-        "signedinteger" => Some(tonk_notation::ValueType::Integer),
-        _ => None,
+    let lowered = ty.to_ascii_lowercase().replace('-', "");
+    let kind = match &*lowered {
+        "unsignedinteger" => "natural",
+        "signedinteger" => "integer",
+        other => VALID_TYPES
+            .iter()
+            .find(|valid| **valid == other)
+            .ok_or_else(|| AuthoringError::BadType {
+                raw: (*ty).into(),
+                valid: VALID_TYPES.to_vec(),
+            })?,
     };
-    let type_name = tonk_notation::ValueType::from_anchor(&lowered)
-        .or_else(|| tonk_notation::ValueType::from_wire(ty))
-        .or(spelled_together)
-        .map(|kind| kind.anchor())
-        .filter(|anchor| VALID_TYPES.contains(anchor))
-        .ok_or_else(|| AuthoringError::BadType {
-            raw: (*ty).into(),
-            valid: VALID_TYPES.to_vec(),
-        })?;
     if !matches!(*card, "one" | "many") {
         return Err(AuthoringError::BadCardinality {
             raw: (*card).into(),
         });
     }
-    Ok(AttrSpec {
-        field: (*field).into(),
-        type_name: (*type_name).into(),
-        cardinality: (*card).into(),
+    Ok(NewField {
+        name: (*field).into(),
+        kind: kind.into(),
+        many: *card == "many",
     })
-}
-
-/// Double-quote and escape a string for notation. Deliberately
-/// duplicated from the private `quote_string` helpers in `data.rs`
-/// and `schema.rs` rather than shared — each module keeps its own
-/// copy to avoid widening any of their APIs for a five-line helper.
-fn quote_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            _ => out.push(ch),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// Build a `concept!:` declaration document: one standalone
-/// `attribute!:` block per attr (named `&{name}-{field}`), followed
-/// by a `concept!: &{name}` block whose `with:` map references each
-/// attribute by name. `description` defaults to `"A {name}."` when
-/// `None` — the analyzer treats a concept description as optional,
-/// but schema-aware help reads it, so every generated concept gets
-/// one either way.
-pub fn build_concept_decl(name: &str, description: Option<&str>, attrs: &[AttrSpec]) -> String {
-    let mut out = String::new();
-    for attr in attrs {
-        let AttrSpec {
-            field,
-            type_name,
-            cardinality,
-        } = attr;
-        let _ = writeln!(out, "attribute!: &{name}-{field}");
-        let _ = writeln!(
-            out,
-            "  description: {}",
-            quote_string(&format!("The {field} field of {name}."))
-        );
-        let _ = writeln!(out, "  the:         xyz.tonk.{name}/{field}");
-        let _ = writeln!(out, "  as:          {type_name}");
-        // `many` reads every value; `one` is the default pick, `last`.
-        if cardinality == "many" {
-            let _ = writeln!(out, "  pick:        :all");
-        }
-        out.push('\n');
-    }
-    let _ = writeln!(out, "concept!: &{name}");
-    let description = description.map_or_else(|| format!("A {name}."), str::to_string);
-    let _ = writeln!(out, "  description: {}", quote_string(&description));
-    out.push_str("  with:\n");
-    for attr in attrs {
-        let _ = writeln!(out, "    {field}: {name}-{field}", field = attr.field);
-    }
-    out
-}
-
-/// Lint a view template against its model's field names. Returns
-/// warning lines (empty when clean). Both classes are live-shell
-/// failures that a headless render won't necessarily catch:
-///
-/// - a `{placeholder}` that names no field of the model renders
-///   blank (or literally) with no error anywhere;
-/// - a nested `<tonk-display entity=…>` whose value is a bare name
-///   is rejected by the browser shell ("`entity` must be an entity
-///   URI"), even though headless `tonk render` resolves it.
-///
-/// Purely lexical — warnings, never errors, because templates can
-/// carry CSS braces and exotic-but-valid values. Specials (`{this}`,
-/// `{dom.host/model}`-style paths, anything with `.`/`/`/`:` or
-/// whitespace inside the braces) are skipped.
-pub fn lint_view_template(template: &str, fields: &[String]) -> Vec<String> {
-    let mut warnings = Vec::new();
-    let mut flagged: Vec<String> = Vec::new();
-    for token in brace_tokens(template) {
-        if token == "this" || fields.iter().any(|f| f == &token) || flagged.contains(&token) {
-            continue;
-        }
-        flagged.push(token.clone());
-        warnings.push(format!(
-            "template references {{{token}}} but the model has no field '{token}' \
-             (fields: {}) — it will render blank",
-            fields.join(", "),
-        ));
-    }
-    for value in entity_attr_values(template) {
-        if value.starts_with('{') || value.contains(':') {
-            continue;
-        }
-        warnings.push(format!(
-            "entity={value} is a bare name; the browser shell requires an entity URI \
-             (did:key:…, id:…) — use {{this}} or a URI"
-        ));
-    }
-    warnings
-}
-
-/// Collect candidate `{field}` placeholder tokens: brace-enclosed
-/// runs that look like field names (lowercase start; lowercase,
-/// digits, `-` after). CSS blocks and path specials don't match —
-/// anything containing whitespace, `.`, `/`, `:`, `{`, or longer
-/// than 64 chars is skipped.
-fn brace_tokens(template: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let bytes = template.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'{'
-            && let Some(end) = template[i + 1..].find(['}', '{']).map(|o| i + 1 + o)
-            && bytes[end] == b'}'
-            && end - i - 1 <= 64
-        {
-            let token = &template[i + 1..end];
-            let mut chars = token.chars();
-            let head_ok = chars.next().is_some_and(|c| c.is_ascii_lowercase());
-            let tail_ok = chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-            if head_ok && tail_ok {
-                out.push(token.to_string());
-            }
-            i = end + 1;
-            continue;
-        }
-        i += 1;
-    }
-    out
-}
-
-/// Collect the values of `entity=` attributes in the template.
-/// Lexical: an `entity=` preceded by whitespace, with the value read
-/// to the closing quote (when quoted) or to the next whitespace /
-/// `>` / `/>` (when bare).
-fn entity_attr_values(template: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = template;
-    while let Some(pos) = rest.find("entity=") {
-        let preceded_ok = pos == 0
-            || rest[..pos]
-                .chars()
-                .next_back()
-                .is_some_and(|c| c.is_ascii_whitespace());
-        let after = &rest[pos + "entity=".len()..];
-        if !preceded_ok {
-            rest = after;
-            continue;
-        }
-        let value = match after.chars().next() {
-            Some(quote @ ('"' | '\'')) => after[1..].split(quote).next().unwrap_or(""),
-            _ => after
-                .split(|c: char| c.is_ascii_whitespace() || c == '>')
-                .next()
-                .unwrap_or("")
-                .trim_end_matches('/'),
-        };
-        if !value.is_empty() {
-            out.push(value.to_string());
-        }
-        rest = after;
-    }
-    out
-}
-
-/// Build a `view!:` declaration document. The view instance IS the
-/// model (`this: <model>`), and the template lands under the kind's
-/// facet in the `show` dictionary — one entry per facet, cardinality
-/// one, so re-authoring the same facet supersedes rather than
-/// duplicates it. `template` is emitted verbatim, line by line, under
-/// the facet's block scalar.
-pub fn build_view_decl(kind: ViewKind, model: &str, template: &str) -> String {
-    let mut out = String::new();
-    out.push_str("view!:\n");
-    let _ = writeln!(out, "  this: {model}");
-    out.push_str("  show:\n");
-    let _ = writeln!(out, "    {}: |", kind.facet());
-    for line in template.lines() {
-        let _ = writeln!(out, "      {line}");
-    }
-    out
 }
 
 /// Custom element names a browser reserves for SVG/MathML, which
@@ -555,121 +338,30 @@ pub fn validate_method_key(key: &str) -> Result<(), AuthoringError> {
     Ok(())
 }
 
-/// Build the `element!:` declaration defining the custom element `tag`
-/// as `description`, from `methods`, a list of `(key, source)` pairs.
-///
-/// The declaration is ANCHORED, not pinned: the assertion mints a
-/// content-addressed entity for this element and publishes `id:<tag>`
-/// pointing at it. That indirection is the point. An element is a
-/// value and the tag is a mutable pointer to one, so re-authoring the
-/// tag publishes a NEW value and repoints the name — and everything
-/// that resolves the tag by name follows on the spot, which is what
-/// makes a definition swappable at all. Pinning an entity to the tag
-/// would collapse the indirection and take that away.
-///
-/// Because the entity is derived from the whole body, a body built
-/// here is the WHOLE element rather than a patch — re-deriving from
-/// one method would mint a one-method element, not amend the existing
-/// one. So [`crate::data_ops::element_add`] reads the tag's current
-/// methods and carries them forward. (Authors editing notation by
-/// hand keep the cheaper road: naming the entity with `this:` and
-/// asserting one key supersedes just that fact.)
-pub fn build_element_decl(
+/// Check what `tonk element add` was given, before it is written.
+pub fn check_element(
     tag: &str,
     description: &str,
-    parts: &ElementParts<'_>,
-) -> Result<String, AuthoringError> {
-    let ElementParts {
-        methods,
-        attributes,
-        getters,
-        setters,
-    } = parts;
+    texts: &Texts<'_>,
+) -> Result<(), AuthoringError> {
     validate_element_tag(tag)?;
     if description.trim().is_empty() {
         return Err(AuthoringError::NoDescription);
     }
-    if methods.is_empty() {
+    if texts.methods.is_empty() {
         return Err(AuthoringError::NoMethods);
     }
-    let mut out = String::new();
-    let _ = writeln!(out, "element!: &{tag}");
-    // Required by the concept, and not decoration: it reaches the
-    // entity digest alongside the methods, so it is part of what this
-    // element IS. The tag is deliberately absent from the body — it
-    // lives in the anchor above, where it can be repointed.
-    let _ = writeln!(out, "  description: {}", quote_string(description));
-    out.push_str("  method:\n");
-    for (key, source) in *methods {
-        validate_method_key(key)?;
+    // An accessor lands on the prototype the way a method does.
+    for (key, source) in [texts.methods, texts.getters, texts.setters].concat() {
+        validate_method_key(&key)?;
         if source.trim().is_empty() {
-            return Err(AuthoringError::EmptyMethod { key: key.clone() });
-        }
-        let _ = writeln!(out, "    {key}: |");
-        for line in source.lines() {
-            if line.trim().is_empty() {
-                out.push('\n');
-            } else {
-                let _ = writeln!(out, "      {line}");
-            }
+            return Err(AuthoringError::EmptyMethod { key });
         }
     }
-    // Each map is omitted entirely when empty. A keyed collection is
-    // zero-or-more, so an absent map is an empty one — writing
-    // `attribute: {}` would say the same thing at more length.
-    if !attributes.is_empty() {
-        out.push_str("  attribute:\n");
-        for (name, value) in *attributes {
-            validate_attribute_name(name)?;
-            // Quoted, always: a default is DATA, and a bare `red`
-            // would be read as a reference to something else on the
-            // branch rather than as the three letters.
-            let _ = writeln!(out, "    {name}: {}", quote_string(value));
-        }
+    for (name, _) in texts.attributes {
+        validate_attribute_name(name)?;
     }
-    for (field, entries) in [("getter", getters), ("setter", setters)] {
-        if entries.is_empty() {
-            continue;
-        }
-        let _ = writeln!(out, "  {field}:");
-        for (key, source) in *entries {
-            // An accessor lands on the prototype the way a method
-            // does, so it answers to the same key rules.
-            validate_method_key(key)?;
-            if source.trim().is_empty() {
-                return Err(AuthoringError::EmptyMethod { key: key.clone() });
-            }
-            let _ = writeln!(out, "    {key}: |");
-            for line in source.lines() {
-                if line.trim().is_empty() {
-                    out.push('\n');
-                } else {
-                    let _ = writeln!(out, "      {line}");
-                }
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// The four dictionaries an `element!:` carries, as the CLI collected
-/// them from flags.
-///
-/// Borrowed slices in a struct rather than four parameters: they are
-/// all `&[(String, String)]`, so positional arguments would let a
-/// caller swap two with nothing to catch it, and swapping `getters`
-/// for `setters` produces notation that evaluates and registers while
-/// reading through the write half.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ElementParts<'a> {
-    /// Lifecycle hooks, `define`, and custom methods.
-    pub methods: &'a [(String, String)],
-    /// Attribute defaults, keyed by attribute name.
-    pub attributes: &'a [(String, String)],
-    /// Property reads, keyed by property name.
-    pub getters: &'a [(String, String)],
-    /// Property writes, keyed by property name.
-    pub setters: &'a [(String, String)],
+    Ok(())
 }
 
 /// Refuse an attribute name a browser would not let an element carry.
@@ -698,498 +390,49 @@ fn validate_attribute_name(name: &str) -> Result<(), AuthoringError> {
     Ok(())
 }
 
-/// Build the space-home recipe: the origin-keyed root concept, its
-/// view (one `<tonk-display model=X />` per model — wrapped in a
-/// `<section>` with an `<h2>` heading when there are 2+ models, a
-/// bare tag when there's exactly one), and the `name!:` repoint of
-/// `id:tonk/space` onto it.
+/// The document that makes the pages of `models` the home of the space, each
+/// the relation of a concept, `xyz.tonk/todo`: the home is drawn by a view of
+/// its own, and the name `tonk/space`, which the space is opened by, refers to
+/// it.
 ///
-/// See the module documentation for why each piece is load-bearing.
-pub fn build_home_recipe(models: &[String]) -> String {
+/// `before` are the rules that drew the home until now, which it takes the
+/// place of.
+pub fn home(models: &[(&str, &str)], before: &[String]) -> String {
     let mut out = String::new();
-
-    // The anchor doubles as the concept's published name, and
-    // agent-facing listings filter on that name — so it comes from
-    // the same const the filter reads, not a second copy of the
-    // literal.
-    let _ = writeln!(out, "concept!: &{SPACE_HOME_CONCEPT}");
-    out.push_str("  this: space:home\n");
-    let _ = writeln!(
-        out,
-        "  description: {}",
-        quote_string("The space home page, keyed by the repository's own subject DID.")
-    );
-    out.push_str("  with:\n");
-    out.push_str("    subject:\n");
-    let _ = writeln!(
-        out,
-        "      description: {}",
-        quote_string("The repository's subject DID.")
-    );
-    out.push_str("      the: dialog.replica/subject\n");
-    out.push_str("      as: entity\n");
-    out.push('\n');
-
-    out.push_str("view!:\n");
-    out.push_str("  this: space:home\n");
-    out.push_str("  show:\n");
-    out.push_str("    ui: |\n");
-    let multi = models.len() >= 2;
-    for m in models {
-        if multi {
-            let _ = writeln!(
-                out,
-                "      <section><h2>{m}</h2><tonk-display model={m} /></section>"
-            );
-        } else {
-            let _ = writeln!(out, "      <tonk-display model={m} />");
-        }
+    for rule in before {
+        let _ = writeln!(out, "(uninstall {rule})");
     }
-    out.push('\n');
-
-    out.push_str("name!:\n");
-    out.push_str("  this: id:tonk/space\n");
-    out.push_str("  entity: space:home\n");
-
+    let page = |model: &str| format!("[:tonk-display {{:model :{model}}}]");
+    let pages: Vec<String> = match models {
+        [(_, model)] => vec![page(model)],
+        models => models
+            .iter()
+            .map(|(name, model)| {
+                let name = crate::shape::quote(name);
+                format!("[:section [:h2 {name}] {}]", page(model))
+            })
+            .collect(),
+    };
+    let _ = write!(
+        out,
+        "(concept :{SPACE_HOME} :the {SPACE_HOME_RELATION} :as {{:subject entity}} \
+           @description \"The page a space opens on.\")\n\
+         (concept :home/subject :the dialog.replica/subject :as entity)\n\
+         (rule (deduce (?this :{SPACE_HOME} {{:subject ?subject}}))\n  \
+           (?this :home/subject ?subject))\n\
+         (concept :space-home-view/ui :the {SPACE_HOME_VIEW} :as {{:html any}})\n\
+         (view/html (?this :space-home-view/ui ?view)\n  \
+           (?this :{SPACE_HOME} _)\n  (?view = [:div {}]))\n\
+         (concept :name/referent :the db.name/referent :as entity)\n\
+         (assert (id:tonk/space :name/referent :{SPACE_HOME_RELATION}))\n",
+        pages.join(" ")
+    );
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_parses_an_attr_spec() {
-        let spec = parse_attr_spec("title:text:one").unwrap();
-        assert_eq!(
-            (
-                spec.field.as_str(),
-                spec.type_name.as_str(),
-                spec.cardinality.as_str()
-            ),
-            ("title", "text", "one")
-        );
-    }
-    #[test]
-    fn it_accepts_canonical_type_spellings_case_insensitively() {
-        assert_eq!(
-            parse_attr_spec("n:UnsignedInteger:one").unwrap().type_name,
-            "natural"
-        );
-        assert_eq!(
-            parse_attr_spec("n:unsignedinteger:one").unwrap().type_name,
-            "natural"
-        );
-        assert_eq!(
-            parse_attr_spec("n:boolean:many").unwrap().type_name,
-            "boolean"
-        );
-    }
-    #[test]
-    fn it_rejects_an_unknown_type_enumerating_the_valid_ones() {
-        let err = parse_attr_spec("n:string:one").unwrap_err();
-        let msg = format!("{err}");
-        assert!(msg.contains("text") && msg.contains("boolean"), "{msg}");
-    }
-    #[test]
-    fn it_rejects_a_bad_cardinality() {
-        let msg = format!("{}", parse_attr_spec("n:text:lots").unwrap_err());
-        assert!(msg.contains("one") && msg.contains("many"), "{msg}");
-    }
-    #[test]
-    fn it_rejects_a_malformed_spec() {
-        let msg = format!("{}", parse_attr_spec("just-a-name").unwrap_err());
-        assert!(msg.contains("<field>:<type>:<cardinality>"), "{msg}");
-    }
-    #[test]
-    fn it_builds_an_anchored_concept_decl() {
-        let attrs = vec![parse_attr_spec("title:text:one").unwrap()];
-        let doc = build_concept_decl("note", Some("a note"), &attrs);
-        assert!(doc.contains("attribute!: &note-title"));
-        assert!(doc.contains("the:         xyz.tonk.note/title"));
-        assert!(doc.contains("as:          text"));
-        assert!(!doc.contains("cardinality:"), "{doc}");
-        assert!(doc.contains("concept!: &note"));
-        assert!(doc.contains("title: note-title"));
-    }
-    #[test]
-    fn it_builds_a_view_decl_on_the_model_entity() {
-        let doc = build_view_decl(ViewKind::Detail, "note", "<b>{title}</b>");
-        assert!(doc.starts_with("view!:\n"), "{doc}");
-        assert!(doc.contains("this: note"));
-        assert!(doc.contains("show:\n    ui: |\n"));
-        assert!(doc.contains("<b>{title}</b>"));
-    }
-    #[test]
-    fn it_builds_each_view_kind_under_its_facet() {
-        for (kind, facet) in [
-            (ViewKind::Detail, "ui"),
-            (ViewKind::Directory, "directory"),
-            (ViewKind::Label, "label"),
-            (ViewKind::Title, "title"),
-        ] {
-            assert_eq!(kind.facet(), facet);
-            let doc = build_view_decl(kind, "note", "<b>{title}</b>");
-            assert!(doc.contains(&format!("    {facet}: |")), "{doc}");
-            assert!(doc.contains("this: note"), "{doc}");
-        }
-    }
-
-    fn fields(names: &[&str]) -> Vec<String> {
-        names.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn it_passes_a_clean_template() {
-        let warnings = lint_view_template(
-            "<article><h2>{name}</h2><p>{age}</p><b>{this}</b></article>",
-            &fields(&["name", "age"]),
-        );
-        assert!(warnings.is_empty(), "{warnings:?}");
-    }
-
-    #[test]
-    fn it_flags_an_unknown_placeholder_once() {
-        let warnings = lint_view_template("<p>{nmae}</p><p>{nmae}</p>", &fields(&["name"]));
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(warnings[0].contains("{nmae}") && warnings[0].contains("name"));
-    }
-
-    #[test]
-    fn it_skips_css_blocks_and_path_specials() {
-        let warnings = lint_view_template(
-            "<style>.a { color: red; }</style>\
-             <div>{dom.host/model}</div>\
-             <span style=\"{color:red}\"></span>",
-            &fields(&["name"]),
-        );
-        assert!(warnings.is_empty(), "{warnings:?}");
-    }
-
-    #[test]
-    fn it_flags_a_bare_name_entity_reference() {
-        let warnings = lint_view_template(
-            "<tonk-display entity=alice model=person></tonk-display>",
-            &fields(&["name"]),
-        );
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(warnings[0].contains("entity=alice"), "{warnings:?}");
-    }
-
-    #[test]
-    fn it_accepts_uri_and_interpolated_entity_references() {
-        let warnings = lint_view_template(
-            "<tonk-display entity={author} model=person></tonk-display>\
-             <tonk-display entity=did:key:zAbc model=person></tonk-display>\
-             <tonk-display entity=\"id:alice\" model=person></tonk-display>",
-            &fields(&["author"]),
-        );
-        assert!(warnings.is_empty(), "{warnings:?}");
-    }
-
-    #[test]
-    fn it_ignores_data_entity_attributes() {
-        let warnings = lint_view_template(
-            "<button data-entity=alice onclick=poke>go</button>",
-            &fields(&["name"]),
-        );
-        assert!(warnings.is_empty(), "{warnings:?}");
-    }
-
-    fn methods(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-        pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect()
-    }
-
-    #[test]
-    fn it_builds_an_element_declaration_anchored_to_its_tag() {
-        let doc = build_element_decl(
-            "tally-widget",
-            "A running tally",
-            &ElementParts {
-                methods: &methods(&[("connected", "(self) => { self.textContent = 'hi'; }")]),
-                ..Default::default()
-            },
-        )
-        .expect("valid tag and method");
-        assert!(doc.starts_with("element!: &tally-widget\n"), "{doc}");
-        // No `this:`. The anchor mints a value and points the tag at
-        // it; pinning an entity here would collapse the indirection
-        // the loader resolves through.
-        assert!(!doc.contains("this:"), "{doc}");
-        assert!(
-            doc.contains("  description: \"A running tally\"\n"),
-            "{doc}"
-        );
-        // The tag is the anchor's job, not a field's.
-        assert!(!doc.contains("  name:"), "{doc}");
-        assert!(doc.contains("  method:\n    connected: |\n"), "{doc}");
-        assert!(doc.contains("      (self) => { self.textContent"), "{doc}");
-    }
-
-    #[test]
-    fn it_writes_every_method_as_its_own_dictionary_entry() {
-        let doc = build_element_decl(
-            "tally-widget",
-            "A running tally",
-            &ElementParts {
-                methods: &methods(&[
-                    ("connected", "(self) => {}"),
-                    ("attribute-changed", "(self, name, before, after) => {}"),
-                    ("bump", "(self) => {}"),
-                ]),
-                ..Default::default()
-            },
-        )
-        .expect("valid");
-        // Each key is its own entry, so each is its own fact and
-        // supersedes independently.
-        for key in ["connected", "attribute-changed", "bump"] {
-            assert!(
-                doc.contains(&format!("    {key}: |\n")),
-                "{key} missing:\n{doc}"
-            );
-        }
-    }
-
-    #[test]
-    fn it_indents_every_method_line_under_the_block_scalar() {
-        let doc = build_element_decl(
-            "x-y",
-            "Two letters",
-            &ElementParts {
-                methods: &methods(&[("connected", "(self) => {\n\n  const a = 1;\n}")]),
-                ..Default::default()
-            },
-        )
-        .expect("valid");
-        // A blank line inside the source stays blank (indenting it
-        // would put trailing whitespace in the notation); every
-        // content line carries the block scalar's six spaces.
-        assert!(
-            doc.contains("      (self) => {\n\n        const a = 1;\n"),
-            "{doc}"
-        );
-    }
-
-    #[test]
-    fn it_refuses_tags_a_browser_would_refuse() {
-        for (tag, why) in [
-            ("widget", "no hyphen"),
-            ("Tally-Widget", "uppercase"),
-            ("-widget", "leading hyphen"),
-            ("1-widget", "leading digit"),
-            ("tally widget", "whitespace"),
-            ("font-face", "reserved for SVG/MathML"),
-            ("", "empty"),
-        ] {
-            assert!(
-                validate_element_tag(tag).is_err(),
-                "expected {tag:?} to be rejected ({why})",
-            );
-        }
-        for tag in ["tally-widget", "x-y", "my-el.2", "a-b_c"] {
-            assert!(
-                validate_element_tag(tag).is_ok(),
-                "expected {tag:?} to pass"
-            );
-        }
-    }
-
-    #[test]
-    fn it_camel_cases_a_method_key_for_the_prototype() {
-        assert_eq!(method_property("attribute-changed"), "attributeChanged");
-        assert_eq!(method_property("bump"), "bump");
-        assert_eq!(method_property("a-b-c"), "aBC");
-    }
-
-    #[test]
-    fn it_refuses_method_keys_that_shadow_an_html_element_member() {
-        // `remove` and `click` are outright; `text-content` is caught
-        // only after camel-casing, which is the form that actually
-        // lands on the prototype.
-        for key in ["remove", "click", "id", "text-content"] {
-            assert!(
-                validate_method_key(key).is_err(),
-                "expected {key:?} to be refused",
-            );
-        }
-        // Acronym-cased members are out of reach by construction:
-        // `inner-html` camel-cases to `innerHtml`, not `innerHTML`,
-        // so it shadows nothing.
-        assert!(validate_method_key("inner-html").is_ok());
-        for key in LIFECYCLE_METHODS {
-            assert!(validate_method_key(key).is_ok(), "{key} should be allowed");
-        }
-        assert!(validate_method_key(DEFINE_METHOD).is_ok());
-        assert!(validate_method_key("bump").is_ok());
-    }
-
-    #[test]
-    fn it_refuses_malformed_method_keys() {
-        for key in ["", "Connected", "-connected", "2connected", "on_connect"] {
-            assert!(
-                validate_method_key(key).is_err(),
-                "expected {key:?} to be refused",
-            );
-        }
-    }
-
-    #[test]
-    fn it_refuses_an_element_with_no_methods() {
-        assert!(matches!(
-            build_element_decl("tally-widget", "A running tally", &ElementParts::default()),
-            Err(AuthoringError::NoMethods)
-        ));
-    }
-
-    #[test]
-    fn it_refuses_an_empty_method_body() {
-        assert!(matches!(
-            build_element_decl(
-                "tally-widget",
-                "A running tally",
-                &ElementParts {
-                    methods: &methods(&[("connected", "  \n\n")]),
-                    ..Default::default()
-                }
-            ),
-            Err(AuthoringError::EmptyMethod { .. })
-        ));
-    }
-
-    #[test]
-    fn it_writes_attribute_defaults_as_quoted_data() {
-        let doc = build_element_decl(
-            "tally-widget",
-            "A running tally",
-            &ElementParts {
-                methods: &methods(&[("connected", "(self) => {}")]),
-                attributes: &[
-                    ("color".to_owned(), "red".to_owned()),
-                    ("size".to_owned(), String::new()),
-                ],
-                ..Default::default()
-            },
-        )
-        .expect("valid");
-        // Quoted even when the value looks like a bare identifier: a
-        // default is DATA, and `red` unquoted would be read as a
-        // reference to something else on the branch.
-        assert!(doc.contains("  attribute:\n    color: \"red\"\n"), "{doc}");
-        assert!(doc.contains("    size: \"\"\n"), "{doc}");
-    }
-
-    #[test]
-    fn it_omits_the_attribute_map_when_there_are_no_defaults() {
-        let doc = build_element_decl(
-            "tally-widget",
-            "A running tally",
-            &ElementParts {
-                methods: &methods(&[("connected", "(self) => {}")]),
-                ..Default::default()
-            },
-        )
-        .expect("valid");
-        // A keyed collection is zero-or-more, so an absent map already
-        // says "none"; `attribute: {}` would say it at more length.
-        assert!(!doc.contains("attribute:"), "{doc}");
-    }
-
-    #[test]
-    fn it_writes_getters_and_setters_as_their_own_blocks() {
-        let doc = build_element_decl(
-            "tally-widget",
-            "A running tally",
-            &ElementParts {
-                methods: &methods(&[("connected", "(self) => {}")]),
-                getters: &methods(&[("value", "(self) => self.textContent")]),
-                setters: &methods(&[("value", "(self, next) => { self.textContent = next; }")]),
-                ..Default::default()
-            },
-        )
-        .expect("valid");
-        assert!(
-            doc.contains("  getter:\n    value: |\n      (self) => self.textContent\n"),
-            "{doc}"
-        );
-        assert!(
-            doc.contains(
-                "  setter:\n    value: |\n      (self, next) => { self.textContent = next; }\n"
-            ),
-            "{doc}"
-        );
-        // Unlike a default, an accessor is JS and goes out as a block
-        // scalar, the way a method does.
-        assert!(!doc.contains("getter: {"), "{doc}");
-    }
-
-    #[test]
-    fn it_refuses_an_accessor_key_that_would_shadow_an_html_element_member() {
-        assert!(matches!(
-            build_element_decl(
-                "tally-widget",
-                "A running tally",
-                &ElementParts {
-                    methods: &methods(&[("connected", "(self) => {}")]),
-                    getters: &methods(&[("id", "(self) => 1")]),
-                    ..Default::default()
-                }
-            ),
-            Err(AuthoringError::BadMethodKey { .. })
-        ));
-    }
-
-    #[test]
-    fn it_refuses_an_attribute_name_no_element_could_carry() {
-        for (name, why) in [
-            ("", "empty"),
-            ("two words", "whitespace"),
-            ("a=b", "equals"),
-            ("a/b", "slash"),
-            ("a>b", "gt"),
-            ("a\"b", "quote"),
-        ] {
-            assert!(
-                validate_attribute_name(name).is_err(),
-                "expected {name:?} to be refused ({why})",
-            );
-        }
-        for name in ["color", "data-count", "aria-label", "x"] {
-            assert!(
-                validate_attribute_name(name).is_ok(),
-                "expected {name:?} to pass",
-            );
-        }
-    }
-
-    #[test]
-    fn it_refuses_an_element_with_no_description() {
-        assert!(matches!(
-            build_element_decl(
-                "tally-widget",
-                "   ",
-                &ElementParts {
-                    methods: &methods(&[("connected", "(self) => {}")]),
-                    ..Default::default()
-                }
-            ),
-            Err(AuthoringError::NoDescription)
-        ));
-    }
-
-    #[test]
-    fn it_builds_the_home_recipe_per_the_verified_shape() {
-        let doc = build_home_recipe(&["habit".into(), "entry".into()]);
-        assert!(doc.contains("concept!: &space-home"));
-        assert!(doc.contains("this: space:home"));
-        assert!(doc.contains("the: dialog.replica/subject"));
-        assert!(doc.contains("view!:\n  this: space:home\n  show:\n    ui: |"));
-        assert!(doc.contains("<tonk-display model=habit />"));
-        assert!(doc.contains("<tonk-display model=entry />"));
-        assert!(doc.contains("this: id:tonk/space"));
-        assert!(doc.contains("entity: space:home"));
-    }
-}
+/// The name of the concept `tonk space home` keys the home by.
+pub const SPACE_HOME: &str = "space/home";
+/// The relation it is stored by, which the name `tonk/space` refers to.
+pub const SPACE_HOME_RELATION: &str = "xyz.tonk.space/home";
+/// The relation its view is.
+pub const SPACE_HOME_VIEW: &str = "xyz.tonk.space-home.view/ui";

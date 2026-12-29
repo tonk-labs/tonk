@@ -234,7 +234,7 @@ task!:
         };
         let outcome = test
             .eval_inline_with(
-                "task!: &t\n  title: \"Drafted, not saved\"\n  done: false\n",
+                "(assert (task:t :task/title \"Drafted, not saved\" :task/done false))",
                 dry_run,
             )
             .await?;
@@ -289,7 +289,7 @@ blob!:
         let test = common::TestSite::new().await?;
         test.eval_inline(ATTRIBUTE_DECL).await?;
         test.eval_inline(CONCEPT_DECL).await?;
-        test.eval_inline("task!: &t\n  title: \"Real task\"\n  done: false\n")
+        test.eval_inline("(assert (task:t :task/title \"Real task\" :task/done false))")
             .await?;
 
         // A pure query under --dry-run still surfaces matches.

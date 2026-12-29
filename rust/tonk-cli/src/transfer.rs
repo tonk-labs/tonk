@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 
 use dialog_csv::{CsvExporter, CsvImporter};
-use dialog_repository::Revision;
+use dialog_repository::{ImportedFacts, LeftOut};
 use futures_util::StreamExt as _;
 use thiserror::Error;
 use tokio::io::AsyncWriteExt;
@@ -161,13 +161,13 @@ where
 
 /// Import artifacts from a CSV file at `path`, committing each row
 /// as an assertion on the site's `main` branch in one transaction.
-/// Returns the post-commit revision.
+/// Returns the commit, and what it didn't take ([`left_out`]).
 /// [`import`] onto a named branch.
 pub async fn import_branch(
     site: &TonkSite,
     branch: &str,
     path: &PathBuf,
-) -> Result<Revision, TransferError> {
+) -> Result<ImportedFacts, TransferError> {
     let file = tokio::fs::File::open(path).await?;
     let session = site
         .named_branch(branch)
@@ -183,7 +183,7 @@ pub async fn import_branch(
 
 /// Import artifacts from a CSV file onto the site's `main` branch,
 /// committing each row as an assertion in one transaction.
-pub async fn import(site: &TonkSite, path: &PathBuf) -> Result<Revision, TransferError> {
+pub async fn import(site: &TonkSite, path: &PathBuf) -> Result<ImportedFacts, TransferError> {
     let file = tokio::fs::File::open(path).await?;
     let importer = CsvImporter::from(file);
     let session = site
@@ -196,6 +196,30 @@ pub async fn import(site: &TonkSite, path: &PathBuf) -> Result<Revision, Transfe
         .perform(&site.operator)
         .await
         .map_err(TransferError::Import)
+}
+
+/// How many of the things an import left out are named one by one.
+const NAMED: usize = 20;
+
+/// What `imported` didn't take, a line for each and why, for stderr. Nothing
+/// where it took everything.
+///
+/// The record of the commits a file was exported from is not among them:
+/// every file has it, and a copy has commits of its own.
+pub fn left_out(imported: &ImportedFacts) -> Vec<String> {
+    let own = |one: &&LeftOut| {
+        !matches!(one, LeftOut::Fact { fact, .. } if fact.the.as_str().starts_with("dialog.db/"))
+    };
+    let said: Vec<&LeftOut> = imported.left_out.iter().filter(own).collect();
+    let mut lines: Vec<String> = said
+        .iter()
+        .take(NAMED)
+        .map(|one| format!("left out: {one}"))
+        .collect();
+    if said.len() > NAMED {
+        lines.push(format!("left out: {} more", said.len() - NAMED));
+    }
+    lines
 }
 
 #[cfg(test)]
