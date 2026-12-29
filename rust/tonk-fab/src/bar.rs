@@ -251,7 +251,7 @@ pub(crate) fn build(this: &HtmlElement, state: &Shared) -> Vec<Bound> {
             let shared = state.clone();
             listeners.push(shadow::on_click(&button, move || {
                 if let Some(space) = host.get_attribute("space").filter(|s| !s.is_empty()) {
-                    crate::publication::dispatch(&space, publish);
+                    crate::publication::dispatch(&host, &space, publish);
                 }
                 close(&host, &shared);
             }));

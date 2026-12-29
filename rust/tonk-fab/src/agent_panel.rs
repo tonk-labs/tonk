@@ -261,40 +261,14 @@ fn expect_connection(state: &Rc<RefCell<AgentState>>) {
 
 fn clear_connection_feedback(host: &HtmlElement) {
     if let Some(view) = target(host) {
-        let _ = view.bar.remove_attribute("data-agent-connected");
-        if let Some(root) = view.bar.shadow_root()
-            && let Ok(Some(notice)) = root.query_selector(".agent-notice")
-        {
-            notice.set_text_content(None);
-        }
+        crate::notice::clear(&view.bar);
     }
 }
 
 fn show_connection_feedback(host: &HtmlElement) {
-    let Some(view) = target(host) else { return };
-    let Some(win) = window() else { return };
-    // The token prevents an older timeout from retiring a newer notice.
-    let token = js_sys::Date::now().to_string();
-    if let Some(root) = view.bar.shadow_root()
-        && let Ok(Some(notice)) = root.query_selector(".agent-notice")
-    {
-        notice.set_text_content(Some("agent connected"));
+    if let Some(view) = target(host) {
+        crate::notice::show(&view.bar, "agent connected", 3_200);
     }
-    let _ = view.bar.set_attribute("data-agent-connected", &token);
-    let bar = view.bar;
-    let retire = Closure::once_into_js(move || {
-        if bar.get_attribute("data-agent-connected").as_deref() == Some(&token) {
-            let _ = bar.remove_attribute("data-agent-connected");
-            if let Some(root) = bar.shadow_root()
-                && let Ok(Some(notice)) = root.query_selector(".agent-notice")
-            {
-                notice.set_text_content(None);
-            }
-            shadow::emit(&bar, "fabb-notice-retired", &wasm_bindgen::JsValue::NULL);
-        }
-    });
-    let _ =
-        win.set_timeout_with_callback_and_timeout_and_arguments_0(retire.unchecked_ref(), 3_200);
 }
 
 struct AgentBehaviour {

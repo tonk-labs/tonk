@@ -743,7 +743,7 @@ fn attach_stack_verbs(this: &HtmlElement, state: &bar::Shared) -> Vec<Bound> {
         }
         if row.has_attribute("data-mi-new") {
             bar::close(&host, &shared);
-            create_space();
+            create_space(&host);
             return;
         }
         if row.has_attribute("data-share-account") {
@@ -771,11 +771,14 @@ fn attach_stack_verbs(this: &HtmlElement, state: &bar::Shared) -> Vec<Bound> {
             row.get_attribute("data-promote-space"),
         ) {
             bar::close(&host, &shared);
+            let host = host.clone();
             spawn_local(async move {
                 match delegate(&space, "/", &member).await {
-                    Ok(chain) => {
-                        transact(&crate::logic::promote_claim_json(&space, &member, &chain))
-                    }
+                    Ok(chain) => crate::notice::transact(
+                        Some(host),
+                        &crate::logic::promote_claim_json(&space, &member, &chain),
+                        "The member was not promoted. Please try again.",
+                    ),
                     Err(error) => log!("member/promote: the page did not delegate: {error:?}"),
                 }
             });
@@ -842,7 +845,7 @@ fn navigate(path: &str) {
 ///
 /// No remote is supplied by the page: the worker resolves where the space
 /// syncs from the account's provider registration.
-fn create_space() {
+fn create_space(bar: &HtmlElement) {
     let event = ProductEvent::started(
         Journey::Space,
         ProductAction::CreateSpace,
@@ -858,7 +861,11 @@ fn create_space() {
         );
     }
     let claim = crate::logic::create_space_claim_json("Untitled");
-    transact(&claim);
+    crate::notice::transact(
+        Some(bar.clone()),
+        &claim,
+        "The space was not made. Please try again.",
+    );
 }
 
 /// Finish a press: clear the flags and, if it had been promoted to a drag,
@@ -935,31 +942,11 @@ fn dispatch_pause(this: &HtmlElement) {
         .and_then(|w| w.performance())
         .map(|p| p.now())
         .unwrap_or_default();
-    transact(&pause_claim_json(&space, time));
-}
-
-/// Call `window.tonk.transact(request)` with a claim.
-fn transact(claim: &serde_json::Value) {
-    let Ok(json) = serde_json::to_string(claim) else {
-        return;
-    };
-    let Some(win) = window() else { return };
-    let Some(tonk) = Reflect::get(&win, &"tonk".into())
-        .ok()
-        .and_then(|v| v.dyn_into::<Object>().ok())
-    else {
-        return;
-    };
-    let Some(transact) = Reflect::get(&tonk, &"transact".into())
-        .ok()
-        .and_then(|v| v.dyn_into::<Function>().ok())
-    else {
-        return;
-    };
-    let Ok(body) = js_sys::JSON::parse(&json) else {
-        return;
-    };
-    let _ = transact.call1(&tonk, &body);
+    crate::notice::transact(
+        Some(this.clone()),
+        &pause_claim_json(&space, time),
+        "Sync was not changed. Please try again.",
+    );
 }
 
 /// Expose the bar's imperative surface as own properties on the instance.
@@ -1392,12 +1379,20 @@ fn position_for_dock(this: &HtmlElement, dock: Dock) {
 
 /// Persist `dock` as a profile claim.
 fn persist_dock(dock: Dock) {
-    transact(&dock_claim_json(dock));
+    crate::notice::transact(
+        None,
+        &dock_claim_json(dock),
+        "The bar's place was not saved.",
+    );
 }
 
 /// Persist whether the bar is collapsed, beside the dock.
 fn persist_collapsed(collapsed: bool) {
-    transact(&collapsed_claim_json(collapsed));
+    crate::notice::transact(
+        None,
+        &collapsed_claim_json(collapsed),
+        "The bar's state was not saved.",
+    );
 }
 
 /// Run a `window.tonk.query` and hand the settled result to `then` on a

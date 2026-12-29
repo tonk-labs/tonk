@@ -128,8 +128,16 @@ fn stamp(host: &HtmlElement, count: u32) {
 }
 
 /// Ask the worker to publish `space`, or to make it private again.
-pub(crate) fn dispatch(space: &str, publish: bool) {
-    crate::share::dispatch_claim(&publication_claim_json(space, publish, js_sys::Date::now()));
+pub(crate) fn dispatch(bar: &HtmlElement, space: &str, publish: bool) {
+    crate::notice::transact(
+        Some(bar.clone()),
+        &publication_claim_json(space, publish, js_sys::Date::now()),
+        if publish {
+            "The space was not published. Please try again."
+        } else {
+            "The space was not made private. Please try again."
+        },
+    );
 }
 
 /// Register `<ui-space-publication>`. Idempotent.

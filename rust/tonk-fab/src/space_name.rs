@@ -33,7 +33,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use custom_elements::CustomElement;
-use js_sys::{Function, JSON, Object, Reflect};
+use js_sys::Reflect;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
@@ -329,7 +329,7 @@ fn handle_commit(
     let Some(space) = host.get_attribute("space").filter(|s| !s.is_empty()) else {
         return;
     };
-    dispatch_rename(&space, &typed);
+    dispatch_rename(bar_host(host), &space, &typed);
 }
 
 /// The bar this subscriber feeds — its own host element.
@@ -369,7 +369,7 @@ fn handle_bar_rename(
     let Some(space) = host.get_attribute("space").filter(|s| !s.is_empty()) else {
         return;
     };
-    dispatch_rename(&space, &typed);
+    dispatch_rename(bar_host(host), &space, &typed);
 }
 
 /// Build the `tonk/rename-repository` claim and dispatch it via
@@ -378,28 +378,12 @@ fn handle_bar_rename(
 /// on the FAB's own `main@profile:tonk` context; the worker's handler reads
 /// `space` off the command to rename that repository, so nothing space-side
 /// is required.
-fn dispatch_rename(space: &str, name: &str) {
-    let claim = rename_repo_claim_json(space, name);
-    let json_str = match serde_json::to_string(&claim) {
-        Ok(s) => s,
-        Err(_) => return,
-    };
-    let Some(win) = window() else { return };
-    let Some(tonk) = Reflect::get(&win, &"tonk".into())
-        .ok()
-        .and_then(|v| v.dyn_into::<Object>().ok())
-    else {
-        return;
-    };
-    let Some(transact) = Reflect::get(&tonk, &"transact".into())
-        .ok()
-        .and_then(|v| v.dyn_into::<Function>().ok())
-    else {
-        return;
-    };
-    if let Ok(obj) = JSON::parse(&json_str) {
-        transact.call1(&tonk, &obj).ok();
-    }
+fn dispatch_rename(bar: Option<HtmlElement>, space: &str, name: &str) {
+    crate::notice::transact(
+        bar,
+        &rename_repo_claim_json(space, name),
+        "The name was not saved. Please try again.",
+    );
 }
 
 /// Register `<ui-space-name>`. Idempotent. Installs the prototype `reset`/

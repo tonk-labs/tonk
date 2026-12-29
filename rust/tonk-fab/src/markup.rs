@@ -58,6 +58,7 @@ button,a{ min-height:48px; font:600 17px/1.1 'IBM Plex Sans Condensed','Arial Na
 .agent-feedback-message{ display:flex; align-items:center; gap:16px; margin:0; padding:32px 18px;
   background:var(--_hover); font:400 18px/1.5 'IBM Plex Sans Condensed','Arial Narrow',sans-serif; }
 .agent-feedback-message svg{ width:18px; height:18px; flex:none; }
+:host([data-refused]) .agent-feedback-message svg{ display:none; }
 :host([data-agent-connected]) .agent-feedback{ grid-template-rows:1fr; opacity:1; transform:none; }
 :host([data-agent-connected]) .w.collapsed{ width:min(var(--fabb-space-width),var(--_room,calc(100vw - 32px)),calc(100vw - 32px)); }
 :host([data-agent-connected]) .w.collapsed .space{ visibility:visible; }
