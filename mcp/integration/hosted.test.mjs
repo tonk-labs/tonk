@@ -218,12 +218,18 @@ test(
           assert.notEqual(result.isError, true, JSON.stringify(result.content));
           const read = await client.callTool({
             name: 'tonk_query',
-            arguments: { space: spaces[index], document: 'integration-task:\n  title: ?title\n' },
+            arguments: {
+              space: spaces[index],
+              document: '(select (?task :integration/task {:title ?title}))',
+            },
           });
           assert.ok(JSON.stringify(read.structuredContent).includes('First task'));
           const denied = await client.callTool({
             name: 'tonk_query',
-            arguments: { space: spaces[1 - index], document: 'integration-task:\n' },
+            arguments: {
+              space: spaces[1 - index],
+              document: '(select (?task :integration/task {:title ?title}))',
+            },
           });
           assert.equal(denied.isError, true);
         } finally {
@@ -277,7 +283,7 @@ test(
           name: 'tonk_query',
           arguments: {
             space: spaces[1],
-            document: 'integration-task:\n  this: urn:test:python\n  title: ?title\n',
+            document: '(select (urn:test:python :integration/task {:title ?title}))',
           },
         });
         assert.ok(JSON.stringify(read.structuredContent).includes('Python SDK'));

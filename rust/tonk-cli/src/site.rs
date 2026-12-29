@@ -320,30 +320,37 @@ impl TonkSite {
 
     /// Acquire a named branch on this site's repository.
     ///
-    /// Branches hold separate data and are migrated separately, so anything
+    /// Branches hold separate data and are converted separately, so anything
     /// walking a whole space names each in turn rather than assuming `main`.
     /// Hold the session while using its cached branch handle.
-    pub async fn named_branch(&self, branch: &str) -> Result<BranchSession, ReactorError> {
-        self.reactor
-            .repository(REPO_NAME)
-            .branch(branch)
-            .acquire(&self.operator)
-            .await
+    ///
+    /// A branch whose head an earlier release wrote is refused, and nothing
+    /// of it is changed: its rules and views are in the earlier notation, and
+    /// moving its storage alone would leave them answering nothing.
+    pub async fn named_branch(&self, name: &str) -> Result<BranchSession, ReactorError> {
+        let branch = self.reactor.repository(REPO_NAME).branch(name);
+        let session = branch.acquire(&self.operator).await.map_err(|error| {
+            let text = error.to_string();
+            if tonk_account::is_legacy_format(&text) {
+                // `reason` carries the remedy, so it travels with the
+                // existing variant rather than needing a new one here.
+                return ReactorError::BranchNotFound {
+                    repo: REPO_NAME.to_owned(),
+                    branch: name.to_owned(),
+                    reason: tonk_account::LEGACY_FORMAT_REMEDY.to_owned(),
+                };
+            }
+            error
+        })?;
+        if branch.migration_pending(&self.operator).await? {
+            return Err(ReactorError::Upgrade {
+                reason: EARLIER_RELEASE.to_owned(),
+            });
+        }
+        Ok(session)
     }
 
-    /// Acquire the site's active branch, naming the remedy when the data
-    /// predates this build's format.
-    ///
-    /// The first acquisition in a process also moves what an earlier
-    /// release stored to the shape this one reads and writes
-    /// ([`BranchReference::migrate_once`]): the storage rewrite under the
-    /// number band, definitions recorded the earlier way, and rules stored
-    /// under an identity an earlier dialog release gave them, which would
-    /// otherwise be inert. The move is announced on stderr before it runs
-    /// and summed up after; a failed one is reported and the command
-    /// proceeds on what the earlier release left.
-    ///
-    /// [`BranchReference::migrate_once`]: dialog_reactor::BranchReference::migrate_once
+    /// Acquire the site's active branch, as [`Self::named_branch`] does.
     pub async fn branch(&self) -> Result<BranchSession, ReactorError> {
         let name = crate::branches::active_name(self).await.map_err(|error| {
             ReactorError::BranchNotFound {
@@ -352,65 +359,13 @@ impl TonkSite {
                 reason: error.to_string(),
             }
         })?;
-        let branch = self.reactor.repository(REPO_NAME).branch(&name);
-        let session = branch.acquire(&self.operator).await.map_err(|error| {
-            let text = error.to_string();
-            if tonk_account::is_legacy_format(&text) {
-                // `reason` carries the remedy, so it travels with the
-                // existing variant rather than needing a new one here.
-                return ReactorError::BranchNotFound {
-                    repo: REPO_NAME.to_owned(),
-                    branch: name.clone(),
-                    reason: tonk_account::LEGACY_FORMAT_REMEDY.to_owned(),
-                };
-            }
-            error
-        })?;
-        if branch
-            .migration_pending(&self.operator)
-            .await
-            .unwrap_or(false)
-        {
-            eprintln!("note: moving this space to this release's storage format…");
-        }
-        match branch.migrate_once(&self.operator).await {
-            Ok(Some(upgraded)) => {
-                if upgraded.storage.is_some() {
-                    eprintln!("note: rewrote the space's storage under one number band");
-                }
-                if !upgraded.definitions.is_empty() {
-                    eprintln!(
-                        "note: moved {} definition(s) to their current identity",
-                        upgraded.definitions.moves.len() + upgraded.definitions.rewritten.len()
-                    );
-                }
-                if !upgraded.rules.reinstalled.is_empty() {
-                    eprintln!(
-                        "note: re-installed {} rule(s) under their current identity",
-                        upgraded.rules.reinstalled.len()
-                    );
-                }
-                for (rule, reasons) in &upgraded.rules.unmapped {
-                    eprintln!(
-                        "warning: rule {rule} answers nothing until it is written again: {reasons:?}"
-                    );
-                }
-                for rule in &upgraded.rules.undecodable {
-                    eprintln!("warning: rule {rule} does not read and answers nothing");
-                }
-                if !upgraded.rules.rewritten.is_empty() {
-                    eprintln!(
-                        "note: rewrote {} rule body(ies) in the current format",
-                        upgraded.rules.rewritten.len()
-                    );
-                }
-            }
-            Ok(None) => {}
-            Err(error) => eprintln!("warning: upgrade failed: {error}"),
-        }
-        Ok(session)
+        self.named_branch(&name).await
     }
 }
+
+/// What a branch an earlier release wrote is refused with.
+pub const EARLIER_RELEASE: &str = "an earlier tonk wrote this space, and this one cannot convert \
+     it yet. Nothing was changed: open it with the tonk that wrote it.";
 
 /// Every DID a roster row for this installation could be keyed on, most
 /// specific first.

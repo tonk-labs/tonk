@@ -5,7 +5,8 @@ import { workerPrimitive } from './primitive.mjs';
 const subject = 'did:key:z6Test';
 
 test('portable primitive preserves multi-document input, cancellation and worker envelopes', async () => {
-  const document = 'example!:\n  name: "one"\n---\nexample:\n';
+  const document =
+    '(assert (id:one :example/title "one"))\n\n(select (?one :example/title ?title))\n';
   const envelope = { revision: { opaque: [1, 2] }, matches: [], effects: { commands: 1 } };
   const signal = new AbortController().signal;
   const calls = [];
@@ -41,19 +42,28 @@ test('read-only gate, UTF-8 limit, target override and cancellation reject befor
     },
   });
   assert.deepEqual(backend.capabilities, ['tonk_query']);
-  await assert.rejects(backend.call('tonk_evaluate', { document: 'x:' }), /read-only/);
+  await assert.rejects(
+    backend.call('tonk_evaluate', { document: '(select (?one :example/title ?title))' }),
+    /read-only/,
+  );
   for (const args of [
     null,
     [],
     {},
     { document: ' ' },
     { document: 'é'.repeat(16001) },
-    { document: 'x:', space: 'did:key:other' },
-    { document: 'x:', branch: 'other' },
+    { document: '(select (?one :example/title ?title))', space: 'did:key:other' },
+    { document: '(select (?one :example/title ?title))', branch: 'other' },
   ]) {
     await assert.rejects(backend.call('tonk_query', args));
   }
-  await assert.rejects(backend.call('tonk_query', { document: 'x:' }, AbortSignal.abort()));
+  await assert.rejects(
+    backend.call(
+      'tonk_query',
+      { document: '(select (?one :example/title ?title))' },
+      AbortSignal.abort(),
+    ),
+  );
   assert.equal(calls, 0);
 });
 
@@ -76,7 +86,7 @@ test('lost, malformed and oversized write responses remain uncertain and are nev
       },
     });
     await assert.rejects(
-      backend.call('tonk_evaluate', { document: 'example!:' }),
+      backend.call('tonk_evaluate', { document: '(assert (id:one :example/title "one"))' }),
       (error) => /Do not repeat/.test(error.message) && !error.message.includes('private'),
     );
     assert.equal(calls, 1);
@@ -112,7 +122,7 @@ test('oversized success and analysis-error streams stop reading and cancel witho
         },
       });
       await assert.rejects(
-        backend.call(name, { document: 'example:' }),
+        backend.call(name, { document: '(select (?one :example/title ?title))' }),
         name === 'tonk_evaluate' ? /Do not repeat/ : /query/,
       );
       assert.equal(calls, 1);
@@ -140,7 +150,10 @@ test('response byte boundary preserves split UTF-8 and the unchanged envelope', 
         { headers: { 'content-type': 'application/json' } },
       ),
   });
-  assert.deepEqual(await backend.call('tonk_query', { document: 'example:' }), envelope);
+  assert.deepEqual(
+    await backend.call('tonk_query', { document: '(select (?one :example/title ?title))' }),
+    envelope,
+  );
 });
 
 test('unused response bodies are cancelled and bounded analysis errors stay actionable', async () => {
@@ -161,7 +174,10 @@ test('unused response bodies are cancelled and bounded analysis errors stay acti
           { status, headers: { 'content-type': 'text/plain' } },
         ),
     });
-    await assert.rejects(backend.call('tonk_evaluate', { document: 'example!:' }), /Do not repeat/);
+    await assert.rejects(
+      backend.call('tonk_evaluate', { document: '(assert (id:one :example/title "one"))' }),
+      /Do not repeat/,
+    );
     assert.equal(cancelled, true);
   }
   const backend = workerPrimitive({
@@ -170,7 +186,7 @@ test('unused response bodies are cancelled and bounded analysis errors stay acti
       Response.json({ error: { kind: 'analyze', message: 'Unknown concept' } }, { status: 400 }),
   });
   await assert.rejects(
-    backend.call('tonk_evaluate', { document: 'example!:' }),
+    backend.call('tonk_evaluate', { document: '(assert (id:one :example/title "one"))' }),
     /Notation rejected: Unknown concept/,
   );
 });

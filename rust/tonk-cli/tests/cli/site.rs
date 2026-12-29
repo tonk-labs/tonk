@@ -1627,3 +1627,44 @@ mod when_reopening_a_site {
         Ok(())
     }
 }
+
+/// A space an earlier release wrote is refused by whatever reads or writes
+/// it, on the active branch and by name, and its head stays as it is.
+#[dialog_common::test]
+async fn it_refuses_a_space_of_an_earlier_release_and_changes_nothing() -> anyhow::Result<()> {
+    use dialog_reactor::ReactorError;
+
+    let test = crate::common::TestSite::new().await?;
+    let session = test.site.branch().await?;
+    session
+        .handle()
+        .rekey_storage(0)
+        .perform(&test.site.operator)
+        .await?;
+    let head = session.handle().revision();
+
+    let refused = |found: Result<_, ReactorError>| match found {
+        Err(ReactorError::Upgrade { reason }) => reason == tonk_cli::site::EARLIER_RELEASE,
+        _ => false,
+    };
+    assert!(refused(test.site.branch().await));
+    let name = session.handle().name().to_owned();
+    assert!(refused(test.site.named_branch(&name).await));
+    let error = test
+        .eval_inline("(assert (id:x :repo/name \"Written\"))")
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains(tonk_cli::site::EARLIER_RELEASE),
+        "{error}"
+    );
+
+    assert_eq!(session.handle().revision(), head);
+    assert!(
+        session
+            .handle()
+            .needs_migration(&test.site.operator)
+            .await?
+    );
+    Ok(())
+}
