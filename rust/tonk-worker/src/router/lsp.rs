@@ -98,8 +98,11 @@ impl LspHub {
     /// freshly-allocated outbound broadcast channel.
     pub fn new() -> Arc<Self> {
         let (outbound, _drop) = broadcast::channel(OUTBOUND_BUFFER);
+        // Fails only where dialog refuses its own forms, which its own
+        // tests rule out.
+        let server = Server::new().expect("dialog reads its own forms");
         Arc::new(Self {
-            server: Mutex::new(Server::new()),
+            server: Mutex::new(server),
             outbound: Mutex::new(Some(outbound)),
         })
     }
@@ -110,7 +113,7 @@ impl LspHub {
     /// (for notifications and unparseable messages).
     ///
     /// `env` is the per-request [`LspEnvProvider`] — the language
-    /// server resolves diagnostics, completion, and hover against
+    /// server answers diagnostics, completion, and hover against
     /// whatever live branch it opens through it.
     async fn dispatch(&self, raw: &[u8], env: &LspEnvProvider) -> Option<Vec<u8>> {
         let mut server = self.server.lock().await;
