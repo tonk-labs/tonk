@@ -124,7 +124,8 @@ async fn connection_candidate_grants_cover_cli_authoring_and_remote_sync() -> Re
             "(assert (task:first-task :task/title \"Scoped build\" :task/done false))".into(),
         ),
         tonk_cli::eval::Options::default(),
-    ).await?;
+    )
+    .await?;
     let blob_bytes = b"scoped connection blob roundtrip";
     let blob_file = temp.path().join("asset.txt");
     std::fs::write(&blob_file, blob_bytes)?;
@@ -138,11 +139,7 @@ async fn connection_candidate_grants_cover_cli_authoring_and_remote_sync() -> Re
         expected
     );
     let views = tonk_cli::views::list(&reader).await?;
-    assert!(
-        views
-            .iter()
-            .any(|view| view.name == "task-view/ui")
-    );
+    assert!(views.iter().any(|view| view.name == "task-view/ui"));
     let mut readback = Vec::new();
     tonk_cli::blob::cat(&reader, &blob.entity.to_string(), &mut readback).await?;
     assert_eq!(readback, blob_bytes);

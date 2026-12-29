@@ -208,7 +208,12 @@ pub async fn list_all_concepts(site: &TonkSite) -> Result<Vec<ConceptSummary>> {
     let infos = Schema::read(site).await?.list();
     let summary = |info: ConceptInfo| ConceptSummary {
         name: info.shape.name.clone(),
-        fields: info.shape.fields.iter().map(|field| field.name.clone()).collect(),
+        fields: info
+            .shape
+            .fields
+            .iter()
+            .map(|field| field.name.clone())
+            .collect(),
         field_specs: info.field_specs(),
         entity: info.entity,
         description: info.description,
@@ -292,7 +297,8 @@ pub fn render_overview(space: &str, concepts: &[ConceptSummary], all: bool) -> S
 pub async fn render(site: &TonkSite) -> Result<String> {
     let schema = Schema::read(site).await?;
     let own = |one: &&Concept| !is_system_concept(&one.claim.name);
-    let mut out = "; The rules of the space are not among these: `tonk export` copies them.\n".into();
+    let mut out =
+        "; The rules of the space are not among these: `tonk export` copies them.\n".into();
     for concept in schema.concepts.iter().filter(own) {
         declare(&mut out, concept);
     }
@@ -316,8 +322,13 @@ pub async fn render_one(site: &TonkSite, info: &ConceptInfo) -> Result<String> {
 
 /// `concept` as the form that declares it.
 fn declare(out: &mut String, concept: &Concept) {
-    let Claim { name, the, value } = &concept.claim;
-    let _ = write!(out, "(concept :{name} :the {the} :as {}", value.form());
+    let claim = &concept.claim;
+    let Claim { name, the, .. } = claim;
+    // As the claim writes it, which says `(option …)` where a subject may
+    // have no value; its type alone doesn't.
+    let kind = claim.value_form().cloned();
+    let kind = kind.unwrap_or_else(|| claim.value.form());
+    let _ = write!(out, "(concept :{name} :the {the} :as {kind}");
     if let Some(description) = &concept.description {
         let _ = write!(out, " @description {}", quote(description));
     }
@@ -382,10 +393,8 @@ pub(crate) async fn name_claims_by_entity(site: &TonkSite) -> Result<HashMap<Ent
 /// into every "no concept named X" error — buries the answer, so
 /// every agent-facing surface filters on this.
 pub fn is_system_concept(name: &str) -> bool {
-    matches!(
-        name,
-        crate::authoring::SPACE_HOME | "home/subject" | "space-home-view/ui"
-    ) || crate::site::standard_library_declares_concept(name)
+    matches!(name, crate::authoring::SPACE_HOME | "space-home-view/ui")
+        || crate::site::standard_library_declares_concept(name)
 }
 
 /// A value as the notation writes it.

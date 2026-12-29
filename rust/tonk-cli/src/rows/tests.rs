@@ -5,6 +5,7 @@ use dialog_notation::{Syntax, parse};
 use serde_json::json;
 
 use super::*;
+use crate::output::{Commits, EvaluateResponse, Row, render};
 use crate::shape::{NewField, Shape, declare, find};
 
 fn block(label: &str, rows: &[&str]) -> Match {
@@ -64,7 +65,10 @@ fn todo() -> Shape {
 fn it_prints_an_answer_as_notation() {
     let mut failed = block("todo/tag", &[]);
     failed.error = Some("no block\n(retract (todo:1 :todo/title _))".into());
-    let answer = answer(vec![block("todo/title", &["(todo:1 :todo/title \"Milk\")"]), failed]);
+    let answer = answer(vec![
+        block("todo/title", &["(todo:1 :todo/title \"Milk\")"]),
+        failed,
+    ]);
     let text = render(&answer, Format::Notation, false).unwrap();
     assert_eq!(
         text,
@@ -84,7 +88,10 @@ fn it_prints_an_answer_as_notation() {
 
 #[dialog_common::test]
 fn it_prints_an_answer_as_the_worker_does() {
-    let answer = answer(vec![block("todo/title", &["(todo:1 :todo/title \"Milk\")"])]);
+    let answer = answer(vec![block(
+        "todo/title",
+        &["(todo:1 :todo/title \"Milk\")"],
+    )]);
     let text = render(&answer, Format::Json, false).unwrap();
     let read: EvaluateResponse = serde_json::from_str(&text).unwrap();
     assert_eq!(read, answer);

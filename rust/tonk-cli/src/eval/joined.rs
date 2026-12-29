@@ -27,6 +27,10 @@ pub enum Unread {
     /// A document that holds no form, by its name.
     #[error("{0}: empty document")]
     Empty(String),
+    /// A text that stands for a file, which this tool doesn't read yet. The
+    /// words would be stored as the value.
+    #[error("{0} `@include` is not supported by this tool yet; write the text itself")]
+    Includes(String),
 }
 
 impl Joined {
@@ -47,6 +51,10 @@ impl Joined {
             }));
             if read.diagnostics.is_empty() && read.trees.is_empty() {
                 return Err(Unread::Empty(name.clone()));
+            }
+            if let Some(at) = text.find("\"@include ") {
+                let line = text[..at].matches('\n').count();
+                return Err(Unread::Includes(format!("{name}:{}:", line + 1)));
             }
             joined.writes |= !read.trees.iter().all(asks);
             let line = joined.text.matches('\n').count();
@@ -139,7 +147,10 @@ mod tests {
         let Err(Unread::Parse(faults)) = split else {
             panic!("{split:?}")
         };
-        assert!(faults.contains("a.clj:") && faults.contains("b.clj:"), "{faults}");
+        assert!(
+            faults.contains("a.clj:") && faults.contains("b.clj:"),
+            "{faults}"
+        );
         let empty = Joined::of(&documents(&[("a.clj", "; nothing\n")]));
         assert_eq!(empty.unwrap_err(), Unread::Empty("a.clj".into()));
     }

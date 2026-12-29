@@ -52,9 +52,14 @@ async fn connection_outer_layout_prevents_old_cli_ambient_authority_fallback() -
     tonk_cli::space::register_connection_bound(&store, "scoped", &outer, None, binding.clone())?;
     let site = tonk_cli::connections::open_bound(&outer, &binding, store.clone()).await?;
     assert_eq!(site.profile.did(), recipient.did());
-    tonk_cli::eval::run_against_site(&site,
-        tonk_cli::eval::Source::Inline("(concept :retained/value :the example.retained/value :as text)".into()),
-        tonk_cli::eval::Options::default()).await?;
+    tonk_cli::eval::run_against_site(
+        &site,
+        tonk_cli::eval::Source::Inline(
+            "(concept :retained/value :the example.retained/value :as text)".into(),
+        ),
+        tonk_cli::eval::Options::default(),
+    )
+    .await?;
     let before = site.branch().await?.handle().revision().unwrap().tree;
     assert!(!outer.join("main").exists());
 

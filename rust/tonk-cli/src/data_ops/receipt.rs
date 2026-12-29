@@ -4,7 +4,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{DataOpError, WriteOptions};
-use crate::output::{Format, instances, render_instances};
+use crate::output::Format;
+use crate::rows::{instances, render_instances};
 use crate::shape::Shape;
 use crate::{auto_sync, eval, site::TonkSite};
 
@@ -224,7 +225,9 @@ mod tests {
         .await?;
         eval::run_against_site(
             &site,
-            eval::Source::Inline("(assert (task:target :task/title \"Unchanged\" :task/done false))".into()),
+            eval::Source::Inline(
+                "(assert (task:target :task/title \"Unchanged\" :task/done false))".into(),
+            ),
             Default::default(),
         )
         .await?;

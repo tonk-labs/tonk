@@ -61,7 +61,9 @@ pub async fn rules_of(site: &TonkSite, relation: &str) -> Result<Vec<Entity>> {
         .parse()
         .map_err(|e| anyhow!("{relation} is no relation: {e:?}"))?;
     let claims = claims_for_attribute(site, "dialog.rule/derives").await?;
-    let concluded = claims.into_iter().filter(|claim| claim.is == Value::Entity(on.clone()));
+    let concluded = claims
+        .into_iter()
+        .filter(|claim| claim.is == Value::Entity(on.clone()));
     let mut rules: Vec<Entity> = concluded.map(|claim| claim.of).collect();
     rules.sort();
     rules.dedup();
@@ -69,7 +71,10 @@ pub async fn rules_of(site: &TonkSite, relation: &str) -> Result<Vec<Entity>> {
 }
 
 /// Select every current claim under one attribute URI.
-pub(crate) async fn claims_for_attribute(site: &TonkSite, uri: &str) -> Result<Vec<dialog_query::Claim>> {
+pub(crate) async fn claims_for_attribute(
+    site: &TonkSite,
+    uri: &str,
+) -> Result<Vec<dialog_query::Claim>> {
     let the: Relation = uri
         .parse()
         .map_err(|e| anyhow!("{uri} should be a valid attribute URI: {e:?}"))?;

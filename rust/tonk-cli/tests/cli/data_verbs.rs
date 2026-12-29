@@ -238,10 +238,11 @@ mod when_asserting_a_new_instance {
         // the flags, so its usage line has to show that too.
         test.eval_inline("(assert (task:chore :task/title \"Chore\" :task/done false))")
             .await?;
-        let supersede = tonk_cli::data_ops::assert_op(&test.site, "task", Some("task:chore"), &argv)
-            .await
-            .unwrap_err()
-            .to_string();
+        let supersede =
+            tonk_cli::data_ops::assert_op(&test.site, "task", Some("task:chore"), &argv)
+                .await
+                .unwrap_err()
+                .to_string();
         assert!(
             supersede.contains("Usage: tonk assert task <ENTITY>"),
             "supersede form should show where the entity goes:\n{supersede}"
@@ -307,8 +308,14 @@ mod when_superseding_and_retracting {
         test.eval_inline(CONCEPT_DECL).await?;
         test.eval_inline("(assert (task:t2 :task/title \"retract-me\" :task/done false))")
             .await?;
-        tonk_cli::data_ops::retract(&test.site, "task", "task:t2", Some("title"), Default::default())
-            .await?;
+        tonk_cli::data_ops::retract(
+            &test.site,
+            "task",
+            "task:t2",
+            Some("title"),
+            Default::default(),
+        )
+        .await?;
         // After retracting its only declared field, the concept
         // query no longer matches it (a concept query requires
         // every field present).
@@ -343,7 +350,8 @@ mod when_superseding_and_retracting {
         test.eval_inline(CONCEPT_DECL).await?;
         test.eval_inline("(assert (task:t3 :task/title \"gone-entirely\" :task/done false))")
             .await?;
-        tonk_cli::data_ops::retract(&test.site, "task", "task:t3", None, Default::default()).await?;
+        tonk_cli::data_ops::retract(&test.site, "task", "task:t3", None, Default::default())
+            .await?;
         let out = tonk_cli::data_ops::query(&test.site, "task", false).await?;
         assert!(
             !out.contains("gone-entirely"),
@@ -370,10 +378,15 @@ mod when_superseding_and_retracting {
         test.eval_inline(CONCEPT_DECL).await?;
         test.eval_inline("(assert (task:t4 :task/title \"x\" :task/done false))")
             .await?;
-        let err =
-            tonk_cli::data_ops::retract(&test.site, "task", "task:t4", Some("nope"), Default::default())
-                .await
-                .unwrap_err();
+        let err = tonk_cli::data_ops::retract(
+            &test.site,
+            "task",
+            "task:t4",
+            Some("nope"),
+            Default::default(),
+        )
+        .await
+        .unwrap_err();
         let msg = format!("{err}");
         assert!(
             msg.contains("title"),
@@ -499,10 +512,18 @@ mod when_asserting_many_cardinality_fields {
         let test = TestSite::new().await?;
         test.eval_inline(NOTE_ATTRIBUTE_DECL).await?;
         test.eval_inline(NOTE_CONCEPT_DECL).await?;
-        test.eval_inline("(assert (note:n2 :note/body \"hello\" :note/tag* \"a\" :note/tag* \"b\"))")
-            .await?;
-        tonk_cli::data_ops::retract(&test.site, "note", "note:n2", Some("tag"), Default::default())
-            .await?;
+        test.eval_inline(
+            "(assert (note:n2 :note/body \"hello\" :note/tag* \"a\" :note/tag* \"b\"))",
+        )
+        .await?;
+        tonk_cli::data_ops::retract(
+            &test.site,
+            "note",
+            "note:n2",
+            Some("tag"),
+            Default::default(),
+        )
+        .await?;
         let tag_claims = select_claims(&test, "xyz.tonk.note/tag").await?;
         assert!(
             tag_claims.is_empty(),
@@ -591,7 +612,8 @@ mod when_previewing_a_write {
         let before = revision(&test).await?;
 
         let out =
-            tonk_cli::data_ops::retract(&test.site, "task", "task:t1", Some("title"), preview()).await?;
+            tonk_cli::data_ops::retract(&test.site, "task", "task:t1", Some("title"), preview())
+                .await?;
 
         assert!(out.contains("dry run"), "{out}");
         assert_eq!(revision(&test).await?, before);
@@ -804,8 +826,12 @@ mod when_printing_notation_for_a_write {
             .await?;
         let before = revision(&test).await?;
         let retracted =
-            tonk_cli::data_ops::retract(&test.site, "habit", "habit:reading", None, notation()).await?;
-        assert!(retracted.contains("(retract (habit:reading :habit/name* _))"), "{retracted}");
+            tonk_cli::data_ops::retract(&test.site, "habit", "habit:reading", None, notation())
+                .await?;
+        assert!(
+            retracted.contains("(retract (habit:reading :habit/name* _))"),
+            "{retracted}"
+        );
         assert_eq!(revision(&test).await?, before);
         Ok(())
     }

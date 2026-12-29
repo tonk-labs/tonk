@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::auto_sync;
 use crate::eval::{self, Options, Source};
-use crate::output::instances;
+use crate::rows::instances;
 use crate::schema::{self, Schema};
 use crate::shape::quote;
 use crate::site::TonkSite;

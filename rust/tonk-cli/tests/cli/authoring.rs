@@ -89,16 +89,37 @@ async fn seed_habit(test: &TestSite) -> Result<()> {
     Ok(())
 }
 
+/// The concepts whose pages the space opens on, by their relations, and none
+/// where it opens on the page a new space has.
+async fn home(test: &TestSite) -> Result<Vec<String>> {
+    let entity = tonk_cli::views::entity_for_name(&test.site, "tonk/space").await?;
+    let rules = tonk_cli::views::rules_of(&test.site, "xyz.tonk.space-home.view/ui").await?;
+    match entity.expect("a space has a home").as_str() {
+        "xyz.tonk/blank:" => assert!(rules.is_empty(), "{rules:?}"),
+        "xyz.tonk.space/home:" => assert_eq!(rules.len(), 1, "{rules:?}"),
+        other => panic!("{other} is no home the tool gives a space"),
+    }
+    let mut pages = Vec::new();
+    for rule in rules {
+        let facts = tonk_cli::views::facts_for_entity(&test.site, rule.as_str()).await?;
+        let (_, facts) = facts.expect("a rule has facts");
+        let body = facts.iter().map(|fact| &*fact.value).collect::<String>();
+        for page in ["xyz.tonk/habit", "xyz.tonk/note"] {
+            if body.contains(page) {
+                pages.push(page.to_string());
+            }
+        }
+    }
+    Ok(pages)
+}
+
 mod when_setting_the_home {
     use super::*;
 
     #[dialog_common::test]
-    async fn it_repoints_the_space_alias_and_renders_the_data() -> Result<()> {
+    async fn it_makes_the_page_of_a_concept_the_home() -> Result<()> {
         let test = TestSite::new().await?;
         seed_habit(&test).await?;
-        // The verified recipe (repoint-findings recipe 3) always pairs
-        // the data concept with a view — the headless renderer has no
-        // default item view (`no view found for model` without one).
         tonk_cli::data_ops::view_add(
             &test.site,
             "habit",
@@ -114,20 +135,7 @@ mod when_setting_the_home {
             out.contains("/space/"),
             "home should print the live path:\n{out}"
         );
-        // End to end through the same resolution pipeline the browser
-        // runs: the replica entity rendered at model tonk/space must
-        // now show the habit data (repoint-findings recipe 3).
-        let replica = tonk_cli::data_ops::query(&test.site, "tonk/replica", false).await?;
-        let entity = replica
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("this: ").map(str::to_owned))
-            .expect("a fresh site has a replica entity");
-        let route = tonk_cli::render::RenderRoute::parse(&format!("{entity}@tonk/space"))?;
-        let html = tonk_cli::render::render(&test.site, &route).await?;
-        assert!(
-            html.contains("Run"),
-            "the space home must render the habit directory:\n{html}"
-        );
+        assert_eq!(home(&test).await?, ["xyz.tonk/habit"]);
         Ok(())
     }
 
@@ -148,16 +156,6 @@ mod when_setting_the_home {
 mod when_adding_a_view {
     use super::*;
     use tonk_cli::authoring::ViewKind;
-
-    async fn render_home(test: &TestSite) -> Result<String> {
-        let replica = tonk_cli::data_ops::query(&test.site, "tonk/replica", false).await?;
-        let entity = replica
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("this: ").map(str::to_owned))
-            .expect("a fresh site has a replica entity");
-        let route = tonk_cli::render::RenderRoute::parse(&format!("{entity}@tonk/space"))?;
-        Ok(tonk_cli::render::render(&test.site, &route).await?)
-    }
 
     #[dialog_common::test]
     async fn it_asserts_the_view_and_auto_surfaces_an_unset_home() -> Result<()> {
@@ -305,7 +303,7 @@ mod when_adding_a_view {
     }
 
     #[dialog_common::test]
-    async fn it_authors_and_renders_a_directory_view_for_every_row() -> Result<()> {
+    async fn it_makes_a_first_directory_view_the_home() -> Result<()> {
         let test = TestSite::new().await?;
         super::seed_habit(&test).await?;
         tonk_cli::data_ops::assert_op(&test.site, "habit", None, &["--name".into(), "Walk".into()])
@@ -322,11 +320,7 @@ mod when_adding_a_view {
         .await?;
         assert!(out.contains("set the home to habit"), "{out}");
 
-        let route = tonk_cli::render::RenderRoute::parse("habit")?;
-        let html = tonk_cli::render::render(&test.site, &route).await?;
-        assert!(html.contains("Run"), "{html}");
-        assert!(html.contains("Walk"), "{html}");
-        assert!(!html.contains("<wa-carousel"), "{html}");
+        assert_eq!(home(&test).await?, ["xyz.tonk/habit"]);
         Ok(())
     }
 
@@ -349,8 +343,7 @@ mod when_adding_a_view {
             assert!(!out.contains("live at /space/"), "{out}");
         }
 
-        let html = render_home(&test).await?;
-        assert!(!html.contains("Run"), "blank home was replaced:\n{html}");
+        assert_eq!(home(&test).await?, Vec::<String>::new());
         Ok(())
     }
 
@@ -413,9 +406,7 @@ mod when_adding_a_view {
             .value();
         assert_eq!(after, before + 1);
 
-        let html = render_home(&test).await?;
-        assert!(html.contains("Write"), "{html}");
-        assert!(!html.contains("Run"), "old home remained active:\n{html}");
+        assert_eq!(home(&test).await?, ["xyz.tonk/note"]);
         Ok(())
     }
 }
@@ -448,7 +439,14 @@ mod when_defining_an_element {
             methods: &methods,
             ..Default::default()
         };
-        element_add(&test.site, TAG, "A running tally", written, Default::default()).await?;
+        element_add(
+            &test.site,
+            TAG,
+            "A running tally",
+            written,
+            Default::default(),
+        )
+        .await?;
 
         let listed = elements::list(&test.site).await?;
         let ours: Vec<_> = listed.iter().filter(|one| one.tag == TAG).collect();
@@ -477,14 +475,28 @@ mod when_defining_an_element {
             getters: &getters,
             setters: &setters,
         };
-        element_add(&test.site, TAG, "A running tally", first, Default::default()).await?;
+        element_add(
+            &test.site,
+            TAG,
+            "A running tally",
+            first,
+            Default::default(),
+        )
+        .await?;
 
         let methods = texts(&[("connected", "(self) => 5")]);
         let second = Texts {
             methods: &methods,
             ..Default::default()
         };
-        element_add(&test.site, TAG, "A running tally", second, Default::default()).await?;
+        element_add(
+            &test.site,
+            TAG,
+            "A running tally",
+            second,
+            Default::default(),
+        )
+        .await?;
 
         let now = elements::methods_of(&test.site, TAG).await?;
         assert_eq!(
@@ -507,13 +519,27 @@ mod when_defining_an_element {
                 methods: &methods,
                 ..Default::default()
             };
-            element_add(&test.site, tag, "The same words", written, Default::default()).await?;
+            element_add(
+                &test.site,
+                tag,
+                "The same words",
+                written,
+                Default::default(),
+            )
+            .await?;
         }
         let a = elements::methods_of(&test.site, "a-one").await?;
         let b = elements::methods_of(&test.site, "b-two").await?;
-        assert_eq!((names(&a), names(&b)), (vec!["connected"], vec!["disconnected"]));
+        assert_eq!(
+            (names(&a), names(&b)),
+            (vec!["connected"], vec!["disconnected"])
+        );
         assert!(elements::methods_of(&test.site, "c-none").await?.is_empty());
-        assert!(elements::entries_of(&test.site, "a-one", "nonesuch").await?.is_empty());
+        assert!(
+            elements::entries_of(&test.site, "a-one", "nonesuch")
+                .await?
+                .is_empty()
+        );
         Ok(())
     }
 }

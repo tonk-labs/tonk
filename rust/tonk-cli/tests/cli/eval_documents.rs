@@ -118,9 +118,7 @@ mod when_evaluating_several_documents {
             "the upstream holds exactly what was evaluated"
         );
 
-        let found = test
-            .eval_inline(PAGES)
-            .await?;
+        let found = test.eval_inline(PAGES).await?;
         assert!(found.stdout.contains("Home"), "{}", found.stdout);
         Ok(())
     }
@@ -167,15 +165,10 @@ mod when_evaluating_several_documents {
         let root = site(&test)?;
         publish(&test, &root).await?;
 
-        std::fs::write(
-            root.join("pages/home.clj"),
-            PAGE.replace("Home", "Welcome"),
-        )?;
+        std::fs::write(root.join("pages/home.clj"), PAGE.replace("Home", "Welcome"))?;
         publish(&test, &root).await?;
 
-        let found = test
-            .eval_inline(PAGES)
-            .await?;
+        let found = test.eval_inline(PAGES).await?;
         assert!(found.stdout.contains("Welcome"), "{}", found.stdout);
         assert!(
             !found.stdout.contains("Home\""),
@@ -283,10 +276,7 @@ mod when_the_upstream_moves_during_a_write {
             .publish()
             .perform(&test.site.operator)
             .await?;
-        std::fs::write(
-            root.join("pages/home.clj"),
-            PAGE.replace("Home", "Welcome"),
-        )?;
+        std::fs::write(root.join("pages/home.clj"), PAGE.replace("Home", "Welcome"))?;
         let outcome =
             eval::run_documents(&test.site, documents(&root)?, Options::default()).await?;
         assert!(

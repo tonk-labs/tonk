@@ -667,7 +667,8 @@ async fn connection_command_imports_bearer_restarts_and_keeps_account_state() ->
         .revision()
         .unwrap()
         .tree;
-    let document = "(concept :connection/after-revoke :the test.connection/offline-after-revoke :as text)";
+    let document =
+        "(concept :connection/after-revoke :the test.connection/offline-after-revoke :as text)";
     let mut command = cli(&home, &project);
     command.args(["--space", "agent", "eval", "-c", document, "--no-sync"]);
     let output = run(command).await?;

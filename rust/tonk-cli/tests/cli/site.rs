@@ -1145,7 +1145,11 @@ mod when_listing_views {
         let test = common::TestSite::new().await?;
         assert_eq!(views::list(&test.site).await?, Vec::new());
         assert!(
-            tonk_cli::schema::Schema::read(&test.site).await?.views().count() > 0,
+            tonk_cli::schema::Schema::read(&test.site)
+                .await?
+                .views()
+                .count()
+                > 0,
             "the library seeds some"
         );
         Ok(())
@@ -1196,7 +1200,10 @@ mod when_listing_views {
     async fn it_finds_the_entity_a_name_refers_to() -> Result<()> {
         let test = common::TestSite::new().await?;
         let home = views::entity_for_name(&test.site, "tonk/space").await?;
-        assert_eq!(home.expect("a new space has one").as_str(), "xyz.tonk/blank:");
+        assert_eq!(
+            home.expect("a new space has one").as_str(),
+            "xyz.tonk/blank:"
+        );
         assert!(views::entity_for_name(&test.site, "nope").await?.is_none());
         Ok(())
     }

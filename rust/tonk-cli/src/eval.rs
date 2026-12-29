@@ -293,6 +293,7 @@ impl From<Unread> for EvalError {
         match unread {
             Unread::Parse(faults) => EvalError::Parse(faults),
             Unread::Empty(_) => EvalError::Empty(unread.to_string()),
+            Unread::Includes(_) => EvalError::Analyze(unread.to_string()),
         }
     }
 }

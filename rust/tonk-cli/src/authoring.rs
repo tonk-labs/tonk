@@ -417,9 +417,9 @@ pub fn home(models: &[(&str, &str)], before: &[String]) -> String {
         out,
         "(concept :{SPACE_HOME} :the {SPACE_HOME_RELATION} :as {{:subject entity}} \
            @description \"The page a space opens on.\")\n\
-         (concept :home/subject :the dialog.replica/subject :as entity)\n\
+         (concept :replica/subject :the dialog.replica/subject :as entity)\n\
          (rule (deduce (?this :{SPACE_HOME} {{:subject ?subject}}))\n  \
-           (?this :home/subject ?subject))\n\
+           (?this :replica/subject ?subject :in :session))\n\
          (concept :space-home-view/ui :the {SPACE_HOME_VIEW} :as {{:html any}})\n\
          (view/html (?this :space-home-view/ui ?view)\n  \
            (?this :{SPACE_HOME} _)\n  (?view = [:div {}]))\n\
@@ -456,7 +456,10 @@ mod tests {
             ("title:FLOAT:one", "float"),
         ] {
             let field = parse_attr_spec(raw).unwrap();
-            assert_eq!((&*field.name, &*field.kind, field.many), ("title", kind, false));
+            assert_eq!(
+                (&*field.name, &*field.kind, field.many),
+                ("title", kind, false)
+            );
         }
         assert!(parse_attr_spec("tag:text:many").unwrap().many);
     }
@@ -467,18 +470,34 @@ mod tests {
         assert!(matches!(error, AuthoringError::BadType { .. }), "{error:?}");
         assert!(error.to_string().contains("natural"), "{error}");
         let error = parse_attr_spec("title:text:some").unwrap_err();
-        assert!(matches!(error, AuthoringError::BadCardinality { .. }), "{error:?}");
+        assert!(
+            matches!(error, AuthoringError::BadCardinality { .. }),
+            "{error:?}"
+        );
         for raw in ["title", "title:text", "title:text:one:more"] {
             let error = parse_attr_spec(raw).unwrap_err();
-            assert!(matches!(error, AuthoringError::BadAttrSpec { .. }), "{error:?}");
+            assert!(
+                matches!(error, AuthoringError::BadAttrSpec { .. }),
+                "{error:?}"
+            );
         }
     }
 
     #[dialog_common::test]
     fn it_refuses_tags_a_browser_would_refuse() {
-        for tag in ["", "tally", "Tally-widget", "1-tally", "tally-wid get", "font-face"] {
+        for tag in [
+            "",
+            "tally",
+            "Tally-widget",
+            "1-tally",
+            "tally-wid get",
+            "font-face",
+        ] {
             let error = validate_element_tag(tag).unwrap_err();
-            assert!(matches!(error, AuthoringError::BadElementTag { .. }), "{tag}: {error:?}");
+            assert!(
+                matches!(error, AuthoringError::BadElementTag { .. }),
+                "{tag}: {error:?}"
+            );
         }
         validate_element_tag("tally-widget.v2_a").unwrap();
     }
@@ -486,9 +505,19 @@ mod tests {
     #[dialog_common::test]
     fn it_refuses_method_keys_no_element_should_have() {
         assert_eq!(method_property("attribute-changed"), "attributeChanged");
-        for key in ["", "Bump", "bump!", "remove", "get-attribute", "text-content"] {
+        for key in [
+            "",
+            "Bump",
+            "bump!",
+            "remove",
+            "get-attribute",
+            "text-content",
+        ] {
             let error = validate_method_key(key).unwrap_err();
-            assert!(matches!(error, AuthoringError::BadMethodKey { .. }), "{key}: {error:?}");
+            assert!(
+                matches!(error, AuthoringError::BadMethodKey { .. }),
+                "{key}: {error:?}"
+            );
         }
         for key in ["connected", "attribute-changed", "bump"] {
             validate_method_key(key).unwrap();
@@ -511,16 +540,46 @@ mod tests {
         assert!(matches!(error, AuthoringError::NoMethods), "{error:?}");
 
         let blank = texts(&[("value", " ")]);
-        let error = check_element("tally-widget", "A tally", &Texts { getters: &blank, ..whole });
+        let error = check_element(
+            "tally-widget",
+            "A tally",
+            &Texts {
+                getters: &blank,
+                ..whole
+            },
+        );
         let error = error.unwrap_err();
-        assert!(matches!(error, AuthoringError::EmptyMethod { .. }), "{error:?}");
+        assert!(
+            matches!(error, AuthoringError::EmptyMethod { .. }),
+            "{error:?}"
+        );
         let shadow = texts(&[("click", "(self, next) => 1")]);
-        let error = check_element("tally-widget", "A tally", &Texts { setters: &shadow, ..whole });
+        let error = check_element(
+            "tally-widget",
+            "A tally",
+            &Texts {
+                setters: &shadow,
+                ..whole
+            },
+        );
         let error = error.unwrap_err();
-        assert!(matches!(error, AuthoringError::BadMethodKey { .. }), "{error:?}");
+        assert!(
+            matches!(error, AuthoringError::BadMethodKey { .. }),
+            "{error:?}"
+        );
         let upper = texts(&[("Start", "0")]);
-        let error = check_element("tally-widget", "A tally", &Texts { attributes: &upper, ..whole });
+        let error = check_element(
+            "tally-widget",
+            "A tally",
+            &Texts {
+                attributes: &upper,
+                ..whole
+            },
+        );
         let error = error.unwrap_err();
-        assert!(matches!(error, AuthoringError::BadAttributeName { .. }), "{error:?}");
+        assert!(
+            matches!(error, AuthoringError::BadAttributeName { .. }),
+            "{error:?}"
+        );
     }
 }

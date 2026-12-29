@@ -2115,7 +2115,10 @@ mod when_reading {
         assert!(schema.status.success(), "{}", stderr_of(&schema));
         let overview = stdout_of(&schema);
         assert!(overview.contains("Space: demo"), "{overview}");
-        assert!(overview.contains("tonk/task  done: boolean, title: text"), "{overview}");
+        assert!(
+            overview.contains("tonk/task  done: boolean, title: text"),
+            "{overview}"
+        );
         assert!(!overview.contains("tonk/repository"), "{overview}");
         assert!(!overview.contains("(concept "), "{overview}");
         assert!(overview.lines().count() < 25, "{overview}");

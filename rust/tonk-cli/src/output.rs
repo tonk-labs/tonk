@@ -13,16 +13,12 @@
 //!
 //! As JSON it is what the worker's `/evaluate` answers, the same type.
 
-mod rows;
-
 use std::fmt::Write as _;
 
 use anyhow::{Context, Result};
 use dialog_corpus::Revision;
 use serde::Serialize;
 pub use tonk_worker_api::{Commits, EvaluateResponse, Match, Row};
-
-pub use rows::{Instance, instances, render_instances};
 
 /// Output format selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +90,3 @@ fn json(response: &EvaluateResponse, quiet: bool) -> Result<String> {
     };
     text.context("the answer can't be written as JSON")
 }
-
-#[cfg(test)]
-mod tests;

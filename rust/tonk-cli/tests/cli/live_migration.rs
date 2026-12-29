@@ -37,7 +37,9 @@ async fn it_seeds_installs_a_rule_and_fires_it_on_a_command() -> Result<()> {
         .await?;
 
     // What it concludes is stored...
-    let pong = test.eval_inline("(select (?this :check/pong ?tag))").await?;
+    let pong = test
+        .eval_inline("(select (?this :check/pong ?tag))")
+        .await?;
     assert!(
         pong.stdout.contains(r#"(check:hello :check/pong "hi")"#),
         "the rule must store a pong for the ping; saw:\n{}",
@@ -92,7 +94,10 @@ async fn it_selects_rows_with_range_predicates() -> Result<()> {
     found.sort();
     assert_eq!(
         found,
-        ["(counter:high :alert/count 100)", "(counter:mid :alert/count 10)"],
+        [
+            "(counter:high :alert/count 100)",
+            "(counter:mid :alert/count 10)"
+        ],
         "above 1, and at most 100"
     );
 

@@ -76,6 +76,7 @@ pub mod remote_deadline;
 pub mod render;
 pub mod restore;
 pub mod revisions;
+pub mod rows;
 pub mod schema;
 pub mod shape;
 pub mod site;

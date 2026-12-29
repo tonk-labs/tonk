@@ -848,7 +848,14 @@ mod tests {
         };
         import_at(&root, &retained, store.clone()).await?;
         let site = open_bound(&root, &binding, store.clone()).await?;
-        crate::eval::run_against_site(&site, crate::eval::Source::Inline("(concept :offline/title :the xyz.test.offline/title :as text)".into()), crate::eval::Options::default()).await?;
+        crate::eval::run_against_site(
+            &site,
+            crate::eval::Source::Inline(
+                "(concept :offline/title :the xyz.test.offline/title :as text)".into(),
+            ),
+            crate::eval::Options::default(),
+        )
+        .await?;
         let tree = site.branch().await?.handle().revision().unwrap().tree;
         let denied = crate::sync::push(&site).await.unwrap_err();
         assert!(

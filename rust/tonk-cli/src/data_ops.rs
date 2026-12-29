@@ -5,7 +5,8 @@
 use crate::authoring::{self, AuthoringError, ViewKind, check_element, parse_attr_spec};
 use crate::auto_sync;
 use crate::eval::{self, Options, Source};
-use crate::output::{Format, Instance, instances, render_instances};
+use crate::output::Format;
+use crate::rows::{Instance, instances, render_instances};
 use crate::schema::{self, ConceptInfo, Schema};
 use crate::shape::{self, Shape, ShapeError, Texts};
 use crate::site::TonkSite;
@@ -201,10 +202,7 @@ impl crate::Coded for DataOpError {
 /// [`DataOpError::NoConcept`] enriched with every concept name
 /// actually on the branch. Shared by every data verb that takes a
 /// `<concept>` argument.
-pub async fn require_concept(
-    site: &TonkSite,
-    concept: &str,
-) -> Result<ConceptInfo, DataOpError> {
+pub async fn require_concept(site: &TonkSite, concept: &str) -> Result<ConceptInfo, DataOpError> {
     let schema = Schema::read(site)
         .await
         .map_err(|e| DataOpError::Io(e.to_string()))?;
@@ -214,7 +212,9 @@ pub async fn require_concept(
     let known = schema.list().into_iter().map(|known| known.shape.name);
     Err(DataOpError::NoConcept {
         name: concept.to_string(),
-        known: known.filter(|name| !schema::is_system_concept(name)).collect(),
+        known: known
+            .filter(|name| !schema::is_system_concept(name))
+            .collect(),
     })
 }
 
@@ -469,7 +469,9 @@ pub(crate) async fn home_document(
             let known = schema.list().into_iter().map(|known| known.shape.name);
             return Err(DataOpError::NoConcept {
                 name: model.clone(),
-                known: known.filter(|name| !schema::is_system_concept(name)).collect(),
+                known: known
+                    .filter(|name| !schema::is_system_concept(name))
+                    .collect(),
             });
         };
         pages.push((model.as_str(), info.shape.full));

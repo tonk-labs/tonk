@@ -4540,14 +4540,7 @@ mod account_spaces_parser_tests {
                 "--field",
                 "title:text:one",
             ],
-            vec![
-                "tonk",
-                "view",
-                "add",
-                "note",
-                "--template",
-                "[:p ?title]",
-            ],
+            vec!["tonk", "view", "add", "note", "--template", "[:p ?title]"],
             vec!["tonk", "space", "home", "note"],
             vec!["tonk", "retract", "note", "id:note"],
             vec!["tonk", "blob", "add", "note.txt"],
@@ -4752,14 +4745,7 @@ mod account_spaces_parser_tests {
             &["tonk", "assert", "note", "--title", "hello"],
             &["tonk", "query", "note", "--json"],
             &["tonk", "retract", "note", "id:note"],
-            &[
-                "tonk",
-                "view",
-                "add",
-                "note",
-                "--template",
-                "[:p ?title]",
-            ],
+            &["tonk", "view", "add", "note", "--template", "[:p ?title]"],
             &["tonk", "space", "home", "note"],
             &["tonk", "space", "new", "scratch", "--site", "./scratch"],
             &["tonk", "space", "use", "scratch"],
@@ -4853,15 +4839,8 @@ mod account_spaces_parser_tests {
             assert!(home);
         }
 
-        let cli = Cli::try_parse_from([
-            "tonk",
-            "view",
-            "add",
-            "note",
-            "--template",
-            "[:p ?title]",
-        ])
-        .expect("default view kind parses");
+        let cli = Cli::try_parse_from(["tonk", "view", "add", "note", "--template", "[:p ?title]"])
+            .expect("default view kind parses");
         assert!(matches!(
             cli.command,
             Some(Command::View {

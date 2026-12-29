@@ -6,7 +6,7 @@ use dialog_notation::phase::Claim;
 use dialog_notation::{Syntax, parse};
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
 use dialog_repository::{Stack, StackEnv};
-use tonk_document::{Block, Document};
+use tonk_document::{Document, Match};
 
 use super::*;
 
@@ -21,7 +21,7 @@ async fn fresh() -> (Stack, impl Writer + StackEnv) {
 }
 
 /// `text`, taken whole and run.
-async fn run(stack: &Stack, text: &str, env: &(impl Writer + StackEnv)) -> Vec<Block> {
+async fn run(stack: &Stack, text: &str, env: &(impl Writer + StackEnv)) -> Vec<Match> {
     let document = Document::check(stack, text, env).await;
     let document = document.unwrap_or_else(|error| panic!("{text}\n{error}"));
     if !document.writes() {
@@ -35,8 +35,8 @@ async fn run(stack: &Stack, text: &str, env: &(impl Writer + StackEnv)) -> Vec<B
     landed.after
 }
 
-fn rows(blocks: &[Block]) -> Vec<Vec<&str>> {
-    let rows = |block: &Block| {
+fn rows(blocks: &[Match]) -> Vec<Vec<&str>> {
+    let rows = |block: &Match| {
         assert_eq!(block.error, None);
         block.results.len()
     };

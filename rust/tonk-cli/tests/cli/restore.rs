@@ -13,8 +13,10 @@ async fn fixture() -> Result<TestSite> {
     let test = TestSite::new().await?;
     test.eval_inline(ATTRIBUTE_DECL).await?;
     test.eval_inline(CONCEPT_DECL).await?;
-    test.eval_inline("(assert (task:laundry :task/title \"Pick up the laundry\" :task/done false))")
-        .await?;
+    test.eval_inline(
+        "(assert (task:laundry :task/title \"Pick up the laundry\" :task/done false))",
+    )
+    .await?;
     Ok(test)
 }
 
@@ -31,7 +33,8 @@ async fn it_checks_out_the_exact_tree_preserves_main_and_writes_on_a_new_origin(
     let target_log = log::revisions(&test.site, 100).await?;
     test.eval_inline("(assert (task:laundry :task/title \"Wednesday laundry\" :task/done true))")
         .await?;
-    test.eval_inline("(retract (task:other :task/title* _))(retract (task:other :task/done* _))").await?;
+    test.eval_inline("(retract (task:other :task/title* _))(retract (task:other :task/done* _))")
+        .await?;
     test.eval_inline("(assert (task:later :task/title \"Added later\" :task/done true))")
         .await?;
     test.eval_inline(crate::common::NOTE_ATTRIBUTE_DECL).await?;

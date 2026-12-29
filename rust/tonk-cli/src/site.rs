@@ -325,9 +325,9 @@ impl TonkSite {
     async fn seed_standard_library(&self) -> Result<()> {
         let library = STANDARD_LIBRARY.map(|(name, text)| crate::eval::Source::Library(name, text));
         crate::eval::run_documents(self, library.into(), crate::eval::Options::default())
-        .await
-        .map(|_| ())
-        .map_err(|e| anyhow::anyhow!("failed to seed standard library: {e}"))
+            .await
+            .map(|_| ())
+            .map_err(|e| anyhow::anyhow!("failed to seed standard library: {e}"))
     }
 
     /// Acquire a named branch on this site's repository.

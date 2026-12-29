@@ -207,9 +207,7 @@ const NAMED: usize = 20;
 /// The record of the commits a file was exported from is not among them:
 /// every file has it, and a copy has commits of its own.
 pub fn left_out(imported: &ImportedFacts) -> Vec<String> {
-    let own = |one: &&LeftOut| {
-        !matches!(one, LeftOut::Fact { fact, .. } if fact.the.as_str().starts_with("dialog.db/"))
-    };
+    let own = |one: &&LeftOut| !matches!(one, LeftOut::Fact { fact, .. } if fact.the.as_str().starts_with("dialog.db/"));
     let said: Vec<&LeftOut> = imported.left_out.iter().filter(own).collect();
     let mut lines: Vec<String> = said
         .iter()

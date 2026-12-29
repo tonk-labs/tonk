@@ -8,7 +8,7 @@ use dialog_corpus::Value;
 use dialog_notation::{Syntax, parse};
 use serde_json::{Map, Value as Json};
 
-use super::{Format, Match};
+use crate::output::{Format, Match};
 use crate::shape::Shape;
 
 /// One entity a question found.
@@ -40,7 +40,9 @@ pub fn instances(shape: &Shape, blocks: &[Match]) -> Result<Vec<Instance>> {
     for row in &found.results {
         let (this, said) = read(&row.text)?;
         let at = *places.entry(this.clone()).or_insert_with(|| {
-            let fields = listed.iter().map(|name| (name.to_string(), Json::Array(vec![])));
+            let fields = listed
+                .iter()
+                .map(|name| (name.to_string(), Json::Array(vec![])));
             instances.push(Instance {
                 this,
                 fields: fields.collect(),
@@ -127,9 +129,7 @@ fn json(value: &Syntax) -> Json {
                 None => entity.into(),
             })
         }
-        Syntax::Constant(
-            Value::UnsignedInt(_) | Value::SignedInt(_) | Value::Float(_),
-        ) => {
+        Syntax::Constant(Value::UnsignedInt(_) | Value::SignedInt(_) | Value::Float(_)) => {
             let text = value.to_string();
             // As JSON's own number, where that holds it whole.
             let number = serde_json::from_str::<serde_json::Number>(&text).ok();
@@ -154,3 +154,6 @@ fn member(key: &Syntax) -> String {
         other => other.to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests;

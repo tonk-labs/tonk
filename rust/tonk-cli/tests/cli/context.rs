@@ -45,7 +45,10 @@ async fn it_maps_live_schema_to_a_read_update_verify_workflow() -> Result<()> {
         markdown.contains("Update an existing `tonk/task` safely"),
         "{markdown}"
     );
-    assert!(markdown.contains("`tonk query tonk/task --json`"), "{markdown}");
+    assert!(
+        markdown.contains("`tonk query tonk/task --json`"),
+        "{markdown}"
+    );
     assert!(
         markdown.contains("`tonk assert tonk/task <ENTITY> --done true`"),
         "{markdown}"

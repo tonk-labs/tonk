@@ -444,7 +444,7 @@ async fn claims_by_entity(
     session: &BranchSession,
     the: dialog_query::attribute::Relation,
 ) -> Result<std::collections::HashMap<Entity, String>, String> {
-    use dialog_query::{AttributeQuery, Output as _, Term, attribute};
+    use dialog_query::{AttributeQuery, Output as _, Term};
 
     let claims: Vec<dialog_query::Claim> = session
         .handle()

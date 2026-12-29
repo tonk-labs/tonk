@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow};
 use dialog_corpus::{Entity, Relation, Value};
-use futures_util::future::try_join_all;
 use dialog_query::{AttributeQuery, Output as _, Term, attribute};
+use futures_util::future::try_join_all;
 
 use crate::site::TonkSite;
 
@@ -39,8 +39,15 @@ fn domain(field: &str) -> String {
 pub async fn list(site: &TonkSite) -> Result<Vec<ElementSummary>> {
     let names = crate::views::names_by_entity(site).await?;
     let read = names.into_iter().map(|(entity, tag)| async move {
-        let methods = entries(site, &entity, "method").await?.into_keys().collect();
-        anyhow::Ok(ElementSummary { tag, entity, methods })
+        let methods = entries(site, &entity, "method")
+            .await?
+            .into_keys()
+            .collect();
+        anyhow::Ok(ElementSummary {
+            tag,
+            entity,
+            methods,
+        })
     });
     let mut out = try_join_all(read).await?;
     out.retain(|element| !element.methods.is_empty());
@@ -94,7 +101,7 @@ async fn entries(
         .map_err(|e| anyhow!("read the {field}s of {entity}: {e:?}"))?;
     let domain = domain(field);
     let entry = |claim: dialog_query::Claim| {
-        let the: Relation = claim.the;
+        let the: Relation = claim.the.into();
         let key = the.as_str().strip_prefix(&domain)?.to_string();
         match claim.is {
             Value::String(text) => Some((key, text)),
