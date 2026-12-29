@@ -243,7 +243,7 @@ fn in_type(cursor: &Cursor<'_>) -> bool {
 fn type_words() -> Vec<CompletionItem> {
     TYPES
         .iter()
-        .map(|name| item(0, name, CompletionItemKind::TYPE_PARAMETER, "type", ""))
+        .map(|(name, takes)| item(0, name, CompletionItemKind::TYPE_PARAMETER, "type", *takes))
         .collect()
 }
 
@@ -453,6 +453,9 @@ fn dialogs_own(word: &str) -> Option<String> {
     }
     if let Some((_, detail, example)) = CONSTRAINTS.iter().find(|(name, ..)| *name == word) {
         return Some(format!("{}\n\n{detail}", code(example)));
+    }
+    if let Some((_, takes)) = TYPES.iter().find(|(name, _)| *name == word) {
+        return Some((*takes).to_owned());
     }
     let formula = formulas()
         .into_iter()

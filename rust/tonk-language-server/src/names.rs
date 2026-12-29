@@ -8,8 +8,8 @@ use dialog_corpus::Selector;
 use dialog_notation::live::Reader;
 use dialog_notation::phase::{Claim, Type};
 use dialog_notation::{Segment, Syntax, parse_document};
-use dialog_query::rule::statement::{on_attr, on_entity, reads_attr};
 use dialog_query::Value;
+use dialog_query::rule::statement::{on_attr, on_entity, reads_attr};
 use dialog_repository::Branch;
 use futures_util::StreamExt as _;
 

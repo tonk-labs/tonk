@@ -197,7 +197,7 @@ async fn it_says_what_it_can_do() {
     assert_eq!(able["hoverProvider"], true);
     assert_eq!(
         able["completionProvider"]["triggerCharacters"],
-        json!(["(", ":", "?"])
+        json!(["(", ":", "?", "/"])
     );
 }
 
@@ -474,6 +474,9 @@ async fn it_shows_a_member_and_a_word_of_dialogs_own() {
     assert!(member.contains(":todo/card"), "{member}");
     let form = hovered("(sel|ect (?t :todo/title ?x))", &env).await;
     assert!(form.expect("a form").contains("Asks for"));
+    let kind = hovered("(concept :a/b :the x.a/b :as te|xt)", &env).await;
+    assert!(kind.unwrap().contains("Milk"));
+
     let formula = hovered("(select (?t :todo/title ?x) (?x text-le|ngth ?n))", &env).await;
     assert!(
         formula
@@ -509,7 +512,7 @@ async fn it_shows_only_what_dialog_accepts() {
 #[dialog_common::test]
 async fn it_offers_only_types_dialog_has() {
     let env = holding("(concept :a/any :the x.a/any :as any)").await;
-    for kind in TYPES {
+    for (kind, _) in TYPES {
         let text = format!("(concept :a/b :the x.a/b :as {kind})");
         assert_eq!(said(&text, &env).await, [], "{kind}");
     }

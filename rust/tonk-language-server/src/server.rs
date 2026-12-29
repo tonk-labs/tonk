@@ -372,9 +372,10 @@ fn server_capabilities() -> ServerCapabilities {
         // makes the assumption visible.
         position_encoding: Some(PositionEncodingKind::UTF16),
         // What opens a word names what may follow: `(` a form, `:` a
-        // relation or a member, `?` a variable.
+        // relation or a member, `?` a variable. `/` is part of a relation's
+        // name, but no letter, so an editor asks again only when told to.
         completion_provider: Some(CompletionOptions {
-            trigger_characters: Some(vec!["(".into(), ":".into(), "?".into()]),
+            trigger_characters: Some(vec!["(".into(), ":".into(), "?".into(), "/".into()]),
             resolve_provider: Some(false),
             ..CompletionOptions::default()
         }),
