@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseMarkdown, serializeMarkdown } from "./markdown";
 
 test("a fenced block keeps its language and content", () => {
-  const src = "```dialog-yaml\nconcept:\n  this: id:x\n```";
+  const src = "```dialog\n(select (?x :a/b ?y)\n  (?y :a/c 1))\n```";
   const doc = parseMarkdown(src);
   let found: {lang: unknown, text: string} | null = null;
   doc.descendants((node) => {
@@ -13,12 +13,12 @@ test("a fenced block keeps its language and content", () => {
     return true;
   });
   assert.ok(found, "the fence parses to a code_block node");
-  assert.equal(found!.text, "concept:\n  this: id:x");
-  assert.equal(found!.lang, "dialog-yaml", "language survives, which is what highlighting keys on");
+  assert.equal(found!.text, "(select (?x :a/b ?y)\n  (?y :a/c 1))");
+  assert.equal(found!.lang, "dialog", "language survives, which is what highlighting keys on");
   assert.equal(serializeMarkdown(doc), src);
 });
 
 test("a fence containing blank lines is one block", () => {
-  const src = "```dialog-yaml\na:\n\nb:\n```";
+  const src = "```dialog\n(a)\n\n(b)\n```";
   assert.equal(serializeMarkdown(parseMarkdown(src)), src);
 });

@@ -28,6 +28,7 @@ import { dirname, resolve } from "node:path";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { languages as catalog } from "@codemirror/language-data";
+import { grammarPlugin } from "./grammar-plugin.mjs";
 import { sourceFingerprint, SOURCE_FINGERPRINT_PREFIX } from "./source-fingerprint.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -37,12 +38,11 @@ const genDir = resolve(root, "src-js/lang/generated");
 mkdirSync(outdir, { recursive: true });
 mkdirSync(genDir, { recursive: true });
 
-// Custom dialects that ship as hand-written packs (no upstream
-// language-data entry). `dialog-yaml` re-exports the YAML grammar today;
-// its own chunk keeps the public id stable for later dialect decorations.
+// Packs written here rather than taken from the catalog. `dialog` is
+// Dialog notation, with a grammar of its own.
 const customLanguages = [
   { id: "yaml", entry: "src-js/lang/yaml.ts" },
-  { id: "dialog-yaml", entry: "src-js/lang/dialog-yaml.ts" },
+  { id: "dialog", entry: "src-js/lang/dialog.ts" },
 ];
 
 // A stable, filesystem-safe chunk id for a catalog language name.
@@ -212,7 +212,7 @@ const options = {
   // The checked-in main bundle is copied verbatim by tonk-ui. Stamp only that
   // stable entry: stamping every split chunk changes its content-addressed
   // name and leaves an unnecessary duplicate of the whole language graph.
-  plugins: [artifactFingerprintPlugin],
+  plugins: [grammarPlugin, artifactFingerprintPlugin],
 };
 
 // ---------------------------------------------------------------------------
@@ -226,7 +226,7 @@ const options = {
 //                                     into a function returning its exports.
 //   library/code-editor/language/<id>.js
 //                                   — the packs that ship with the editor
-//                                     (yaml, dialog-yaml).
+//                                     (yaml, dialog).
 //   library/language/<id>.yaml      — one installable component per
 //   library/language/<id>.js          catalog language: its record, and
 //                                     the pack the record includes.
@@ -300,7 +300,7 @@ const pack = (entry, outfile) => ({
       " if (!module) throw new Error(`the core shares no ${name}`); return module; };",
   },
   footer: { js: "return pack.default;\n}" },
-  plugins: [sharedModules],
+  plugins: [grammarPlugin, sharedModules],
   logLevel: "warning",
 });
 
@@ -318,14 +318,14 @@ const nameOf = (chunkId) =>
   catalog.find((desc) => chunkIdOf(desc.name) === chunkId)?.name ?? chunkId;
 
 // The packs that ship with the editor. `dialog` is what an author fences a
-// tonk query cell with; the pack is `dialog-yaml`.
+// live cell with.
 const builtin = [
   { id: "yaml", name: "YAML", entry: "src-js/lang/yaml.ts", words: wordsFor("yaml") },
   {
-    id: "dialog-yaml",
-    name: "Dialog YAML",
-    entry: "src-js/lang/dialog-yaml.ts",
-    words: ["dialog-yaml", "dialog"],
+    id: "dialog",
+    name: "Dialog",
+    entry: "src-js/lang/dialog.ts",
+    words: ["dialog"],
   },
 ];
 

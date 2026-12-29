@@ -36,7 +36,7 @@ pub struct BranchReference<'a> {
 }
 
 /// What [`BranchReference::migrate_once`] moved.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Upgraded {
     /// The revision the storage rewrite published: the head's tree laid
     /// out in the number band this release writes.
@@ -49,12 +49,10 @@ pub struct Upgraded {
 
 /// Move what an earlier release stored in `branch` to the shape this
 /// release reads and writes, if its head is laid out the earlier way: the
-/// storage rewrite under the number band ([`Branch::migrate_storage`]),
-/// then the attribute and concept definitions recorded the earlier way
-/// ([`tonk_schema::upgrade::upgrade_definitions`]), then the rules stored
-/// under an identity an earlier dialog release gave them
-/// ([`Branch::upgrade_rules`]). `None` when the head is already in this
-/// release's layout, after one root read ([`Branch::needs_migration`]).
+/// dialog's own migration, with the attribute and
+/// concept definitions recorded the earlier way moved in it
+/// ([`tonk_schema::upgrade::stage_definitions`]). `None` when nothing an
+/// earlier release wrote is left ([`Branch::needs_migration`]).
 ///
 /// For a write into a branch opened outside the reactor (a meta branch a
 /// repository route records into, a blob import, the CLI's account branch),
@@ -63,9 +61,8 @@ pub struct Upgraded {
 /// first. Through the reactor, prefer `migrate_once`, which also runs once
 /// per process and tells pages that the upgrade is taking place.
 ///
-/// [`Branch::migrate_storage`]: dialog_repository::Branch::migrate_storage
+/// [`Branch::migration`]: dialog_repository::Branch::migration
 /// [`Branch::needs_migration`]: dialog_repository::Branch::needs_migration
-/// [`Branch::upgrade_rules`]: dialog_repository::Branch::upgrade_rules
 pub async fn migrate<Env>(
     branch: &dialog_repository::Branch,
     env: &Env,
@@ -80,9 +77,9 @@ where
 }
 
 /// Whether `branch` holds anything an earlier release wrote that this one
-/// reads otherwise: its layout, a definition under an earlier identity, or
-/// a rule in an earlier format. The layout alone does not tell: 0.5 wrote
-/// the one 0.6 writes, and its rules answer nothing until they are moved.
+/// reads otherwise: what dialog has to migrate before it takes a commit,
+/// which this replica's own record says, or a definition under an earlier
+/// identity.
 async fn needs_upgrade<Env>(
     branch: &dialog_repository::Branch,
     env: &Env,
@@ -90,20 +87,17 @@ async fn needs_upgrade<Env>(
 where
     Env: LoadProvider + BranchOpenProvider + CommitProvider,
 {
-    let upgrade = |reason: String| ReactorError::Upgrade { reason };
-    Ok(branch
-        .needs_migration(env)
-        .await
-        .map_err(|error| upgrade(error.to_string()))?
-        || tonk_schema::upgrade::holds_earlier_rules(branch, env)
-            .await
-            .map_err(upgrade)?
+    Ok(branch.needs_migration(env).await?
         || tonk_schema::upgrade::has_legacy_definitions(branch, env)
             .await
-            .map_err(upgrade)?)
+            .map_err(|reason| ReactorError::Upgrade { reason })?)
 }
 
-/// The three steps of a migration, unconditionally.
+/// The migration, unconditionally: dialog's own, then the definitions, each
+/// published for itself, so one that fails half way leaves a branch half
+/// moved. The one place this is called: dialog's migration as one move of
+/// the head (dialog-db#2156) replaces it, and until then no space an earlier
+/// release wrote is to be opened with this one.
 async fn migrate_branch<Env>(
     branch: &dialog_repository::Branch,
     env: &Env,
@@ -111,15 +105,18 @@ async fn migrate_branch<Env>(
 where
     Env: LoadProvider + BranchOpenProvider + CommitProvider,
 {
-    let storage = branch.migrate_storage().perform(env).await?;
+    let upgrade = |reason: String| ReactorError::Upgrade { reason };
+    let moved = match branch.needs_migration(env).await? {
+        true => Some(branch.migrate().perform(env).await?),
+        false => None,
+    };
     let definitions = tonk_schema::upgrade::upgrade_definitions(branch, env)
         .await
-        .map_err(|reason| ReactorError::Upgrade { reason })?;
-    let rules = branch.upgrade_rules().perform(env).await?;
+        .map_err(upgrade)?;
     Ok(Upgraded {
-        storage,
         definitions,
-        rules,
+        storage: moved.as_ref().and_then(|moved| moved.storage.clone()),
+        rules: moved.map(|moved| moved.rules).unwrap_or_default(),
     })
 }
 
@@ -232,22 +229,14 @@ impl<'a> BranchReference<'a> {
     }
 
     /// Move what an earlier release stored to the shape this one reads
-    /// and writes, once per branch while the reactor holds it open: the
-    /// storage rewrite under the number band
-    /// ([`Branch::migrate_storage`]), then the attribute and concept
-    /// definitions recorded the earlier way
-    /// ([`tonk_schema::upgrade::upgrade_definitions`]), then the rules
-    /// stored under an identity an earlier dialog release gave them
-    /// ([`Branch::upgrade_rules`]). Everything runs under the branch's
-    /// transactor lock, as a commit does, so a write that reaches the
-    /// branch meanwhile waits for it.
+    /// and writes, once for each time such a head reaches the branch: the
+    /// migration of [`migrate`], under the branch's transactor lock, as a
+    /// commit does, so a write that reaches the branch meanwhile waits for
+    /// it.
     ///
-    /// Gated on the head's storage layout ([`Branch::needs_migration`]):
-    /// a branch this release wrote has nothing an earlier release left, so
-    /// the gate is one root read, paid by every call while nothing has
-    /// run, so a head laid out the earlier way that a pull adopts later in
-    /// the process is still moved. Once a migration has run, a later call
-    /// returns `None` at once; a second caller during the migration waits
+    /// Gated on which release wrote the head ([`Branch::needs_migration`]),
+    /// which every call asks: a pull can bring such a head after the branch
+    /// has moved. A second caller during the migration waits
     /// for it and then returns `None`. A failed migration runs again at the
     /// next commit and after the next pull that succeeds, and not on a
     /// read: a cause like an unreachable remote would otherwise repeat on
@@ -258,18 +247,24 @@ impl<'a> BranchReference<'a> {
     /// out the earlier way is refused; a read does not need it, and the
     /// worker's query route runs it to tell the page what is happening.
     ///
-    /// [`Branch::migrate_storage`]: dialog_repository::Branch::migrate_storage
     /// [`Branch::needs_migration`]: dialog_repository::Branch::needs_migration
-    /// [`Branch::upgrade_rules`]: dialog_repository::Branch::upgrade_rules
     pub async fn migrate_once<Env>(&self, env: &Env) -> Result<Option<Upgraded>, ReactorError>
     where
         Env: LoadProvider + BranchOpenProvider + CommitProvider,
     {
         let session = self.acquire(env).await?;
         let branch = &session.state.branch;
+        // Dialog is asked every time: a pull can bring a head an earlier
+        // release wrote, also one made on the branch itself and not
+        // through the reactor, and the answer comes from local records.
+        // What is kept is that no definition is left to move, which takes
+        // a scan of them.
         let needs_migration = || async {
+            if branch.needs_migration(env).await? {
+                return Ok::<_, ReactorError>(true);
+            }
             if session.state.is_current() {
-                return Ok::<_, ReactorError>(false);
+                return Ok(false);
             }
             let needed = needs_upgrade(branch, env).await?;
             if !needed {
@@ -296,6 +291,7 @@ impl<'a> BranchReference<'a> {
         let outcome = migrate_branch(branch, env).await;
         session.state.set_migrating(false);
         let upgraded = outcome.inspect_err(|_| session.state.fail_migration())?;
+        session.state.reopen_migration();
         self.reactor().schedule_poll(Arc::clone(&session.state));
         Ok(Some(upgraded))
     }
@@ -314,8 +310,11 @@ impl<'a> BranchReference<'a> {
         if session.state.is_migrating() {
             return Ok(true);
         }
-        if session.state.migration_claimed() || session.state.is_current() {
+        if session.state.migration_claimed() {
             return Ok(false);
+        }
+        if session.state.is_current() {
+            return Ok(session.state.branch.needs_migration(env).await?);
         }
         needs_upgrade(&session.state.branch, env).await
     }
@@ -653,6 +652,41 @@ mod tests {
         drop(peer);
 
         assert_moved(&open(&directory, &ProfileUpgrade).await?).await
+    }
+
+    /// A head an earlier release wrote can reach a branch that has moved, on
+    /// the branch itself and not through the reactor, as a pull of the
+    /// command line does. The next save moves the branch again.
+    #[dialog_common::test]
+    async fn it_moves_again_what_reaches_a_moved_branch_beside_the_reactor() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let directory = Directory::At(temp.path().to_string_lossy().into_owned());
+        write_earlier_profile(&directory).await?;
+
+        let peer = open(&directory, &OutOfReach).await?;
+        let reactor = crate::Reactor::new(peer.credential().clone());
+        let name = peer.state().name().to_owned();
+        let state = || reactor.profile_repository().branch(&name);
+        assert!(state().migrate_once(&peer).await?.is_some());
+        assert!(state().migrate_once(&peer).await?.is_none());
+        assert!(!state().migration_pending(&peer).await?);
+
+        let session = state().acquire(&peer).await?;
+        session.handle().rekey_storage(0).perform(&peer).await?;
+        assert!(state().migration_pending(&peer).await?);
+
+        state()
+            .transaction()
+            .assert(Raw {
+                the: "xyz.tonk.note/title".parse()?,
+                of: "note:1".parse()?,
+                is: Value::String("kept".into()),
+            })
+            .commit()
+            .perform(&peer)
+            .await?;
+        assert!(!state().migration_pending(&peer).await?);
+        Ok(())
     }
 
     /// Two processes opening a profile an earlier release wrote both find

@@ -1,4 +1,4 @@
-//! `<tonk-notation>` — syntax-highlighted display of dialog-yaml
+//! `<tonk-notation>` — syntax-highlighted display of Dialog
 //! notation text. Mirrors the `<wa-markdown>` authoring shape: the
 //! source notation goes inside a `<script type="text/tonk-notation">`
 //! child, which is inert by virtue of its unknown MIME type, so the
@@ -6,16 +6,14 @@
 //!
 //! ```html
 //! <tonk-notation>
-//!   <script type="text/tonk-notation">greeting!: &demo
-//!     this: did:key:zX
-//!     message: "Hello"</script>
+//!   <script type="text/tonk-notation">(did:key:zX :greeting/message "Hello")</script>
 //! </tonk-notation>
 //! ```
 //!
 //! The element observes the source script for text changes and
 //! re-renders a sibling `<pre class="tonk-notation-pre">` whose
-//! `<span>`s carry decoration class names matching the dialog-yaml
-//! editor pack — see [`notation_tokens`][crate::notation_tokens] for
+//! `<span>`s carry decoration class names matching the editor's
+//! dialog pack — see [`notation_tokens`][crate::notation_tokens] for
 //! the tokenizer and class-name table. A single palette in
 //! `styles.css` colors both the editor and these read-only renders.
 
@@ -451,7 +449,7 @@ mod tests {
 
     #[dialog_common::test]
     fn it_renders_a_pre_block_when_a_source_script_is_present() {
-        let host = mount("greeting!:\n  this: did:key:zX\n");
+        let host = mount("(did:key:zX :greeting/message \"Hi\")");
         let pre = host
             .query_selector(&format!(".{}", PRE_CLASS))
             .expect("query pre")
@@ -474,63 +472,23 @@ mod tests {
     }
 
     #[dialog_common::test]
-    fn it_tags_decoration_spans_with_dialog_yaml_class_names() {
-        let host = mount("greeting!: &demo\n  this: did:key:zX\n  message: ?msg\n");
+    fn it_tags_spans_with_the_class_names_of_the_editor() {
+        let host = mount("(assert (did:key:zX :greeting/message \"Hi\" :greeting/of ?who))");
         let pre = host
             .query_selector(&format!(".{}", PRE_CLASS))
             .unwrap()
             .expect("pre mounted");
-
-        // The decoration classes are the public contract with the
-        // editor pack — pin every one that should show up for this
-        // input so a tokenizer regression here is loud.
-        let effect = pre
-            .query_selector(".tonk-cm-effect")
-            .unwrap()
-            .expect("effect span");
-        assert_eq!(effect.text_content().as_deref(), Some("greeting!"));
-
-        let sigil = pre
-            .query_selector(".tonk-cm-name-sigil")
-            .unwrap()
-            .expect("name-sigil span");
-        assert_eq!(sigil.text_content().as_deref(), Some("&"));
-
-        let name = pre
-            .query_selector(".tonk-cm-name")
-            .unwrap()
-            .expect("name span");
-        assert_eq!(name.text_content().as_deref(), Some("demo"));
-
-        let entity = pre
-            .query_selector(".tonk-cm-entity")
-            .unwrap()
-            .expect("entity span");
-        assert_eq!(entity.text_content().as_deref(), Some("did:key:zX"));
-
-        let variable = pre
-            .query_selector(".tonk-cm-variable")
-            .unwrap()
-            .expect("variable span");
-        assert_eq!(variable.text_content().as_deref(), Some("?msg"));
-
-        // Keys are emitted for every field name.
-        let keys: Vec<String> = (0..pre.query_selector_all(".tonk-cm-key").unwrap().length())
-            .filter_map(|i| {
-                pre.query_selector_all(".tonk-cm-key")
-                    .unwrap()
-                    .item(i)?
-                    .text_content()
-            })
-            .collect();
-        assert!(
-            keys.contains(&"this".to_owned()),
-            "missing this in {keys:?}"
-        );
-        assert!(
-            keys.contains(&"message".to_owned()),
-            "missing message in {keys:?}",
-        );
+        for (class, text) in [
+            ("tonk-cm-effect", "assert"),
+            ("tonk-cm-entity", "did:key:zX"),
+            ("tonk-cm-key", ":greeting/message"),
+            ("tonk-cm-string", "\"Hi\""),
+            ("tonk-cm-variable", "?who"),
+        ] {
+            let span = pre.query_selector(&format!(".{class}")).unwrap();
+            let span = span.unwrap_or_else(|| panic!("a {class} span"));
+            assert_eq!(span.text_content().as_deref(), Some(text));
+        }
     }
 
     #[dialog_common::test]
@@ -539,7 +497,7 @@ mod tests {
         // reads the first one and never emits more than one `<pre>`,
         // regardless of how many times the host observer fires
         // during the initial paint.
-        let host = mount("greeting!:\n  this: did:key:zX\n");
+        let host = mount("(did:key:zX :greeting/message \"Hi\")");
         let count = host
             .query_selector_all(&format!(".{}", PRE_CLASS))
             .unwrap()

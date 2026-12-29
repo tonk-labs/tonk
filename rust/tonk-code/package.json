@@ -6,9 +6,12 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "watch": "node scripts/build.mjs --watch"
+    "watch": "node scripts/build.mjs --watch",
+    "test": "node scripts/test.mjs"
   },
   "devDependencies": {
+    "@lezer/generator": "^1.8.1",
+    "@types/node": "26.1.1",
     "esbuild": "^0.24.0",
     "typescript": "^5.4.0"
   },

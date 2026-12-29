@@ -43,6 +43,6 @@ test("line breaks inside a list item survive", () => {
 });
 
 test("a fenced block's newlines are untouched", () => {
-  const src = "```dialog-yaml\nconcept:\n  this: id:x\n```";
+  const src = "```dialog\n(select (?x :a/b ?y)\n  (?y :a/c 1))\n```";
   assert.equal(roundTrip(src), src);
 });

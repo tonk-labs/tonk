@@ -10,19 +10,14 @@
 //! The markup (classes, `<wa-*>` web components, notation rows) matches the
 //! original so the app stylesheet styles it unchanged.
 
-use serde_json::Value;
+use dialog_notation::Syntax;
+use dialog_query::Value;
 
-use crate::response::{EvaluateResponse, QueryMatchBlock, QueryResult, Revision};
-
-/// Block label of a `concept:` query — its results render as `concept!:`.
-pub(crate) const CONCEPT_LABEL: &str = "concept";
-/// Block label of a `command:` query — `command!:` (transient concept).
-pub(crate) const COMMAND_LABEL: &str = "command";
-/// Block label of a `rule:` query — `rule!:`.
-pub(crate) const RULE_LABEL: &str = "rule";
+use crate::response::{EvaluateResponse, QueryMatchBlock, QueryResult, Revision, Said};
+use crate::row::{Row, name};
 
 /// Escape text for safe interpolation into HTML element content / attributes.
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {
@@ -37,19 +32,6 @@ fn esc(s: &str) -> String {
     out
 }
 
-/// True if `s` reads as a URI (scheme-prefixed or reverse-dotted attribute).
-/// Inlined from `tonk_display::notation_format::looks_like_uri` to keep this
-/// crate dependency-light.
-fn looks_like_uri(s: &str) -> bool {
-    if s.chars().any(char::is_whitespace) {
-        return false;
-    }
-    if s.contains(':') {
-        return true;
-    }
-    s.contains('.') && s.contains('/')
-}
-
 /// Render the failure callout (when the most recent submit errored) plus the
 /// result panel from the most recent successful response. Either may be empty.
 pub fn render_result(failure: Option<&str>, response: Option<&EvaluateResponse>) -> String {
@@ -62,6 +44,18 @@ pub fn render_result(failure: Option<&str>, response: Option<&EvaluateResponse>)
         ),
         None => String::new(),
     };
+    let said_html: String = response
+        .iter()
+        .flat_map(|response| &response.diagnostics)
+        .map(|said| {
+            format!(
+                "<wa-callout variant=\"warning\" class=\"evaluate-said\">\
+                   <wa-icon slot=\"icon\" name=\"triangle-exclamation\"></wa-icon>{}\
+                 </wa-callout>",
+                esc(&said_text(said))
+            )
+        })
+        .collect();
     let result_html = match response {
         Some(r) => render_evaluate_matches(
             &r.matches_before,
@@ -74,8 +68,36 @@ pub fn render_result(failure: Option<&str>, response: Option<&EvaluateResponse>)
     format!(
         "<div class=\"evaluate-result\">\
            <div class=\"evaluate-failure\">{failure_html}</div>\
+           {said_html}\
            <div class=\"evaluate-content\">{result_html}</div>\
          </div>"
+    )
+}
+
+/// What `said` says, after the line it says it of.
+pub(crate) fn said_text(said: &Said) -> String {
+    match &said.range {
+        Some(range) => format!("line {}: {}", range.start.line + 1, said.message),
+        None => said.message.clone(),
+    }
+}
+
+/// `text` as `<tonk-notation>` draws it. Nothing in a `<script>` is decoded,
+/// so only a closing tag needs breaking up.
+pub(crate) fn notation(text: &str) -> String {
+    format!(
+        "<tonk-notation><script type=\"text/tonk-notation\">{}</script></tonk-notation>",
+        text.replace("</script", "<\\/script")
+    )
+}
+
+/// Why the form that `block` is of has no answer.
+fn render_block_error(error: &str) -> String {
+    format!(
+        "<wa-callout variant=\"danger\">\
+           <wa-icon slot=\"icon\" name=\"circle-exclamation\"></wa-icon>{}\
+         </wa-callout>",
+        esc(error)
     )
 }
 
@@ -143,51 +165,62 @@ fn render_match_block_tables(blocks: &[QueryMatchBlock]) -> String {
 }
 
 fn render_match_block_table(block: &QueryMatchBlock) -> String {
-    // Column order: every field name in first-seen order across the block's
-    // results, `this` excluded (it leads as its own column).
+    let rows: Vec<(&QueryResult, Option<Row>)> = block
+        .results
+        .iter()
+        .map(|result| (result, Row::read(&result.text)))
+        .collect();
+    // Column order: every member in first-seen order across the block's
+    // results. What each row is a fact of leads, as its own column.
     let mut columns: Vec<&str> = Vec::new();
-    for result in &block.results {
-        for name in result.fields.keys() {
-            if name != "this" && !columns.iter().any(|c| c == name) {
-                columns.push(name);
-            }
+    for (name, _) in rows
+        .iter()
+        .flat_map(|(_, row)| row)
+        .flat_map(|row| &row.fields)
+    {
+        if !columns.contains(&&**name) {
+            columns.push(name);
         }
     }
     let head: String = columns
         .iter()
         .map(|name| format!("<th>{}</th>", esc(name)))
         .collect();
-    let rows: String = block
-        .results
+    let rows: String = rows
         .iter()
-        .map(|result| {
+        .map(|(result, row)| {
+            let this = match row {
+                Some(row) => row.this.as_deref().unwrap_or_default(),
+                None => &result.text,
+            };
             let cells: String = columns
                 .iter()
                 .map(|name| {
-                    let cell = result
-                        .fields
-                        .get(*name)
-                        .map(|v| format!("<span>{}</span>", render_field_value(v)))
-                        .unwrap_or_default();
+                    let fields = row.iter().flat_map(|row| &row.fields);
+                    let cell: String = fields
+                        .filter(|(field, _)| field == name)
+                        .map(|(_, value)| render_value(value))
+                        .collect();
                     format!("<td>{cell}</td>")
                 })
                 .collect();
             format!(
                 "<tr>\
                    <td class=\"query-table-this\">\
-                     <wa-copy-button value=\"{}\"><span>{}</span></wa-copy-button>\
+                     <wa-copy-button value=\"{0}\"><span>{0}</span></wa-copy-button>\
                    </td>{cells}\
                  </tr>",
-                esc(&result.this),
-                esc(&result.this),
+                esc(this),
             )
         })
         .collect();
+    let error = block.error.as_deref().map(render_block_error);
     format!(
-        "<div class=\"query-table\"><table>\
+        "<div class=\"query-table\">{}<table>\
            <thead><tr><th class=\"query-table-this\"><span>{}</span></th>{head}</tr></thead>\
            <tbody>{rows}</tbody>\
          </table></div>",
+        error.unwrap_or_default(),
         esc(&block.label),
     )
 }
@@ -198,205 +231,17 @@ fn render_match_block_notation(blocks: &[QueryMatchBlock]) -> String {
     let inner: String = blocks
         .iter()
         .flat_map(|block| {
-            let label = block.label.as_str();
-            block.results.iter().map(move |result| match label {
-                CONCEPT_LABEL => render_concept_record(result, CONCEPT_LABEL),
-                COMMAND_LABEL => render_concept_record(result, COMMAND_LABEL),
-                RULE_LABEL => render_rule_record(result),
-                other => render_notation_record(other, result),
-            })
+            let error = block.error.as_deref().map(render_block_error);
+            let rows = block.results.iter().map(|result| {
+                format!(
+                    "<div class=\"notation-record\">{}</div>",
+                    notation(&result.text)
+                )
+            });
+            error.into_iter().chain(rows)
         })
         .collect();
     format!("<div class=\"query-notation wa-stack wa-gap-s\">{inner}</div>")
-}
-
-fn render_concept_record(result: &QueryResult, head: &str) -> String {
-    let show_transient = head == CONCEPT_LABEL;
-    let descriptor = concept_descriptor(result, show_transient);
-    let mut body = render_notation_field_at(1, "this", &Value::String(result.this.clone()));
-    if let Some(map) = descriptor {
-        for (k, v) in map {
-            body.push_str(&render_notation_field_at(1, &k, &v));
-        }
-    }
-    format!(
-        "<div class=\"notation-record\">\
-           <div class=\"notation-row\"><span class=\"tonk-cm-effect\">{}!:</span></div>{body}\
-         </div>",
-        esc(head),
-    )
-}
-
-fn render_rule_record(result: &QueryResult) -> String {
-    let definition = rule_definition(result);
-    let mut body = render_notation_field_at(1, "this", &Value::String(result.this.clone()));
-    if let Some(map) = definition {
-        for (k, v) in map {
-            body.push_str(&render_notation_field_at(1, &k, &v));
-        }
-    }
-    format!(
-        "<div class=\"notation-record\">\
-           <div class=\"notation-row\"><span class=\"tonk-cm-effect\">rule!:</span></div>{body}\
-         </div>"
-    )
-}
-
-fn render_notation_record(label: &str, result: &QueryResult) -> String {
-    let mut body = render_notation_field_at(1, "this", &Value::String(result.this.clone()));
-    // Collection entries arrive folded (`show: {ui: <template>}`), so
-    // the Object arm below nests them as the entry form naturally.
-    for (name, value) in &result.fields {
-        if name != "this" {
-            body.push_str(&render_notation_field_at(1, name, value));
-        }
-    }
-    format!(
-        "<div class=\"notation-record\">\
-           <div class=\"notation-row\"><span class=\"tonk-cm-effect\">{}!:</span></div>{body}\
-         </div>",
-        esc(label),
-    )
-}
-
-/// Two spaces of notation indent per nesting level.
-fn notation_indent(depth: usize) -> String {
-    "  ".repeat(depth)
-}
-
-/// Render one field at nesting `depth` (1 = directly under the head).
-fn render_notation_field_at(depth: usize, name: &str, value: &Value) -> String {
-    let indent = notation_indent(depth);
-    match value {
-        Value::Object(map) => {
-            let mut out = format!(
-                "<div class=\"notation-row notation-field\">\
-                   <span class=\"notation-indent\">{}</span>\
-                   <span class=\"tonk-cm-key\">{}</span>\
-                   <span class=\"tonk-cm-plain\">:</span>\
-                 </div>",
-                esc(&indent),
-                esc(name),
-            );
-            for (k, v) in map {
-                out.push_str(&render_notation_field_at(depth + 1, k, v));
-            }
-            out
-        }
-        Value::Array(items) => {
-            let dash_indent = notation_indent(depth + 1);
-            let mut out = format!(
-                "<div class=\"notation-row notation-field\">\
-                   <span class=\"notation-indent\">{}</span>\
-                   <span class=\"tonk-cm-key\">{}</span>\
-                   <span class=\"tonk-cm-plain\">:</span>\
-                 </div>",
-                esc(&indent),
-                esc(name),
-            );
-            for item in items {
-                match item {
-                    Value::Object(map) => {
-                        let mut fields = map.iter();
-                        if let Some((k, v)) = fields.next() {
-                            out.push_str(&render_dash_field(&dash_indent, depth + 2, k, v));
-                        }
-                        for (k, v) in fields {
-                            out.push_str(&render_notation_field_at(depth + 2, k, v));
-                        }
-                    }
-                    other => out.push_str(&format!(
-                        "<div class=\"notation-row notation-field\">\
-                           <span class=\"notation-indent\">{}</span>\
-                           <span class=\"tonk-cm-plain\">- </span>{}\
-                         </div>",
-                        esc(&dash_indent),
-                        render_field_value(other),
-                    )),
-                }
-            }
-            out
-        }
-        Value::String(s) if s.contains('\n') => {
-            let line_indent = notation_indent(depth + 1);
-            let mut out = format!(
-                "<div class=\"notation-row notation-field\">\
-                   <span class=\"notation-indent\">{}</span>\
-                   <span class=\"tonk-cm-key\">{}</span>\
-                   <span class=\"tonk-cm-plain\">:</span>\
-                 </div>",
-                esc(&indent),
-                esc(name),
-            );
-            for line in s.split('\n') {
-                out.push_str(&format!(
-                    "<div class=\"notation-row notation-value-line\">\
-                       <span class=\"notation-indent\">{}</span>\
-                       <span class=\"tonk-cm-string\">{}</span>\
-                     </div>",
-                    esc(&line_indent),
-                    esc(line),
-                ));
-            }
-            out
-        }
-        _ => format!(
-            "<div class=\"notation-row notation-field\">\
-               <span class=\"notation-indent\">{}</span>\
-               <span class=\"tonk-cm-key\">{}</span>\
-               <span class=\"tonk-cm-plain\">: </span>{}\
-             </div>",
-            esc(&indent),
-            esc(name),
-            render_field_value(value),
-        ),
-    }
-}
-
-/// The first field of a block-sequence object item — shares the `- ` row.
-fn render_dash_field(dash_indent: &str, child_depth: usize, name: &str, value: &Value) -> String {
-    match value {
-        Value::Object(map) => {
-            let mut out = format!(
-                "<div class=\"notation-row notation-field\">\
-                   <span class=\"notation-indent\">{}</span>\
-                   <span class=\"tonk-cm-plain\">- </span>\
-                   <span class=\"tonk-cm-key\">{}</span>\
-                   <span class=\"tonk-cm-plain\">:</span>\
-                 </div>",
-                esc(dash_indent),
-                esc(name),
-            );
-            for (k, v) in map {
-                out.push_str(&render_notation_field_at(child_depth + 1, k, v));
-            }
-            out
-        }
-        Value::Array(items) => {
-            format!(
-                "<div class=\"notation-row notation-field\">\
-                   <span class=\"notation-indent\">{}</span>\
-                   <span class=\"tonk-cm-plain\">- </span>\
-                   <span class=\"tonk-cm-key\">{}</span>\
-                   <span class=\"tonk-cm-plain\">:</span>\
-                 </div>{}",
-                esc(dash_indent),
-                esc(name),
-                render_notation_field_at(child_depth, "", &Value::Array(items.clone())),
-            )
-        }
-        _ => format!(
-            "<div class=\"notation-row notation-field\">\
-               <span class=\"notation-indent\">{}</span>\
-               <span class=\"tonk-cm-plain\">- </span>\
-               <span class=\"tonk-cm-key\">{}</span>\
-               <span class=\"tonk-cm-plain\">: </span>{}\
-             </div>",
-            esc(dash_indent),
-            esc(name),
-            render_field_value(value),
-        ),
-    }
 }
 
 // ---- Grouped tree view ------------------------------------------------------
@@ -405,22 +250,14 @@ fn render_match_block_list(blocks: &[QueryMatchBlock]) -> String {
     let inner: String = blocks
         .iter()
         .map(|block| {
-            let label = block.label.as_str();
-            let results: String = block
-                .results
-                .iter()
-                .map(|result| match label {
-                    CONCEPT_LABEL => render_concept_tree_item(result, CONCEPT_LABEL),
-                    COMMAND_LABEL => render_concept_tree_item(result, COMMAND_LABEL),
-                    RULE_LABEL => render_rule_tree_item(result),
-                    _ => render_result_tree_item(result),
-                })
-                .collect();
+            let error = block.error.as_deref().map(render_block_error);
+            let results: String = block.results.iter().map(render_result_tree_item).collect();
             format!(
                 "<wa-tree-item expanded>\
-                   <span class=\"tonk-cm-effect\">{}</span><span class=\"tonk-cm-plain\">:</span>{results}\
+                   <span class=\"tonk-cm-name\">{}</span>{}{results}\
                  </wa-tree-item>",
                 esc(&block.label),
+                error.unwrap_or_default(),
             )
         })
         .collect();
@@ -428,136 +265,77 @@ fn render_match_block_list(blocks: &[QueryMatchBlock]) -> String {
 }
 
 fn render_result_tree_item(result: &QueryResult) -> String {
-    let fields: String = result
-        .fields
-        .iter()
-        .map(|(name, value)| {
-            format!(
-                "<wa-tree-item expanded>\
-                   <span class=\"tonk-cm-key\">{}</span><span class=\"tonk-cm-plain\">:</span>\
-                   <wa-tree-item>{}</wa-tree-item>\
-                 </wa-tree-item>",
-                esc(name),
-                render_field_value(value),
-            )
-        })
+    let Some(row) = Row::read(&result.text) else {
+        return format!("<wa-tree-item>{}</wa-tree-item>", notation(&result.text));
+    };
+    let fields = row.fields.iter();
+    let fields: String = fields
+        .map(|(name, value)| render_tree_entry(name, value))
         .collect();
+    // A command has no subject: its own name heads what it was sent.
+    let (class, head) = match &row.this {
+        Some(this) => ("tonk-cm-entity", this.clone()),
+        None => ("tonk-cm-effect", format!(":{}", row.relation)),
+    };
     format!(
         "<wa-tree-item expanded>\
-           <span class=\"tonk-cm-entity\">{}</span><span class=\"tonk-cm-plain\">:</span>{fields}\
+           <span class=\"{class}\">{}</span>{fields}\
          </wa-tree-item>",
-        esc(&result.this),
+        esc(&head),
     )
 }
 
-fn render_concept_tree_item(result: &QueryResult, head: &str) -> String {
-    let show_transient = head == CONCEPT_LABEL;
-    let descriptor = concept_descriptor(result, show_transient);
-    let mut body = render_notation_tree_item("this", &Value::String(result.this.clone()));
-    if let Some(map) = descriptor {
-        for (k, v) in map {
-            body.push_str(&render_notation_tree_item(&k, &v));
-        }
-    }
+/// A name, and under it what it holds.
+fn render_tree_entry(name: &str, value: &Syntax) -> String {
     format!(
         "<wa-tree-item expanded>\
-           <span class=\"tonk-cm-effect\">{}</span><span class=\"tonk-cm-plain\">!:</span>{body}\
+           <span class=\"tonk-cm-key\">{}</span>{}\
          </wa-tree-item>",
-        esc(head),
+        esc(name),
+        render_tree_value(value),
     )
 }
 
-fn render_rule_tree_item(result: &QueryResult) -> String {
-    let definition = rule_definition(result);
-    let mut body = render_notation_tree_item("this", &Value::String(result.this.clone()));
-    if let Some(map) = definition {
-        for (k, v) in map {
-            body.push_str(&render_notation_tree_item(&k, &v));
-        }
-    }
-    format!(
-        "<wa-tree-item expanded>\
-           <span class=\"tonk-cm-effect\">rule!</span><span class=\"tonk-cm-plain\">:</span>{body}\
-         </wa-tree-item>"
-    )
-}
-
-fn render_notation_tree_item(name: &str, value: &Value) -> String {
+/// A record by its members and a list by its items, each a node of its own.
+fn render_tree_value(value: &Syntax) -> String {
     match value {
-        Value::Object(map) => {
-            let children: String = map
-                .iter()
-                .map(|(k, v)| render_notation_tree_item(k, v))
-                .collect();
-            format!(
-                "<wa-tree-item expanded>\
-                   <span class=\"tonk-cm-key\">{}</span><span class=\"tonk-cm-plain\">:</span>{children}\
-                 </wa-tree-item>",
-                esc(name),
-            )
-        }
-        Value::Array(items) => {
-            let children: String = items
-                .iter()
-                .map(|item| match item {
-                    Value::Object(map) => {
-                        let fields: String = map
-                            .iter()
-                            .map(|(k, v)| render_notation_tree_item(k, v))
-                            .collect();
-                        format!(
-                            "<wa-tree-item expanded>\
-                               <span class=\"tonk-cm-plain\">-</span>{fields}\
-                             </wa-tree-item>"
-                        )
-                    }
-                    other => format!(
-                        "<wa-tree-item>\
-                           <span class=\"tonk-cm-plain\">- </span>{}\
-                         </wa-tree-item>",
-                        render_field_value(other),
-                    ),
-                })
-                .collect();
-            format!(
-                "<wa-tree-item expanded>\
-                   <span class=\"tonk-cm-key\">{}</span><span class=\"tonk-cm-plain\">:</span>{children}\
-                 </wa-tree-item>",
-                esc(name),
-            )
-        }
-        _ => format!(
-            "<wa-tree-item expanded>\
-               <span class=\"tonk-cm-key\">{}</span><span class=\"tonk-cm-plain\">:</span>\
-               <wa-tree-item>{}</wa-tree-item>\
-             </wa-tree-item>",
-            esc(name),
-            render_field_value(value),
-        ),
+        Syntax::Map(members) if !members.is_empty() => members
+            .iter()
+            .map(|(key, value)| render_tree_entry(&name(key), value))
+            .collect(),
+        Syntax::Tuple(items) if !items.is_empty() => items
+            .iter()
+            .map(|item| match item {
+                Syntax::Map(_) | Syntax::Tuple(_) => format!(
+                    "<wa-tree-item expanded>\
+                       <span class=\"tonk-cm-punctuation\">·</span>{}\
+                     </wa-tree-item>",
+                    render_tree_value(item)
+                ),
+                item => format!("<wa-tree-item>{}</wa-tree-item>", render_value(item)),
+            })
+            .collect(),
+        value => format!("<wa-tree-item>{}</wa-tree-item>", render_value(value)),
     }
 }
 
-// ---- Field values + descriptor expansion ------------------------------------
+// ---- Values -----------------------------------------------------------------
 
-/// Render a single field value as a highlighted `<span>`, applying the
-/// `tonk-cm-*` class matching its shape.
-fn render_field_value(value: &Value) -> String {
+/// Render a single value as a highlighted `<span>`, applying the `tonk-cm-*`
+/// class matching what it is. A text stands without its quotes: its colour
+/// tells it from an entity.
+fn render_value(value: &Syntax) -> String {
     let (class, text) = match value {
-        Value::Null => ("tonk-cm-variable", "_".to_owned()),
-        Value::Bool(b) => ("tonk-cm-number", b.to_string()),
-        Value::Number(n) => ("tonk-cm-number", n.to_string()),
-        Value::String(s) => {
-            if looks_like_uri(s) {
-                // Spelled as notation, so `keyword:` reads `:keyword`.
-                ("tonk-cm-entity", tonk_notation::spell_uri(s).into_owned())
-            } else {
-                ("tonk-cm-string", s.clone())
-            }
+        Syntax::Constant(Value::String(text)) => ("tonk-cm-string", text.clone()),
+        Syntax::Constant(Value::Entity(_) | Value::Symbol(_)) => {
+            ("tonk-cm-entity", value.to_string())
         }
-        other => (
-            "tonk-cm-plain",
-            serde_json::to_string(other).unwrap_or_else(|_| "<?>".to_owned()),
-        ),
+        Syntax::Constant(_) => ("tonk-cm-number", value.to_string()),
+        Syntax::Reference(word) if matches!(&**word, "true" | "false") => {
+            ("tonk-cm-number", word.clone())
+        }
+        Syntax::Variable(_) | Syntax::Blank => ("tonk-cm-variable", value.to_string()),
+        value => ("tonk-cm-plain", value.to_string()),
     };
     format!("<span class=\"{class}\">{}</span>", esc(&text))
 }
@@ -568,10 +346,10 @@ fn render_field_value(value: &Value) -> String {
 /// SEQUENCE (the typed value's `#<base58>` `Display` never reaches the wire). So
 /// base58-encode the byte array to reconstruct the display form. A string value
 /// (a hypothetical future shape) is used as-is; anything else yields `None`.
-fn tree_display(tree: &Value) -> Option<String> {
+fn tree_display(tree: &serde_json::Value) -> Option<String> {
     match tree {
-        Value::String(s) if !s.is_empty() => Some(s.clone()),
-        Value::Array(bytes) => {
+        serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+        serde_json::Value::Array(bytes) => {
             let raw: Vec<u8> = bytes
                 .iter()
                 .filter_map(|b| b.as_u64().map(|n| n as u8))
@@ -605,121 +383,5 @@ fn revision_badge(revision: Option<&Revision>) -> String {
         None => {
             "<wa-badge variant=\"neutral\" appearance=\"filled\">no commits</wa-badge>".to_owned()
         }
-    }
-}
-
-/// An attribute type, as stored, the way it is typed in notation: by
-/// its built-in anchor.
-fn type_name_to_notation(stored: &str) -> String {
-    match dialog_corpus::ValueDataType::named(stored) {
-        Some(kind) => tonk_notation::type_anchor(&kind.uri()).to_owned(),
-        None => stored.to_owned(),
-    }
-}
-
-/// Rewrite every `as` value in a descriptor tree to its notation surface form.
-fn notation_normalize(value: &mut Value) {
-    match value {
-        Value::Object(map) => {
-            for (key, child) in map.iter_mut() {
-                if key == "as"
-                    && let Value::String(s) = child
-                {
-                    *s = type_name_to_notation(s);
-                } else {
-                    notation_normalize(child);
-                }
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                notation_normalize(item);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Rewrite every variable term in a rule descriptor tree to its `?name` form.
-fn rule_normalize_terms(value: &mut Value) {
-    if let Value::Object(map) = value {
-        if map.len() == 1
-            && let Some(inner) = map.get("?")
-        {
-            let name = inner.get("name").and_then(Value::as_str).map(str::to_owned);
-            *value = match name {
-                Some(name) => Value::String(format!("?{name}")),
-                None => Value::String("?".to_owned()),
-            };
-            return;
-        }
-        for child in map.values_mut() {
-            rule_normalize_terms(child);
-        }
-    } else if let Value::Array(items) = value {
-        for item in items {
-            rule_normalize_terms(item);
-        }
-    }
-}
-
-/// Extract a concept result's descriptor as an object map (parsed from the
-/// stringified `source` field, with `as` discriminants normalized).
-pub(crate) fn concept_descriptor(
-    result: &QueryResult,
-    show_transient: bool,
-) -> Option<serde_json::Map<String, Value>> {
-    let value = result.fields.get("source")?.clone();
-    let map = match value {
-        Value::Object(map) => map,
-        Value::String(s) => match serde_json::from_str(&s) {
-            Ok(Value::Object(map)) => map,
-            _ => return None,
-        },
-        _ => return None,
-    };
-    let mut value = Value::Object(map);
-    notation_normalize(&mut value);
-    let Value::Object(mut map) = value else {
-        unreachable!("value was constructed as an object")
-    };
-    if show_transient && matches!(result.fields.get("transient"), Some(Value::Bool(true))) {
-        map.insert("transient".to_owned(), Value::Bool(true));
-    }
-    Some(map)
-}
-
-/// Expand a `rule:` result's `definition` field into the `rule!:` field layout.
-pub(crate) fn rule_definition(result: &QueryResult) -> Option<serde_json::Map<String, Value>> {
-    let value = result.fields.get("definition")?.clone();
-    let outer = match value {
-        Value::Object(map) => map,
-        Value::String(s) => match serde_json::from_str(&s) {
-            Ok(Value::Object(map)) => map,
-            _ => return None,
-        },
-        _ => return None,
-    };
-    let mut rule = match outer.get("rule") {
-        Some(Value::Object(map)) => map.clone(),
-        _ => return None,
-    };
-    // The embedded descriptor carries the head in its polarity's own
-    // field now (`retract!` for retract rules), so the swap below is
-    // a no-op on current data; it remains for rows written by older
-    // releases, whose descriptors always used `assert!`.
-    let retract = matches!(
-        outer.get("polarity"),
-        Some(Value::String(s)) if s.eq_ignore_ascii_case("retract")
-    );
-    if retract && let Some(head) = rule.remove("assert!") {
-        rule.insert("retract!".to_owned(), head);
-    }
-    let mut value = Value::Object(rule);
-    rule_normalize_terms(&mut value);
-    notation_normalize(&mut value);
-    match value {
-        Value::Object(map) => Some(map),
-        _ => unreachable!("value was constructed as an object"),
     }
 }

@@ -207,6 +207,7 @@ test("tonk-code source identity changes when its TypeScript configuration change
     writeFileSync(join(root, "package.json"), "{}\n");
     writeFileSync(join(root, "package-lock.json"), "{}\n");
     writeFileSync(join(root, "scripts", "build.mjs"), "// build\n");
+    writeFileSync(join(root, "scripts", "grammar-plugin.mjs"), "// grammar\n");
     writeFileSync(
       join(root, "scripts", "source-fingerprint.mjs"),
       "// fingerprint\n",

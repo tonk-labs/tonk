@@ -1,2 +1,2 @@
-import{a as p}from"./chunk-SBX5A6XD.js";import"./chunk-GQCTWIUU.js";import"./chunk-4GSI2DWM.js";var c=p();export{c as default};
+import{a as p}from"./chunk-L2W6GUCK.js";import"./chunk-6OYGJFOL.js";import"./chunk-HUB7IYEA.js";var c=p();export{c as default};
 //# sourceMappingURL=tonk-code-lang-c.js.map

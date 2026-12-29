@@ -122,14 +122,10 @@ code-editor/language/word!:
   word: "yml"
 
 code-editor/language!:
-  this: tonk:code-editor/language/dialog-yaml
-  name: "Dialog YAML"
-  word: "dialog-yaml"
-  source: !include/text ./code-editor/language/dialog-yaml.js
-
-code-editor/language/word!:
-  this: tonk:code-editor/language/dialog-yaml
+  this: tonk:code-editor/language/dialog
+  name: "Dialog"
   word: "dialog"
+  source: !include/text ./code-editor/language/dialog.js
 
 library/component!:
   this: tonk:library/language/c

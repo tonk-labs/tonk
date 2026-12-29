@@ -39,6 +39,19 @@ jobs:
             python3 "$test"
           done
 
+  old-notation:
+    name: 'No text of the old notation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+      - name: Test what the check finds
+        run: python3 -B scripts/tests/test-check-old-notation.py
+      - name: Look for the old notation where no compiler does
+        run: python3 -B scripts/check-old-notation.py
+
   lints:
     name: 'Lints'
     runs-on: 'ubuntu-latest'

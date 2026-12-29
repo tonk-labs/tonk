@@ -10,8 +10,6 @@
 //!
 //! Configuration, all optional:
 //! - `TONK_AGENT_PEER_HOME`: data directory, default `~/.tonk/agent-peer`
-// The futures of dialog 0.6 nest deeper than the default limit.
-#![recursion_limit = "256"]
 use std::path::PathBuf;
 
 use rmcp::ServiceExt;

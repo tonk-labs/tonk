@@ -44,22 +44,19 @@ use crate::blocks::{
     Block, carry_keys, commit_notation, landed_inserts, moves, project, reconcile, respell,
     sort_by_key, split, title_of,
 };
-use crate::cell_output::render as render_result;
+use crate::cell_output::{render as render_result, render_errors};
 use crate::element::{evaluate, reflect_string, resolve_context};
+use crate::notation::writes;
 
-/// The language pack a cell's editor uses — the id `<tonk-code>` resolves a
-/// grammar by (`tonk-code/assets/tonk-code-lang-dialog-yaml.js`).
-const CELL_LANGUAGE: &str = "dialog-yaml";
-
-/// Fence info words that mark a code block as a query cell. `dialog` is the
-/// spelling an author reaches for; `dialog-yaml` is what the language pack is
-/// actually called, and both must work — a fence tagged `dialog` that
-/// silently stayed inert would be a trap.
+/// The language of a cell: the id `<tonk-code>` resolves a grammar by
+/// (`tonk-code/assets/tonk-code-lang-dialog.js`), and the word after a fence
+/// that makes one. A fence of another word, ```clojure, is an example and
+/// does not run.
 ///
 /// An UNTAGGED fence (bare ```) is a cell too: in a notebook the common case
 /// is a query, so typing three backticks should give you one without having
 /// to remember the tag.
-const CELL_LANGUAGES: [&str; 2] = ["dialog", "dialog-yaml"];
+const CELL_LANGUAGE: &str = "dialog";
 
 /// Class of the wrapper the prose code-block node view builds per fence.
 const FENCE_SELECTOR: &str = ".md-code-block";
@@ -134,17 +131,21 @@ const OUTPUT_CSS: &str = r#"
  * colours wherever it is mounted, which is what a passive renderer should
  * do.
  *
- * Values track the Bauhaus roles in `styles.css`: yellow/structural for
- * keys, alarm for effects, and so on.
+ * Values track the roles in `styles.css`; change the two together.
  */
 tonk-notation {
   --tonk-code-fg: var(--wa-color-text-normal);
+  --tonk-code-fg-muted: var(--wa-color-text-quiet);
+  --tonk-code-keyword: var(--tonk-bauhaus-yellow, #c89a2b);
   --tonk-code-key: var(--tonk-bauhaus-yellow, #c89a2b);
   --tonk-code-effect: var(--tonk-bauhaus-alarm, #d05a4a);
-  --tonk-code-name-sigil: var(--wa-color-text-quiet);
-  --tonk-code-name: var(--tonk-bauhaus-blue, #5a7fb8);
-  --tonk-code-entity: var(--tonk-bauhaus-blue, #5a7fb8);
-  --tonk-code-variable: var(--tonk-bauhaus-grey, #8a8a8a);
+  --tonk-code-name: var(--tonk-bauhaus-yellow, #c89a2b);
+  --tonk-code-entity: var(--wa-color-text-quiet);
+  --tonk-code-variable: var(--tonk-bauhaus-blue, #5a7fb8);
+  --tonk-code-string: var(--tonk-bauhaus-red, #c0594b);
+  --tonk-code-number: var(--tonk-bauhaus-blue, #5a7fb8);
+  --tonk-code-comment: var(--tonk-bauhaus-grey, #8a8a8a);
+  --tonk-code-punctuation: var(--wa-color-text-normal);
   --tonk-code-font: var(--wa-font-family-code, ui-monospace, monospace);
   --tonk-code-font-size: var(--wa-font-size-s, 0.875rem);
 }
@@ -165,7 +166,20 @@ tonk-notation .tonk-cm-effect {
   color: var(--tonk-code-effect);
   font-weight: bold;
 }
-tonk-notation .tonk-cm-name-sigil { color: var(--tonk-code-name-sigil); }
+tonk-notation .tonk-cm-keyword {
+  color: var(--tonk-code-keyword);
+  font-weight: 600;
+}
+tonk-notation :is(.tonk-cm-type, .tonk-cm-number) {
+  color: var(--tonk-code-number);
+}
+tonk-notation .tonk-cm-string { color: var(--tonk-code-string); }
+tonk-notation .tonk-cm-comment {
+  color: var(--tonk-code-comment);
+  font-style: italic;
+}
+tonk-notation .tonk-cm-punctuation { color: var(--tonk-code-punctuation); }
+tonk-notation .tonk-cm-plain { color: var(--tonk-code-fg-muted); }
 tonk-notation .tonk-cm-name { color: var(--tonk-code-name); }
 tonk-notation .tonk-cm-entity {
   color: var(--tonk-code-entity);
@@ -271,19 +285,6 @@ tonk-notation .tonk-cm-variable {
   overflow-wrap: anywhere;
   margin-bottom: 0.125rem;
 }
-.nb-card__field {
-  display: flex; gap: 0.375rem;
-  align-items: baseline;
-}
-.nb-card__key {
-  color: var(--wa-color-text-quiet, #9aa0a6);
-  flex: none;
-}
-.nb-card__value {
-  color: var(--wa-color-text-normal, #e8eaed);
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
 /* A result drawn by its own view is a framed card with a header bar
    naming the entity, so among many results each one is plain to find:
    the name in bold, then the id in the entity colour. */
@@ -340,7 +341,7 @@ tonk-notation .tonk-cm-variable {
   display: inline-block;
 }
 .nb-out__rest[open] > summary::before { content: "\25BE\00A0"; }
-.nb-card__more, .nb-out__more {
+.nb-out__more {
   margin-top: 0.25rem;
   font-style: italic;
 }
@@ -348,6 +349,11 @@ tonk-notation .tonk-cm-variable {
   display: flex; gap: 0.5rem; align-items: baseline;
   color: var(--wa-color-danger-on-quiet, #f28b82);
 }
+.nb-out--warning {
+  display: flex; gap: 0.5rem; align-items: baseline;
+  color: var(--wa-color-warning-on-quiet, #d9a441);
+}
+.nb-out__text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .nb-out__icon { font-weight: 700; }
 "#;
 
@@ -608,7 +614,7 @@ fn mount(
             let _ = prose.set_attribute("value", "# ");
             let _ = prose.set_attribute("placeholder", "Name a notebook to open or create it...");
         } else {
-            let _ = prose.set_attribute("placeholder", "Write, and add a ```dialog-yaml block…");
+            let _ = prose.set_attribute("placeholder", "Write, and add a ```dialog block…");
             // A notebook page is somewhere you came to WRITE, so it opens
             // ready to: focused, caret at the end of the document. Arriving
             // from the switcher, naming a notebook and carrying on typing
@@ -1647,7 +1653,7 @@ impl Notebook {
             };
             let language = editor.get_attribute("language").unwrap_or_default();
             // A bare fence has no language at all; treat it as a cell.
-            if !language.is_empty() && !CELL_LANGUAGES.contains(&language.as_str()) {
+            if !language.is_empty() && language != CELL_LANGUAGE {
                 continue;
             }
             // Neither `dialog` nor the empty string names a pack; point the
@@ -1794,7 +1800,10 @@ impl Cell {
                 .ok()
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0) as u32;
+            // A cell half typed is kept as it stands, and says what is wrong
+            // with it beneath.
             if error_count > 0 {
+                cell_result.set_inner_html(&render_errors(&editor_errors(&detail)));
                 return;
             }
             let body = js_sys::Reflect::get(&detail, &"value".into())
@@ -1809,7 +1818,7 @@ impl Cell {
             // nowhere for its writes to land yet (checkpoints are a later
             // step), and running it against the live branch is exactly what
             // the design forbids.
-            if has_mutation(&body) {
+            if writes(&body) {
                 // A mutation is never run on a diagnostics frame. Offer it
                 // instead: the same bolt the inspector uses to commit, so a
                 // cell that writes is run deliberately rather than by typing.
@@ -1932,24 +1941,17 @@ impl Cell {
     }
 }
 
-/// Whether a buffer parses and contains at least one assertion (a mutation).
-///
-/// Re-exported logic from the inspector: a cell that only queries is safe to
-/// run on every clean frame, while one that asserts is not.
-fn has_mutation(body: &str) -> bool {
-    if body.trim().is_empty() {
-        return false;
-    }
-    let parsed = tonk_notation::parse(body);
-    if !parsed.diagnostics.is_empty() {
-        return false;
-    }
-    parsed
-        .syntax
-        .map(|s| {
-            s.expressions
-                .iter()
-                .any(|e| matches!(e, tonk_notation::Expression::Claim(_)))
-        })
-        .unwrap_or(false)
+/// What the editor's `diagnostics` frame says is wrong: each error with its
+/// line, from 1.
+fn editor_errors(detail: &JsValue) -> Vec<(u32, String)> {
+    let errors = js_sys::Reflect::get(detail, &"errors".into()).ok();
+    let errors = errors.and_then(|errors| errors.dyn_into::<js_sys::Array>().ok());
+    let each = errors.iter().flat_map(|errors| errors.iter());
+    each.filter_map(|error| {
+        let line = js_sys::Reflect::get(&error, &"line".into())
+            .ok()?
+            .as_f64()?;
+        Some((line as u32, reflect_string(&error, "message")?))
+    })
+    .collect()
 }

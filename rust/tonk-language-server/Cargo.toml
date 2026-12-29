@@ -12,18 +12,20 @@ crate-type = ["rlib"]
 async-trait = { workspace = true }
 dialog-capability = { workspace = true }
 dialog-common = { workspace = true }
+dialog-corpus = { workspace = true }
+dialog-html = { workspace = true }
+dialog-notation = { workspace = true, features = ["repository"] }
+dialog-query = { workspace = true }
+dialog-repository = { workspace = true }
+futures-util = { workspace = true }
 lsp-types = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-thiserror = { workspace = true }
-tonk-analyzer = { workspace = true }
-tonk-notation = { workspace = true }
-tonk-schema = { workspace = true }
+tonk-document = { workspace = true }
 
 [dev-dependencies]
 dialog-common = { workspace = true, features = ["helpers"] }
 dialog-peer = { workspace = true, features = ["helpers"] }
-dialog-repository = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 wasm-bindgen-test = { workspace = true }
 

@@ -24,6 +24,7 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{CustomEvent, Element, Event, HtmlElement, Response, window};
 
 use crate::debug::{self, Probe};
+use crate::notation::writes;
 use crate::render::render_result;
 use crate::response::EvaluateResponse;
 
@@ -480,19 +481,19 @@ impl NotebookCell {
             notebook.repo, notebook.branch
         );
         let placeholder = if id == 0 {
-            "person:\n  this: ?alice\n  name: \"Alice\"\n\n# or assert with `!`:\n# person!: &alice\n#   name: \"Alice\""
+            "(select (?someone :person/name ?name))\n\n; or write a fact:\n; (assert (id:alice :person/name \"Alice\"))"
         } else {
             ""
         };
 
         let form = document.create_element("form").unwrap();
-        form.set_class_name("branch-yaml-query wa-stack wa-gap-xs");
+        form.set_class_name("branch-notation-query wa-stack wa-gap-xs");
 
         let editor_wrap = document.create_element("div").unwrap();
         editor_wrap.set_class_name("evaluate-editor");
 
         let editor = document.create_element("tonk-code").unwrap();
-        editor.set_attribute("language", "dialog-yaml").ok();
+        editor.set_attribute("language", "dialog").ok();
         editor.set_attribute("source", &source).ok();
         editor.set_attribute("active-line", "").ok();
         editor.set_attribute("placeholder", placeholder).ok();
@@ -590,7 +591,13 @@ impl NotebookCell {
                 }
                 let cell2 = cell.clone();
                 spawn_local(async move {
-                    if let Ok(response) = evaluate(&cell2.editor, &body, false).await {
+                    // A preview that comes after more was typed, or after the
+                    // cell ran, is of what is no longer shown.
+                    if let Ok(response) = evaluate(&cell2.editor, &body, false).await
+                        && !cell2.sealed.get()
+                        && !cell2.running.get()
+                        && *cell2.buffer.borrow() == body
+                    {
                         cell2.render(Some(&response), None);
                     }
                 });
@@ -601,9 +608,8 @@ impl NotebookCell {
     /// Show/hide the play affordance: visible only when active, error-free, and
     /// the document has a mutation to commit.
     fn refresh_play(&self) {
-        let runnable = !self.sealed.get()
-            && self.error_count.get() == 0
-            && has_mutation(&self.buffer.borrow());
+        let runnable =
+            !self.sealed.get() && self.error_count.get() == 0 && writes(&self.buffer.borrow());
         if let Some(play) = self.form.query_selector(".evaluate-play").ok().flatten() {
             let _ = play.class_list().toggle_with_force("is-visible", runnable);
         }
@@ -711,25 +717,6 @@ pub(crate) async fn evaluate(
         .and_then(|s| s.as_string())
         .ok_or_else(|| "evaluate response was not serializable JSON".to_owned())?;
     serde_json::from_str(&text).map_err(|e| format!("evaluate response decode: {e}"))
-}
-
-/// Whether a buffer parses and contains at least one assertion (a mutation).
-fn has_mutation(body: &str) -> bool {
-    if body.trim().is_empty() {
-        return false;
-    }
-    let parsed = tonk_notation::parse(body);
-    if !parsed.diagnostics.is_empty() {
-        return false;
-    }
-    parsed
-        .syntax
-        .map(|s| {
-            s.expressions
-                .iter()
-                .any(|e| matches!(e, tonk_notation::Expression::Claim(_)))
-        })
-        .unwrap_or(false)
 }
 
 /// Read the `value` property off a `<tonk-code>` element via one of its events.

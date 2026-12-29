@@ -1,0 +1,43 @@
+// Dialog notation, as dialog's own reader (`dialog-notation`, src/form.rs)
+// takes it apart: brackets, texts, comments, and words. A word runs up to
+// whitespace, a bracket, `;`, `,` or `"`, and what it is, a variable, a
+// relation, an entity, is told by its spelling, in `dialog-words.ts`.
+
+@top Document { form* }
+
+@skip { space | Comment }
+
+form {
+  List | Vector | Record | Set | Quoted | Text | atom
+}
+
+List { "(" (Definition | Write | Operator)? form* ")" }
+Vector { "[" form* "]" }
+Record { "{" form* "}" }
+Set { "#{" form* "}" }
+Quoted { ("'" | "`") form }
+
+atom {
+  Variable | Number | Boolean | Relation | Command | Key | Said |
+  Rest | Formula | Type | Entity | Attribute | Symbol
+}
+
+@external tokens words from "./dialog-words" {
+  Definition, Write, Operator,
+  Variable, Number, Boolean, Relation, Command, Key, Said,
+  Rest, Formula, Type, Entity, Attribute, Symbol
+}
+
+@tokens {
+  // A comma is a blank inside `[…]`, `{…}` and `#{…}`; where it is not
+  // one, the check says so.
+  space { ($[ \t\n\r\f,] | $[\u{a0}\u{2000}-\u{200a}\u{2028}\u{2029}\u{3000}])+ }
+  Comment { ";" ![\n]* }
+  // A text may span lines. One that never ends runs to the end of the
+  // document, as the reader has it.
+  Text { '"' (!["\\] | "\\" _)* '"'? }
+  "("[closedBy=")"] ")"[openedBy="("]
+  "["[closedBy="]"] "]"[openedBy="["]
+  "{"[closedBy="}"] "#{"[closedBy="}"] "}"[openedBy="{ #{"]
+  "'" "`"
+}

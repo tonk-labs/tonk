@@ -18,7 +18,11 @@
 //! route, a view, a field of another definition. What a space wrote
 //! about an earlier entity that is not part of its definition moves with
 //! it. Rules embed their concepts rather than naming them, and dialog's
-//! `Branch::upgrade_rules` re-installs them.
+//! migration converts them.
+//!
+//! A branch 0.5 wrote takes no commit until dialog has migrated it, so
+//! [`stage_definitions`] makes these writes part of that migration, which
+//! publishes both together.
 //!
 //! The upgrade is idempotent: a second run finds no attribute recorded
 //! the earlier way.
@@ -65,24 +69,6 @@ const LEGACY_ATTRIBUTE: [&str; 3] = [
     "db.attribute/cardinality",
     "db.attribute/select",
 ];
-
-/// Whether `branch` holds a rule whose body is not in the format this
-/// release writes, which answers nothing until dialog's
-/// `Branch::upgrade_rules` moves it. Reads every rule.
-pub async fn holds_earlier_rules<Env: QueryEnv>(
-    branch: &Branch,
-    env: &Env,
-) -> Result<bool, String> {
-    use dialog_query::rule::body::{FORMAT, format_of};
-    let source = relation_named("dialog.rule/source")?;
-    Ok(select(branch, env, Selector::new().the(source))
-        .await?
-        .iter()
-        .any(|claim| match &claim.is {
-            Value::Bytes(body) => format_of(body).is_some_and(|format| format < FORMAT),
-            _ => false,
-        }))
-}
 
 /// Attributes recorded the way this release records them but under the
 /// identity 0.5 gave them, with the descriptor their facts spell.

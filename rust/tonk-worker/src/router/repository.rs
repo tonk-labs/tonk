@@ -9925,15 +9925,10 @@ mod notebook_sequence_tests {
 
     async fn seed(state: &AppState, repo: &str, document: &str) {
         let tonk = state.read().await;
-        super::super::evaluate::evaluate_body(
-            &tonk,
-            repo,
-            CONTENT_BRANCH,
-            document.to_owned(),
-            true,
-        )
-        .await
-        .unwrap_or_else(|e| panic!("seed failed: {e}"));
+        let branch = tonk.reactor.repository(repo).branch(CONTENT_BRANCH);
+        super::super::evaluate::seed_on_branch(&tonk, branch, document.to_owned())
+            .await
+            .unwrap_or_else(|e| panic!("seed failed: {e}"));
     }
 
     async fn rows(
@@ -9942,33 +9937,17 @@ mod notebook_sequence_tests {
         query: &str,
     ) -> Vec<std::collections::BTreeMap<String, serde_json::Value>> {
         let tonk = state.read().await;
-        let response = super::super::evaluate::evaluate_body(
-            &tonk,
-            repo,
-            CONTENT_BRANCH,
-            query.to_owned(),
-            false,
-        )
-        .await
-        .unwrap_or_else(|e| panic!("query failed: {e}"));
-        response
-            .matches_after
-            .first()
-            .map(|block| {
-                block
-                    .results
-                    .iter()
-                    .map(|result| {
-                        let mut fields = result.fields.clone();
-                        fields.insert(
-                            "this".to_owned(),
-                            serde_json::Value::String(result.this.clone()),
-                        );
-                        fields
-                    })
-                    .collect()
+        let branch = tonk.reactor.repository(repo).branch(CONTENT_BRANCH);
+        let rows = super::super::evaluate::library_rows(&tonk, branch, query)
+            .await
+            .unwrap_or_else(|e| panic!("query failed: {e}"));
+        rows.into_iter()
+            .map(|result| {
+                let mut fields = result.fields;
+                fields.insert("this".to_owned(), result.this.into());
+                fields
             })
-            .unwrap_or_default()
+            .collect()
     }
 
     /// The scratch notebook's sequence, as `key -> block`, in key order.
@@ -10300,7 +10279,7 @@ block/insert!:
                 "# Scratch",
                 "middle one",
                 "middle two",
-                "```dialog-yaml",
+                "```dialog",
                 "Query cells run on their own, because a query has no effect. Cells that assert are recognized and held: they need a checkpoint to land in, which is not built yet.",
                 "tail one",
                 "tail two",
@@ -10360,12 +10339,10 @@ mod notebook_creation_tests {
         let tonk = state.read().await;
         // The notebook library installs onto the space, rules and all —
         // what a notebook-using space carries.
-        super::super::evaluate::evaluate_body(
+        super::super::evaluate::seed_on_branch(
             &tonk,
-            &key,
-            CONTENT_BRANCH,
+            tonk.reactor.repository(&key).branch(CONTENT_BRANCH),
             NOTEBOOK_LIBRARY.to_owned(),
-            true,
         )
         .await
         .expect("the notebook library installs");
@@ -12170,7 +12147,7 @@ mod tests {
         BranchConfiguration, RemoteConfiguration, RepositoryConfiguration, RepositoryInfo,
         existing_space_labels,
     };
-    use crate::router::evaluate::evaluate_body;
+    use crate::router::evaluate::{library_rows, seed_on_branch};
     use crate::router::tests::{content_invitations, put_repo, put_repo_info};
     use crate::router::{AppState, CreateInviteResponse, api_router_with_state, tests::test_state};
 
@@ -12987,7 +12964,8 @@ mod tests {
     /// Seed a notation document into the repo's `main` branch.
     async fn seed(state: &AppState, repo: &str, document: &str) {
         let guard = state.read().await;
-        evaluate_body(&guard, repo, "main", document.to_owned(), true)
+        let branch = guard.reactor.repository(repo).branch("main");
+        seed_on_branch(&guard, branch, document.to_owned())
             .await
             .unwrap_or_else(|e| panic!("seed failed: {e}"));
     }
@@ -12995,15 +12973,7 @@ mod tests {
     /// Run a query document and return the number of result rows in
     /// its single match block (zero if the query matched nothing).
     async fn count(state: &AppState, repo: &str, query: &str) -> usize {
-        let guard = state.read().await;
-        let response = evaluate_body(&guard, repo, "main", query.to_owned(), false)
-            .await
-            .unwrap_or_else(|e| panic!("query failed: {e}"));
-        response
-            .matches_after
-            .first()
-            .map(|block| block.results.len())
-            .unwrap_or(0)
+        rows(state, repo, query).await.len()
     }
 
     /// Entries the first result row folds together under `field` — an
@@ -13026,29 +12996,19 @@ mod tests {
         query: &str,
     ) -> Vec<std::collections::BTreeMap<String, serde_json::Value>> {
         let guard = state.read().await;
-        let response = evaluate_body(&guard, repo, "main", query.to_owned(), false)
+        let branch = guard.reactor.repository(repo).branch("main");
+        let rows = library_rows(&guard, branch, query)
             .await
             .unwrap_or_else(|e| panic!("query failed: {e}"));
-        response
-            .matches_after
-            .first()
-            .map(|block| {
-                block
-                    .results
-                    .iter()
-                    .map(|result| {
-                        // `this` is the match's entity, carried beside the
-                        // bound fields rather than among them.
-                        let mut fields = result.fields.clone();
-                        fields.insert(
-                            "this".to_owned(),
-                            serde_json::Value::String(result.this.clone()),
-                        );
-                        fields
-                    })
-                    .collect()
+        rows.into_iter()
+            .map(|result| {
+                // `this` is the match's entity, carried beside the bound
+                // fields rather than among them.
+                let mut fields = result.fields;
+                fields.insert("this".to_owned(), result.this.into());
+                fields
             })
-            .unwrap_or_default()
+            .collect()
     }
 
     /// The FAB space-rename must PERSIST. The repository banner writes a
@@ -15492,12 +15452,10 @@ route!: &probe/dropped
             let key = crate::router::tests::put_repo(&app, &format!("eval-{name}")).await;
             let tonk = state.read().await;
 
-            let outcome = crate::router::evaluate::evaluate_body(
+            let outcome = crate::router::evaluate::seed_on_branch(
                 &tonk,
-                &key,
-                "main",
+                tonk.reactor.repository(&key).branch("main"),
                 library.to_owned(),
-                true,
             )
             .await;
             assert!(outcome.is_ok(), "{name}.yaml must evaluate: {outcome:?}");
@@ -16306,7 +16264,8 @@ name!:
     }
 
     async fn author(tonk: &TonkState, key: &str, document: &str) {
-        super::super::evaluate::evaluate_body(tonk, key, CONTENT_BRANCH, document.to_owned(), true)
+        let branch = tonk.reactor.repository(key).branch(CONTENT_BRANCH);
+        super::super::evaluate::seed_on_branch(tonk, branch, document.to_owned())
             .await
             .expect("the authored document commits");
     }

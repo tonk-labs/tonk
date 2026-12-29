@@ -156,8 +156,12 @@ impl<'a> Pull<'a> {
             Some(after) => before.as_ref() != Some(&after.tree),
             None => false,
         };
-        if changed {
+        // Asked of the head and not of the tree: whether a branch has to be
+        // migrated depends on which release wrote the head.
+        if revision.is_some() {
             cached.state.reopen_migration();
+        }
+        if changed {
             cached.poll(env).await;
         }
 

@@ -67,6 +67,33 @@ pub(crate) fn decode(bytes: &[u8], build: &str, now: u64) -> Received {
     }
 }
 
+/// What the worker running `build` hands over at `now`: `overlays`, after
+/// what it handed over in an `earlier` snapshot of the same handoff.
+///
+/// The browser may stop a worker that has written its snapshot and start it
+/// again while its successor still waits. It then retires a second time with
+/// an overlay that holds only what was written since, mostly nothing, and
+/// the first snapshot is all that is left of the rest. A snapshot of another
+/// handoff is not met here: announcing one deletes it.
+pub(crate) fn join(
+    earlier: Option<&[u8]>,
+    overlays: Vec<OverlaySnapshot>,
+    build: &str,
+    now: u64,
+) -> Vec<OverlaySnapshot> {
+    let earlier = earlier
+        .and_then(|bytes| serde_ipld_dagcbor::from_slice::<Handoff>(bytes).ok())
+        .filter(|handoff| handoff.build == build)
+        .filter(|handoff| {
+            now.checked_sub(handoff.exported_at)
+                .is_some_and(|age| age <= MAX_AGE_MS)
+        });
+    match earlier {
+        Some(handoff) => handoff.overlays.into_iter().chain(overlays).collect(),
+        None => overlays,
+    }
+}
+
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod storage {
     use tonk_common::log;
@@ -74,7 +101,7 @@ mod storage {
     use wasm_bindgen_futures::JsFuture;
     use web_sys::{Cache, CacheStorage, Response};
 
-    use super::{Received, decode, encode};
+    use super::{Received, decode, encode, join};
     use dialog_reactor::OverlaySnapshot;
 
     /// Outside the lifecycle cache grammar, so generation pruning keeps it.
@@ -98,13 +125,35 @@ mod storage {
         JsFuture::from(caches.open(CACHE)).await?.dyn_into()
     }
 
-    /// Store `overlays` for the successor, replacing any earlier snapshot.
-    pub(crate) async fn save(overlays: Vec<OverlaySnapshot>) {
+    /// The bytes of the stored snapshot, if there is one.
+    async fn stored(cache: &Cache) -> Result<Option<Vec<u8>>, JsValue> {
+        let found = JsFuture::from(cache.match_with_str(KEY)).await?;
+        if found.is_undefined() {
+            return Ok(None);
+        }
+        let response: Response = found.dyn_into()?;
+        let buffer = JsFuture::from(response.array_buffer()?).await?;
+        Ok(Some(js_sys::Uint8Array::new(&buffer).to_vec()))
+    }
+
+    /// The snapshot stored before this worker began to retire, for
+    /// [`save`] to add to. One that cannot be read is none: it must not keep
+    /// a new one from being written.
+    pub(crate) async fn earlier() -> Option<Vec<u8>> {
+        stored(&cache().await.ok()?).await.unwrap_or_default()
+    }
+
+    /// Store `overlays` for the successor, after what this build left for it
+    /// in an [`earlier`] retirement. A second call replaces the first.
+    pub(crate) async fn save(earlier: Option<&[u8]>, overlays: Vec<OverlaySnapshot>) {
         let result: Result<(), JsValue> = async {
+            let cache = cache().await?;
+            let (build, now) = (build(), now());
+            let overlays = join(earlier, overlays, &build, now);
             let mut bytes =
-                encode(overlays, &build(), now()).map_err(|error| JsValue::from_str(&error))?;
+                encode(overlays, &build, now).map_err(|error| JsValue::from_str(&error))?;
             let response = Response::new_with_opt_u8_array(Some(&mut bytes))?;
-            JsFuture::from(cache().await?.put_with_str(KEY, &response)).await?;
+            JsFuture::from(cache.put_with_str(KEY, &response)).await?;
             Ok(())
         }
         .await;
@@ -123,13 +172,9 @@ mod storage {
     pub(super) async fn take_as(build: &str) -> Option<Vec<OverlaySnapshot>> {
         let result: Result<Option<Vec<OverlaySnapshot>>, JsValue> = async {
             let cache = cache().await?;
-            let found = JsFuture::from(cache.match_with_str(KEY)).await?;
-            if found.is_undefined() {
+            let Some(bytes) = stored(&cache).await? else {
                 return Ok(None);
-            }
-            let response: Response = found.dyn_into()?;
-            let buffer = JsFuture::from(response.array_buffer()?).await?;
-            let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
+            };
             let overlays = match decode(&bytes, build, now()) {
                 Received::Own => return Ok(None),
                 Received::Restore(overlays) => Some(overlays),
@@ -151,7 +196,7 @@ mod storage {
 #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
 use storage::take_as;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) use storage::{save, take};
+pub(crate) use storage::{earlier, save, take};
 
 #[cfg(test)]
 mod tests {
@@ -197,6 +242,26 @@ mod tests {
     fn it_leaves_its_own_snapshot_for_the_successor() {
         let bytes = encode(overlays(), "a", 1_000).expect("encode");
         assert_eq!(decode(&bytes, "a", 1_000), Received::Own);
+    }
+
+    #[dialog_common::test]
+    fn it_keeps_what_it_handed_over_before_it_was_restarted() {
+        let first = encode(overlays(), "a", 1_000).expect("encode");
+        assert_eq!(join(Some(&first), Vec::new(), "a", 1_500), overlays());
+
+        let mut both = overlays();
+        both.extend(overlays());
+        assert_eq!(join(Some(&first), overlays(), "a", 1_500), both);
+    }
+
+    #[dialog_common::test]
+    fn it_adds_to_no_snapshot_of_another_build_or_time() {
+        let first = encode(overlays(), "a", 1_000).expect("encode");
+        assert_eq!(join(Some(&first), Vec::new(), "b", 1_500), Vec::new());
+        let late = 1_001 + MAX_AGE_MS;
+        assert_eq!(join(Some(&first), Vec::new(), "a", late), Vec::new());
+        assert_eq!(join(Some(b"no handoff"), overlays(), "a", 0), overlays());
+        assert_eq!(join(None, overlays(), "a", 0), overlays());
     }
 
     #[dialog_common::test]
@@ -256,12 +321,26 @@ mod tests {
         assert_eq!(successor.export_overlays(), exported);
     }
 
+    /// A worker writes what it holds before it ends its streams, and again
+    /// after: the second write replaces the first, and both keep what a
+    /// retirement before a restart left.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    #[dialog_common::test]
+    async fn it_replaces_its_own_snapshot_and_keeps_an_earlier_one() {
+        save(None, overlays()).await;
+        let earlier = earlier().await;
+        assert!(earlier.is_some(), "the first retirement left a snapshot");
+        save(earlier.as_deref(), overlays()).await;
+        save(earlier.as_deref(), Vec::new()).await;
+        assert_eq!(take_as("successor").await, Some(overlays()));
+    }
+
     /// The successor takes the snapshot exactly once, and the incumbent
     /// that wrote it, restarted before handing over, leaves it alone.
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     #[dialog_common::test]
     async fn it_hands_a_saved_snapshot_to_one_successor() {
-        save(overlays()).await;
+        save(None, overlays()).await;
         assert_eq!(take().await, None, "the writer does not take its own");
         assert_eq!(take_as("successor").await, Some(overlays()));
         assert_eq!(take_as("successor").await, None, "a taken snapshot is gone");

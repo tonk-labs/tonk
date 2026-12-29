@@ -28,10 +28,10 @@ impl<'a, I: Importer + Unpin + ConditionalSend> Import<'a, I> {
         Self { branch, importer }
     }
 
-    /// Execute the import: every artifact is committed as an
-    /// assertion in one transaction, then subscriptions re-poll so
-    /// SSE clients see the new state. Returns what was
-    /// committed and what was left out.
+    /// Execute the import: what a branch takes is committed in one
+    /// transaction, then subscriptions re-poll so SSE clients see the new
+    /// state. Returns the revision, and what stayed out with the reasons,
+    /// which the caller has to say.
     pub async fn perform<Env>(self, env: &Env) -> Result<ImportedFacts, ImportError>
     where
         Env: LoadProvider + BranchOpenProvider + CommitProvider + SelectProvider + SettleProvider,
