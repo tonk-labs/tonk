@@ -42,16 +42,19 @@ async fn it_maps_live_schema_to_a_read_update_verify_workflow() -> Result<()> {
     let markdown = report.render_markdown();
 
     assert!(
-        markdown.contains("Update an existing `task` safely"),
-        "{markdown}"
-    );
-    assert!(markdown.contains("`tonk query task --json`"), "{markdown}");
-    assert!(
-        markdown.contains("`tonk assert task <ENTITY> --done true`"),
+        markdown.contains("Update an existing `tonk/task` safely"),
         "{markdown}"
     );
     assert!(
-        markdown.contains("`tonk show task <ENTITY> --json`"),
+        markdown.contains("`tonk query tonk/task --json`"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("`tonk assert tonk/task <ENTITY> --done true`"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("`tonk show tonk/task <ENTITY> --json`"),
         "{markdown}"
     );
     assert!(markdown.contains("`title` text/one/required"), "{markdown}");

@@ -88,7 +88,7 @@ fn history_checkout_persists_selection_and_keeps_main_intact() {
     let site = state.path().join("history-site");
     invoke(&["space", "new", "history", "--site", site.to_str().unwrap()]);
     let document = format!(
-        "{}\n{}\ntask!: &laundry\n  title: \"Pick up the laundry\"\n  done: false\n",
+        "{}\n{}\n(assert (task:laundry :task/title \"Pick up the laundry\" :task/done false))",
         crate::common::ATTRIBUTE_DECL,
         crate::common::CONCEPT_DECL
     );
@@ -104,7 +104,7 @@ fn history_checkout_persists_selection_and_keeps_main_intact() {
         "eval",
         "--no-sync",
         "-c",
-        "task!:\n  this: laundry\n  title: \"Changed on main\"\n",
+        "(assert (task:laundry :task/title \"Changed on main\"))",
     ]);
     let preview: serde_json::Value = serde_json::from_str(&invoke(&[
         "--space",
@@ -142,7 +142,7 @@ fn history_checkout_persists_selection_and_keeps_main_intact() {
         "history",
         "eval",
         "-c",
-        "task!:\n  this: laundry\n  title: \"Changed on restored branch\"\n",
+        "(assert (task:laundry :task/title \"Changed on restored branch\"))",
     ]);
     let exported = invoke(&["--space", "history", "export"]);
     assert!(
@@ -225,7 +225,13 @@ mod when_one_account_is_signed_in {
 
         let output = run(
             state.path(),
-            &["--space", "garden", "eval", "-c", "blank:"],
+            &[
+                "--space",
+                "garden",
+                "eval",
+                "-c",
+                "(select (?space :repo/name ?name))",
+            ],
             &[],
         );
 
@@ -1965,7 +1971,7 @@ mod when_reading {
         };
         run(&["space", "new", "demo"]);
         run(&["concept", "add", "task", "--field", "title:text:one"]);
-        run(&["view", "add", "task", "--template", "<b>{title}</b>"]);
+        run(&["view", "add", "task", "--template", "[:b ?title]"]);
         let agents = state.join("AGENTS.md");
         std::fs::write(&agents, "# Demo space\n").expect("write AGENTS.md");
         run(&[
@@ -2115,9 +2121,9 @@ mod when_reading {
         assert!(schema.status.success(), "{}", stderr_of(&schema));
         let overview = stdout_of(&schema);
         assert!(overview.contains("Space: demo"), "{overview}");
-        assert!(overview.contains("task  title: text"), "{overview}");
+        assert!(overview.contains("tonk/task  title: text"), "{overview}");
         assert!(!overview.contains("tonk/repository"), "{overview}");
-        assert!(!overview.contains("attribute!:"), "{overview}");
+        assert!(!overview.contains("(concept "), "{overview}");
         assert!(overview.lines().count() < 25, "{overview}");
 
         let all = run(state.path(), &["show", "--all"], env);
@@ -2126,9 +2132,9 @@ mod when_reading {
 
         let notation = run(state.path(), &["show", "--notation"], env);
         assert!(notation.status.success(), "{}", stderr_of(&notation));
-        assert!(stdout_of(&notation).contains("concept!: &task"));
-        assert!(stdout_of(&notation).contains("attribute!:"));
-        assert!(stdout_of(&notation).contains("concept!: &tonk/repository"));
+        assert!(stdout_of(&notation).contains("(concept :tonk/task "));
+        assert!(stdout_of(&notation).contains("(concept :task/title "));
+        assert!(!stdout_of(&notation).contains(":tonk/repository"));
 
         let json = run(state.path(), &["show", "--json"], env);
         assert!(json.status.success(), "{}", stderr_of(&json));
@@ -2151,24 +2157,20 @@ mod when_reading {
         assert!(concept["recipes"].as_array().is_some_and(|recipes| {
             recipes
                 .iter()
-                .any(|recipe| recipe == "tonk assert task --<field> <value>")
+                .any(|recipe| recipe == "tonk assert tonk/task --<field> <value>")
         }));
-
-        // A view now lives ON the model entity, so `show task` above is
-        // also the view's home; the template itself is listed by
-        // `tonk view` (covered in the views suite).
 
         let seeded = run(
             state.path(),
-            &["eval", "-c", "task!: &first\n  title: \"First\""],
+            &["eval", "-c", "(assert (task:first :task/title \"First\"))"],
             env,
         );
         assert!(seeded.status.success(), "{}", stderr_of(&seeded));
-        let entity = run(state.path(), &["show", "first", "--json"], env);
+        let entity = run(state.path(), &["show", "task:first", "--json"], env);
         assert!(entity.status.success(), "{}", stderr_of(&entity));
         let entity: serde_json::Value =
             serde_json::from_str(&stdout_of(&entity)).expect("entity JSON");
-        assert_eq!(entity["schemaVersion"], "tonk.show-entity.v1");
+        assert_eq!(entity["schemaVersion"], "tonk.show-entity.v2");
         assert!(entity["facts"].as_array().is_some_and(|facts| {
             facts.iter().any(|fact| {
                 fact["attribute"] == "xyz.tonk.task/title"

@@ -188,19 +188,7 @@ pub async fn filter_for(
     let attributes = match concept {
         Some(name) => {
             let info = data_ops::require_concept(site, name).await?;
-            // A field names one relation, `domain/name`; a keyed
-            // collection names a whole domain, kept as the `domain/`
-            // prefix every entry's relation starts with.
-            Some(
-                info.descriptor
-                    .with()
-                    .iter()
-                    .map(|(_, field)| match field.name() {
-                        Some(name) => format!("{}/{name}", field.domain()),
-                        None => format!("{}/", field.domain()),
-                    })
-                    .collect(),
-            )
+            Some(info.shape.stored())
         }
         None => None,
     };

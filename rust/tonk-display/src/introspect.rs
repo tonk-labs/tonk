@@ -42,7 +42,6 @@
 pub mod command;
 pub mod inspect;
 pub mod mode;
-pub mod notation;
 pub mod recorder;
 pub mod request;
 pub mod slot;
@@ -57,5 +56,3 @@ pub mod registry;
 
 #[cfg(target_arch = "wasm32")]
 pub use overlay::register;
-#[cfg(target_arch = "wasm32")]
-pub use registry::{armed, note_change, note_dispatch};

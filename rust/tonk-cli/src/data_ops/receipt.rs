@@ -3,8 +3,11 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{DataOpError, WriteOptions, query_doc};
-use crate::{auto_sync, data, eval, output, site::TonkSite};
+use super::{DataOpError, WriteOptions};
+use crate::output::Format;
+use crate::rows::{instances, render_instances};
+use crate::shape::Shape;
+use crate::{auto_sync, eval, site::TonkSite};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,41 +56,24 @@ impl Verification {
     }
 }
 
-/// The full entity and the requested-value constraint are evaluated in the same
-/// read transaction. Both must match before returning the full entity projection.
+/// Read `entity` back where every requested value holds: its whole state, and
+/// nothing where one of them doesn't.
 async fn verify(
     site: &TonkSite,
-    descriptor: &dialog_query::ConceptDescriptor,
+    shape: &Shape,
     concept: &str,
     entity: &str,
     pairs: &[(String, String)],
 ) -> Result<(Option<String>, Value, String), DataOpError> {
-    let doc = format!(
-        "{}\n{}",
-        query_doc(descriptor, concept, Some(entity)),
-        data::build_match(descriptor, concept, entity, pairs)?
-    );
-    let mut read =
+    let doc = shape.query(Some(entity), pairs)?;
+    let read =
         eval::run_against_site(site, eval::Source::Inline(doc), eval::Options::default()).await?;
-    let matched = read.response.matches_after.len() == 2
-        && read
-            .response
-            .matches_after
-            .iter()
-            .all(|block| !block.results.is_empty());
-    read.response.matches_after.truncate(1);
-    if !matched {
-        read.response.matches_after.clear();
-    }
-    let revision = read
-        .response
-        .revision_before
-        .as_ref()
-        .map(|revision| revision.tree.to_string());
-    let rows = output::render_results(&read.response, output::Format::Json, concept)
-        .map_err(|error| DataOpError::Io(error.to_string()))?;
-    let notation = output::render_results(&read.response, output::Format::Notation, concept)
-        .map_err(|error| DataOpError::Io(error.to_string()))?;
+    let revision = read.response.revision_before.as_ref();
+    let revision = revision.map(|revision| revision.tree.to_string());
+    let io = |error: anyhow::Error| DataOpError::Io(error.to_string());
+    let found = instances(shape, &read.response.matches_after).map_err(io)?;
+    let rows = render_instances(&found, Format::Json, concept).map_err(io)?;
+    let notation = render_instances(&found, Format::Notation, concept).map_err(io)?;
     Ok((
         revision,
         serde_json::from_str(&rows).map_err(|error| DataOpError::Io(error.to_string()))?,
@@ -96,9 +82,12 @@ async fn verify(
 }
 
 pub(super) struct Request<'a> {
-    pub descriptor: &'a dialog_query::ConceptDescriptor,
+    pub shape: &'a Shape,
     pub concept: &'a str,
-    pub entity: Option<&'a str>,
+    /// The entity written of.
+    pub entity: &'a str,
+    /// Whether it was named for this write.
+    pub new: bool,
     pub pairs: &'a [(String, String)],
     pub write: WriteOptions,
     pub json: bool,
@@ -111,40 +100,18 @@ pub(super) async fn render(
     sync: auto_sync::SyncReport,
 ) -> Result<String, DataOpError> {
     let Request {
-        descriptor,
+        shape,
         concept,
         entity,
+        new,
         pairs,
         write,
         json,
     } = request;
-    // Prefer canonical identity from the evaluation; aliases remain a fallback
-    // for updates, never a guessed identity for a new instance.
-    let canonical = outcome
-        .response
-        .matches_after
-        .iter()
-        .filter(|block| block.label == concept)
-        .flat_map(|block| &block.results)
-        .map(|row| row.this.as_str())
-        .next()
-        .or_else(|| {
-            outcome
-                .response
-                .commits
-                .entities
-                .get("this")
-                .map(String::as_str)
-        })
-        .or(entity);
     let verification = if write.dry_run {
         Verification::not_run()
-    } else if let Some(target) = canonical {
-        Verification::from_read(verify(site, descriptor, concept, target, pairs).await)
     } else {
-        Verification::from_read(Err(DataOpError::Read(
-            "could not identify the committed entity".into(),
-        )))
+        Verification::from_read(verify(site, shape, concept, entity, pairs).await)
     };
     let before = outcome
         .response
@@ -166,7 +133,7 @@ pub(super) async fn render(
         return serde_json::to_string_pretty(&serde_json::json!({
             "schemaVersion": "tonk.assert.v1",
             "concept": concept,
-            "entity": canonical,
+            "entity": entity,
             "committed": outcome.committed,
             "changed": changed,
             "dryRun": write.dry_run,
@@ -180,19 +147,19 @@ pub(super) async fn render(
         .map_err(|error| DataOpError::Io(error.to_string()));
     }
     let mut out = if outcome.committed && !changed {
-        let what = match entity {
-            Some(target) => format!("{target} already has these values"),
-            None => format!("an identical {concept} already exists"),
+        let what = match new {
+            false => format!("{entity} already has these values"),
+            true => format!("an identical {concept} already exists"),
         };
         format!(
             "unchanged: {what}; nothing new was written\nentity: {}\nrevision: {} (unchanged)\n",
-            canonical.unwrap_or("unknown"),
+            entity,
             after.as_deref().unwrap_or("none")
         )
-    } else if let Some(target) = entity {
+    } else if !new {
         format!(
             "{}\nclaims: {}\nrevision: {} -> {}\n",
-            write.summarize(format_args!("updated {target}")),
+            write.summarize(format_args!("updated {entity}")),
             outcome.response.commits.claims,
             before.as_deref().unwrap_or("none"),
             after.as_deref().unwrap_or("none")
@@ -216,7 +183,7 @@ pub(super) async fn render(
         if let Some(error) = &verification.error {
             out.push_str(&format!("the read-back failed: {error}\n"));
         }
-        out.push_str(&format!("The local write was saved; do not repeat it to verify. Inspect with: tonk show {concept} {}\n", canonical.unwrap_or("<ENTITY>")));
+        out.push_str(&format!("The local write was saved; do not repeat it to verify. Inspect with: tonk show {concept} {entity}\n"));
     }
     Ok(out)
 }
@@ -258,7 +225,9 @@ mod tests {
         .await?;
         eval::run_against_site(
             &site,
-            eval::Source::Inline("task!: &target\n  title: \"Unchanged\"\n  done: false\n".into()),
+            eval::Source::Inline(
+                "(assert (task:target :task/title \"Unchanged\" :task/done false))".into(),
+            ),
             Default::default(),
         )
         .await?;
@@ -266,9 +235,9 @@ mod tests {
         let wrong = Verification::from_read(
             verify(
                 &site,
-                &info.descriptor,
+                &info.shape,
                 "task",
-                "target",
+                "task:target",
                 &[("done".into(), "true".into())],
             )
             .await,
@@ -277,9 +246,9 @@ mod tests {
         let right = Verification::from_read(
             verify(
                 &site,
-                &info.descriptor,
+                &info.shape,
                 "task",
-                "target",
+                "task:target",
                 &[("done".into(), "false".into())],
             )
             .await,
@@ -288,7 +257,7 @@ mod tests {
         let missing = Verification::from_read(
             verify(
                 &site,
-                &info.descriptor,
+                &info.shape,
                 "task",
                 "id:missing",
                 &[("done".into(), "false".into())],

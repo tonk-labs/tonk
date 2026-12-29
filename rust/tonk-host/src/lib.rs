@@ -49,18 +49,23 @@ pub mod events {
     pub const EVALUATE: &str = "tonk-evaluate";
     /// Close a previously-opened subscription.
     pub const UNSUBSCRIBE: &str = "tonk-unsubscribe";
+    /// Have the worker draw a view, and keep it drawn: `detail.view` says
+    /// which. Frames reach the consumer's `draw` method.
+    pub const DRAW: &str = "tonk-draw";
+    /// Send an event of a drawn view back to the worker that keeps it.
+    pub const FIRE: &str = "tonk-fire";
     /// An undefined custom element rendered and needs registering.
     ///
-    /// Unlike the four operations, this one is dispatched by the
+    /// Unlike the operations, this one is dispatched by the
     /// element runtime rather than by a consumer, and carries
     /// `detail: { tag }`. It bubbles from the element that needs the
     /// definition so a handler can read routing context off its
     /// ancestors; whoever services it is installed once at bootstrap.
     pub const ELEMENT_NEEDED: &str = "tonk-element-needed";
 
-    /// All four operation event names. Consumer crates install the
+    /// Every operation's event name. Consumer crates install the
     /// depth annotator on this set.
-    pub const OPERATIONS: &[&str] = &[SUBSCRIBE, QUERY, CLAIM, EVALUATE];
+    pub const OPERATIONS: &[&str] = &[SUBSCRIBE, QUERY, CLAIM, EVALUATE, DRAW, FIRE];
 }
 
 // Wasm-only — the installed host, transport, and event-dispatch

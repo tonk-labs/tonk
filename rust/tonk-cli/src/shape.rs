@@ -139,7 +139,7 @@ pub struct Shape {
     pub alone: Option<Type>,
 }
 
-/// The type as notation writes it.
+/// `kind` as notation writes it.
 fn spelled(kind: &Type) -> String {
     kind.form().to_string()
 }
@@ -327,6 +327,31 @@ impl Shape {
         Ok(text)
     }
 
+    /// The relations its facts are stored under, one of them ending in `/`
+    /// where it has a relation for each key.
+    pub fn stored(&self) -> BTreeSet<String> {
+        let domain = self.full.replacen('/', ".", 1);
+        let relation = |full: String, kind: &Type| match kind {
+            Type::Keyed { .. } => format!("{}/", full.replacen('/', ".", 1)),
+            _ => full,
+        };
+        match &self.alone {
+            Some(kind) => [relation(self.full.clone(), kind)].into(),
+            None => {
+                let fields = self.fields.iter();
+                fields
+                    .map(|field| relation(format!("{domain}/{}", field.name), &field.kind))
+                    .collect()
+            }
+        }
+    }
+
+    /// The relation of the `facet` of its view: `xyz.tonk.todo.view/ui`.
+    pub fn drawn(&self, facet: &str) -> String {
+        let (domain, own) = self.full.split_once('/').unwrap_or(("", &self.full));
+        format!("{domain}.{own}.view/{facet}")
+    }
+
     /// The document that makes `markup` the `facet` of its view: `ui` draws
     /// one, and `directory` draws them all.
     ///
@@ -364,7 +389,7 @@ impl Shape {
             true => "_".into(),
             false => format!("{{{}}}", members.join(" ")),
         };
-        let (domain, own) = self.full.split_once('/').unwrap_or(("", &self.full));
+        let own = last(&self.full);
         let subject = match facet {
             // It is of the concept and of no one entity.
             "directory" => format!("tonk:{}", self.name),
@@ -377,9 +402,10 @@ impl Shape {
             drawn += "of-view";
         }
         Ok(format!(
-            "(concept :{own}-view/{facet} :the {domain}.{own}.view/{facet} :as {{:html any}})\n\
+            "(concept :{own}-view/{facet} :the {} :as {{:html any}})\n\
              (view/html ({subject} :{own}-view/{facet} ?{drawn})\n  (?this :{} {record}){reads}\n  \
              (?{drawn} = {}))\n",
+            self.drawn(facet),
             self.name,
             markup.trim(),
         ))
@@ -405,6 +431,11 @@ impl Shape {
 }
 
 impl Field {
+    /// The type of a value, as notation writes it.
+    pub fn spelled(&self) -> String {
+        spelled(&self.kind)
+    }
+
     /// What its facts are written by: `:todo/title`, and `:todo/tag*` where
     /// there may be many.
     fn relation(&self, of: &Shape) -> Result<String, ShapeError> {

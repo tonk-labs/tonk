@@ -48,7 +48,6 @@ pub(crate) fn credential_is_missing(error: &CredentialError) -> bool {
             message.contains(&std::io::Error::from_raw_os_error(2).to_string())
         }
         CredentialError::Corrupted(_)
-        | CredentialError::NeedsMigration(_)
         | CredentialError::Withheld(_)
         | CredentialError::AlreadyExists(_) => false,
     }

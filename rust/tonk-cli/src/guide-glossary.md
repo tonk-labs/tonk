@@ -1,50 +1,25 @@
 # Glossary
 
-Everything on a branch is a **claim** (a **fact**): an entity, a relation, and
-a value. A **relation** is a named set of claims, such as `person/name`; each
-claim is one member. An **attribute** is a relation qualified by a value
-**type** and a **pick**: `person/name` read as `text` under `last`. A
-**concept** is a named schema over attributes. An entity matching a concept is
-an **instance**, and the concept presents its attributes as typed **fields**:
-a field is a concept's slot holding an attribute. A **view** is an HTML
-template rendered over a concept's instances.
+A **fact** relates an **entity** to a value. An entity has a stable identifier,
+such as `task:one`. An **attribute** names what the fact says about it.
+A **concept** names a relation and declares a type for its values.
 
-A **type** is named by a built-in anchor: `text`, `integer`, `natural`,
-`float`, `boolean`, `bytes`, `entity`, `symbol`, `record`
-(`signed-integer` and `unsigned-integer` are aliases of `integer` and
-`natural`). Each names the entity dialog knows the type by, `text:` for
-`text`. A number type may fix its width, as the entity spells it:
-`natural:64` holds what a `u64` holds, `integer:8` an `i8`, `float:32` an
-`f32`; a value outside the width is refused on write and left out on
-read. `number` holds every number. A document that declares an anchor of
-the same name gets a warning, and within that document the name means
-its declaration.
+```clj
+(concept :task/title :the demo.task/title :as text)
+(assert (task:one :task/title "Read the guide"))
+(select (?item :task/title ?title))
+```
 
-A **pick** says which of an entity's claims in the relation a read returns:
-`last` (the default) the newest, `all` every one, `top` the best ranked of the
-values listed in `as:` (a list implies `top`), `max` and `min` the greatest
-and least. Like a type, each pick is a built-in anchor naming the entity
-dialog knows it by, `all:` for `all`, and a document anchor of the same name
-shadows it.
+The **assertion** writes a text value. A **retraction** removes a fact from
+current answers. A **pattern** matches facts. A **variable** such as `?item`
+stands for a value the pattern finds. A **join** requires a shared variable
+to agree across patterns.
 
-An **assertion** adds a claim. Creating a new content-addressed instance is
-also called **minting**. Under any pick but `all`, a later assertion
-**supersedes** the claim a read returns; under `all` claims accumulate. A
-**retraction** is itself a claim that invalidates an earlier claim, not an
-in-place deletion.
+A **record** has named members. A **tuple** has ordered entries. A **rule**
+can deduce a record from several facts. A **view** derives markup in a record's
+`:html` member. A **handler** describes the command to send for an event.
+A **command** is a request for action. Its **effects** can change stored facts.
 
-Notation queries are pattern matching with unification. A **rule** has a
-premise and a head; transient command facts produced by DOM events can trigger
-rules that assert or retract durable facts.
-
-Two consequences matter early:
-
-- Entity identity is content-addressed. Reasserting an identical body is a
-  no-op; changing any field creates a new entity unless the old one is bound
-  with `this:`.
-- Bare lowercase tokens are symbols resolved through the name table or the
-  built-in anchors (types and picks), and one that names nothing is an error.
-  Quote every string literal: `name: "alice"`, not `name: alice`. The one
-  exception is `the:`, which spells a relation by its own name
-  (`the: person/name`); a relation is its name, not an entity a name refers
-  to.
+A **layer** tells you where to look. Stored facts normally come from `:memory`.
+A host can supply temporary facts in `:session`. See `tonk help notation`
+for how to read them.

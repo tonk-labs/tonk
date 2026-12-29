@@ -7,6 +7,8 @@
 //! one commit through the branch's stack; [`Document::commit_once`] writes it
 //! on the head it was checked on or not at all.
 
+pub mod drawing;
+pub mod invoke;
 pub mod names;
 mod policy;
 mod preview;

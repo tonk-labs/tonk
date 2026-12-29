@@ -1,30 +1,12 @@
-attribute!: &integration-task-title
-  description: Task title
-  the: integration.task/title
-  as: text
-attribute!: &integration-task-done
-  description: Whether the task is complete
-  the: integration.task/done
-  as: boolean
-concept!: &integration-task
-  description: Integration test task
-  with:
-    title: integration-task-title
-    done: integration-task-done
-integration-task!:
-  this: urn:test:task:one
-  title: "First task"
-  done: false
-integration-task!:
-  this: urn:test:task:two
-  title: "Second task"
-  done: false
-integration-task!:
-  this: urn:test:task:three
-  title: "Third task"
-  done: true
-view!:
-  this: integration-task
-  show:
-    ui: "<article>{title}: {done}</article>"
-    directory: "<tonk-display model=integration-task view=ui></tonk-display>"
+(concept :task/title :the integration.task/title :as text)
+(concept :task/done :the integration.task/done :as boolean)
+(concept :integration/task :the integration.example/task :as {:title text :done boolean})
+(rule (deduce (?task :integration/task {:title ?title :done ?done}))
+  (?task :task/title ?title :task/done ?done))
+(assert (urn:test:task:one :task/title "First task" :task/done false))
+(assert (urn:test:task:two :task/title "Second task" :task/done false))
+(assert (urn:test:task:three :task/title "Third task" :task/done true))
+(view/html (?task :task/row [:article ?title ": " ?done])
+  (?task :integration/task {:title ?title :done ?done}))
+(view/html (app:tasks :task/directory [:main ... (distinct ?row)])
+  (?task :task/row {:html ?row}))
