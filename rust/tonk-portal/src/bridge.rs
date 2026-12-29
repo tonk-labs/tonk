@@ -17,6 +17,7 @@
 //!   query(body?)      -> Promise<Conclusion[]>,
 //!   subscribe(body?)  -> ReadableStream<Conclusion[]>,
 //!   transact(request) -> Promise<receipt>,
+//!   invoke(command, record, options?) -> Promise<entity>,
 //!   navigate(href)    -> void,
 //!   reload()           -> void,
 //!   setTitle(text)    -> void,

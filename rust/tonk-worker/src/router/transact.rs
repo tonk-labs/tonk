@@ -26,6 +26,7 @@ use tonk_common::log;
 use tonk_evaluator::evaluate::CommitSummary;
 use tonk_handler_macros::wasm_compat;
 use tonk_schema::claim::{Claim, TransactRequest};
+use tonk_worker_api::{Invocation, InvokeRequest};
 
 use super::AppState;
 use super::sync::now_millis;
@@ -75,6 +76,9 @@ pub async fn transact(
     _headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<TransactResponse>, TonkWorkerError> {
+    if let Ok(InvokeRequest { invoke }) = serde_json::from_slice(&body) {
+        return send(state, path, client, lifetime, _headers, invoke).await;
+    }
     if super::names_profile(&state, &path.repo).await {
         let path = ProfileTransactPath {
             branch: path.branch,
@@ -152,6 +156,64 @@ pub async fn transact(
     // finish in the background under the fetch event's `waitUntil` lifetime.
     run_commands_detached(state, origin, commands, lifetime).await;
     Ok(response)
+}
+
+/// Send the command a page named, as the document that sends it
+/// ([`tonk_document::invoke`]): checked, landed and answered as a document is
+/// that a person writes, so what a page may send is said in one place.
+async fn send(
+    state: AppState,
+    path: TransactPath,
+    client: Option<Extension<super::ClientId>>,
+    lifetime: Option<Extension<crate::worker::FetchLifetime>>,
+    headers: HeaderMap,
+    invocation: Invocation,
+) -> Result<Json<TransactResponse>, TonkWorkerError> {
+    log!(
+        "invoke {} repo={}, branch={}",
+        invocation.command,
+        path.repo,
+        path.branch
+    );
+    let document = {
+        let profile = super::names_profile(&state, &path.repo).await;
+        let tonk_state = state.read().await.clone();
+        if !profile {
+            super::adopt::mount_on_first_use(&tonk_state, &state, &path.repo).await;
+        }
+        let repository = match profile {
+            true => tonk_state.reactor.profile_repository(),
+            false => tonk_state.reactor.repository(&path.repo),
+        };
+        let env = &tonk_state.operator;
+        let session = repository.branch(&path.branch).acquire(env).await;
+        let session = session.map_err(reactor_to_error)?;
+        let concepts = tonk_document::names::concepts(session.state.stack(), env).await;
+        let concepts = concepts.map_err(|error| TonkWorkerError::Internal(error.to_string()))?;
+        tonk_document::invoke::document(&concepts, &invocation)
+            .map_err(|error| TonkWorkerError::Router(error.to_string()))?
+    };
+    let Json(sent) = super::evaluate::evaluate(
+        State(state),
+        Path(super::evaluate::EvaluatePath {
+            repo: path.repo,
+            branch: path.branch,
+        }),
+        axum::extract::Query(Default::default()),
+        client,
+        lifetime,
+        headers,
+        document.into(),
+    )
+    .await?;
+    Ok(Json(TransactResponse {
+        revision_before: sent.revision_before,
+        revision_after: sent.revision_after,
+        commits: CommitSummary {
+            claims: sent.commits.claims,
+            entities: Default::default(),
+        },
+    }))
 }
 
 /// [`transact`] for the profile's own repository, which [`transact`]

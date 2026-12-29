@@ -348,3 +348,80 @@ async fn it_does_not_commit_once_over_a_head_it_has_not_heard_of() {
     assert!(matches!(failed, Err(Failed::Moved)));
     assert_eq!(open().await.head(), Some(done.revision));
 }
+
+/// A command by the record a script has, on a branch that declares it.
+async fn invoked(record: serde_json::Value, followed_at: Option<f64>) -> Result<String, String> {
+    let (stack, env) = holding(
+        r#"(concept :space/create :the app.space/create :as
+  {:name text :open text :size (option natural) :at (option float) :copy-from (option entity)
+   :mode (option [:fast :slow])})
+(concept :command/invoked-at :the app.command/invoked-at :as float)
+(concept :command/concept :the app.command/concept :as entity)"#,
+    )
+    .await;
+    let concepts = crate::names::concepts(&stack, &env).await.unwrap();
+    let invocation = tonk_worker_api::Invocation {
+        command: ":space/create".into(),
+        record: record.as_object().unwrap().clone(),
+        this: "urn:uuid:0b6a1a5e-7a0c-4a4e-9d3e-2f6f0a1c9b11".into(),
+        followed_at,
+    };
+    let document = crate::invoke::document(&concepts, &invocation);
+    let document = document.map_err(|error| error.to_string())?;
+    let sent = run(&stack, &document, &env).await;
+    let sent = sent.map_err(|error| format!("{document}: {error}"))?;
+    assert!(sent.after.iter().all(|form| form.results[0].transient));
+    Ok(document)
+}
+
+#[dialog_common::test]
+async fn it_sends_a_command_by_its_declared_types() {
+    let sent = invoked(
+        serde_json::json!({
+            "name": "id:not-an-entity \"q\" \\ \n two", "open": "true", "size": 3, "at": 3,
+            "copy-from": "did:key:z6MkfVqVK3YrPSiX3sDPmQzZAmMkSVUDYEdqcjPnW7HuPVFz",
+            "mode": ":fast"
+        }),
+        None,
+    );
+    assert_eq!(
+        sent.await.unwrap(),
+        "(assert (urn:uuid:0b6a1a5e-7a0c-4a4e-9d3e-2f6f0a1c9b11 :space/create! {:at 3 :copy-from \
+         did:key:z6MkfVqVK3YrPSiX3sDPmQzZAmMkSVUDYEdqcjPnW7HuPVFz :mode :fast :name \
+         \"id:not-an-entity \\\"q\\\" \\\\ \n two\" :open \"true\" :size 3}))"
+    );
+    let followed = invoked(
+        serde_json::json!({ "name": "a", "open": "", "size": null }),
+        Some(1.5),
+    );
+    assert_eq!(followed.await.unwrap().lines().count(), 3);
+}
+
+#[dialog_common::test]
+async fn it_sends_no_command_that_does_not_fit() {
+    for (record, why) in [
+        (
+            serde_json::json!({ "name": "a" }),
+            "the command `:space/create` needs its member `:open`, text",
+        ),
+        (
+            serde_json::json!({ "name": "a", "open": "", "nam": 1 }),
+            "the command `:space/create` has no member `:nam`, but `:at`, `:copy-from`, `:mode`, \
+             `:name`, `:open`, `:size`",
+        ),
+        (
+            serde_json::json!({ "name": 1, "open": "" }),
+            "`:name` of `:space/create` is text, and 1 is none",
+        ),
+        (
+            serde_json::json!({ "name": "a", "open": "", "size": 1.5 }),
+            "`:size` of `:space/create` is natural, and 1.5 is none",
+        ),
+        (
+            serde_json::json!({ "name": "a", "open": "", "mode": ":other" }),
+            "`:mode` of `:space/create` is [:fast :slow], and \":other\" is none",
+        ),
+    ] {
+        assert_eq!(invoked(record, None).await, Err(why.to_string()));
+    }
+}
