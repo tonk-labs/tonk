@@ -1355,32 +1355,31 @@ pub(super) async fn evaluate_profile_with_retraction_plan<'a>(
     .map(|(Json(response), _)| response)
 }
 
-/// Like [`evaluate_body`], but against the **profile** repository's
-/// branch rather than a named repo. Used to seed the standard library
-/// onto the profile meta branch at profile creation, so a
-/// `<tonk-display>` reading the profile (e.g. the Hub) can resolve the
-/// library's concepts and views there. SW-only — its sole caller
-/// (`seed_profile_library`) is gated to the service-worker scope.
-/// Gated to match its callers: the profile-seeding path now goes through
-/// [`evaluate_profile_body_recording`] so the seed record can name the
-/// commit that installed it, leaving this reachable only from the
-/// service-worker tests.
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-pub async fn evaluate_profile_body(
+/// What `query`, in the notation of a library not yet converted, reads of a
+/// branch. Goes with the last of them.
+#[cfg(test)]
+pub(super) async fn library_rows(
     tonk_state: &crate::worker::TonkState,
-    branch: &str,
-    body: String,
-    transact: bool,
-) -> Result<EvaluateResponse, TonkWorkerError> {
-    let tonk_branch = tonk_state.reactor.profile_repository().branch(branch);
-    let query = EvaluateQuery {
-        transact,
-        ..Default::default()
-    };
-    let bytes = Bytes::from(body.into_bytes());
-    evaluate_on_branch(tonk_state, tonk_branch, None, bytes, query)
+    tonk_branch: crate::reactor::BranchReference<'_>,
+    query: &str,
+) -> Result<Vec<QueryResult>, TonkWorkerError> {
+    let syntax = super::library::parse(query).await?;
+    let session = tonk_branch
+        .acquire(&tonk_state.operator)
         .await
-        .map(|(Json(r), _)| r)
+        .map_err(|e| TonkWorkerError::NotFound(e.to_string()))?;
+    let evaluated = syntax
+        .evaluate(Staged::Stack(session.state.stack().transaction()))
+        .perform(&tonk_state.operator)
+        .await
+        .map_err(map_evaluate_error)?;
+    let matches = evaluated.matches_after(&tonk_state.operator).await;
+    let matches = matches.map_err(map_evaluate_error)?;
+    Ok(matches
+        .into_iter()
+        .next()
+        .map(|block| block.results)
+        .unwrap_or_default())
 }
 
 /// Map shared-evaluator errors onto worker-level HTTP failures.
@@ -1488,7 +1487,7 @@ mod tests {
                             .method("POST")
                             .uri(&url)
                             .header("content-type", "text/plain")
-                            .body(Body::from(document))
+                            .body(Body::from(document.clone()))
                             .unwrap(),
                     )
                     .await
@@ -1714,7 +1713,7 @@ mod tests {
         let second = "person-entered!:\n  this: did:key:zSecond\n  name: Second\n  age: 2\n";
         futures_util::future::join(seed(&state, &repo, first), seed(&state, &repo, second)).await;
         let query = evaluate(&state, &repo, SEEDED, false).await;
-        assert_eq!(query.matches_after[0].results.len(), 2);
+        assert_eq!(query.matches_after[1].results.len(), 2);
     }
 
     #[dialog_common::test]
@@ -1766,7 +1765,7 @@ mod tests {
         )
         .await;
         assert_eq!(
-            evaluate(&state, &repo, SEEDED, false).await.matches_after[0]
+            evaluate(&state, &repo, SEEDED, false).await.matches_after[1]
                 .results
                 .len(),
             1

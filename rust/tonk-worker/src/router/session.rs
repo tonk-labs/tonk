@@ -1028,7 +1028,8 @@ mod match_route_tests {
         .expect("the library installs");
 
         if let Some(authored) = authored {
-            crate::router::evaluate::evaluate_body(&tonk, &key, "main", authored.to_owned(), true)
+            let branch = tonk.reactor.repository(&key).branch("main");
+            crate::router::evaluate::seed_on_branch(&tonk, branch, authored.to_owned())
                 .await
                 .expect("the space's own route commits");
         }
@@ -1204,11 +1205,10 @@ mod tests {
         let (app, state, _lsp) = api_router_with_state(test_state().await);
         {
             let tonk = state.read().await;
-            crate::router::evaluate::evaluate_profile_body(
+            crate::router::evaluate::seed_on_branch(
                 &tonk,
-                "main",
+                tonk.reactor.profile_repository().branch("main"),
                 crate::router::library::inline_includes(PROFILE_LIBRARY),
-                true,
             )
             .await
             .expect("the profile library seeds");
@@ -1273,12 +1273,10 @@ mod tests {
             .to_owned();
         {
             let tonk = state.read().await;
-            crate::router::evaluate::evaluate_body(
+            crate::router::evaluate::seed_on_branch(
                 &tonk,
-                &key,
-                "main",
+                tonk.reactor.repository(&key).branch("main"),
                 CORE_LIBRARY.to_owned(),
-                true,
             )
             .await
             .expect("the core library seeds");
@@ -1329,7 +1327,8 @@ mod tests {
                 crate::router::library::inline_includes(PROFILE_LIBRARY),
                 NOTEBOOK_LIBRARY.to_owned(),
             ] {
-                crate::router::evaluate::evaluate_profile_body(&tonk, "main", library, true)
+                let branch = tonk.reactor.profile_repository().branch("main");
+                crate::router::evaluate::seed_on_branch(&tonk, branch, library)
                     .await
                     .expect("the library installs on the profile");
             }

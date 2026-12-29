@@ -3091,7 +3091,7 @@ mod held_sync_tests {
     use crate::router::AppState;
     use crate::router::evaluate::evaluate_body;
 
-    const NOTE: &str = "concept!: &note\n  description: A note\n  with:\n    title:\n      description: The title of the note\n      the: xyz.tonk.test/note-title\n      as: text\n";
+    const NOTE: &str = "(concept :note/title :the xyz.tonk.test/note-title :as text)";
 
     /// Assert notes `from..to` on `state`'s replica of `key`.
     async fn write_notes(state: &AppState, key: &str, from: usize, to: usize, declare: bool) {
@@ -3102,7 +3102,7 @@ mod held_sync_tests {
         };
         for index in from..to {
             document.push_str(&format!(
-                "note!: &note-{index}\n  title: \"Note {index}\"\n\n"
+                "(assert (id:note-{index} :note/title \"Note {index}\"))\n"
             ));
         }
         let tonk = state.read().await;
@@ -3118,7 +3118,7 @@ mod held_sync_tests {
             &tonk,
             key,
             "main",
-            "note:\n  title: ?title\n".to_owned(),
+            "(select (?note :note/title ?title))".to_owned(),
             false,
         )
         .await
