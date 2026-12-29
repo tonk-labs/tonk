@@ -33,12 +33,7 @@ use dialog_varsig::{Did, Principal};
 use tonk_account::prefix::{
     SPACE_ROOT_SITE_PREFIX, space_root_site, validate_prefix as verify_prefix,
 };
-
-/// The standard library seeded into a freshly created repository, by the
-/// names of its files: the built-in concepts, commands and rules, and then
-/// the elements and the views. `tonk_library` has them compiled in, so they
-/// travel with the binary and with test archives. The worker seeds the same.
-const STANDARD_LIBRARY: [&str; 3] = ["core.clj", "core-elements.clj", "views.clj"];
+use tonk_library::SPACE as STANDARD_LIBRARY;
 
 /// Whether the seeded standard library declares a concept called `name`.
 ///
@@ -315,8 +310,9 @@ impl TonkSite {
 
     /// Run the standard library against the main branch, as one commit.
     async fn seed_standard_library(&self) -> Result<()> {
-        let library = STANDARD_LIBRARY.map(crate::eval::Source::Library);
-        crate::eval::run_documents(self, library.into(), crate::eval::Options::default())
+        let library = STANDARD_LIBRARY.iter().copied();
+        let library = library.map(crate::eval::Source::Library).collect();
+        crate::eval::run_documents(self, library, crate::eval::Options::default())
             .await
             .map(|_| ())
             .map_err(|e| anyhow::anyhow!("failed to seed standard library: {e}"))
