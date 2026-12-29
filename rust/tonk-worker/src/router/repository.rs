@@ -9,7 +9,7 @@
 
 use dialog_capability::Subject;
 use dialog_effects::Use;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ::axum::{
     Json,
@@ -17,6 +17,7 @@ use ::axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
 };
+use dialog_corpus::Fact;
 use dialog_credentials::Ed25519Signer;
 use dialog_query::{Output as _, Query, Term};
 use dialog_repository::{
@@ -30,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 use tonk_account::prefix::SPACE_ROOT_SITE_PREFIX;
 use tonk_common::log;
+use tonk_document::{Document, Says, Stored};
 use tonk_handler_macros::wasm_compat;
 use tonk_schema::invocation::{Done, Failure, Outcome};
 use tonk_schema::prelude::DidExt as _;
@@ -41,10 +43,9 @@ use tonk_schema::{
 use url::Url;
 use zeroize::Zeroizing;
 
-use super::AppState;
+use super::{AppState, library};
 
 mod duplication;
-mod identity;
 use crate::{Notification, RepositoryError, TonkWorkerError, broadcast, worker::TonkState};
 
 /// Name of the device-local meta branch every *space* repository has
@@ -737,7 +738,13 @@ async fn execute_create_space(
     }
     let seed = match request.template.as_ref().or(request.seed.as_ref()) {
         None => None,
-        Some(reference) => match prepare_seed(reference, request.template.is_some()).await {
+        Some(reference) => match prepare_seed(
+            &env.state().read().await.clone(),
+            reference,
+            request.template.is_some(),
+        )
+        .await
+        {
             Ok(syntax) => Some(syntax),
             Err(error) => {
                 log!(
@@ -822,12 +829,7 @@ async fn execute_create_space(
     if let Some(seed) = seed {
         let applied = {
             let tonk = env.state().read().await;
-            super::evaluate::seed_syntax_on_branch(
-                &tonk,
-                tonk.reactor.repository(&key).branch("main"),
-                seed,
-            )
-            .await
+            write_seed(&tonk, &key, &seed).await
         };
         if let Err(error) = applied {
             log!("CreateSpace '{}': seed failed: {}", key, error);
@@ -927,18 +929,40 @@ async fn execute_create_space(
 
 /// Fetch and check the seed at `reference` against the standard library a
 /// new space is seeded with first. See [`super::seed::prepare`].
-async fn prepare_seed(reference: &str, template: bool) -> Result<tonk_notation::Syntax, String> {
-    let library = fetch_standard_library(STANDARD_LIBRARY_URL)
-        .await
-        .map_err(|error| format!("the standard library is unavailable: {error}"))?;
-    let core = super::library::parse(&library)
-        .await
-        .map_err(|error| format!("the standard library does not parse: {error}"))?;
+async fn prepare_seed(tonk: &TonkState, reference: &str, template: bool) -> Result<String, String> {
     if template {
-        super::seed::prepare_template(reference, &core).await
+        super::seed::prepare_template(tonk, reference).await
     } else {
-        super::seed::prepare(reference, &core).await
+        super::seed::prepare(tonk, reference).await
     }
+}
+
+/// Write `text`, a seed already checked on the library, on the content
+/// branch of space `key`, which holds the library.
+async fn write_seed(tonk: &TonkState, key: &str, text: &str) -> Result<(), RepositoryError> {
+    let failed = |error: String| RepositoryError::Internal(error);
+    let session = tonk
+        .reactor
+        .repository(key)
+        .branch(CONTENT_BRANCH)
+        .acquire(&tonk.operator)
+        .await
+        .map_err(|error| failed(error.to_string()))?;
+    let stack = session.state.stack();
+    let _committing = session.transactor().lock().await;
+    let document = Document::check(stack, text, &tonk.operator).await;
+    let document = document.map_err(|error| failed(error.to_string()))?;
+    document
+        .commit(
+            stack,
+            dialog_corpus::Changes::new(),
+            |_| false,
+            &tonk.operator,
+        )
+        .await
+        .map_err(|error| failed(error.to_string()))?;
+    session.poll(&tonk.operator).await;
+    Ok(())
 }
 
 /// Per-command feedback is local overlay state, never account data. A fresh
@@ -4266,11 +4290,7 @@ async fn seed_and_initialize(
     }
 
     if !branches.is_empty() {
-        let scaffold = fetch_standard_library(STANDARD_LIBRARY_URL)
-            .await
-            .map_err(|e| {
-                RepositoryError::Internal(format!("fetch '{STANDARD_LIBRARY_URL}': {e}"))
-            })?;
+        let scaffold = shipped(library::SPACE).await?;
 
         // The name rides the record commit, not the install commit: an
         // upgrade reverts the install commit, and the name is the space's
@@ -4305,19 +4325,12 @@ async fn seed_and_initialize(
     Ok(())
 }
 
-/// URL of the served standard-library notation asset, copied into
-/// the dist from `tonk-core/assets/library/core.yaml` by trunk. Seeded
-/// onto each space's content branch. Only referenced from the
-/// SW-scoped background seed path, so it is wasm-only: the native tests
-/// that also read it went with the template libraries.
-const STANDARD_LIBRARY_URL: &str = "/library/core.yaml";
-
-/// URL of the lean profile library — only the `space` concept and the
-/// Hub directory view. Seeded onto the profile's meta branch, which
-/// backs nothing but the Hub, so it doesn't pay to write the full
-/// workspace/board/sheet library it never reads. Only referenced from
-/// the SW-scoped profile seed path.
-const PROFILE_LIBRARY_URL: &str = "/library/profile.yaml";
+/// The library at `source`, as this worker ships it.
+async fn shipped(source: &str) -> Result<String, RepositoryError> {
+    library::document(source)
+        .await
+        .map_err(|error| RepositoryError::Internal(error.to_string()))
+}
 
 /// Result of reconciling the system-owned profile library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4336,9 +4349,8 @@ pub(crate) enum ProfileLibraryOutcome {
 /// before it is evaluated against any populated branch.
 #[derive(Clone)]
 struct PreparedProfileLibrary {
-    source: String,
     target: String,
-    assertions: Vec<super::claim::RawClaim>,
+    install: std::sync::Arc<Says>,
 }
 
 type ProfileLibraryReceipts = HashMap<String, (String, Option<dialog_repository::Revision>)>;
@@ -4384,7 +4396,7 @@ impl ProfileLibraryCache {
         }
     }
 
-    async fn acquire(&self) -> Result<PreparedProfileLibrary, RepositoryError> {
+    async fn acquire(&self, tonk: &TonkState) -> Result<PreparedProfileLibrary, RepositoryError> {
         let mut cached = self.input.lock().await;
         if let Some(input) = cached.as_ref() {
             return Ok(input.clone());
@@ -4406,19 +4418,18 @@ impl ProfileLibraryCache {
                 "injected profile library acquisition failure".to_owned(),
             ));
         }
-        let library = fetch_profile_library()
-            .await
-            .map_err(|e| RepositoryError::Internal(format!("fetch profile library: {e}")))?;
-        let prepared = prepare_profile_library(library).await?;
+        let library = shipped(library::PROFILE).await?;
+        let prepared = prepare_profile_library(tonk, &library).await?;
         *cached = Some(prepared.clone());
         Ok(prepared)
     }
 
     async fn replace_input(
         &self,
-        library: String,
+        tonk: &TonkState,
+        library: &str,
     ) -> Result<PreparedProfileLibrary, RepositoryError> {
-        let prepared = prepare_profile_library(library).await?;
+        let prepared = prepare_profile_library(tonk, library).await?;
         let mut cached = self.input.lock().await;
         *cached = Some(prepared.clone());
         Ok(prepared)
@@ -4468,7 +4479,7 @@ struct ProfileInstallation {
 /// for every other source. A space runs one main seed and any number of
 /// components, each recorded, upgraded and reverted on its own.
 fn lineage(source: &str) -> &str {
-    if super::library::is_component_url(source) {
+    if library::is_component_url(source) {
         source
     } else {
         "main"
@@ -4818,11 +4829,11 @@ async fn run_seed_check(tonk: &TonkState, subject: &Did) -> Result<Option<FoundS
         return Ok(None);
     };
 
-    let library = fetch_standard_library(&current.source)
+    let library = library::document(&current.source)
         .await
         .map_err(|e| format!("could not fetch {}: {e}", current.source))?;
 
-    let seed = super::library::version(&library).await;
+    let seed = library::version(&library);
     if seed == current.seed.to_string() {
         return Ok(None);
     }
@@ -5030,9 +5041,7 @@ pub(crate) async fn upgrade_seed(tonk: &TonkState, key: &str) -> Result<bool, Re
     // Re-fetch the space's OWN source, not the shipped one. A space on a
     // custom seed follows that seed; comparing against `core.yaml` would
     // force it onto the built-in library on its next mount.
-    let library = fetch_standard_library(&current.source)
-        .await
-        .map_err(|e| RepositoryError::Internal(format!("fetch '{}': {e}", current.source)))?;
+    let library = shipped(&current.source).await?;
     let upgraded = install_seed(tonk, &key, &session, current, library).await?;
     Ok(upgrade_components(tonk, &key, &session).await? | upgraded)
 }
@@ -5053,9 +5062,7 @@ async fn upgrade_components(
         .collect();
     let mut upgraded = false;
     for component in components {
-        let library = fetch_library_document(&component.source)
-            .await
-            .map_err(|e| RepositoryError::Internal(format!("fetch '{}': {e}", component.source)))?;
+        let library = shipped(&component.source).await?;
         upgraded |= install_seed(tonk, key, session, component, library).await?;
     }
     Ok(upgraded)
@@ -5073,9 +5080,7 @@ pub(super) async fn install_component(
     branch: &str,
     source: &str,
 ) -> Result<bool, RepositoryError> {
-    let library = fetch_library_document(source)
-        .await
-        .map_err(|e| RepositoryError::Internal(format!("fetch '{source}': {e}")))?;
+    let library = shipped(source).await?;
     let session = tonk
         .reactor
         .repository(key)
@@ -5172,7 +5177,7 @@ async fn installed_seed(
 /// the space without a library.
 ///
 /// The library is asserted as analyzed on its own (see
-/// [`library_claims`]), and commit-time induction runs over it: the routes
+/// [`install_claims_for`]), and commit-time induction runs over it: the routes
 /// and the space home it ships as commands are written only where the space
 /// has not written its own, in the install commit with the rest. [`uninstall_claims`] is what the uninstall reverts; the space's own
 /// facts are never among them.
@@ -5183,11 +5188,11 @@ async fn install_seed(
     current: InstalledSeed,
     library: String,
 ) -> Result<bool, RepositoryError> {
-    let shipped = super::library::version(&library).await;
+    let shipped = library::version(&library);
     if current.seed.to_string() == shipped {
         return Ok(false);
     }
-    let install = install_claims_for(&current.source, &library).await?;
+    let install = install_claims_for(tonk, &current.source, &library).await?;
     let subject = space_entity(key)?;
 
     // The writer lock the evaluate path takes, so another committer lines up
@@ -5217,14 +5222,12 @@ async fn install_seed(
             installed_seed_facts(&shipped, &source, &prior, installed)
         };
         match stage_reinstall(tonk, session, &uninstall, &install, &record, &[]).await {
-            Ok(moves) => {
+            Ok(_) => {
                 log!(
-                    "seed upgrade: '{key}' moves from {prior} to {shipped}: reverted {}, installed {}, re-keyed {} identities",
+                    "seed upgrade: '{key}' moves from {prior} to {shipped}: reverted {}, installed {}",
                     uninstall.len(),
-                    install.durable.len(),
-                    moves.len()
+                    install.facts.len()
                 );
-                rekey_sites(tonk, session, &moves).await;
                 break;
             }
             Err(error) => {
@@ -5257,7 +5260,7 @@ pub(super) async fn install_fresh_seed(
     library: &str,
     own: &[super::claim::RawClaim],
 ) -> Result<(), RepositoryError> {
-    install_fresh_from(tonk, key, branch, STANDARD_LIBRARY_URL, library, own).await
+    install_fresh_from(tonk, key, branch, library::SPACE, library, own).await
 }
 
 /// Start `branch` of `key` with the standard library and nothing else: a
@@ -5269,9 +5272,7 @@ pub(super) async fn seed_empty_branch(
     key: &str,
     branch: &str,
 ) -> Result<(), RepositoryError> {
-    let library = fetch_library_document(STANDARD_LIBRARY_URL)
-        .await
-        .map_err(|e| RepositoryError::Internal(format!("fetch '{STANDARD_LIBRARY_URL}': {e}")))?;
+    let library = shipped(library::SPACE).await?;
     install_fresh_seed(tonk, key, branch, &library, &[]).await
 }
 
@@ -5286,8 +5287,8 @@ pub(super) async fn install_fresh_from(
     library: &str,
     own: &[super::claim::RawClaim],
 ) -> Result<(), RepositoryError> {
-    let install = install_claims_for(source, library).await?;
-    let seed = super::library::version(library).await;
+    let install = install_claims_for(tonk, source, library).await?;
+    let seed = library::version(library);
     let reference = tonk.reactor.repository(key).branch(branch);
     // The install commits through the session's handle, not the reactor's
     // commit, so the once-per-process move of a branch an earlier release
@@ -5313,31 +5314,32 @@ pub(super) async fn install_fresh_from(
 
 /// Stage `uninstall`, then `install`, then the record `record` writes for the
 /// install's version together with `own`, and publish the three at once.
+/// Answers the head that leaves.
 ///
 /// The uninstall commit is skipped when there is nothing to revert, as on a
-/// space's first install. An upgrade also re-keys, in the record's commit,
-/// what the space wrote itself about an attribute or concept the library
-/// declared under an earlier identity (see [`identity`]), and returns each
-/// identity it moved.
+/// space's first install.
 async fn stage_reinstall(
     tonk: &TonkState,
     session: &crate::reactor::BranchSession,
     uninstall: &[super::claim::RawClaim],
-    install: &LibraryClaims,
-    record: super::evaluate::SeedRecord<'_>,
+    install: &Says,
+    record: SeedRecord<'_>,
     own: &[super::claim::RawClaim],
-) -> Result<Vec<(dialog_corpus::Entity, dialog_corpus::Entity)>, dialog_repository::CommitError> {
+) -> Result<dialog_repository::Revision, dialog_repository::CommitError> {
     let operator = &tonk.operator;
-    let mut first = session.handle().transaction();
+    let first = session.handle().transaction();
     let installed = if uninstall.is_empty() {
         with_library(first, install)
             .commit()
             .perform(operator)
             .await?
     } else {
-        for claim in uninstall {
-            first = first.retract(claim.clone());
-        }
+        let reverted = uninstall.iter().map(|claim| Fact {
+            the: claim.the.clone(),
+            of: claim.of.clone(),
+            is: claim.is.clone(),
+        });
+        let first = first.retract(Stored(reverted.collect()));
         let reverted = first.commit().perform(operator).await?;
         with_library(reverted.transaction(), install)
             .commit()
@@ -5345,112 +5347,36 @@ async fn stage_reinstall(
             .await?
     };
     let version = installed.version();
-    let rekey = if uninstall.is_empty() {
-        None
-    } else {
-        let declared: std::collections::HashSet<dialog_corpus::Entity> = install
-            .durable
-            .iter()
-            .map(|claim| claim.of.clone())
-            .collect();
-        let rekeyed = match identity::moves(tonk, &installed, &declared).await {
-            Ok(moves) if moves.is_empty() => Ok(None),
-            Ok(moves) => identity::rekey(tonk, &installed, moves).await.map(Some),
-            Err(error) => Err(error),
-        };
-        rekeyed.unwrap_or_else(|error| {
-            log!("seed upgrade: re-keying earlier identities skipped: {error}");
-            None
-        })
-    };
     let mut last = installed.transaction();
     for instruction in record(&version) {
         last = match instruction {
-            dialog_corpus::Instruction::Assert(artifact, _)
-            | dialog_corpus::Instruction::AssertThrough(artifact, _) => {
-                last.assert(super::claim::RawClaim {
-                    the: artifact.the,
-                    of: artifact.of,
-                    is: artifact.is,
-                    policy: dialog_corpus::Cardinality::Many,
-                })
-            }
-            dialog_corpus::Instruction::Retract(artifact) => last.retract(super::claim::RawClaim {
-                the: artifact.the,
-                of: artifact.of,
-                is: artifact.is,
-                policy: dialog_corpus::Cardinality::Many,
-            }),
+            dialog_corpus::Instruction::Assert(fact, _)
+            | dialog_corpus::Instruction::AssertThrough(fact, _) => last.assert(claimed(fact)),
+            dialog_corpus::Instruction::Retract(fact) => last.retract(claimed(fact)),
         };
     }
     for claim in own {
         last = last.assert(claim.clone());
-    }
-    let mut moves = Vec::new();
-    if let Some(rekey) = rekey {
-        for claim in rekey.retract {
-            last = last.retract(claim);
-        }
-        for claim in rekey.assert {
-            last = last.assert(claim);
-        }
-        moves = rekey.moves;
     }
     last.commit()
         .perform(operator)
         .await?
         .publish()
         .perform(operator)
-        .await?;
-    Ok(moves)
+        .await
 }
 
-/// Point every open tab on `session` whose route concept an upgrade moved at
-/// the concept's current identity. A tab stamped before the upgrade names the
-/// concept the uninstall withdrew, and would report it missing until reload.
-async fn rekey_sites(
-    tonk: &TonkState,
-    session: &crate::reactor::BranchSession,
-    moves: &[(dialog_corpus::Entity, dialog_corpus::Entity)],
-) {
-    if moves.is_empty() {
-        return;
-    }
-    let current: HashMap<_, _> = moves.iter().cloned().collect();
-    let sites: Vec<tonk_schema::Site> = match session
-        .handle()
-        .query()
-        .select(Query::<tonk_schema::Site> {
-            this: Term::var("this"),
-            path: Term::var("path"),
-            anchor: Term::var("anchor"),
-            space: Term::var("space"),
-            branch: Term::var("branch"),
-            branch_entity: Term::var("branch_entity"),
-            replica: Term::var("replica"),
-            route: Term::var("route"),
-            concept: Term::var("concept"),
-            profile_branch: Term::var("profile_branch"),
-        })
-        .perform(&tonk.operator)
-        .try_vec()
-        .await
-    {
-        Ok(sites) => sites,
-        Err(error) => {
-            log!("seed upgrade: open tabs not re-keyed: {error:?}");
-            return;
-        }
-    };
-    for site in sites {
-        if let Some(now) = current.get(&site.concept.0) {
-            session.state.assert_overlay(super::claim::RawClaim {
-                the: dialog_query::the!("xyz.tonk.site/concept").into(),
-                of: site.this,
-                is: dialog_corpus::Value::Entity(now.clone()),
-                policy: dialog_corpus::Cardinality::One,
-            });
-        }
+/// What records an install, given the version its commit was minted at.
+type SeedRecord<'a> =
+    &'a dyn Fn(&dialog_corpus::history::Version) -> Vec<dialog_corpus::Instruction>;
+
+/// `fact` as a claim beside whatever else its cell holds.
+fn claimed(fact: Fact) -> super::claim::RawClaim {
+    super::claim::RawClaim {
+        the: fact.the,
+        of: fact.of,
+        is: fact.is,
+        policy: dialog_corpus::Cardinality::Many,
     }
 }
 
@@ -5478,17 +5404,15 @@ impl StagedChanges {
     }
 }
 
-/// `transaction` with `install`'s claims asserted and its commands
+/// `transaction` with what `install` says written and its commands
 /// dispatched: commit-time induction reads the commands, and the commit keeps
 /// only what the rules they trigger write.
 fn with_library<Line: dialog_repository::Line>(
-    mut transaction: dialog_repository::Transaction<Line>,
-    install: &LibraryClaims,
+    transaction: dialog_repository::Transaction<Line>,
+    install: &Says,
 ) -> dialog_repository::Transaction<Line> {
-    for claim in &install.durable {
-        transaction = transaction.assert(claim.clone());
-    }
-    for command in &install.transient {
+    let mut transaction = transaction.assert(Stored(install.facts.clone()));
+    for command in &install.commands {
         transaction = transaction.dispatch(command.clone());
     }
     transaction
@@ -5573,7 +5497,7 @@ async fn uninstall_claims(
         .into_iter()
         .filter(|seed| lineage(&seed.source) != in_lineage)
     {
-        for claim in declared_by(&other).await {
+        for claim in declared_by(tonk, &other).await {
             seen.insert(claim_identity(&claim));
         }
     }
@@ -5602,8 +5526,8 @@ async fn uninstall_claims(
 /// What the library an install was fetched from declares, as this worker
 /// ships it. Empty when it cannot be read (a seed whose source is offline):
 /// an upgrade of another library then protects less, and goes on.
-async fn declared_by(seed: &InstalledSeed) -> Vec<super::claim::RawClaim> {
-    let library = match fetch_library_document(&seed.source).await {
+async fn declared_by(tonk: &TonkState, seed: &InstalledSeed) -> Vec<super::claim::RawClaim> {
+    let library = match shipped(&seed.source).await {
         Ok(library) => library,
         Err(error) => {
             log!(
@@ -5613,8 +5537,8 @@ async fn declared_by(seed: &InstalledSeed) -> Vec<super::claim::RawClaim> {
             return Vec::new();
         }
     };
-    match install_claims_for(&seed.source, &library).await {
-        Ok(claims) => claims.durable,
+    match install_claims_for(tonk, &seed.source, &library).await {
+        Ok(claims) => claims.facts.into_iter().map(claimed).collect(),
         Err(error) => {
             log!(
                 "seed upgrade: '{}' unanalyzable, not protected: {error}",
@@ -5885,36 +5809,10 @@ pub(crate) fn seed_record_facts(
     changes.into_instructions()
 }
 
-/// The version a document that includes nothing is recorded under, as
-/// [`super::library::version`] gives it.
-#[cfg(test)]
-fn seed_version(source: &str) -> String {
-    format!("seed:{}", blake3::hash(source.as_bytes()).to_hex())
-}
-
 /// The entity standing for "no seed yet" — what a first install records as
 /// its predecessor, so `prior` is present on every seed rather than absent
 /// on the first.
 const SEED_NONE: &str = "seed:none";
-
-/// Fetch the standard-library notation document from the served
-/// asset, sidestepping the HTTP cache so an edited library is seen
-/// the moment it's re-copied into the dist (rather than a stale
-/// cached copy). The fetch is issued from the service-worker scope,
-/// so it bypasses the SW's own `onfetch` handler per spec.
-///
-/// A missing or unreadable library is a deployment fault, not a
-/// client fault: surfaced as an internal error so repository
-/// creation fails loudly rather than seeding an empty repo.
-#[cfg(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    not(feature = "hosted-writer")
-))]
-pub(super) async fn fetch_standard_library(url: &str) -> Result<String, TonkWorkerError> {
-    String::from_utf8(fetch_library_bytes(url).await?)
-        .map_err(|_| TonkWorkerError::Internal(format!("library {url} is not UTF-8 text")))
-}
 
 /// Fetch a served library file's bytes: the document itself, or a file a
 /// library document includes (see [`super::library`]). Read from this
@@ -5969,140 +5867,6 @@ pub(super) async fn fetch_library_bytes(url: &str) -> Result<Vec<u8>, TonkWorker
     .await
     .map_err(|e| TonkWorkerError::Internal(format!("library body: {e:?}")))?;
     Ok(js_sys::Uint8Array::new(&buffer).to_vec())
-}
-
-/// Wasm profile-library tests run in the pooled browser harness rather than the
-/// installed Tonk service-worker scope. Supply the checked-in profile bytes for
-/// this acquisition only, leaving ordinary library fetches to exercise their
-/// existing failure behavior in that harness.
-#[cfg(all(target_arch = "wasm32", target_os = "unknown", test))]
-async fn fetch_profile_library() -> Result<String, TonkWorkerError> {
-    embedded_standard_library(PROFILE_LIBRARY_URL)
-}
-
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown", test)))]
-async fn fetch_profile_library() -> Result<String, TonkWorkerError> {
-    fetch_standard_library(PROFILE_LIBRARY_URL).await
-}
-
-/// A shipped library document that installed components are read from:
-/// installing or updating one, and what one declares when another library
-/// upgrades. Wasm tests run outside the service-worker scope the fetch
-/// needs, so they read the checked-in bytes, as [`fetch_profile_library`]
-/// does.
-#[cfg(all(target_arch = "wasm32", target_os = "unknown", test))]
-async fn fetch_library_document(url: &str) -> Result<String, TonkWorkerError> {
-    embedded_standard_library(url)
-}
-
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown", test)))]
-async fn fetch_library_document(url: &str) -> Result<String, TonkWorkerError> {
-    fetch_standard_library(url).await
-}
-
-/// Native and hosted workers have no served asset directory. The documents
-/// the browser fetches from its service worker are compiled in from
-/// `tonk-core/assets/library/` — the identical files the dist copies,
-/// and the same embedding the CLI uses (`tonk-cli/src/site.rs`).
-#[cfg(not(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    not(feature = "hosted-writer")
-)))]
-pub(super) async fn fetch_standard_library(url: &str) -> Result<String, TonkWorkerError> {
-    embedded_standard_library(url)
-}
-
-#[cfg(any(
-    not(all(
-        target_arch = "wasm32",
-        target_os = "unknown",
-        not(feature = "hosted-writer")
-    )),
-    test
-))]
-fn embedded_standard_library(url: &str) -> Result<String, TonkWorkerError> {
-    match url {
-        STANDARD_LIBRARY_URL => {
-            Ok(include_str!("../../../tonk-core/assets/library/core.yaml").to_owned())
-        }
-        PROFILE_LIBRARY_URL => {
-            Ok(include_str!("../../../tonk-core/assets/library/profile.yaml").to_owned())
-        }
-        // The components a space can install (`library::COMPONENTS`).
-        "/library/code-editor.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/code-editor.yaml").to_owned())
-        }
-        "/library/issue.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/issue.yaml").to_owned())
-        }
-        "/library/meta.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/meta.yaml").to_owned())
-        }
-        "/library/notebook.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/notebook.yaml").to_owned())
-        }
-        "/library/prose-editor.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/prose-editor.yaml").to_owned())
-        }
-        "/library/table.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/table.yaml").to_owned())
-        }
-        "/library/tasks.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/tasks.yaml").to_owned())
-        }
-        "/library/tree-inspector.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/tree-inspector.yaml").to_owned())
-        }
-        "/library/version-control.yaml" => {
-            Ok(include_str!("../../../tonk-core/assets/library/version-control.yaml").to_owned())
-        }
-        other => embedded_language(other)
-            .ok_or_else(|| TonkWorkerError::Internal(format!("no embedded library for '{other}'"))),
-    }
-}
-
-/// A language (`library::LANGUAGES`): generated, so not listed above;
-/// `tonk-library` bundles every document in a library subdirectory.
-#[cfg(not(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    not(feature = "hosted-writer")
-)))]
-fn embedded_language(url: &str) -> Option<String> {
-    let path = url
-        .strip_prefix("/library/")
-        .filter(|path| path.starts_with(super::library::LANGUAGES))?;
-    let bytes = tonk_library::Bundled.get(&tonk_library::location(path))?;
-    String::from_utf8(bytes.to_vec()).ok()
-}
-
-/// The wasm tests embed no bundled library: a service worker fetches the
-/// served one.
-#[cfg(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    not(feature = "hosted-writer")
-))]
-fn embedded_language(_url: &str) -> Option<String> {
-    None
-}
-
-#[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
-mod embedded_library_tests {
-    /// Every component a space can install is embedded for hosts that
-    /// cannot fetch the library, so installing one works on the CLI and in
-    /// native tests as it does in the browser.
-    #[dialog_common::test]
-    fn every_installable_component_is_embedded() {
-        for name in super::super::library::COMPONENTS {
-            let url = format!("/library/{name}.yaml");
-            assert!(
-                super::embedded_standard_library(&url).is_ok(),
-                "{url} is installable but not embedded"
-            );
-        }
-    }
 }
 
 /// Build the notation document asserting the repository's own
@@ -7219,7 +6983,7 @@ pub(crate) async fn reconcile_profile_library_within(
     limit: web_time::Duration,
 ) -> Result<ProfileLibraryOutcome, RepositoryError> {
     use futures_util::future::{Either, select};
-    let acquire = tonk.profile_library.acquire();
+    let acquire = tonk.profile_library.acquire(tonk);
     let deadline = crate::sleep(limit);
     futures_util::pin_mut!(acquire, deadline);
     let prepared = match select(acquire, deadline).await {
@@ -7241,7 +7005,7 @@ pub(crate) async fn reconcile_profile_library_within(
 pub(crate) async fn reconcile_profile_library(
     tonk: &TonkState,
 ) -> Result<ProfileLibraryOutcome, RepositoryError> {
-    let prepared = tonk.profile_library.acquire().await?;
+    let prepared = tonk.profile_library.acquire(tonk).await?;
     reconcile_prepared_profile_library(tonk, prepared).await
 }
 
@@ -7354,7 +7118,7 @@ pub(crate) async fn retract_local_profile_library(
     // whole chain is recoverable locally.
     let mut claims = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for version in recorded_install_versions(tonk, &session, PROFILE_LIBRARY_URL).await? {
+    for version in recorded_install_versions(tonk, &session, library::PROFILE).await? {
         for claim in assertions_at_version(tonk, &session, &version).await? {
             let identity = (
                 claim.the.to_string(),
@@ -7373,15 +7137,16 @@ pub(crate) async fn retract_local_profile_library(
         installations: installations.len(),
         claims: claims.len(),
     };
-    let mut transaction = tonk
-        .reactor
+    let facts = claims.into_iter().map(|claim| Fact {
+        the: claim.the,
+        of: claim.of,
+        is: claim.is,
+    });
+    tonk.reactor
         .profile_repository()
         .branch(&tonk.active_branch)
-        .transaction();
-    for claim in claims {
-        transaction = transaction.retract(claim);
-    }
-    transaction
+        .transaction()
+        .retract(Stored(facts.collect()))
         .commit()
         .perform(&tonk.operator)
         .await
@@ -7391,154 +7156,62 @@ pub(crate) async fn retract_local_profile_library(
     Ok(retracted)
 }
 
-/// Parse, analyze, and lower a self-contained profile-library document into
-/// the complete desired assertion set. See [`library_assertions`].
+/// What installing `library`, the profile's, writes.
 async fn prepare_profile_library(
-    library: String,
+    tonk: &TonkState,
+    library: &str,
 ) -> Result<PreparedProfileLibrary, RepositoryError> {
-    let target = super::library::version(&library).await;
-    let assertions = library_assertions(&library, "profile library").await?;
+    let install = says(tonk, library).await?;
     Ok(PreparedProfileLibrary {
-        source: library,
-        target,
-        assertions,
+        target: library::version(library),
+        install: std::sync::Arc::new(install),
     })
 }
 
-/// Every durable claim a self-contained library document asserts; see
-/// [`library_claims`].
-async fn library_assertions(
+/// The branch documents are read off. Nothing is ever published on it.
+const UNPUBLISHED: &str = "tonk-library-unpublished";
+
+/// What `text` says on its own, whatever any branch holds: what is on a
+/// branch already is not written again, so an install read off that branch
+/// would lack it, and the upgrade that takes the install back would leave
+/// it behind.
+pub(super) async fn says(tonk: &TonkState, text: &str) -> Result<Says, RepositoryError> {
+    let failed = |error: &dyn std::fmt::Display| RepositoryError::Internal(error.to_string());
+    let profile = tonk.reactor.profile_repository();
+    let profile = profile.acquire(&tonk.operator).await;
+    let profile = profile.map_err(|error| failed(&error))?.repository();
+    let empty = profile.branch(UNPUBLISHED).open().perform(&tonk.operator);
+    let empty = empty.await.map_err(|error| failed(&error))?;
+    let document = Document::check(&empty, text, &tonk.operator).await;
+    let document = document.map_err(|error| failed(&error))?;
+    let says = document.says(&empty, &tonk.operator).await;
+    says.map_err(|error| failed(&error))
+}
+
+/// What installing `library`, fetched from `source`, writes. A component is
+/// read after the space's library, whose definitions it relies on, and what
+/// that says too is the space's: taking the component back leaves it.
+async fn install_claims_for(
+    tonk: &TonkState,
+    source: &str,
     library: &str,
-    what: &str,
-) -> Result<Vec<super::claim::RawClaim>, RepositoryError> {
-    Ok(library_claims(library, what).await?.durable)
-}
-
-/// What a self-contained library document writes when installed.
-struct LibraryClaims {
-    /// Claims of durable concepts, which the install commits.
-    durable: Vec<super::claim::RawClaim>,
-    /// Instances of transient concepts — commands such as `seed/route` —
-    /// which the install dispatches into the same commit: commit-time
-    /// induction reads them, and nothing keeps them.
-    transient: Vec<super::claim::RawClaim>,
-}
-
-/// Every claim a self-contained library document asserts, lowered without a
-/// branch source, so existing facts cannot suppress unchanged definitions
-/// from the result. `Changes` preserves whether each final write used
-/// cardinality-one replace semantics (`unique`) before any repository commit
-/// can deduplicate it. An instance of a transient concept is a command, kept
-/// apart the way evaluation keeps it apart, because a claim asserted into a
-/// transaction is committed whatever its concept. `what` names the library
-/// in errors.
-async fn library_claims(library: &str, what: &str) -> Result<LibraryClaims, RepositoryError> {
-    library_claims_after(None, library, what).await
-}
-
-/// What installing `library`, fetched from `source`, asserts: a main seed on
-/// its own, a component after the core it relies on.
-async fn install_claims_for(source: &str, library: &str) -> Result<LibraryClaims, RepositoryError> {
-    if !super::library::is_component_url(source) {
-        return library_claims(library, "space library").await;
+) -> Result<Says, RepositoryError> {
+    if !library::is_component_url(source) {
+        return says(tonk, library).await;
     }
-    let core = fetch_library_document(STANDARD_LIBRARY_URL)
-        .await
-        .map_err(|e| RepositoryError::Internal(format!("fetch '{STANDARD_LIBRARY_URL}': {e}")))?;
-    library_claims_after(Some(&core), library, source).await
-}
-
-/// [`library_claims`] for a library that relies on `prelude`, as a component
-/// relies on core: the two are analyzed as one document, so the library's
-/// references to what the prelude declares resolve, and only the library's
-/// own expressions are lowered. Still without a branch source, so what the
-/// branch already holds suppresses nothing.
-async fn library_claims_after(
-    prelude: Option<&str>,
-    library: &str,
-    what: &str,
-) -> Result<LibraryClaims, RepositoryError> {
-    use dialog_corpus::{Changes, Instruction, Statement as _};
-    use dialog_query::{Parameters, Term};
-    use tonk_schema::transact::{ApplicationPlan, Planner as _, Statement};
-
-    let parse = |text| async move {
-        super::library::parse(text)
-            .await
-            .map_err(|error| RepositoryError::Internal(format!("{what}: {error}")))
-    };
-    let (syntax, first) = match prelude {
-        None => (parse(library).await?, 0),
-        Some(prelude) => {
-            let mut joined = parse(prelude).await?;
-            let first = joined.expressions.len();
-            joined.expressions.extend(parse(library).await?.expressions);
-            (joined, first)
-        }
-    };
-    let analyzed = tonk_analyzer::analyzer::analyze_local(&syntax)
-        .map_err(|error| RepositoryError::Internal(format!("analyze {what}: {error}")))?;
-    let mut bindings = Parameters::new();
-    for (name, entity) in &analyzed.analysis.variables {
-        bindings.insert(
-            name.clone(),
-            Term::Constant(dialog_corpus::Value::Entity(entity.clone())),
-        );
-    }
-
-    let transient = analyzed.analysis.transient_entities();
-    let mut desired = Changes::new();
-    let mut commands = Changes::new();
-    for planned in analyzed.analysis.statements_from(first) {
-        match planned.statement {
-            Statement::Assert(application) => {
-                let plan = application
-                    .plan(&bindings)
-                    .map_err(|error| RepositoryError::Internal(format!("plan {what}: {error}")))?;
-                let command = matches!(
-                    &plan,
-                    ApplicationPlan::Concept(concept)
-                        if transient.contains(&concept.statement.predicate.this())
-                );
-                if command {
-                    plan.assert(&mut commands);
-                } else {
-                    plan.assert(&mut desired);
-                }
-            }
-            Statement::Retract(_) => {
-                return Err(RepositoryError::Internal(format!(
-                    "{what} desired manifest contains a retraction"
-                )));
-            }
-        }
-    }
-
-    let claims = |changes: Changes| -> Vec<super::claim::RawClaim> {
-        changes
-            .into_instructions()
-            .into_iter()
-            .filter_map(|instruction| match instruction {
-                Instruction::Assert(artifact, policy) => Some(super::claim::RawClaim {
-                    the: artifact.the,
-                    of: artifact.of,
-                    is: artifact.is,
-                    policy,
-                }),
-                Instruction::AssertThrough(artifact, _) => Some(super::claim::RawClaim {
-                    the: artifact.the,
-                    of: artifact.of,
-                    is: artifact.is,
-                    policy: dialog_corpus::Cardinality::One,
-                }),
-                Instruction::Retract(_) => None,
-            })
-            .collect()
-    };
-    Ok(LibraryClaims {
-        durable: claims(desired),
-        transient: claims(commands),
-    })
+    let space = shipped(library::SPACE).await?;
+    let held = says(tonk, &space).await?;
+    let mut both = says(tonk, &format!("{space}\n{library}")).await?;
+    let known: HashSet<_> = held
+        .facts
+        .into_iter()
+        .map(|fact| claim_identity(&claimed(fact)))
+        .collect();
+    both.facts
+        .retain(|fact| !known.contains(&claim_identity(&claimed(fact.clone()))));
+    both.commands
+        .retain(|command| !held.commands.contains(command));
+    Ok(both)
 }
 
 /// Read every complete installation whose provenance is the exact shipped
@@ -7587,7 +7260,7 @@ async fn profile_library_installations(
         profile.extend(
             available
                 .into_iter()
-                .filter(|available| available.source.0 == PROFILE_LIBRARY_URL)
+                .filter(|available| available.source.0 == library::PROFILE)
                 .map(|available| ProfileInstallation {
                     available,
                     installed: record.clone(),
@@ -7597,64 +7270,36 @@ async fn profile_library_installations(
     Ok(profile)
 }
 
-/// Whether every desired assertion resolves on the current branch. Owned
-/// cardinality-one fields must contain exactly the desired distinct value;
-/// cardinality-many fields may contain additional authored values.
-async fn assertions_are_current(
+/// Whether the branch holds every one of `facts`. Something a person wrote
+/// beside one of them is theirs, and no matter here.
+async fn facts_are_current(
     tonk: &TonkState,
     session: &dialog_reactor::BranchSession,
-    assertions: &[super::claim::RawClaim],
+    facts: &[Fact],
 ) -> Result<bool, RepositoryError> {
     use dialog_corpus::Selector;
     use futures_util::StreamExt as _;
 
-    let mut grouped: HashMap<
-        (dialog_corpus::Entity, dialog_corpus::Relation),
-        (bool, Vec<dialog_corpus::Value>),
-    > = HashMap::new();
-    for expected in assertions {
-        let entry = grouped
-            .entry((expected.of.clone(), expected.the.clone()))
-            .or_insert_with(|| (false, Vec::new()));
-        entry.0 |= expected.policy.elects();
-        if !entry.1.contains(&expected.is) {
-            entry.1.push(expected.is.clone());
-        }
+    let mut expected: HashMap<_, Vec<_>> = HashMap::new();
+    for fact in facts {
+        let cell = (fact.of.clone(), fact.the.clone());
+        expected.entry(cell).or_default().push(&fact.is);
     }
-
-    for ((of, the), (unique, expected)) in grouped {
-        let stream = session
-            .handle()
-            .claims()
-            .select(Selector::new().the(the).of(of))
-            .perform(&tonk.operator)
-            .await
-            .map_err(|error| {
-                RepositoryError::Internal(format!("check profile library claim: {error}"))
-            })?;
-        tokio::pin!(stream);
-        let mut found_values = Vec::new();
-        while let Some(found) = stream.next().await {
-            let found = found
-                .map_err(|error| {
-                    RepositoryError::Internal(format!("read profile library claim: {error}"))
-                })?
-                .to_owned()
-                .map_err(|error| {
-                    RepositoryError::Internal(format!(
-                        "materialize profile library claim: {error:?}"
-                    ))
-                })?;
-            if !found_values.contains(&found.is) {
-                found_values.push(found.is);
-            }
+    let failed = |error: &dyn std::fmt::Debug| {
+        RepositoryError::Internal(format!("check the installed library: {error:?}"))
+    };
+    for ((of, the), expected) in expected {
+        let claims = session.handle().claims();
+        let found = claims.select(Selector::new().the(the).of(of));
+        let found = found.perform(&tonk.operator).await;
+        let found = found.map_err(|error| failed(&error))?;
+        tokio::pin!(found);
+        let mut values = Vec::new();
+        while let Some(found) = found.next().await {
+            let found = found.map_err(|error| failed(&error))?.to_owned();
+            values.push(found.map_err(|error| failed(&error))?.is);
         }
-        let current = if unique {
-            found_values.len() == 1 && expected.len() == 1 && found_values[0] == expected[0]
-        } else {
-            expected.iter().all(|value| found_values.contains(value))
-        };
-        if !current {
+        if !expected.iter().all(|value| values.contains(value)) {
             return Ok(false);
         }
     }
@@ -7710,37 +7355,42 @@ fn raw_seed_metadata(installation: &ProfileInstallation) -> Vec<super::claim::Ra
         .collect()
 }
 
+/// What the next install of the profile's library takes back.
+struct Withdrawn {
+    /// The library that runs, if one is recorded.
+    running: Option<String>,
+    /// Everything the recorded installs wrote, and their records.
+    retract: Vec<super::claim::RawClaim>,
+    /// Whether every recorded install could be read.
+    complete: bool,
+}
+
 async fn current_profile_library_retractions(
     tonk: &TonkState,
-    complete_provenance: &std::sync::atomic::AtomicBool,
-) -> Result<Vec<super::claim::RawClaim>, RepositoryError> {
-    use std::sync::atomic::Ordering;
-
-    let session = tonk
-        .reactor
-        .profile_repository()
-        .branch(&tonk.active_branch)
-        .acquire(&tonk.operator)
-        .await
-        .map_err(|error| {
-            RepositoryError::Internal(format!("refresh profile reconciliation plan: {error}"))
-        })?;
-    let installations = profile_library_installations(tonk, &session).await?;
-    let mut retract = Vec::new();
+    session: &dialog_reactor::BranchSession,
+) -> Result<Withdrawn, RepositoryError> {
+    let installations = profile_library_installations(tonk, session).await?;
+    let mut withdrawn = Withdrawn {
+        running: installations
+            .first()
+            .map(|installation| installation.installed.this.to_string()),
+        retract: Vec::new(),
+        complete: true,
+    };
     for installation in &installations {
-        match assertions_at_version(tonk, &session, &installation.installed.version.0).await {
-            Ok(assertions) => retract.extend(assertions),
+        match assertions_at_version(tonk, session, &installation.installed.version.0).await {
+            Ok(assertions) => withdrawn.retract.extend(assertions),
             Err(error) => {
-                complete_provenance.store(false, Ordering::Relaxed);
+                withdrawn.complete = false;
                 log!(
                     "profile library {} has unusable provenance: {error}",
                     installation.installed.this
                 );
             }
         }
-        retract.extend(raw_seed_metadata(installation));
+        withdrawn.retract.extend(raw_seed_metadata(installation));
     }
-    Ok(retract)
+    Ok(withdrawn)
 }
 
 /// Install the supplied profile library, withdrawing only claims attributable
@@ -7750,7 +7400,7 @@ pub(crate) async fn reconcile_profile_library_from(
     tonk: &TonkState,
     library: String,
 ) -> Result<ProfileLibraryOutcome, RepositoryError> {
-    let prepared = prepare_profile_library(library).await?;
+    let prepared = prepare_profile_library(tonk, &library).await?;
     reconcile_prepared_profile_library(tonk, prepared).await
 }
 
@@ -7770,10 +7420,11 @@ pub(super) async fn update_profile_library(
     let library = String::from_utf8(body.to_vec()).map_err(|error| {
         TonkWorkerError::Router(format!("profile library is not UTF-8: {error}"))
     })?;
+    let library = library::text(&library).await?;
     let tonk = state.read().await;
     let prepared = tonk
         .profile_library
-        .replace_input(library)
+        .replace_input(&tonk, &library)
         .await
         .map_err(|error| TonkWorkerError::Internal(error.to_string()))?;
     let outcome = reconcile_prepared_profile_library(&tonk, prepared)
@@ -7794,11 +7445,7 @@ async fn reconcile_prepared_profile_library(
     tonk: &TonkState,
     prepared: PreparedProfileLibrary,
 ) -> Result<ProfileLibraryOutcome, RepositoryError> {
-    let PreparedProfileLibrary {
-        source: library,
-        target,
-        assertions,
-    } = prepared;
+    let PreparedProfileLibrary { target, install } = prepared;
     let session = tonk
         .reactor
         .profile_repository()
@@ -7817,69 +7464,54 @@ async fn reconcile_prepared_profile_library(
     let installations = profile_library_installations(tonk, &session).await?;
     if installations.len() == 1
         && installations[0].installed.this.to_string() == target
-        && assertions_are_current(tonk, &session, &assertions).await?
+        && facts_are_current(tonk, &session, &install.facts).await?
     {
         tonk.profile_library.store(profile, target, revision);
         return Ok(ProfileLibraryOutcome::Unchanged);
     }
 
     let legacy = installations.is_empty() && has_legacy_profile_library(tonk, &session).await?;
-    let complete_provenance = std::sync::atomic::AtomicBool::new(true);
-
-    let prior = installations
-        .first()
-        .map(|installation| installation.installed.this.to_string())
-        .unwrap_or_else(|| SEED_NONE.to_owned());
-    let record = |minted: &dialog_corpus::history::Version| {
-        seed_record_facts(
-            &target,
-            PROFILE_LIBRARY_URL,
-            &prior,
-            &prior,
-            &encode_seed_version(minted),
-        )
-    };
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    let plan = || -> futures_util::future::LocalBoxFuture<'_, _> {
-        Box::pin(async {
-            current_profile_library_retractions(tonk, &complete_provenance)
-                .await
-                .map_err(|error| TonkWorkerError::Internal(error.to_string()))
-        })
-    };
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let plan = || -> futures_util::future::BoxFuture<'_, _> {
-        Box::pin(async {
-            current_profile_library_retractions(tonk, &complete_provenance)
-                .await
-                .map_err(|error| TonkWorkerError::Internal(error.to_string()))
-        })
-    };
+    // The commits below go through the session's handle, not the reactor's
+    // commit, so the once-per-process move of a branch an earlier release
+    // wrote runs here.
     // Onto the ACTIVE branch, which is the one the session above was
     // opened on. Every branch carries its own copy of the library: a
     // branch signed out onto, or added for another account, starts empty
     // and renders nothing until it is seeded.
-    let response = super::evaluate::evaluate_profile_with_retraction_plan(
-        tonk,
-        &tonk.active_branch,
-        library,
-        &plan,
-        &assertions,
-        &record,
-    )
-    .await
-    .map_err(|e| {
-        RepositoryError::Internal(format!("reconcile profile library on profile branch: {e}"))
+    let branch = tonk.reactor.profile_repository();
+    let branch = branch.branch(&tonk.active_branch);
+    branch.migrate_once(&tonk.operator).await.map_err(|error| {
+        RepositoryError::Internal(format!("migrate the profile's branch: {error}"))
     })?;
-    tonk.profile_library
-        .store(profile, target, response.revision_after.clone());
+    let _committing = session.transactor().lock().await;
+    let mut attempt = 0;
+    let (revision, complete_provenance) = loop {
+        let current = current_profile_library_retractions(tonk, &session).await?;
+        let prior = current.running.unwrap_or_else(|| SEED_NONE.to_owned());
+        let record = |minted: &dialog_corpus::history::Version| {
+            seed_record_facts(
+                &target,
+                library::PROFILE,
+                &prior,
+                &prior,
+                &encode_seed_version(minted),
+            )
+        };
+        match stage_reinstall(tonk, &session, &current.retract, &install, &record, &[]).await {
+            Ok(revision) => break (revision, current.complete),
+            Err(error) => {
+                retry_after_race(tonk, "profile", &session, &mut attempt, error).await?;
+            }
+        }
+    };
+    session.poll(&tonk.operator).await;
+    tonk.profile_library.store(profile, target, Some(revision));
 
     Ok(if installations.is_empty() && !legacy {
         ProfileLibraryOutcome::Installed
     } else {
         ProfileLibraryOutcome::Repaired {
-            deferred_cleanup: legacy
-                || !complete_provenance.load(std::sync::atomic::Ordering::Relaxed),
+            deferred_cleanup: legacy || !complete_provenance,
         }
     })
 }
@@ -11109,7 +10741,7 @@ pub(crate) mod profile_library_tests {
     #[dialog_common::test]
     async fn profile_library_upgrades_before_account_views() {
         let tonk = test_state().await;
-        install_recorded(&tonk, PROFILE_LIBRARY_URL, BEFORE_ACCOUNT_VIEWS).await;
+        install_recorded(&tonk, library::PROFILE, BEFORE_ACCOUNT_VIEWS).await;
         assert_account_views_migrate(&tonk).await;
     }
 
@@ -11123,7 +10755,7 @@ pub(crate) mod profile_library_tests {
     #[dialog_common::test]
     async fn profile_library_upgrades_retained_account_schemas() {
         let tonk = test_state().await;
-        install_recorded(&tonk, PROFILE_LIBRARY_URL, BEFORE_ACCOUNT_VIEWS).await;
+        install_recorded(&tonk, library::PROFILE, BEFORE_ACCOUNT_VIEWS).await;
         // Unchanged definitions are absent from this installation's delta.
         // The next upgrade therefore encounters the old schemas even though
         // it successfully withdraws everything in the latest install record.
@@ -11139,7 +10771,7 @@ pub(crate) mod profile_library_tests {
     #[dialog_common::test]
     async fn profile_library_upgrades_account_views_with_unusable_provenance() {
         let tonk = test_state().await;
-        install_recorded(&tonk, PROFILE_LIBRARY_URL, BEFORE_ACCOUNT_VIEWS).await;
+        install_recorded(&tonk, library::PROFILE, BEFORE_ACCOUNT_VIEWS).await;
         let session = tonk
             .reactor
             .profile_repository()
@@ -11509,7 +11141,7 @@ route!: &foreign-profile-route
     #[dialog_common::test]
     async fn a_stored_template_keeps_its_embed_attribute() {
         let tonk = test_state().await;
-        install_recorded(&tonk, PROFILE_LIBRARY_URL, CURRENT).await;
+        install_recorded(&tonk, library::PROFILE, CURRENT).await;
 
         for (entity, expected) in [
             ("tonk:space", "with:src=\"ui\""),
@@ -11546,7 +11178,7 @@ route!: &foreign-profile-route
     #[dialog_common::test]
     async fn a_views_compiled_bindings_are_readable_off_the_branch() {
         let tonk = test_state().await;
-        install_recorded(&tonk, PROFILE_LIBRARY_URL, CURRENT).await;
+        install_recorded(&tonk, library::PROFILE, CURRENT).await;
 
         // The Hub view binds sign-out declaratively; the
         // space list's own forms all dispatch through receipt-aware
@@ -11587,7 +11219,7 @@ route!: &foreign-profile-route
     #[dialog_common::test]
     async fn a_views_compiled_embeds_are_readable_off_the_branch() {
         let tonk = test_state().await;
-        install_recorded(&tonk, PROFILE_LIBRARY_URL, CURRENT).await;
+        install_recorded(&tonk, library::PROFILE, CURRENT).await;
 
         let wire =
             tonk_template::resolve::view_embeds_query("tonk:hub").expect("embeds query builds");
@@ -11612,7 +11244,7 @@ route!: &foreign-profile-route
     #[dialog_common::test]
     async fn profile_library_replaces_recorded_history_and_preserves_authored_content() {
         let mut tonk = test_state().await;
-        install_recorded(&tonk, PROFILE_LIBRARY_URL, HISTORICAL).await;
+        install_recorded(&tonk, library::PROFILE, HISTORICAL).await;
         evaluate_authored(&tonk, AUTHORED).await;
         install_recorded(&tonk, "/library/foreign.yaml", FOREIGN).await;
         let (profile_name, space) = install_sentinels(&tonk).await;
@@ -11749,7 +11381,7 @@ route!: &foreign-profile-route
     #[dialog_common::test]
     async fn profile_library_repairs_a_retained_definition_missing_from_install_history() {
         let mut tonk = test_state().await;
-        install_recorded(&tonk, PROFILE_LIBRARY_URL, HISTORICAL).await;
+        install_recorded(&tonk, library::PROFILE, HISTORICAL).await;
         reconcile_profile_library_from(&tonk, CURRENT.to_owned())
             .await
             .expect("current library installs");
@@ -12067,7 +11699,7 @@ route!: &foreign-profile-route
     #[dialog_common::test]
     async fn profile_library_rejects_malformed_replacements_without_disturbing_the_old_install() {
         let tonk = test_state().await;
-        install_recorded(&tonk, PROFILE_LIBRARY_URL, HISTORICAL).await;
+        install_recorded(&tonk, library::PROFILE, HISTORICAL).await;
         let session = tonk
             .reactor
             .profile_repository()
@@ -15446,8 +15078,8 @@ route!: &probe/dropped
             crate::router::api_router_with_state(crate::router::tests::test_state().await);
 
         for (name, library, url) in [
-            ("core", CORE, super::STANDARD_LIBRARY_URL),
-            ("profile", profile.as_str(), super::PROFILE_LIBRARY_URL),
+            ("core", CORE, super::library::SPACE),
+            ("profile", profile.as_str(), super::library::PROFILE),
         ] {
             let key = crate::router::tests::put_repo(&app, &format!("eval-{name}")).await;
             let tonk = state.read().await;
@@ -16251,7 +15883,7 @@ name!:
             &|minted| {
                 seed_record_facts(
                     &seed,
-                    STANDARD_LIBRARY_URL,
+                    library::SPACE,
                     SEED_NONE,
                     SEED_NONE,
                     &encode_seed_version(minted),
@@ -16751,7 +16383,7 @@ route!:
             "{library}\n# the release before select policies\n"
         ));
         let record = |installed: &dialog_corpus::history::Version| {
-            installed_seed_facts(&seed, STANDARD_LIBRARY_URL, SEED_NONE, installed)
+            installed_seed_facts(&seed, library::SPACE, SEED_NONE, installed)
         };
         let own = repository_name_claims(&subject, "Template", None).expect("the name encodes");
         let session = content(tonk, &key).await;
@@ -17408,7 +17040,7 @@ concept!: &writer-app
 
         let still = running(&tonk, &key).await;
         assert_eq!(still.seed, seed.seed, "the seed's record stays");
-        assert_eq!(still.source, STANDARD_LIBRARY_URL);
+        assert_eq!(still.source, library::SPACE);
 
         assert!(
             !install_component(&tonk, &key, CONTENT_BRANCH, NOTEBOOK_SOURCE)
@@ -17538,11 +17170,11 @@ attribute!: &probe/next
         // Where core says something else of the same thing (a description
         // of an attribute both declare), the library installed last says
         // it: those are contested, not lost.
-        let core = fetch_library_document(STANDARD_LIBRARY_URL)
+        let core = fetch_library_document(library::SPACE)
             .await
             .expect("core is shipped");
         let core_says: std::collections::HashMap<(String, String), String> =
-            install_claims_for(STANDARD_LIBRARY_URL, &core)
+            install_claims_for(library::SPACE, &core)
                 .await
                 .expect("core analyzes")
                 .durable
