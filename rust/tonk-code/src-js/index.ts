@@ -3,7 +3,7 @@
 // Attributes (all reflected on the host element):
 //   value       — initial document text. Reactive: writes after
 //                 connect replace the editor buffer in-place.
-//   language    — language identifier (e.g. "yaml", "dialog-yaml").
+//   language    — language identifier (e.g. "yaml", "dialog").
 //                 Drives both syntax highlighting (loads
 //                 `tonk-code-lang-<language>.js` lazily) and the
 //                 LSP `languageId` reported in `didOpen`. When
@@ -23,12 +23,8 @@
 //                 the cursor sits on. Off by default — short
 //                 embedded fields don't need the visual cue.
 //
-// Dialects (e.g. `dialog-yaml`) ship as their own language packs.
-// A dialect chunk typically re-exports the parent grammar plus
-// dialect-specific decorations (DID tinting, variable
-// highlighting, etc.) so dialect-aware highlighting lives next
-// to the dialect's grammar rather than as an after-the-fact
-// layer.
+// Each language is a pack of its own, loaded when an editor first asks
+// for it.
 //
 // Properties:
 //   .value : string                — round-trips with the buffer.
@@ -211,8 +207,8 @@ function bundleBase(): string {
  *  essential: re-minting them for a language pack would create a second
  *  `@codemirror/state`, and CodeMirror's `instanceof` checks reject the
  *  pack ("Unrecognized extension value … multiple instances of
- *  @codemirror/state"). On a normal page the map is absent and real URLs
- *  already share one identity. */
+ *  @codemirror/state"). On a normal page the map is absent and nothing is
+ *  minted: see `packUrl`. */
 const chunkBlobs = new Map<string, string>();
 (() => {
   const seed = (globalThis as { __tonkCodeChunks?: Record<string, string> })
@@ -288,14 +284,27 @@ async function mintChunkGraph(base: string, entry: string): Promise<string> {
   return url;
 }
 
+/** Where to import the pack `file` from.
+ *
+ *  This bundle's own copy of CodeMirror decides: a pack has to import the
+ *  same modules. Loaded from a real URL, the bundle's chunks are beside it
+ *  and the pack's imports resolve to them; minted from a blob, in the
+ *  sealed guest, the pack is minted over the same blobs. */
+async function packUrl(file: string): Promise<string> {
+  const beside = new URL(import.meta.url);
+  return beside.protocol === "blob:"
+    ? mintChunkGraph(bundleBase(), file)
+    : new URL(file, beside).href;
+}
+
 /** Load a language pack on demand. The `language` attribute (e.g. `lisp`,
  *  `python`, or an alias/extension like `js`/`rs`) resolves through the
  *  generated alias map (LANGUAGE_CHUNKS, statically bundled so it needs no
  *  fetch) to a built chunk id, then that chunk's graph is fetched and
  *  blob-imported — one fetch per file, only when a block actually uses the
  *  language, shared chunks reused across languages. Chunks are generated
- *  from the CodeMirror `@codemirror/language-data` catalog plus our custom
- *  `dialog-yaml` dialect (scripts/build.mjs), so common languages all
+ *  from the CodeMirror `@codemirror/language-data` catalog plus our own
+ *  `dialog` pack (scripts/build.mjs), so common languages all
  *  resolve. An unknown id rejects; the caller logs and leaves the editor
  *  plain. */
 async function loadLanguage(language: string): Promise<Extension> {
@@ -305,7 +314,7 @@ async function loadLanguage(language: string): Promise<Extension> {
     if (!chunkId) {
       return Promise.reject(new Error(`no language pack for "${language}"`));
     }
-    pending = mintChunkGraph(bundleBase(), `tonk-code-lang-${chunkId}.js`)
+    pending = packUrl(`tonk-code-lang-${chunkId}.js`)
       .then((url) => import(/* @vite-ignore */ url))
       .then((mod) => mod.default as Extension)
       .catch((err) => {

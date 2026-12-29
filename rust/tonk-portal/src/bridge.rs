@@ -413,7 +413,7 @@ async fn build_inject_payload() -> Result<(JsValue, JsValue), String> {
 
     // The `<tonk-code>` editor bundle is NOT in the boot payload — not even a
     // shell, because `tonk-code.js` is itself the element definition and there
-    // is nothing smaller to register. Its ~659 kB graph (main + dialog-yaml
+    // is nothing smaller to register. Its ~659 kB graph (main + dialog
     // pack + shared chunks) crosses the boundary over `need-code`, the first
     // time a `<tonk-code>`/`<tonk-diagnostics-provider>` appears in the
     // guest's DOM (see the observer in `BOOTSTRAP_JS` and `inject_code_core`).
@@ -630,14 +630,14 @@ fn find_relative_imports(src: &str) -> Vec<String> {
 }
 
 /// Fetch the `<tonk-code>` editor bundle graph from `/tonk-code/` for guest
-/// injection: the main element bundle, the dialog-yaml language pack, and every
+/// injection: the main element bundle, the `dialog` language pack, and every
 /// `chunk-*.js` either transitively imports.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 async fn fetch_tonk_code_bundles() -> Vec<(String, String)> {
     // Entry points with stable (unhashed) names served at `/tonk-code/`.
     fetch_bundle_graph(
         "/tonk-code",
-        &["tonk-code.js", "tonk-code-lang-dialog-yaml.js"],
+        &["tonk-code.js", "tonk-code-lang-dialog.js"],
     )
     .await
 }
