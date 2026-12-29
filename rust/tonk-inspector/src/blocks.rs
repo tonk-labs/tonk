@@ -1341,7 +1341,7 @@ mod tests {
             .is_empty(),
             "nothing to do when every key is in order"
         );
-        // The keys `notebook.yaml` seeds its scratch blocks under.
+        // The keys the library seeds its scratch blocks under.
         for seed in ["N1", "N5", "N9"] {
             assert!(
                 dialog_corpus::position::Position::try_from(seed).is_ok(),

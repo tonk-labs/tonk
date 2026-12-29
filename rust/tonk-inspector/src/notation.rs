@@ -33,7 +33,7 @@ pub fn create_notation(entity: &str, title: &str, body: &str) -> Result<String, 
 
 /// Whether `text` is sound notation that writes: anything but a `select`,
 /// which alone has no effect. One that does not read yet writes nothing.
-pub(crate) fn writes(text: &str) -> bool {
+pub fn writes(text: &str) -> bool {
     let parsed = parse_document(text);
     parsed.diagnostics.is_empty()
         && parsed.trees.iter().any(|form| match form {

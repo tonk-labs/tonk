@@ -614,7 +614,7 @@ fn mount(
             let _ = prose.set_attribute("value", "# ");
             let _ = prose.set_attribute("placeholder", "Name a notebook to open or create it...");
         } else {
-            let _ = prose.set_attribute("placeholder", "Write, and add a ```dialog-yaml block…");
+            let _ = prose.set_attribute("placeholder", "Write, and add a ```dialog block…");
             // A notebook page is somewhere you came to WRITE, so it opens
             // ready to: focused, caret at the end of the document. Arriving
             // from the switcher, naming a notebook and carrying on typing

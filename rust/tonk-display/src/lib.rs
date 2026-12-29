@@ -97,7 +97,7 @@ mod view;
 /// `<tonk-display>` (the orchestrator with subscriptions),
 /// `<tonk-view>` (the dumb single-template renderer driven by
 /// `<tonk-display>` or any other consumer), `<tonk-notation>`
-/// (syntax-highlighted dialog-yaml notation renderer used as the
+/// (syntax-highlighted notation renderer used as the
 /// carousel's trailing inspection slide), and `<tonk-component>`
 /// (the realm-level loader for author-defined web components).
 /// Idempotent.

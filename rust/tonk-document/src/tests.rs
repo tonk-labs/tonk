@@ -1,0 +1,269 @@
+//! Documents run on a branch, as a cell runs them.
+
+use dialog_corpus::Changes;
+use dialog_notation::apply::Writer;
+use dialog_peer::helpers::{test_repo, test_session_with_peer};
+use dialog_repository::{Stack, StackEnv};
+
+use crate::{Block, Committed, Document, Failed, Said, Severity, revision};
+
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+const TODO: &str = r#"(concept :todo/title :the app.todo/title :as text)
+(concept :todo/card :the app.todo/card :as {:title text :size integer})
+(concept :todo/add :the app.todo/add :as {:title text})
+(rule (?c :todo/add! {:title ?title}) (assert (todo:new :todo/title ?title)))"#;
+
+/// A new branch, through its stack, holding what `text` says.
+async fn holding(text: &str) -> (Stack, impl Writer + StackEnv) {
+    let (env, peer) = test_session_with_peer().await;
+    let repo = test_repo(&env, &peer).await;
+    let branch = repo.branch("main").open().perform(&env).await;
+    let stack = branch.expect("the branch opens").stack();
+    let stack = stack.perform(&env).await.expect("the stack opens");
+    run(&stack, text, &env).await.expect("the document lands");
+    (stack, env)
+}
+
+async fn run(
+    stack: &Stack,
+    text: &str,
+    env: &(impl Writer + StackEnv),
+) -> Result<Committed, Failed> {
+    let document = Document::check(stack, text, env).await?;
+    document.commit(stack, Changes::new(), |_| false, env).await
+}
+
+fn rows(blocks: &[Block]) -> Vec<(&str, Vec<&str>)> {
+    let blocks = blocks.iter();
+    blocks
+        .map(|block| {
+            let rows = block.results.iter().map(|row| &*row.text);
+            (&*block.label, rows.collect())
+        })
+        .collect()
+}
+
+fn refusals(failed: Failed) -> Vec<Said> {
+    match failed {
+        Failed::Refused(said) => said,
+        other => panic!("refused: {other}"),
+    }
+}
+
+#[dialog_common::test]
+async fn it_answers_each_question_and_writes_nothing() {
+    let (stack, env) = holding(TODO).await;
+    run(
+        &stack,
+        r#"(assert (todo:1 :todo/title "Milk"))
+(assert (todo:1 :todo/card {:title "Milk" :size 2}))"#,
+        &env,
+    )
+    .await
+    .unwrap();
+    let head = revision(&stack);
+    let text = "(select (?t :todo/title ?title))\n(select (?t :todo/card ?card))";
+    let document = Document::check(&stack, text, &env).await.unwrap();
+    assert!(!document.writes());
+    let answered = document.ask(&stack, &env).await;
+    assert_eq!(
+        rows(&answered),
+        [
+            ("todo/title", vec![r#"(todo:1 :todo/title "Milk")"#]),
+            (
+                "todo/card",
+                vec![r#"(todo:1 :todo/card {:size 2 :title "Milk"})"#]
+            ),
+        ]
+    );
+    assert_eq!(revision(&stack), head);
+}
+
+#[dialog_common::test]
+async fn it_shows_what_a_question_answered_before_and_after() {
+    let (stack, env) = holding(TODO).await;
+    let text = "(assert (todo:1 :todo/title \"Milk\"))\n(select (?t :todo/title ?title))";
+    let done = run(&stack, text, &env).await.unwrap();
+    let milk = r#"(todo:1 :todo/title "Milk")"#;
+    assert_eq!(
+        rows(&done.before),
+        [("todo/title", vec![]), ("todo/title", vec![])]
+    );
+    assert_eq!(
+        rows(&done.after),
+        [("todo/title", vec![milk]), ("todo/title", vec![milk])]
+    );
+    assert_eq!(done.commits.claims, 1);
+    assert!(done.commits.entities.contains("todo:1"));
+    assert_eq!(done.said, []);
+
+    // Written again it moves nothing, and so was there before.
+    let again = run(&stack, text, &env).await.unwrap();
+    assert_eq!(again.before, again.after);
+    assert_eq!(done.report.revision(), again.report.revision());
+}
+
+#[dialog_common::test]
+async fn it_says_a_retraction_that_took_nothing() {
+    let (stack, env) = holding(TODO).await;
+    let text = r#"(assert (todo:1 :todo/title "Milk"))"#;
+    run(&stack, text, &env).await.unwrap();
+    let retract = r#"(retract (todo:1 :todo/title "Milk"))"#;
+    let took = run(&stack, retract, &env).await.unwrap();
+    assert_eq!(took.before[0].results.len(), 1);
+    assert_eq!(took.after[0].results, []);
+    assert_eq!(took.said, []);
+    let none = run(&stack, retract, &env).await.unwrap();
+    assert_eq!(none.before[0].results, []);
+    assert!(
+        none.said[0].message.starts_with("nothing was retracted"),
+        "{:?}",
+        none.said
+    );
+}
+
+#[dialog_common::test]
+async fn it_defines_a_concept_and_asks_of_it_in_one_document() {
+    let (stack, env) = holding("").await;
+    let text = "(concept :note/body :the app.note/body :as text)
+(assert (note:1 :note/body \"a\"))
+(select (?n :note/body ?body))";
+    let done = run(&stack, text, &env).await.unwrap();
+    assert_eq!(
+        rows(&done.after),
+        [
+            (
+                "note/body",
+                vec!["(concept :note/body :the app.note/body :as text)"]
+            ),
+            ("note/body", vec![r#"(note:1 :note/body "a")"#]),
+            ("note/body", vec![r#"(note:1 :note/body "a")"#]),
+        ]
+    );
+    // A document that comes later finds it on the branch.
+    let later = run(&stack, "(select (?n :note/body ?body))", &env).await;
+    assert_eq!(later.unwrap().after[0].results.len(), 1);
+}
+
+#[dialog_common::test]
+async fn it_sends_a_command_which_a_rule_reads() {
+    let (stack, env) = holding(TODO).await;
+    let sent = r#"(:todo/add! {:title "Eggs"})"#;
+    let text = format!("{sent}\n(select (?t :todo/title ?title))");
+    let done = run(&stack, &text, &env).await.unwrap();
+    assert!(done.after[0].results[0].transient);
+    assert_eq!(done.after[0].results[0].text, sent);
+    assert_eq!(rows(&done.after)[1].1, [r#"(todo:new :todo/title "Eggs")"#]);
+    assert_eq!(done.said, []);
+    assert!(!done.report.effect().is_empty(), "its handler can take it");
+}
+
+#[dialog_common::test]
+async fn it_sends_no_command_that_is_forbidden() {
+    let (stack, env) = holding(TODO).await;
+    let head = revision(&stack);
+    let text = "(assert (todo:1 :todo/title \"Milk\"))\n(:todo/add! {:title \"Eggs\"})";
+    let document = Document::check(&stack, text, &env).await.unwrap();
+    let forbids = |sent: &str| sent == "app.todo/add";
+    let failed = document.commit(&stack, Changes::new(), forbids, &env).await;
+    assert!(matches!(failed, Err(Failed::Command(sent)) if sent == "app.todo/add"));
+    assert_eq!(revision(&stack), head, "and nothing beside it is written");
+}
+
+#[dialog_common::test]
+async fn it_refuses_a_document_whole_and_says_where_each_fault_is() {
+    let (stack, env) = holding(TODO).await;
+    let head = revision(&stack);
+    let text = "(assert (todo:1 :todo/title \"Milk\"))
+(assert (todo:1 :todo/title 3))
+  (select (?t :todo/none ?x))";
+    let said = refusals(run(&stack, text, &env).await.err().expect("refused"));
+    let at: Vec<_> = said
+        .iter()
+        .map(|said| (said.form, said.range.unwrap().start.line))
+        .collect();
+    assert_eq!(at, [(Some(1), 1), (Some(2), 2)], "{said:?}");
+    assert!(said.iter().all(|said| said.severity == Severity::Error));
+    assert_eq!(revision(&stack), head);
+}
+
+#[dialog_common::test]
+async fn it_counts_columns_as_an_editor_does() {
+    let (stack, env) = holding(TODO).await;
+    let text = "(assert (todo:1 :todo/title \"😀\")) (select (?t :todo/none ?x))";
+    let said = refusals(run(&stack, text, &env).await.err().expect("refused"));
+    let start = said[0].range.unwrap().start.character as usize;
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let from = String::from_utf16(&units[start..]).unwrap();
+    assert!(
+        from.starts_with("(select") || from.starts_with(":todo/none"),
+        "{from}"
+    );
+}
+
+/// A cell half typed is refused with a place, and is not an empty document.
+#[dialog_common::test]
+async fn it_refuses_a_form_that_is_not_closed() {
+    let (stack, env) = holding(TODO).await;
+    let said = refusals(
+        run(&stack, "(select (?t :todo/title", &env)
+            .await
+            .err()
+            .unwrap(),
+    );
+    assert!(said[0].range.is_some(), "{said:?}");
+}
+
+/// A view edited, saved, and saved again as it was: the older text is stored
+/// already, under the newer one, so saving it changes nothing, and that is
+/// said with the form to write.
+#[dialog_common::test]
+async fn it_says_that_a_view_saved_again_is_not_in_force() {
+    let (stack, env) = holding(TODO).await;
+    let view = |text: &str| {
+        format!(
+            r#"(concept :todo/row :the app.todo.view/row :as {{:html any}})
+(view/html (?t :todo/row [:p "{text}" ?title]) (?t :todo/title ?title))"#
+        )
+    };
+    run(&stack, &view("old"), &env).await.unwrap();
+    let edited = run(&stack, &view("new"), &env).await.unwrap();
+    assert_eq!(edited.said, []);
+    let again = run(&stack, &view("old"), &env).await.unwrap();
+    let [said] = &again.said[..] else {
+        panic!("one warning: {:?}", again.said);
+    };
+    assert_eq!(said.severity, Severity::Warning);
+    assert_eq!(said.form, Some(1));
+    assert!(said.message.contains("(uninstall rule:"), "{said}");
+}
+
+#[dialog_common::test]
+async fn it_previews_what_a_document_would_leave_and_writes_nothing() {
+    let (stack, env) = holding(TODO).await;
+    let head = revision(&stack);
+    let milk = r#"(todo:1 :todo/title "Milk")"#;
+    let card = r#"(todo:1 :todo/card {:size 2 :title "Milk"})"#;
+    let text = format!(
+        "(assert {milk}) (assert {card})
+(select (?t :todo/title ?title)) (select (?t :todo/card ?card))
+(select (todo:1 :todo/card {{:title ?title}}))"
+    );
+    let document = Document::check(&stack, &text, &env).await.unwrap();
+    let would = document.preview(&stack, &env).await.unwrap();
+    let answers: Vec<_> = rows(&would.blocks)
+        .into_iter()
+        .map(|(_, rows)| rows)
+        .collect();
+    assert_eq!(
+        answers[..4],
+        [vec![milk], vec![card], vec![milk], vec![card]]
+    );
+    assert_eq!(answers[4].len(), 1, "{answers:?}");
+    assert_eq!(would.commits.claims, 2, "a record is one claim");
+    assert_eq!(revision(&stack), head);
+    let still = document.ask(&stack, &env).await;
+    assert!(still.iter().all(|block| block.results.is_empty()));
+}

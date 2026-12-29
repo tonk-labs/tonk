@@ -2369,7 +2369,7 @@ tonk-code:focus-within {
    cleanly; we animate opacity so the button doesn't pop in/out
    abruptly while the user types. */
 /* Notebook cells live in a vertical stack. Each cell is its
-   own `<form>` (`.branch-yaml-query`); sealed cells dim back
+   own `<form>` (`.branch-notation-query`); sealed cells dim back
    so the eye lands on the active one at the bottom — same idea
    as Observable's notebook layout. */
 .inspector-debug {
@@ -2624,12 +2624,12 @@ tonk-code:focus-within {
     display: flex;
     flex-direction: column;
 }
-.branch-yaml-query.cell-sealed {
+.branch-notation-query.cell-sealed {
     /* Sealed cells visually recede — they're history, not
        affordance. Active cell stays at full contrast. */
     opacity: 0.7;
 }
-.branch-yaml-query.cell-sealed:hover {
+.branch-notation-query.cell-sealed:hover {
     /* Restore on hover so the user can read the source clearly
        when reviewing past commits. */
     opacity: 1;

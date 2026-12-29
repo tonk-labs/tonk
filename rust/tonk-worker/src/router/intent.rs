@@ -1286,7 +1286,7 @@ async fn it_answers_code_editor_language_requests_from_installed_components() {
     let dialog = send(&app, "POST", &query, "application/json", ask("dialog")).await;
     let dialog = packs(&dialog);
     assert_eq!(dialog.len(), 1, "{dialog:?}");
-    assert_eq!(dialog[0].0, "tonk:code-editor/language/dialog-yaml");
+    assert_eq!(dialog[0].0, "tonk:code-editor/language/dialog");
     assert!(
         dialog[0].1.starts_with("(shared) => {"),
         "a pack is a function of the shared modules"

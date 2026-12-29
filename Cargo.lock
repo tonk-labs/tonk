@@ -5331,6 +5331,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tonk-document"
+version = "0.6.16-rc.1"
+dependencies = [
+ "dialog-capability",
+ "dialog-common",
+ "dialog-corpus",
+ "dialog-html",
+ "dialog-notation",
+ "dialog-peer",
+ "dialog-query",
+ "dialog-repository",
+ "serde",
+ "thiserror 2.0.18",
+ "tokio",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "tonk-email"
 version = "0.6.16-rc.1"
 dependencies = [

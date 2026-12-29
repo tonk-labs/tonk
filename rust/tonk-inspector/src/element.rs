@@ -487,7 +487,7 @@ impl NotebookCell {
         };
 
         let form = document.create_element("form").unwrap();
-        form.set_class_name("branch-yaml-query wa-stack wa-gap-xs");
+        form.set_class_name("branch-notation-query wa-stack wa-gap-xs");
 
         let editor_wrap = document.create_element("div").unwrap();
         editor_wrap.set_class_name("evaluate-editor");
@@ -591,7 +591,13 @@ impl NotebookCell {
                 }
                 let cell2 = cell.clone();
                 spawn_local(async move {
-                    if let Ok(response) = evaluate(&cell2.editor, &body, false).await {
+                    // A preview that comes after more was typed, or after the
+                    // cell ran, is of what is no longer shown.
+                    if let Ok(response) = evaluate(&cell2.editor, &body, false).await
+                        && !cell2.sealed.get()
+                        && !cell2.running.get()
+                        && *cell2.buffer.borrow() == body
+                    {
                         cell2.render(Some(&response), None);
                     }
                 });

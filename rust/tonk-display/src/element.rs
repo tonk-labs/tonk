@@ -2976,7 +2976,7 @@ fn diagnostic_was_superseded(state: &Rc<RefCell<Inner>>, entity_serial: u64) -> 
 }
 
 /// Refresh the trailing notation slide's source `<script>` with
-/// `conclusion` formatted as dialog-yaml notation. No-op in
+/// `conclusion` formatted as notation. No-op in
 /// single mode (where `notation_source` is `None`).
 fn update_notation(host: &Element, inner: &Inner, conclusion: &Conclusion) {
     let Some(script) = inner.notation_source.as_ref() else {
