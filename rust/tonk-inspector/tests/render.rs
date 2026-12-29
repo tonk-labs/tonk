@@ -62,25 +62,42 @@ async fn it_renders_a_byte_array_tree_as_a_base58_badge() {
     );
 }
 
+/// A block of `label` holding `rows`.
+fn block(label: &str, rows: &[&str]) -> serde_json::Value {
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|text| serde_json::json!({ "text": text }))
+        .collect();
+    serde_json::json!({ "label": label, "results": rows })
+}
+
 #[dialog_common::test]
-async fn it_renders_a_generic_result_as_notation() {
+async fn it_shows_a_row_as_notation_as_a_tree_and_in_a_table() {
+    let card = block(
+        "person/card",
+        &[r#"(id:alice :person/card {:name "Alice" :email "a@b" :knows [id:bob 3]})"#],
+    );
     let resp = response(serde_json::json!({
-        "matches_before": [{
-            "label": "person",
-            "results": [{ "this": "id:alice", "fields": { "name": "Alice" } }],
-        }],
-        "matches_after": [{
-            "label": "person",
-            "results": [{ "this": "id:alice", "fields": { "name": "Alice" } }],
-        }],
+        "matches_before": [card.clone()],
+        "matches_after": [card],
     }));
     let html = render_result(None, Some(&resp));
-    // Notation head, the entity URI tinted as an entity, the string field.
-    assert!(html.contains("person!:"), "notation head: {html}");
-    assert!(html.contains("tonk-cm-entity"), "entity tint");
-    assert!(html.contains("Alice"));
     // The tabbed result panel is present (before == after, single view).
-    assert!(html.contains("evaluate-tabs"));
+    assert!(html.contains("evaluate-tabs"), "{html}");
+    let (listed, rest) = html.split_once("name=\"tree\"").expect("a tree");
+    let (tree, table) = rest.split_once("name=\"table\"").expect("a table");
+    assert!(
+        listed.contains(r#"(id:alice :person/card {:name "Alice" :email "a@b""#),
+        "the row as it came: {listed}"
+    );
+    // An entity is told from a text, whatever the text holds.
+    assert!(tree.contains("tonk-cm-entity\">id:alice<"), "{tree}");
+    assert!(tree.contains("tonk-cm-string\">a@b<"), "{tree}");
+    assert!(tree.contains("tonk-cm-entity\">id:bob<"), "{tree}");
+    assert!(tree.contains("tonk-cm-number\">3<"), "{tree}");
+    for column in ["<th>name</th>", "<th>email</th>", "<th>knows</th>"] {
+        assert!(table.contains(column), "{column}: {table}");
+    }
 }
 
 #[dialog_common::test]
@@ -89,10 +106,7 @@ async fn it_renders_a_comparison_when_the_commit_changed_results() {
         "revision_before": { "tree": "#before00" },
         "revision_after": { "tree": "#after000" },
         "matches_before": [],
-        "matches_after": [{
-            "label": "person",
-            "results": [{ "this": "id:bob", "fields": {} }],
-        }],
+        "matches_after": [block("person/name", &["(id:bob :person/name \"Bob\")"])],
     }));
     let html = render_result(None, Some(&resp));
     assert!(
@@ -103,36 +117,36 @@ async fn it_renders_a_comparison_when_the_commit_changed_results() {
     assert!(html.contains("evaluate-side-after"));
 }
 
+/// A view saved that another keeps out of force is said beside the result:
+/// nothing else on the page would tell why it does not change.
 #[dialog_common::test]
-async fn it_expands_a_concept_descriptor_from_stringified_source() {
-    // A `concept:` block result carries its descriptor as a stringified JSON
-    // `source` field; the renderer parses it and normalizes `as` discriminants.
+async fn it_says_a_warning_beside_the_result() {
     let resp = response(serde_json::json!({
-        "matches_before": [{
-            "label": "concept",
-            "results": [{
-                "this": "concept:xyz",
-                "fields": {
-                    "source": "{\"description\":\"A person\",\"with\":{\"name\":{\"the\":\"x/name\",\"as\":\"Text\"}}}",
-                },
-            }],
-        }],
-        "matches_after": [{
-            "label": "concept",
-            "results": [{
-                "this": "concept:xyz",
-                "fields": {
-                    "source": "{\"description\":\"A person\",\"with\":{\"name\":{\"the\":\"x/name\",\"as\":\"Text\"}}}",
-                },
-            }],
+        "revision_after": { "tree": "#after000" },
+        "diagnostics": [{
+            "message": "not in force; write (uninstall rule:x)",
+            "range": { "start": { "line": 4, "character": 0 }, "end": { "line": 4, "character": 9 } },
         }],
     }));
     let html = render_result(None, Some(&resp));
-    assert!(html.contains("concept!:"), "concept head: {html}");
-    assert!(html.contains("description"));
-    // `Text` discriminant normalized to the kebab surface form `text`.
+    assert!(html.contains("variant=\"warning\""), "{html}");
     assert!(
-        html.contains(">text<"),
-        "as discriminant normalized: {html}"
+        html.contains("line 5: not in force; write (uninstall rule:x)"),
+        "{html}"
+    );
+}
+
+#[dialog_common::test]
+async fn it_shows_the_other_answers_when_one_form_has_none() {
+    let failed = serde_json::json!({ "label": "a/b", "error": "unreachable" });
+    let both = [
+        block("person/name", &["(id:bob :person/name \"Bob\")"]),
+        failed,
+    ];
+    let resp = response(serde_json::json!({ "matches_before": both, "matches_after": both }));
+    let html = render_result(None, Some(&resp));
+    assert!(
+        html.contains("Bob") && html.contains("unreachable"),
+        "{html}"
     );
 }

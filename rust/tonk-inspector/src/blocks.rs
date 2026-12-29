@@ -29,6 +29,8 @@
 //! Nothing here needs a markdown AST, which is fortunate: the document only
 //! reaches Rust as a serialized string.
 
+use dialog_corpus::{Composite, Value};
+
 /// A fence delimiter is three or more backticks or tildes. Tracking both
 /// matters because a ``` fence can legally contain ~~~ and vice versa.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,16 +159,15 @@ pub fn title_of(document: &str) -> Option<String> {
 
 /// Build the notation that inserts an edit's new blocks.
 ///
-/// One `block/insert!` per created block, emitted in REVERSE document
-/// order, each naming the block it precedes (`next: ?b0`). Reverse,
-/// because a variable can only be referenced by an assertion that comes
-/// AFTER the one binding it: chaining forward means the successor has to
-/// already be named, so the successor is written first.
+/// One `:block/insert!` per created block, each naming the block it
+/// precedes. A command's entity is made from what it is sent, and is the
+/// block's: so the last block of a run is written first, and each one before
+/// it names the entity made for the one after ([`inserted`]).
 ///
-/// The chain ends at `next: case:none`, and that last-written block (the
-/// FIRST in document order) also carries `prev`: the existing block the run
-/// follows, or `tonk:notebook/edge` at the document head. Positions then
-/// derive by recursion from that anchor without needing a second round.
+/// The chain ends at `case:none`, and every block also carries `:prev`: the
+/// existing block the run follows, or `tonk:notebook/edge` at the document
+/// head. Positions then derive by recursion from that anchor without needing
+/// a second round.
 ///
 /// Returns `None` when the edit creates nothing.
 pub fn insert_notation(
@@ -203,47 +204,72 @@ pub fn insert_notation(
     }
 
     let mut out = String::new();
-    let mut nth = 0usize;
     for run in &runs {
-        // Written last-to-first so each `next` is a backward reference.
-        let base = nth;
-        // What the whole run follows: the nearest surviving block before it.
-        let run_prev = run
+        // The EXISTING block this run follows, carried on every block in the
+        // run and so the same entity for all of them. Only the run's last
+        // block consults it, and that block's own predecessors are new, with
+        // no stored position, so the anchor has to reach past them to
+        // something placed.
+        let prev = run
             .first()
-            .and_then(|(index, _)| order[..*index].iter().rev().find_map(|s| s.clone()));
-        let mut vars: Vec<String> = Vec::new();
-        for offset in 0..run.len() {
-            vars.push(format!("b{}", base + offset));
-        }
-        for (offset, (index, source)) in run.iter().enumerate().rev() {
-            let var = &vars[offset];
-            out.push_str("block/insert!:\n");
-            out.push_str(&format!("  this: ?{var}\n"));
-            out.push_str(&format!("  notebook: {notebook}\n"));
-            out.push_str(&format!("  source: {}\n", quote(source)));
-            // The successor: the next block in this run by variable, else
-            // the nearest surviving block after the run, else the tail.
-            if offset + 1 < run.len() {
-                out.push_str(&format!("  next: ?{}\n", vars[offset + 1]));
-            } else if let Some(next) = order[index + 1..].iter().find_map(|s| s.clone()) {
-                out.push_str(&format!("  next: {next}\n"));
-            } else {
-                out.push_str("  next: case:none\n");
-            }
-            // The EXISTING block this run follows, carried on every block
-            // in the run and so the same entity for all of them. Only the
-            // run's last block (`next: case:none`) consults it, and that
-            // block's own predecessors are new, with no stored position —
-            // so the anchor has to reach past them to something placed.
-            match &run_prev {
-                Some(prev) => out.push_str(&format!("  prev: {prev}\n")),
-                None => out.push_str("  prev: tonk:notebook/edge\n"),
-            }
-            out.push('\n');
-            nth += 1;
+            .and_then(|(index, _)| {
+                order[..*index]
+                    .iter()
+                    .rev()
+                    .find_map(|slot| slot.as_deref())
+            })
+            .unwrap_or("tonk:notebook/edge");
+        // What the run's last block precedes: the nearest surviving block
+        // after the run, else the tail.
+        let mut next = run
+            .last()
+            .and_then(|(index, _)| order[index + 1..].iter().find_map(Clone::clone))
+            .unwrap_or_else(|| "case:none".into());
+        for (_, source) in run.iter().rev() {
+            command(
+                &mut out,
+                "block/insert",
+                &[
+                    ("notebook", notebook),
+                    ("source", &quote(source)),
+                    ("next", &next),
+                    ("prev", prev),
+                ],
+            );
+            next = inserted(notebook, source, &next, prev)?;
         }
     }
     (!out.is_empty()).then_some(out)
+}
+
+/// The attribute the library keeps `:block/insert` under.
+const INSERT: &str = "xyz.tonk.notebook/insert:";
+
+/// The entity of the block one `:block/insert!` inserts: the entity dialog
+/// makes of the command and what it is sent. `None` where one of the three
+/// entities is none.
+fn inserted(notebook: &str, source: &str, next: &str, prev: &str) -> Option<String> {
+    let entity = |name: &str| name.parse().ok().map(Value::Entity);
+    let record = |parts: Vec<(&str, Value)>| {
+        let parts = parts.into_iter();
+        let parts = parts.map(|(name, value)| (Value::String(name.into()), value));
+        Composite::map(parts).ok().map(Value::Composite)
+    };
+    let sent = record(vec![
+        ("notebook", entity(notebook)?),
+        ("source", Value::String(source.into())),
+        ("next", entity(next)?),
+        ("prev", entity(prev)?),
+    ])?;
+    let command = record(vec![("relation", entity(INSERT)?), ("payload", sent)])?;
+    dialog_query::formula::entity::record(&command).map(|block| block.to_string())
+}
+
+/// Write the command `name`, sent `parts`, each value as notation.
+fn command(out: &mut String, name: &str, parts: &[(&str, &str)]) {
+    let parts = parts.iter().map(|(part, value)| format!(":{part} {value}"));
+    let parts = parts.collect::<Vec<_>>().join("\n  ");
+    out.push_str(&format!("(:{name}! {{\n  {parts}}})\n\n"));
 }
 
 /// The notation for one commit: every write an edit makes, as ONE document.
@@ -274,35 +300,35 @@ pub fn commit_notation(
         // in the same commit, or the block sits in the sequence twice and
         // the old key puts it back where it was. One that never had an
         // entry is simply placed.
-        match key_of(&entity) {
+        let placed = [("subject", &*entity), ("notebook", notebook)];
+        let key = quote(&key);
+        match key_of(&entity).map(|from| quote(&from)) {
             Some(from) => {
-                out.push_str("block/move!:\n");
-                out.push_str(&format!("  subject: {entity}\n"));
-                out.push_str(&format!("  notebook: {notebook}\n"));
-                out.push_str(&format!("  from: {}\n", quote(&from)));
+                let moved = [&placed[..], &[("from", &from), ("key", &key)]].concat();
+                command(&mut out, "block/move", &moved);
             }
             None => {
-                out.push_str("block/place!:\n");
-                out.push_str(&format!("  subject: {entity}\n"));
-                out.push_str(&format!("  notebook: {notebook}\n"));
+                let placed = [&placed[..], &[("key", &key)]].concat();
+                command(&mut out, "block/place", &placed);
             }
         }
-        out.push_str(&format!("  key: {}\n\n", quote(&key)));
     }
     for entity in &edit.removed {
         // A block whose entry never landed has no key. Its own facts must
         // still go, or it comes back on the next projection; retracting
         // the entry under `""` matches nothing and is harmless.
-        let key = key_of(entity).unwrap_or_default();
-        out.push_str("block/remove!:\n");
-        out.push_str(&format!("  subject: {entity}\n"));
-        out.push_str(&format!("  notebook: {notebook}\n"));
-        out.push_str(&format!("  key: {}\n\n", quote(&key)));
+        let key = quote(&key_of(entity).unwrap_or_default());
+        let removed = [
+            ("subject", &**entity),
+            ("notebook", notebook),
+            ("key", &key),
+        ];
+        command(&mut out, "block/remove", &removed);
     }
     if let Some(title) = title {
-        out.push_str("notebook/retitle!:\n");
-        out.push_str(&format!("  subject: {notebook}\n"));
-        out.push_str(&format!("  title: {}\n\n", quote(title)));
+        let title = quote(title);
+        let titled = [("subject", notebook), ("title", &*title)];
+        command(&mut out, "notebook/retitle", &titled);
     }
     if let Some(inserts) = insert_notation(notebook, &edit.order, &edit.created) {
         out.push_str(&inserts);
@@ -314,10 +340,13 @@ pub fn commit_notation(
 fn edits_notation(notebook: &str, edits: &[(String, String)]) -> String {
     let mut out = String::new();
     for (entity, source) in edits {
-        out.push_str("block/edit!:\n");
-        out.push_str(&format!("  subject: {entity}\n"));
-        out.push_str(&format!("  notebook: {notebook}\n"));
-        out.push_str(&format!("  source: {}\n\n", quote(source)));
+        let source = quote(source);
+        let edited = [
+            ("subject", &**entity),
+            ("notebook", notebook),
+            ("source", &source),
+        ];
+        command(&mut out, "block/edit", &edited);
     }
     out
 }
@@ -342,17 +371,10 @@ pub fn moves(stored: &[Block], edit: &Edit) -> Vec<(String, String)> {
     assign_keys(&order)
 }
 
-/// A text value as a double-quoted scalar.
-///
-/// JSON's string syntax is YAML's double-quoted scalar, so every character
-/// survives exactly: leading indentation, trailing spaces and blank lines,
-/// tabs, a leading `?` that would otherwise read as a variable. The block
-/// scalar this replaced (`|-`) took its indentation from the FIRST line, so
-/// a block opening with an indented line (indented code, a nested list)
-/// failed to parse or lost its indentation, and `|-` chomped trailing
-/// newlines.
-fn quote(text: &str) -> String {
-    serde_json::to_string(text).expect("a string serializes")
+/// `text` as notation writes one: every character stands as it is, a line's
+/// end too, but for the quote and the backslash, which a backslash escapes.
+pub(crate) fn quote(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// The chunk range each block covers, as `(first, count)` over the
@@ -880,6 +902,7 @@ mod tests {
     }
 
     use super::*;
+    use dialog_notation::Syntax;
 
     #[dialog_common::test]
     fn it_splits_paragraphs_on_blank_lines() {
@@ -959,8 +982,32 @@ mod tests {
     /// Trailing blank lines inside a fence.
     #[dialog_common::test]
     fn it_preserves_trailing_blank_lines_inside_a_fence() {
-        let doc = "```dialog-yaml\ncounter/model!:\n  this: id:counter/1\n\n\n```";
+        let doc = "```dialog\n(select (?c :counter/count ?n))\n\n\n```";
         assert_eq!(project(&split(doc)), doc);
+    }
+
+    /// The commands `text` sends, each with what it is sent, as dialog reads
+    /// them: a text by its characters, an entity as it is written.
+    fn sent(text: &str) -> Vec<(String, std::collections::BTreeMap<String, String>)> {
+        let parsed = dialog_notation::parse_document(text);
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "notation parses cleanly: {:?}\n{text}",
+            parsed.diagnostics
+        );
+        let said = |value: &Syntax| match value {
+            Syntax::Constant(dialog_query::Value::String(text)) => text.clone(),
+            value => value.to_string(),
+        };
+        let commands = parsed.trees.iter().map(|form| {
+            let Syntax::Application(name, sent) = form else {
+                panic!("a command: {form}");
+            };
+            let parts = sent.terms.iter();
+            let parts = parts.map(|(part, value)| (part.clone(), said(value)));
+            (said(name), parts.collect())
+        });
+        commands.collect()
     }
 
     /// A single new block names its surviving neighbours by entity.
@@ -969,33 +1016,45 @@ mod tests {
         let order = vec![Some("id:a".into()), None, Some("id:b".into())];
         let created = vec!["hello".to_owned()];
         let text = insert_notation("id:nb", &order, &created).expect("notation");
-        assert!(text.contains("this: ?b0"), "{text}");
-        assert!(text.contains("next: id:b"), "{text}");
-        assert!(text.contains("prev: id:a"), "{text}");
+        let [(name, block)] = &sent(&text)[..] else {
+            panic!("one command: {text}");
+        };
+        assert_eq!(name, ":block/insert!");
+        assert_eq!(block["notebook"], "id:nb");
+        assert_eq!(block["source"], "hello");
+        assert_eq!(block["next"], "id:b");
+        assert_eq!(block["prev"], "id:a");
     }
 
-    /// A RUN of new blocks chains FORWARD, and so is emitted back to front:
-    /// the earlier block names the later one by variable, which only
-    /// analyzes if the later one was bound first.
+    /// The entity is the one dialog 0.6 gave the same command, sent to a
+    /// branch. Were it another, a run of new blocks would lose its order.
     #[dialog_common::test]
-    fn it_chains_a_run_of_inserted_blocks_by_variable() {
+    fn it_names_an_inserted_block_as_dialog_does() {
+        assert_eq!(
+            inserted("id:nb", "two", "case:none", "id:a").as_deref(),
+            Some("id:8joymiiG8AAK55BKs8NgcAiubZvpLTRyNirBYWcnhZmv")
+        );
+    }
+
+    /// A RUN of new blocks chains FORWARD, and so is written back to front:
+    /// a block's entity is made from the one after it.
+    #[dialog_common::test]
+    fn it_chains_a_run_of_inserted_blocks_by_entity() {
         let order = vec![Some("id:a".into()), None, None, Some("id:b".into())];
         let created = vec!["one".to_owned(), "two".to_owned()];
         let text = insert_notation("id:nb", &order, &created).expect("notation");
-        assert!(text.contains("this: ?b0"), "{text}");
-        assert!(text.contains("this: ?b1"), "{text}");
-        assert!(
-            text.contains("next: ?b1"),
-            "the first precedes the second: {text}"
+        let [(_, last), (_, first)] = &sent(&text)[..] else {
+            panic!("two commands: {text}");
+        };
+        assert_eq!(last["source"], "two");
+        assert_eq!(last["next"], "id:b", "the last precedes the stored block");
+        assert_eq!(first["source"], "one");
+        assert_eq!(
+            Some(&first["next"]),
+            inserted("id:nb", "two", "id:b", "id:a").as_ref(),
+            "the first precedes the second"
         );
-        assert!(
-            text.contains("next: id:b"),
-            "the last precedes the stored block: {text}"
-        );
-        // `?b1` must be BOUND before `?b0` names it.
-        let bind = text.find("this: ?b1").expect("b1 bound");
-        let use_ = text.find("next: ?b1").expect("b1 used");
-        assert!(bind < use_, "backward reference only: {text}");
+        assert_eq!((&*first["prev"], &*last["prev"]), ("id:a", "id:a"));
     }
 
     /// A run appended at the end of a document terminates its chain at the
@@ -1005,8 +1064,9 @@ mod tests {
         let order = vec![Some("id:a".into()), None];
         let created = vec!["last".to_owned()];
         let text = insert_notation("id:nb", &order, &created).expect("notation");
-        assert!(text.contains("next: case:none"), "{text}");
-        assert!(text.contains("prev: id:a"), "{text}");
+        let (_, block) = &sent(&text)[0];
+        assert_eq!(block["next"], "case:none");
+        assert_eq!(block["prev"], "id:a");
     }
 
     /// A block at the document head follows the edge sentinel, so the
@@ -1016,59 +1076,28 @@ mod tests {
         let order = vec![None, Some("id:b".into())];
         let created = vec!["first".to_owned()];
         let text = insert_notation("id:nb", &order, &created).expect("notation");
-        assert!(text.contains("prev: tonk:notebook/edge"), "{text}");
-        assert!(text.contains("next: id:b"), "{text}");
-    }
-
-    /// The text literals a parsed notation document carries, in order.
-    fn literals(text: &str) -> Vec<String> {
-        let parsed = tonk_notation::parse(text);
-        assert!(
-            parsed.diagnostics.is_empty(),
-            "notation parses cleanly: {:?}\n{text}",
-            parsed.diagnostics
-        );
-        let debug = format!("{:?}", parsed.syntax.expect("syntax"));
-        let mut found = Vec::new();
-        let mut rest = debug.as_str();
-        while let Some(at) = rest.find("String(\"") {
-            rest = &rest[at + "String(".len()..];
-            // The Debug form of a string is exactly what `{:?}` prints,
-            // so scan to the closing quote that is not escaped.
-            let mut end = 1;
-            let bytes = rest.as_bytes();
-            while bytes[end] != b'"' {
-                end += if bytes[end] == b'\\' { 2 } else { 1 };
-            }
-            found.push(rest[..=end].to_owned());
-            rest = &rest[end + 1..];
-        }
-        found
+        let (_, block) = &sent(&text)[0];
+        assert_eq!(block["prev"], "tonk:notebook/edge");
+        assert_eq!(block["next"], "id:b");
     }
 
     /// Markdown survives byte for byte, whatever it opens or ends with.
-    ///
-    /// Each of these was mangled by the `|-` block scalar the notation
-    /// used to carry sources in: an indented first line set the block's
-    /// indentation (failing the parse or eating spaces), and chomping
-    /// dropped trailing newlines.
     #[dialog_common::test]
     fn it_carries_markdown_verbatim() {
         for source in [
-            "```dialog\nnotebook:\n  title: ?t\n```",
+            "```dialog\n(select (?n :notebook/title ?t))\n```",
             "    indented code\nnot indented",
             "  - nested item\n- top item",
             "?looks-like-a-variable",
             "trailing spaces   ",
-            "```dialog-yaml\nconcept:\n\n\n```",
-            "tab\tand \"quotes\" and \\ backslash",
+            "```dialog\n(select\n\n\n```",
+            "```dialog\n\"\\\" ; }) not a comment\n```",
+            "tab\tand \"quotes\" and \\ backslash \\n",
             "# Heading: with a colon",
+            "",
         ] {
             let text = insert_notation("id:nb", &[None], &[source.to_owned()]).expect("notation");
-            assert!(
-                literals(&text).contains(&format!("{source:?}")),
-                "{source:?} survives: {text}"
-            );
+            assert_eq!(sent(&text)[0].1["source"], source, "{text}");
         }
     }
 
@@ -1107,27 +1136,38 @@ mod tests {
         );
         let text = commit_notation("id:nb", &stored, &edit, Some("Renamed")).expect("notation");
 
-        assert!(text.contains("block/edit!:\n  subject: id:b\n"), "{text}");
-        assert!(text.contains("block/remove!:\n  subject: id:d\n"), "{text}");
-        assert!(text.contains("key: \"\""), "an unkeyed removal: {text}");
-        assert!(
-            text.contains(&format!(
-                "block/move!:\n  subject: id:c\n  notebook: id:nb\n  from: {c:?}\n"
-            )),
-            "a keyed block moves from its old key: {text}"
-        );
+        let sent = sent(&text);
+        let of = |name: &str| {
+            let of = sent.iter().filter(|(command, _)| command == name);
+            of.map(|(_, sent)| sent).collect::<Vec<_>>()
+        };
+        let [edited] = of(":block/edit!")[..] else {
+            panic!("one edit: {text}");
+        };
         assert_eq!(
-            text.matches("block/move!:").count() + text.matches("block/place!:").count(),
-            1,
-            "only the block that moved is re-keyed: {text}"
+            (&*edited["subject"], &*edited["source"]),
+            ("id:b", "second edited")
         );
-        assert!(text.contains("block/insert!:"), "{text}");
-        assert!(text.contains("prev: id:b"), "{text}");
-        assert!(text.contains("notebook/retitle!:"), "{text}");
-        let literals = literals(&text);
-        for value in ["second edited", "new", "Renamed"] {
-            assert!(literals.contains(&format!("{value:?}")), "{value}: {text}");
-        }
+        let [removed] = of(":block/remove!")[..] else {
+            panic!("one removal: {text}");
+        };
+        assert_eq!((&*removed["subject"], &*removed["key"]), ("id:d", ""));
+        let [moved] = of(":block/move!")[..] else {
+            panic!("only the block that moved is re-keyed: {text}");
+        };
+        assert_eq!((&moved["subject"], &moved["from"]), (&"id:c".into(), &c));
+        assert!(of(":block/place!").is_empty(), "{text}");
+        let [added] = of(":block/insert!")[..] else {
+            panic!("one insert: {text}");
+        };
+        assert_eq!((&*added["source"], &*added["prev"]), ("new", "id:b"));
+        let [titled] = of(":notebook/retitle!")[..] else {
+            panic!("one title: {text}");
+        };
+        assert_eq!(
+            (&*titled["subject"], &*titled["title"]),
+            ("id:nb", "Renamed")
+        );
     }
 
     /// An edit that changes nothing writes nothing.
@@ -1562,11 +1602,11 @@ mod tests {
     /// one, and the writes land on the wrong entities.
     #[dialog_common::test]
     fn it_leaves_correctly_partitioned_blocks_alone() {
-        // As `notebook.yaml` seeds them: the heading already grouped with the
+        // As the library seeds them: the heading already grouped with the
         // paragraph it introduces.
         let seeded = vec![
-            "# Scratch\n\nA `dialog-yaml` fence is a live cell.".to_owned(),
-            "```dialog-yaml\nconcept:\n```".to_owned(),
+            "# Scratch\n\nA `dialog` fence is a live cell.".to_owned(),
+            "```dialog\n(select (?n :notebook/title ?title))\n```".to_owned(),
             "Query cells run on their own.".to_owned(),
         ];
         assert_eq!(split(&project(&seeded)), seeded);
@@ -1575,7 +1615,7 @@ mod tests {
         // the next block, so three stored blocks parse back as two.
         let ungrouped = vec![
             "# Scratch".to_owned(),
-            "A `dialog-yaml` fence is a live cell.".to_owned(),
+            "A `dialog` fence is a live cell.".to_owned(),
             "Query cells run on their own.".to_owned(),
         ];
         assert_ne!(split(&project(&ungrouped)), ungrouped);

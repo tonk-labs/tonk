@@ -56,7 +56,7 @@
 //              Named `run` rather than `submit` so it doesn't
 //              collide with the native HTMLForm `submit` event
 //              when the element sits inside a `<form>`.
-//   diagnostics — CustomEvent<{value, doc, count, errorCount}>.
+//   diagnostics — CustomEvent<{value, doc, count, errorCount, errors}>.
 //              Fires every time a fresh diagnostic frame from the
 //              LSP server lands. `count` is the total; `errorCount`
 //              is the subset whose severity is `error`. `value`
@@ -131,6 +131,8 @@ export type DiagnosticsDetail = ChangeDetail & {
   /** Subset whose severity is `error`. The other diagnostics
    *  are warnings, info, hints — those should not block submit. */
   errorCount: number;
+  /** What each of those errors says, with its line, from 1. */
+  errors: { line: number; message: string }[];
 };
 
 /** Detail object dispatched on the `tonk-code-connect` event.
@@ -441,20 +443,23 @@ class TonkCodeElement extends HTMLElement {
     const view = this.#view;
     if (!view) return;
     let total = 0;
-    let errors = 0;
-    forEachDiagnostic(view.state, (d) => {
+    const errors: DiagnosticsDetail["errors"] = [];
+    forEachDiagnostic(view.state, (d, from) => {
       total += 1;
-      if (d.severity === "error") errors += 1;
+      if (d.severity !== "error") return;
+      const line = view.state.doc.lineAt(from).number;
+      errors.push({ line, message: d.message });
     });
     this.#lastDiagnosticTotal = total;
-    this.#lastDiagnosticErrors = errors;
+    this.#lastDiagnosticErrors = errors.length;
     this.dispatchEvent(
       new CustomEvent<DiagnosticsDetail>("diagnostics", {
         detail: {
           value: view.state.doc.toString(),
           doc: view.state.doc,
           count: total,
-          errorCount: errors,
+          errorCount: errors.length,
+          errors,
         },
         bubbles: true,
         composed: true,

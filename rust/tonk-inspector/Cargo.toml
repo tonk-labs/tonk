@@ -15,12 +15,13 @@ web = []
 [dependencies]
 bs58 = { workspace = true }
 dialog-corpus = { workspace = true }
+dialog-notation = { workspace = true }
+dialog-query = { workspace = true }
 custom-elements = { workspace = true }
 js-sys = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tonk-host = { workspace = true }
-tonk-notation = { workspace = true }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = [

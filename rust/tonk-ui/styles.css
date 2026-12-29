@@ -1430,30 +1430,10 @@ tonk-notation .tonk-notation-error {
     color: var(--tonk-code-fg-muted);
 }
 
-/* Listed view — each result is a `notation-record`; every row
-   (head, field, value line) is its own block so lines stay
-   independently selectable. Rows are plain blocks with inline
-   children — not flex — so a selection copied out of the result
-   reads as one line per row. Indentation is a literal-space
-   `.notation-indent` span the renderer prepends, not CSS padding,
-   so the copied text keeps its structure when pasted elsewhere. */
+/* Listed view — each result is a `notation-record`: the row as the
+   notation it is, drawn by `<tonk-notation>`. */
 .notation-record + .notation-record {
     margin-block-start: var(--wa-space-s);
-}
-.notation-row {
-    user-select: text;
-}
-/* Field/value rows wrap on overflow rather than truncating, so a
-   long value stays fully visible and fully copyable. */
-.notation-field,
-.notation-value-line {
-    overflow-wrap: anywhere;
-}
-/* The indent prefix carries real spaces; `pre` keeps them from
-   collapsing so each row's content starts at a consistent column,
-   on screen and in copied text. */
-.notation-indent {
-    white-space: pre;
 }
 
 /* A `<wa-tree-item>`'s `label` part is a flex item; its default

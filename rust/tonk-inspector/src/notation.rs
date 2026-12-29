@@ -1,49 +1,45 @@
-//! Building the asserted-notation documents the inspector's elements
-//! evaluate — pure text assembly, no DOM, so it compiles and tests on
-//! every target while the elements that submit it stay wasm-only.
+//! The documents the inspector's elements evaluate, and what they read of
+//! one before they do: text alone, no DOM, so it compiles and tests on every
+//! target while the elements that submit it stay wasm-only.
 
-/// The notation document one create evaluates: the `notebook/named`
-/// assertion plus the draft's blocks, in a single commit.
+use dialog_notation::{Syntax, parse_document};
+
+use crate::blocks::{insert_notation, quote};
+
+/// The notation document one create evaluates: the notebook's title plus the
+/// draft's blocks, in a single commit.
 ///
-/// Ported verbatim from the worker's retired `CreateNotebook` provider
-/// (`create_notebook_inner`), whose two-phase evaluate this collapses
-/// into one atomic document. The title is data, and goes in as a quoted
-/// scalar so a colon or a quote in a notebook's name cannot change the
-/// document's shape.
+/// The title is data, and goes in as a quoted text so nothing in a
+/// notebook's name can change the document's shape.
 pub fn create_notation(entity: &str, title: &str, body: &str) -> Result<String, String> {
-    let title = serde_json::to_string(title).map_err(|e| format!("unquotable title: {e}"))?;
-    let mut document = format!("notebook/named!:\n  this: {entity}\n  title: {title}\n\n");
-
     // Carry the draft's body over, and always leave at least one block.
     //
     // Everything under the heading is content the author already typed,
     // so the notebook they land in has to open with it — otherwise
     // naming a draft silently discards the writing that prompted the
     // name. A title-only create has no body at all, and a notebook with
-    // no block does not satisfy `tonk:notebook` (which requires one), so
-    // the page you land on would report a missing attribute instead of
-    // rendering. An empty first block is also just what a new document
-    // is: somewhere to start typing.
+    // no block has nowhere to start typing.
     let mut blocks = draft_blocks(body);
     if blocks.is_empty() {
         blocks.push(String::new());
     }
-    // Written back to front and chained forward by `next`, the shape the
-    // library's position rules expect: a variable must be bound by an
-    // earlier assertion than the one naming it.
-    for (index, source) in blocks.iter().enumerate().rev() {
-        document.push_str("block/insert!:\n");
-        document.push_str(&format!("  this: ?b{index}\n"));
-        document.push_str(&format!("  notebook: {entity}\n"));
-        document.push_str(&format!("  source: {}\n", yaml_block_scalar(source)));
-        if index + 1 < blocks.len() {
-            document.push_str(&format!("  next: ?b{}\n", index + 1));
-        } else {
-            document.push_str("  next: case:none\n");
-        }
-        document.push_str("  prev: tonk:notebook/edge\n\n");
-    }
-    Ok(document)
+    let inserts = insert_notation(entity, &vec![None; blocks.len()], &blocks)
+        .ok_or_else(|| format!("{entity} is no entity a notebook can have"))?;
+    let title = quote(title);
+    Ok(format!(
+        "(assert ({entity} :notebook/title {title}))\n\n{inserts}"
+    ))
+}
+
+/// Whether `text` is sound notation that writes: anything but a `select`,
+/// which alone has no effect. One that does not read yet writes nothing.
+pub(crate) fn writes(text: &str) -> bool {
+    let parsed = parse_document(text);
+    parsed.diagnostics.is_empty()
+        && parsed.trees.iter().any(|form| match form {
+            Syntax::Application(word, _) => **word != Syntax::Reference("select".into()),
+            _ => true,
+        })
 }
 
 /// The draft's blocks, heading and all.
@@ -63,18 +59,6 @@ fn draft_blocks(body: &str) -> Vec<String> {
         .collect()
 }
 
-/// A source as a YAML block scalar, so markdown with newlines, colons
-/// and backticks survives without escaping.
-fn yaml_block_scalar(source: &str) -> String {
-    let mut out = String::from("|-\n");
-    for line in source.lines() {
-        out.push_str("    ");
-        out.push_str(line);
-        out.push('\n');
-    }
-    out.trim_end().to_owned()
-}
-
 #[cfg(test)]
 mod create_notation_tests {
     use super::*;
@@ -92,46 +76,41 @@ mod create_notation_tests {
     }
 
     #[test]
-    fn it_quotes_a_yaml_hostile_title_as_data() {
-        let notation = create_notation("notebook:n1", "a: [b] \"c\"", "").unwrap();
+    fn it_quotes_a_title_as_data() {
+        let notation = create_notation("notebook:n1", "a\")) (b \\", "").unwrap();
         assert!(
-            notation.contains("  title: \"a: [b] \\\"c\\\"\""),
-            "the title rides as a JSON-quoted scalar: {notation}",
+            notation.starts_with(r#"(assert (notebook:n1 :notebook/title "a\")) (b \\"))"#),
+            "{notation}",
         );
+        assert_eq!(parse_document(&notation).trees.len(), 2, "{notation}");
     }
 
     #[test]
-    fn it_chains_blocks_back_to_front_and_seeds_one_for_an_empty_draft() {
+    fn it_inserts_every_block_and_seeds_one_for_an_empty_draft() {
         let notation = create_notation("notebook:n1", "T", "one\n\ntwo").unwrap();
-        let first = notation
-            .find("this: ?b1")
-            .expect("last block asserted first");
-        let second = notation
-            .find("this: ?b0")
-            .expect("first block asserted after");
-        assert!(
-            first < second,
-            "back to front, so `next` names a bound variable"
-        );
-        assert!(
-            notation.contains("next: ?b1"),
-            "the first block chains forward"
-        );
-        assert!(
-            notation.contains("next: case:none"),
-            "the tail ends the chain"
-        );
+        assert_eq!(parse_document(&notation).trees.len(), 3, "{notation}");
+        assert_eq!(notation.matches(":next case:none").count(), 1);
 
         let empty = create_notation("notebook:n1", "T", "").unwrap();
         assert_eq!(
-            empty.matches("block/insert!:").count(),
+            empty.matches(":block/insert!").count(),
             1,
             "a title-only create still seeds one (empty) block",
         );
     }
 
     #[test]
-    fn it_indents_a_block_source_as_a_yaml_block_scalar() {
-        assert_eq!(yaml_block_scalar("a: b\n`c`"), "|-\n    a: b\n    `c`");
+    fn it_tells_what_writes_from_what_only_reads() {
+        assert!(!writes("; Every one.\n(select (?t :todo/title ?title))"));
+        for text in [
+            r#"(assert (todo:1 :todo/title "Buy milk"))"#,
+            "(concept :todo/title :the app.todo/title :as text)",
+            r#"(:todo/add! {:title "Buy milk"})"#,
+            "(select (?t :todo/title ?x))\n(retract (todo:1 :todo/title \"a\"))",
+        ] {
+            assert!(writes(text), "{text}");
+        }
+        assert!(!writes("(assert (todo:1 :todo/title"), "half typed");
+        assert!(!writes(""));
     }
 }

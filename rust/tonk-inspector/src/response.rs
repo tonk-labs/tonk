@@ -5,10 +5,7 @@
 //! importing `tonk_worker::EvaluateResponse` / `tonk_evaluator::*`, which would
 //! link the whole query engine — the very thing the sealed guest avoids. The
 //! field shapes match the worker's wire contract
-//! (`tonk-worker/src/router/evaluate.rs`, `tonk-evaluator/src/evaluate.rs`); a
-//! drift there must be mirrored here.
-
-use std::collections::BTreeMap;
+//! (`tonk-worker/src/router/evaluate.rs`); a drift there must be mirrored here.
 
 use serde::Deserialize;
 
@@ -27,6 +24,34 @@ pub struct EvaluateResponse {
     /// Per-source-expression query matches after the commit.
     #[serde(default)]
     pub matches_after: Vec<QueryMatchBlock>,
+    /// What there is to say of a document that was accepted: a view it saved
+    /// that another keeps out of force, a command no rule reads.
+    #[serde(default)]
+    pub diagnostics: Vec<Said>,
+}
+
+/// Something said of the document, or of one form of it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Said {
+    /// What is said.
+    pub message: String,
+    /// Where in the document, counted as an editor counts, from 0.
+    #[serde(default)]
+    pub range: Option<Range>,
+}
+
+/// A stretch of the document. Only where it starts is shown.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Range {
+    /// Its first character.
+    pub start: Position,
+}
+
+/// A place in the document.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Position {
+    /// The line, from 0.
+    pub line: u32,
 }
 
 /// A branch revision. Only the `tree` reference is rendered (a short badge).
@@ -45,25 +70,26 @@ pub struct Revision {
     pub tree: serde_json::Value,
 }
 
-/// Matches for one source-expression query.
+/// What one form of the document answers, or wrote.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct QueryMatchBlock {
-    /// Display label for the source expression (`person ?alice:` → `"person"`).
+    /// What it is of: the relation a select begins with, `todo/title`.
     pub label: String,
-    /// One entry per matched entity.
+    /// Its rows.
+    #[serde(default)]
     pub results: Vec<QueryResult>,
+    /// Why it has no answer, where the others have one.
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
-/// One match — an entity plus its bound field values.
+/// One row.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct QueryResult {
-    /// Canonical entity URI for the match.
-    pub this: String,
-    /// Field name → bound value.
-    pub fields: BTreeMap<String, serde_json::Value>,
-    /// Asserted through a transient concept (a command): present in the
-    /// response but never written to the branch, so it cannot be
-    /// re-read from the store and has to be drawn from `fields`.
+    /// The row as notation: `(todo:1 :todo/title "Milk")`.
+    pub text: String,
+    /// A command: in the response but never written to the branch, so it
+    /// cannot be re-read from the store and has to be drawn from `text`.
     #[serde(default)]
     pub transient: bool,
 }
