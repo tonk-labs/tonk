@@ -567,12 +567,12 @@ mod tests {
             matches!(error, AuthoringError::BadMethodKey { .. }),
             "{error:?}"
         );
-        let upper = texts(&[("Start", "0")]);
+        let spaced = texts(&[("start at", "0")]);
         let error = check_element(
             "tally-widget",
             "A tally",
             &Texts {
-                attributes: &upper,
+                attributes: &spaced,
                 ..whole
             },
         );
