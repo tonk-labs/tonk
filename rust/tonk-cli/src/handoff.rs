@@ -153,7 +153,8 @@ pub async fn record_connection(site: &TonkSite) -> Result<eval::Outcome, eval::E
     eval::run_against_site(
         site,
         eval::Source::Inline(
-            "agent-connection!:\n  this: id:tonk:agent-connection\n  status: \"Agent connection confirmed\"\n".into(),
+            "(assert (id:tonk:agent-connection :agent-connection/status \"Agent connection confirmed\"))"
+                .into(),
         ),
         eval::Options::default(),
     )

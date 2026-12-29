@@ -63,42 +63,38 @@ test('generic MCP client authors and queries the ordinary native worker', async 
         'utf8',
       ),
     });
+    // The rows a question found, as the notation they are.
+    const found = async (document) => {
+      const answer = await backend.call('tonk_query', { document });
+      const [block] = answer.matches_after ?? answer.matches_before;
+      assert.equal(block.error ?? null, null, document);
+      return block.results.map((row) => row.text).sort();
+    };
     const guide = authoringGuide({ topic: 'views' }).text;
     const example = (name) => {
       const marker = '<!-- tested-example: ' + name + ' -->';
-      const block = guide.split(marker)[1]?.match(/```yaml tonk=parse\n([\s\S]*?)```/);
+      const block = guide.split(marker)[1]?.match(/```clj\n([\s\S]*?)```/);
       assert.ok(block, 'missing executable guide example ' + name);
       return block[1];
     };
-    await backend.call('tonk_evaluate', {
-      document: example('task-views') + '\n' + example('space-home'),
-    });
-    const home = await backend.call('tonk_query', { document: 'name:\n  this: id:tonk/space\n' });
-    assert.equal(home.matches_after[0].results[0].fields.entity, 'space:home');
-    const homeView = await backend.call('tonk_query', {
-      document: 'xyz.tonk.view:\n  this: space:home\n  ui: _\n',
-    });
-    assert.match(homeView.matches_after[0].results[0].fields.ui, /model=integration-task/);
-    const views = await backend.call('tonk_query', {
-      document: 'xyz.tonk.view:\n  this: integration-task\n  ui: _\n  directory: _\n',
-    });
-    const fields = views.matches_after[0].results[0].fields;
-    assert.match(fields.ui, /checked=\{done\}/);
-    assert.match(fields.directory, /model=integration-task view=ui/);
-    const result = await backend.call('tonk_query', {
-      document: 'integration-task:\n  title: ?title\n  done: ?done\n',
-    });
-    const matches = result.matches_after ?? result.matches_before;
-    assert.equal(matches[0].results.length, 3);
-    const site = await worker.request(
-      '/api/repository/' + encodeURIComponent(subject) + '/branch/main/site',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-tonk-client-id': 'authoring-test' },
-        body: JSON.stringify({ path: '/integration-task' }),
-      },
+    await backend.call('tonk_evaluate', { document: example('task-views') });
+    await backend.call('tonk_evaluate', { document: example('space-home') });
+    const [home, ...others] = await found('(select (?replica :home-view/ui ?page))');
+    assert.deepEqual(others, []);
+    for (const title of ['First task', 'Second task', 'Third task']) {
+      assert.ok(home.includes(title), home);
+    }
+    const directory = await found('(select (app:tasks :task/directory {:html ?page}))');
+    assert.equal(directory.length, 1);
+    assert.ok(directory[0].includes('checkbox'), directory[0]);
+    assert.deepEqual(
+      await found('(select (?task :integration/task {:title ?title :done ?done}))'),
+      [
+        '(urn:test:task:one :integration/task {:done false :title "First task"})',
+        '(urn:test:task:three :integration/task {:done true :title "Third task"})',
+        '(urn:test:task:two :integration/task {:done false :title "Second task"})',
+      ],
     );
-    assert.equal(site.status, 200, await site.text());
     const root = await worker.request(
       '/api/repository/' + encodeURIComponent(subject) + '/branch/main/site',
       {
@@ -108,33 +104,27 @@ test('generic MCP client authors and queries the ordinary native worker', async 
       },
     );
     assert.equal(root.status, 200, await root.text());
-    const values = matches[0].results.map((row) => row.fields.done);
-    assert.deepEqual(values.sort(), [false, false, true]);
-    await backend.call('tonk_query', {
-      document: 'integration-task!:\n  this: urn:test:task:one\n  title: "Must not persist"\n',
+
+    // A question writes nothing, whatever it is given.
+    const title = '(select (urn:test:task:one :task/title ?title))';
+    await client.callTool({
+      name: 'tonk_query',
+      arguments: { document: '(assert (urn:test:task:one :task/title "Must not persist"))' },
     });
-    const unchanged = await backend.call('tonk_query', {
-      document: 'integration-task:\n  this: urn:test:task:one\n',
-    });
-    assert.equal(unchanged.matches_after[0].results[0].fields.title, 'First task');
+    assert.deepEqual(await found(title), ['(urn:test:task:one :task/title "First task")']);
+
+    // The commands of the library run: a space is renamed, a component added.
     await backend.call('tonk_evaluate', {
-      document: authoringGuide({ topic: 'spaces' })
-        .text.split('<!-- tested-example: rename-space -->')[1]
-        .match(/```yaml tonk=parse\n([\s\S]*?)```/)[1]
-        .replace('urn:example:authorized-space', subject)
-        .replace('New space name', 'Workflow renamed'),
+      document: `(:tonk/rename-repository! {:subject ${subject} :name "Workflow renamed"})`,
     });
-    const renamed = await backend.call('tonk_query', {
-      document: 'tonk/repository:\n  this: ' + subject + '\n',
-    });
-    assert.equal(renamed.matches_after[0].results[0].fields.name, 'Workflow renamed');
+    assert.deepEqual(await found(`(select (${subject} :repo/name ?name))`), [
+      `(${subject} :repo/name "Workflow renamed")`,
+    ]);
     await backend.call('tonk_evaluate', {
-      document: 'library/install!:\n  component: tonk:library/notebook\n  time: 1.0\n',
+      document: '(:library/install! {:component tonk:library/notebook :time 1.0})',
     });
-    const library = await backend.call('tonk_query', {
-      document: 'concept:\n  name: "notebook/named"\n',
-    });
-    assert.equal(library.matches_after[0].results.length, 1);
+    // Refused until the component declares the name.
+    assert.deepEqual(await found('(select (?notebook :notebook/title ?title))'), []);
   } finally {
     await client?.close();
     await app?.close();

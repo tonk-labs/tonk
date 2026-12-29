@@ -873,10 +873,19 @@ async fn app_stylesheet_css() -> Option<String> {
     let document = window()?.document()?;
 
     // Top document: Tonk's own page sheets (gooey's in-browser system,
-    // marked `data-tonk-guest-css`) in document order, then `<link
-    // rel=stylesheet href=/styles-*.css>`.
-    let mut guest_css = String::new();
-    if let Ok(links) = document.query_selector_all("link[rel=stylesheet][data-tonk-guest-css]") {
+    // marked `data-tonk-guest-css`), then `<link rel=stylesheet
+    // href=/styles-*.css>`, then the library views' (`data-tonk-view-css`),
+    // each kind in document order.
+    let kinds = [
+        "link[rel=stylesheet][data-tonk-guest-css]",
+        "link[rel=stylesheet][href*='/styles-'], link[rel=stylesheet][href$='styles.css']",
+        "link[rel=stylesheet][data-tonk-view-css]",
+    ];
+    let mut css = String::new();
+    for kind in kinds {
+        let Ok(links) = document.query_selector_all(kind) else {
+            continue;
+        };
         for i in 0..links.length() {
             let Some(href) = links
                 .item(i)
@@ -886,27 +895,13 @@ async fn app_stylesheet_css() -> Option<String> {
                 continue;
             };
             if let Ok(text) = fetch_text(&href).await {
-                guest_css.push_str(&text);
-                guest_css.push('\n');
+                css.push_str(&text);
+                css.push('\n');
             }
         }
     }
-    if let Ok(links) = document.query_selector_all("link[rel=stylesheet]") {
-        for i in 0..links.length() {
-            let Some(node) = links.item(i) else { continue };
-            let Ok(el) = node.dyn_into::<Element>() else {
-                continue;
-            };
-            if let Some(href) = el.get_attribute("href")
-                && (href.contains("/styles-") || href.ends_with("styles.css"))
-            {
-                let app = fetch_text(&href).await.ok()?;
-                return Some(guest_css + &app);
-            }
-        }
-    }
-    if !guest_css.is_empty() {
-        return Some(guest_css);
+    if !css.is_empty() {
+        return Some(css);
     }
 
     // A guest bringing up a nested guest: its injected app CSS is inline.

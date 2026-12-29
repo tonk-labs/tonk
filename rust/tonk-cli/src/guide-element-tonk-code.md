@@ -5,39 +5,30 @@ as a custom element. Language packs load on demand.
 
 ## Using it in a view
 
-Seed the buffer with the `value` attribute (or its text) and persist
-edits by firing a command on `change`:
+The host provides `tonk-code`. The converted space library calls its
+editor `code-editor`. Use the element installed on your page.
 
-```html
-<tonk-code
-  language="yaml"
-  value={source}
-  on:snippet-change=snippet/edit
-  placeholder="Type here…"></tonk-code>
+```clj
+(concept :snippet/source :the demo.snippet/source :as text)
+(concept :snippet/edit :the demo.snippet/edit :as {:subject entity :source text})
+(rule (_ :snippet/edit! {:subject ?snippet :source ?source})
+  (assert (?snippet :snippet/source ?source)))
+(view/html (?snippet :snippet/editor
+            [:tonk-code {:language "sql" :value ?source
+                         :placeholder "Type here…"
+                         :onchange (:snippet/edit! {:subject ?snippet :source .detail.value})}])
+  (?snippet :snippet/source ?source))
 ```
 
-The `change` event's `event.detail.value` is the new document text.
-Declare how it fills your command, and write it back onto the entity
-with a rule:
-
-```yaml
-event!: &on/snippet-change
-  type: "change"
-  where:
-    subject: "{this}"
-    source: ".detail.value"
-```
-
-The command (`snippet/edit`) declares exactly `subject` (an `entity`)
-and `source` (`text`); see `tonk help events`. (`value` is also a live property:
-`el.value` round-trips the document.)
+The handler takes the snippet from the row and the new text from the
+change event. The rule writes the text on that snippet.
 
 ## Attributes
 
 | Name | Meaning |
 |------|---------|
 | `value` | Initial document; round-trips on the `value` property. |
-| `language` | Language id (e.g. `yaml`, `sql`); resolves a lazily-loaded pack. A missing pack falls back to plain text. |
+| `language` | Language id (e.g. `javascript`, `sql`); resolves a lazily-loaded pack. A missing pack falls back to plain text. |
 | `source` | Document URI used for LSP attachment. Without it the editor remains standalone. |
 | `readonly` | Presence locks the editor (selection/copy still work). |
 | `placeholder` | Ghost text shown while empty. |
