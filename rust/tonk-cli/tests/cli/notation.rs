@@ -613,15 +613,27 @@ mod when_serving_the_guide {
         assert!(
             guide::topic("glossary")
                 .unwrap()
-                .contains("content-addressed")
+                .contains("A **fact** relates")
         );
-        assert!(guide::topic("notation").unwrap().contains("attribute!"));
+        assert!(
+            guide::topic("notation")
+                .unwrap()
+                .contains("(concept :task/title")
+        );
         assert!(guide::topic("spaces").unwrap().contains("TONK_SPACE"));
         assert!(guide::topic("tutorial").unwrap().contains("tonk assert"));
         assert!(guide::topic("sync").unwrap().contains("upstream"));
-        assert!(guide::topic("views").unwrap().contains("tonk:view"));
-        assert!(guide::topic("events").unwrap().contains("rule!"));
-        assert!(guide::topic("routes").unwrap().contains("route!"));
+        assert!(guide::topic("views").unwrap().contains("(view/html"));
+        assert!(
+            guide::topic("events")
+                .unwrap()
+                .contains("(rule (_ :counter/increment!")
+        );
+        assert!(
+            guide::topic("routes")
+                .unwrap()
+                .contains(":route/path \"/notes\"")
+        );
         assert!(guide::topic("bogus").is_none());
     }
 

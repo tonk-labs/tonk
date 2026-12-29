@@ -42,33 +42,23 @@ other dynamic assert flags.
 
 ## Build a new model when the task needs one
 
-1. Use the schema from `tonk show` to reuse existing concepts where possible.
-2. Define a concept with `tonk concept add <name> --field
-   <field>:<type>:<cardinality>`. The concept is immediately usable.
-3. Create or update facts with `tonk assert`; read them with `tonk query`; use
-   `tonk retract` to invalidate a field or instance.
-4. Add a view with `tonk view add`. A first detail or directory view
-   automatically becomes the home when none is set. Use `--home` to install a
-   view and replace the home atomically, or `tonk space home` to repoint it
-   later. Check the result headlessly with `tonk render`.
-5. Use `tonk eval` for rules, effects, joins, or multi-statement documents the
-   convenient verbs cannot express. On a raw first build,
-   `tonk eval interactive.notation --home todo` installs the document and
-   replaces the home in one transaction.
-6. Copy a space invitation from Tonk and run `tonk join <invite-link>`.
-   The same command works for people and agents, without browser approval.
+Use `tonk show` to look for a suitable relation first. In a practice space,
+save this as `tasks.clj` and run `tonk eval --dry-run tasks.clj` to inspect it.
+Run `tonk eval tasks.clj` once when ready to write.
 
-Every notation-building write accepts `--notation` to print the document it
-would evaluate. A committing write syncs automatically unless `--no-sync` is
-set; `--dry-run` evaluates and plans but drops the transaction.
-
-The shortest schema-to-visible-directory workflow is:
-
-```text
-tonk concept add todo --field title:text:one
-tonk assert todo --title "Write the guide"
-tonk view add todo --kind directory --template-file todo.html --home
-tonk render todo
+```clj
+(concept :task/title :the demo.task/title :as text)
+(assert (task:guide :task/title "Write the guide"))
+(view/html (?task :task/line [:li ?title])
+  (?task :task/title ?title))
+(view/html (app:tasks :task/list [:ul ... (distinct ?line)])
+  (?task :task/line {:html ?line}))
+(select (app:tasks :task/list ?list))
 ```
 
-`--home` replaces the prior home with `todo`; it does not append to it.
+Look for the title in the returned list. The list groups identical lines.
+To distinguish tasks with the same title, include each task's identity in
+the line. See `tonk help events` for a button that does this. Check the page
+in the host before replacing any existing home. See `tonk help routes`.
+
+Use `tonk join <invite-link>` to join another space. Treat the link as a secret.

@@ -130,11 +130,11 @@ A relation with invariants. The bare relation is a `domain/name` pair naming a k
 
 ### Concept
 
-A composition of [attribute]s sharing an entity: the shape of a thing, described by its relations. A concept is a lens, not a container. Querying one composes matching [fact]s into a [conclusion]; asserting one decomposes into the individual facts. Schema on read: facts exist whether or not a concept describes them, and many concepts may describe the same entity. A concept's identity is the set of attributes it requires, not the names it gives them.
+A name for a relation with a declared value type. A record can hold several named members. Use a [rule] to derive a record from separate facts about an entity.
 
 ### Conclusion
 
-A [concept] realized: one entity's matching [fact]s assembled into the shape the concept describes. Conclusions are what queries return and what views render. They are derived, never stored.
+An answer obtained from facts and rules. Its shape depends on the question.
 
 ### Rule
 
@@ -146,7 +146,7 @@ Says what is *implied*. A deductive rule defines a relation in terms of other re
 
 #### Inductive rule
 
-Says what *happens*. An inductive rule has a head and a body, and at least one premise of the body reads a transient concept. That premise is the trigger: the rule fires once, at commit, when the trigger appears, and its head asserts or retracts durable facts. Use it for anything that is a consequence of an event: a counter incremented, a record created. If a rule has no trigger, it was a deduction wearing the wrong clothes.
+Says what happens when a command arrives and the other conditions hold. Its effects can assert or retract facts. For example, a click can increment a stored count.
 
 ### Subscription
 
@@ -156,11 +156,11 @@ A query that stays asked. A subscription is a query held open against a [branch]
 
 ### View
 
-How a model is shown. A view is a set of templates keyed by facet (`ui`, `directory`, `label`, `title`), attached to the concept it presents. A view is not a page; it is a rendering of facts, driven by a [subscription], so it re-renders when the facts change and does nothing otherwise.
+A rule that derives markup. `view/html` checks the markup and gives the view a relation whose value contains `:html`. A [subscription] can follow the result.
 
 ### Command
 
-A request that something be done. A command is a transient [concept]: asserted into the [overlay], consumed once, by a worker handler or as the trigger of an [inductive rule], and swept before the durable commit. Its outcome, if any, is recorded as ordinary facts. Commands are how events enter the system; facts are what remains of them.
+A request for action. A command invocation sends a record through the command channel. Its name ends in `!`. A worker or an [inductive rule] can respond to it.
 
 ### Route
 
