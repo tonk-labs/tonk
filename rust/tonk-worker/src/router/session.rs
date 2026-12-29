@@ -513,7 +513,7 @@ async fn stamp_site_on(
     // branch the segment names, read by the same Level 0 grammar the service
     // worker routes by, so the chrome never re-parses `{branch}@{label}:{id}`
     // out of the raw `{id}` capture (which carries all three).
-    if profile && let Some((space_repo, space_branch)) = space_target(&percent_decode(path)) {
+    if profile && let Some((space_repo, space_branch)) = space_target(path) {
         // A branch the space lacks is reported, not made: the chrome offers
         // to make it (`space/create-branch`). The state rides the same
         // replace-on-restamp as the rest of the site, so a restamp after the

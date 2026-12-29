@@ -1,12 +1,6 @@
 /* The styles of the views in profile-views.clj, taken out of tonk's profile.yaml
    at 1d7b904, for the app to load once. */
 
-/* :tonk/space style look, profile.yaml 359 */
-/* INCLUDE ./gooey/tonk-look.css: that file, as it is */
-
-/* :tonk/space style hub, profile.yaml 359 */
-/* INCLUDE ./gooey/in-browser/hub.css: that file, as it is */
-
 /* :tonk/space style ui, profile.yaml 359 */
 /* The hub chrome: the space directory at `/` and the /settings route.
    Both views render it (logo, column, two-cell bar, account view,
