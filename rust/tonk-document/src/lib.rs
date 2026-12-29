@@ -11,6 +11,7 @@ pub mod names;
 mod policy;
 mod preview;
 mod report;
+mod view;
 
 use std::collections::BTreeSet;
 use std::pin::pin;
@@ -31,6 +32,7 @@ use futures_util::StreamExt as _;
 
 pub use policy::policies;
 pub use tonk_worker_api::{Commits, Match, Place, Range, Row, Said, Severity};
+pub use view::{Ask, Frame, Missing, Ops, View};
 
 /// How often a commit is made again when another writer moved the branch.
 const ATTEMPTS: usize = 5;
@@ -86,6 +88,8 @@ impl Store for Stack {
 /// A sound document, checked by what a branch declared.
 pub struct Document {
     text: String,
+    /// Whether `text` only shows it: it was given as a tree.
+    sent: bool,
     /// The head it was checked on.
     head: Option<Revision>,
     /// The forms as written.
@@ -182,12 +186,71 @@ impl Document {
         }
         Ok(Document {
             text: text.into(),
+            sent: false,
             head,
             forms: parsed.trees,
             written: parsed.written,
             analyzer,
             checked,
         })
+    }
+
+    /// The command `send`, checked by what `store` declares. It is checked as
+    /// the tree it is: what a person typed is a value in it, never text read
+    /// again.
+    pub async fn send<'a, S, E>(store: &'a S, send: Syntax, env: &E) -> Result<Document, Failed>
+    where
+        S: Store + Read<E>,
+        &'a S: Into<StoredRules<'a>>,
+        E: Reader,
+    {
+        let head = store.head();
+        let failed = |error: &dyn std::fmt::Display| Failed::Branch(error.to_string());
+        let analyzer = Analyzer::new().map_err(|error| failed(&error))?;
+        let mut analyzer = analyzer.with_policies(policies());
+        // A check of a tree looks no name up, so the command's concept is
+        // read first, off a send of it that says nothing.
+        if let Syntax::Application(command, _) = &send {
+            let named = check_on(&analyzer, store, &format!("({command} {{}})"), env).await;
+            let named = named.map_err(|error| failed(&error))?;
+            for taken in named.taken() {
+                let claimed = check_on(&analyzer, store, &taken.claim, env).await;
+                analyzer.applied(&claimed.map_err(|error| failed(&error))?);
+            }
+        }
+        let checked = check_trees(&analyzer, store, vec![send.clone()], env).await;
+        let checked = checked.map_err(|error| failed(&error))?;
+        let text = send.to_string();
+        let written = Written::default();
+        let refusals = checked.refusals();
+        let refused: Vec<Said> = refusals
+            .map(|refused| report::said(&text, &written, refused))
+            .collect();
+        if !refused.is_empty() {
+            return Err(Failed::Refused(refused));
+        }
+        Ok(Document {
+            text,
+            sent: true,
+            head,
+            forms: vec![send],
+            written,
+            analyzer,
+            checked,
+        })
+    }
+
+    /// It, checked again by what `store` declares now.
+    async fn again<'a, S, E>(&self, store: &'a S, env: &E) -> Result<Document, Failed>
+    where
+        S: Store + Read<E>,
+        &'a S: Into<StoredRules<'a>>,
+        E: Reader,
+    {
+        match (self.sent, self.forms.as_slice()) {
+            (true, [send]) => Document::send(store, send.clone(), env).await,
+            _ => Document::check(store, &self.text, env).await,
+        }
     }
 
     /// Whether applying it writes anything: it holds more than questions.
@@ -287,7 +350,7 @@ impl Document {
         loop {
             attempt += 1;
             if stack.head() != self.head {
-                self = Document::check(stack, &self.text, env).await?;
+                self = self.again(stack, env).await?;
             }
             let before = self.ask(stack, env).await;
             let retractions = Retractions::new();

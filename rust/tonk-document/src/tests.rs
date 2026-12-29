@@ -5,6 +5,8 @@ use dialog_notation::apply::{Did, Writer};
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
 use dialog_repository::{Stack, StackEnv};
 
+mod views;
+
 use crate::{Committed, Document, Failed, Match, Said, Severity, Store, Stored};
 
 #[cfg(target_arch = "wasm32")]

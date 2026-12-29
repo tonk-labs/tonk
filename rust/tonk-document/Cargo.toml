@@ -10,15 +10,17 @@ edition.workspace = true
 dialog-capability = { workspace = true }
 dialog-common = { workspace = true }
 dialog-corpus = { workspace = true }
-dialog-html = { workspace = true }
+dialog-html = { workspace = true, features = ["wire"] }
 dialog-notation = { workspace = true, features = ["repository"] }
 dialog-query = { workspace = true }
 dialog-repository = { workspace = true }
 futures-util = { workspace = true }
+serde = { workspace = true }
 thiserror = { workspace = true }
 tonk-worker-api = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 tonk-library = { workspace = true }
 dialog-common = { workspace = true, features = ["helpers"] }
 dialog-peer = { workspace = true, features = ["helpers"] }

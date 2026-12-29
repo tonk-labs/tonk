@@ -88,6 +88,30 @@ pub async fn concepts<S: Read<E>, E: Reader>(
     Ok(names)
 }
 
+/// Whether `store` holds a concept of `relation`, `app.todo/title`, whatever
+/// it is called there.
+pub async fn declares<S: Read<E>, E: Reader>(
+    store: &S,
+    relation: &str,
+    env: &E,
+) -> Result<bool, EvaluationError> {
+    let (Ok(value), Ok(memory), Ok(of)) = (
+        CONCEPT.parse::<Relation>(),
+        MEMORY.parse::<Entity>(),
+        format!("{relation}:").parse::<Entity>(),
+    ) else {
+        return Ok(false);
+    };
+    let held = AttributeQueryAll::new(
+        Term::from(value),
+        Term::from(of),
+        Term::var("is"),
+        Term::var("cause"),
+    )
+    .with_layer(Term::from(memory));
+    Ok(!store.read(held, &[], env).await?.rows.is_empty())
+}
+
 /// The concept `text` writes.
 fn read(text: &str) -> Option<Claim> {
     Claim::read(parse(text).ok()?.first()?).ok()
