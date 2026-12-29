@@ -4,8 +4,10 @@
 //!
 //! [`Document::check`] reads and checks the text. [`Document::ask`] answers
 //! what it asks and writes nothing. [`Document::commit`] writes it whole, in
-//! one commit through the branch's stack.
+//! one commit through the branch's stack; [`Document::commit_once`] writes it
+//! on the head it was checked on or not at all.
 
+pub mod names;
 mod preview;
 mod report;
 
@@ -16,12 +18,9 @@ use dialog_notation::store::Read;
 use dialog_notation::{
     Analyzer, Checked, StoredRules, Syntax, Written, answer, check_on, not_in_force, parse_document,
 };
-use dialog_query::concept::descriptor::ConceptStatement;
-use dialog_repository::{
-    CommitError, InvocationReport, PublishError, Retractions, Stack, StackEnv,
-};
+use dialog_repository::{Branch, CommitError, Effect, PublishError, Retractions, Stack, StackEnv};
 
-pub use report::{Block, Commits, Place, Range, Row, Said, Severity};
+pub use tonk_worker_api::{Commits, Match, Place, Range, Row, Said, Severity};
 
 /// How often a commit is made again when another writer moved the branch.
 const ATTEMPTS: usize = 5;
@@ -37,14 +36,48 @@ pub enum Failed {
     /// was written.
     #[error("the document sends the command {0}")]
     Command(String),
+    /// Another writer moved the branch since the document was checked;
+    /// nothing of it was written.
+    #[error("the branch moved since the document was checked")]
+    Moved,
     /// The branch could not be read or written.
     #[error("{0}")]
     Branch(String),
 }
 
+impl From<CommitError> for Failed {
+    fn from(error: CommitError) -> Failed {
+        match error {
+            CommitError::Publish(PublishError::VersionMismatch { .. }) => Failed::Moved,
+            error => Failed::Branch(error.to_string()),
+        }
+    }
+}
+
+/// What a document is checked and answered by: a branch, or the stack over
+/// one.
+pub trait Store {
+    /// The head it stands at.
+    fn head(&self) -> Option<Revision>;
+}
+
+impl Store for Branch {
+    fn head(&self) -> Option<Revision> {
+        self.revision()
+    }
+}
+
+impl Store for Stack {
+    fn head(&self) -> Option<Revision> {
+        self.primary().revision()
+    }
+}
+
 /// A sound document, checked by what a branch declared.
 pub struct Document {
     text: String,
+    /// The head it was checked on.
+    head: Option<Revision>,
     /// The forms as written.
     forms: Vec<Syntax>,
     /// Where each is in the text.
@@ -55,12 +88,14 @@ pub struct Document {
 
 /// What a commit made of a document.
 pub struct Committed {
-    /// What the publish did: the head it left, and the commands it landed.
-    pub report: InvocationReport,
+    /// The head it left.
+    pub revision: Revision,
+    /// What performs the commands it landed, where it landed any.
+    pub effect: Option<Effect>,
     /// Each form, as the branch stood when the document was applied.
-    pub before: Vec<Block>,
+    pub before: Vec<Match>,
     /// Each form, as the document left it.
-    pub after: Vec<Block>,
+    pub after: Vec<Match>,
     /// What there is to say of a document that was accepted: its warnings.
     pub said: Vec<Said>,
     /// How much was written.
@@ -70,7 +105,7 @@ pub struct Committed {
 /// What a document would leave.
 pub struct Preview {
     /// Each form, as it would be answered.
-    pub blocks: Vec<Block>,
+    pub blocks: Vec<Match>,
     /// How much it would write.
     pub commits: Commits,
 }
@@ -79,10 +114,11 @@ impl Document {
     /// `text`, checked by what `store` declares.
     pub async fn check<'a, S, E>(store: &'a S, text: &str, env: &E) -> Result<Document, Failed>
     where
-        S: Read<E>,
+        S: Store + Read<E>,
         &'a S: Into<StoredRules<'a>>,
         E: Reader,
     {
+        let head = store.head();
         let failed = |error: &dyn std::fmt::Display| Failed::Branch(error.to_string());
         let analyzer = Analyzer::new().map_err(|error| failed(&error))?;
         let analyzer = analyzer.with_policies(dialog_html::policies());
@@ -91,13 +127,14 @@ impl Document {
         let parsed = parse_document(text);
         let refused: Vec<Said> = checked
             .refusals()
-            .map(|refused| Said::of(text, &parsed.written, refused))
+            .map(|refused| report::said(text, &parsed.written, refused))
             .collect();
         if !refused.is_empty() {
             return Err(Failed::Refused(refused));
         }
         Ok(Document {
             text: text.into(),
+            head,
             forms: parsed.trees,
             written: parsed.written,
             analyzer,
@@ -121,7 +158,7 @@ impl Document {
 
     /// What it asks, answered from `store` as it stands. A form that would
     /// write has no rows.
-    pub async fn ask<S, E>(&self, store: &S, env: &E) -> Vec<Block>
+    pub async fn ask<S, E>(&self, store: &S, env: &E) -> Vec<Match>
     where
         S: Read<E> + dialog_common::ConditionalSync,
         for<'a> &'a S: Into<Live>,
@@ -136,7 +173,7 @@ impl Document {
         forms
             .map(|(at, form)| {
                 let answered = answers.next_if(|answer| answer.form == at);
-                Block::of(at, form, answered.map(|answer| answer.answered))
+                report::matched(at, form, answered.map(|answer| answer.answered))
             })
             .collect()
     }
@@ -156,7 +193,7 @@ impl Document {
         }
         Ok(Preview {
             blocks,
-            commits: Commits::of(&report),
+            commits: report::commits(&report),
         })
     }
 
@@ -167,7 +204,7 @@ impl Document {
             // Whether the branch holds a rule that reads a command is not
             // known here, as the check knows the document's rules alone.
             .filter(|diagnostic| diagnostic.unread.is_none())
-            .map(|diagnostic| Said::of(&self.text, &self.written, diagnostic))
+            .map(|diagnostic| report::said(&self.text, &self.written, diagnostic))
             .collect()
     }
 
@@ -187,8 +224,8 @@ impl Document {
     /// then too, as that writer may have declared something.
     ///
     /// `tick` goes beside the commands it sends, when it sends any.
-    /// `forbids` says of a command's relation whether no document may send
-    /// it: one that does is [`Failed::Command`].
+    /// `forbids` says of a command's relation whether this document may not
+    /// send it: one that does is [`Failed::Command`].
     pub async fn commit<E>(
         mut self,
         stack: &Stack,
@@ -199,81 +236,104 @@ impl Document {
     where
         E: Reader + StackEnv,
     {
-        let failed = |error: CommitError| Failed::Branch(error.to_string());
-        for attempt in 1.. {
-            let head = revision(stack);
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            if stack.head() != self.head {
+                self = Document::check(stack, &self.text, env).await?;
+            }
             let before = self.ask(stack, env).await;
             let retractions = Retractions::new();
             let (mut transaction, mut report) = self.stage(stack.transaction(), env).await?;
-            let sent: Vec<&ConceptStatement> = report::sent(&report).collect();
-            if let Some(sent) = report::relations(&sent).find(|sent| forbids(sent)) {
+            if let Some(sent) = report::sent(&report).find(|sent| forbids(sent)) {
                 return Err(Failed::Command(sent));
             }
-            if !sent.is_empty() {
+            if report::sent(&report).next().is_some() {
                 transaction = transaction.assert(tick.clone());
             }
-            transaction = transaction.tell(&retractions);
-            let landed = transaction.commit().publish().perform(env).await;
-            let landed = match landed {
-                Err(CommitError::Publish(PublishError::VersionMismatch { .. }))
-                    if attempt < ATTEMPTS =>
-                {
+            let publish = transaction.tell(&retractions).commit().publish();
+            let landed = match publish.perform(env).await.map_err(Failed::from) {
+                Err(Failed::Moved) if attempt < ATTEMPTS => {
                     let refreshed = stack.primary().refresh(env).await;
                     refreshed.map_err(|error| Failed::Branch(error.to_string()))?;
-                    self = Document::check(stack, &self.text, env).await?;
                     continue;
                 }
-                landed => landed.map_err(failed)?,
+                landed => landed?,
             };
             report.told(retractions.take());
-            return Ok(self
-                .committed(stack, (head, before), landed, report, env)
-                .await);
+            let effect = Some(landed.effect()).filter(|effect| !effect.is_empty());
+            let landed = (landed.revision().clone(), effect);
+            return Ok(self.committed(stack, before, landed, report, env).await);
         }
-        unreachable!("the last attempt returns")
     }
 
-    async fn committed<E: Reader>(
+    /// Write it on `branch`, a handle nothing else refreshes, at the head it
+    /// was checked on: [`Failed::Moved`] where another writer moved that. It
+    /// goes outside the branch's stack and so may send no command, which is
+    /// [`Failed::Command`].
+    pub async fn commit_once<E>(self, branch: &Branch, env: &E) -> Result<Committed, Failed>
+    where
+        E: Reader + StackEnv,
+    {
+        if branch.head() != self.head {
+            return Err(Failed::Moved);
+        }
+        let before = self.ask(branch, env).await;
+        let retractions = Retractions::new();
+        let (transaction, mut report) = self.stage(branch.transaction(), env).await?;
+        if let Some(sent) = report::sent(&report).next() {
+            return Err(Failed::Command(sent));
+        }
+        // Published apart: one that loses to another writer fails, and is
+        // not built again.
+        let batch = transaction.tell(&retractions).commit().perform(env);
+        let landed = (batch.await?.publish().perform(env).await?, None);
+        report.told(retractions.take());
+        Ok(self.committed(branch, before, landed, report, env).await)
+    }
+
+    async fn committed<S, E>(
         &self,
-        stack: &Stack,
-        (head, mut before): (Option<Revision>, Vec<Block>),
-        landed: InvocationReport,
+        store: &S,
+        mut before: Vec<Match>,
+        (revision, effect): (Revision, Option<Effect>),
         report: DocumentReport,
         env: &E,
-    ) -> Committed {
-        let mut after = self.ask(stack, env).await;
+    ) -> Committed
+    where
+        S: Read<E> + dialog_common::ConditionalSync,
+        for<'a> &'a S: Into<Live>,
+        E: Reader,
+    {
+        let mut after = self.ask(store, env).await;
         for form in (0..self.forms.len()).filter(|form| !self.asks(*form)) {
             let did = &report.forms[form].did;
             let (was, is) = report::rows(&self.forms[form], did);
             // A document that moved nothing wrote what was there already.
-            let kept = head.as_ref() == Some(landed.revision());
+            let kept = self.head.as_ref() == Some(&revision);
             before[form].results = if kept { is.clone() } else { was };
             after[form].results = is;
         }
         // The document is on the branch: what cannot be read now is not
         // said, and refuses nothing.
-        let shadowed = not_in_force(stack, &self.checked, &report, env).await;
+        let shadowed = not_in_force(store, &self.checked, &report, env).await;
         let shadowed = shadowed.unwrap_or_default();
         let mut said = self.said();
         said.extend(
             (report.diagnostics.iter().chain(&shadowed))
-                .map(|diagnostic| Said::of(&self.text, &self.written, diagnostic)),
+                .map(|diagnostic| report::said(&self.text, &self.written, diagnostic)),
         );
         said.extend(report::untaken(&self.text, &self.written, &report));
         said.sort_by_key(|said| said.form);
         Committed {
-            commits: Commits::of(&report),
-            report: landed,
+            commits: report::commits(&report),
+            revision,
+            effect,
             before,
             after,
             said,
         }
     }
-}
-
-/// The head a document would be applied on.
-pub fn revision(stack: &Stack) -> Option<Revision> {
-    stack.primary().revision()
 }
 
 #[cfg(test)]
