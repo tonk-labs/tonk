@@ -243,6 +243,8 @@ mod native {
             caps.add_arg("--host-resolver-rules=MAP tonk.network 127.0.0.1")?;
             caps.add_arg(&format!("--user-data-dir={}", profile.display()))?;
             caps.accept_insecure_certs(true)?;
+            static ZZ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+            caps.add_arg(&format!("--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 zz{}", ZZ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))?;
             // Every origin the harness serves: a service worker registers
             // only on a secure origin, and Caddy's internal certificate is
             // no more trusted on one than another.

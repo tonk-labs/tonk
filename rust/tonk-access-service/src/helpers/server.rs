@@ -301,7 +301,24 @@ impl AccessServer {
                                     let deployment = deployment.clone();
                                     let registration = registration.clone();
                                     async move {
-                                        handle_request(req, authorizer, shortcuts, deployment, registration).await
+                                        use hyper::body::Body as _;
+                                        use std::io::Write as _;
+                                        let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+                                        let path = req.uri().path().to_owned();
+                                        let head = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+                                        let (method, agent, up, socket) = (req.method().to_string(), head("user-agent"), head("content-length"), live::is_upgrade(&req));
+                                        let who = agent.rsplit(' ').next().unwrap_or_default().to_owned();
+                                        let half = if path.starts_with("/_test") { 0 } else { std::env::var("ZZ_DELAY").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) / 2 };
+                                        let begin = now();
+                                        tokio::time::sleep(std::time::Duration::from_millis(half)).await;
+                                        let answer = handle_request(req, authorizer, shortcuts, deployment, registration).await;
+                                        tokio::time::sleep(std::time::Duration::from_millis(half)).await;
+                                        if let (Ok(log), Ok(answer)) = (std::env::var("ZZ_LOG"), &answer) {
+                                            let said = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+                                            let line = serde_json::json!({ "s": begin, "e": now(), "m": method, "path": path, "who": who, "up": up, "down": answer.body().size_hint().exact(), "status": answer.status().as_u16(), "socket": socket, "cmd": said("UCAN-Command"), "sub": said("UCAN-Subject").chars().rev().take(6).collect::<String>().chars().rev().collect::<String>(), "arg": said("UCAN-Arguments").chars().take(160).collect::<String>() }).to_string() + "\n";
+                                            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) { let _ = file.write_all(line.as_bytes()); }
+                                        }
+                                        answer
                                     }
                                 });
                                 let _ = http1::Builder::new()
