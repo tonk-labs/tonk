@@ -14,6 +14,4 @@ proc-macro2 = { workspace = true }
 quote = { workspace = true }
 syn = { workspace = true }
 serde_ipld_dagjson = { workspace = true }
-tonk-analyzer = { workspace = true }
 tonk-core = { workspace = true }
-tonk-notation = { workspace = true }

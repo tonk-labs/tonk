@@ -41,11 +41,9 @@ parking_lot = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_ipld_dagcbor = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
-serde_yaml = { workspace = true }
 thiserror = { workspace = true }
 tonk-core = { workspace = true }
 url = { workspace = true }
-tonk-notation = { workspace = true }
 tonk-worker-api = { workspace = true }
 tonk-account = { workspace = true }
 
@@ -58,6 +56,5 @@ dialog-peer = { workspace = true, features = ["helpers"] }
 dialog-ucan = { workspace = true }
 lsp-types = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
-tonk-evaluator = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 wasm-bindgen-test = { workspace = true }

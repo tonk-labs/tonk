@@ -21,7 +21,6 @@ serde_json = { workspace = true }
 serde_ipld_dagjson = { workspace = true }
 tonk-common = { workspace = true }
 tonk-host = { workspace = true }
-tonk-notation = { workspace = true }
 tonk-schema = { workspace = true }
 tonk-template = { workspace = true }
 wasm-bindgen = { workspace = true }
