@@ -58,6 +58,7 @@ web-sys = { workspace = true, features = [
 dialog-common = { workspace = true, features = ["helpers"] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
+tonk-worker-api = { workspace = true }
 wasm-bindgen-test = { workspace = true }
 
 [lints.rust]

@@ -245,18 +245,21 @@ pub struct ProfileExportPath {
     pub branch: String,
 }
 
-/// Wire-shape returned by `/import` — the post-commit revision.
+/// What `/import` answers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportResponse {
-    /// Revision of the branch after the import committed.
-    pub revision: dialog_repository::Revision,
+    /// The revision the import committed; none where nothing went in.
+    pub revision: Option<dialog_repository::Revision>,
+    /// Each row, fact or definition that stayed out, with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
 }
 
 /// `POST /api/repository/{repo}/branch/{branch}/import`
 ///
 /// Reads a `text/csv` body (`the,of,as,is,cause` columns) and
-/// commits each row as an assertion in one transaction. Returns the
-/// post-commit revision and broadcasts it so subscribers refresh.
+/// commits what a branch takes of it in one transaction. Returns the
+/// revision, broadcast so subscribers refresh, and what stayed out.
 #[wasm_compat]
 pub async fn import(
     State(state): State<AppState>,
@@ -282,7 +285,7 @@ pub async fn import(
     // head's race reads the head again and imports onto it.
     const IMPORT_ATTEMPTS: usize = 4;
     let mut attempt = 0;
-    let revision = loop {
+    let imported = loop {
         attempt += 1;
         let importer = CsvImporter::from(Cursor::new(body.to_vec()));
         match tonk_branch
@@ -290,7 +293,7 @@ pub async fn import(
             .perform(&tonk_state.operator)
             .await
         {
-            Ok(revision) => break revision,
+            Ok(imported) => break imported,
             Err(dialog_reactor::ImportError::Commit(dialog_repository::CommitError::Publish(
                 dialog_repository::PublishError::VersionMismatch { .. },
             ))) if attempt < IMPORT_ATTEMPTS => {
@@ -311,15 +314,20 @@ pub async fn import(
     // Announce the moved head on the branch channel so subscribed
     // UIs refresh their revision/sync badges, the same as
     // `evaluate`. The reactor already re-polled SSE subscriptions.
-    broadcast(
-        &format!("/api/repository/{}/branch/{}", path.repo, path.branch),
-        &Notification {
-            branch: path.branch.clone(),
-            revision: revision.clone(),
-        },
-    );
+    if let Some(revision) = &imported.revision {
+        broadcast(
+            &format!("/api/repository/{}/branch/{}", path.repo, path.branch),
+            &Notification {
+                branch: path.branch.clone(),
+                revision: revision.clone(),
+            },
+        );
+    }
 
-    Ok(axum::Json(ImportResponse { revision }))
+    Ok(axum::Json(ImportResponse {
+        revision: imported.revision,
+        left_out: imported.left_out.iter().map(ToString::to_string).collect(),
+    }))
 }
 
 #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
@@ -464,8 +472,7 @@ mod tests {
         let (status, body) = post_import(&state, &dest, &source_csv).await;
         assert_eq!(status, StatusCode::OK, "import failed: {body:?}");
         let resp: ImportResponse = serde_json::from_slice(&body).unwrap();
-        // The import committed a real revision (non-default head).
-        let _ = resp.revision;
+        assert!(resp.revision.is_some());
 
         // The destination now exports the same artifact rows the
         // source did (header + data, set-equal). Two families are
@@ -514,7 +521,9 @@ mod tests {
     #[dialog_common::test]
     async fn it_imports_an_empty_csv() {
         let (state, repo) = fresh_repo("empty-import").await;
-        let (status, _) = post_import(&state, &repo, "the,of,as,is,cause\n").await;
+        let (status, body) = post_import(&state, &repo, "the,of,as,is,cause\n").await;
         assert_eq!(status, StatusCode::OK);
+        let answer: ImportResponse = serde_json::from_slice(&body).unwrap();
+        assert!(answer.revision.is_none() && answer.left_out.is_empty());
     }
 }

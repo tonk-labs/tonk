@@ -1,11 +1,9 @@
 //! Engine-free mirror of the worker's `/evaluate` JSON response.
 //!
 //! The inspector POSTs to the branch's `/evaluate` endpoint and renders the
-//! result. It deserializes the response into these local serde types rather than
-//! importing `tonk_worker::EvaluateResponse` / `tonk_evaluator::*`, which would
-//! link the whole query engine — the very thing the sealed guest avoids. The
-//! field shapes match the worker's wire contract
-//! (`tonk-worker/src/router/evaluate.rs`); a drift there must be mirrored here.
+//! result. It deserializes the response into these local serde types, which hold
+//! only what it shows, rather than importing `tonk_worker_api`, whose own
+//! dependencies a sealed guest does without. A test holds the two together.
 
 use serde::Deserialize;
 
@@ -92,4 +90,56 @@ pub struct QueryResult {
     /// cannot be re-read from the store and has to be drawn from `text`.
     #[serde(default)]
     pub transient: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+    use tonk_worker_api as api;
+
+    /// What the worker answers is read here whole.
+    #[dialog_common::test]
+    fn it_reads_what_the_worker_answers() {
+        let place = |character| api::Place { line: 1, character };
+        let sent = api::Match {
+            form: 0,
+            label: "todo/add!".into(),
+            results: vec![api::Row {
+                text: "(:todo/add! {:n 1})".into(),
+                transient: true,
+            }],
+            error: None,
+        };
+        let failed = api::Match {
+            form: 1,
+            label: "todo/title".into(),
+            results: Vec::new(),
+            error: Some("unreachable".into()),
+        };
+        let answer = api::EvaluateResponse {
+            revision_before: None,
+            revision_after: None,
+            matches_before: vec![failed.clone()],
+            matches_after: vec![sent, failed],
+            commits: api::Commits::default(),
+            diagnostics: vec![api::Said {
+                severity: api::Severity::Warning,
+                message: "not in force".into(),
+                form: Some(1),
+                range: Some(api::Range {
+                    start: place(0),
+                    end: place(3),
+                }),
+            }],
+        };
+        let wire = serde_json::to_string(&answer).unwrap();
+        let read: super::EvaluateResponse = serde_json::from_str(&wire).unwrap();
+        assert_eq!(read.matches_after.len(), 2);
+        assert_eq!(read.matches_after[0].results[0].text, "(:todo/add! {:n 1})");
+        assert!(read.matches_after[0].results[0].transient);
+        assert_eq!(read.matches_after[1].error.as_deref(), Some("unreachable"));
+        assert_eq!(read.diagnostics[0].range.as_ref().unwrap().start.line, 1);
+    }
 }

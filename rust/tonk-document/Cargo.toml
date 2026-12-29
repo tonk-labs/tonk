@@ -14,8 +14,9 @@ dialog-html = { workspace = true }
 dialog-notation = { workspace = true, features = ["repository"] }
 dialog-query = { workspace = true }
 dialog-repository = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
+futures-util = { workspace = true }
 thiserror = { workspace = true }
+tonk-worker-api = { workspace = true }
 
 [dev-dependencies]
 dialog-common = { workspace = true, features = ["helpers"] }

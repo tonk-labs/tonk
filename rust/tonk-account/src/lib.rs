@@ -218,6 +218,7 @@ fn map_fetch_error(error: FetchRemoteBranchError) -> RemoteError {
     match error {
         FetchRemoteBranchError::Resolve(error) => map_resolve_error(error),
         FetchRemoteBranchError::Publish(error) => map_publish_leaf(error),
+        other => RemoteError::Other(other.to_string()),
     }
 }
 

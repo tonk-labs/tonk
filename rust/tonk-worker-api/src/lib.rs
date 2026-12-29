@@ -41,7 +41,7 @@ pub use analytics::{ANALYTICS_MESSAGE, AnalyticsEvent, AnalyticsMessage};
 pub use claim::{ClaimResponse, QueryResponse};
 pub use conclusion::{Conclusion, Frame};
 pub use deployment::DeploymentConfig;
-pub use evaluate::{CommitSummary, EvaluateResponse, QueryMatchBlock, QueryResult};
+pub use evaluate::{Commits, EvaluateResponse, Match, Place, Range, Row, Said, Severity};
 pub use identify::IdentifyResponse;
 pub use identity::{
     AccountCreation, AccountPurge, AgentAuthorization, AgentRevocation, AgentSpaceChoice,

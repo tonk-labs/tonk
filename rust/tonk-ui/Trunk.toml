@@ -56,6 +56,7 @@ watch = [
     "../tonk-router",
     "../tonk-language-server",
     "../tonk-analyzer",
+    "../tonk-document",
     "../tonk-evaluator",
     "../tonk-schema",
     "../tonk-analyzer",

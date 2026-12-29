@@ -405,7 +405,6 @@ class TonkCodeElement extends HTMLElement {
   /** Latest diagnostic counts from the most recent server frame.
    *  Initialized to 0 — the server hasn't spoken yet, so by
    *  convention we treat the buffer as clean. */
-  #lastDiagnosticTotal = 0;
   #lastDiagnosticErrors = 0;
 
   /** Public getter — total diagnostic count on the current
@@ -450,7 +449,6 @@ class TonkCodeElement extends HTMLElement {
       const line = view.state.doc.lineAt(from).number;
       errors.push({ line, message: d.message });
     });
-    this.#lastDiagnosticTotal = total;
     this.#lastDiagnosticErrors = errors.length;
     this.dispatchEvent(
       new CustomEvent<DiagnosticsDetail>("diagnostics", {

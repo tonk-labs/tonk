@@ -171,7 +171,7 @@ mod profile_name;
 mod evaluate;
 mod library;
 mod seed;
-pub use evaluate::{CommitSummary, EvaluatePath, EvaluateResponse, QueryMatchBlock, QueryResult};
+pub use evaluate::{EvaluatePath, EvaluateResponse};
 
 mod query;
 pub use query::QueryPath;

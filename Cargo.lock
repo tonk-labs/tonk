@@ -5342,9 +5342,10 @@ dependencies = [
  "dialog-peer",
  "dialog-query",
  "dialog-repository",
- "serde",
+ "futures-util",
  "thiserror 2.0.18",
  "tokio",
+ "tonk-worker-api",
  "wasm-bindgen-test",
 ]
 
@@ -5517,6 +5518,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tonk-host",
+ "tonk-worker-api",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
@@ -5581,6 +5583,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tonk-document",
  "wasm-bindgen-test",
 ]
 
@@ -5891,6 +5894,7 @@ dependencies = [
  "tonk-analytics",
  "tonk-analyzer",
  "tonk-common",
+ "tonk-document",
  "tonk-evaluator",
  "tonk-fab",
  "tonk-handler-macros",

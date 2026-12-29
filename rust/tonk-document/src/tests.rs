@@ -5,7 +5,7 @@ use dialog_notation::apply::Writer;
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
 use dialog_repository::{Stack, StackEnv};
 
-use crate::{Block, Committed, Document, Failed, Said, Severity, revision};
+use crate::{Committed, Document, Failed, Match, Said, Severity, Store};
 
 #[cfg(target_arch = "wasm32")]
 wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
@@ -35,7 +35,7 @@ async fn run(
     document.commit(stack, Changes::new(), |_| false, env).await
 }
 
-fn rows(blocks: &[Block]) -> Vec<(&str, Vec<&str>)> {
+fn rows(blocks: &[Match]) -> Vec<(&str, Vec<&str>)> {
     let blocks = blocks.iter();
     blocks
         .map(|block| {
@@ -63,7 +63,7 @@ async fn it_answers_each_question_and_writes_nothing() {
     )
     .await
     .unwrap();
-    let head = revision(&stack);
+    let head = stack.head();
     let text = "(select (?t :todo/title ?title))\n(select (?t :todo/card ?card))";
     let document = Document::check(&stack, text, &env).await.unwrap();
     assert!(!document.writes());
@@ -78,7 +78,7 @@ async fn it_answers_each_question_and_writes_nothing() {
             ),
         ]
     );
-    assert_eq!(revision(&stack), head);
+    assert_eq!(stack.head(), head);
 }
 
 #[dialog_common::test]
@@ -102,7 +102,7 @@ async fn it_shows_what_a_question_answered_before_and_after() {
     // Written again it moves nothing, and so was there before.
     let again = run(&stack, text, &env).await.unwrap();
     assert_eq!(again.before, again.after);
-    assert_eq!(done.report.revision(), again.report.revision());
+    assert_eq!(done.revision, again.revision);
 }
 
 #[dialog_common::test]
@@ -157,25 +157,25 @@ async fn it_sends_a_command_which_a_rule_reads() {
     assert_eq!(done.after[0].results[0].text, sent);
     assert_eq!(rows(&done.after)[1].1, [r#"(todo:new :todo/title "Eggs")"#]);
     assert_eq!(done.said, []);
-    assert!(!done.report.effect().is_empty(), "its handler can take it");
+    assert!(done.effect.is_some(), "its handler can take it");
 }
 
 #[dialog_common::test]
 async fn it_sends_no_command_that_is_forbidden() {
     let (stack, env) = holding(TODO).await;
-    let head = revision(&stack);
+    let head = stack.head();
     let text = "(assert (todo:1 :todo/title \"Milk\"))\n(:todo/add! {:title \"Eggs\"})";
     let document = Document::check(&stack, text, &env).await.unwrap();
     let forbids = |sent: &str| sent == "app.todo/add";
     let failed = document.commit(&stack, Changes::new(), forbids, &env).await;
     assert!(matches!(failed, Err(Failed::Command(sent)) if sent == "app.todo/add"));
-    assert_eq!(revision(&stack), head, "and nothing beside it is written");
+    assert_eq!(stack.head(), head, "and nothing beside it is written");
 }
 
 #[dialog_common::test]
 async fn it_refuses_a_document_whole_and_says_where_each_fault_is() {
     let (stack, env) = holding(TODO).await;
-    let head = revision(&stack);
+    let head = stack.head();
     let text = "(assert (todo:1 :todo/title \"Milk\"))
 (assert (todo:1 :todo/title 3))
   (select (?t :todo/none ?x))";
@@ -186,7 +186,7 @@ async fn it_refuses_a_document_whole_and_says_where_each_fault_is() {
         .collect();
     assert_eq!(at, [(Some(1), 1), (Some(2), 2)], "{said:?}");
     assert!(said.iter().all(|said| said.severity == Severity::Error));
-    assert_eq!(revision(&stack), head);
+    assert_eq!(stack.head(), head);
 }
 
 #[dialog_common::test]
@@ -243,7 +243,7 @@ async fn it_says_that_a_view_saved_again_is_not_in_force() {
 #[dialog_common::test]
 async fn it_previews_what_a_document_would_leave_and_writes_nothing() {
     let (stack, env) = holding(TODO).await;
-    let head = revision(&stack);
+    let head = stack.head();
     let milk = r#"(todo:1 :todo/title "Milk")"#;
     let card = r#"(todo:1 :todo/card {:size 2 :title "Milk"})"#;
     let text = format!(
@@ -263,7 +263,88 @@ async fn it_previews_what_a_document_would_leave_and_writes_nothing() {
     );
     assert_eq!(answers[4].len(), 1, "{answers:?}");
     assert_eq!(would.commits.claims, 2, "a record is one claim");
-    assert_eq!(revision(&stack), head);
+    assert_eq!(stack.head(), head);
     let still = document.ask(&stack, &env).await;
     assert!(still.iter().all(|block| block.results.is_empty()));
+}
+
+/// Another writer moved the branch between the check and the commit: what it
+/// declared holds, and nothing of either is lost.
+#[dialog_common::test]
+async fn it_commits_over_what_another_writer_left() {
+    let (stack, env) = holding(TODO).await;
+    let first = r#"(assert (todo:1 :todo/title "Milk"))"#;
+    let document = Document::check(&stack, first, &env).await.unwrap();
+    run(&stack, r#"(assert (todo:2 :todo/title "Eggs"))"#, &env)
+        .await
+        .unwrap();
+    let done = document
+        .commit(&stack, Changes::new(), |_| false, &env)
+        .await;
+    done.unwrap();
+    let left = run(&stack, "(select (?t :todo/title ?title))", &env).await;
+    assert_eq!(left.unwrap().after[0].results.len(), 2);
+}
+
+#[dialog_common::test]
+async fn it_commits_once_on_the_head_it_was_checked_on() {
+    let (stack, env) = holding(TODO).await;
+    let branch = stack.primary().clone();
+    let milk = r#"(assert (todo:1 :todo/title "Milk"))"#;
+    let stale = Document::check(&branch, milk, &env).await.unwrap();
+    let document = Document::check(&branch, milk, &env).await.unwrap();
+    let done = document.commit_once(&branch, &env).await.unwrap();
+    assert_eq!(done.after[0].results.len(), 1);
+    assert_eq!(branch.head(), Some(done.revision));
+    let failed = stale.commit_once(&branch, &env).await;
+    assert!(matches!(failed, Err(Failed::Moved)));
+
+    let sends = Document::check(&branch, r#"(:todo/add! {:title "Eggs"})"#, &env).await;
+    let head = branch.head();
+    let failed = sends.unwrap().commit_once(&branch, &env).await;
+    assert!(matches!(failed, Err(Failed::Command(_))));
+    assert_eq!(branch.head(), head);
+}
+
+#[dialog_common::test]
+async fn it_lists_the_concepts_a_branch_holds() {
+    let (stack, env) = holding(
+        r#"(concept :todo/card @description "What to do." :the app.todo/card :as
+  {:title text :due (option text) :by entity})
+(concept :todo/state :the app.todo/state :as [:open :closed])
+(concept :todo/notes :the app.todo.notes :as {text text})"#,
+    )
+    .await;
+    let held = crate::names::concepts(&stack, &env).await.unwrap();
+    let mine = held.iter().filter(|(name, _)| name.starts_with("todo/"));
+    let mine: Vec<_> = mine
+        .map(|(name, held)| (&**name, held[0].description.as_deref()))
+        .collect();
+    assert_eq!(
+        mine,
+        [
+            ("todo/card", Some("What to do.")),
+            ("todo/notes", None),
+            ("todo/state", None)
+        ]
+    );
+}
+
+/// Another handle moved the branch, and this one has not heard: the publish
+/// is held to the head the document was checked on.
+#[dialog_common::test]
+async fn it_does_not_commit_once_over_a_head_it_has_not_heard_of() {
+    let (env, peer) = test_session_with_peer().await;
+    let repo = test_repo(&env, &peer).await;
+    let open = || async { repo.branch("main").open().perform(&env).await.unwrap() };
+    let theirs = open().await.stack().perform(&env).await.unwrap();
+    run(&theirs, TODO, &env).await.unwrap();
+    let mine = open().await;
+    let text = r#"(assert (todo:1 :todo/title "Milk"))"#;
+    let document = Document::check(&mine, text, &env).await.unwrap();
+    let eggs = r#"(assert (todo:2 :todo/title "Eggs"))"#;
+    let done = run(&theirs, eggs, &env).await.unwrap();
+    let failed = document.commit_once(&mine, &env).await;
+    assert!(matches!(failed, Err(Failed::Moved)));
+    assert_eq!(open().await.head(), Some(done.revision));
 }

@@ -56,7 +56,7 @@ pub const SYSTEM_CREDENTIAL: &str = "tonk-system";
 
 /// The name of the vault a peer's space records the account it acts for
 /// in.
-pub const ACCOUNT_VAULT: &str = dialog_repository::secrets::PERSONA;
+pub const ACCOUNT_VAULT: &str = "persona";
 
 /// The name the key guarding a profile's account before sign-in is kept
 /// under, beside the profile: the account's custodian until the account
@@ -300,9 +300,6 @@ where
     let moved = migrate_state(&peer, upgrade).await;
     match (onboard(&peer).await, moved) {
         (Ok(_), _) => Ok(peer),
-        // The account is recorded under the name an earlier release gave
-        // it, which the move changes: the peer acts for it once that ran.
-        (Err(CredentialError::NeedsMigration(_)), Err(_)) => Ok(peer),
         (Err(error), Ok(())) => Err(PeerError::State(error.to_string())),
         (Err(error), Err(cause)) => Err(PeerError::Upgrade(format!("{cause}; {error}"))),
     }
@@ -1620,7 +1617,6 @@ fn is_missing(error: &CredentialError) -> bool {
         }
         CredentialError::AlreadyExists(_)
         | CredentialError::Corrupted(_)
-        | CredentialError::NeedsMigration(_)
         | CredentialError::Withheld(_) => false,
     }
 }
