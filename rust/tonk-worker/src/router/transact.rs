@@ -208,7 +208,7 @@ async fn send(
     Ok(Json(TransactResponse {
         revision_before: sent.revision_before,
         revision_after: sent.revision_after,
-        commits: CommitSummary {
+        commits: Commits {
             claims: sent.commits.claims,
             entities: Default::default(),
         },

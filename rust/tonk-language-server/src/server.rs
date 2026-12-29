@@ -69,7 +69,7 @@ pub struct Server {
 impl Server {
     /// A server that checks documents, and views for a page of HTML.
     pub fn new() -> Result<Self, Error> {
-        let analyzer = Analyzer::new()?.with_policies(dialog_html::policies());
+        let analyzer = Analyzer::new()?.with_policies(tonk_document::policies());
         Ok(Self {
             analyzer,
             documents: HashMap::new(),

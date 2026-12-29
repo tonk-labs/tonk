@@ -579,10 +579,7 @@ fn refused(failed: Failed) -> TonkWorkerError {
 /// the same logic as [`evaluate_on_branch`] but accepts plain
 /// `String` arguments instead of HTTP-level types so the bridge
 /// handler can call it without constructing an axum request.
-/// Gated to match its callers: seed installs stage their own commits
-/// (see the repository module's `stage_reinstall`), leaving this reachable
-/// only from tests and the service worker.
-#[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), test))]
+#[cfg(test)]
 pub async fn evaluate_body(
     tonk_state: &crate::worker::TonkState,
     repo: &str,

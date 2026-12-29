@@ -2,10 +2,10 @@
 //!
 //! `space/create` may carry a `seed`: the URL of a notation document to
 //! evaluate into the new space on top of the standard library, the way the
-//! standard library itself is seeded. The document is parsed at its URL, so
-//! its `!include`s resolve beside it, and it is fetched, parsed, expanded
-//! and checked before the space exists: a seed that cannot be used fails the
-//! create instead of leaving a half-seeded space behind.
+//! standard library itself is seeded. What it includes is found beside it,
+//! and it is fetched and checked whole before the space exists: a seed that
+//! cannot be used fails the create instead of leaving a half-seeded space
+//! behind.
 //!
 //! A seed is somebody else's content, often code (element methods, rules),
 //! so it is fetched conservatively. Only `https` is accepted, or `http` to a
@@ -15,58 +15,51 @@
 //! consent for all of it is the person's: the page that dispatches a seeded
 //! `space/create` shows where the definitions come from and asks first.
 
-use tonk_notation::{Load, Syntax, Url, expand, parse_at};
+use tonk_library::{Load, include};
+use url::Url;
+
+use crate::worker::TonkState;
 
 /// The most a seed document, or one file it includes, may weigh. The
 /// standard library's largest document is about a megabyte.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
-/// Fetch, parse and expand the seed at `reference`, and check it analyzes
-/// on top of `core`, the standard library a new space is seeded with first.
-/// Returns the document ready to evaluate, or why it cannot be used, worded
-/// for the person who asked for it.
-pub(super) async fn prepare(reference: &str, core: &Syntax) -> Result<Syntax, String> {
+/// Fetch the seed at `reference` with what it includes, and check it on top
+/// of the library a new space starts from. Returns the document ready to
+/// write, or why it cannot be used, worded for the person who asked for it.
+pub(super) async fn prepare(tonk: &TonkState, reference: &str) -> Result<String, String> {
     let url = Url::parse(reference.trim())
         .map_err(|error| format!("`{reference}` is not a URL: {error}"))?;
     admit(&url)?;
-    let bytes = fetch(&url).await?;
-    let text = String::from_utf8(bytes).map_err(|_| format!("{url} is not UTF-8 text"))?;
-
-    let syntax = parse_source(url.clone(), &text).await?;
-    check(core, &syntax).map_err(|error| format!("{url} does not fit a new space: {error}"))?;
-    Ok(syntax)
+    let text = included(&url, fetch(&url).await?).await?;
+    check(tonk, &text)
+        .await
+        .map_err(|error| format!("{url} does not fit a new space: {error}"))?;
+    Ok(text)
 }
 
-async fn parse_source(url: Url, text: &str) -> Result<Syntax, String> {
-    let parsed = parse_at(url.clone(), text);
-    if let Some(first) = parsed.diagnostics.first() {
-        return Err(format!(
-            "{url} does not parse at {}:{}: {}",
-            first.range.start.line + 1,
-            first.range.start.character + 1,
-            first.message
-        ));
+/// The document fetched from `url` as `bytes`, with what it includes put in.
+async fn included(url: &Url, bytes: Vec<u8>) -> Result<String, String> {
+    let text = String::from_utf8(bytes).map_err(|_| format!("{url} is not UTF-8 text"))?;
+    if text.trim().is_empty() {
+        return Err(format!("{url} defines nothing"));
     }
-    let mut syntax = parsed
-        .syntax
-        .filter(|syntax| !syntax.expressions.is_empty())
-        .ok_or_else(|| format!("{url} defines nothing"))?;
-
     let root = url
         .join("./")
         .map_err(|error| format!("{url} has no directory: {error}"))?;
-    let unexpanded = expand(&mut syntax, &Scoped { root }).await;
-    if let Some(first) = unexpanded.first() {
-        return Err(first.message.clone());
+    match include(&text, url, &Scoped { root }).await {
+        Ok(included) => Ok(included.text),
+        Err(missing) => Err(format!("{url}: {}", super::library::unmet(&missing))),
     }
-
-    Ok(syntax)
 }
 
 /// Fetch a published catalog and install its selected template. The fragment
 /// identifies a slug; the catalog owns file ordering, hashes and entrypoint.
 /// Nothing is allocated until every required file has been checked.
-pub(super) async fn prepare_template(reference: &str, core: &Syntax) -> Result<Syntax, String> {
+///
+/// A template says what the space's home is itself, by pointing the name
+/// `id:tonk/space` at a model of its own.
+pub(super) async fn prepare_template(tonk: &TonkState, reference: &str) -> Result<String, String> {
     use sha2_0_10::{Digest, Sha256};
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -115,7 +108,7 @@ pub(super) async fn prepare_template(reference: &str, core: &Syntax) -> Result<S
         return Err("Invalid template entrypoint".into());
     }
     let root = url.join("./").map_err(|e| e.to_string())?;
-    let mut result: Option<Syntax> = None;
+    let mut texts = Vec::new();
     let mut total = 0;
     for file in template.files.into_iter().filter(|f| !f.optional) {
         let source_url = url.join(&file.url).map_err(|e| e.to_string())?;
@@ -131,57 +124,16 @@ pub(super) async fn prepare_template(reference: &str, core: &Syntax) -> Result<S
         if hex::encode(Sha256::digest(&bytes)) != file.sha256.to_ascii_lowercase() {
             return Err("Template files changed since the catalog was published. Try again after its update completes.".into());
         }
-        let mut text = String::from_utf8(bytes).map_err(|_| "Template source is not UTF-8")?;
-        // These community exports repeat core's component anchor. Retain the
-        // entity and descriptor, letting core own the name during analysis.
-        if matches!(slug.as_str(), "kanoodel" | "welcome") {
-            text = text.replace("concept!: &component\n", "concept!:\n");
-        }
-        let syntax = parse_source(source_url, &text).await?;
-        match &mut result {
-            Some(combined) => combined.expressions.extend(syntax.expressions),
-            None => result = Some(syntax),
-        }
+        texts.push(included(&source_url, bytes).await?);
     }
-    let mut syntax = result.ok_or("Template has no required source files")?;
-    // Starter space already defines its home. Other catalog entries rely on
-    // the installer's --home option; supply the same home recipe here.
-    if slug != "starter-space" {
-        syntax.expressions.extend(
-            parse_source(url.clone(), &home_recipe(&template.entrypoint))
-                .await?
-                .expressions,
-        );
+    if texts.is_empty() {
+        return Err("Template has no required source files".into());
     }
-    check(core, &syntax).map_err(|e| format!("Template does not fit a new space: {e}"))?;
-    Ok(syntax)
-}
-
-/// The home a template gets when it does not define one: a `space:home`
-/// concept keyed by the repository's subject, a view of it that renders
-/// `entrypoint`, and `id:tonk/space` pointed at it.
-pub(super) fn home_recipe(entrypoint: &str) -> String {
-    format!(
-        r#"concept!: &space-home
-  this: space:home
-  description: The space home page.
-  with:
-    subject:
-      description: The repository's subject DID.
-      the: dialog.replica/subject
-      as: entity
-
-view!:
-  this: space:home
-  show:
-    ui: |
-      <tonk-display model={entrypoint} />
-
-name!:
-  this: id:tonk/space
-  entity: space:home
-"#
-    )
+    let text = texts.join("\n");
+    check(tonk, &text)
+        .await
+        .map_err(|error| format!("Template does not fit a new space: {error}"))?;
+    Ok(text)
 }
 
 /// Whether a seed may be fetched from `url` at all.
@@ -203,15 +155,13 @@ fn admit(url: &Url) -> Result<(), String> {
     Ok(())
 }
 
-/// Check that `seed` analyzes on top of `core`, the way it will be applied:
-/// after the standard library, whose concepts it may use. The seed's includes
-/// are already inlined, so the two documents' locations no longer matter.
-fn check(core: &Syntax, seed: &Syntax) -> Result<(), String> {
-    let mut combined = core.clone();
-    combined
-        .expressions
-        .extend(seed.expressions.iter().cloned());
-    tonk_analyzer::analyzer::analyze_local(&combined)
+/// Check `seed` the way it will be written: after the library, whose
+/// definitions it may use.
+async fn check(tonk: &TonkState, seed: &str) -> Result<(), String> {
+    let library = super::library::document(super::library::SPACE).await;
+    let library = library.map_err(|error| error.to_string())?;
+    super::repository::says(tonk, &format!("{library}\n{seed}"))
+        .await
         .map(|_| ())
         .map_err(|error| error.to_string())
 }
@@ -328,14 +278,11 @@ mod tests {
             super::Url::parse("https://goblinoats.github.io/honky-tonks/catalog.json").unwrap();
         let catalog: serde_json::Value =
             serde_json::from_slice(&super::fetch(&url).await.unwrap()).unwrap();
-        let core = crate::router::library::parse(include_str!(
-            "../../../tonk-core/assets/library/core.yaml"
-        ))
-        .await
-        .unwrap();
+        let state = crate::router::command::tests::native::test_state().await;
+        let tonk = state.read().await;
         for template in catalog["templates"].as_array().unwrap() {
             let slug = template["slug"].as_str().unwrap();
-            super::prepare_template(&format!("{url}#{slug}"), &core)
+            super::prepare_template(&tonk, &format!("{url}#{slug}"))
                 .await
                 .unwrap_or_else(|error| panic!("{slug}: {error}"));
         }
