@@ -1,6 +1,6 @@
 //! Resolve an `on:<name>=<command>` binding against a live event.
 //!
-//! The counterpart of [`super::extract`] for the `event!:` form. Where
+//! The counterpart of [`super::extract`] for a declared event. Where
 //! that walks the *command's* `dom.event.*` identifiers, this walks the
 //! *event declaration's* `where:` map — so the command stays
 //! domain-shaped and the platform knowledge lives in one artifact.

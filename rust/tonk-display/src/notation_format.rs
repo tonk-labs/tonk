@@ -1,507 +1,473 @@
-//! Format a [`Conclusion`] back into source notation suitable for
-//! `<tonk-notation>`. The output mirrors what a user would type:
-//! a `head!:` assertion (optionally followed by `&anchor`) plus a
-//! `this:` field for the entity URI and one indented field per
-//! projected value.
+//! What a display resolved, as the notation an author would write: an entity
+//! as the fact it is, a concept or a command as its declaration.
 //!
-//! This is **not** a round-tripping serializer for the full
-//! notation grammar — it covers exactly the shapes a single
-//! `Conclusion` can produce. Multi-cardinality fields (lists),
-//! nested concepts, retractions, and quoted strings with embedded
-//! newlines are simplified for readability.
+//! Every screen that shows notation of a display's own making takes it from
+//! here: what a page shows for something with no view, the notices, and
+//! "inspect this page". Values are printed by dialog's own printer, so what
+//! is shown is what a document may hold.
 //!
-//! ```text
-//! greeting!: &demo
-//!   this: did:key:zX
-//!   message: "Hello"
-//!   count: 42
-//! ```
-//!
-//! When `bookmark` is `None`, the `&anchor` is omitted.
+//! The output is a [`Document`], lines tied to the field they are about, and
+//! not a text alone: the panel lights a field's line when its place on the
+//! page is pointed at and the other way around, and a notice marks the line
+//! at fault. `<tonk-notation>` colours text; it can't tell which line is
+//! which field.
 
 use std::collections::BTreeMap;
 
+use dialog_corpus::{Value, ValueDataType};
+use dialog_notation::Syntax;
 use ipld_core::ipld::Ipld;
-use tonk_notation::spell_uri;
+use serde_json::Value as Json;
 
-/// Render an entity as a notation document. `this` is the entity
-/// URI and `fields` its projected values — the two pieces a
-/// [`Conclusion`][tonk_schema::conclusion::Conclusion] or an
-/// evaluate `QueryResult` carries. `head` is the concept's short
-/// name (e.g. `"greeting"`), used as the assertion head.
-/// `bookmark` is an optional name to write as `&bookmark` after
-/// the head's `:`.
-pub fn format(
-    this: &str,
-    fields: &BTreeMap<String, Ipld>,
-    head: &str,
-    bookmark: Option<&str>,
-) -> String {
-    let mut out = String::new();
-    out.push_str(head);
-    out.push_str("!:");
-    if let Some(anchor) = bookmark {
-        out.push(' ');
-        out.push('&');
-        out.push_str(anchor);
-    }
-    out.push('\n');
-    out.push_str("  this: ");
-    out.push_str(&spell_uri(this));
-    out.push('\n');
+use crate::notation_tokens::{Decoration, collect_marks};
 
-    for (name, value) in fields {
-        // `this` is already emitted above; skip it if the query
-        // also projected it as a field, otherwise it would appear
-        // twice.
-        if name == "this" {
-            continue;
-        }
-        write_field(&mut out, name, value);
-    }
-    out
+/// One line of a document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    /// The line.
+    pub text: String,
+    /// The field it is about: the key that ties it to its place on the page
+    /// and to the same field elsewhere in the panel. `this` is the entity's.
+    pub field: Option<String>,
+    /// The attribute the field's facts are stored under, where the concept
+    /// names one: `io.gozala.prose/content`.
+    pub attribute: Option<String>,
 }
 
-/// Indent (in spaces) of a top-level field line. Fields sit one
-/// level under the head; block-scalar content sits one level
-/// under the field.
-const FIELD_INDENT: usize = 2;
-
-fn write_field(out: &mut String, name: &str, value: &Ipld) {
-    for _ in 0..FIELD_INDENT {
-        out.push(' ');
-    }
-    out.push_str(name);
-    out.push(':');
-    write_after_key(out, value, FIELD_INDENT);
-    out.push('\n');
+/// A document, line by line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Document {
+    /// The lines, in order.
+    pub lines: Vec<Line>,
 }
 
-/// Write what follows `key:` for a key at `indent`: a nested mapping or
-/// sequence as indented lines below it, anything else inline.
-fn write_after_key(out: &mut String, value: &Ipld, indent: usize) {
-    if is_block(value) {
-        write_block(out, value, indent);
-    } else {
-        out.push(' ');
-        write_value(out, value, indent);
+impl Document {
+    /// The document as text.
+    pub fn text(&self) -> String {
+        let lines = self.lines.iter().map(|line| line.text.as_str());
+        lines.collect::<Vec<_>>().join("\n")
     }
-}
 
-/// A non-empty map or list: written as YAML block lines, one entry per
-/// line, rather than squeezed onto the key's line as JSON.
-fn is_block(value: &Ipld) -> bool {
-    match value {
-        Ipld::Map(entries) => !entries.is_empty(),
-        Ipld::List(items) => !items.is_empty(),
-        _ => false,
+    /// The first line about `field`.
+    pub fn line_of(&self, field: &str) -> Option<usize> {
+        let mut lines = self.lines.iter();
+        lines.position(|line| line.field.as_deref() == Some(field))
     }
-}
 
-/// The lines of a block mapping or sequence under a key at `indent`, each
-/// starting on a new line one level deeper.
-fn write_block(out: &mut String, value: &Ipld, indent: usize) {
-    let inner = indent + 2;
-    match value {
-        Ipld::Map(entries) => {
-            for (key, value) in entries {
-                out.push('\n');
-                pad(out, inner);
-                write_key(out, key);
-                write_after_key(out, value, inner);
-            }
-        }
-        Ipld::List(items) => {
-            for item in items {
-                out.push('\n');
-                pad(out, inner);
-                out.push('-');
-                match item {
-                    // A mapping item opens on the dash's line, and its
-                    // other entries align under the first.
-                    Ipld::Map(entries) if !entries.is_empty() => {
-                        for (index, (key, value)) in entries.iter().enumerate() {
-                            if index == 0 {
-                                out.push(' ');
-                            } else {
-                                out.push('\n');
-                                pad(out, inner + 2);
-                            }
-                            write_key(out, key);
-                            write_after_key(out, value, inner + 2);
-                        }
-                    }
-                    other => write_after_key(out, other, inner),
+    /// Each line cut where its colour changes. A text may run over several.
+    pub fn spans(&self) -> Vec<Vec<(Decoration, String)>> {
+        let text = self.text();
+        let mut lines = vec![Vec::new()];
+        let mut put = |decoration, run: &str| {
+            for (at, part) in run.split('\n').enumerate() {
+                if at > 0 {
+                    lines.push(Vec::new());
+                }
+                if let Some(line) = lines.last_mut().filter(|_| !part.is_empty()) {
+                    line.push((decoration, part.to_string()));
                 }
             }
+        };
+        let mut end = 0;
+        for mark in collect_marks(&text) {
+            put(Decoration::Plain, &text[end..mark.from]);
+            put(mark.decoration, &text[mark.from..mark.to]);
+            end = mark.to;
         }
-        _ => write_value(out, value, indent),
+        put(Decoration::Plain, &text[end..]);
+        lines
     }
-}
 
-fn pad(out: &mut String, indent: usize) {
-    for _ in 0..indent {
-        out.push(' ');
+    fn push(&mut self, field: Option<&str>, attribute: Option<&str>, text: &str) {
+        self.lines.extend(text.split('\n').map(|line| Line {
+            text: line.to_string(),
+            field: field.map(str::to_string),
+            attribute: attribute.map(str::to_string),
+        }));
     }
-}
 
-/// A mapping key: bare when it reads as one, quoted otherwise.
-fn write_key(out: &mut String, key: &str) {
-    let bare = !key.is_empty()
-        && key
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '?'))
-        && !key.starts_with(['-', '?']);
-    if bare {
-        out.push_str(key);
-    } else {
-        out.push_str(&serde_json::to_string(key).unwrap_or_default());
-    }
-    out.push(':');
-}
-
-/// Render `value` after the `name: ` of a field whose key sits at
-/// `indent` spaces. `indent` is only consulted for multi-line
-/// strings, which become YAML literal block scalars whose content
-/// lines align one level deeper.
-fn write_value(out: &mut String, value: &Ipld, indent: usize) {
-    match value {
-        Ipld::Null => out.push('_'),
-        Ipld::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Ipld::Integer(n) => out.push_str(&n.to_string()),
-        // `{f:?}` keeps the decimal point (`41.0`, not `41`), so the
-        // dump re-parses as a float. (Integers print bare: the wire
-        // flattens signedness into one Ipld integer, so the spelling
-        // of a stored signed value is not recoverable here.)
-        Ipld::Float(f) => out.push_str(&format!("{f:?}")),
-        Ipld::String(s) => write_string(out, s, indent),
-        Ipld::Bytes(_) | Ipld::Link(_) => {
-            // No notation surface for these — fall back to dag-json
-            // so the value is at least machine-decodable.
-            out.push_str(&dag_json_string(value));
-        }
-        // Only an EMPTY map or list reaches here inline; a non-empty one
-        // is written as block lines under its key (`write_block`).
-        Ipld::List(items) if items.is_empty() => out.push_str("[]"),
-        Ipld::Map(entries) if entries.is_empty() => out.push_str("{}"),
-        Ipld::List(_) | Ipld::Map(_) => write_block(out, value, indent),
-    }
-}
-
-fn dag_json_string(value: &Ipld) -> String {
-    serde_ipld_dagjson::to_vec(value)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .unwrap_or_default()
-}
-
-fn write_string(out: &mut String, s: &str, indent: usize) {
-    // Entity URIs are bare; everything else is quoted. A URI is
-    // anything with a `:` and no whitespace — that catches `did:`,
-    // `id:`, `db:`, attribute URIs, etc.
-    if looks_like_uri(s) {
-        out.push_str(&spell_uri(s));
-        return;
-    }
-    // A string that would need escaping inside a double-quoted
-    // scalar — one carrying a newline or a `"` — renders as a YAML
-    // literal block scalar (`|`) instead. Block style lets both
-    // stand bare, which reads far better than `\n`/`\"`. Plain
-    // single-line strings stay double-quoted.
-    if s.contains('\n') || s.contains('"') {
-        write_block_scalar(out, s, indent);
-        return;
-    }
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
+    /// The members of a record, one below the other, and what closes the
+    /// form after the last.
+    fn members(&mut self, open: &str, members: Vec<Member>, close: &str) {
+        let last = members.len().saturating_sub(1);
+        for (at, member) in members.into_iter().enumerate() {
+            let open = if at == 0 { open } else { "   " };
+            let close = if at == last { close } else { "" };
+            let note = member.note.map(|note| format!(" ; {note}"));
+            let text = format!(
+                "{open}:{} {}{close}{}",
+                member.name,
+                member.written,
+                note.unwrap_or_default()
+            );
+            self.push(Some(&member.name), member.attribute.as_deref(), &text);
         }
     }
-    out.push('"');
 }
 
-/// Write `s` as a YAML literal block scalar. The `|` indicator
-/// goes on the field line; every content line is indented one
-/// level (two spaces) past the field's key indent.
-fn write_block_scalar(out: &mut String, s: &str, indent: usize) {
-    let content_indent = indent + 2;
-    // `|-` strips the final newline so a value without a trailing
-    // newline round-trips; `|` (clip) keeps exactly one. Pick the
-    // chomping indicator from whether the source ends in `\n`.
-    if s.ends_with('\n') {
-        out.push('|');
-    } else {
-        out.push_str("|-");
+struct Member {
+    name: String,
+    written: String,
+    attribute: Option<String>,
+    note: Option<String>,
+}
+
+/// What a concept's descriptor says of its fields.
+#[derive(Debug, Clone, Default)]
+pub struct Fields(BTreeMap<String, Field>);
+
+#[derive(Debug, Clone)]
+struct Field {
+    /// The attribute its facts are stored under.
+    attribute: Option<String>,
+    /// The type its value is stored as.
+    kind: Option<ValueDataType>,
+    /// The type as a concept writes it.
+    written: String,
+    /// What a concept has no place for: that it holds many, what its
+    /// description says.
+    note: Option<String>,
+}
+
+impl Fields {
+    /// The fields `descriptor` declares: none where it is no descriptor.
+    pub fn read(descriptor: &str) -> Fields {
+        serde_json::from_str(descriptor)
+            .map(|descriptor| Fields::of(&descriptor))
+            .unwrap_or_default()
     }
-    for line in s.split('\n') {
-        out.push('\n');
-        // Empty lines stay empty — trailing indentation on a blank
-        // line is just noise and some YAML linters flag it.
-        if !line.is_empty() {
-            for _ in 0..content_indent {
-                out.push(' ');
+
+    /// The fields `descriptor` declares.
+    pub fn of(descriptor: &Json) -> Fields {
+        let mut fields = BTreeMap::new();
+        for (block, optional) in [("with", false), ("maybe", true)] {
+            let block = descriptor.get(block).and_then(Json::as_object);
+            for (name, says) in block.into_iter().flatten() {
+                fields.insert(name.clone(), Field::of(says, optional));
             }
-            out.push_str(line.trim_end_matches('\r'));
+        }
+        Fields(fields)
+    }
+
+    /// `value` as the field `name` holds it.
+    pub fn spell(&self, name: &str, value: &Ipld) -> String {
+        spelled(value, self.0.get(name).and_then(|field| field.kind))
+    }
+
+    fn attribute(&self, name: &str) -> Option<String> {
+        self.0.get(name)?.attribute.clone()
+    }
+}
+
+impl Field {
+    fn of(says: &Json, optional: bool) -> Field {
+        let text = |key: &str| says.get(key).and_then(Json::as_str);
+        // A keyed collection names its attribute as a domain and a key.
+        let the = says.get("the");
+        let domain = the.and_then(|the| the.get("domain"));
+        let attribute = domain.or(the).and_then(Json::as_str).map(str::to_string);
+        let kind = text("as").and_then(tonk_schema::value_type::stored);
+        let written = match (text("as"), kind) {
+            (Some(spelling), _) if ValueDataType::named(spelling).is_some() => {
+                ValueDataType::named(spelling).map(tonk_schema::value_type::spelled)
+            }
+            (Some(spelling), _) => Some(spelling.trim_end_matches(':').to_string()),
+            (None, _) => None,
+        };
+        let mut written = written.unwrap_or_else(|| "any".to_string());
+        if domain.is_some() {
+            written = format!("{{text {written}}}");
+        }
+        if optional {
+            written = format!("(option {written})");
+        }
+        let many = text("cardinality")
+            .or(text("pick"))
+            .map(|c| c.trim_end_matches(':'));
+        let many = (many == Some("many")).then_some("many");
+        let notes: Vec<&str> = many.into_iter().chain(text("description")).collect();
+        let note = (!notes.is_empty()).then(|| notes.join(": ").replace('\n', " "));
+        Field {
+            attribute,
+            kind,
+            written,
+            note,
         }
     }
 }
 
-/// True when `s` should render as a bare entity URI rather than a
-/// quoted string — a scheme-prefixed value (`did:key:…`, `id:foo`)
-/// or a reverse-dotted attribute URI (`xyz.tonk.view/greeting`).
-/// Public so consumers classifying values (e.g. the grouped
-/// evaluate view) decorate URIs the same way this formatter does.
-pub fn looks_like_uri(s: &str) -> bool {
-    if s.chars().any(char::is_whitespace) {
-        return false;
+/// The entity `this` as the fact that makes it what it is shown as: the
+/// record of `values` under the concept named `concept`.
+pub fn fact(
+    this: &str,
+    concept: Option<&str>,
+    values: &BTreeMap<String, Ipld>,
+    fields: &Fields,
+) -> Document {
+    let members = values.iter().filter(|(name, _)| *name != "this");
+    let members = members.map(|(name, value)| (name.as_str(), fields.spell(name, value)));
+    record(this, concept, members, fields)
+}
+
+/// The same, of values written already: `_` for one that isn't there.
+pub fn record<'a>(
+    this: &str,
+    concept: Option<&str>,
+    members: impl Iterator<Item = (&'a str, String)>,
+    fields: &Fields,
+) -> Document {
+    let mut document = Document::default();
+    let head = format!("({} {}", entity(this), named(concept));
+    let members: Vec<Member> = members
+        .map(|(name, written)| Member {
+            name: name.to_string(),
+            written,
+            attribute: fields.attribute(name),
+            note: None,
+        })
+        .collect();
+    if members.is_empty() {
+        document.push(Some("this"), None, &format!("{head} _)"));
+        return document;
     }
-    // Scheme-prefixed (`did:key:…`, `id:foo`, `db:concept`) — a
-    // colon marks the URI scheme.
-    if s.contains(':') {
-        return true;
+    document.push(Some("this"), None, &head);
+    document.members("  {", members, "})");
+    document
+}
+
+/// The concept `descriptor` describes, as a document declares it. A command
+/// is one like any other.
+///
+/// It is written from what the display holds, not from the text it was
+/// declared by, which says the same.
+pub fn declaration(name: Option<&str>, descriptor: &str) -> Document {
+    let mut document = Document::default();
+    let Ok(says) = serde_json::from_str::<Json>(descriptor) else {
+        document.push(None, None, "; the concept could not be read");
+        return document;
+    };
+    let mut head = format!("(concept {}", named(name));
+    if let Some(description) = says.get("description").and_then(Json::as_str) {
+        let description = Syntax::Constant(Value::String(description.to_string()));
+        head = format!("{head} @description {description}");
     }
-    // Reverse-dotted attribute URI (`xyz.tonk.view/greeting`,
-    // `db.name/referent`) — both a dotted prefix and a `/`
-    // separator. Plain string values rarely look like this, so
-    // emitting them bare is the right default.
-    s.contains('.') && s.contains('/')
+    if let Some(the) = says.get("the").and_then(Json::as_str) {
+        head = format!("{head} :the {the}");
+    }
+    let members: Vec<Member> = Fields::of(&says)
+        .0
+        .into_iter()
+        .map(|(name, field)| Member {
+            name,
+            written: field.written,
+            attribute: field.attribute,
+            note: field.note,
+        })
+        .collect();
+    document.push(None, None, &format!("{head} :as"));
+    match members.is_empty() {
+        true => document.push(None, None, "  {})"),
+        false => document.members("  {", members, "})"),
+    }
+    document
+}
+
+/// The concept `name` that no document declares here.
+pub fn missing_concept(name: &str) -> String {
+    format!("(concept {} :the _ :as _)", named(Some(name)))
+}
+
+/// The view `facet` of the concept `model` that no document declares here.
+pub fn missing_view(model: &str, facet: &str) -> String {
+    let (model, facet) = (named(Some(model)), named(Some(facet)));
+    format!("(view/html (?this {facet} _) (?this {model} _))")
+}
+
+/// The name a concept goes by, as a relation: `:todo/card`. One known by its
+/// entity alone is written as that, and one with no name as `_`.
+fn named(concept: Option<&str>) -> String {
+    let Some(name) = concept.filter(|name| !name.is_empty()) else {
+        return "_".to_string();
+    };
+    let bare = name.trim_start_matches(':').trim_end_matches(':');
+    match bare.contains(':') {
+        true => entity(name),
+        false => format!(":{bare}"),
+    }
+}
+
+/// The entity `name`.
+pub fn entity(name: &str) -> String {
+    match name.parse() {
+        Ok(entity) => Syntax::Constant(Value::Entity(entity)).to_string(),
+        Err(_) => name.to_string(),
+    }
+}
+
+/// `value`, of the type `kind` where that is known, as notation writes it.
+pub fn spelled(value: &Ipld, kind: Option<ValueDataType>) -> String {
+    syntax(value, kind).to_string()
+}
+
+/// `value` as a tree of notation. A string is an entity where its field is
+/// typed so; where no type is known, where it reads as one.
+fn syntax(value: &Ipld, kind: Option<ValueDataType>) -> Syntax {
+    let value = match value {
+        Ipld::String(text) => {
+            let named = match kind {
+                Some(kind) => kind == ValueDataType::Entity,
+                None => reads_as_entity(text),
+            };
+            match text.parse() {
+                Ok(entity) if named => Value::Entity(entity),
+                _ => Value::String(text.clone()),
+            }
+        }
+        Ipld::Integer(number) => match u128::try_from(*number) {
+            Ok(natural) => Value::UnsignedInt(natural),
+            Err(_) => Value::SignedInt(*number),
+        },
+        Ipld::Float(number) => Value::Float(*number),
+        Ipld::Bool(held) => Value::Boolean(*held),
+        Ipld::Bytes(bytes) => Value::Bytes(bytes.clone()),
+        Ipld::List(items) => {
+            return Syntax::Tuple(items.iter().map(|item| syntax(item, kind)).collect());
+        }
+        Ipld::Map(entries) => {
+            let entries = entries.iter().map(|(key, entry)| {
+                let key = Syntax::Constant(Value::String(key.clone()));
+                (key, syntax(entry, kind))
+            });
+            return Syntax::Map(entries.collect());
+        }
+        Ipld::Null | Ipld::Link(_) => return Syntax::Blank,
+    };
+    Syntax::Constant(value)
+}
+
+fn reads_as_entity(text: &str) -> bool {
+    let parts = text.split_once(':');
+    !text.contains(char::is_whitespace)
+        && parts.is_some_and(|(scheme, rest)| !scheme.is_empty() && !rest.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
     use super::*;
-    use serde_json::{Value, json};
-    use std::collections::BTreeMap;
 
-    /// Convert a `serde_json::Value` into the equivalent [`Ipld`]
-    /// for test setup. `to_ipld(&Value::Null)` errors with "Unit
-    /// is not supported", so we walk the shape ourselves to keep
-    /// the test cases free of that wart.
-    fn json_to_ipld(value: &Value) -> Ipld {
-        match value {
-            Value::Null => Ipld::Null,
-            Value::Bool(b) => Ipld::Bool(*b),
-            Value::Number(n) => {
-                if let Some(i) = n.as_i64() {
-                    Ipld::Integer(i as i128)
-                } else if let Some(u) = n.as_u64() {
-                    Ipld::Integer(u as i128)
-                } else if let Some(f) = n.as_f64() {
-                    Ipld::Float(f)
-                } else {
-                    Ipld::Null
-                }
-            }
-            Value::String(s) => Ipld::String(s.clone()),
-            Value::Array(items) => Ipld::List(items.iter().map(json_to_ipld).collect()),
-            Value::Object(map) => Ipld::Map(
-                map.iter()
-                    .map(|(k, v)| (k.clone(), json_to_ipld(v)))
-                    .collect(),
-            ),
-        }
+    const CARD: &str = r#"{
+        "description": "A \"card\"",
+        "with": {
+            "title": { "the": "app.card/title", "as": "Text" },
+            "by": { "the": "app.card/by", "as": "Entity" },
+            "tag": { "the": "app.card/tag", "as": "text:", "cardinality": "many" }
+        },
+        "maybe": { "size": { "the": "app.card/size", "as": "natural:64" } }
+    }"#;
+
+    fn values(pairs: &[(&str, Ipld)]) -> BTreeMap<String, Ipld> {
+        let pairs = pairs.iter();
+        pairs
+            .map(|(name, value)| (name.to_string(), value.clone()))
+            .collect()
     }
 
-    fn fields(pairs: &[(&str, Value)]) -> BTreeMap<String, Ipld> {
-        let mut map = BTreeMap::new();
-        for (k, v) in pairs {
-            map.insert((*k).to_owned(), json_to_ipld(v));
-        }
-        map
+    fn text(text: &str) -> Ipld {
+        Ipld::String(text.into())
     }
 
-    /// A keyed collection reads as a block mapping, one entry per line,
-    /// the way it would be typed, not as JSON on the key's line.
-    #[test]
-    fn it_writes_a_map_as_a_block_mapping() {
-        let out = format(
-            "id:nb",
-            &fields(&[(
-                "block",
-                serde_json::json!({"N1": "id:nb/1", "N5": "id:nb/2"}),
-            )]),
-            "notebook",
-            None,
+    #[dialog_common::test]
+    fn it_writes_an_entity_as_a_fact_dialog_reads() {
+        let values = values(&[
+            ("this", text("did:key:zMk")),
+            ("title", text("id:not-one, \"but\"\na \\ text")),
+            ("by", text("id:ann")),
+            ("size", Ipld::Integer(3)),
+            ("tag", Ipld::List(vec![text("a"), text("b")])),
+        ]);
+        let document = fact(
+            "did:key:zMk",
+            Some("todo/card"),
+            &values,
+            &Fields::read(CARD),
         );
         assert_eq!(
-            out,
-            "notebook!:\n  this: id:nb\n  block:\n    N1: id:nb/1\n    N5: id:nb/2\n"
+            document.text(),
+            "(did:key:zMk :todo/card\n  {:by id:ann\n   :size 3\n   :tag [\"a\" \"b\"]\n   \
+             :title \"id:not-one, \\\"but\\\"\na \\\\ text\"})"
         );
+        assert_eq!(dialog_notation::parse(&document.text()).unwrap().len(), 1);
     }
 
-    /// Lists are block sequences; a mapping item opens on its dash.
-    #[test]
-    fn it_writes_a_list_as_a_block_sequence() {
-        let out = format(
-            "id:x",
-            &fields(&[(
-                "items",
-                serde_json::json!(["one", {"name": "two", "count": 2}]),
-            )]),
-            "thing",
-            None,
-        );
+    #[dialog_common::test]
+    fn it_ties_every_line_to_its_field_and_attribute() {
+        let values = values(&[("title", text("a\nb")), ("by", text("id:ann"))]);
+        let document = fact("id:x", Some("card"), &values, &Fields::read(CARD));
+        let lines = document.lines.iter();
+        let lines: Vec<_> = lines
+            .map(|line| (line.field.as_deref(), line.attribute.as_deref()))
+            .collect();
         assert_eq!(
-            out,
-            "thing!:\n  this: id:x\n  items:\n    - \"one\"\n    - count: 2\n      name: \"two\"\n"
+            lines,
+            [
+                (Some("this"), None),
+                (Some("by"), Some("app.card/by")),
+                (Some("title"), Some("app.card/title")),
+                (Some("title"), Some("app.card/title")),
+            ]
+        );
+        assert_eq!(document.line_of("title"), Some(2));
+        assert_eq!(document.line_of("size"), None);
+    }
+
+    #[dialog_common::test]
+    fn it_colours_the_lines_it_has() {
+        let values = values(&[("title", text("a\nb"))]);
+        let document = fact("id:x", Some("card"), &values, &Fields::read(CARD));
+        let spans = document.spans();
+        let lines: Vec<String> = spans
+            .iter()
+            .map(|line| line.iter().map(|(_, text)| text.as_str()).collect())
+            .collect();
+        assert_eq!(lines.join("\n"), document.text());
+        assert_eq!(spans[2][0], (Decoration::String, "b\"".to_string()));
+        assert!(spans[1].contains(&(Decoration::Key, ":title".to_string())));
+    }
+
+    #[dialog_common::test]
+    fn it_declares_a_concept() {
+        let document = declaration(Some("todo/card"), CARD);
+        assert_eq!(
+            document.text(),
+            "(concept :todo/card @description \"A \\\"card\\\"\" :as\n  {:by entity\n   \
+             :size (option natural:64)\n   :tag text ; many\n   :title text})"
+        );
+        assert_eq!(dialog_notation::parse(&document.text()).unwrap().len(), 1);
+        assert_eq!(document.lines[3].attribute.as_deref(), Some("app.card/tag"));
+    }
+
+    #[dialog_common::test]
+    fn it_writes_what_has_no_name_or_no_values() {
+        let none = BTreeMap::new();
+        let fact = |concept| fact("done:", concept, &none, &Fields::default()).text();
+        assert_eq!(fact(None), "(:done _ _)");
+        assert_eq!(fact(Some("tonk:view/x")), "(:done tonk:view/x _)");
+        assert_eq!(
+            declaration(None, "no").text(),
+            "; the concept could not be read"
         );
     }
 
-    /// Empty collections stay inline, so the key is not left dangling.
-    #[test]
-    fn it_writes_empty_collections_inline() {
-        let out = format(
-            "id:x",
-            &fields(&[("a", serde_json::json!({})), ("b", serde_json::json!([]))]),
-            "thing",
-            None,
-        );
-        assert!(out.contains("  a: {}\n  b: []\n"), "{out}");
-    }
-
-    #[test]
-    fn it_emits_a_head_and_this_field() {
-        let out = format("did:key:zX", &fields(&[]), "greeting", None);
-        assert_eq!(out, "greeting!:\n  this: did:key:zX\n");
-    }
-
-    #[test]
-    fn it_emits_an_anchor_when_a_bookmark_is_given() {
-        let out = format("did:key:zX", &fields(&[]), "greeting", Some("demo"));
-        assert_eq!(out, "greeting!: &demo\n  this: did:key:zX\n");
-    }
-
-    #[test]
-    fn it_quotes_plain_string_values() {
-        let f = fields(&[("message", json!("Hello, world"))]);
-        let out = format("did:key:zX", &f, "greeting", None);
-        assert!(out.contains("message: \"Hello, world\"\n"));
-    }
-
-    #[test]
-    fn it_leaves_uri_values_unquoted() {
-        let f = fields(&[("model", json!("xyz.tonk.view/greeting"))]);
-        let out = format("did:key:zX", &f, "view", None);
-        assert!(out.contains("model: xyz.tonk.view/greeting\n"));
-    }
-
-    #[test]
-    fn it_spells_a_bare_scheme_uri_as_a_keyword() {
-        let f = fields(&[("target", json!("tonk:"))]);
-        let out = format("keyword:", &f, "link", None);
-        assert_eq!(out, "link!:\n  this: :keyword\n  target: :tonk\n");
-    }
-
-    #[test]
-    fn it_emits_numbers_and_bools_bare() {
-        let f = fields(&[("count", json!(42)), ("active", json!(true))]);
-        let out = format("did:key:zX", &f, "concept", None);
-        assert!(out.contains("count: 42\n"));
-        assert!(out.contains("active: true\n"));
-    }
-
-    #[test]
-    fn it_skips_duplicate_this_field() {
-        let f = fields(&[("this", json!("did:key:zX")), ("message", json!("Hi"))]);
-        let out = format("did:key:zX", &f, "greeting", None);
-        // `this:` appears exactly once.
-        assert_eq!(out.matches("this:").count(), 1);
-    }
-
-    #[test]
-    fn it_emits_null_as_blank() {
-        // `null` round-trips to `_` so the rendered notation matches
-        // a hand-typed retraction. Other JSON-null sources (missing
-        // attribute, explicit null) all collapse to the same shape.
-        let f = fields(&[("message", Value::Null)]);
-        let out = format("did:key:zX", &f, "greeting", None);
-        assert!(out.contains("message: _\n"), "unexpected output: {out}");
-    }
-
-    #[test]
-    fn it_preserves_field_order_alphabetically() {
-        // `fields` is a `BTreeMap`, so iteration order is
-        // alphabetical by key. Pin that so the rendered notation is
-        // deterministic regardless of insertion order at the source.
-        let f = fields(&[
-            ("zebra", json!("z")),
-            ("apple", json!("a")),
-            ("mango", json!("m")),
-        ]);
-        let out = format("did:key:zX", &f, "fruit", None);
-        let apple = out.find("apple:").expect("apple field present");
-        let mango = out.find("mango:").expect("mango field present");
-        let zebra = out.find("zebra:").expect("zebra field present");
-        assert!(apple < mango && mango < zebra, "out of order:\n{out}");
-    }
-
-    #[test]
-    fn it_emits_no_extra_fields_for_an_empty_conclusion() {
-        // Just `head!:` + `this:` — nothing else. The trailing
-        // newline after `this:` is the document terminator.
-        let out = format("did:key:zX", &fields(&[]), "greeting", None);
-        assert_eq!(out.lines().count(), 2);
-        assert!(out.ends_with('\n'));
-    }
-
-    #[test]
-    fn it_handles_id_uris_as_unquoted_values() {
-        // `id:` and `db:` URIs come back from the worker for
-        // built-in concept references — they need to render as
-        // bare URIs, not strings.
-        let f = fields(&[
-            ("kind", json!("id:greeting")),
-            ("schema", json!("db:concept")),
-        ]);
-        let out = format("did:key:zX", &f, "thing", None);
-        assert!(out.contains("kind: id:greeting\n"), "got: {out}");
-        assert!(out.contains("schema: db:concept\n"), "got: {out}");
-    }
-
-    #[test]
-    fn it_renders_a_single_line_quoted_string_as_a_block_scalar() {
-        // A `"` anywhere — even on one line — pushes the value to
-        // block style so the quotes stand bare instead of `\"`.
-        let f = fields(&[("message", json!("She said \"hi\""))]);
-        let out = format("did:key:zX", &f, "greeting", None);
-        assert!(out.contains("message: |-\n"), "got: {out}");
-        assert!(out.contains("\n    She said \"hi\"\n"), "got: {out}");
-        assert!(!out.contains("\\\""), "no escaped quotes: {out}");
-    }
-
-    #[test]
-    fn it_renders_multiline_strings_as_a_block_scalar() {
-        // A newline-bearing string becomes a YAML literal block
-        // scalar — content indented one level past the `message`
-        // key (4 spaces), not an unreadable `\n`-escaped one-liner.
-        let f = fields(&[("message", json!("line one\nline two"))]);
-        let out = format("did:key:zX", &f, "greeting", None);
-        assert!(out.contains("message: |-\n"), "got: {out}");
-        assert!(out.contains("\n    line one\n"), "got: {out}");
-        assert!(out.contains("\n    line two\n"), "got: {out}");
-        assert!(!out.contains("\\n"), "should not escape newlines: {out}");
-    }
-
-    #[test]
-    fn it_keeps_a_trailing_newline_with_clip_chomping() {
-        // A source string that ends in `\n` uses `|` (clip) so the
-        // final newline round-trips; one without uses `|-` (strip).
-        let f = fields(&[("body", json!("paragraph\n"))]);
-        let out = format("did:key:zX", &f, "doc", None);
-        assert!(out.contains("body: |\n"), "expected clip indicator: {out}");
-    }
-
-    #[test]
-    fn it_leaves_quotes_bare_inside_a_block_scalar() {
-        // Block scalars need no escaping — a multi-line string with
-        // quotes renders them literally rather than `\"`.
-        let f = fields(&[("quote", json!("she said\n\"hello\""))]);
-        let out = format("did:key:zX", &f, "note", None);
-        assert!(out.contains("\n    \"hello\""), "got: {out}");
-        assert!(!out.contains("\\\""), "no escaped quotes in block: {out}");
+    #[dialog_common::test]
+    fn it_names_what_is_missing_in_forms_that_read() {
+        let concept = missing_concept("todo/card");
+        assert_eq!(concept, "(concept :todo/card :the _ :as _)");
+        let view = missing_view("todo/card", "todo/row");
+        assert_eq!(view, "(view/html (?this :todo/row _) (?this :todo/card _))");
+        let forms = dialog_notation::parse(&format!("{concept}\n{view}"));
+        assert_eq!(forms.unwrap().len(), 2);
     }
 }

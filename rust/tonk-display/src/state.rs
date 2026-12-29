@@ -8,6 +8,8 @@
 //! The `set` / `set_error` DOM functions live behind a `wasm32`
 //! cfg gate further down.
 
+#[cfg(target_arch = "wasm32")]
+use crate::notation_format;
 use tonk_host::error::ErrorKind;
 
 #[cfg(target_arch = "wasm32")]
@@ -391,7 +393,7 @@ pub fn set_upgrading(host: &Element) {
 
 /// Enter a recoverable-absence `state` (`no-model` / `no-view` /
 /// `no-entity`), naming what was missing: a prose `label` plus a
-/// `notation` snippet (e.g. `{ this: did:key:… }`) rendered as
+/// `notation` snippet (e.g. `(did:key:… :todo/card _)`) rendered as
 /// syntax-highlighted, monospace `<tonk-notation>`.
 ///
 /// The embedder may handle the state itself by providing a light-DOM
@@ -500,7 +502,7 @@ pub fn set_absence(host: &Element, state: State, label: &str, notation: &str) {
 ///
 /// `present` is `(field, value)` for attributes the entity carries;
 /// `missing` is `(field, attribute_uri)` for the absent ones. The
-/// notation source stays clean (`field: _`); the tooltip text rides
+/// notation source stays clean (`:field _`); the tooltip text rides
 /// out-of-band as a `data-error-<field>` attribute on the
 /// `<tonk-notation>`, which its renderer turns into the squiggle +
 /// tooltip. An embedder may still own the state via a `slot="no-entity"`
@@ -549,35 +551,32 @@ pub fn set_no_entity_diagnostic(
         let _ = host.append_child(&callout);
     }
 
-    // Build the entity dump as notation: one line per required attribute,
+    // The entity as notation: one line per required attribute,
     // present values verbatim, missing ones as `_`. The renderer paints
     // every blank as a variable; the `data-error-<line>` attributes below
     // upgrade the missing ones to a squiggle + tooltip. Errors are keyed by
     // **line index** (not field name) because notation renders arbitrary
     // expressions where a field name is not unique — a line number points
-    // at exactly one row whatever the shape. Line 0 is the head; the first
-    // field (`this`) is line 1.
-    let mut source = format!("{model}:\n  this: {entity}\n");
-    let mut line = 2usize; // head (0), `this` (1) already emitted.
-    for (field, value) in present {
-        source.push_str(&format!("  {field}: {value}\n"));
-        line += 1;
-    }
-    let mut error_lines: Vec<(usize, String)> = Vec::new();
+    // at exactly one row whatever the shape.
+    let mut members: Vec<(&str, String)> = present
+        .iter()
+        .map(|(field, value)| (field.as_str(), value.clone()))
+        .collect();
+    let mut errors: Vec<(&str, String)> = Vec::new();
     // A field whose value EXISTS but under a different value type than
     // the concept declares: show the value, squiggle it with the type
     // story — "missing" would send the author hunting a fact that is
     // right there.
     for (field, value, message) in mistyped {
-        source.push_str(&format!("  {field}: {value}\n"));
-        error_lines.push((line, message.clone()));
-        line += 1;
+        members.push((field, value.clone()));
+        errors.push((field, message.clone()));
     }
     for (field, uri) in missing {
-        source.push_str(&format!("  {field}: _\n"));
-        error_lines.push((line, format!("Attribute {uri} is missing")));
-        line += 1;
+        members.push((field, "_".to_owned()));
+        errors.push((field, format!("Attribute {uri} is missing")));
     }
+    let members = members.into_iter();
+    let source = notation_format::record(entity, Some(model), members, &Default::default());
 
     let notation_el = match (
         document.create_element("tonk-notation"),
@@ -585,12 +584,14 @@ pub fn set_no_entity_diagnostic(
     ) {
         (Ok(notation_el), Ok(script)) => {
             let _ = script.set_attribute("type", "text/tonk-notation");
-            script.set_text_content(Some(&source));
+            script.set_text_content(Some(&source.text()));
             let _ = notation_el.append_child(&script);
             // Name each missing attribute out-of-band, keyed by line index,
             // so the renderer can decorate exactly that line.
-            for (index, message) in &error_lines {
-                let _ = notation_el.set_attribute(&format!("data-error-{index}"), message);
+            for (field, message) in &errors {
+                if let Some(line) = source.line_of(field) {
+                    let _ = notation_el.set_attribute(&format!("data-error-{line}"), message);
+                }
             }
             Some(notation_el)
         }
@@ -839,7 +840,12 @@ mod tests {
         // matched nothing. A missing model concept is a config error the
         // display can't render around → `danger`.
         let host = host();
-        set_absence(&host, State::NoModel, "Not found", "concept:\n  this: test");
+        set_absence(
+            &host,
+            State::NoModel,
+            "Not found",
+            "(concept :test :the _ :as _)",
+        );
 
         assert_eq!(
             host.get_attribute("data-state").as_deref(),
@@ -869,7 +875,7 @@ mod tests {
             .query_selector("tonk-notation script[type=\"text/tonk-notation\"]")
             .unwrap()
             .expect("notation source script present");
-        assert!(script.text_content().unwrap().contains("this: test"));
+        assert!(script.text_content().unwrap().contains(":test"));
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -882,7 +888,7 @@ mod tests {
             &host,
             State::NoView,
             "Not found",
-            "view:\n  this: tonk:view/x\n  model: person",
+            "(view/html (?this tonk:view/x _) (?this :person _))",
         );
         assert_eq!(host.get_attribute("data-state").as_deref(), Some("no-view"));
         let callout = host
@@ -913,7 +919,7 @@ mod tests {
             &host,
             State::NoEntity,
             "Not found",
-            "person:\n  this: did:key:zX",
+            "(did:key:zX :person _)",
         );
         assert_eq!(
             host.get_attribute("data-state").as_deref(),
@@ -943,7 +949,7 @@ mod tests {
         mine.set_text_content(Some("Untitled"));
         host.append_child(&mine).unwrap();
 
-        set_absence(&host, State::NoModel, "No matching concept ", "{ this: x }");
+        set_absence(&host, State::NoModel, "No matching concept ", "(x:y _ _)");
 
         assert!(
             host.query_selector("wa-callout").unwrap().is_none(),
@@ -970,12 +976,7 @@ mod tests {
             host.append_child(&s).unwrap();
         }
 
-        set_absence(
-            &host,
-            State::NoEntity,
-            "Nothing found for ",
-            "x: { this: y }",
-        );
+        set_absence(&host, State::NoEntity, "Nothing found for ", "(x:y _ _)");
 
         let shown = host
             .query_selector("[slot=\"no-entity\"]")

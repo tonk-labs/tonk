@@ -96,12 +96,36 @@
     inflightQ.set(key,p);
     return p;
   }
+  function uuid(){
+    var b=crypto.getRandomValues(new Uint8Array(16));
+    b[6]=b[6]&15|64; b[8]=b[8]&63|128;
+    var hex=Array.from(b,function(n){return (n+256).toString(16).slice(1);}).join("");
+    return "urn:uuid:"+hex.replace(/^(.{8})(.{4})(.{4})(.{4})/,"$1-$2-$3-$4-");
+  }
   var tonk={
     context:{this:"",model:""},
     ready:ready,
     preview:function(request){return call("preview",{request:request});},
     query:function(body,ctx){return dedupQuery(withRoute({body:body},ctx));},
     transact:function(request,ctx){return call("transact",withRoute({request:request},ctx));},
+    // Send a command by the name the library declares it under, with its
+    // record's members: `invoke(":space/create", {name, open}, {follow:true})`.
+    // The worker types each member by that declaration and refuses what does
+    // not fit; `undefined` and `null` are left out. `options.with` is the
+    // branch, as for the others. Resolves to the command's entity once it
+    // has landed, without waiting for what answers it.
+    invoke:function(command,record,options){
+      options=options||{};
+      var members={};
+      Object.keys(record||{}).forEach(function(name){
+        if(record[name]!==undefined&&record[name]!==null) members[name]=record[name];
+      });
+      var invocation={command:String(command),record:members,this:options.this||uuid()};
+      if(options.follow) invocation.followed_at=Date.now();
+      return call("transact",withRoute({request:{invoke:invocation}},options)).then(function(){
+        return invocation.this;
+      });
+    },
     // Evaluate an asserted-notation document against the branch. `detail` carries
     // {document, transact}; the parent relays it to the installed host's
     // consumer path, which performs the typed evaluate and returns its parsed result.

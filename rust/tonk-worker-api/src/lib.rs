@@ -41,6 +41,9 @@ pub use analytics::{ANALYTICS_MESSAGE, AnalyticsEvent, AnalyticsMessage};
 pub use claim::{ClaimResponse, QueryResponse};
 pub use conclusion::{Conclusion, Frame};
 pub use deployment::DeploymentConfig;
+mod invoke;
+pub use invoke::{Invocation, InvokeRequest};
+
 pub use evaluate::{Commits, EvaluateResponse, Match, Place, Range, Row, Said, Severity};
 pub use identify::IdentifyResponse;
 pub use identity::{

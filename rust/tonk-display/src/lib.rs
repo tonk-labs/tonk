@@ -38,14 +38,10 @@ pub mod template;
 // cardinality-many fields) moved to the shared `tonk_template` crate;
 // re-export it so `crate::fold::*` paths keep resolving.
 pub use tonk_template::fold;
-/// Conclusion-to-source notation formatter. `format` turns an
-/// entity (`this` URI + projected `fields`) into a `head!:`
-/// assertion document — the text `<tonk-notation>` renders.
-/// Public so `tonk-ui` can render evaluate results in the same
-/// notation the inspector uses. Pure `std` + `serde_json`, so it
-/// is target-independent — not gated to wasm like the
-/// DOM-touching modules around it.
-pub mod notation_format;
+/// What a display resolved, as notation: every screen here that shows some
+/// takes it from this.
+#[cfg(any(target_arch = "wasm32", test))]
+mod notation_format;
 #[cfg(any(target_arch = "wasm32", test))]
 mod notation_tokens;
 

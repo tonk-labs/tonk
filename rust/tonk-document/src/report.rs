@@ -86,7 +86,11 @@ pub(crate) fn rows(form: &Syntax, did: &[Did]) -> (Vec<Row>, Vec<Row>) {
     }
     let fact = said.items.first();
     match (&**head, fact) {
-        (Syntax::Reference(word), Some(fact)) if word == "assert" => (Vec::new(), row(fact, false)),
+        (Syntax::Reference(word), Some(fact)) if word == "assert" => {
+            // A command may be sent as a fact of the entity it is known by.
+            let sent = did.iter().any(|did| matches!(did, Did::Issued(_)));
+            (Vec::new(), row(fact, sent))
+        }
         (Syntax::Reference(word), Some(fact)) if word == "retract" || word == "uninstall" => {
             let took = |did: &Did| matches!(did, Did::Retracted(_) | Did::Uninstalled(_));
             match did.iter().any(took) {

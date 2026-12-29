@@ -11,9 +11,6 @@
 //! transient facts (commands) are dispatched to their registered
 //! providers after the commit, and a commit that moved the tree
 //! marks the repo dirty so the next sync drain pushes it.
-//!
-//! The libraries a space is seeded with go through
-//! [`evaluate_on_branch_with`].
 
 use ::axum::{
     Extension, Json,
@@ -34,9 +31,6 @@ use super::AppState;
 use crate::TonkWorkerError;
 use crate::broadcast::{Notification, broadcast};
 
-// Re-export the response and match types so router consumers
-// (router.rs, browser clients via wasm-bindgen) name them
-// through this module rather than reaching into tonk-schema.
 pub use tonk_worker_api::{Commits, EvaluateResponse};
 
 /// Path parameters for the evaluate route.
@@ -373,16 +367,6 @@ pub async fn evaluate_profile(
     Ok(response)
 }
 
-/// Builds the facts recording a seed install, given the version its
-/// library commit minted.
-///
-/// Called once the library has STAGED, so the version it receives is
-/// authoritative rather than predicted; the facts it returns commit as
-/// the next link of the same batch.
-#[cfg_attr(
-    not(all(target_arch = "wasm32", target_os = "unknown")),
-    allow(dead_code)
-)]
 /// Shared body for [`evaluate`] and [`evaluate_profile`]. Takes a
 /// [`crate::reactor::BranchReference`] so the URL extraction is
 /// the only difference between the two routes.
@@ -595,10 +579,7 @@ fn refused(failed: Failed) -> TonkWorkerError {
 /// the same logic as [`evaluate_on_branch`] but accepts plain
 /// `String` arguments instead of HTTP-level types so the bridge
 /// handler can call it without constructing an axum request.
-/// Gated to match its callers: seed installs stage their own commits
-/// (see the repository module's `stage_reinstall`), leaving this reachable
-/// only from tests and the service worker.
-#[cfg(any(all(target_arch = "wasm32", target_os = "unknown"), test))]
+#[cfg(test)]
 pub async fn evaluate_body(
     tonk_state: &crate::worker::TonkState,
     repo: &str,
@@ -935,83 +916,21 @@ mod tests {
         (state, repo)
     }
 
-    async fn seed(state: &AppState, repo: &str, body: &str) -> super::SeedResponse {
-        let tonk = state.read().await;
-        super::seed_on_branch(
-            &tonk,
-            tonk.reactor.repository(repo).branch("main"),
-            body.to_owned(),
-        )
-        .await
-        .unwrap()
-    }
-
+    /// Two writers of one branch at once: neither loses what it wrote.
     #[dialog_common::test]
-    async fn seeded_rules_fire_and_concurrent_seeds_preserve_both_writes() {
-        let (state, repo) = state_with_repo("seed-rules").await;
-        seed(&state, &repo, SEED).await;
-        seed(&state, &repo, SEED_RULE).await;
-        let first = "person-entered!:\n  this: did:key:zFirst\n  name: First\n  age: 1\n";
-        let second = "person-entered!:\n  this: did:key:zSecond\n  name: Second\n  age: 2\n";
-        futures_util::future::join(seed(&state, &repo, first), seed(&state, &repo, second)).await;
-        let query = evaluate(&state, &repo, SEEDED, false).await;
-        assert_eq!(query.matches_after[1].results.len(), 2);
-    }
-
-    #[dialog_common::test]
-    async fn library_seed_retries_after_a_head_race() {
-        let (state, repo) = state_with_repo("seed-race").await;
-        let tonk = state.read().await;
-        let planned = std::sync::atomic::AtomicUsize::new(0);
-        #[cfg(target_arch = "wasm32")]
-        let retractions = || -> futures_util::future::LocalBoxFuture<'_, _> {
-            Box::pin(async {
-                planned.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                Ok(Vec::new())
-            })
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        let retractions = || -> futures_util::future::BoxFuture<'_, _> {
-            Box::pin(async {
-                planned.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                Ok(Vec::new())
-            })
-        };
-        let response = super::evaluate_on_branch_with(
-            &tonk,
-            tonk.reactor.repository(&repo).branch("main"),
-            super::Document::Text(SEED.to_owned().into()),
-            super::Retractions::Planned {
-                retract: &retractions,
-                desired: &[],
-            },
-            None,
-            super::EvaluationMode::LibrarySeedWithRace,
-        )
-        .await
-        .unwrap()
-        .0
-        .0;
-        assert!(response.revision_after.is_some());
-        assert_eq!(
-            planned.load(std::sync::atomic::Ordering::Relaxed),
-            2,
-            "the retry recomputes its ownership plan against the refreshed head"
-        );
-        drop(tonk);
-        seed(&state, &repo, SEED_RULE).await;
-        seed(
-            &state,
-            &repo,
-            "person-entered!:\n  this: did:key:zRaced\n  name: Raced\n  age: 3\n",
+    async fn it_keeps_both_of_two_writes_made_at_once() {
+        let (state, repo) = state_with_repo("both-writes").await;
+        evaluate(&state, &repo, CONCEPTS, true).await;
+        evaluate(&state, &repo, RULE, true).await;
+        let first = enter("id:first", "First", 1);
+        let second = enter("id:second", "Second", 2);
+        futures_util::future::join(
+            evaluate(&state, &repo, &first, true),
+            evaluate(&state, &repo, &second, true),
         )
         .await;
-        assert_eq!(
-            evaluate(&state, &repo, SEEDED, false).await.matches_after[1]
-                .results
-                .len(),
-            1
-        );
+        let query = evaluate(&state, &repo, PEOPLE, false).await;
+        assert_eq!(query.matches_after[0].results.len(), 2);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1067,10 +986,6 @@ mod tests {
     /// Every card.
     const PEOPLE: &str = "(select (?person :person/card ?card))";
 
-    /// Every person the seeded library knows.
-    const SEEDED: &str = "(concept :seeded/name :the xyz.tonk.person/name :as text)
-(select (?person :seeded/name ?name))";
-
     /// The card of `person`, asserted.
     fn card(person: &str, name: &str, age: u8) -> String {
         format!(r#"(assert ({person} :person/card {{:name "{name}" :age {age}}}))"#)
@@ -1080,49 +995,6 @@ mod tests {
     fn enter(person: &str, name: &str, age: u8) -> String {
         format!(r#"(:person/enter! {{:who {person} :name "{name}" :age {age}}})"#)
     }
-
-    /// A library as seeds are written until they are converted: the
-    /// transient `person-entered` and the durable `person`.
-    const SEED: &str = r#"concept!: &person-entered
-  transient:
-  with:
-    name:
-      the: xyz.tonk.env/name
-      as: text
-      cardinality: :one
-      description: "name"
-    age:
-      the: xyz.tonk.env/age
-      as: unsigned-integer
-      cardinality: :one
-      description: "age"
-
-attribute!: &person-name
-  description: The person's name
-  the: xyz.tonk.person/name
-  as: text
-  cardinality: :one
-
-attribute!: &person-age
-  description: The person's age
-  the: xyz.tonk.person/age
-  as: unsigned-integer
-  cardinality: :one
-
-concept!: &person
-  description: "A person"
-  with:
-    name: person-name
-    age: person-age
-"#;
-
-    /// The rule person <- person-entered, as its own document.
-    const SEED_RULE: &str = r#"rule!:
-  assert!: person
-  when:
-    - assert: person-entered
-      where: { this: ?this, name: ?name, age: ?age }
-"#;
 
     /// Regression: a document that is *only* a rule writes, and must
     /// commit. Before
