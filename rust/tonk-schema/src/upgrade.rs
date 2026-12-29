@@ -33,7 +33,7 @@ use dialog_corpus::{
     Cardinality, Entity, Fact, Relation as CorpusRelation, Selector, Statement, Update, Value,
 };
 use dialog_query::{AttributeDescriptor, ConceptDescriptor, ConceptFieldDescriptor};
-use dialog_repository::{Branch, TransactionBatch};
+use dialog_repository::Branch;
 use futures_util::StreamExt as _;
 
 use crate::concept::{
@@ -120,38 +120,6 @@ pub async fn has_legacy_definitions<Env: QueryEnv>(
         }
     }
     Ok(!earlier_identities(branch, env).await?.is_empty())
-}
-
-/// The same upgrade as a commit of `batch`, a migration of `branch` that has
-/// begun. It is planned from the head the migration began at.
-pub async fn stage_definitions<Env>(
-    branch: &Branch,
-    batch: TransactionBatch,
-    env: &Env,
-) -> Result<(DefinitionsUpgraded, TransactionBatch), String>
-where
-    Env: QueryEnv + dialog_repository::MigrateEnv,
-{
-    let (mut upgraded, writes) = plan(branch, env).await?;
-    if upgraded.is_empty() {
-        return Ok((upgraded, batch));
-    }
-    let batch = writes
-        .into_iter()
-        .fold(batch.transaction(), |transaction, write| match write {
-            Write::Statement(statement) => transaction.assert(statement),
-            Write::Concept(concept) => transaction.assert(concept),
-            Write::Transient(concept) => transaction.assert(concept),
-            Write::Raw(raw) => transaction.assert(raw),
-            Write::Retract(raw) => transaction.retract(raw),
-        })
-        .commit()
-        .perform(env)
-        .await
-        .map_err(|error| error.to_string())?;
-    upgraded.moves.sort();
-    upgraded.rewritten.sort();
-    Ok((upgraded, batch))
 }
 
 /// Upgrade every attribute and concept definition `branch` holds in the

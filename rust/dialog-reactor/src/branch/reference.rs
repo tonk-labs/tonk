@@ -49,7 +49,7 @@ pub struct Upgraded {
 
 /// Move what an earlier release stored in `branch` to the shape this
 /// release reads and writes, if its head is laid out the earlier way: the
-/// dialog's own migration ([`Branch::migration`]), with the attribute and
+/// dialog's own migration, with the attribute and
 /// concept definitions recorded the earlier way moved in it
 /// ([`tonk_schema::upgrade::stage_definitions`]). `None` when nothing an
 /// earlier release wrote is left ([`Branch::needs_migration`]).
@@ -93,9 +93,11 @@ where
             .map_err(|reason| ReactorError::Upgrade { reason })?)
 }
 
-/// The migration, unconditionally: dialog's own, with the definitions moved
-/// in it, published as one move of the head. A branch dialog has nothing to
-/// migrate on moves its definitions in a commit.
+/// The migration, unconditionally: dialog's own, then the definitions, each
+/// published for itself, so one that fails half way leaves a branch half
+/// moved. The one place this is called: dialog's migration as one move of
+/// the head (dialog-db#2156) replaces it, and until then no space an earlier
+/// release wrote is to be opened with this one.
 async fn migrate_branch<Env>(
     branch: &dialog_repository::Branch,
     env: &Env,
@@ -104,31 +106,17 @@ where
     Env: LoadProvider + BranchOpenProvider + CommitProvider,
 {
     let upgrade = |reason: String| ReactorError::Upgrade { reason };
-    let begun = if branch.needs_migration(env).await? {
-        branch.migration().perform(env).await?
-    } else {
-        None
+    let moved = match branch.needs_migration(env).await? {
+        true => Some(branch.migrate().perform(env).await?),
+        false => None,
     };
-    let Some(migration) = begun else {
-        return Ok(Upgraded {
-            definitions: tonk_schema::upgrade::upgrade_definitions(branch, env)
-                .await
-                .map_err(upgrade)?,
-            ..Upgraded::default()
-        });
-    };
-    let encoding = branch.storage_encoding(env).await?;
-    let (definitions, batch) =
-        tonk_schema::upgrade::stage_definitions(branch, migration.batch, env)
-            .await
-            .map_err(upgrade)?;
-    let migrated = batch.migrate().perform(env).await?;
+    let definitions = tonk_schema::upgrade::upgrade_definitions(branch, env)
+        .await
+        .map_err(upgrade)?;
     Ok(Upgraded {
-        storage: migrated
-            .revision
-            .filter(|_| encoding != Some(dialog_corpus::NUMBER_BAND)),
         definitions,
-        rules: migrated.rules,
+        storage: moved.as_ref().and_then(|moved| moved.storage.clone()),
+        rules: moved.map(|moved| moved.rules).unwrap_or_default(),
     })
 }
 

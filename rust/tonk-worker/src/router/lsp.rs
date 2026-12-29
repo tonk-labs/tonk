@@ -64,6 +64,13 @@ use crate::router::update_pending;
 /// stream).
 const OUTBOUND_BUFFER: usize = 256;
 
+/// The server as the hub holds it. In a browser dialog's own forms are not
+/// `Send`, and a worker is one thread; the routes ask for it all the same.
+#[cfg(target_arch = "wasm32")]
+type Held = send_wrapper::SendWrapper<Server>;
+#[cfg(not(target_arch = "wasm32"))]
+type Held = Server;
+
 /// Hub shared across LSP routes. One instance per worker; lives as
 /// long as the worker does. Added to the router as an `Extension`
 /// rather than wedged into `AppState` so it stays orthogonal to
@@ -75,7 +82,7 @@ pub struct LspHub {
     /// to lose, and ordering matters for document state (a
     /// `didChange` mustn't interleave with a `diagnostic` request
     /// from the same client).
-    server: Mutex<Server>,
+    server: Mutex<Held>,
     /// Broadcast channel for server-initiated notifications. Each
     /// subscriber gets a fresh `Receiver`.
     ///
@@ -101,6 +108,8 @@ impl LspHub {
         // Fails only where dialog refuses its own forms, which its own
         // tests rule out.
         let server = Server::new().expect("dialog reads its own forms");
+        #[cfg(target_arch = "wasm32")]
+        let server = Held::new(server);
         Arc::new(Self {
             server: Mutex::new(server),
             outbound: Mutex::new(Some(outbound)),

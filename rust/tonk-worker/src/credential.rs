@@ -20,10 +20,7 @@ pub(crate) fn is_missing(error: &CredentialError) -> bool {
     match error {
         CredentialError::NotFound(_) => true,
         CredentialError::Storage(message) => message.contains(NOT_FOUND_OS_ERROR),
-        // An unmoved space holds the site: treating it as absent would put
-        // a new account, or a new key, beside the one that is there.
-        CredentialError::NeedsMigration(_)
-        | CredentialError::Corrupted(_)
+        CredentialError::Corrupted(_)
         | CredentialError::Withheld(_)
         | CredentialError::AlreadyExists(_) => false,
     }
