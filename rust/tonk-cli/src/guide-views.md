@@ -88,6 +88,7 @@ and the replica subject comes from the session.
 
 This example derives a home page from the replica and lists titles.
 It defines and queries the view. It leaves the host's home selection alone.
+This recipe has not yet been run against the worker.
 
 <!-- tested-example: space-home -->
 ```clj
@@ -115,7 +116,7 @@ its markup cannot tell you whether the element actually loaded.
 
 An installed element can have methods, getters and setters. For example,
 the library stores methods in a dictionary from method name to source.
-Read an entry by its method name to inspect the source.
+The question returns one row per method, with its name and source.
 
 ```clj
 (concept :element/method :the xyz.tonk.element.method :as {text text})

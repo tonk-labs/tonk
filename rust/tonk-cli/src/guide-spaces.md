@@ -41,10 +41,11 @@ Read the stored names and match the authorized space DID.
 (select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))
 ```
 
-The content library's rename rule writes the name on the space itself.
-The profile command below uses `:space` where the content rule uses `:subject`.
-Check which command the host exposes. A connection limited to space data
-does not grant permission to edit the account directory.
+The worker command takes the space and the new name. It updates the
+space and its label in the account directory. It refuses another space
+when called from a content branch. The older rule with `:subject` changed
+the space alone. This example has been checked as notation and has not
+yet been run against the worker.
 
 <!-- tested-example: rename-space -->
 ```clj
@@ -52,7 +53,7 @@ does not grant permission to edit the account directory.
 (:tonk/rename-repository! {:space urn:example:authorized-space :name "New space name"})
 ```
 
-Use this only in an authorized profile context. Replace the example entity
+Use this only with permission to rename the space. Replace the example entity
 with the exact space DID. Read the space name again and check the picker
 after its catalog refreshes. A successful content write alone cannot prove
 the directory changed. If the reply was lost, query before taking any action.
