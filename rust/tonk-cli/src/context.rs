@@ -346,8 +346,9 @@ pub fn sync_state_gloss(state: ContextSyncState) -> &'static str {
         ContextSyncState::Behind => "behind (upstream has new commits; run `tonk pull`)",
         ContextSyncState::Diverged => "diverged (run `tonk pull` to merge, then `tonk push`)",
         ContextSyncState::NewerFormat => {
-            "newer-format (moved by a newer version of tonk; run `tonk update`. What is here can \
-             still be read; changes made here are kept and will be sent after the update)"
+            "newer-format (moved by a newer version of tonk; run `tonk update`, then `tonk push`. \
+             What is here can still be read; changes made here are kept until that push sends \
+             them)"
         }
         // An offline caller does not fetch. It
         // can see that an upstream is configured but not where the branch

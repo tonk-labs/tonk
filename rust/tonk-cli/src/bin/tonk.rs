@@ -4267,16 +4267,25 @@ fn failure_text(error: &anyhow::Error) -> String {
     if let Some(newer @ sync::SyncError::NewerFormat) = error.downcast_ref() {
         return newer.to_string();
     }
-    // Any other step that met it met it here, in what this device stores:
-    // the outer context would name a missing or corrupt credential.
+    // A space's pulls and pushes answer the error above, so one of dialog's
+    // own is the account's. Any other step met it in what this device
+    // stores: the outer context would name a missing or corrupt credential.
     if error
         .chain()
         .any(|cause| tonk_worker_api::says_newer_format(&cause.to_string()))
     {
-        return if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
-            format!("{} ({error:#})", sync::DEVICE_MOVED)
+        let upstream = error.chain().any(|cause| {
+            cause.is::<dialog_repository::PullError>() || cause.is::<dialog_repository::PushError>()
+        });
+        let moved = if upstream {
+            sync::ACCOUNT_MOVED
         } else {
-            sync::DEVICE_MOVED.to_owned()
+            sync::DEVICE_MOVED
+        };
+        return if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
+            format!("{moved} ({error:#})")
+        } else {
+            moved.to_owned()
         };
     }
     if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
@@ -4422,6 +4431,20 @@ mod failure_text_tests {
             .context("failed to open profile 'invitation'")
             .context("connection credential is missing or corrupt");
         assert_eq!(failure_text(&wrapped), sync::DEVICE_MOVED);
+
+        // Met on the way to the account's service, nothing on this device
+        // was moved.
+        let refused = || dialog_corpus::DialogCorpusError::NewerFormat {
+            level: 1,
+            reads_up_to: 0,
+        };
+        for upstream in [
+            anyhow::Error::new(dialog_repository::PullError::from(refused())),
+            anyhow::Error::new(dialog_repository::PushError::from(refused())),
+        ] {
+            let wrapped = upstream.context("failed to push the account directory");
+            assert_eq!(failure_text(&wrapped), sync::ACCOUNT_MOVED);
+        }
 
         let corrupt = anyhow::anyhow!("the key does not decode")
             .context("connection credential is missing or corrupt");

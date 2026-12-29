@@ -100,8 +100,8 @@ pub enum SyncError {
     /// being read and written locally. No retry helps, only an update.
     #[error(
         "this space was moved by a newer version of tonk, so this version can no longer sync it; \
-         run `tonk update`. What is here can still be read, and changes made here are kept and \
-         will be sent after the update"
+         run `tonk update`, then `tonk push`. What is here can still be read, and changes made \
+         here are kept until that push sends them"
     )]
     NewerFormat,
     /// The local deadline expired before one remote phase answered.
@@ -620,6 +620,23 @@ fn map_pull_error(error: PullError) -> SyncError {
 pub const DEVICE_MOVED: &str = "what tonk keeps on this device was moved by a newer version of \
      tonk, so this version cannot open it; run `tonk update`. Nothing was lost";
 
+/// What a person reads when a newer version of tonk moved their account, so
+/// this one cannot sync it.
+pub const ACCOUNT_MOVED: &str = "your account was moved by a newer version of tonk, so this \
+     version can no longer sync it; run `tonk update`. What is here can still be read, and \
+     changes made here are kept";
+
+/// `text`, which says why the account did not sync, or [`ACCOUNT_MOVED`] in
+/// its place where `text` holds dialog's refusal of a head in a newer format.
+pub fn or_account_moved(text: impl std::fmt::Display) -> String {
+    let text = text.to_string();
+    if says_newer_format(&text) {
+        ACCOUNT_MOVED.to_owned()
+    } else {
+        text
+    }
+}
+
 /// `text`, or [`DEVICE_MOVED`] in its place where `text` holds dialog's
 /// refusal of a head in a newer format.
 pub fn or_device_moved(text: impl std::fmt::Display) -> String {
@@ -734,7 +751,16 @@ mod tests {
                 or_device_moved("failed to open profile: permission denied"),
                 "failed to open profile: permission denied"
             );
+            assert_eq!(
+                or_account_moved(format!("account pull failed: {refusal}")),
+                ACCOUNT_MOVED
+            );
+            assert_eq!(
+                or_account_moved("account pull failed: connection refused"),
+                "account pull failed: connection refused"
+            );
         }
+
         use dialog_corpus::DialogCorpusError;
         use dialog_repository::FetchRemoteBranchError;
 
@@ -756,7 +782,7 @@ mod tests {
                 assert!(said.contains("moved by a newer version of tonk"), "{said}");
                 assert!(said.contains("`tonk update`"), "{said}");
                 assert!(said.contains("can still be read"), "{said}");
-                assert!(said.contains("sent after the update"), "{said}");
+                assert!(said.contains("then `tonk push`"), "{said}");
             }
         }
 

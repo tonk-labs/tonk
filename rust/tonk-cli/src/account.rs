@@ -1117,7 +1117,10 @@ async fn freshen_account(
     .await
     {
         Ok(Ok(_)) => {}
-        Ok(Err(error)) => eprintln!("warning: account sync failed; {doing}: {error:#}"),
+        Ok(Err(error)) => eprintln!(
+            "warning: account sync failed; {doing}: {}",
+            crate::sync::or_account_moved(format!("{error:#}"))
+        ),
         Err(_) => eprintln!("warning: the account remote did not answer in time; {doing}"),
     }
 }
@@ -1328,7 +1331,10 @@ pub async fn revoke_in_observed(
         match retracted {
             Ok(true) => {
                 if let Err(error) = branch.push().perform(&operator).await {
-                    eprintln!("warning: this device's rows were retracted but not pushed: {error}");
+                    eprintln!(
+                        "warning: this device's rows were retracted but not pushed: {}",
+                        crate::sync::or_account_moved(&error)
+                    );
                 }
             }
             Ok(false) => {}
@@ -1392,7 +1398,10 @@ pub async fn revoke_in_observed(
     match retracted {
         Ok(true) => {
             if let Err(error) = branch.push().perform(&operator).await {
-                eprintln!("warning: the revoked device's retraction was not pushed: {error}");
+                eprintln!(
+                    "warning: the revoked device's retraction was not pushed: {}",
+                    crate::sync::or_account_moved(&error)
+                );
             }
         }
         Ok(false) => {}
