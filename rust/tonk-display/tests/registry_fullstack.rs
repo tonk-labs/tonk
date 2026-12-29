@@ -23,7 +23,7 @@
 //! - a real worker router over a real `TonkState` — IndexedDB storage,
 //!   a profile, a repository;
 //! - the real evaluate pipeline seeding the element from the same
-//!   asserted notation an author would write, and the real query engine
+//!   notation an author would write, and the real query engine
 //!   answering both of the registry's hops.
 //!
 //! What it cannot include is a service worker: a DOM test has no way to
@@ -102,15 +102,20 @@ async fn boot() -> Element {
 
 /// The standard library, seeded here the way the service worker seeds
 /// it at repository creation — by evaluating the document. The worker
-/// fetches it from `/library/core.yaml`; there is no such asset in a
-/// test page, so it is embedded and handed to the same pipeline.
+/// fetches it from `/library/`; there is no such asset in a test page, so
+/// the bundled copy is handed to the same pipeline.
 ///
-/// Seeded in full rather than reduced to the `element` concept: a
+/// Seeded in full rather than reduced to what declares an element: a
 /// branch a real element lands on has the whole library on it, and a
 /// declaration that only works in isolation is not worth passing.
-const STANDARD_LIBRARY: &str = include_str!("../../tonk-core/assets/library/core.yaml");
+async fn seed(container: &Element) {
+    let core = tonk_library::document("core.clj").expect("the library's core");
+    let included = tonk_library::include(core, &tonk_library::root(), &tonk_library::Bundled);
+    let included = included.await.expect("what it includes");
+    evaluate(container, &included.text).await;
+}
 
-/// Seed the branch by evaluating asserted notation, the way `tonk` does.
+/// Evaluate a document on the branch, the way `tonk` does.
 async fn evaluate(container: &Element, source: &str) {
     tonk_host::consumer::evaluate(container, source, true)
         .await
@@ -131,11 +136,9 @@ async fn settle_until(done: impl Fn() -> bool) {
     }
 }
 
-const TALLY: &str = r#"element!: &tally-widget
-  description: "A running tally"
-  method:
-    connected: |
-      (self) => { self.textContent = `count ${self.getAttribute('count') ?? 0}`; }
+const TALLY: &str = r#"(assert (id:tally-widget :name/referent tonk:element/tally-widget))
+(assert (tonk:element/tally-widget :element/description "A running tally"))
+(assert (tonk:element/tally-widget :element/method {"connected" "(self) => { self.textContent = `count ${self.getAttribute('count') ?? 0}`; }"}))
 "#;
 
 /// An element authored on a real branch registers a tag rendered in the
@@ -143,7 +146,7 @@ const TALLY: &str = r#"element!: &tally-widget
 #[wasm_bindgen_test::wasm_bindgen_test]
 async fn it_registers_an_element_from_a_real_branch() {
     let container = boot().await;
-    evaluate(&container, STANDARD_LIBRARY).await;
+    seed(&container).await;
     evaluate(&container, TALLY).await;
 
     let host = document()
@@ -178,16 +181,13 @@ async fn it_registers_an_element_from_a_real_branch() {
 #[wasm_bindgen_test::wasm_bindgen_test]
 async fn it_applies_attribute_defaults_from_a_real_branch() {
     let container = boot().await;
-    evaluate(&container, STANDARD_LIBRARY).await;
+    seed(&container).await;
     evaluate(
         &container,
-        r#"element!: &themed-widget
-  description: "Carries a default"
-  method:
-    connected: |
-      (self) => { self.textContent = `tone ${self.getAttribute('tone')}`; }
-  attribute:
-    tone: "quiet"
+        r#"(assert (id:themed-widget :name/referent tonk:element/themed-widget))
+(assert (tonk:element/themed-widget :element/description "Carries a default"))
+(assert (tonk:element/themed-widget :element/method {"connected" "(self) => { self.textContent = `tone ${self.getAttribute('tone')}`; }"}))
+(assert (tonk:element/themed-widget :element/attribute {"tone" "quiet"}))
 "#,
     )
     .await;
@@ -233,20 +233,14 @@ async fn it_applies_attribute_defaults_from_a_real_branch() {
 #[wasm_bindgen_test::wasm_bindgen_test]
 async fn it_installs_accessors_from_a_real_branch() {
     let container = boot().await;
-    evaluate(&container, STANDARD_LIBRARY).await;
+    seed(&container).await;
     evaluate(
         &container,
-        r#"element!: &counter-widget
-  description: "Counts, and says so through a property"
-  method:
-    connected: |
-      (self) => { self.dataset.n = self.dataset.n ?? '0'; }
-  getter:
-    total: |
-      (self) => Number(self.dataset.n ?? 0)
-  setter:
-    total: |
-      (self, next) => { self.dataset.n = String(next); }
+        r#"(assert (id:counter-widget :name/referent tonk:element/counter-widget))
+(assert (tonk:element/counter-widget :element/description "Counts, and says so through a property"))
+(assert (tonk:element/counter-widget :element/method {"connected" "(self) => { self.dataset.n = self.dataset.n ?? '0'; }"}))
+(assert (tonk:element/counter-widget :element/getter {"total" "(self) => Number(self.dataset.n ?? 0)"}))
+(assert (tonk:element/counter-widget :element/setter {"total" "(self, next) => { self.dataset.n = String(next); }"}))
 "#,
     )
     .await;
@@ -279,7 +273,7 @@ async fn it_installs_accessors_from_a_real_branch() {
 #[wasm_bindgen_test::wasm_bindgen_test]
 async fn it_picks_up_a_real_definition_that_arrives_later() {
     let container = boot().await;
-    evaluate(&container, STANDARD_LIBRARY).await;
+    seed(&container).await;
 
     let host = document()
         .create_element("late-widget")
@@ -305,11 +299,9 @@ async fn it_picks_up_a_real_definition_that_arrives_later() {
 
     evaluate(
         &container,
-        r#"element!: &late-widget
-  description: "Defined after it was rendered"
-  method:
-    connected: |
-      (self) => { self.textContent = 'arrived'; }
+        r#"(assert (id:late-widget :name/referent tonk:element/late-widget))
+(assert (tonk:element/late-widget :element/description "Defined after it was rendered"))
+(assert (tonk:element/late-widget :element/method {"connected" "(self) => { self.textContent = 'arrived'; }"}))
 "#,
     )
     .await;
@@ -327,14 +319,12 @@ async fn it_picks_up_a_real_definition_that_arrives_later() {
 #[wasm_bindgen_test::wasm_bindgen_test]
 async fn it_swaps_a_real_definition_for_live_instances() {
     let container = boot().await;
-    evaluate(&container, STANDARD_LIBRARY).await;
+    seed(&container).await;
     evaluate(
         &container,
-        r#"element!: &swap-widget
-  description: "Re-authored while live"
-  method:
-    connected: |
-      (self) => { self.textContent = 'v1'; }
+        r#"(assert (id:swap-widget :name/referent tonk:element/swap-widget))
+(assert (tonk:element/swap-widget :element/description "Re-authored while live"))
+(assert (tonk:element/swap-widget :element/method {"connected" "(self) => { self.textContent = 'v1'; }"}))
 "#,
     )
     .await;
@@ -350,16 +340,12 @@ async fn it_swaps_a_real_definition_for_live_instances() {
         .custom_elements()
         .get("swap-widget");
 
-    // Re-author it. `connected` changed, so this derives a DIFFERENT
-    // element and the anchor repoints — the name hop moves and the
-    // method hop follows it, which is why the registry watches both.
+    // Re-author it: the same element, one method said anew.
     evaluate(
         &container,
-        r#"element!: &swap-widget
-  description: "Re-authored while live"
-  method:
-    connected: |
-      (self) => { self.textContent = 'v2'; }
+        r#"(assert (id:swap-widget :name/referent tonk:element/swap-widget))
+(assert (tonk:element/swap-widget :element/description "Re-authored while live"))
+(assert (tonk:element/swap-widget :element/method {"connected" "(self) => { self.textContent = 'v2'; }"}))
 "#,
     )
     .await;

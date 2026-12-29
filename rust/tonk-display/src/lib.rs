@@ -1,43 +1,11 @@
-//! `<tonk-display>` — a custom element that renders a single
-//! entity using a view template stored on the branch.
+//! `<tonk-display>`: a custom element that shows a view of an entity, or of a
+//! whole concept, drawn by the worker from what a branch declares.
 //!
-//! The element coordinates three live data flows:
-//! 1. Live resolution of the `model` bookmark and concept descriptor.
-//! 2. A live subscription on the matching `view` row so a template
-//!    edited on the branch swaps the rendered DOM.
-//! 3. A live subscription on the entity's attributes that patches
-//!    the bound DOM in place when fields change.
-//!
-//! See `/plan/tonk-display.md` at the repo root for the rationale,
-//! data-state signalling, and fallback rendering behaviour.
+//! See `element` for what it asks and how it stands, and `drawing` for
+//! how what the worker says is put on the page.
 
 #![warn(missing_docs)]
 
-pub mod events;
-/// Wire-query builders for the resolution pipeline, re-exported from
-/// the shared [`tonk_template`] crate so `crate::resolve::*` paths
-/// keep resolving.
-pub use tonk_template::resolve;
-// Notation-template machinery (segment parsing, chrome/repeat
-// binding plan, field substitution) folded in from the retired
-// `tonk-concept` crate. The pure planning fns are
-// target-independent so their tests run under `cargo test`; the
-// DOM-walking fns live behind the wasm cfg inside the module.
-#[cfg(any(target_arch = "wasm32", test))]
-pub mod template;
-
-// `notation_tokens` and `notation_format` are the tokenizer and
-// Conclusion-to-source formatter driving the wasm-only `notation`
-// element and `<tonk-display>`'s carousel inspector slide. They are
-// target-independent so their tests run under `cargo test`, but
-// their non-test consumers live behind the wasm cfg — gate them so a
-// plain `cargo build` for the host doesn't flag every internal
-// helper dead.
-//
-// `fold` (the multi-row → single-conclusion collapser for
-// cardinality-many fields) moved to the shared `tonk_template` crate;
-// re-export it so `crate::fold::*` paths keep resolving.
-pub use tonk_template::fold;
 /// What a display resolved, as notation: every screen here that shows some
 /// takes it from this.
 #[cfg(any(target_arch = "wasm32", test))]
@@ -47,8 +15,9 @@ mod notation_tokens;
 
 #[cfg(any(target_arch = "wasm32", test))]
 mod blob_url;
+/// What the worker draws, as it stands on the page.
 #[cfg(target_arch = "wasm32")]
-mod component;
+mod drawing;
 #[cfg(target_arch = "wasm32")]
 mod element;
 // The generated-JS half of the author-element runtime. Pure
@@ -61,11 +30,7 @@ pub mod element_source;
 // announcing half (`assets/element-runtime.js`) on purpose — neither
 // knows how the other works.
 #[cfg(target_arch = "wasm32")]
-mod embed;
-#[cfg(target_arch = "wasm32")]
 mod fallback;
-#[cfg(target_arch = "wasm32")]
-mod font;
 /// The `<tonk-introspect>` overlay: run `inspect` from the command
 /// palette, pick a `<tonk-display>`, and see the slots its template
 /// filled, which concept fed them, and which of them just changed. The state machine and the slot
@@ -78,24 +43,16 @@ mod notation;
 #[cfg(target_arch = "wasm32")]
 pub mod registry;
 #[cfg(target_arch = "wasm32")]
-mod render;
-#[cfg(target_arch = "wasm32")]
 mod upload;
 // `state::State` and its `as_str` mapping are target-independent
 // — DOM-touching helpers in this module are individually gated
 // to wasm32 so native test builds can still exercise the enum.
 #[cfg(any(target_arch = "wasm32", test))]
 mod state;
-#[cfg(target_arch = "wasm32")]
-mod view;
 
-/// Register every custom element this crate ships:
-/// `<tonk-display>` (the orchestrator with subscriptions),
-/// `<tonk-view>` (the dumb single-template renderer driven by
-/// `<tonk-display>` or any other consumer), `<tonk-notation>`
-/// (syntax-highlighted notation renderer used as the
-/// carousel's trailing inspection slide), and `<tonk-component>`
-/// (the realm-level loader for author-defined web components).
+/// Register every custom element this crate ships: `<tonk-display>`,
+/// `<tonk-notation>`, which shows notation in colour, `<tonk-fallback>`,
+/// `<tonk-upload>` and the overlay of "inspect this page".
 /// Idempotent.
 #[cfg(target_arch = "wasm32")]
 pub fn register() {
@@ -106,12 +63,9 @@ pub fn register() {
     // still registering is queued as a DOM mutation, not lost, but the
     // listener has to exist before the first sweep.
     registry::install();
-    view::register();
     introspect::register();
     notation::register();
     element::register();
     fallback::register();
-    font::register();
-    component::register();
     upload::register();
 }

@@ -56,5 +56,3 @@ pub mod registry;
 
 #[cfg(target_arch = "wasm32")]
 pub use overlay::register;
-#[cfg(target_arch = "wasm32")]
-pub use registry::{armed, note_change, note_dispatch};
