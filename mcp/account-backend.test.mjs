@@ -56,7 +56,7 @@ test('account HTTP works without UI and revalidates every selected space', async
     assert.equal((await client.callTool({ name: 'tonk_guide', arguments: {} })).isError, undefined);
     const spaces = await client.callTool({ name: 'tonk_list_spaces', arguments: {} });
     assert.deepEqual(spaces.structuredContent.spaces, [{ subject: 'did:key:one' }]);
-    const arguments_ = { space: 'did:key:one', document: 'example:' };
+    const arguments_ = { space: 'did:key:one', document: '(select (?one :example/title ?title))' };
     assert.equal(
       (await client.callTool({ name: 'tonk_query', arguments: arguments_ })).isError,
       undefined,
@@ -84,7 +84,10 @@ test('read-only account capability cannot dispatch evaluation directly or throug
     },
   });
   await assert.rejects(
-    backend.call('tonk_evaluate', { space: 'did:key:one', document: 'example!:' }),
+    backend.call('tonk_evaluate', {
+      space: 'did:key:one',
+      document: '(assert (id:one :example/title "one"))',
+    }),
     /unavailable/,
   );
   const connection = await connect(backend);

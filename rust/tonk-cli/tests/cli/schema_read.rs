@@ -12,13 +12,13 @@ mod when_reading_a_concepts_schema {
     #[dialog_common::test]
     async fn it_returns_fields_types_and_cardinality_for_a_named_concept() -> Result<()> {
         let test = TestSite::new().await?;
-        test.eval_inline(ATTRIBUTE_DECL).await?; // seeds task-title / task-done
-        test.eval_inline(CONCEPT_DECL).await?; // seeds the `task` concept
+        test.eval_inline(ATTRIBUTE_DECL).await?; // the fields
+        test.eval_inline(CONCEPT_DECL).await?; // the record of them
         let info = tonk_cli::schema::find_concept(&test.site, "task")
             .await?
             .expect("task concept should be found");
-        assert_eq!(info.name, "task");
-        let fields: Vec<&str> = info.descriptor.with().iter().map(|(f, _)| f).collect();
+        assert_eq!(info.shape.name, "tonk/task");
+        let fields: Vec<&str> = info.shape.fields.iter().map(|field| &*field.name).collect();
         assert!(
             fields.contains(&"title"),
             "task should have a title field, got {fields:?}"
@@ -119,13 +119,13 @@ async fn stored_descriptions_are_recovered_without_hiding_undescribed_concepts()
         Default::default(),
     )
     .await?;
-    test.eval_inline("concept!: &plain\n  with:\n    title: { description: Title, the: test.plain/title, as: text }\n")
+    test.eval_inline("(concept :tonk/plain :the test.plain/record :as {:title text})")
         .await?;
     let concepts = tonk_cli::schema::list_concepts(&test.site).await?;
     assert_eq!(
         concepts
             .iter()
-            .find(|c| c.name == "described")
+            .find(|c| c.name == "tonk/described")
             .unwrap()
             .description
             .as_deref(),
@@ -134,7 +134,7 @@ async fn stored_descriptions_are_recovered_without_hiding_undescribed_concepts()
     assert!(
         concepts
             .iter()
-            .any(|c| c.name == "plain" && c.description.is_none())
+            .any(|c| c.name == "tonk/plain" && c.description.is_none())
     );
     let text = tonk_cli::schema::render_overview("test", &concepts, false);
     assert!(text.contains("Work that needs doing"), "{text}");

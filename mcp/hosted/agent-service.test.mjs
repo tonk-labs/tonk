@@ -101,7 +101,11 @@ setTimeout(() => console.log('TONK_AGENT_LINK_RESULT {"result":{"published":true
       method: 'tools/call',
       params: {
         name: 'tonk_evaluate',
-        arguments: { agent_link: 'https://tonk.example/agent#fixture', document: 'concept:\n' },
+        arguments: {
+          agent_link: 'https://tonk.example/agent#fixture',
+          document:
+            '(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))',
+        },
       },
     }),
   );
@@ -156,7 +160,8 @@ test('hosted shutdown drains the active write through checkpoint without cancell
           name: 'tonk_evaluate',
           arguments: {
             agent_link: 'https://tonk.example/agent#fixture',
-            document: 'concept:\n',
+            document:
+              '(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))',
           },
         },
       }),
@@ -212,7 +217,8 @@ test('hosted URL discovers without OAuth, checkpoints calls, and rejects old aut
       name: 'tonk_evaluate',
       arguments: {
         agent_link: 'https://tonk.example/agent#fixture',
-        document: 'concept:\n',
+        document:
+          '(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))',
       },
     });
     assert.notEqual(result.isError, true);

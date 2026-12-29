@@ -4,51 +4,34 @@ use crate::common;
 #[dialog_common::test]
 async fn pending_handoff_does_not_resolve_as_a_copyable_prompt() -> anyhow::Result<()> {
     let test = common::TestSite::new().await?;
-    test.eval_inline(
-        r#"tonk/repository!:
-  this: id:test:pending-handoff
-  name: "Untitled"
-tonk/agent-handoff-state!:
-  this: id:test:pending-handoff
-  status: "Create an account to connect an agent."
-  link: ""
-  account: did:key:device-placeholder
-"#,
-    )
-    .await?;
-    let query = "tonk/agent-invite:\n  this: id:test:pending-handoff\n  link: ?link\n";
+    let state = |status: &str, link: &str, account: &str| {
+        format!(
+            r#"(assert (id:test:pending-handoff :agent-handoff/status "{status}" :in :session))
+                (assert (id:test:pending-handoff :agent-handoff/link "{link}" :in :session))
+                (assert (id:test:pending-handoff :agent-handoff/account {account} :in :session))"#
+        )
+    };
+    test.eval_inline(r#"(assert (id:test:pending-handoff :repo/name "Untitled"))"#)
+        .await?;
+    let waiting = "Create an account to connect an agent.";
+    test.eval_inline(&state(waiting, "", "did:key:device-placeholder"))
+        .await?;
+    let query =
+        "(select (id:test:pending-handoff :tonk/agent-invite {:link ?link :name _ :account _}))";
     let pending = test.eval_inline(query).await?;
     assert!(
         pending.response.matches_after[0].results.is_empty(),
         "a pending response must not bypass the ready rule"
     );
-    // Inline notation adds claims; replace the previous response explicitly
-    // to model the worker overlay's cardinality-one supersession.
-    test.eval_inline("tonk/agent-handoff-state!:\n  this: id:test:pending-handoff\n  ..: _\n")
+    let link = "https://example.test/join#test";
+    test.eval_inline(&state("ready", link, "did:key:expected-account"))
         .await?;
-    test.eval_inline(
-        r#"tonk/agent-handoff-state!:
-  this: id:test:pending-handoff
-  status: "ready"
-  link: "https://example.test/join#test"
-  account: did:key:expected-account
-"#,
-    )
-    .await?;
     let ready = test.eval_inline(query).await?;
     assert_eq!(ready.response.matches_after[0].results.len(), 1);
-    assert!(ready.stdout.contains("https://example.test/join#test"));
-    test.eval_inline("tonk/agent-handoff-state!:\n  this: id:test:pending-handoff\n  ..: _\n")
+    assert!(ready.stdout.contains(link), "{}", ready.stdout);
+    let changed = "Account changed; generate a new handoff.";
+    test.eval_inline(&state(changed, "", "did:key:device-placeholder"))
         .await?;
-    test.eval_inline(
-        r#"tonk/agent-handoff-state!:
-  this: id:test:pending-handoff
-  status: "Account changed; generate a new handoff."
-  link: ""
-  account: did:key:device-placeholder
-"#,
-    )
-    .await?;
     let invalidated = test.eval_inline(query).await?;
     assert!(invalidated.response.matches_after[0].results.is_empty());
     Ok(())
@@ -58,7 +41,7 @@ tonk/agent-handoff-state!:
 async fn connection_receipt_is_visible_only_in_the_connected_space() -> anyhow::Result<()> {
     let connected = common::TestSite::new().await?;
     let other = common::TestSite::new().await?;
-    let query = "agent-connection:\n  this: id:tonk:agent-connection\n  status: ?status\n";
+    let query = "(select (id:tonk:agent-connection :tonk/agent-connection {:status ?status}))";
     let before = connected.eval_inline(query).await?;
     assert!(before.response.matches_after[0].results.is_empty());
     tonk_cli::handoff::record_connection(&connected.site).await?;
@@ -80,11 +63,10 @@ async fn connection_receipt_is_visible_only_in_the_connected_space() -> anyhow::
 async fn agent_prompt_is_copyable_without_showing_machine_instructions() -> anyhow::Result<()> {
     let test = common::TestSite::new().await?;
     test.eval_inline(
-        r#"tonk/agent-invite!:
-  this: id:test:prompt
-  name: "Test space"
-  link: "https://example.test/join#tonk-agent-v1=secret"
-  account: did:key:expected-account
+        r#"
+(assert (id:test:prompt :repo/name "Test space"))
+(assert (id:test:prompt :agent-invite/link "https://example.test/join#tonk-agent-v1=secret" :in :session))
+(assert (id:test:prompt :agent-invite/account did:key:expected-account :in :session))
 "#,
     )
     .await?;
@@ -268,7 +250,7 @@ async fn confirmation_publishes_the_receipt_to_the_upstream() -> anyhow::Result<
         local.handle().revision().unwrap().tree
     );
     let receipt = test
-        .eval_inline("agent-connection:\n  this: id:tonk:agent-connection\n  status: ?status\n")
+        .eval_inline("(select (id:tonk:agent-connection :tonk/agent-connection {:status ?status}))")
         .await?;
     assert_eq!(receipt.response.matches_after[0].results.len(), 1);
     Ok(())
@@ -283,7 +265,7 @@ async fn failed_pull_does_not_record_a_connection() -> anyhow::Result<()> {
             .is_err()
     );
     let receipt = test
-        .eval_inline("agent-connection:\n  this: id:tonk:agent-connection\n  status: ?status\n")
+        .eval_inline("(select (id:tonk:agent-connection :tonk/agent-connection {:status ?status}))")
         .await?;
     assert!(receipt.response.matches_after[0].results.is_empty());
     Ok(())
@@ -320,7 +302,7 @@ async fn connection_uses_the_space_name_and_avoids_local_collisions() -> anyhow:
         "test-garden-2"
     );
     let displayed = test
-        .eval_inline("tonk/repository:\n  name: ?name\n")
+        .eval_inline("(select (?this :tonk/repository {:name ?name}))")
         .await?;
     assert!(
         displayed.stdout.contains("Test Garden"),
@@ -495,37 +477,6 @@ async fn resume_metadata_requires_the_exact_local_claim_and_account_authority() 
         std::fs::read_to_string(root.join("agent-handoff.json"))?,
         saved
     );
-    Ok(())
-}
-
-#[dialog_common::test]
-async fn explicit_library_evaluation_refreshes_a_frozen_blank_canvas() -> anyhow::Result<()> {
-    let test = common::TestSite::new().await?;
-    test.eval_inline("view!:\n  this: tonk:blank\n  show:\n    ui: '<p>Frozen old canvas</p>'\n")
-        .await?;
-    let replica = tonk_schema::Replica::new(test.site.profile.did(), test.site.repository.did());
-    test.site
-        .branch()
-        .await?
-        .handle()
-        .transaction()
-        .assert(replica.clone())
-        .commit()
-        .publish()
-        .perform(&test.site.operator)
-        .await?;
-    let route = tonk_cli::render::RenderRoute::parse(&format!("{}@tonk:blank", replica.this()))?;
-    assert!(
-        tonk_cli::render::render(&test.site, &route)
-            .await?
-            .contains("Frozen old canvas")
-    );
-    test.eval_inline(include_str!("../../../tonk-core/assets/library/core.yaml"))
-        .await?;
-    let refreshed = tonk_cli::render::render(&test.site, &route).await?;
-    assert!(!refreshed.contains("Frozen old canvas"));
-    assert!(refreshed.contains("class=\"blank-canvas\""), "{refreshed}");
-    assert!(!refreshed.contains("tonk:agent-handoff"), "{refreshed}");
     Ok(())
 }
 

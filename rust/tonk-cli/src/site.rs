@@ -33,82 +33,34 @@ use dialog_varsig::{Did, Principal};
 use tonk_account::prefix::{
     SPACE_ROOT_SITE_PREFIX, space_root_site, validate_prefix as verify_prefix,
 };
+use tonk_library::SPACE as STANDARD_LIBRARY;
 
-/// The standard-library notation document seeded into a freshly
-/// created repository: the built-in concepts, views, commands, and
-/// rules. Embedded at compile time (`include_str!`, not a runtime
-/// file read) so it travels with the binary and with test archives.
-/// This is the same `core.yaml` the worker fetches and lowers at
-/// repository creation.
-const STANDARD_LIBRARY: &str = include_str!("../../tonk-core/assets/library/core.yaml");
-
-/// Whether the seeded standard library declares a concept (or a
-/// command, its transient sibling) called `name`.
+/// Whether the seeded standard library declares a concept called `name`.
 ///
 /// Live schema enumeration also sees these runtime concepts, and on a
 /// fresh space they outnumber the author's own by forty to one.
 /// Agent-facing listings use this to keep the application vocabulary
 /// short — see [`crate::schema::is_system_concept`].
-///
-/// Only `concept!:` and `command!:` anchors count. The library also
-/// anchors attributes, views, and routes, but those live in a
-/// different namespace: a concept named after one of them is the
-/// author's, not the library's.
 pub(crate) fn standard_library_declares_concept(name: &str) -> bool {
     STANDARD_LIBRARY_CONCEPTS.contains(name)
 }
 
-/// Every concept and command anchor the library declares, scanned
-/// once. See [`STANDARD_LIBRARY_PINS`] for why these are sets and not
-/// a scan per lookup.
+/// Every concept the library declares, scanned once: a listing asks for each
+/// concept of the branch.
 static STANDARD_LIBRARY_CONCEPTS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     STANDARD_LIBRARY
-        .lines()
+        .iter()
+        .filter_map(|name| tonk_library::document(name))
+        .flat_map(str::lines)
         .filter_map(declared_concept)
         .collect()
 });
 
-/// The concept (or command) anchor declared on one standard-library
-/// line. `None` for every other line.
+/// The concept declared on one line of the library. `None` for every other
+/// line.
 fn declared_concept(line: &str) -> Option<&str> {
-    let anchor = line
-        .strip_prefix("concept!: &")
-        .or_else(|| line.strip_prefix("command!: &"))?;
-    anchor
-        .split_ascii_whitespace()
-        .next()
-        .map(|anchor| anchor.trim_end_matches(':'))
-}
-
-/// Whether the seeded standard library pins `uri` as the `this:` of
-/// one of its own declarations.
-///
-/// Every library declaration that matters here — its views above all —
-/// carries an explicit `this:`, so the set of pinned URIs is exactly
-/// the set of entities the library seeded. Listings of branch data
-/// (`tonk view`) use it to tell the library's twenty-five views
-/// from the author's own.
-///
-/// Query variables (`this: ?this`, inside the library's rules) are not
-/// entities and never match a claim's subject, so they are skipped.
-pub(crate) fn standard_library_pins_entity(uri: &str) -> bool {
-    STANDARD_LIBRARY_PINS.contains(uri)
-}
-
-/// Every entity the library pins, scanned once.
-///
-/// The listing that calls this asks per claim row and per renderable
-/// attribute, so a scan per lookup would walk the whole embedded
-/// document a few thousand times to list a handful of views.
-static STANDARD_LIBRARY_PINS: LazyLock<HashSet<&'static str>> =
-    LazyLock::new(|| STANDARD_LIBRARY.lines().filter_map(pinned_entity).collect());
-
-/// The `this:` value declared on one standard-library line, at any
-/// indentation. `None` for every other line, and for the query
-/// variables the library's rule bodies bind.
-fn pinned_entity(line: &str) -> Option<&str> {
-    let value = line.trim_start().strip_prefix("this:")?.trim();
-    (!value.is_empty() && !value.starts_with('?')).then_some(value)
+    let name = line.strip_prefix("(concept :")?;
+    name.split_ascii_whitespace().next()
 }
 
 /// Name of the dialog repository tonk uses inside `.tonk/`.
@@ -346,8 +298,7 @@ impl TonkSite {
         };
 
         // Seed the standard library into a freshly-created repo, the
-        // same way the worker does at repository creation (it fetches
-        // and lowers `/library/core.yaml`). Without this, a tonk-only
+        // same way the worker does at repository creation. Without this, a tonk-only
         // repo lacks the built-in concepts (`tonk:view`, etc.) that
         // `tonk render` / `<tonk-display>` resolve against.
         if fresh {
@@ -357,46 +308,49 @@ impl TonkSite {
         Ok(site)
     }
 
-    /// Lower the standard library (`tonk-core/assets/library/core.yaml`)
-    /// into the main branch via the evaluate pipeline, committing the
-    /// built-in concepts/views/rules in one pass.
+    /// Run the standard library against the main branch, as one commit.
     async fn seed_standard_library(&self) -> Result<()> {
-        crate::eval::run_against_site(
-            self,
-            crate::eval::Source::Library(STANDARD_LIBRARY.to_string()),
-            crate::eval::Options::default(),
-        )
-        .await
-        .map(|_| ())
-        .map_err(|e| anyhow::anyhow!("failed to seed standard library: {e}"))
+        let library = STANDARD_LIBRARY.iter().copied();
+        let library = library.map(crate::eval::Source::Library).collect();
+        crate::eval::run_documents(self, library, crate::eval::Options::default())
+            .await
+            .map(|_| ())
+            .map_err(|e| anyhow::anyhow!("failed to seed standard library: {e}"))
     }
 
     /// Acquire a named branch on this site's repository.
     ///
-    /// Branches hold separate data and are migrated separately, so anything
+    /// Branches hold separate data and are converted separately, so anything
     /// walking a whole space names each in turn rather than assuming `main`.
     /// Hold the session while using its cached branch handle.
-    pub async fn named_branch(&self, branch: &str) -> Result<BranchSession, ReactorError> {
-        self.reactor
-            .repository(REPO_NAME)
-            .branch(branch)
-            .acquire(&self.operator)
-            .await
+    ///
+    /// A branch whose head an earlier release wrote is refused, and nothing
+    /// of it is changed: its rules and views are in the earlier notation, and
+    /// moving its storage alone would leave them answering nothing.
+    pub async fn named_branch(&self, name: &str) -> Result<BranchSession, ReactorError> {
+        let branch = self.reactor.repository(REPO_NAME).branch(name);
+        let session = branch.acquire(&self.operator).await.map_err(|error| {
+            let text = error.to_string();
+            if tonk_account::is_legacy_format(&text) {
+                // `reason` carries the remedy, so it travels with the
+                // existing variant rather than needing a new one here.
+                return ReactorError::BranchNotFound {
+                    repo: REPO_NAME.to_owned(),
+                    branch: name.to_owned(),
+                    reason: tonk_account::LEGACY_FORMAT_REMEDY.to_owned(),
+                };
+            }
+            error
+        })?;
+        if branch.migration_pending(&self.operator).await? {
+            return Err(ReactorError::Upgrade {
+                reason: EARLIER_RELEASE.to_owned(),
+            });
+        }
+        Ok(session)
     }
 
-    /// Acquire the site's active branch, naming the remedy when the data
-    /// predates this build's format.
-    ///
-    /// The first acquisition in a process also moves what an earlier
-    /// release stored to the shape this one reads and writes
-    /// ([`BranchReference::migrate_once`]): the storage rewrite under the
-    /// number band, definitions recorded the earlier way, and rules stored
-    /// under an identity an earlier dialog release gave them, which would
-    /// otherwise be inert. The move is announced on stderr before it runs
-    /// and summed up after; a failed one is reported and the command
-    /// proceeds on what the earlier release left.
-    ///
-    /// [`BranchReference::migrate_once`]: dialog_reactor::BranchReference::migrate_once
+    /// Acquire the site's active branch, as [`Self::named_branch`] does.
     pub async fn branch(&self) -> Result<BranchSession, ReactorError> {
         let name = crate::branches::active_name(self).await.map_err(|error| {
             ReactorError::BranchNotFound {
@@ -405,65 +359,13 @@ impl TonkSite {
                 reason: error.to_string(),
             }
         })?;
-        let branch = self.reactor.repository(REPO_NAME).branch(&name);
-        let session = branch.acquire(&self.operator).await.map_err(|error| {
-            let text = error.to_string();
-            if tonk_account::is_legacy_format(&text) {
-                // `reason` carries the remedy, so it travels with the
-                // existing variant rather than needing a new one here.
-                return ReactorError::BranchNotFound {
-                    repo: REPO_NAME.to_owned(),
-                    branch: name.clone(),
-                    reason: tonk_account::LEGACY_FORMAT_REMEDY.to_owned(),
-                };
-            }
-            error
-        })?;
-        if branch
-            .migration_pending(&self.operator)
-            .await
-            .unwrap_or(false)
-        {
-            eprintln!("note: moving this space to this release's storage format…");
-        }
-        match branch.migrate_once(&self.operator).await {
-            Ok(Some(upgraded)) => {
-                if upgraded.storage.is_some() {
-                    eprintln!("note: rewrote the space's storage under one number band");
-                }
-                if !upgraded.definitions.is_empty() {
-                    eprintln!(
-                        "note: moved {} definition(s) to their current identity",
-                        upgraded.definitions.moves.len() + upgraded.definitions.rewritten.len()
-                    );
-                }
-                if !upgraded.rules.reinstalled.is_empty() {
-                    eprintln!(
-                        "note: re-installed {} rule(s) under their current identity",
-                        upgraded.rules.reinstalled.len()
-                    );
-                }
-                for (rule, reasons) in &upgraded.rules.unmapped {
-                    eprintln!(
-                        "warning: rule {rule} answers nothing until it is written again: {reasons:?}"
-                    );
-                }
-                for rule in &upgraded.rules.undecodable {
-                    eprintln!("warning: rule {rule} does not read and answers nothing");
-                }
-                if !upgraded.rules.rewritten.is_empty() {
-                    eprintln!(
-                        "note: rewrote {} rule body(ies) in the current format",
-                        upgraded.rules.rewritten.len()
-                    );
-                }
-            }
-            Ok(None) => {}
-            Err(error) => eprintln!("warning: upgrade failed: {error}"),
-        }
-        Ok(session)
+        self.named_branch(&name).await
     }
 }
+
+/// What a branch an earlier release wrote is refused with.
+pub const EARLIER_RELEASE: &str = "an earlier tonk wrote this space, and this one cannot convert \
+     it yet. Nothing was changed: open it with the tonk that wrote it.";
 
 /// Every DID a roster row for this installation could be keyed on, most
 /// specific first.

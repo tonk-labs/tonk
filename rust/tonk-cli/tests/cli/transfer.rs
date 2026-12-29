@@ -20,7 +20,7 @@ async fn it_exports_seeded_artifacts_as_csv() -> Result<()> {
 
     let csv = export_to_string(&test).await?;
     assert!(
-        csv.starts_with("the,of,as,is,cause"),
+        csv.starts_with("the,of,as,is\n"),
         "export missing CSV header: {csv}",
     );
     assert!(
@@ -41,7 +41,8 @@ async fn it_round_trips_export_then_import() -> Result<()> {
 
     // Import that full export into another fresh site and re-export.
     let dest = TestSite::new().await?;
-    transfer::import(&dest.site, &csv_path).await?;
+    let imported = transfer::import(&dest.site, &csv_path).await?;
+    assert_eq!(transfer::left_out(&imported), Vec::<String>::new());
     let dest_csv = export_to_string(&dest).await?;
 
     // The `ATTRIBUTE_DECL` facts (single-line CSV rows, no embedded
@@ -75,10 +76,14 @@ async fn it_round_trips_export_then_import() -> Result<()> {
 async fn it_imports_an_empty_csv_without_error() -> Result<()> {
     let test = TestSite::new().await?;
     let path = test.parent.join("empty.csv");
-    tokio::fs::write(&path, "the,of,as,is,cause\n").await?;
+    tokio::fs::write(&path, "the,of,as,is\n").await?;
 
-    // An empty import succeeds; it just commits nothing meaningful.
-    let _ = transfer::import(&test.site, &path).await?;
+    // An empty import succeeds, and commits nothing.
+    let before = test.tree_root().await?;
+    let imported = transfer::import(&test.site, &path).await?;
+    assert!(imported.revision.is_none());
+    assert!(imported.left_out.is_empty());
+    assert_eq!(test.tree_root().await?, before);
     Ok(())
 }
 
