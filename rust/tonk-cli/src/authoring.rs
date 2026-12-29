@@ -436,3 +436,91 @@ pub const SPACE_HOME: &str = "space/home";
 pub const SPACE_HOME_RELATION: &str = "xyz.tonk.space/home";
 /// The relation its view is.
 pub const SPACE_HOME_VIEW: &str = "xyz.tonk.space-home.view/ui";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        let owned = |(name, text): &(&str, &str)| ((*name).to_owned(), (*text).to_owned());
+        pairs.iter().map(owned).collect()
+    }
+
+    #[dialog_common::test]
+    fn it_reads_a_field_by_its_type_in_any_case() {
+        for (raw, kind) in [
+            ("title:text:one", "text"),
+            ("title:Natural:one", "natural"),
+            ("title:UnsignedInteger:one", "natural"),
+            ("title:signed-integer:one", "integer"),
+            ("title:FLOAT:one", "float"),
+        ] {
+            let field = parse_attr_spec(raw).unwrap();
+            assert_eq!((&*field.name, &*field.kind, field.many), ("title", kind, false));
+        }
+        assert!(parse_attr_spec("tag:text:many").unwrap().many);
+    }
+
+    #[dialog_common::test]
+    fn it_refuses_a_field_it_cannot_read() {
+        let error = parse_attr_spec("title:string:one").unwrap_err();
+        assert!(matches!(error, AuthoringError::BadType { .. }), "{error:?}");
+        assert!(error.to_string().contains("natural"), "{error}");
+        let error = parse_attr_spec("title:text:some").unwrap_err();
+        assert!(matches!(error, AuthoringError::BadCardinality { .. }), "{error:?}");
+        for raw in ["title", "title:text", "title:text:one:more"] {
+            let error = parse_attr_spec(raw).unwrap_err();
+            assert!(matches!(error, AuthoringError::BadAttrSpec { .. }), "{error:?}");
+        }
+    }
+
+    #[dialog_common::test]
+    fn it_refuses_tags_a_browser_would_refuse() {
+        for tag in ["", "tally", "Tally-widget", "1-tally", "tally-wid get", "font-face"] {
+            let error = validate_element_tag(tag).unwrap_err();
+            assert!(matches!(error, AuthoringError::BadElementTag { .. }), "{tag}: {error:?}");
+        }
+        validate_element_tag("tally-widget.v2_a").unwrap();
+    }
+
+    #[dialog_common::test]
+    fn it_refuses_method_keys_no_element_should_have() {
+        assert_eq!(method_property("attribute-changed"), "attributeChanged");
+        for key in ["", "Bump", "bump!", "remove", "get-attribute", "text-content"] {
+            let error = validate_method_key(key).unwrap_err();
+            assert!(matches!(error, AuthoringError::BadMethodKey { .. }), "{key}: {error:?}");
+        }
+        for key in ["connected", "attribute-changed", "bump"] {
+            validate_method_key(key).unwrap();
+        }
+    }
+
+    #[dialog_common::test]
+    fn it_checks_an_element_before_it_is_written() {
+        let methods = texts(&[("connected", "(self) => 1")]);
+        let whole = Texts {
+            methods: &methods,
+            ..Default::default()
+        };
+        check_element("tally-widget", "A tally", &whole).unwrap();
+
+        let error = check_element("tally-widget", " ", &whole).unwrap_err();
+        assert!(matches!(error, AuthoringError::NoDescription), "{error:?}");
+        let none = Texts::default();
+        let error = check_element("tally-widget", "A tally", &none).unwrap_err();
+        assert!(matches!(error, AuthoringError::NoMethods), "{error:?}");
+
+        let blank = texts(&[("value", " ")]);
+        let error = check_element("tally-widget", "A tally", &Texts { getters: &blank, ..whole });
+        let error = error.unwrap_err();
+        assert!(matches!(error, AuthoringError::EmptyMethod { .. }), "{error:?}");
+        let shadow = texts(&[("click", "(self, next) => 1")]);
+        let error = check_element("tally-widget", "A tally", &Texts { setters: &shadow, ..whole });
+        let error = error.unwrap_err();
+        assert!(matches!(error, AuthoringError::BadMethodKey { .. }), "{error:?}");
+        let upper = texts(&[("Start", "0")]);
+        let error = check_element("tally-widget", "A tally", &Texts { attributes: &upper, ..whole });
+        let error = error.unwrap_err();
+        assert!(matches!(error, AuthoringError::BadAttributeName { .. }), "{error:?}");
+    }
+}

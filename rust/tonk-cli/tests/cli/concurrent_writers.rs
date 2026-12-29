@@ -189,7 +189,7 @@ fn list(dir: &Path) -> Vec<String> {
 }
 
 fn note(title: &str) -> String {
-    format!("note!: &n\n  title: \"{title}\"")
+    format!("(assert (note:n :note/title \"{title}\"))")
 }
 
 #[test]

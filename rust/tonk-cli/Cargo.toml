@@ -84,7 +84,6 @@ tonk-document = { workspace = true }
 tonk-identity = { workspace = true }
 zeroize = { workspace = true }
 tonk-invite = { workspace = true }
-tonk-library = { workspace = true }
 tonk-render = { workspace = true }
 tonk-schema = { workspace = true }
 tonk-template = { workspace = true }

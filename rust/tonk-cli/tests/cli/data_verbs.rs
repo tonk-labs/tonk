@@ -54,15 +54,15 @@ mod when_rendering_a_concept_schema_subset {
         test.eval_inline(VIEW_DECL).await?;
         let out = tonk_cli::data_ops::schema_subset(&test.site, "task").await?;
         assert!(
-            out.contains("concept!: &task"),
+            out.contains("(concept :tonk/task :the xyz.tonk/task :as {:done boolean :title text}"),
             "subset should carry the concept block:\n{out}"
         );
         assert!(
-            out.contains("attribute!: &task-title"),
+            out.contains("(concept :task/title :the xyz.tonk.task/title :as text"),
             "subset should carry the referenced attribute decls:\n{out}"
         );
         assert!(
-            !out.contains("&view") && !out.contains("html-body"),
+            !out.contains("task-view"),
             "subset must not leak other concepts:\n{out}"
         );
         Ok(())
@@ -80,7 +80,7 @@ mod when_rendering_a_concept_schema_subset {
         fresh.eval_inline(&out).await?;
         let described = tonk_cli::data_ops::schema_subset(&fresh.site, "task").await?;
         assert!(
-            described.contains("concept!: &task"),
+            described.contains("(concept :tonk/task "),
             "re-submitted subset should reconstruct the concept:\n{described}"
         );
         Ok(())
@@ -116,7 +116,7 @@ mod when_reading_instances {
         test.eval_inline(ATTRIBUTE_DECL).await?;
         test.eval_inline(CONCEPT_DECL).await?;
         test.eval_inline(
-            "(assert (task:one :task/title \"alpha\" :task/done false))(assert (task:one :task/title \"beta\" :task/done false))",
+            "(assert (task:one :task/title \"alpha\" :task/done false))(assert (task:two :task/title \"beta\" :task/done false))",
         )
         .await?;
         let out = tonk_cli::data_ops::query(&test.site, "task", false).await?;
@@ -150,15 +150,13 @@ mod when_reading_instances {
         let outcome = test
             .eval_inline("(assert (task:t :task/title \"delta\" :task/done false))")
             .await?;
-        let entity = outcome
-            .response
-            .commits
-            .entities
-            .get("t")
-            .expect("entity 't' should be bound in the commit summary")
-            .clone();
+        assert!(
+            outcome.response.commits.entities.contains("task:t"),
+            "{:?}",
+            outcome.response.commits
+        );
 
-        let out = tonk_cli::data_ops::get(&test.site, "task", &entity, false).await?;
+        let out = tonk_cli::data_ops::get(&test.site, "task", "task:t", false).await?;
         assert!(
             out.contains("delta"),
             "get should show the fetched instance:\n{out}"
@@ -167,14 +165,9 @@ mod when_reading_instances {
     }
 }
 
-// `task` (see `CONCEPT_DECL`) has two fields declared under `with:`
-// — `title` (Text) and `done` (Boolean) — and neither is declared
-// via a `maybe:` block, so `ConceptFieldDescriptor::is_optional()`
-// is `false` for both: `add`'s dynamic clap `Command` (built with
-// `all_required=true`) makes *both* required args. A `--title`-only
-// add therefore fails clap's required-argument check before
-// anything is built or committed, so the happy-path test below
-// supplies both flags.
+// `task` (see `CONCEPT_DECL`) has two fields, and its record holds both, so
+// a new one needs both flags: with one missing the command line is refused
+// before anything is written.
 mod when_asserting_a_new_instance {
     use super::*;
 
@@ -245,7 +238,7 @@ mod when_asserting_a_new_instance {
         // the flags, so its usage line has to show that too.
         test.eval_inline("(assert (task:chore :task/title \"Chore\" :task/done false))")
             .await?;
-        let supersede = tonk_cli::data_ops::assert_op(&test.site, "task", Some("chore"), &argv)
+        let supersede = tonk_cli::data_ops::assert_op(&test.site, "task", Some("task:chore"), &argv)
             .await
             .unwrap_err()
             .to_string();
@@ -261,11 +254,6 @@ mod when_asserting_a_new_instance {
     }
 }
 
-// `task` has two required fields (`title`, `done`; see the note
-// above `when_adding_an_instance`), so a bare `&anchor` seed with a
-// name but no `this:` field trips the analyzer's "no incomplete
-// fresh-entity assertion" rule unless every required field is
-// supplied up front — every seed below sets both.
 mod when_superseding_and_retracting {
     use super::*;
 
@@ -274,21 +262,19 @@ mod when_superseding_and_retracting {
         let test = TestSite::new().await?;
         test.eval_inline(ATTRIBUTE_DECL).await?;
         test.eval_inline(CONCEPT_DECL).await?;
-        // Seed a named task `t1` with an anchor so it is addressable
-        // by name across separate eval calls.
         test.eval_inline("(assert (task:t1 :task/title \"old\" :task/done false))")
             .await?;
         let updated = tonk_cli::data_ops::assert_op(
             &test.site,
             "task",
-            Some("t1"),
+            Some("task:t1"),
             &["--title".into(), "new".into()],
         )
         .await?;
         assert!(updated.contains("current state:"), "{updated}");
-        assert!(updated.contains("title: \"new\""), "{updated}");
-        assert!(!updated.contains("title: \"old\""), "{updated}");
-        let out = tonk_cli::data_ops::get(&test.site, "task", "t1", false).await?;
+        assert!(updated.contains(":title \"new\""), "{updated}");
+        assert!(!updated.contains(":title \"old\""), "{updated}");
+        let out = tonk_cli::data_ops::get(&test.site, "task", "task:t1", false).await?;
         assert!(
             out.contains("new") && !out.contains("old"),
             "set should overwrite:\n{out}"
@@ -303,7 +289,7 @@ mod when_superseding_and_retracting {
         test.eval_inline(CONCEPT_DECL).await?;
         test.eval_inline("(assert (task:t1b :task/title \"old\" :task/done false))")
             .await?;
-        let err = tonk_cli::data_ops::assert_op(&test.site, "task", Some("t1b"), &[])
+        let err = tonk_cli::data_ops::assert_op(&test.site, "task", Some("task:t1b"), &[])
             .await
             .unwrap_err();
         let msg = format!("{err}");
@@ -321,7 +307,7 @@ mod when_superseding_and_retracting {
         test.eval_inline(CONCEPT_DECL).await?;
         test.eval_inline("(assert (task:t2 :task/title \"retract-me\" :task/done false))")
             .await?;
-        tonk_cli::data_ops::retract(&test.site, "task", "t2", Some("title"), Default::default())
+        tonk_cli::data_ops::retract(&test.site, "task", "task:t2", Some("title"), Default::default())
             .await?;
         // After retracting its only declared field, the concept
         // query no longer matches it (a concept query requires
@@ -335,7 +321,7 @@ mod when_superseding_and_retracting {
         // retraction apart from a whole-instance wipe — the
         // concept-completeness query drops the row either way.
         // Go around it and check the *other* field's raw claim
-        // directly: it must survive a `title: _` retraction.
+        // directly: it must survive a retraction of `title`.
         let title_claims = select_claims(&test, "xyz.tonk.task/title").await?;
         assert!(
             title_claims.is_empty(),
@@ -345,7 +331,7 @@ mod when_superseding_and_retracting {
         assert_eq!(
             done_claims.len(),
             1,
-            "untouched `done` field's claim must survive a single-field `title: _` retraction, got: {done_claims:?}"
+            "untouched `done` field's claim must survive a retraction of `title` alone, got: {done_claims:?}"
         );
         Ok(())
     }
@@ -357,15 +343,13 @@ mod when_superseding_and_retracting {
         test.eval_inline(CONCEPT_DECL).await?;
         test.eval_inline("(assert (task:t3 :task/title \"gone-entirely\" :task/done false))")
             .await?;
-        tonk_cli::data_ops::retract(&test.site, "task", "t3", None, Default::default()).await?;
+        tonk_cli::data_ops::retract(&test.site, "task", "task:t3", None, Default::default()).await?;
         let out = tonk_cli::data_ops::query(&test.site, "task", false).await?;
         assert!(
             !out.contains("gone-entirely"),
             "whole-instance rm should drop the row:\n{out}"
         );
-        // `..: _` must still take out every field, not just the
-        // ones the retraction-target fix leaves alone for
-        // per-field `_`.
+        // Every field goes, not only the first.
         let title_claims = select_claims(&test, "xyz.tonk.task/title").await?;
         assert!(
             title_claims.is_empty(),
@@ -387,7 +371,7 @@ mod when_superseding_and_retracting {
         test.eval_inline("(assert (task:t4 :task/title \"x\" :task/done false))")
             .await?;
         let err =
-            tonk_cli::data_ops::retract(&test.site, "task", "t4", Some("nope"), Default::default())
+            tonk_cli::data_ops::retract(&test.site, "task", "task:t4", Some("nope"), Default::default())
                 .await
                 .unwrap_err();
         let msg = format!("{err}");
@@ -409,14 +393,14 @@ mod when_superseding_and_retracting {
         let err = tonk_cli::data_ops::assert_op(
             &test.site,
             "task",
-            Some("no-such-task"),
+            Some("task:no-such"),
             &["--title".into(), "x".into()],
         )
         .await
         .unwrap_err();
         let msg = format!("{err}");
         assert!(
-            msg.contains("no task instance at 'no-such-task'"),
+            msg.contains("no task instance at 'task:no-such'"),
             "supersede against a nonexistent entity must fail loudly:\n{msg}"
         );
         assert!(
@@ -464,23 +448,20 @@ mod when_superseding_and_retracting {
         // A misplaced bare token with no flags at all: the entity
         // check must win, so the error names the real problem (no
         // such instance), not the missing flags.
-        let err = tonk_cli::data_ops::assert_op(&test.site, "task", Some("ghost"), &[])
+        let err = tonk_cli::data_ops::assert_op(&test.site, "task", Some("task:ghost"), &[])
             .await
             .unwrap_err();
         let msg = format!("{err}");
         assert!(
-            msg.contains("no task instance at 'ghost'"),
+            msg.contains("no task instance at 'task:ghost'"),
             "a nonexistent entity should surface NoInstance even with zero flags:\n{msg}"
         );
         Ok(())
     }
 }
 
-// Dialog semantics on a many-cardinality attribute: an assert
-// APPENDS a value; it does not supersede. These tests lock that
-// behavior through the typed-flag surface — if the analyzer turns
-// out not to append, the failure here is a finding to surface, not
-// to paper over (see the spec's cardinality-many section).
+// A field that no record says holds many values, and an assert adds one to
+// those there are.
 mod when_asserting_many_cardinality_fields {
     use super::*;
 
@@ -489,14 +470,12 @@ mod when_asserting_many_cardinality_fields {
         let test = TestSite::new().await?;
         test.eval_inline(NOTE_ATTRIBUTE_DECL).await?;
         test.eval_inline(NOTE_CONCEPT_DECL).await?;
-        // Anchor the mint through eval so the entity is addressable
-        // by name across calls (the flag surface can't set anchors).
         test.eval_inline("(assert (note:n1 :note/body \"hello\" :note/tag* \"a\"))")
             .await?;
         tonk_cli::data_ops::assert_op(
             &test.site,
             "note",
-            Some("n1"),
+            Some("note:n1"),
             &["--tag".into(), "b".into()],
         )
         .await?;
@@ -522,7 +501,7 @@ mod when_asserting_many_cardinality_fields {
         test.eval_inline(NOTE_CONCEPT_DECL).await?;
         test.eval_inline("(assert (note:n2 :note/body \"hello\" :note/tag* \"a\" :note/tag* \"b\"))")
             .await?;
-        tonk_cli::data_ops::retract(&test.site, "note", "n2", Some("tag"), Default::default())
+        tonk_cli::data_ops::retract(&test.site, "note", "note:n2", Some("tag"), Default::default())
             .await?;
         let tag_claims = select_claims(&test, "xyz.tonk.note/tag").await?;
         assert!(
@@ -546,7 +525,7 @@ mod when_asserting_many_cardinality_fields {
         let help =
             tonk_cli::data_ops::assert_op(&test.site, "note", None, &["--help".into()]).await?;
         assert!(
-            help.contains("appends a value"),
+            help.contains("one of many"),
             "many-cardinality fields should be marked in --help:\n{help}"
         );
         Ok(())
@@ -612,7 +591,7 @@ mod when_previewing_a_write {
         let before = revision(&test).await?;
 
         let out =
-            tonk_cli::data_ops::retract(&test.site, "task", "t1", Some("title"), preview()).await?;
+            tonk_cli::data_ops::retract(&test.site, "task", "task:t1", Some("title"), preview()).await?;
 
         assert!(out.contains("dry run"), "{out}");
         assert_eq!(revision(&test).await?, before);
@@ -668,7 +647,7 @@ mod when_previewing_a_write {
             &test.site,
             "habit",
             tonk_cli::authoring::ViewKind::Detail,
-            "<b>{name}</b>",
+            "[:b ?name]",
             false,
             preview(),
         )
@@ -781,7 +760,7 @@ mod when_printing_notation_for_a_write {
             notation(),
         )
         .await?;
-        assert!(concept.contains("concept!: &habit"), "{concept}");
+        assert!(concept.contains("(concept :tonk/habit "), "{concept}");
         assert_eq!(revision(&test).await?, before);
 
         tonk_cli::data_ops::concept_add(
@@ -801,20 +780,20 @@ mod when_printing_notation_for_a_write {
             &["--name".into(), "Read".into(), "--notation".into()],
         )
         .await?;
-        assert!(asserted.contains("habit!:"), "{asserted}");
-        assert!(asserted.contains("name: \"Read\""), "{asserted}");
+        assert!(asserted.contains("(assert (habit:"), "{asserted}");
+        assert!(asserted.contains(":habit/name \"Read\""), "{asserted}");
         assert_eq!(revision(&test).await?, before);
 
         let view = tonk_cli::data_ops::view_add(
             &test.site,
             "habit",
             tonk_cli::authoring::ViewKind::Detail,
-            "<b>{name}</b>",
+            "[:b ?name]",
             false,
             notation(),
         )
         .await?;
-        assert!(view.contains("view!:\n  this: habit"), "{view}");
+        assert!(view.contains("(?this :habit-view/ui ?markup)"), "{view}");
         assert_eq!(revision(&test).await?, before);
 
         let home = tonk_cli::data_ops::home(&test.site, &["habit".into()], notation()).await?;
@@ -825,9 +804,8 @@ mod when_printing_notation_for_a_write {
             .await?;
         let before = revision(&test).await?;
         let retracted =
-            tonk_cli::data_ops::retract(&test.site, "habit", "reading", None, notation()).await?;
-        assert!(retracted.contains("habit!:"), "{retracted}");
-        assert!(retracted.contains("..: _"), "{retracted}");
+            tonk_cli::data_ops::retract(&test.site, "habit", "habit:reading", None, notation()).await?;
+        assert!(retracted.contains("(retract (habit:reading :habit/name* _))"), "{retracted}");
         assert_eq!(revision(&test).await?, before);
         Ok(())
     }
@@ -856,7 +834,7 @@ mod when_filtering_queries {
         assert_eq!(rows.as_array().unwrap().len(), 1);
         assert_eq!(rows[0]["title"], "Launch=ready");
         assert_eq!(rows[0]["done"], false);
-        assert!(rows[0]["this"].as_str().unwrap().starts_with("did:"));
+        assert!(rows[0]["this"].as_str().unwrap().starts_with("task:"));
         let ambiguous: serde_json::Value = serde_json::from_str(
             &query_filtered(&test.site, "task", true, &["title=Launch=ready".into()]).await?,
         )?;
@@ -888,7 +866,7 @@ mod when_filtering_queries {
                     .is_err()
             );
         }
-        let text = "quoted \" value\n task!: {title: \"injected\", done: true}";
+        let text = "quoted \" value\") (assert (task:in :task/title \"injected\"))";
         let result = query_filtered(&test.site, "task", true, &[format!("title={text}")]).await?;
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&result)?,
@@ -1037,19 +1015,24 @@ async fn many_value_filters_select_a_value_and_receipts_preserve_the_other_value
         &tonk_cli::data_ops::assert_op(
             &test.site,
             "note",
-            Some("n"),
+            Some("note:n"),
             &["--tag".into(), "second".into(), "--json".into()],
         )
         .await?,
     )?;
     assert_eq!(receipt["verification"]["status"], "verified");
-    assert_eq!(receipt["verification"]["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(receipt["verification"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        receipt["verification"]["rows"][0]["tag"],
+        serde_json::json!(["first", "second"]),
+        "the receipt holds the tag there was"
+    );
     let filtered: serde_json::Value = serde_json::from_str(
         &tonk_cli::data_ops::query_filtered(&test.site, "note", true, &["tag=second".into()])
             .await?,
     )?;
     assert_eq!(filtered.as_array().unwrap().len(), 1);
-    assert_eq!(filtered[0]["tag"], "second");
+    assert_eq!(filtered[0]["tag"], serde_json::json!(["first", "second"]));
     assert_eq!(filtered[0]["body"], "Keep both tags");
     Ok(())
 }
@@ -1106,7 +1089,7 @@ async fn json_schema_fields_keep_their_meaning_and_receipt_notation_conflicts() 
         &["--json".into(), "payload".into()],
     )
     .await?;
-    assert!(out.contains("json: \"payload\""), "{out}");
+    assert!(out.contains(":json \"payload\""), "{out}");
     assert!(!out.contains("tonk.assert.v1"), "{out}");
     test.eval_inline(ATTRIBUTE_DECL).await?;
     test.eval_inline(CONCEPT_DECL).await?;

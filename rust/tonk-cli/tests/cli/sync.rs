@@ -422,12 +422,7 @@ mod when_a_remote_accepts_but_never_answers {
             String::from_utf8_lossy(&added.stderr)
         );
 
-        let declaration = r#"attribute!: &deadline-proof
-  description: "deadline proof"
-  the: xyz.tonk.test/deadline-proof
-  as: text
-  cardinality: :one
-"#;
+        let declaration = "(concept :deadline/proof :the xyz.tonk.test/deadline-proof :as text)";
         let mut child = tonk_cmd(state.path(), &["eval", "--quiet", "-c", declaration])
             .env("TONK_REMOTE_TIMEOUT_SECONDS", "2")
             .stdout(Stdio::piped())
@@ -556,12 +551,7 @@ mod when_a_remote_accepts_but_never_answers {
             String::from_utf8_lossy(&added.stderr)
         );
 
-        let declaration = r#"attribute!: &deadline-proof
-  description: "deadline proof"
-  the: xyz.tonk.test/deadline-proof
-  as: text
-  cardinality: :one
-"#;
+        let declaration = "(concept :deadline/proof :the xyz.tonk.test/deadline-proof :as text)";
         let mut child = tonk_cmd_here(state.path(), &["eval", "--quiet", "-c", declaration])
             .env("TONK_REMOTE_TIMEOUT_SECONDS", "2")
             .stdout(Stdio::piped())

@@ -2115,9 +2115,9 @@ mod when_reading {
         assert!(schema.status.success(), "{}", stderr_of(&schema));
         let overview = stdout_of(&schema);
         assert!(overview.contains("Space: demo"), "{overview}");
-        assert!(overview.contains("task  title: text"), "{overview}");
+        assert!(overview.contains("tonk/task  done: boolean, title: text"), "{overview}");
         assert!(!overview.contains("tonk/repository"), "{overview}");
-        assert!(!overview.contains("attribute!:"), "{overview}");
+        assert!(!overview.contains("(concept "), "{overview}");
         assert!(overview.lines().count() < 25, "{overview}");
 
         let all = run(state.path(), &["show", "--all"], env);
@@ -2126,9 +2126,9 @@ mod when_reading {
 
         let notation = run(state.path(), &["show", "--notation"], env);
         assert!(notation.status.success(), "{}", stderr_of(&notation));
-        assert!(stdout_of(&notation).contains("concept!: &task"));
-        assert!(stdout_of(&notation).contains("attribute!:"));
-        assert!(stdout_of(&notation).contains("concept!: &tonk/repository"));
+        assert!(stdout_of(&notation).contains("(concept :tonk/task "));
+        assert!(stdout_of(&notation).contains("(concept :task/title "));
+        assert!(!stdout_of(&notation).contains(":tonk/repository"));
 
         let json = run(state.path(), &["show", "--json"], env);
         assert!(json.status.success(), "{}", stderr_of(&json));
@@ -2151,20 +2151,16 @@ mod when_reading {
         assert!(concept["recipes"].as_array().is_some_and(|recipes| {
             recipes
                 .iter()
-                .any(|recipe| recipe == "tonk assert task --<field> <value>")
+                .any(|recipe| recipe == "tonk assert tonk/task --<field> <value>")
         }));
-
-        // A view now lives ON the model entity, so `show task` above is
-        // also the view's home; the template itself is listed by
-        // `tonk view` (covered in the views suite).
 
         let seeded = run(
             state.path(),
-            &["eval", "-c", "task!: &first\n  title: \"First\""],
+            &["eval", "-c", "(assert (task:first :task/title \"First\"))"],
             env,
         );
         assert!(seeded.status.success(), "{}", stderr_of(&seeded));
-        let entity = run(state.path(), &["show", "first", "--json"], env);
+        let entity = run(state.path(), &["show", "task:first", "--json"], env);
         assert!(entity.status.success(), "{}", stderr_of(&entity));
         let entity: serde_json::Value =
             serde_json::from_str(&stdout_of(&entity)).expect("entity JSON");

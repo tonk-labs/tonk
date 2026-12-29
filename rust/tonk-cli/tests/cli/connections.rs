@@ -121,7 +121,7 @@ async fn connection_candidate_grants_cover_cli_authoring_and_remote_sync() -> Re
     tonk_cli::eval::run_against_site(
         &writer,
         tonk_cli::eval::Source::Inline(
-            "(assert (task:first-task :task/title \"Scoped build\" :task/done false))\npage!: &agent-page\n  body: '<h1>Scoped build</h1>'\n".into(),
+            "(assert (task:first-task :task/title \"Scoped build\" :task/done false))".into(),
         ),
         tonk_cli::eval::Options::default(),
     ).await?;
@@ -141,7 +141,7 @@ async fn connection_candidate_grants_cover_cli_authoring_and_remote_sync() -> Re
     assert!(
         views
             .iter()
-            .any(|view| view.name.as_deref() == Some("agent-page"))
+            .any(|view| view.name == "task-view/ui")
     );
     let mut readback = Vec::new();
     tonk_cli::blob::cat(&reader, &blob.entity.to_string(), &mut readback).await?;
@@ -258,7 +258,7 @@ async fn connection_queries_do_not_grow_credentials() -> Result<()> {
     eval::run_against_site(
         &site,
         eval::Source::Inline(format!(
-            "{}\n{}\ntask!: {{title: Polling, done: false}}",
+            "{}\n{}\n(assert (task:polling :task/title \"Polling\" :task/done false))",
             common::ATTRIBUTE_DECL,
             common::CONCEPT_DECL
         )),

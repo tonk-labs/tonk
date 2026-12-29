@@ -17,7 +17,7 @@ async fn site_with_an_edited_task() -> Result<TestSite> {
     tonk_cli::data_ops::assert_op(
         &test.site,
         "task",
-        Some("t"),
+        Some("task:t"),
         &["--title".into(), "new".into()],
     )
     .await?;
@@ -90,7 +90,7 @@ mod when_listing_the_changes_of_a_concept {
         assert_eq!(titles, vec!["\"new\"", "\"old\""]);
         let edit = &rows[0];
         assert_eq!(edit.change, "assert");
-        assert_eq!(edit.name.as_deref(), Some("t"));
+        assert_eq!(edit.name.as_deref(), Some("task:t"));
         assert_eq!(edit.value, serde_json::json!("new"));
         assert!(
             !edit.supersedes.is_empty(),
