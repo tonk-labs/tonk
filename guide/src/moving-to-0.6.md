@@ -1,12 +1,37 @@
 # From the YAML notation to Dialog 0.6's
 
-What each thing the old notation says becomes. Every pair of examples is run,
-the old one by tonk's command line tool (with `facts.yaml`) and the new one by dialog
-(`new.txt`). `moving.py` takes them out of this page. Both answer the same.
+What each thing the old notation says becomes. Every pair of examples is run by a
+test, and both answer the same.
 
-The new text is a list of forms, `(what …)`, each checked by itself. `;` starts
-a comment. A name starts with `:`, a variable with `?`, an entity is written as
-its address, `c:1`.
+## Before the first example
+
+**Where to write it.** Write the text into a file that ends in `.clj` and run
+`tonk eval pets.clj`. It checks every form first, and writes nothing if one is
+wrong. In a notebook, a block fenced as `clojure` is a cell.
+
+**A text is a list of forms**, `(what …)`. `;` starts a comment. A variable starts with
+`?`, and `_` stands for one nobody needs. An entity is written as its address,
+`c:1`.
+
+**Names.** A concept has two, `(concept :person/name :the xyz.tonk.person/name …)`.
+The short one, `:person/name`, is what you write everywhere else. The one after
+`:the` is what its facts are stored under: keep the one your data has. Write
+the long one only where a concept is itself a value, as in a route:
+`:route/concept :xyz.tonk.tasks/console`.
+
+**Three words make rules.**
+
+| Word | For what | When it holds |
+|---|---|---|
+| `(rule (deduce …) …)` | a fact that follows from others. The old `rule!:` with `assert:` | as long as its premises do. Nothing is stored |
+| `(induce {:when … :assert …})` | a change. The old `rule!:` with `assert!:` or `retract!:` | once for each time its premises come to hold. It is stored |
+| `(view/html …)` | what to draw. The old `view!:` | as `deduce` |
+
+**Where a fact is.** Nothing written means the memory: stored, and synced to
+others. `:in :session` is this device until the page is closed: the site's path,
+what is open. `:in :channel` is one moment: a command, and its answer. `:in _`
+reads all of them. A fact read in another place than it was written is not found,
+and nothing says so.
 
 ## A concept
 
@@ -48,7 +73,7 @@ concept!: &person
 | `as: {[position]: entity}`, a list | `:as {position entity}` |
 | `pick: :all`, many values | nothing where it is declared. A star where it is used, `:person/tag*` |
 | `in: "session:"`, `in: "control:"` | nothing where it is declared. `:in :session`, `:in :channel` where it is used |
-| `this: tonk:person`, a concept with an address of its own | none: a concept is found by its full name, `:xyz.tonk/person` |
+| `this: tonk:person`, a concept with an address of its own | none: where a concept is a value, it is the name after `:the`, `:xyz.tonk/person` |
 
 ## Writing and removing facts
 
@@ -80,8 +105,8 @@ An entity without `this:` got an address from its content. Write the address.
 | `person: { this: p:1 }` | `(select (p:1 :tonk/person ?person))` |
 | `person: { name: "Ann" }` | `(select (?p :person/name "Ann"))` |
 
-A field read in the memory alone is what `(?p :person/name ?name)` says. The old
-one, with no `in:`, read every layer: that is `:in _`.
+The old concept with no `in:` read everywhere. `(?p :person/name ?name)` reads the
+memory alone.
 
 ## Many values, and a field that is a collection
 
@@ -122,12 +147,18 @@ widget!:
 (assert (w:1 :widget/part {"tail" "long"}))
 ```
 
-A collection is read a key at a time, `(?w :widget/part {?key ?value})`, where the
-old concept answered with one row for all of it.
+To read them:
 
-Without the star a second value replaces the first, for the reader and the writer
-both. **This is the easiest thing to lose in a move:** a rule that wrote `tag`
-under a concept with `pick: :all` needs the star too.
+```clojure
+(select (?n :note/tag* ?tag))
+(select (?w :widget/part {?key ?value}))
+```
+
+The first gives a row for each tag. Without the star, `(?n :note/tag ?tag)`, it gives
+one row, with one of them, and a write without it replaces them. **This is the
+easiest thing to lose in a move:** a rule that wrote `tag` under a concept with
+`pick: :all` needs the star too. The second gives a row for each key, where the
+old concept gave one for the whole collection.
 
 ## A command and the rule that answers it
 
@@ -249,8 +280,8 @@ view!:
 
 (concept :todo/rename :the xyz.tonk.todo/rename :as {:todo entity :title text})
 
-(concept :todo/ui :the xyz.tonk.todo/ui :as {:html any})
-(view/html (?this :todo/ui
+(concept :todo-view/ui :the xyz.tonk.todo.view/ui :as {:html any})
+(view/html (?this :todo-view/ui
              [:li
                [:input {:type "checkbox" :checked (option ?done)}]
                [:form {:onsubmit {:assert (:todo/rename! {:todo ?this :title .currentTarget.elements.title.value})
@@ -260,11 +291,26 @@ view!:
   (?this :todo/done (option ?done)))
 
 (concept :site/repo :the xyz.tonk.site/repo :as text)
-(concept :todo/directory :the xyz.tonk.todo/directory :as {:html any})
-(view/html (?site :todo/directory [:section [:h2 "Tasks"] ... (distinct ?row)])
+(concept :todo-view/directory :the xyz.tonk.todo.view/directory :as {:html any})
+(view/html (?site :todo-view/directory [:section [:h2 "Tasks"] ... (distinct ?row)])
   (?site :site/repo _ :in :session)
-  (?todo :todo/ui {:html ?row}))
+  (?todo :todo-view/ui {:html ?row}))
 ```
+
+**A view is found by its name.** Take the long name of the concept it shows, write
+its slash as a dot, and add `.view/` and the facet:
+
+| It shows | Its `ui` is `:the` | Its `directory` is `:the` |
+|---|---|---|
+| `xyz.tonk/todo` | `xyz.tonk.todo.view/ui` | `xyz.tonk.todo.view/directory` |
+| `xyz.tonk.workspace/shell` | `xyz.tonk.workspace.shell.view/ui` | `xyz.tonk.workspace.shell.view/directory` |
+
+A view under any other name is accepted and never shown. The short name,
+`:todo-view/ui`, is yours to choose. A `directory` shows what every row of it holds, so
+one that is a list stands on one entity, here the site.
+
+Most handlers are shorter: `:onclick (:todo/complete! {:todo ?this})`, the command
+alone. The long form above is for one that also stops what the page would do.
 
 | Old | New |
 |---|---|
@@ -276,8 +322,8 @@ view!:
 | `".currentTarget.value"` | `.currentTarget.value`, without quotes |
 | `prevent-default`, `stop-propagation` | beside the command, which then stands under `:assert` |
 | `on:click`, `on:change` and the others built in | `:onclick`, `:onchange`, and the fields written out |
-| `<tonk-display entity={author} model=person view=label>` | a premise, `(?author :person/label {:html ?label})`, and `?label` in the tree |
-| `<tonk-display model=todo>`, every instance | `(?todo :todo/ui {:html ?row})` and `... (distinct ?row)`. Name the subject, not `_`, where the row has a handler that sends it |
+| `<tonk-display entity={author} model=person view=label>` | a premise, `(?author :person-view/label {:html ?label})`, and `?label` in the tree |
+| `<tonk-display model=todo>`, every instance | `(?todo :todo-view/ui {:html ?row})` and `... (distinct ?row)`. Name the subject, not `_`, where the row has a handler that sends it |
 
 ## What has no counterpart, or means something else
 
@@ -285,9 +331,13 @@ view!:
   into a field `as: entity` is refused. Take the entity from the view's
   premises and put the handler on the row that has it. Where only text can
   come, the field is `text`, and who answers the command makes the entity.
-- **A rule needs no command.** One without was refused. It now fires whenever its
-  premises change. One that writes what it reads, a counter without its command,
+- **A rule needs no command.** One without was refused. It now writes every
+  match again whenever something under a name it reads changes, and so puts back
+  what a person changed by hand ([dialog #2128](https://github.com/dialog-db/dialog-db/issues/2128)).
+  Give it a command where a person starts it. One that writes what it reads, a counter without its command,
   is warned of where it is checked and does not run.
+- **A cell of a notebook asks and does not write**, as before. Its query is a
+  `(select …)`. The fence `dialog-yaml` becomes `clojure`.
 - **A view is one element.** A template with several, or with words alone, gets
   one around it: `[:div …]`, `[:span …]`.
 - **No `<style>`, `<script>` or `<link>` in a view.**
