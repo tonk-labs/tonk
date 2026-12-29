@@ -1580,7 +1580,7 @@ async fn pull_through_moved_head(
         let download = if hydrate {
             dialog_repository::Download::Operational
         } else {
-            dialog_repository::Download::QueriedRanges
+            dialog_repository::Download::Operational
         };
         let pull = tonk_state
             .reactor
