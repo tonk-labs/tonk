@@ -79,6 +79,7 @@ pub mod render;
 pub mod restore;
 pub mod revisions;
 pub mod schema;
+pub mod shape;
 pub mod site;
 pub mod space;
 pub mod space_link;
