@@ -34,11 +34,19 @@ def inline(path, text, start):
         raise ValueError(f"{path}:{start}: use single quotes for inline documents")
 
 
+MOVING = ROOT / "guide/src/moving-to-0.6.md"
+
+
 def markdown(path):
     text = path.read_text()
     for block in FENCE.finditer(text):
         tag = block["tag"].strip()
         line = text.count("\n", 0, block.start()) + 1
+        # Only the migration page quotes source documents for the old CLI.
+        if path == MOVING and tag == "yaml 0.5":
+            if FORM.search(block["body"]):
+                raise ValueError(f"{path}:{line}: new notation in an old example")
+            continue
         if re.match(r"(?:dialog-)?ya?ml\b", tag, re.I):
             raise ValueError(f"{path}:{line}: obsolete example")
         if re.match(r"(?:clj|clojure|dialog)\b", tag):
@@ -53,7 +61,7 @@ def markdown(path):
     prose = FENCE.sub(lambda block: "\n" * block[0].count("\n"), text)
     if FORM.search(INLINE.sub("", prose)) or re.search(r"^ *(?:```|~~~)", prose, re.M):
         raise ValueError(f"{path}: unfenced notation or unclosed fence")
-    if OLD.search(text):
+    if OLD.search(text if path != MOVING else FENCE.sub(lambda m: "" if m["tag"].strip() == "yaml 0.5" else m[0], text)):
         raise ValueError(f"{path}: obsolete notation")
     yield from inline(path, prose, 1)
 
