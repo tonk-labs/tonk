@@ -1,41 +1,53 @@
-//! The files the standard library includes, bundled into the binary.
+//! The standard library, bundled into the binary, and what a document
+//! includes.
 //!
 //! The service worker seeds the library from its served `/library/`
-//! directory, and an `!include` there is fetched from beside it. A host
-//! without that directory — the CLI, or the worker running natively —
-//! seeds from a copy compiled into the binary, so the documents have no
-//! place of their own to be relative to. They are given [`ROOT`]
-//! ("the library bundled with this binary") instead, and [`Bundled`]
-//! serves what they include from files `build.rs` found by parsing them
-//! and embedded here.
+//! directory. A host without that directory (the command line tool, or the
+//! worker running natively) seeds from a copy compiled into the binary, so
+//! its documents have no place of their own to be relative to. They are given
+//! [`ROOT`] instead, and [`Bundled`] serves what they include.
+//!
+//! A document includes a file by a text that names it, `"@include
+//! ./table/connected.js"`: [`include()`] puts the file's text in its place,
+//! before the document is checked. What is put in is a value and is never
+//! read as notation, so an included file includes nothing in turn.
 
-use tonk_notation::{Load, Url};
+mod include;
 
-/// The directory bundled library documents are located in. A document
-/// is parsed at `ROOT` joined with its file name, e.g.
-/// `tonk-library:///core.yaml`, and its includes resolve against that.
+use url::Url;
+
+pub use include::{Included, Load, Missing, include};
+
+/// The directory bundled library documents are located in, against which
+/// what they include is resolved.
 pub const ROOT: &str = "tonk-library:///";
 
-/// The files library documents include, by path relative to [`ROOT`].
+/// Each document and script of the library, by its path relative to [`ROOT`].
 const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 
-/// The location of the bundled library document named `file`.
-pub fn location(file: &str) -> Url {
-    Url::parse(ROOT)
-        .and_then(|root| root.join(file))
-        .expect("ROOT is a directory URL")
+/// The library's directory as a location.
+pub fn root() -> Url {
+    Url::parse(ROOT).expect("ROOT is a directory URL")
 }
 
-/// Serves the files bundled library documents include, and nothing
-/// else: a reference that resolves outside [`ROOT`], or to a file no
-/// library document includes, is refused.
+/// The bundled library document at `path`, such as `core.clj`, as written:
+/// what it includes is not put in.
+pub fn document(path: &str) -> Option<&'static str> {
+    let (_, bytes) = FILES.iter().find(|(known, _)| *known == path)?;
+    std::str::from_utf8(bytes).ok()
+}
+
+/// Serves the library's own files, and nothing else: a reference that
+/// resolves outside [`ROOT`] is refused.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Bundled;
 
 impl Bundled {
     /// The bundled content at `uri`.
     pub fn get(&self, uri: &Url) -> Option<&'static [u8]> {
-        find(FILES, uri)
+        let path = uri.as_str().strip_prefix(ROOT)?;
+        let (_, bytes) = FILES.iter().find(|(known, _)| *known == path)?;
+        Some(bytes)
     }
 }
 
@@ -43,16 +55,8 @@ impl Load for Bundled {
     async fn load(&self, uri: &Url) -> Result<Vec<u8>, String> {
         self.get(uri)
             .map(<[u8]>::to_vec)
-            .ok_or_else(|| format!("`{uri}` is not a file the standard library includes"))
+            .ok_or_else(|| "it is not a file of the library".to_owned())
     }
-}
-
-fn find(files: &[(&str, &'static [u8])], uri: &Url) -> Option<&'static [u8]> {
-    let relative = uri.as_str().strip_prefix(ROOT)?;
-    files
-        .iter()
-        .find(|(path, _)| *path == relative)
-        .map(|(_, bytes)| *bytes)
 }
 
 #[cfg(test)]
@@ -62,32 +66,27 @@ mod tests {
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 
-    const FIXTURE: &[(&str, &[u8])] = &[("table/connected.js", b"(self) => {}")];
-
-    /// An include written in a library document resolves against the
-    /// document's location to the path `build.rs` keyed the file by.
     #[dialog_common::test]
-    fn it_finds_a_bundled_file_by_the_reference_that_names_it() {
-        let uri = location("table.yaml").join("./table/connected.js").unwrap();
-        assert_eq!(find(FIXTURE, &uri), Some(&b"(self) => {}"[..]));
-    }
-
-    #[dialog_common::test]
-    fn it_serves_nothing_it_did_not_bundle() {
-        let base = location("table.yaml");
-        for reference in ["./missing.js", "/etc/passwd", "file:///table/connected.js"] {
-            let uri = base.join(reference).unwrap();
-            assert_eq!(find(FIXTURE, &uri), None, "{reference}");
+    fn it_serves_only_the_library() {
+        let root = root();
+        assert!(Bundled.get(&root.join("./core.clj").unwrap()).is_some());
+        for reference in ["./missing.js", "/etc/passwd", "file:///core.clj"] {
+            let uri = root.join(reference).unwrap();
+            assert_eq!(Bundled.get(&uri), None, "{reference}");
         }
     }
 
-    /// Every file the library includes is bundled, so every one of them
-    /// loads. A library that includes nothing bundles nothing.
+    /// Every document of the library finds every file it includes.
     #[dialog_common::test]
-    async fn it_loads_every_bundled_file() {
-        for (path, bytes) in FILES {
-            let uri = Url::parse(ROOT).unwrap().join(path).unwrap();
-            assert_eq!(Bundled.load(&uri).await.as_deref(), Ok(*bytes), "{path}");
+    async fn it_puts_in_all_the_library_includes() {
+        let mut count = 0;
+        for (path, _) in FILES.iter().filter(|(path, _)| path.ends_with(".clj")) {
+            let text = document(path).unwrap();
+            let included = include(text, &root(), &Bundled).await;
+            let included = included.unwrap_or_else(|missing| panic!("{path}: {missing:?}"));
+            assert!(!included.text.contains("\"@include "), "{path}");
+            count += 1;
         }
+        assert!(count > 100, "{count} documents");
     }
 }

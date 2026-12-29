@@ -5449,8 +5449,12 @@ dependencies = [
 name = "tonk-library"
 version = "0.6.16-rc.1"
 dependencies = [
+ "anyhow",
  "dialog-common",
+ "dialog-corpus",
+ "dialog-notation",
  "tokio",
+ "url",
  "wasm-bindgen-test",
 ]
 
