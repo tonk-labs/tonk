@@ -10,7 +10,7 @@
 //! (concept :todo/tag :the xyz.tonk.todo/tag :as text)
 //! (concept :tonk/todo :the xyz.tonk/todo :as {:title text})
 //! (rule (deduce (?this :tonk/todo {:title ?title}))
-//!   (?this :todo/title ?title :in _))
+//!   (?this :todo/title ?title))
 //! ```
 //!
 //! So a field is the claim in the record's own domain, `xyz.tonk.todo/…`. One
@@ -19,11 +19,11 @@
 //! of something else. It can be asked, and what it is concluded of is what an
 //! author writes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dialog_corpus::Entity;
-use dialog_notation::Syntax;
 use dialog_notation::phase::{Claim, Type};
+use dialog_notation::{Syntax, parse_document};
 use dialog_query::Value;
 
 /// The domain of a concept whose name says none.
@@ -98,6 +98,12 @@ pub enum ShapeError {
     Twice {
         /// The field.
         field: String,
+    },
+    /// The markup is no single tree of the notation.
+    #[error("the markup {reason}; it is one form, like [:li ?title]")]
+    BadMarkup {
+        /// What is wrong with it.
+        reason: String,
     },
     /// Every field has many values, so there is no record to conclude.
     #[error("a concept needs at least one field of one value")]
@@ -307,18 +313,76 @@ impl Shape {
         let record = format!("({subject} :{} {{{}}})", self.name, members.join(" "));
         let mut narrowed = String::new();
         for (field, value) in said.iter().filter(|(field, _)| field.many) {
-            narrowed += &format!("\n  ({subject} {} {value} :in _)", field.relation(self)?);
+            narrowed += &format!("\n  ({subject} {} {value})", field.relation(self)?);
         }
         let mut text = format!("(select {record}{narrowed})\n");
         for field in self.fields.iter().filter(|field| field.many) {
             let relation = field.relation(self)?;
             text += &format!(
-                "(select ({subject} {relation} ?{} :in _)\n  {record}{narrowed})\n",
+                "(select ({subject} {relation} ?{})\n  {record}{narrowed})\n",
                 // The record's variables are in the same question.
                 format_args!("each-{}", field.name),
             );
         }
         Ok(text)
+    }
+
+    /// The document that makes `markup` the `facet` of its view: `ui` draws
+    /// one, and `directory` draws them all.
+    ///
+    /// Each `?name` of the markup is the field of that name, and `?this` the
+    /// entity itself.
+    pub fn view(&self, facet: &str, markup: &str) -> Result<String, ShapeError> {
+        let bad = |reason: String| ShapeError::BadMarkup { reason };
+        part(facet, facet)?;
+        let parsed = parse_document(markup);
+        if let Some(wrong) = parsed.diagnostics.first() {
+            return Err(bad(format!("does not read: {}", wrong.message)));
+        }
+        let [tree] = &parsed.trees[..] else {
+            return Err(bad(format!("holds {} forms", parsed.trees.len())));
+        };
+        let mut named = Vec::new();
+        tree.variables(&mut named);
+        let mut members = Vec::new();
+        let mut reads = String::new();
+        let mut seen = BTreeSet::new();
+        for name in named.iter().filter(|name| *name != "this") {
+            if !seen.insert(name) {
+                continue;
+            }
+            let field = self.field(name)?;
+            if field.many {
+                reads += &format!("\n  (?this {} ?{name})", field.relation(self)?);
+            } else if field.optional {
+                members.push(format!(":{name} (option ?{name})"));
+            } else {
+                members.push(format!(":{name} ?{name}"));
+            }
+        }
+        let record = match members.is_empty() {
+            true => "_".into(),
+            false => format!("{{{}}}", members.join(" ")),
+        };
+        let (domain, own) = self.full.split_once('/').unwrap_or(("", &self.full));
+        let subject = match facet {
+            // It is of the concept and of no one entity.
+            "directory" => format!("tonk:{}", self.name),
+            _ => "?this".into(),
+        };
+        // A name no field has, since a field may be called `view`.
+        let mut drawn = "markup".to_string();
+        while named.contains(&drawn) {
+            drawn += "-";
+            drawn += "of-view";
+        }
+        Ok(format!(
+            "(concept :{own}-view/{facet} :the {domain}.{own}.view/{facet} :as {{:html any}})\n\
+             (view/html ({subject} :{own}-view/{facet} ?{drawn})\n  (?this :{} {record}){reads}\n  \
+             (?{drawn} = {}))\n",
+            self.name,
+            markup.trim(),
+        ))
     }
 
     /// The fact of `field`, or every fact of it, taken back.
@@ -459,7 +523,7 @@ pub fn declare(
     let each = |spell: &dyn Fn(&NewField) -> String| single().map(spell).collect::<Vec<_>>();
     let kinds = each(&|field| format!(":{} {}", field.name, field.kind)).join(" ");
     let binds = each(&|field| format!(":{0} ?{0}", field.name)).join(" ");
-    let reads = each(&|field| format!("\n  (?this :{own}/{0} ?{0} :in _)", field.name)).concat();
+    let reads = each(&|field| format!("\n  (?this :{own}/{0} ?{0})", field.name)).concat();
     let description = match description {
         Some(text) => text.to_string(),
         None => format!("A {own}."),
@@ -470,6 +534,45 @@ pub fn declare(
         quote(&description),
     );
     Ok(text)
+}
+
+/// The texts of a custom element, each by its name.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Texts<'a> {
+    /// Its methods, as JavaScript.
+    pub methods: &'a [(String, String)],
+    /// Its attributes, with their defaults.
+    pub attributes: &'a [(String, String)],
+    /// Its getters, as JavaScript.
+    pub getters: &'a [(String, String)],
+    /// Its setters, as JavaScript.
+    pub setters: &'a [(String, String)],
+}
+
+/// The document that defines the custom element `tag`, or changes the texts
+/// given of one: each is a fact of its own, and the others stay.
+pub fn element(tag: &str, description: Option<&str>, texts: Texts<'_>) -> String {
+    let mut text = format!("(assert (id:{tag} :name/referent tonk:element/{tag}))\n");
+    let element = format!("tonk:element/{tag}");
+    if let Some(description) = description {
+        let description = quote(description);
+        text += &format!("(assert ({element} :element/description {description}))\n");
+    }
+    for (relation, entries) in [
+        ("attribute", texts.attributes),
+        ("getter", texts.getters),
+        ("setter", texts.setters),
+        ("method", texts.methods),
+    ] {
+        for (name, value) in entries {
+            text += &format!(
+                "(assert ({element} :element/{relation} {{{} {}}}))\n",
+                quote(name),
+                quote(value)
+            );
+        }
+    }
+    text
 }
 
 #[cfg(test)]

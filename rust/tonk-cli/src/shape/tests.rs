@@ -93,8 +93,8 @@ fn it_declares_a_concept_by_the_names_a_converted_one_has() {
 (concept :todo/tag :the xyz.tonk.todo/tag :as text)
 (concept :tonk/todo :the xyz.tonk/todo :as {:title text :done boolean} @description "A \"thing\" to do.")
 (rule (deduce (?this :tonk/todo {:title ?title :done ?done}))
-  (?this :todo/title ?title :in _)
-  (?this :todo/done ?done :in _))
+  (?this :todo/title ?title)
+  (?this :todo/done ?done))
 "#
     );
     assert_eq!(shape.name, "tonk/todo");
@@ -309,4 +309,95 @@ fn it_refuses_a_name_no_relation_can_have() {
     let twice = [title[0].clone(), field("title", "text", true)];
     let twice = declare("todo", None, &twice);
     assert!(matches!(twice, Err(ShapeError::Twice { .. })));
+}
+
+/// A view of one and a view of all draw what is stored.
+#[dialog_common::test]
+async fn it_draws_a_concept() {
+    let (stack, env) = fresh().await;
+    let (text, shape) = todo();
+    run(&stack, &text, &env).await;
+    for (of, title) in [("todo:1", "Milk"), ("todo:2", "Bread")] {
+        let said = pairs(&[("title", title), ("done", "true"), ("tag", "shop")]);
+        run(&stack, &shape.assert(of, &said).unwrap(), &env).await;
+    }
+    let ui = "[:li {:data-of ?this} ?title [:input {:type \"checkbox\" :checked ?done}] ... (distinct [:i ?tag])]";
+    run(&stack, &shape.view("ui", ui).unwrap(), &env).await;
+    let all = "[:ul ... (distinct [:li {:subject ?this} ?title])]";
+    run(&stack, &shape.view("directory", all).unwrap(), &env).await;
+
+    let one = run(&stack, "(select (todo:1 :todo-view/ui ?view))", &env).await;
+    let one = &rows(&one)[0];
+    assert_eq!(one.len(), 1);
+    assert!(
+        ["Milk", "shop", "todo:1", "checkbox"]
+            .iter()
+            .all(|part| one[0].contains(part)),
+        "{one:?}"
+    );
+    let ask = "(select (tonk:tonk/todo :todo-view/directory ?view))";
+    let all = run(&stack, ask, &env).await;
+    let all = &rows(&all)[0];
+    assert_eq!(all.len(), 1);
+    assert!(
+        all[0].contains("Milk") && all[0].contains("Bread"),
+        "{all:?}"
+    );
+}
+
+#[dialog_common::test]
+fn it_says_what_is_wrong_with_a_markup() {
+    let (_, shape) = todo();
+    let unknown = shape.view("ui", "[:li ?titel]");
+    assert!(matches!(unknown, Err(ShapeError::UnknownField { field, .. }) if field == "titel"));
+    // Two forms, one of which would be a write beside the view.
+    for markup in [
+        "",
+        "[:li",
+        "[:li ?title] [:p]",
+        "[:li])) (retract (todo:1 :todo/title _)",
+    ] {
+        let refused = shape.view("ui", markup);
+        assert!(
+            matches!(refused, Err(ShapeError::BadMarkup { .. })),
+            "{markup}: {refused:?}"
+        );
+    }
+}
+
+/// An element is defined, and one text of it changed leaves the others.
+#[dialog_common::test]
+async fn it_defines_an_element() {
+    let (stack, env) = fresh().await;
+    // As the library declares them.
+    let library = r#"(concept :name/referent :the db.name/referent :as entity)
+(concept :element/description :the xyz.tonk.element/description :as text)
+(concept :element/method :the xyz.tonk.element.method :as {text text})
+(concept :element/attribute :the xyz.tonk.element.attribute :as {text text})
+(concept :element/getter :the xyz.tonk.element.getter :as {text text})
+(concept :element/setter :the xyz.tonk.element.setter :as {text text})"#;
+    run(&stack, library, &env).await;
+    let methods = pairs(&[
+        ("connected", "(self) => { self.n = \"1\"; }"),
+        ("tick", "() => {}"),
+    ]);
+    let texts = Texts {
+        methods: &methods,
+        attributes: &pairs(&[("step", "1")]),
+        ..Texts::default()
+    };
+    run(&stack, &element("tally-box", Some("Counts."), texts), &env).await;
+    let methods = pairs(&[("tick", "() => 2")]);
+    let texts = Texts {
+        methods: &methods,
+        ..Texts::default()
+    };
+    run(&stack, &element("tally-box", None, texts), &env).await;
+    let ask = "(select (id:tally-box :name/referent ?e) (?e :element/description ?d))
+(select (tonk:element/tally-box :element/method {?name ?source}))";
+    let answer = run(&stack, ask, &env).await;
+    let answer = rows(&answer);
+    assert_eq!(answer[0].len(), 1);
+    assert_eq!(answer[1].len(), 2, "{answer:?}");
+    assert!(answer[1].iter().any(|row| row.contains("() => 2")));
 }
