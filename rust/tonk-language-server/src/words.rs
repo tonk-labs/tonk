@@ -236,7 +236,16 @@ pub(crate) fn formulas() -> Vec<Formula> {
     all
 }
 
-/// The words a concept's type is written with.
-pub(crate) const TYPES: &[&str] = &[
-    "any", "boolean", "bytes", "entity", "float", "integer", "keyword", "natural", "symbol", "text",
+/// The words a concept's type is written with, and what each takes.
+pub(crate) const TYPES: &[(&str, &str)] = &[
+    ("any", "A value of any type."),
+    ("boolean", "`true` or `false`."),
+    ("bytes", "Bytes, such as a file's."),
+    ("entity", "What facts are of, such as `todo:1`."),
+    ("float", "A number with a fraction, such as `1.5`."),
+    ("integer", "A whole number, such as `-3`."),
+    ("keyword", "A name, such as `:done`."),
+    ("natural", "A whole number from 0 up."),
+    ("symbol", "An attribute's name, such as `app.todo/title`."),
+    ("text", "A text, such as `\"Milk\"`."),
 ];

@@ -5229,6 +5229,7 @@ dependencies = [
  "dialog-query",
  "dialog-repository",
  "futures-util",
+ "serde_json",
  "thiserror 2.0.18",
  "tokio",
  "tonk-worker-api",

@@ -15,6 +15,7 @@ dialog-notation = { workspace = true, features = ["repository"] }
 dialog-query = { workspace = true }
 dialog-repository = { workspace = true }
 futures-util = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tonk-worker-api = { workspace = true }
 
