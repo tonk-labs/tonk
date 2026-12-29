@@ -30,8 +30,10 @@ the sample facts on an empty branch.
 The first finds Ann and Zoe. The second preserves the old search and
 finds all three. The third finds only Lee. If several layers have values for one
 subject, `:in _` still elects one. Add `*` to the relation to read them all.
-A command name ending in `!` reads the channel. Put the layer on the use,
-never on the declaration. The distinction matters when rewriting source.
+For an old field marked `in: "session:"` put `:in :session` on its reads.
+The old control layer becomes `:channel`. A command name ending in `!`
+reads that channel. Put the layer on the use, never on the declaration.
+A read of a derived record cannot change which layers its rule searched. The distinction matters when rewriting source.
 A rule carried by Dialog's rule upgrade keeps its original layer choice.
 
 ## What happens to a stored space
@@ -348,8 +350,8 @@ The session condition gives the directory a subject even with no tasks.
 
 A 0.5 `pick` belonged to an attribute. In 0.6 look at each use. A plain
 read asks for the elected value. For all values use a star. For the least
-or greatest value, put `min` or `max` around the variable on a starred
-read. These compare values, not the times they were written.
+or greatest value, move `pick: :min` or `pick: :max` to `min` or `max`
+around the variable on a starred read. These compare values, not the times they were written.
 
 ```clj
 (concept :note/tag :the xyz.tonk.note/tag :as text)
@@ -365,7 +367,7 @@ In 0.5 a listed type could supply a preference order for `top`. A 0.6
 listing says which cases are allowed. Reordering it makes no difference.
 This attempt to take the greatest listed case is refused.
 
-```clj error="[:low :mid :high]"
+```clj error="a listing gives its cases no order"
 (concept :task/level :the demo.task/level :as [:low :mid :high])
 (select (?task :task/level* (max ?level)))
 ```
@@ -389,7 +391,7 @@ the winning row supplies both. Here high wins even though low came last.
 
 ### First relation with a value
 
-For an old field whose `the` was a list of alternatives, read the first
+For an old field with `the: [xyz.x/a, xyz.x/b, xyz.x/c]`, read the first
 one that exists. Each later rule excludes every earlier match. Check
 absence across the same layers you searched for a value.
 
@@ -414,7 +416,7 @@ values would also let the third rule through.
 
 ### One maximum across a dictionary or one under each key
 
-For a dictionary with `pick: max`, 0.5.0 returned one maximum across all
+For a dictionary with a maximum pick, 0.5.0 returned one maximum across all
 entries. Its documentation described a maximum per key. Decide which
 answer you need. The first rule below gives the observed result. The
 other two mark each value beaten by another at its key, then keep only
@@ -477,7 +479,10 @@ non-numeric values.
 
 A formula takes its input on the left and gives its result on the right.
 The old `is` field becomes that result. A single input needs no record.
-This rule shows the input names for the arithmetic and text formulas.
+Keep the input member names and replace the slash in the formula name
+with a hyphen. For example, `math/difference` takes `of` and `subtract`.
+The old `text/upper-case` took `of`. Its single input now goes directly
+on the left. The old `text/concatenate` still needs both inputs.
 
 ```clj
 (concept :sample/n :the demo.sample/n :as integer)
@@ -495,6 +500,22 @@ This rule shows the input names for the arithmetic and text formulas.
   ({:first ?upper :second "!"} text-concatenate ?label))
 (assert (sample:one :sample/n 5 :sample/name "Ann"))
 (select (sample:one :sample/report ?report))
+```
+
+For division, use `math-quotient` with `:of` and `:by`. Text matching
+takes `:text` and `:pattern`. The result is matching text.
+
+```clj
+(concept :sample/name :the demo.sample/name :as text)
+(concept :sample/weight :the demo.sample/weight :as float)
+(concept :sample/half :the demo.sample/half :as float)
+(rule (deduce (?x :sample/half ?half))
+  (?x :sample/name ?name :in _)
+  (?x :sample/weight ?weight :in _)
+  ({:text ?name :pattern "A*"} text-like ?matched)
+  ({:of ?weight :by 2.0} math-quotient ?half))
+(assert (sample:one :sample/name "Ann" :sample/weight 5.0))
+(select (sample:one :sample/half ?half))
 ```
 
 ## Try a whole library file
@@ -660,6 +681,7 @@ output formatting.
 | Layers and display names | The all-layer reads find Ann, Zoe and Lee. In 0.6, memory alone misses Lee. The deduction carries the same names. |
 | People and filters | Ann with age 41, Zoe without an age. Both the address and the name filter select Ann. |
 | Tags and parts | Red and blue both survive. The two parts have the same keys and values, in one old row and two new rows. |
+| Picks and formulas | Blue is the least tag and red the greatest. For five and two the sum is 7, difference 3, product 10 and remainder 1. Ann gives `ANN!` and her matching row gives 2.5 for half the weight. |
 | Counter | Initialize to four, commit, increment once, then read five. |
 | Task view | With Milk checked and Eggs missing the flag, compare the titles, checkbox state and form fields. The old directory wraps the rows in a display element. The new one spreads them. |
 | Issue library | The same five fields and two separate dependency targets. |
