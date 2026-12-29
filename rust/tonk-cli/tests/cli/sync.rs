@@ -464,7 +464,7 @@ mod when_a_remote_accepts_but_never_answers {
                     );
                 }
             };
-            let complete = line.trim_start().starts_with("deadline-proof:");
+            let complete = line.trim_start().starts_with("; claims");
             receipt_lines.push(line);
             if complete {
                 break;
@@ -474,7 +474,7 @@ mod when_a_remote_accepts_but_never_answers {
         assert!(
             receipt_lines
                 .iter()
-                .any(|line| line.starts_with("revision-after:")),
+                .any(|line| line.starts_with("; revision-after ")),
             "receipt must name the durable local revision: {receipt_lines:?}"
         );
         // The push goes out in the daemon's background sync, so the eval
@@ -492,7 +492,7 @@ mod when_a_remote_accepts_but_never_answers {
             .expect("read eval stderr");
         let stdout = stdout_reader.join().expect("join eval stdout reader");
         assert!(status.success(), "stderr: {stderr}");
-        assert!(stdout.contains("revision-after:"), "{stdout}");
+        assert!(stdout.contains("; revision-after "), "{stdout}");
         assert!(!stderr.contains("push failed"), "{stderr}");
 
         // The background sync (its pull, then its push) fails at the remote
@@ -593,7 +593,7 @@ mod when_a_remote_accepts_but_never_answers {
                     );
                 }
             };
-            let complete = line.trim_start().starts_with("deadline-proof:");
+            let complete = line.trim_start().starts_with("; claims");
             receipt_lines.push(line);
             if complete {
                 break;
@@ -603,7 +603,7 @@ mod when_a_remote_accepts_but_never_answers {
         assert!(
             receipt_lines
                 .iter()
-                .any(|line| line.starts_with("revision-after:")),
+                .any(|line| line.starts_with("; revision-after ")),
             "receipt must name the durable local revision: {receipt_lines:?}"
         );
         assert!(
@@ -625,7 +625,7 @@ mod when_a_remote_accepts_but_never_answers {
         let stdout = stdout_reader.join().expect("join eval stdout reader");
 
         assert!(status.success(), "stderr: {stderr}");
-        assert!(stdout.contains("revision-after:"), "{stdout}");
+        assert!(stdout.contains("; revision-after "), "{stdout}");
         assert!(stderr.contains("local eval was saved"), "{stderr}");
         assert!(stderr.contains("remote outcome may be unknown"), "{stderr}");
         assert!(stderr.contains("`tonk push`"), "{stderr}");

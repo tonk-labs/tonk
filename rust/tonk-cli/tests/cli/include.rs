@@ -25,7 +25,7 @@ async fn it_stores_what_a_file_beside_the_document_holds() -> Result<()> {
     let facts = tonk_cli::views::facts_for_entity(&test.site, "id:note").await?;
     let (_, facts) = facts.expect("the note is stored");
     let values: Vec<_> = facts.iter().map(|fact| &*fact.value).collect();
-    assert_eq!(values, [BODY]);
+    assert_eq!(values, ["\"# Included\n\nFrom a \\\"sibling\\\" file.\n\""]);
     Ok(())
 }
 

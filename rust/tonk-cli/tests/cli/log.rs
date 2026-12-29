@@ -90,7 +90,7 @@ mod when_listing_the_changes_of_a_concept {
         assert_eq!(titles, vec!["\"new\"", "\"old\""]);
         let edit = &rows[0];
         assert_eq!(edit.change, "assert");
-        assert_eq!(edit.name.as_deref(), Some("task:t"));
+        assert_eq!(edit.entity, "task:t");
         assert_eq!(edit.value, serde_json::json!("new"));
         assert!(
             !edit.supersedes.is_empty(),
@@ -104,10 +104,10 @@ mod when_listing_the_changes_of_a_concept {
         let test = site_with_an_edited_task().await?;
         test.eval_inline("(assert (task:other :task/title \"other\" :task/done true))")
             .await?;
-        let filter = log::filter_for(&test.site, Some("task"), Some("other"), None).await?;
+        let filter = log::filter_for(&test.site, Some("task"), Some("task:other"), None).await?;
         let rows = log::changes(&test.site, &filter, 100).await?;
         assert_eq!(rows.len(), 2, "title and done, once each:\n{rows:#?}");
-        assert!(rows.iter().all(|row| row.name.as_deref() == Some("other")));
+        assert!(rows.iter().all(|row| row.entity == "task:other"));
         Ok(())
     }
 

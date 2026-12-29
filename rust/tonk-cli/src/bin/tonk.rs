@@ -895,14 +895,15 @@ enum ViewCommand {
     /// A first detail or directory view is auto-surfaced when the home is
     /// blank. --home explicitly replaces an existing home.
     #[command(
-        after_help = "Examples:\n  tonk view add habit --template '[:b ?name]'\n  tonk view add habit --kind directory --template-file habit.clj --home"
+        after_help = "Examples:\n  tonk view add habit --template '[:b ?name]'\n  tonk view add habit --kind directory --home --template '[:ul ... (distinct [:li ?name])]'"
     )]
     Add {
         /// The concept this view renders.
         #[arg(value_name = "CONCEPT")]
         model: String,
         /// The markup, one form of notation: `[:li ?title]`, where `?title`
-        /// is the field of that name.
+        /// is the field of that name. A directory draws every one of them, a
+        /// row each: `[:ul ... (distinct [:li ?title])]`.
         #[arg(
             long,
             value_name = "MARKUP",
@@ -3785,7 +3786,7 @@ async fn show_op(
         Err(error) => return print_failure(error),
     };
     let report = ShowEntityReport {
-        schema_version: "tonk.show-entity.v1",
+        schema_version: "tonk.show-entity.v2",
         entity: facts.0.to_string(),
         facts: facts.1,
     };

@@ -204,9 +204,9 @@ pub async fn run_against_site(
     run_documents(site, vec![source], options).await
 }
 
-/// Run `sources` as one document in the order given: a later one reads what
-/// an earlier one declares, they land in one commit, and one that is refused
-/// leaves nothing of any.
+/// Run `sources` as one document in the order given: each reads what the
+/// others declare, they land in one commit, and one that is refused leaves
+/// nothing of any.
 pub async fn run_documents(
     site: &TonkSite,
     sources: Vec<Source>,

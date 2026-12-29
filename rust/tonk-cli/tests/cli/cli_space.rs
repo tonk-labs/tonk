@@ -225,7 +225,13 @@ mod when_one_account_is_signed_in {
 
         let output = run(
             state.path(),
-            &["--space", "garden", "eval", "-c", "blank:"],
+            &[
+                "--space",
+                "garden",
+                "eval",
+                "-c",
+                "(select (?space :repo/name ?name))",
+            ],
             &[],
         );
 
@@ -1965,7 +1971,7 @@ mod when_reading {
         };
         run(&["space", "new", "demo"]);
         run(&["concept", "add", "task", "--field", "title:text:one"]);
-        run(&["view", "add", "task", "--template", "<b>{title}</b>"]);
+        run(&["view", "add", "task", "--template", "[:b ?title]"]);
         let agents = state.join("AGENTS.md");
         std::fs::write(&agents, "# Demo space\n").expect("write AGENTS.md");
         run(&[
@@ -2115,10 +2121,7 @@ mod when_reading {
         assert!(schema.status.success(), "{}", stderr_of(&schema));
         let overview = stdout_of(&schema);
         assert!(overview.contains("Space: demo"), "{overview}");
-        assert!(
-            overview.contains("tonk/task  done: boolean, title: text"),
-            "{overview}"
-        );
+        assert!(overview.contains("tonk/task  title: text"), "{overview}");
         assert!(!overview.contains("tonk/repository"), "{overview}");
         assert!(!overview.contains("(concept "), "{overview}");
         assert!(overview.lines().count() < 25, "{overview}");
@@ -2167,7 +2170,7 @@ mod when_reading {
         assert!(entity.status.success(), "{}", stderr_of(&entity));
         let entity: serde_json::Value =
             serde_json::from_str(&stdout_of(&entity)).expect("entity JSON");
-        assert_eq!(entity["schemaVersion"], "tonk.show-entity.v1");
+        assert_eq!(entity["schemaVersion"], "tonk.show-entity.v2");
         assert!(entity["facts"].as_array().is_some_and(|facts| {
             facts.iter().any(|fact| {
                 fact["attribute"] == "xyz.tonk.task/title"

@@ -6,9 +6,9 @@ async fn pending_handoff_does_not_resolve_as_a_copyable_prompt() -> anyhow::Resu
     let test = common::TestSite::new().await?;
     let state = |status: &str, link: &str, account: &str| {
         format!(
-            r#"(assert (id:test:pending-handoff :agent-handoff/status "{status}" :in :session)
-                (id:test:pending-handoff :agent-handoff/link "{link}" :in :session)
-                (id:test:pending-handoff :agent-handoff/account {account} :in :session))"#
+            r#"(assert (id:test:pending-handoff :agent-handoff/status "{status}" :in :session))
+                (assert (id:test:pending-handoff :agent-handoff/link "{link}" :in :session))
+                (assert (id:test:pending-handoff :agent-handoff/account {account} :in :session))"#
         )
     };
     test.eval_inline(r#"(assert (id:test:pending-handoff :repo/name "Untitled"))"#)
@@ -302,7 +302,7 @@ async fn connection_uses_the_space_name_and_avoids_local_collisions() -> anyhow:
         "test-garden-2"
     );
     let displayed = test
-        .eval_inline("tonk/repository:\n  name: ?name\n")
+        .eval_inline("(select (?this :tonk/repository {:name ?name}))")
         .await?;
     assert!(
         displayed.stdout.contains("Test Garden"),

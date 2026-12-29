@@ -123,20 +123,36 @@ mod when_evaluating_several_documents {
         Ok(())
     }
 
-    /// Order is the caller's: a page given before the schema that
-    /// declares its concept cannot resolve it.
+    /// The documents are one text, and a name stands in all of it: a page
+    /// given before the schema that declares its concept is taken too.
     #[dialog_common::test]
-    async fn it_evaluates_documents_in_the_order_given() -> Result<()> {
+    async fn it_takes_the_documents_in_any_order() -> Result<()> {
         let test = TestSite::new().await?;
         let root = site(&test)?;
         let mut reversed = documents(&root)?;
         reversed.reverse();
+        eval::run_documents(&test.site, reversed, Options::default()).await?;
+        let found = test.eval_inline(PAGES).await?;
+        assert!(found.stdout.contains("Home"), "{}", found.stdout);
+        Ok(())
+    }
 
-        let error = eval::run_documents(&test.site, reversed, Options::default())
+    /// What is wrong is said by the document it is in.
+    #[dialog_common::test]
+    async fn it_says_which_document_is_wrong_and_commits_none() -> Result<()> {
+        let test = TestSite::new().await?;
+        let root = site(&test)?;
+        let before = local_revision(&test).await?;
+        std::fs::write(
+            root.join("pages/broken.clj"),
+            "\n(assert (id:x :page/none 1))\n",
+        )?;
+        let error = eval::run_documents(&test.site, documents(&root)?, Options::default())
             .await
             .unwrap_err();
         assert!(matches!(error, EvalError::Analyze(_)), "{error}");
-        assert!(error.to_string().contains("home.clj"), "{error}");
+        assert!(error.to_string().contains("broken.clj:2:"), "{error}");
+        assert_eq!(local_revision(&test).await?, before);
         Ok(())
     }
 

@@ -119,7 +119,7 @@ impl Space {
 
     fn titles(&self) -> String {
         String::from_utf8(
-            self.ok(&["eval", "-c", "note:\n  this: ?n\n  title: ?title"])
+            self.ok(&["eval", "-c", "(select (?n :note/title ?title))"])
                 .stdout,
         )
         .unwrap()
@@ -188,8 +188,10 @@ fn list(dir: &Path) -> Vec<String> {
     names
 }
 
+/// A note of its own for each title.
 fn note(title: &str) -> String {
-    format!("(assert (note:n :note/title \"{title}\"))")
+    let own = title.replace(' ', "-");
+    format!("(assert (note:{own} :note/title \"{title}\"))")
 }
 
 #[test]

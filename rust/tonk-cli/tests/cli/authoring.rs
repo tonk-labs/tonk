@@ -313,7 +313,7 @@ mod when_adding_a_view {
             &test.site,
             "habit",
             ViewKind::Directory,
-            "[:li ?name]",
+            "[:ul ... (distinct [:li ?name])]",
             false,
             Default::default(),
         )
@@ -389,7 +389,7 @@ mod when_adding_a_view {
             &test.site,
             "note",
             ViewKind::Directory,
-            "[:li ?title]",
+            "[:ul ... (distinct [:li ?title])]",
             true,
             Default::default(),
         )

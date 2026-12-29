@@ -1164,7 +1164,7 @@ mod when_listing_views {
             &test.site,
             "task",
             tonk_cli::authoring::ViewKind::Directory,
-            "[:b ?title]",
+            "[:ul ... (distinct [:li ?title])]",
             false,
             Default::default(),
         )

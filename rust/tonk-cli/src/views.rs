@@ -180,7 +180,7 @@ pub async fn entity_for_name(site: &TonkSite, name: &str) -> Result<Option<Entit
 pub struct EntityFact {
     /// Attribute URI.
     pub attribute: String,
-    /// Debug-stable rendering of the typed value.
+    /// The value, as notation writes it.
     pub value: String,
 }
 
@@ -215,7 +215,7 @@ pub async fn facts_for_entity(
         .into_iter()
         .map(|claim| EntityFact {
             attribute: claim.the.to_string(),
-            value: format!("{:?}", claim.is),
+            value: crate::schema::value_to_notation(&claim.is),
         })
         .collect();
     facts.sort_by(|a, b| a.attribute.cmp(&b.attribute).then(a.value.cmp(&b.value)));

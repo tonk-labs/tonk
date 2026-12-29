@@ -362,7 +362,7 @@ mod eval_home {
 (concept :todo-view/directory :the xyz.tonk.todo.view/directory :as {:html any})
 (view/html (tonk:tonk/todo :todo-view/directory ?view)
   (?this :tonk/todo {:title ?title})
-  (?view = [:li ?title]))
+  (?view = [:ul ... (distinct [:li ?title])]))
 "#;
 
     async fn seed_todo(test: &common::TestSite) -> Result<()> {
