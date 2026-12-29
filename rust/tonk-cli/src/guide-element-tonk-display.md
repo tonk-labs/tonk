@@ -1,53 +1,48 @@
-# `<tonk-display>` — render an entity through a view
+# Displaying a view
 
-The core rendering element. Point it at a model concept and (optionally)
-a single entity; it resolves that model's view template, queries the
-matching entities, and binds their fields into the template. Everything
-you render ultimately hangs off a `<tonk-display>`.
+When you know the view on this branch, read it as a relation. Use the
+host's `tonk-display` element when the model comes from data or the
+display needs a branch context.
 
-```html
-<!-- one entity, its detail view -->
-<tonk-display model="person" entity="did:key:z6Mk…"></tonk-display>
+## Follow a reference on the same branch
 
-<!-- every instance, the directory view -->
-<tonk-display model="task"></tonk-display>
-
-<!-- one entity through the built-in label facet -->
-<tonk-display model="person" entity="did:key:z6Mk…" view="label"></tonk-display>
+```clj
+(concept :book/author :the demo.book/author :as entity)
+(concept :author/name :the demo.author/name :as text)
+(view/html (?author :author/label [:span ?name])
+  (?author :author/name ?name))
+(view/html (?book :book/byline [:p "By " ?label])
+  (?book :book/author ?author)
+  (?author :author/label {:html ?label}))
 ```
 
-## Attributes
+The author entity joins the book and its label. Read `:html` to place
+the label in the parent. To collect several labels use a spread as in
+`tonk help views`.
 
-| Name | Meaning |
-|------|---------|
-| `model` | The concept to render — bookmark name (`person`) or entity URI. **Required.** |
-| `entity` | The single entity to render. Absent → **directory mode** (every instance). |
-| `view` | The *show facet* to render (`label`, `title`, or any key the model's `show` dictionary carries) — a plain key, never a concept URI. Omitted uses the mode default: `ui` (`entity` present) or `directory` (absent). |
+## Display the model chosen by a route
 
-All three are live subscriptions: seed a concept, edit a template, or add
-an instance after mount and the display updates without a reload. A
-change to `model`/`entity`/`view` restarts resolution; `dom.host/*`
-context attributes thread into the mounted view in place.
-
-## Nesting (following references)
-
-To render a reference field, nest a display over it — `entity` is the
-reference, `model` the referenced concept, `view` the facet you want:
-
-```html
-<strong>
-  <tonk-display entity={author} model=person view=label></tonk-display>
-</strong>
+```clj
+(concept :site/concept :the xyz.tonk.site/concept :as entity)
+(view/html (?site :site-view/ui [:tonk-display {:entity ?site :model ?model}])
+  (?site :site/concept ?model :in :session))
 ```
 
-The `label` facet renders just a name; omitting `view` renders the `ui` facet, the full detail card.
+The site is the subject. The model names what to render on that subject.
+The host must know the model and have an implementation of the element.
 
-## Directory data-rows
+## Carry a branch context
 
-`<tonk-display model=… >` with no `entity` renders one row per instance —
-the pattern the interactive elements use to feed themselves (a hidden
-`<tonk-display>` per concept inside `<tonk-table>` / a board canvas). Each
-row's `subject={this}` marks the repeat root.
+```clj
+(concept :site/repo :the xyz.tonk.site/repo :as text)
+(concept :site/branch :the xyz.tonk.site/branch :as text)
+(concept :site/replica :the xyz.tonk.site/replica :as entity)
+(view/html (?site :space-route-view/ui
+            [:tonk-display {:with [?branch "@" ?repo] :entity ?replica :model :xyz.tonk/space}])
+  (?site :site/repo ?repo :in :session)
+  (?site :site/branch ?branch :in :session)
+  (?site :site/replica ?replica :in :session))
+```
 
-Full resolution pipeline, the `<tonk-view>` binding model, and repeat/fold
-semantics: `rust/tonk-display/README.md`. See also `tonk help views`.
+The `:with` attribute combines branch and repository. Check the context
+as well as the entity when a nested display appears blank.
