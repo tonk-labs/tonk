@@ -52,16 +52,14 @@ impl AgentLinkWorker {
         if writing {
             // Syntax rejection has no effects. Parse the whole document before
             // opening a replica or journaling an evaluation as uncertain.
-            let parsed = tonk_notation::parse(document);
-            if let Some(first) = parsed.diagnostics.first() {
+            let misread = tonk_document::misread(document);
+            if let Some(first) = misread.first() {
+                let at = first.range.map(|range| range.start);
                 return Err(format!(
                     "Invalid notation (line {}, column {}); no evaluation was dispatched.",
-                    first.range.start.line + 1,
-                    first.range.start.character + 1
+                    at.map_or(1, |at| at.line + 1),
+                    at.map_or(1, |at| at.character + 1)
                 ));
-            }
-            if parsed.syntax.is_none() {
-                return Err("Invalid notation; no evaluation was dispatched.".into());
             }
         }
         if link.len() > 160_000 {

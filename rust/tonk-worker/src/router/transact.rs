@@ -23,9 +23,9 @@ use serde::{Deserialize, Serialize};
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use tokio::sync::oneshot;
 use tonk_common::log;
-use tonk_evaluator::evaluate::CommitSummary;
 use tonk_handler_macros::wasm_compat;
 use tonk_schema::claim::{Claim, TransactRequest};
+use tonk_worker_api::Commits;
 
 use super::AppState;
 use super::sync::now_millis;
@@ -51,7 +51,7 @@ pub struct ProfileTransactPath {
 }
 
 /// Response body for `/transact`. Mirrors the commit-side
-/// surface of [`tonk_evaluator::evaluate::EvaluateResponse`] minus
+/// surface of [`tonk_worker_api::EvaluateResponse`] minus
 /// the query blocks: revision before/after and a claim count.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransactResponse {
@@ -62,7 +62,7 @@ pub struct TransactResponse {
     /// Commit summary — currently just the number of claims
     /// (asserts + retracts) submitted to the builder. Effect
     /// evaluation may grow this once it lands.
-    pub commits: CommitSummary,
+    pub commits: Commits,
 }
 
 /// `POST /api/repository/{repo}/branch/{branch}/transact`
@@ -331,7 +331,7 @@ async fn transact_on_branch<'a>(
                 Json(TransactResponse {
                     revision_before: None,
                     revision_after: None,
-                    commits: CommitSummary::default(),
+                    commits: Commits::default(),
                 }),
                 (!transients.is_empty()).then_some(Pending::Relay(transients)),
             ));
@@ -355,7 +355,7 @@ async fn transact_on_branch<'a>(
             Json(TransactResponse {
                 revision_before: None,
                 revision_after: None,
-                commits: CommitSummary::default(),
+                commits: Commits::default(),
             }),
             (!transients.is_empty()).then_some(Pending::Relay(transients)),
         ));
@@ -368,7 +368,7 @@ async fn transact_on_branch<'a>(
             Json(TransactResponse {
                 revision_before: revision_before.clone(),
                 revision_after: revision_before,
-                commits: CommitSummary::default(),
+                commits: Commits::default(),
             }),
             None,
         ));
@@ -413,7 +413,7 @@ async fn transact_on_branch<'a>(
         Json(TransactResponse {
             revision_before,
             revision_after: Some(landed.revision),
-            commits: CommitSummary {
+            commits: Commits {
                 claims: claim_count,
                 entities: Default::default(),
             },

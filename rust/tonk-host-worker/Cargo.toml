@@ -21,10 +21,10 @@ axum = { version = "0.8", default-features = false }
 base64 = "0.22"
 bytes = "1"
 console_error_panic_hook = "0.1"
-dialog-credentials = { git = "https://github.com/dialog-db/dialog-db.git", rev = "39af8580ae206ea96e777c49bb109aeadc7d9026", version = "0.5.0" }
-dialog-effects = { git = "https://github.com/dialog-db/dialog-db.git", rev = "39af8580ae206ea96e777c49bb109aeadc7d9026", version = "0.5.0" }
-dialog-ucan-core = { git = "https://github.com/dialog-db/dialog-db.git", rev = "39af8580ae206ea96e777c49bb109aeadc7d9026", version = "0.5.0" }
-dialog-varsig = { git = "https://github.com/dialog-db/dialog-db.git", rev = "39af8580ae206ea96e777c49bb109aeadc7d9026", version = "0.5.0" }
+dialog-credentials = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c4cd734c7e268b8962ec47b2f9373b7e9a54507b", version = "0.5.0" }
+dialog-effects = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c4cd734c7e268b8962ec47b2f9373b7e9a54507b", version = "0.5.0" }
+dialog-ucan-core = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c4cd734c7e268b8962ec47b2f9373b7e9a54507b", version = "0.5.0" }
+dialog-varsig = { git = "https://github.com/dialog-db/dialog-db.git", rev = "c4cd734c7e268b8962ec47b2f9373b7e9a54507b", version = "0.5.0" }
 futures-util = "0.3"
 hex = "0.4"
 http = "1"

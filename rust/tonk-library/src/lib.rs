@@ -22,6 +22,19 @@ pub use include::{Included, Load, Missing, include};
 /// what they include is resolved.
 pub const ROOT: &str = "tonk-library:///";
 
+/// The documents a space starts from, in the order they are read. They are
+/// one text: the views draw what the documents before them declare.
+pub const SPACE: &[&str] = &[
+    "core.clj",
+    "core-elements.clj",
+    "issue.clj",
+    "tasks.clj",
+    "views.clj",
+];
+
+/// The documents a profile starts from, in the order they are read.
+pub const PROFILE: &[&str] = &["profile.clj", "profile-views.clj", "profile-elements.clj"];
+
 /// Each document and script of the library, by its path relative to [`ROOT`].
 const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 

@@ -1,11 +1,11 @@
 //! Documents run on a branch, as a cell runs them.
 
 use dialog_corpus::Changes;
-use dialog_notation::apply::Writer;
+use dialog_notation::apply::{Did, Writer};
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
 use dialog_repository::{Stack, StackEnv};
 
-use crate::{Committed, Document, Failed, Match, Said, Severity, Store};
+use crate::{Committed, Document, Failed, Match, Said, Severity, Store, Stored};
 
 #[cfg(target_arch = "wasm32")]
 wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
@@ -347,4 +347,77 @@ async fn it_does_not_commit_once_over_a_head_it_has_not_heard_of() {
     let failed = document.commit_once(&mine, &env).await;
     assert!(matches!(failed, Err(Failed::Moved)));
     assert_eq!(open().await.head(), Some(done.revision));
+}
+
+/// The document made of the library's `files`, what they include put in.
+async fn library(files: &[&str]) -> String {
+    let files = files
+        .iter()
+        .map(|file| tonk_library::document(file).unwrap());
+    let text = files.collect::<Vec<_>>().join("\n");
+    let root = tonk_library::root();
+    let included = tonk_library::include(&text, &root, &tonk_library::Bundled);
+    included.await.unwrap().text
+}
+
+/// What a document says, written on another branch, is all the document
+/// would define there, and is taken back whole. The branch it is read off
+/// holds nothing after.
+#[dialog_common::test]
+async fn it_says_all_a_document_defines() {
+    let sets: [&[&str]; 2] = [tonk_library::SPACE, tonk_library::PROFILE];
+    for files in sets {
+        let text = library(files).await;
+        let (env, peer) = test_session_with_peer().await;
+        let repo = test_repo(&env, &peer).await;
+        let open = |name| repo.branch(name).open();
+        let (empty, main) = (
+            open("empty").perform(&env).await,
+            open("main").perform(&env).await,
+        );
+        let (empty, main) = (empty.unwrap(), main.unwrap());
+
+        let document = Document::check(&empty, &text, &env).await.unwrap();
+        let says = document.says(&empty, &env).await.unwrap();
+        assert_eq!(empty.revision(), None, "{files:?}");
+
+        let facts = Stored(says.facts);
+        let installed = main.transaction().assert(facts.clone()).commit();
+        let installed = installed.perform(&env).await.unwrap();
+        installed.publish().perform(&env).await.unwrap();
+        let again = Document::check(&main, &text, &env).await.unwrap();
+        let (_, report) = again.stage(main.transaction(), &env).await.unwrap();
+        let new = report.forms.iter().flat_map(|form| &form.did);
+        let new: Vec<_> = new
+            .filter(|did| matches!(did, Did::Installed(..)))
+            .collect();
+        assert!(new.is_empty(), "{files:?}: {new:?}");
+
+        let withdrawn = main.transaction().retract(facts).commit();
+        let withdrawn = withdrawn.perform(&env).await.unwrap();
+        withdrawn.publish().perform(&env).await.unwrap();
+        let again = Document::check(&main, &text, &env).await.unwrap();
+        let (_, report) = again.stage(main.transaction(), &env).await.unwrap();
+        let held = report.forms.iter().flat_map(|form| &form.did);
+        let held: Vec<_> = held.filter(|did| matches!(did, Did::Stored(..))).collect();
+        assert!(held.is_empty(), "{files:?}: {held:?}");
+    }
+}
+
+/// What a command comes to is the branch's to say, so a document's are told
+/// apart from what it writes.
+#[dialog_common::test]
+async fn it_tells_the_commands_of_a_document_apart() {
+    let (env, peer) = test_session_with_peer().await;
+    let repo = test_repo(&env, &peer).await;
+    let empty = repo.branch("empty").open().perform(&env).await.unwrap();
+    let text = format!("{TODO}\n(assert (todo:1 :todo/add! {{:title \"Milk\"}}))");
+    let document = Document::check(&empty, &text, &env).await.unwrap();
+    let says = document.says(&empty, &env).await.unwrap();
+    assert_eq!(says.commands.len(), 1);
+    let titles = says
+        .facts
+        .iter()
+        .filter(|fact| fact.the.as_str() == "app.todo/title");
+    assert_eq!(titles.count(), 0);
 }

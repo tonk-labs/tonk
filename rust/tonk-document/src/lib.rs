@@ -8,18 +8,28 @@
 //! on the head it was checked on or not at all.
 
 pub mod names;
+mod policy;
 mod preview;
 mod report;
 
-use dialog_corpus::{Changes, Revision};
+use std::collections::BTreeSet;
+use std::pin::pin;
+
+use dialog_corpus::{Cardinality, Changes, Fact, Revision, Statement, Update};
 use dialog_notation::apply::{DocumentReport, Stage, stage};
 use dialog_notation::live::{Live, Reader};
 use dialog_notation::store::Read;
 use dialog_notation::{
-    Analyzer, Checked, StoredRules, Syntax, Written, answer, check_on, not_in_force, parse_document,
+    Analyzer, Checked, Step, StoredRules, Syntax, Written, answer, check_on, check_trees,
+    not_in_force, parse_document,
 };
-use dialog_repository::{Branch, CommitError, Effect, PublishError, Retractions, Stack, StackEnv};
+use dialog_query::concept::descriptor::ConceptStatement;
+use dialog_repository::{
+    Branch, CommitError, Effect, PublishError, Retractions, Snapshot, Stack, StackEnv,
+};
+use futures_util::StreamExt as _;
 
+pub use policy::policies;
 pub use tonk_worker_api::{Commits, Match, Place, Range, Row, Said, Severity};
 
 /// How often a commit is made again when another writer moved the branch.
@@ -110,6 +120,44 @@ pub struct Preview {
     pub commits: Commits,
 }
 
+/// What in `text` cannot be read, whatever a branch declares. Empty for a
+/// text that can be, though its check may still refuse it.
+pub fn misread(text: &str) -> Vec<Said> {
+    let parsed = parse_document(text);
+    let diagnostics = parsed.diagnostics.iter();
+    diagnostics
+        .map(|diagnostic| report::said(text, &parsed.written, diagnostic))
+        .collect()
+}
+
+/// What a document says: what it writes, and what it sends.
+#[derive(Clone)]
+pub struct Says {
+    /// Each fact it writes, those of its definitions too.
+    pub facts: Vec<Fact>,
+    /// Each command it sends.
+    pub commands: Vec<ConceptStatement>,
+}
+
+/// Facts read off a branch, written on another or taken back: those of a
+/// definition too, which are the engine's to write and refused as claims.
+#[derive(Clone, Debug, Default)]
+pub struct Stored(pub Vec<Fact>);
+
+impl Statement for Stored {
+    fn assert(self, update: &mut impl Update) {
+        for fact in self.0 {
+            update.record(fact.the, fact.of, fact.is, Cardinality::Many);
+        }
+    }
+
+    fn retract(self, update: &mut impl Update) {
+        for fact in self.0 {
+            update.unrecord(fact.the, fact.of, fact.is);
+        }
+    }
+}
+
 impl Document {
     /// `text`, checked by what `store` declares.
     pub async fn check<'a, S, E>(store: &'a S, text: &str, env: &E) -> Result<Document, Failed>
@@ -121,7 +169,7 @@ impl Document {
         let head = store.head();
         let failed = |error: &dyn std::fmt::Display| Failed::Branch(error.to_string());
         let analyzer = Analyzer::new().map_err(|error| failed(&error))?;
-        let analyzer = analyzer.with_policies(dialog_html::policies());
+        let analyzer = analyzer.with_policies(policies());
         let checked = check_on(&analyzer, store, text, env).await;
         let checked = checked.map_err(|error| failed(&error))?;
         let parsed = parse_document(text);
@@ -149,7 +197,6 @@ impl Document {
 
     /// Whether `form` is a question.
     fn asks(&self, form: usize) -> bool {
-        use dialog_notation::Step;
         let steps = self.checked.steps().iter().zip(self.checked.step_forms());
         let mut steps = steps.filter(|(_, at)| **at == form).peekable();
         steps.peek().is_some()
@@ -290,6 +337,52 @@ impl Document {
         let landed = (batch.await?.publish().perform(env).await?, None);
         report.told(retractions.take());
         Ok(self.committed(branch, before, landed, report, env).await)
+    }
+
+    /// What it says, whatever another branch holds already: read off a
+    /// commit on `empty`, the branch it was checked on, which holds nothing
+    /// and to which nothing is published.
+    pub async fn says<E>(mut self, empty: &Branch, env: &E) -> Result<Says, Failed>
+    where
+        E: Reader + StackEnv,
+    {
+        let failed = |error: &dyn std::fmt::Display| Failed::Branch(error.to_string());
+        let mut commands = Vec::new();
+        let mut sending = BTreeSet::new();
+        for (step, form) in self.checked.steps().iter().zip(self.checked.step_forms()) {
+            if let Step::Issue(command) = step {
+                commands.push(command.clone());
+                sending.insert(*form);
+            }
+        }
+        // What a command comes to depends on the branch it is sent to, so
+        // none is sent here.
+        if !sending.is_empty() {
+            let forms = self.forms.iter().enumerate();
+            let kept = forms.filter(|(form, _)| !sending.contains(form));
+            let kept = kept.map(|(_, form)| form.clone()).collect();
+            let checked = check_trees(&self.analyzer, empty, kept, env).await;
+            self.checked = checked.map_err(|error| failed(&error))?;
+        }
+        let (transaction, _) = self.stage(empty.transaction(), env).await?;
+        let batch = transaction.commit().perform(env).await?;
+        let staged = Snapshot::new(empty.subject(), batch.revision());
+        let staged = staged.map_err(|error| failed(&error))?;
+        let history = staged.history(env);
+        let mut records = pin!(history.select(batch.version()));
+        let mut facts = Vec::new();
+        while let Some(record) = records.next().await {
+            let (_, record) = record.map_err(|error| failed(&error))?;
+            if record.is_assertion() {
+                let claim = record.claim().clone();
+                facts.push(Fact {
+                    the: claim.the,
+                    of: claim.of,
+                    is: claim.is,
+                });
+            }
+        }
+        Ok(Says { facts, commands })
     }
 
     async fn committed<S, E>(
