@@ -1070,14 +1070,14 @@ mod tests {
     }
 
     #[dialog_common::test]
-    async fn it_sends_events_one_at_a_time_and_puts_a_refused_input_back() {
+    async fn it_sends_events_one_at_a_time() {
         let host = Host::new();
         let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
         let display = host.display(markup).await;
         draw(&display, input("1")).await;
 
         type_in(&display, "one");
-        let input = type_in(&display, "two");
+        type_in(&display, "two");
         settle().await;
         assert_eq!(host.sent.length(), 1, "the second waits for the first");
         assert_eq!(
@@ -1096,20 +1096,37 @@ mod tests {
                 "posts": true, "prevent_default": false, "stop_propagation": false,
             }],
         } } } });
-        draw(
-            &display,
-            json!({ "nonce": "1", "from": 3, "ops": [held.clone()] }),
-        )
-        .await;
+        draw(&display, json!({ "nonce": "1", "from": 3, "ops": [held] })).await;
         assert_eq!(host.sent.length(), 2);
         assert_eq!(host.sent(1)["after"], json!(4));
+    }
 
-        input.set_value("two");
-        let refused = json!({ "refused": "the row changed", "nonce": "1", "upto": 5 });
-        host.answer(1, 409, refused).await;
-        draw(&display, json!({ "nonce": "1", "from": 4, "ops": [held] })).await;
+    /// A refused event leaves the control as the data says, at once, though
+    /// someone is still in it.
+    #[dialog_common::test]
+    async fn it_puts_back_what_a_refused_event_changed() {
+        let host = Host::new();
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
+        let display = host.display(markup).await;
+        draw(&display, input("1")).await;
+        let typed = type_in(&display, "mine");
+        settle().await;
+        let refused = json!({ "refused": "the row changed", "nonce": "1", "upto": 4 });
+        host.answer(0, 409, refused).await;
+        assert_eq!(typed.value(), "mine");
+        let Json::Array(ops) = input("1")["ops"].take() else {
+            unreachable!()
+        };
+        let node = ops[1]["Create"]["node"].clone();
+        let back = json!({ "Set": { "id": 0, "node": node } });
+        draw(&display, json!({ "nonce": "1", "from": 3, "ops": [back] })).await;
+        assert_eq!(typed.value(), "held", "the data says what it shows");
         assert_eq!(state_of(&display), "ready");
-        assert_eq!(host.asked.length(), 1);
+        assert_eq!(host.asked.length(), 1, "nothing is drawn again");
+        // And the next goes from there.
+        type_in(&display, "again");
+        settle().await;
+        assert_eq!(host.sent(1)["after"], json!(4));
     }
 
     #[dialog_common::test]
