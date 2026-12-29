@@ -1058,6 +1058,16 @@ async fn perform_join(
         // or a head the pull just adopted) is moved to this release's format
         // first, once per process, as every reactor commit is. A failure is
         // logged; the commit reports the refusal.
+        //
+        // The page may have made the reactor open this branch while it had
+        // no head. That handle would answer that nothing needs migrating, so
+        // it takes the pulled head first.
+        tonk.reactor
+            .refresh_branch(prepared.subject.repo_key(), DEFAULT_BRANCH, &tonk.operator)
+            .await
+            .map_err(|error| {
+                JoinFailure::claim_failed(format!("failed to adopt the pulled branch: {error}"))
+            })?;
         if let Err(error) = tonk
             .reactor
             .repository(prepared.subject.repo_key())
@@ -1070,6 +1080,11 @@ async fn perform_join(
                 prepared.subject.repo_key()
             );
         }
+        // The migration committed through the reactor's handle. The claim is
+        // committed through this one, which still holds the head as pulled.
+        branch.refresh(&tonk.operator).await.map_err(|error| {
+            JoinFailure::claim_failed(format!("failed to read the migrated branch: {error}"))
+        })?;
 
         // Every claim, including a renewal, lands its roster/provenance/name
         // facts as an ordinary commit; the next sync tick pushes them. Nothing
