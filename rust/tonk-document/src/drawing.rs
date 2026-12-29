@@ -124,6 +124,9 @@ pub struct Drawing {
     /// How many operations it has said, and how it stood after the last.
     said: usize,
     state: Option<State>,
+    /// The binding an event fired on, and its element, until something is
+    /// drawn there.
+    unanswered: Option<(u32, u32)>,
 }
 
 fn failed(error: impl std::fmt::Display) -> Failed {
@@ -143,6 +146,7 @@ impl Drawing {
             roots: BTreeSet::new(),
             said: 0,
             state: None,
+            unanswered: None,
         })
     }
 
@@ -203,6 +207,13 @@ impl Drawing {
                 }
                 _ => {}
             }
+            let drew = |node: u32| match op {
+                WireOp::Begin { .. } => true,
+                WireOp::Set { id, .. } => *id == node,
+                WireOp::Remove { dropped, .. } => dropped.contains(&node),
+                _ => false,
+            };
+            self.unanswered = self.unanswered.filter(|(_, node)| !drew(*node));
         }
         let state = match (&self.page, self.roots.is_empty()) {
             (None, _) => State::Undefined,
@@ -221,19 +232,24 @@ impl Drawing {
     /// The text reads back as the command and nothing else, whatever was
     /// typed into it. A value that has no such text, an entity with a
     /// parenthesis in it, is refused.
-    pub fn send(&self, event: &Event) -> Result<Option<String>, Failed> {
+    pub fn send(&mut self, event: &Event) -> Result<Option<String>, Failed> {
         let Some(page) = self.page.as_ref().filter(|_| event.after == self.said) else {
             return Ok(None);
         };
+        let binding = event.fired.binding;
+        let node = page.html.element_of(binding);
+        self.unanswered = node.map(|node| (binding, *node));
         let command = page.html.fired(&event.fired).map_err(failed)?;
         command.text().map(Some).map_err(failed)
     }
 
-    /// What puts back the control `event` fired on, as the data draws it:
-    /// what an event that changed nothing leaves of what was typed.
-    pub fn restore(&mut self, event: &Event) -> Option<Drawn> {
+    /// What puts back the control the last event fired on as the data draws
+    /// it, where nothing drawn since did: what an event that changed nothing
+    /// leaves of what was typed.
+    pub fn restore(&mut self) -> Option<Drawn> {
+        let (binding, _) = self.unanswered.take()?;
         let page = self.page.as_mut()?;
-        page.html.restore(event.fired.binding).ok()??;
+        page.html.restore(binding).ok()??;
         let ops = page.html.host_mut().take();
         self.drawn(ops)
     }

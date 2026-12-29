@@ -12,6 +12,7 @@ use parking_lot::Mutex;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, error::TryRecvError};
 
 use super::{Plan, QueryHash};
+use crate::drawing::Easel;
 use crate::{Conclusion, Frame, project};
 
 /// The reader of a stack subscription one connection holds.
@@ -207,7 +208,15 @@ impl Listener {
 /// its frames.
 pub struct Subscriber {
     receiver: UnboundedReceiver<Bytes>,
-    connection: Arc<Connection>,
+    connection: Kept,
+}
+
+/// What a client's going lets go of: the reader of its query, or the view
+/// it is drawn.
+#[derive(Clone)]
+enum Kept {
+    Rows(Arc<Connection>),
+    View(#[allow(dead_code)] Arc<Easel>),
 }
 
 impl Subscriber {
@@ -216,14 +225,26 @@ impl Subscriber {
     pub(crate) fn new(receiver: UnboundedReceiver<Bytes>, connection: Arc<Connection>) -> Self {
         Self {
             receiver,
-            connection,
+            connection: Kept::Rows(connection),
+        }
+    }
+
+    /// A subscriber reading `receiver`, which what draws `easel` is sent
+    /// into.
+    pub(crate) fn drawn(receiver: UnboundedReceiver<Bytes>, easel: Arc<Easel>) -> Self {
+        Self {
+            receiver,
+            connection: Kept::View(easel),
         }
     }
 
     /// The subscription's identity on its branch, once it has a reader
     /// (a subscriber waiting for its branch has none yet).
     pub fn hash(&self) -> Option<QueryHash> {
-        self.connection.hash()
+        match &self.connection {
+            Kept::Rows(connection) => connection.hash(),
+            Kept::View(_) => None,
+        }
     }
 
     /// The next frame, waiting for one; `None` once the branch has
@@ -256,15 +277,15 @@ impl Subscriber {
 type Held = HeldConnection;
 /// The connection a [`Frames`] stream keeps alive.
 #[cfg(target_arch = "wasm32")]
-type Held = send_wrapper::SendWrapper<Arc<Connection>>;
+type Held = send_wrapper::SendWrapper<Kept>;
 
 /// The connection itself, natively, where it is `Send`.
 #[cfg(not(target_arch = "wasm32"))]
-struct HeldConnection(#[allow(dead_code)] Arc<Connection>);
+struct HeldConnection(#[allow(dead_code)] Kept);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl HeldConnection {
-    fn new(connection: Arc<Connection>) -> Self {
+    fn new(connection: Kept) -> Self {
         Self(connection)
     }
 }

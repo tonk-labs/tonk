@@ -11,20 +11,21 @@
 //!   First event is the current snapshot; subsequent events fire
 //!   whenever a commit/pull/sync changes the result.
 
-use ::axum::Json;
 use ::axum::body::{Body, Bytes};
 use ::axum::extract::{Path, Query as UrlQuery, Request, State};
 use ::axum::http::{HeaderMap, StatusCode, header};
 use ::axum::response::{IntoResponse, Response};
+use ::axum::{Extension, Json};
 use http_body_util::BodyExt as _;
 use serde::Deserialize;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use tokio::sync::oneshot;
 use tokio_stream::StreamExt as _;
 use tokio_stream::wrappers::UnboundedReceiverStream;
+use tonk_document::drawing::{Event, Shown};
 use tonk_handler_macros::wasm_compat;
 
-use crate::reactor::{Conclusion, Query, ReactorError};
+use crate::reactor::{Conclusion, Query, ReactorError, Subscriber};
 use crate::router::update_pending;
 use crate::{TonkWorkerError, router::AppState};
 
@@ -192,6 +193,163 @@ const UPGRADING_FRAME: &[u8] = br#"{"control":"upgrading"}"#;
 /// rows would delete them, then insert them again when the branch comes.
 const PENDING_FRAME: &[u8] = br#"{"control":"pending"}"#;
 
+/// What a stream is of.
+#[derive(Clone)]
+enum Asked {
+    /// The rows of a query.
+    Rows(dialog_query::ConceptQuery),
+    /// A view, drawn.
+    View(Shown),
+}
+
+/// The body that asks for a view.
+#[derive(Deserialize)]
+struct Draw {
+    draw: Shown,
+}
+
+impl Asked {
+    fn read(body: &[u8]) -> Result<Asked, TonkWorkerError> {
+        if let Ok(Draw { draw }) = serde_json::from_slice(body) {
+            return Ok(Asked::View(draw));
+        }
+        let wire: Query = serde_json::from_slice(body)
+            .map_err(|e| TonkWorkerError::Router(format!("invalid query body: {e}")))?;
+        // A query names a concept; a bare name is no query.
+        let query = wire.into_concept_query().map_err(|wire| {
+            TonkWorkerError::Router(format!(
+                "a query names a concept, and `{}` is a name",
+                wire.formula().unwrap_or_default()
+            ))
+        })?;
+        Ok(Asked::Rows(query))
+    }
+
+    /// A stream of it on `branch`.
+    async fn stream(
+        self,
+        tonk: &crate::worker::TonkState,
+        branch: crate::reactor::BranchReference<'_>,
+        level: u32,
+        client: Option<String>,
+    ) -> Result<Subscriber, ReactorError> {
+        match self {
+            Asked::View(shown) => {
+                let draw = crate::reactor::Draw::new(branch, shown, client, level);
+                draw.perform(&tonk.operator).await
+            }
+            Asked::Rows(query) => {
+                let mut subscribe = branch.subscribe(query).level(level);
+                if let Some(client) = client {
+                    subscribe = subscribe.client(client);
+                }
+                subscribe.perform(&tonk.operator).await
+            }
+        }
+    }
+
+    /// A stream that opens with `first`, of it on `branch` once that exists.
+    fn pending(
+        self,
+        tonk: &crate::worker::TonkState,
+        branch: crate::reactor::BranchReference<'_>,
+        level: u32,
+        client: Option<String>,
+        first: Bytes,
+    ) -> Result<Subscriber, ReactorError> {
+        let (reactor, repo) = (&tonk.reactor, branch.repository.name());
+        match self {
+            Asked::View(shown) => {
+                reactor.draw_pending((repo, branch.name), shown, client, level, first)
+            }
+            Asked::Rows(query) => {
+                reactor.register_pending(repo, branch.name, query, client, level, first)
+            }
+        }
+    }
+
+    /// The answer of a worker that opens no stream any more: the rows as
+    /// they are, or, of a view, that there is none yet.
+    async fn last(
+        self,
+        tonk: &crate::worker::TonkState,
+        branch: crate::reactor::BranchReference<'_>,
+    ) -> Result<Response, TonkWorkerError> {
+        let Asked::Rows(query) = self else {
+            return Ok(retry_later(None));
+        };
+        match branch.query(query).perform(&tonk.operator).await {
+            Ok(rows) => Ok(retry_later(Some(rows))),
+            Err(error) if is_absence(&error) => Ok(retry_later(None)),
+            Err(error) => Err(reactor_to_error(error)),
+        }
+    }
+}
+
+/// Path parameters for an event of a drawing.
+#[derive(Debug, Deserialize)]
+pub struct DrawingPath {
+    /// The repository name.
+    pub repo: String,
+    /// The branch name.
+    pub branch: String,
+    /// The drawing, as its frames name it.
+    pub drawing: String,
+}
+
+/// `POST /api/repository/{repo}/branch/{branch}/drawing/{drawing}`
+///
+/// An event a page read off a view it is drawn. What it sends is what the
+/// view says it does, of the row as it is now, run as any document is
+/// ([`super::evaluate::evaluate`]), with what may refuse that. An event that
+/// fired before the page applied the last change is a conflict and does
+/// nothing.
+#[wasm_compat]
+pub async fn fire(
+    State(state): State<AppState>,
+    Path(path): Path<DrawingPath>,
+    client: Option<Extension<super::ClientId>>,
+    lifetime: Option<Extension<crate::worker::FetchLifetime>>,
+    headers: HeaderMap,
+    Json(event): Json<Event>,
+) -> Result<StatusCode, TonkWorkerError> {
+    let asking = client.as_ref().map(|Extension(client)| client.0.clone());
+    let asking = asking.filter(|client| !client.is_empty());
+    let tonk = state.read().await.clone();
+    let profile = super::names_profile(&state, &path.repo).await;
+    let repository = match profile {
+        true => tonk.reactor.profile_repository(),
+        false => tonk.reactor.repository(&path.repo),
+    };
+    let branch = repository.branch(&path.branch);
+    let session = branch.acquire(&tonk.operator).await;
+    let session = session.map_err(reactor_to_error)?;
+    let easel = session.state.easel(&path.drawing, asking.as_deref());
+    let easel = easel.ok_or_else(|| TonkWorkerError::NotFound("no such drawing".into()))?;
+    let sent = easel.fired(&event).await;
+    let sent = sent.map_err(|error| TonkWorkerError::Router(error.to_string()))?;
+    let Some(document) = sent else {
+        return Err(TonkWorkerError::PreconditionFailed(
+            "The view changed before the event reached it.".into(),
+        ));
+    };
+    let run = super::evaluate::evaluate(
+        State(state),
+        Path(super::evaluate::EvaluatePath {
+            repo: path.repo,
+            branch: path.branch,
+        }),
+        UrlQuery(super::evaluate::EvaluateQuery::default()),
+        client,
+        lifetime,
+        headers,
+        Bytes::from(document),
+    )
+    .await;
+    easel.settled().await;
+    run.map(|_| StatusCode::NO_CONTENT)
+}
+
 /// Where a query's branch lives, by name, so a stream that outlives the
 /// request that opened it finds the branch again.
 #[derive(Clone)]
@@ -242,7 +400,7 @@ where
 fn deferred_response(
     state: AppState,
     target: QueryTarget,
-    query: dialog_query::ConceptQuery,
+    asked: Asked,
     level: u32,
     client: Option<String>,
     notice: &'static [u8],
@@ -270,11 +428,7 @@ fn deferred_response(
                 });
                 let _ = sender.send(Bytes::from(failed.to_string()));
             }
-            let mut subscribe = branch.subscribe(query.clone()).level(level);
-            if let Some(client) = client.clone() {
-                subscribe = subscribe.client(client);
-            }
-            match subscribe.perform(&tonk.operator).await {
+            match asked.stream(&tonk, branch, level, client).await {
                 Ok(subscriber) => Ok(subscriber),
                 Err(error) if is_absence(&error) => {
                     let _ = sender.send(Bytes::from_static(PENDING_FRAME));
@@ -320,21 +474,12 @@ async fn query_on_branch(
         .await
         .map_err(|e| TonkWorkerError::Router(format!("failed to read body: {e}")))?
         .to_bytes();
-    let wire: Query = serde_json::from_slice(&bytes)
-        .map_err(|e| TonkWorkerError::Router(format!("invalid query body: {e}")))?;
+    let asked = Asked::read(&bytes)?;
 
     let want_stream = headers
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|s| s.contains("text/event-stream"));
-
-    // A query names a concept; a bare name is no query.
-    let query = wire.into_concept_query().map_err(|wire| {
-        TonkWorkerError::Router(format!(
-            "a query names a concept, and `{}` is a name",
-            wire.formula().unwrap_or_default()
-        ))
-    })?;
 
     if want_stream {
         // Once this worker starts retiring, refuse to open a long-lived
@@ -345,12 +490,7 @@ async fn query_on_branch(
         // hook runs; the worker-owned latch keeps the refusal terminal after
         // the successor activates and `registration.waiting` becomes empty.
         if update_pending() || tonk.is_retiring() {
-            let snapshot = match branch.query(query.clone()).perform(&tonk.operator).await {
-                Ok(rows) => Some(rows),
-                Err(error) if is_absence(&error) => None,
-                Err(error) => return Err(reactor_to_error(error)),
-            };
-            return Ok(retry_later(snapshot));
+            return asked.last(tonk, branch).await;
         }
 
         // Profile main taking over an account's content holds no library
@@ -363,7 +503,7 @@ async fn query_on_branch(
             return Ok(deferred_response(
                 state.clone(),
                 target,
-                query,
+                asked,
                 params.level,
                 client,
                 PENDING_FRAME,
@@ -382,7 +522,7 @@ async fn query_on_branch(
             return Ok(deferred_response(
                 state.clone(),
                 target,
-                query,
+                asked,
                 params.level,
                 client,
                 UPGRADING_FRAME,
@@ -391,20 +531,12 @@ async fn query_on_branch(
         }
         let _ = migrate_while_opening(tonk, branch).await;
 
-        let mut subscribe = branch.subscribe(query.clone()).level(params.level);
-        if let Some(client) = client.clone() {
-            subscribe = subscribe.client(client);
-        }
-        let subscriber = match subscribe.perform(&tonk.operator).await {
+        let stream = asked
+            .clone()
+            .stream(tonk, branch, params.level, client.clone());
+        let subscriber = match stream.await {
             Ok(subscriber) => subscriber,
-            Err(ReactorError::Shutdown) => {
-                let snapshot = match branch.query(query).perform(&tonk.operator).await {
-                    Ok(rows) => Some(rows),
-                    Err(error) if is_absence(&error) => None,
-                    Err(error) => return Err(reactor_to_error(error)),
-                };
-                return Ok(retry_later(snapshot));
-            }
+            Err(ReactorError::Shutdown) => return asked.last(tonk, branch).await,
             // The branch is not here YET. Register in the reactor's
             // waiting room and answer with an OPEN stream that says so
             // ([`PENDING_FRAME`]) rather than an empty set. When the repo
@@ -412,14 +544,8 @@ async fn query_on_branch(
             // subscriber onto the real branch and its first rows arrive
             // on this same stream. No polling, no reconnect.
             Err(error) if is_absence(&error) => {
-                return match tonk.reactor.register_pending(
-                    branch.repository.name(),
-                    branch.name,
-                    query,
-                    client,
-                    params.level,
-                    Bytes::from_static(PENDING_FRAME),
-                ) {
+                let first = Bytes::from_static(PENDING_FRAME);
+                return match asked.pending(tonk, branch, params.level, client, first) {
                     Ok(subscriber) => Ok(sse_response(subscriber.into_stream())),
                     Err(_) => Ok(retry_later(None)),
                 };
@@ -429,6 +555,9 @@ async fn query_on_branch(
 
         Ok(sse_response(subscriber.into_stream()))
     } else {
+        let Asked::Rows(query) = asked else {
+            return Err(TonkWorkerError::Router("a view is a stream".into()));
+        };
         let _ = migrate_while_opening(tonk, branch).await;
         // An absent repo/branch answers with the EMPTY SET, not a 404 —
         // "nothing matched" is a result, and it is the same result a

@@ -1,6 +1,7 @@
 //! [`Subscribe`] — subscribe a connection to a standing query.
 
 use dialog_query::ConceptQuery;
+use tonk_document::drawing::Shown;
 
 use super::BranchReference;
 use super::env::{BranchOpenProvider, LoadProvider, SettleProvider};
@@ -64,5 +65,46 @@ impl<'a> Subscribe<'a> {
         )?;
         session.state.settle(env).await;
         Ok(subscriber)
+    }
+}
+
+/// Draw a view of a branch for a client, settle the branch, and return the
+/// [`Subscriber`]: its first frame draws the view as it stands.
+pub struct Draw<'a> {
+    branch: BranchReference<'a>,
+    shown: Shown,
+    client: Option<String>,
+    level: u32,
+}
+
+impl<'a> Draw<'a> {
+    /// `shown` of `branch`, for `client`, whose display is nested `level`
+    /// deep.
+    pub fn new(
+        branch: BranchReference<'a>,
+        shown: Shown,
+        client: Option<String>,
+        level: u32,
+    ) -> Self {
+        Self {
+            branch,
+            shown,
+            client,
+            level,
+        }
+    }
+
+    /// Resolve the branch, opening it if needed, and draw.
+    pub async fn perform<Env>(self, env: &Env) -> Result<Subscriber, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + SettleProvider,
+    {
+        let session = self.branch.acquire(env).await?;
+        let state = &session.state;
+        let drawn = (self.branch.reactor().subscription_lifecycle)
+            .register(|| state.draw(self.shown, self.client, self.level))
+            .ok_or(ReactorError::Shutdown)?;
+        state.settle(env).await;
+        Ok(drawn)
     }
 }

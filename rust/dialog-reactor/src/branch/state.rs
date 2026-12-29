@@ -12,6 +12,9 @@ use dialog_repository::{Branch, CommitError, Stack};
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
+use tonk_document::drawing::Shown;
+
+use crate::drawing::Easel;
 use crate::env::SettleProvider;
 use crate::subscription::{Connection, Listener, Plan, QueryHash, Subscriber};
 
@@ -76,6 +79,8 @@ pub struct BranchState {
     /// sends nothing: evaluations go on and queue in each connection's
     /// reader, and the last hold to drop delivers them as one net change.
     holds: std::sync::atomic::AtomicUsize,
+    /// The views drawn for this branch's clients.
+    easels: crate::drawing::Easels,
 }
 
 /// Keeps a branch's connections from being sent frames while it lives
@@ -110,6 +115,7 @@ impl BranchState {
             current: std::sync::atomic::AtomicBool::new(false),
             migrating: std::sync::atomic::AtomicBool::new(false),
             holds: std::sync::atomic::AtomicUsize::new(0),
+            easels: crate::drawing::Easels::default(),
         }
     }
 
@@ -271,6 +277,7 @@ impl BranchState {
     /// any open fetch still holds a stream.
     pub fn clear_subscribers(&self) {
         self.listeners.lock().clear();
+        self.easels.clear();
     }
 
     /// Subscribe a fresh connection to `query`: a reader of the stack's
@@ -333,6 +340,7 @@ impl BranchState {
     /// close its stream, so its connection would otherwise keep its
     /// subscription evaluating on every poll forever.
     pub fn retain_subscribers<F: Fn(&str) -> bool>(&self, keep: F) {
+        self.easels.retain(&keep);
         self.listeners
             .lock()
             .retain(|listener| listener.client.as_deref().is_none_or(&keep));
@@ -435,6 +443,30 @@ impl BranchState {
             );
         }
         self.deliver();
+        // A branch held passes through states no reader should see.
+        if self.holds.load(std::sync::atomic::Ordering::Acquire) == 0 {
+            self.easels.step(&self.stack, env).await;
+        }
+    }
+
+    /// Draw `shown` for a client from the next [`Self::settle`] on.
+    pub fn draw(&self, shown: Shown, client: Option<String>, level: u32) -> Subscriber {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let easel = Easel::new(shown, client, level, sender);
+        self.easels.add(&easel);
+        Subscriber::drawn(receiver, easel)
+    }
+
+    /// Draw on this branch what a client waited for it to be drawn on.
+    pub(crate) fn adopt_easel(&self, easel: &std::sync::Weak<Easel>) {
+        if let Some(easel) = easel.upgrade() {
+            self.easels.add(&easel);
+        }
+    }
+
+    /// The view an event of `client`'s names, while it is drawn.
+    pub fn easel(&self, id: &str, client: Option<&str>) -> Option<Arc<Easel>> {
+        self.easels.find(id, client)
     }
 
     /// Drop every session-overlay fact recorded for entities that

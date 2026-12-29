@@ -1417,6 +1417,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tonk-account",
+ "tonk-document",
  "tonk-intent",
  "tonk-lingo",
  "tonk-schema",

@@ -26,9 +26,11 @@ use std::sync::Arc;
 use dialog_capability::Principal as _;
 use dialog_credentials::SignerCredential;
 use parking_lot::{Mutex, RwLock};
+use tonk_document::drawing::Shown;
 
 mod branch;
 mod command;
+mod drawing;
 mod env;
 mod error;
 mod export;
@@ -49,6 +51,7 @@ pub use branch::{
     BranchReference, BranchSession, BranchState, DeliveryHold, ProfileUpgrade, Upgraded, migrate,
 };
 pub use command::{Decode, Migrated, control, decode_concept, facts_entity};
+pub use drawing::Easel;
 pub use env::{
     BranchOpenProvider, CommitProvider, GetPutProvider, LoadProvider, PullProvider, PushProvider,
     SelectProvider, SettleProvider,
@@ -64,7 +67,7 @@ pub use pull::Pull;
 pub use push::Push;
 pub use query::QueryEffect;
 pub use repository::{RepositoryReference, RepositoryState};
-pub use subscribe::Subscribe;
+pub use subscribe::{Draw, Subscribe};
 pub use subscription::{Connection, Frames, Plan, QueryHash, Subscriber};
 /// On-the-wire `Conclusion` and `Query` — re-exported from
 /// [`tonk_schema`] so consumers (browser clients, the consumer
@@ -105,6 +108,9 @@ pub struct Reactor {
     /// absences behave identically — a space joined in another tab and a
     /// branch created later both arrive through `acquire`.
     pending_subscriptions: Mutex<HashMap<(String, String), Vec<PendingSubscription>>>,
+    /// The views to draw once their branch exists, as
+    /// [`Self::pending_subscriptions`] waits for one.
+    pending_easels: Mutex<HashMap<(String, String), Vec<std::sync::Weak<Easel>>>>,
 }
 
 /// A subscription waiting for its branch to exist. Holds everything
@@ -167,7 +173,32 @@ impl Reactor {
             subscription_lifecycle: SubscriptionLifecycle::new(),
             repos: RwLock::new(HashMap::new()),
             pending_subscriptions: Mutex::new(HashMap::new()),
+            pending_easels: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Draw `shown` for a client once `branch` of `repo` exists: what
+    /// [`Self::register_pending`] is to a query.
+    pub fn draw_pending(
+        &self,
+        (repo, branch): (&str, &str),
+        shown: Shown,
+        client: Option<String>,
+        level: u32,
+        first: bytes::Bytes,
+    ) -> Result<Subscriber, ReactorError> {
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let _ = sender.send(first);
+        let easel = Easel::new(shown, client, level, sender);
+        let waiting = Arc::downgrade(&easel);
+        self.subscription_lifecycle
+            .register(|| {
+                let mut pending = self.pending_easels.lock();
+                let pending = pending.entry((repo.to_owned(), branch.to_owned()));
+                pending.or_default().push(waiting);
+            })
+            .ok_or(ReactorError::Shutdown)?;
+        Ok(Subscriber::drawn(receiver, easel))
     }
 
     /// Register a subscription to `query` against a branch that does not
@@ -235,6 +266,11 @@ impl Reactor {
                 .lock()
                 .remove(&(repo.to_owned(), branch.to_owned()))
                 .unwrap_or_default();
+            let easels = self.pending_easels.lock();
+            let easels = { easels }.remove(&(repo.to_owned(), branch.to_owned()));
+            for easel in easels.unwrap_or_default() {
+                state.adopt_easel(&easel);
+            }
             if pending.is_empty() {
                 return;
             }
@@ -298,6 +334,7 @@ impl Reactor {
             // explicitly or an absent-branch stream can keep the retiring
             // worker alive.
             self.pending_subscriptions.lock().clear();
+            self.pending_easels.lock().clear();
             let repos = {
                 let mut map = self.repos.write();
                 std::mem::take(&mut *map)
