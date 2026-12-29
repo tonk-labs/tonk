@@ -5193,6 +5193,7 @@ dependencies = [
  "axum",
  "custom-elements",
  "dialog-common",
+ "dialog-corpus",
  "indexmap",
  "ipld-core",
  "js-sys",
@@ -5386,6 +5387,7 @@ dependencies = [
 name = "tonk-intent"
 version = "0.6.16-rc.1"
 dependencies = [
+ "dialog-corpus",
  "ipld-core",
  "serde",
  "serde_json",
@@ -5458,17 +5460,6 @@ version = "0.6.16-rc.1"
 dependencies = [
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "tonk-macros"
-version = "0.6.16-rc.1"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde_ipld_dagjson",
- "syn 2.0.118",
- "tonk-core",
 ]
 
 [[package]]
@@ -5606,6 +5597,7 @@ name = "tonk-template"
 version = "0.6.16-rc.1"
 dependencies = [
  "dialog-common",
+ "dialog-corpus",
  "indexmap",
  "ipld-core",
  "serde",

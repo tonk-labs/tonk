@@ -289,10 +289,8 @@ pub(super) fn coerce(value: &JsValue, as_type: &str) -> Option<Value> {
     // A sized number type (`float:64`) takes the shape of the numbers
     // it stores; `number` takes any. Anything else is matched as
     // spelled, legacy names included.
-    let as_type = tonk_notation::type_storage(as_type)
-        .map(tonk_notation::ValueType::uri)
-        .unwrap_or(as_type);
-    match as_type {
+    let stored = tonk_schema::value_type::stored(as_type).map(|kind| kind.uri());
+    match stored.as_deref().unwrap_or(as_type) {
         "text:" | "Text" | "String" | "text" | "string" => value.as_string().map(Value::String),
         "entity:" | "Entity" | "entity" => {
             // Entities are URIs encoded as strings on the wire.

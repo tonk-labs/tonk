@@ -29,12 +29,12 @@ use tonk_common::diagnostics::{self, names};
 
 use crate::resolve::{ParsedSource, name_query, parse_source, phase1_query};
 use custom_elements::CustomElement;
+use dialog_corpus::ValueDataType;
 use ipld_core::ipld::Ipld;
 use js_sys::{Array, Function, Promise, Reflect};
 use tonk_host::consumer::{self as host_consumer, Subscription as HostSubscription};
 use tonk_host::error::{ErrorDetail, ErrorKind};
 use tonk_host::install_depth_annotator;
-use tonk_notation::ValueType;
 use tonk_schema::conclusion::Conclusion;
 use tonk_schema::query::Query;
 use wasm_bindgen::JsCast;
@@ -2878,14 +2878,14 @@ async fn diagnose_no_entity(
                 let declared_wire = spec
                     .get("as")
                     .and_then(|t| t.as_str())
-                    .and_then(ValueType::from_wire);
-                let mut found: Option<(String, ValueType)> = None;
+                    .and_then(ValueDataType::named);
+                let mut found: Option<(String, ValueDataType)> = None;
                 if let Some(declared_wire) = declared_wire {
                     for candidate in [
-                        ValueType::Integer,
-                        ValueType::Natural,
-                        ValueType::Float,
-                        ValueType::Text,
+                        ValueDataType::SignedInt,
+                        ValueDataType::UnsignedInt,
+                        ValueDataType::Float,
+                        ValueDataType::String,
                     ] {
                         if candidate == declared_wire {
                             continue;
@@ -2902,7 +2902,7 @@ async fn diagnose_no_entity(
                 }
                 match (found, declared_wire) {
                     (Some((spelled, actual)), Some(declared_wire)) => {
-                        let actual = actual.anchor();
+                        let actual = tonk_schema::value_type::spelled(actual);
                         let article = if actual.starts_with(['a', 'e', 'i', 'o', 'u']) {
                             "an"
                         } else {
@@ -2911,7 +2911,7 @@ async fn diagnose_no_entity(
                         let message = format!(
                             "Attribute {uri} holds {spelled} — {article} {actual} value; the \
                              concept reads it as {declared}",
-                            declared = declared_wire.anchor(),
+                            declared = tonk_schema::value_type::spelled(declared_wire),
                         );
                         mistyped.push((field.clone(), spelled, message));
                     }
@@ -2963,9 +2963,9 @@ fn first_field_text(value: &JsValue, field: &str) -> Option<String> {
 /// Spell a probed value as notation: text takes its quotes; a number
 /// is written plainly, since a literal's spelling carries no type (the
 /// diagnosis names the type beside it).
-fn spell_value(value: &str, wire_type: ValueType) -> String {
+fn spell_value(value: &str, wire_type: ValueDataType) -> String {
     match wire_type {
-        ValueType::Text => format!("{value:?}"),
+        ValueDataType::String => format!("{value:?}"),
         _ => value.to_owned(),
     }
 }

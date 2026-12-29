@@ -2992,7 +2992,8 @@ mod tests {
     /// heading's name. Only the platform's own modifier saves.
     #[wasm_bindgen_test::wasm_bindgen_test]
     async fn it_saves_the_editors_live_markdown_on_the_save_chord_from_the_library() {
-        let shown = "# Plans\n\nFirst paragraph.\n\n```dialog\n(select (?n :notebook/title ?title))\n```\n";
+        let shown =
+            "# Plans\n\nFirst paragraph.\n\n```dialog\n(select (?n :notebook/title ?title))\n```\n";
         let (_host, prose) = notebook_save(shown).await;
         let saves = accept_picker();
 

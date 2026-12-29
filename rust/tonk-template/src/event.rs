@@ -41,7 +41,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use tonk_notation::syntax::{FieldValue, Scalar};
 
 /// Where one command field's value comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,9 +99,8 @@ pub enum Source {
 ///   platform spells it.
 ///
 /// A symbol cannot begin with `{` or `.`, so neither form can shadow
-/// one. Anything else — including a malformed `{this` or `.a..b` — is
-/// handed to [`tonk_notation::parse::classify_plain_value`] and means
-/// exactly what it would mean in any other field position.
+/// one. Anything else, a malformed `{this` or `.a..b` included, is the
+/// text it is.
 pub fn parse_source(raw: &str) -> Source {
     let raw = raw.trim();
 
@@ -110,16 +108,7 @@ pub fn parse_source(raw: &str) -> Source {
         return source;
     }
 
-    match tonk_notation::parse::classify_plain_value(raw) {
-        FieldValue::Symbol(name) => Source::Reference(name),
-        FieldValue::Uri(uri) => Source::Entity(uri),
-        FieldValue::Literal(scalar) => Source::Literal(scalar_text(&scalar)),
-        // A blank, a logic variable or a nested mapping says nothing
-        // about where a value comes from. Carried through as its own
-        // text rather than rejected: the field simply will not coerce,
-        // which fails the one binding instead of the declaration.
-        _ => Source::Literal(raw.to_string()),
-    }
+    Source::Literal(raw.to_string())
 }
 
 /// Read a `where:` value the notation has already classified as a
@@ -176,29 +165,6 @@ fn parse_source_form(raw: &str) -> Option<Source> {
     }
 
     None
-}
-
-/// A literal scalar as the text the runtime coerces to the field's
-/// declared type.
-fn scalar_text(scalar: &Scalar) -> String {
-    match scalar {
-        Scalar::String(text) => text.clone(),
-        Scalar::Integer(value) => value.to_string(),
-        Scalar::UnsignedInteger(value) => value.to_string(),
-        Scalar::Float(value) => value.to_string(),
-        Scalar::Boolean(value) => value.to_string(),
-        // Binary has no text reading, and a command field sourced from
-        // a constant is text. Treated as "no value" rather than
-        // re-encoded: the same way a blank control is handled.
-        Scalar::Bytes(_) => String::new(),
-        // Included content is text here when it is UTF-8, and otherwise
-        // has no text reading, the same as `Bytes`.
-        Scalar::Included(bytes) => String::from_utf8(bytes.clone()).unwrap_or_default(),
-        // `null` reads as "no value", which the runtime treats the way
-        // it treats a blank control: the field is omitted, the command
-        // still posts.
-        Scalar::Null => String::new(),
-    }
 }
 
 /// A parsed `event!:` declaration.
@@ -493,72 +459,10 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_symbol_is_a_named_entity_reference() {
-        // What a bare symbol means everywhere else in the notation
-        // (`FieldValue::Symbol`): the entity the name currently refers
-        // to.
-        assert_eq!(parse_source("counter"), Source::Reference("counter".into()));
-        // Kebab and digits are in the symbol charset.
-        assert_eq!(
-            parse_source("person-name2"),
-            Source::Reference("person-name2".into())
-        );
-        // A `/`-qualified symbol is still a name lookup, not a URI.
-        assert_eq!(
-            parse_source("issue/title"),
-            Source::Reference("issue/title".into())
-        );
-        assert_eq!(
-            parse_source("\"counter\""),
-            Source::Literal("counter".into())
-        );
-    }
-
-    #[test]
-    fn the_symbol_charset_decides_symbol_from_string() {
-        // Symbols are lowercase, start with a letter, and hold no
-        // spaces. Anything else is a string — which is why the
-        // distinction survives YAML stripping the quotes.
-        for text in ["Untitled", "timeStamp", "two words", "9lives", "TEXT"] {
-            assert!(
-                matches!(parse_source(text), Source::Literal(_)),
-                "`{text}` must classify as a literal, got {:?}",
-                parse_source(text)
-            );
-        }
-        for text in ["untitled", "time-stamp", "a", "space/route/view"] {
-            assert!(
-                matches!(parse_source(text), Source::Reference(_)),
-                "`{text}` must classify as a reference, got {:?}",
-                parse_source(text)
-            );
-        }
-    }
-
-    #[test]
-    fn yaml_typed_scalars_are_literals() {
-        // A plain `28` is an integer, not a symbol — the classifier
-        // takes YAML's core schema before the symbol test.
+    fn anything_else_is_the_text_it_is() {
+        assert_eq!(parse_source("counter"), Source::Literal("counter".into()));
         assert_eq!(parse_source("28"), Source::Literal("28".into()));
         assert_eq!(parse_source("true"), Source::Literal("true".into()));
-    }
-
-    #[test]
-    fn a_uri_is_a_direct_entity_reference() {
-        // `FieldValue::Uri`, both accepted shapes: scheme-prefixed,
-        // and a dotted domain with a name. No name-table lookup.
-        assert_eq!(
-            parse_source("did:key:zCounter"),
-            Source::Entity("did:key:zCounter".into())
-        );
-        assert_eq!(
-            parse_source("tonk:invite"),
-            Source::Entity("tonk:invite".into())
-        );
-        assert_eq!(
-            parse_source("io.gozala.issue/title"),
-            Source::Entity("io.gozala.issue/title".into())
-        );
     }
 
     #[test]
@@ -567,7 +471,7 @@ mod tests {
             Some("click"),
             false,
             false,
-            [("subject".to_string(), parse_source("counter"))],
+            [("subject".to_string(), Source::Reference("counter".into()))],
         )
         .expect("descriptor");
         let unresolved = event.resolve_references(&BTreeMap::from([(
@@ -587,7 +491,7 @@ mod tests {
             Some("click"),
             false,
             false,
-            [("subject".to_string(), parse_source("counter"))],
+            [("subject".to_string(), Source::Reference("counter".into()))],
         )
         .expect("descriptor");
         let unresolved = event.resolve_references(&BTreeMap::new());
