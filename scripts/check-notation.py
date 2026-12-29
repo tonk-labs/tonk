@@ -61,7 +61,9 @@ def markdown(path):
     prose = FENCE.sub(lambda block: "\n" * block[0].count("\n"), text)
     if FORM.search(INLINE.sub("", prose)) or re.search(r"^ *(?:```|~~~)", prose, re.M):
         raise ValueError(f"{path}: unfenced notation or unclosed fence")
-    if OLD.search(text if path != MOVING else FENCE.sub(lambda m: "" if m["tag"].strip() == "yaml 0.5" else m[0], text)):
+    if path == MOVING:
+        text = FENCE.sub(lambda m: "" if m["tag"].strip() == "yaml 0.5" else m[0], text)
+    if OLD.search(text):
         raise ValueError(f"{path}: obsolete notation")
     yield from inline(path, prose, 1)
 

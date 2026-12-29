@@ -5,7 +5,8 @@
 **A 0.5 read asked every layer. A 0.6 read that names none asks only
 `:memory`.** A query can still pass the checker and return no rows.
 Check every read you rewrite, including conditions in rules, views and
-`unless`. Here a person’s name is present only in the session.
+`unless`. Try this on a practice branch with Ann and Zoe in memory and Lee
+in the session.
 
 **0.5** asks across layers.
 
@@ -13,19 +14,21 @@ Check every read you rewrite, including conditions in rules, views and
 xyz.tonk.person: { this: ?p, name: ?name }
 ```
 
-**0.6** can ask three different questions. The assertion supplies a sample
-session fact so you can see the difference on an empty branch.
+**0.6** can ask three different questions. These assertions supply
+the sample facts on an empty branch.
 
 ```clj
 (concept :person/name :the xyz.tonk.person/name :as text)
+(assert (p:1 :person/name "Ann"))
+(assert (p:2 :person/name "Zoe"))
 (assert (p:3 :person/name "Lee" :in :session))
 (select (?p :person/name ?name))
 (select (?p :person/name ?name :in _))
 (select (?p :person/name ?name :in :session))
 ```
 
-The first question misses that fact. The second preserves the old search.
-The third asks only the session. If several layers have values for one
+The first finds Ann and Zoe. The second preserves the old search and
+finds all three. The third finds only Lee. If several layers have values for one
 subject, `:in _` still elects one. Add `*` to the relation to read them all.
 A command name ending in `!` reads the channel. Put the layer on the use,
 never on the declaration. The distinction matters when rewriting source.
@@ -71,7 +74,8 @@ itself a value, use the full name with a leading colon, as in the route below.
 
 Each 0.6 block is a complete document for the checker. The old blocks are
 input for the 0.5 tool only. Run related old blocks in the order shown.
-Use separate commits for a command and the data it should act on.
+Use separate commits for a command and the data it should act on. Start
+the next example on a fresh branch so Lee is no longer in the session.
 
 ## A concept, an assertion and three queries
 
@@ -98,9 +102,18 @@ person!:
   name: "Zoe"
 ```
 
+Run each old question separately. In one document the old questions can
+constrain each other.
+
 ```yaml 0.5
 person:
+```
+
+```yaml 0.5
 person: { this: p:1 }
+```
+
+```yaml 0.5
 person: { name: "Ann" }
 ```
 
@@ -330,3 +343,329 @@ subject when nesting another view. Read its `:html` member as the directory
 does. A spread of `distinct` rows collapses identical markup and orders by
 the result. A handler carrying the subject can distinguish similar rows.
 The session condition gives the directory a subject even with no tasks.
+
+## Choose what a read returns
+
+A 0.5 `pick` belonged to an attribute. In 0.6 look at each use. A plain
+read asks for the elected value. For all values use a star. For the least
+or greatest value, put `min` or `max` around the variable on a starred
+read. These compare values, not the times they were written.
+
+```clj
+(concept :note/tag :the xyz.tonk.note/tag :as text)
+(assert (n:1 :note/tag* "red"))
+(assert (n:1 :note/tag* "blue"))
+(select (n:1 :note/tag* (max ?tag) :in _))
+(select (n:1 :note/tag* (min ?tag) :in _))
+```
+
+### A listed value has no rank
+
+In 0.5 a listed type could supply a preference order for `top`. A 0.6
+listing says which cases are allowed. Reordering it makes no difference.
+This attempt to take the greatest listed case is refused.
+
+```clj error="[:low :mid :high]"
+(concept :task/level :the demo.task/level :as [:low :mid :high])
+(select (?task :task/level* (max ?level)))
+```
+
+Give the cases numeric ranks. Keep each rank and case together so that
+the winning row supplies both. Here high wins even though low came last.
+
+```clj
+(concept :task/level :the demo.task/level :as [:low :mid :high])
+(concept :task/candidate :the demo.task/candidate :as {:rank natural :level entity})
+(concept :task/winner :the demo.task/winner :as {:rank natural :level entity})
+(rule (deduce (?t :task/candidate* {:rank 1 :level :low})) (?t :task/level* :low :in _))
+(rule (deduce (?t :task/candidate* {:rank 2 :level :mid})) (?t :task/level* :mid :in _))
+(rule (deduce (?t :task/candidate* {:rank 3 :level :high})) (?t :task/level* :high :in _))
+(rule (deduce (?t :task/winner {:rank (max ?r) :level ?level}))
+  (?t :task/candidate* {:rank ?r :level ?level}))
+(assert (task:one :task/level* :high))
+(assert (task:one :task/level* :low))
+(select (task:one :task/winner ?winner))
+```
+
+### First relation with a value
+
+For an old field whose `the` was a list of alternatives, read the first
+one that exists. Each later rule excludes every earlier match. Check
+absence across the same layers you searched for a value.
+
+```clj
+(concept :x/a :the xyz.x/a :as text)
+(concept :x/b :the xyz.x/b :as text)
+(concept :x/c :the xyz.x/c :as text)
+(concept :x/to :the xyz.x/to :as text)
+(rule (deduce (?x :x/to ?v)) (?x :x/a ?v :in _))
+(rule (deduce (?x :x/to ?v)) (?x :x/b ?v :in _)
+  (unless (?x :x/a _ :in _)))
+(rule (deduce (?x :x/to ?v)) (?x :x/c ?v :in _)
+  (unless (?x :x/a _ :in _))
+  (unless (?x :x/b _ :in _)))
+(assert (item:1 :x/c "third"))
+(assert (item:1 :x/b "second" :in :session))
+(select (item:1 :x/to ?chosen))
+```
+
+The answer is “second”. Looking only in memory for the missing earlier
+values would also let the third rule through.
+
+### One maximum across a dictionary or one under each key
+
+For a dictionary with `pick: max`, 0.5.0 returned one maximum across all
+entries. Its documentation described a maximum per key. Decide which
+answer you need. The first rule below gives the observed result. The
+other two mark each value beaten by another at its key, then keep only
+unbeaten entries.
+
+```clj
+(concept :k/entry :the xyz.k :as {text text})
+(concept :x/greatest :the xyz.x/greatest :as text)
+(concept :x/each :the xyz.each :as {text text})
+(concept :x/beaten :the xyz.x/beaten :as {:key text :value text})
+(rule (deduce (?x :x/greatest (max ?v))) (?x :k/entry* {_ ?v} :in _))
+(rule (deduce (?x :x/beaten* {:key ?k :value ?v}))
+  (?x :k/entry* {?k ?v} :in _) (?x :k/entry* {?k ?w} :in _) (?w > ?v))
+(rule (deduce (?x :x/each* {?k ?v}))
+  (?x :k/entry* {?k ?v} :in _)
+  (?beaten = {:key ?k :value ?v})
+  (unless (?x :x/beaten* ?beaten)))
+(assert (w:1 :k/entry* {"a" "blue"}))
+(assert (w:1 :k/entry* {"a" "red"}))
+(assert (w:1 :k/entry* {"b" "green"}))
+(select (w:1 :x/greatest ?value))
+(select (w:1 :x/each* {?key ?value}))
+```
+
+Expect red overall, red for a and green for b. Use text keys here.
+[The keyword-key case](https://github.com/dialog-db/dialog-db/issues/2460)
+has a separate limitation when the rule copies a key into a record.
+
+### Rules to inspect by hand
+
+The [rule migration notes](https://github.com/dialog-db/dialog-db/issues/2392)
+describe a limit of Dialog's rule upgrade. It leaves a rule with the
+alternative reads or collection picks above unchanged and reports the
+reason under `dialog.rule/error`. Inspect the intended result before
+rewriting it. That diagnostic is separate from Tonk's planned report.
+
+Also check a relation fed by rules of two types where one depends on
+itself through another relation. For example, integers flow from A to B
+and back, while a separate rule adds text to A. In 0.5 a typed read could
+be wrong even when an untyped read found everything. If the rule upgrade
+sets one rule aside, the untyped read can now miss rows. Give integers
+and text separate relations and check each result independently.
+See [the recursive case](https://github.com/dialog-db/dialog-db/issues/1200).
+
+## Numbers and formulas
+
+The number four has one value. A read for `4.0` also finds `4`. The
+declared type controls how a number is read. Keep a width when it matters.
+For example, an old `natural:64` becomes `natural64`. Use `float` for a
+64-bit float. Use `any` to read without a numeric conversion. That type also permits
+non-numeric values.
+
+```clj
+(concept :box/count :the demo.box/count :as natural64)
+(concept :box/weight :the demo.box/weight :as float)
+(concept :box/value :the demo.box/value :as any)
+(assert (box:one :box/count 4 :box/weight 1.5 :box/value 4))
+(select (?box :box/value 4.0))
+```
+
+A formula takes its input on the left and gives its result on the right.
+The old `is` field becomes that result. A single input needs no record.
+This rule shows the input names for the arithmetic and text formulas.
+
+```clj
+(concept :sample/n :the demo.sample/n :as integer)
+(concept :sample/name :the demo.sample/name :as text)
+(concept :sample/report :the demo.sample/report
+  :as {:sum integer :diff integer :product integer :remainder integer :label text})
+(rule (deduce (?x :sample/report {:sum ?s :diff ?d :product ?p :remainder ?m :label ?label}))
+  (?x :sample/n ?n :in _)
+  (?x :sample/name ?name :in _)
+  ({:of ?n :with 2} math-sum ?s)
+  ({:of ?n :subtract 2} math-difference ?d)
+  ({:of ?n :times 2} math-product ?p)
+  ({:of ?n :by 2} math-modulo ?m)
+  (?name text-upper-case ?upper)
+  ({:first ?upper :second "!"} text-concatenate ?label))
+(assert (sample:one :sample/n 5 :sample/name "Ann"))
+(select (sample:one :sample/report ?report))
+```
+
+## Try a whole library file
+
+[The old issue library](https://github.com/tonk-labs/tonk/blob/3ea7a04/rust/tonk-core/assets/library/issue.yaml)
+declares six attributes. Only five occur in `with`. Keep the sixth,
+`blocks`, separate. Otherwise a work item without a dependency would
+disappear from the result. The comments suggest categories, but the
+fields actually accept entities. Keep the final dot in addresses like
+`bug:.`. Replacing it with a keyword changes the identity.
+
+```clj
+(concept :issue/title :the io.gozala.issue/title :as text)
+(concept :issue/description :the io.gozala.issue/description :as text)
+(concept :issue/type :the io.gozala.issue/type :as entity)
+(concept :issue/priority :the io.gozala.issue/priority :as entity)
+(concept :issue/status :the io.gozala.issue/status :as entity)
+(concept :issue/blocks :the io.gozala.issue/blocks :as entity)
+(concept :tracker/issue :the io.gozala/issue
+  :as {:title text :description text :type entity :priority entity :status entity})
+(rule (deduce (?i :tracker/issue {:title ?title :description ?description
+                                 :type ?type :priority ?priority :status ?status}))
+  (?i :issue/title ?title :in _)
+  (?i :issue/description ?description :in _)
+  (?i :issue/type ?type :in _)
+  (?i :issue/priority ?priority :in _)
+  (?i :issue/status ?status :in _))
+(assert (issue:1 :issue/title "Crash" :issue/description "Open a file"
+         :issue/type bug:. :issue/priority high:. :issue/status open:.))
+(select (?i :tracker/issue ?record))
+(assert (issue:1 :issue/blocks* issue:2))
+(assert (issue:1 :issue/blocks* issue:3))
+(select (issue:1 :issue/blocks* ?blocked))
+```
+
+When several fields need `:in _`, write a condition for each field. A
+trailing layer on a pattern with several relations is refused.
+
+For your own file, compare subjects first, then the required fields, then
+the rows missing an optional field. Count the distinct targets of every
+many-valued relation separately.
+
+## Derive a fact without storing it
+
+The old rule head `assert` without the exclamation mark meant a deduction.
+Here the name is a consequence of the person's name. Change the source and
+the next read follows it. Use the people from the first concept example.
+
+```yaml 0.5
+concept!: &display-name
+  with:
+    name: { description: Display name, the: xyz.tonk.display/name, as: text }
+rule!:
+  assert: display-name
+  when:
+    - assert: person
+      where: { this: ?this, name: ?name }
+```
+
+```clj
+(concept :person/name :the xyz.tonk.person/name :as text)
+(concept :display/name :the xyz.tonk.display/name :as text)
+(rule (deduce (?p :display/name ?name))
+  (?p :person/name ?name :in _))
+(select (?p :display/name ?name))
+```
+
+## Remove a fact
+
+The old blank in a write cleared a field. For Ann's known age, name
+the fact to remove. Read the current value first if it can have changed.
+To clear several values, read with a star and retract each intended fact.
+
+```yaml 0.5
+person!: { this: p:1, age: _ }
+```
+
+```clj
+(concept :person/name :the xyz.tonk.person/name :as text)
+(concept :person/age :the xyz.tonk.person/age :as natural)
+(retract (p:1 :person/age 41))
+(select (p:1 :person/name ?name :person/age (option ?age)))
+```
+
+The answer still names Ann. The age is absent. A blank in a read ignores
+a value. It does not clear anything.
+
+## Routes and custom elements
+
+Keep the route entity and path. Replace the model pin with the full
+concept name used by the converted library.
+
+```yaml 0.5
+route!: { this: id:route/move, path: "/move", concept: tonk:hub }
+```
+
+```clj
+(concept :route/path :the xyz.tonk.route/path :as text)
+(concept :route/concept :the xyz.tonk.route/concept :as entity)
+(assert (id:route/move :route/path "/move" :route/concept :xyz.tonk/hub))
+(select (id:route/move :route/path ?path :route/concept ?model))
+```
+
+An element's methods are keyed entries. Keep the original element entity
+when moving an existing element. Here it is the address the old tool
+assigned to this example. A name points to that address.
+
+```yaml 0.5
+element!: &demo-card
+  description: A sample
+  method: { connected: "(self) => self.focus()" }
+```
+
+```clj
+(concept :name/referent :the db.name/referent :as entity)
+(concept :element/description :the xyz.tonk.element/description :as text)
+(concept :element/method :the xyz.tonk.element.method :as {text text})
+(assert (id:demo-card :name/referent did:key:z6MkCUzEEtTpNPaZA2pcaj9ykc8VwgaPyoBeJS6EN1bbvy6k))
+(assert (did:key:z6MkCUzEEtTpNPaZA2pcaj9ykc8VwgaPyoBeJS6EN1bbvy6k
+         :element/description "A sample"
+         :element/method {"connected" "(self) => self.focus()"}))
+(select (?element :element/method {?name ?source})
+  (id:demo-card :name/referent ?element))
+```
+
+Read getters, setters and attributes by entry too. For a display on the
+same branch, use another view's output as a child. When the host chooses
+a different branch, keep the host's `tonk-display` element and pass the
+branch context explicitly. A view cannot infer it from the surrounding DOM.
+
+## Rust callers
+
+Start with [Dialog's changelog](https://github.com/dialog-db/dialog-db/blob/feat/notation-integration/CHANGELOG.md#unreleased)
+for renamed and removed Rust APIs. Check the layer before translating a
+Rust rule into text. A Rust premise with `Term::blank()` for its layer
+reads across layers. Omitting the layer in notation reads memory. A
+definition that needs the session must say so in its own conditions.
+
+[Tonk's port](https://github.com/dialog-db/dialog-db/issues/2389) is in
+progress. The 0.5 crates can still appear in a checkout during the move.
+
+| If your code uses | Where to move the call |
+| --- | --- |
+| `tonk-notation` and `tonk-analyzer` | `dialog-notation` parses and checks the forms. Use `check_on` when definitions come from the branch. |
+| `tonk-evaluator` | The shared [`tonk-document` implementation](https://github.com/tonk-labs/tonk/blob/feat/notation-0.6-editor/rust/tonk-document/src/lib.rs) checks with `Document::check`, reads with `Document::ask` and writes with `Document::commit`. |
+| `tonk-template` and the old HTML renderer | Check markup with `dialog-html` policies. Use the HTML renderer for the result of `view/html`. |
+| `tonk-schema` for an application's field definitions | Follow the new concept declarations and rules. The application's schema and Tonk's own repository metadata are separate concerns. |
+
+## Check your move
+
+Run `python3 scripts/check-notation.py ../dialog-db` from Tonk with
+Dialog's `feat/notation-integration` beside it. The script checks the
+new blocks, including the intended refusal, and verifies the MCP bundle.
+It does not open a space. For a comparison, start with empty test spaces,
+load the same facts and compare the answers after each commit.
+
+The following comparisons used the published Tonk CLI 0.9.5 and a Dialog
+0.6 in-memory branch. They compare values and subjects, independent of
+output formatting.
+
+| Pair | What to compare |
+| --- | --- |
+| Layers and display names | The all-layer reads find Ann, Zoe and Lee. In 0.6, memory alone misses Lee. The deduction carries the same names. |
+| People and filters | Ann with age 41, Zoe without an age. Both the address and the name filter select Ann. |
+| Tags and parts | Red and blue both survive. The two parts have the same keys and values, in one old row and two new rows. |
+| Counter | Initialize to four, commit, increment once, then read five. |
+| Task view | With Milk checked and Eggs missing the flag, compare the titles, checkbox state and form fields. The old directory wraps the rows in a display element. The new one spreads them. |
+| Issue library | The same five fields and two separate dependency targets. |
+| Retraction | Ann remains and her age disappears. |
+| Route and element | The path stays `/move`. The hub pin becomes the model name. The connected method keeps its source. |
+
+The view comparison checks the old rendered markup against the new view
+data. It does not exercise a browser event or verify that the host mounts
+the page. For that, open the page, submit a change and read it back.
