@@ -67,7 +67,7 @@ edition = "2024"
 name = "tonk-guide-check"
 path = {json.dumps(str(ROOT / 'scripts/notation/main.rs'))}
 [dependencies]
-dialog-notation = {{ path = {json.dumps(str(rust / 'dialog-notation'))}, default-features = false }}
+dialog-notation = {{ path = {json.dumps(str(rust / 'dialog-notation'))}, default-features = false, features = ["inspect"] }}
 dialog-html = {{ path = {json.dumps(str(rust / 'dialog-html'))} }}
 [profile.dev]
 debug = 0
@@ -85,7 +85,8 @@ debug = 0
             raise SystemExit("No examples found")
         for name, count in counts.items():
             print(f"{name}: {count}")
-        subprocess.run(cargo + inputs, cwd=ROOT, check=True)
+        if subprocess.run(cargo + inputs, cwd=ROOT).returncode:
+            raise SystemExit("Notation check failed")
         subprocess.run(["node", "mcp/scripts/build-authoring-guides.mjs", "--check"],
                        cwd=ROOT, check=True)
         print(f"Checked {len(inputs)} documents from {len(counts)} sources and verified the MCP bundle.")
