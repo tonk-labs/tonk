@@ -5194,6 +5194,7 @@ dependencies = [
  "custom-elements",
  "dialog-common",
  "dialog-corpus",
+ "dialog-notation",
  "indexmap",
  "ipld-core",
  "js-sys",

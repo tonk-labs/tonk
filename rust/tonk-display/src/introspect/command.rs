@@ -4,7 +4,7 @@
 //! platform event into the attribute name — `onclick="space/create"`,
 //! which the renderer rewrites to `data-onclick` so the browser does
 //! not try to evaluate it as inline JS. The newer form names an
-//! `event!:` declaration instead — `on:click="space/create"` — and the
+//! event instead — `on:click="space/create"` — and the
 //! platform event lives on that declaration, which is what lets two
 //! declarations read the same event differently.
 //!
@@ -28,7 +28,7 @@ pub struct Command {
     /// names a declaration that did not resolve, which means nothing
     /// is listening and the element is inert.
     pub event_type: Option<String>,
-    /// The `event!:` declaration the binding names (`on/click`), or
+    /// The event the binding names (`on/click`), or
     /// `None` for the older `on<event>=` form, which carries its
     /// trigger in the attribute name instead.
     pub declaration: Option<String>,

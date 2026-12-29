@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 dialog-corpus = { workspace = true }
+dialog-notation = { workspace = true }
 custom-elements = { workspace = true }
 indexmap = { workspace = true }
 ipld-core = { workspace = true }

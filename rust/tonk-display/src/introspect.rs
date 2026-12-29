@@ -42,7 +42,6 @@
 pub mod command;
 pub mod inspect;
 pub mod mode;
-pub mod notation;
 pub mod recorder;
 pub mod request;
 pub mod slot;

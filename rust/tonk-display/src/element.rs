@@ -27,6 +27,7 @@ use std::rc::Rc;
 
 use tonk_common::diagnostics::{self, names};
 
+use crate::notation_format;
 use crate::resolve::{ParsedSource, name_query, parse_source, phase1_query};
 use custom_elements::CustomElement;
 use dialog_corpus::ValueDataType;
@@ -1690,10 +1691,7 @@ fn handle_model_frame(host: &Element, state: &Rc<RefCell<Inner>>, conclusions: V
             host,
             State::NoModel,
             "Model not found",
-            &format!(
-                r#"concept:
-  this: {model}"#
-            ),
+            &notation_format::missing_concept(&model),
         );
         return;
     };
@@ -1951,7 +1949,7 @@ fn handle_view_frame(host: &Element, state: &Rc<RefCell<Inner>>, conclusions: Ve
     dispatch_event(host, "tonk-display:template", Some(JsValue::from_str("ok")));
 }
 
-/// The sentinel model entity for a default view: a `view!:` declared
+/// The sentinel model entity for a default view: a view declared
 /// with `this: tonk:_` matches any model whose own `show` dictionary
 /// lacks the facet. `tonk:_` is the wildcard-model entity seeded by
 /// core.yaml. See `tonk-core/docs/templates.md`.
@@ -2014,11 +2012,7 @@ fn spawn_default_view(host: &Element, state: &Rc<RefCell<Inner>>) {
                     &host,
                     State::NoView,
                     "View not found",
-                    &format!(
-                        r#"view:
-  this: {model}
-  show: {{{facet}: …}}"#
-                    ),
+                    &notation_format::missing_view(&model, &facet),
                 );
                 return;
             }
@@ -2086,7 +2080,7 @@ fn spawn_default_view(host: &Element, state: &Rc<RefCell<Inner>>) {
 /// notation, so any entity is at least inspectable. `<tonk-notation>`
 /// is a passive renderer of notation *text* (via a
 /// `<script type="text/tonk-notation">` child), so we format the
-/// conclusion here (the same `notation_format` recipe carousel mode
+/// conclusion here (as carousel mode
 /// uses) and write it into that script.
 fn mount_notation_fallback(host: &Element, state: &Rc<RefCell<Inner>>, conclusion: &Conclusion) {
     let Some(document) = window().and_then(|w| w.document()) else {
@@ -2099,11 +2093,7 @@ fn mount_notation_fallback(host: &Element, state: &Rc<RefCell<Inner>>, conclusio
         return;
     };
     let _ = script.set_attribute("type", "text/tonk-notation");
-    let head = host
-        .get_attribute("model")
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "concept".to_owned());
-    let text = crate::notation_format::format(&conclusion.this, &conclusion.fields, &head, None);
+    let text = notation_of(host, conclusion);
     script.set_text_content(Some(&text));
     let _ = notation.append_child(&script);
 
@@ -2297,7 +2287,7 @@ async fn resolve_inlined_bindings(
     }
 }
 
-/// Resolve the `event!:` declarations a template's `on:<name>`
+/// Resolve the events a template's `on:<name>`
 /// bindings reference into a dispatch table.
 ///
 /// `inlined` is what the analyzer already resolved onto the view; a
@@ -2326,7 +2316,7 @@ async fn resolve_event_table(
         }
         let Some(entity) = resolve_event_entity(host, name).await else {
             web_sys::console::warn_1(&JsValue::from_str(&format!(
-                "<tonk-display>: no `event!:` declaration named `{name}` \
+                "<tonk-display>: no declaration of an event named `{name}` \
                  (bound as `{}`)",
                 tonk_template::event::attribute_for_event_name(name).unwrap_or_default(),
             )));
@@ -2818,7 +2808,7 @@ fn apply_entity_frame(
 /// The result drives the loud `no-entity` absence: a structured summary
 /// on top, the raw present facts as notation below. A descriptor that
 /// isn't available (or has no `with:` map) falls back to the bare
-/// `model: / this:` notation — there is nothing to diff against.
+/// fact with no values — there is nothing to diff against.
 async fn diagnose_no_entity(
     host: &Element,
     descriptor: Option<serde_json::Value>,
@@ -2829,7 +2819,7 @@ async fn diagnose_no_entity(
     let entity = host.get_attribute("entity").unwrap_or_default();
 
     // Without a descriptor `with:` map there is nothing to probe; keep the
-    // old bare notation so the state still renders something meaningful.
+    // bare fact so the state still renders something meaningful.
     let with = descriptor
         .as_ref()
         .and_then(|d| d.get("with"))
@@ -2842,10 +2832,13 @@ async fn diagnose_no_entity(
             host,
             State::NoEntity,
             "Not found",
-            &format!(
-                r#"{model}:
-  this: {entity}"#
-            ),
+            &notation_format::fact(
+                &entity,
+                Some(&model),
+                &Default::default(),
+                &Default::default(),
+            )
+            .text(),
         );
         return;
     };
@@ -2860,7 +2853,11 @@ async fn diagnose_no_entity(
     let mut mistyped: Vec<(String, String, String)> = Vec::new();
     for (field, spec) in with {
         match probe_field(host, &entity, field, spec).await {
-            Some(value) => present.push((field.clone(), value)),
+            Some(value) => {
+                let kind = spec.get("as").and_then(|kind| kind.as_str());
+                let kind = kind.and_then(tonk_schema::value_type::stored);
+                present.push((field.clone(), notation_format::spelled(&value, kind)));
+            }
             None => {
                 // The dialog attribute key (`the:`), so the tooltip can name
                 // exactly which attribute the entity lacks. Fall back to the
@@ -2895,7 +2892,10 @@ async fn diagnose_no_entity(
                             probe.insert("as".into(), serde_json::json!(candidate.uri()));
                         }
                         if let Some(value) = probe_field(host, &entity, field, &probe).await {
-                            found = Some((spell_value(&value, candidate), candidate));
+                            found = Some((
+                                notation_format::spelled(&value, Some(candidate)),
+                                candidate,
+                            ));
                             break;
                         }
                     }
@@ -2928,13 +2928,13 @@ async fn diagnose_no_entity(
 }
 
 /// One single-field probe of `entity`: a one-field predicate built
-/// from `spec`, read back as display text whatever the value type.
+/// from `spec`, read back whatever the value type.
 async fn probe_field(
     host: &Element,
     entity: &str,
     field: &str,
     spec: &serde_json::Value,
-) -> Option<String> {
+) -> Option<Ipld> {
     let one = serde_json::json!({
         "terms": { "this": entity, field: { "?": { "name": field } } },
         "predicate": { "with": { field: spec } },
@@ -2942,37 +2942,26 @@ async fn probe_field(
     let query = serde_json::from_value::<Query>(one).ok()?;
     let body = to_body(&query).ok()?;
     let result = host_consumer::query(host, &body).await.ok()?;
-    first_field_text(&result, field)
-}
-
-/// Read the first conclusion's `field` as display text, whatever its
-/// value type — the diagnosis needs numbers and booleans too, not
-/// just strings.
-fn first_field_text(value: &JsValue, field: &str) -> Option<String> {
-    let conclusions: Vec<Conclusion> = serde_wasm_bindgen::from_value(value.clone()).ok()?;
-    let first = conclusions.into_iter().next()?;
-    match first.fields.get(field)? {
-        Ipld::String(s) => Some(s.clone()),
-        Ipld::Integer(i) => Some(i.to_string()),
-        Ipld::Float(f) => Some(format!("{f:?}")),
-        Ipld::Bool(b) => Some(b.to_string()),
-        _ => None,
-    }
-}
-
-/// Spell a probed value as notation: text takes its quotes; a number
-/// is written plainly, since a literal's spelling carries no type (the
-/// diagnosis names the type beside it).
-fn spell_value(value: &str, wire_type: ValueDataType) -> String {
-    match wire_type {
-        ValueDataType::String => format!("{value:?}"),
-        _ => value.to_owned(),
-    }
+    let conclusions: Vec<Conclusion> = serde_wasm_bindgen::from_value(result).ok()?;
+    conclusions.into_iter().next()?.fields.remove(field)
 }
 
 fn diagnostic_was_superseded(state: &Rc<RefCell<Inner>>, entity_serial: u64) -> bool {
     let state = state.borrow();
     state.disposed || state.entity_serial != entity_serial
+}
+
+/// `conclusion` as the fact it is of the host's model.
+fn notation_of(host: &Element, conclusion: &Conclusion) -> String {
+    let model = host.get_attribute("model");
+    let fields = Default::default();
+    notation_format::fact(
+        &conclusion.this,
+        model.as_deref(),
+        &conclusion.fields,
+        &fields,
+    )
+    .text()
 }
 
 /// Refresh the trailing notation slide's source `<script>` with
@@ -2982,11 +2971,7 @@ fn update_notation(host: &Element, inner: &Inner, conclusion: &Conclusion) {
     let Some(script) = inner.notation_source.as_ref() else {
         return;
     };
-    let head = host
-        .get_attribute("model")
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "concept".to_owned());
-    let text = crate::notation_format::format(&conclusion.this, &conclusion.fields, &head, None);
+    let text = notation_of(host, conclusion);
     script.set_text_content(Some(&text));
 }
 

@@ -52,16 +52,15 @@ impl AgentLinkWorker {
         if writing {
             // Syntax rejection has no effects. Parse the whole document before
             // opening a replica or journaling an evaluation as uncertain.
-            let parsed = tonk_notation::parse(document);
-            if let Some(first) = parsed.diagnostics.first() {
+            if let Some(first) = tonk_document::unread(document).first() {
+                let place = first
+                    .range
+                    .map(|at| at.start)
+                    .map(|at| format!(" (line {}, column {})", at.line + 1, at.character + 1));
                 return Err(format!(
-                    "Invalid notation (line {}, column {}); no evaluation was dispatched.",
-                    first.range.start.line + 1,
-                    first.range.start.character + 1
+                    "Invalid notation{}; no evaluation was dispatched.",
+                    place.unwrap_or_default()
                 ));
-            }
-            if parsed.syntax.is_none() {
-                return Err("Invalid notation; no evaluation was dispatched.".into());
             }
         }
         if link.len() > 160_000 {
@@ -575,6 +574,13 @@ async fn open(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a branch holds of the one relation these tests write.
+    const ASK: &str = "(select (?this :spike/title ?title))";
+    /// The same, on a branch that never heard of it.
+    const EVERY: &str = "(concept :spike/title :the example.spike/title :as text)\n\
+                         (select (?this :spike/title ?title))";
+
     use dialog_credentials::Signer;
     use dialog_ucan_core::{DelegationBuilder, DelegationChain};
     use dialog_varsig::Principal;
@@ -635,7 +641,7 @@ mod tests {
         let agent_link = link([44; 32], &owner, &remote).await;
         let mut worker = AgentLinkWorker::new(original.clone(), remote.clone());
         let written = worker.execute("tonk_evaluate", &agent_link,
-            "concept!: &retained\n  with:\n    title: { the: example.retained/title, as: text, description: Test title }\nretained!:\n  this: urn:retained\n  title: Keep this work\n", false).await.unwrap();
+            "(concept :retained/title :the example.retained/title :as text)\n(assert (urn:retained :retained/title \"Keep this work\"))", false).await.unwrap();
         let grant = std::fs::read_dir(&original)
             .unwrap()
             .filter_map(Result::ok)
@@ -651,13 +657,18 @@ mod tests {
         // not succeed accidentally by following the obsolete location.
         let mut replacement = AgentLinkWorker::new(original.clone(), remote.clone());
         replacement
-            .execute("tonk_query", &agent_link, "concept:", false)
+            .execute("tonk_query", &agent_link, EVERY, false)
             .await
             .unwrap();
         assert!(original.exists());
         let mut worker = AgentLinkWorker::new(restored.clone(), remote);
         let read = worker
-            .execute("tonk_query", &agent_link, "retained:", false)
+            .execute(
+                "tonk_query",
+                &agent_link,
+                "(select (?this :retained/title ?title))",
+                false,
+            )
             .await
             .unwrap();
         assert_eq!(read["revision_after"], written["revision_after"]);
@@ -672,7 +683,7 @@ mod tests {
                 .execute(
                     "tonk_evaluate",
                     &agent_link,
-                    "retained!:\n  this: urn:retained\n  title: Must not replace\n",
+                    "(assert (urn:retained :retained/title \"Must not replace\"))",
                     false
                 )
                 .await
@@ -860,14 +871,14 @@ mod tests {
         let mut spike = AgentLinkWorker::new(root.clone(), remote.clone());
         // Only this private test path bypasses sync. Exercise real cryptographic
         // import, native storage and the unchanged worker evaluate routes.
-        let document = "concept!: &spike-record\n  with:\n    title: { the: example.spike/title, as: text, description: Test title }\nspike-record!:\n  this: urn:spike:record\n  title: Agent link works\n";
+        let document = "(concept :spike/title :the example.spike/title :as text)\n(assert (urn:spike:record :spike/title \"Agent link works\"))";
         let written = spike
             .execute("tonk_evaluate", &agent_link, document, false)
             .await
             .unwrap();
         assert_ne!(written["revision_before"], written["revision_after"]);
         let query = spike
-            .execute("tonk_query", &agent_link, "spike-record:\n", false)
+            .execute("tonk_query", &agent_link, ASK, false)
             .await
             .unwrap();
         assert!(query.to_string().contains("Agent link works"));
@@ -876,14 +887,14 @@ mod tests {
             .execute(
                 "tonk_query",
                 &agent_link,
-                "spike-record!:\n  this: urn:spike:record\n  title: Must not persist\n",
+                "(assert (urn:spike:record :spike/title \"Must not persist\"))",
                 false,
             )
             .await
             .unwrap();
         assert_eq!(dry["revision_before"], dry["revision_after"]);
         let query = spike
-            .execute("tonk_query", &agent_link, "spike-record:\n", false)
+            .execute("tonk_query", &agent_link, ASK, false)
             .await
             .unwrap();
         assert!(!query.to_string().contains("Must not persist"));
@@ -894,46 +905,41 @@ mod tests {
         // malformed queries may fail, but must not poison a later valid read.
         let revision = query["revision_after"].clone();
         for document in [
-            "concept:\n  name: ?",
-            "help:",
-            "concept:\n  name:",
-            "concept:\n  this: concept:note",
+            "(select (?this :no/such ?name))",
+            "(select",
+            "(select (?this :spike/title))",
+            "concept:",
         ] {
             let _ = spike
                 .execute("tonk_query", &agent_link, document, false)
                 .await;
         }
         let after_errors = spike
-            .execute("tonk_query", &agent_link, "spike-record:\n", false)
+            .execute("tonk_query", &agent_link, ASK, false)
             .await
             .unwrap();
         assert_eq!(after_errors["revision_after"], revision);
         assert!(after_errors.to_string().contains("Agent link works"));
 
-        assert!(
-            spike
-                .execute("tonk_query", "", "spike-record:\n", false)
-                .await
-                .is_err()
-        );
+        assert!(spike.execute("tonk_query", "", ASK, false).await.is_err());
         let mut wrong = url::Url::parse(&agent_link).unwrap();
         wrong.set_fragment(Some("tonk-agent-v2=invalid"));
         assert!(
             spike
-                .execute("tonk_query", wrong.as_str(), "spike-record:\n", false)
+                .execute("tonk_query", wrong.as_str(), ASK, false)
                 .await
                 .is_err()
         );
         let other = link([43; 32], &owner, &remote).await;
         let isolated = spike
-            .execute("tonk_query", &other, "concept:\n", false)
+            .execute("tonk_query", &other, EVERY, false)
             .await
             .unwrap();
-        assert!(!isolated.to_string().contains("spike-record"));
+        assert!(!isolated.to_string().contains("Agent link works"));
         // The public adapter never serves cached content when its remote cannot
         // authorize the pull. This is NOT a live revocation or remote sync test.
         let denied = spike
-            .call("tonk_query", &agent_link, "spike-record:\n")
+            .call("tonk_query", &agent_link, ASK)
             .await
             .unwrap_err();
         assert!(denied.starts_with("Space pull failed; no evaluation was dispatched."));

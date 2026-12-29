@@ -16,9 +16,9 @@
 //!
 //! Every other section renders notation rather than a table, because that is
 //! what an author already reads and writes. The data section is the
-//! entity as a `head!:` assertion, the model section is its
-//! `concept!:` declaration, the view section is the template, and the
-//! commands section is a `command!:` declaration per binding.
+//! entity as the fact it is, the model section is its concept, the view
+//! section is the template, and the commands section is the concept of the
+//! command each binding sends.
 //!
 //! All four key on the same thing: a **field name**. A line in the
 //! data, a field in the declaration, a `{field}` in the template and a
@@ -34,10 +34,11 @@ use web_sys::{Document, Element};
 
 use super::command::Command;
 use super::inspect::{Row, Status, rows};
-use super::notation::{self, Line, Token};
 use super::recorder::Timeline;
 use super::slot::Snapshot;
 use super::source::{Markup, pieces};
+use crate::notation_format::{self as notation, Fields};
+use crate::notation_tokens::Decoration;
 
 /// One thing the bar can unfold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -555,20 +556,20 @@ impl Panel {
                     .find(|entity| entity.this == subject)
             });
             let value = entity.and_then(|entity| entity.values.get(name));
-            let relations = snapshot
+            let declared = snapshot
                 .descriptor
                 .as_deref()
-                .map(notation::relations)
+                .map(Fields::read)
                 .unwrap_or_default();
             match value {
                 Some(value) => {
                     let mut fields = std::collections::BTreeMap::new();
                     fields.insert(name.to_owned(), value.clone());
-                    let lines = notation::entity(
-                        snapshot.model_name.as_deref().unwrap_or("concept"),
+                    let lines = notation::fact(
                         subject.unwrap_or_default(),
+                        snapshot.model_name.as_deref(),
                         &fields,
-                        &relations,
+                        &declared,
                     );
                     draw_notation(document, &detail, &lines);
                 }
@@ -587,7 +588,7 @@ impl Panel {
                 .and_then(|definition| definition.descriptor.as_deref());
             match descriptor {
                 Some(descriptor) => {
-                    let lines = notation::declaration("command", Some(name), descriptor);
+                    let lines = notation::declaration(Some(name), descriptor);
                     draw_notation(document, &detail, &lines);
                 }
                 None => {
@@ -616,17 +617,13 @@ impl Panel {
             self.note_in(document, &section, "no subject to show");
             return;
         };
-        let head = snapshot
-            .model_name
-            .clone()
-            .or_else(|| snapshot.model.clone())
-            .unwrap_or_else(|| "concept".to_owned());
-        let relations = snapshot
+        let head = snapshot.model_name.as_deref().or(snapshot.model.as_deref());
+        let declared = snapshot
             .descriptor
             .as_deref()
-            .map(notation::relations)
+            .map(Fields::read)
             .unwrap_or_default();
-        let document_lines = notation::entity(&head, &entity.this, &entity.values, &relations);
+        let document_lines = notation::fact(&entity.this, head, &entity.values, &declared);
         draw_notation(document, &section, &document_lines);
     }
 
@@ -638,7 +635,7 @@ impl Panel {
             self.note_in(document, &section, "no concept resolved");
             return;
         };
-        let lines = notation::declaration("concept", snapshot.model_name.as_deref(), descriptor);
+        let lines = notation::declaration(snapshot.model_name.as_deref(), descriptor);
         draw_notation(document, &section, &lines);
     }
 
@@ -744,7 +741,7 @@ impl Panel {
             .find(|definition| definition.name == name);
         match definition.and_then(|definition| definition.descriptor.as_deref()) {
             Some(descriptor) => {
-                let lines = notation::declaration("command", Some(&name), descriptor);
+                let lines = notation::declaration(Some(&name), descriptor);
                 draw_notation(document, &section, &lines);
             }
             None => self.note_in(
@@ -828,7 +825,8 @@ fn draw_notation(document: &Document, parent: &Element, lines: &notation::Docume
     let Some(block) = div(document, "notation") else {
         return;
     };
-    for line in &lines.lines {
+    let mut before = None;
+    for (line, spans) in lines.lines.iter().zip(lines.spans()) {
         let Some(row) = div(document, "nline") else {
             continue;
         };
@@ -846,36 +844,28 @@ fn draw_notation(document: &Document, parent: &Element, lines: &notation::Docume
             let _ = row.set_attribute("data-attribute", attribute);
             let _ = row.set_attribute("title", attribute);
         }
-        for span in &line.spans {
+        for (decoration, text) in &spans {
             let Ok(element) = document.create_element("span") else {
                 continue;
             };
-            let _ = element.set_attribute("class", token_class(span.token));
-            element.set_text_content(Some(&span.text));
+            let _ = element.set_attribute("class", token_class(*decoration));
+            element.set_text_content(Some(text));
             let _ = code.append_child(&element);
         }
         let _ = row.append_child(&code);
         // The relation, dim and to the right: the field name is local
         // to the concept, the attribute is the fact that was stored.
         if let Some(attribute) = &line.attribute
-            && line.field.is_some()
-            && is_leading(line)
+            && line.field != before
             && let Some(tag) = div(document, "relation")
         {
             tag.set_text_content(Some(attribute));
             let _ = row.append_child(&tag);
         }
         let _ = block.append_child(&row);
+        before = line.field.clone();
     }
     let _ = parent.append_child(&block);
-}
-
-/// Whether a line is the first of its field — the one the relation tag
-/// belongs on, so a list does not repeat it per item.
-fn is_leading(line: &Line) -> bool {
-    line.spans
-        .iter()
-        .any(|span| span.token == Token::Key && span.text.starts_with(char::is_alphabetic))
 }
 
 fn markup_class(markup: Markup) -> &'static str {
@@ -891,18 +881,17 @@ fn markup_class(markup: Markup) -> &'static str {
     }
 }
 
-fn token_class(token: Token) -> &'static str {
+fn token_class(token: Decoration) -> &'static str {
     match token {
-        Token::Head => "t-head",
-        Token::Effect => "t-effect",
-        Token::Anchor => "t-anchor",
-        Token::Sigil => "t-sigil",
-        Token::Key => "t-key",
-        Token::Value => "t-value",
-        Token::Number => "t-number",
-        Token::Entity => "t-entity",
-        Token::Comment => "t-comment",
-        Token::Plain => "t-plain",
+        Decoration::Keyword => "t-head",
+        Decoration::Effect => "t-effect",
+        Decoration::Variable => "t-anchor",
+        Decoration::Key => "t-key",
+        Decoration::String => "t-value",
+        Decoration::Number | Decoration::Type => "t-number",
+        Decoration::Entity | Decoration::Name => "t-entity",
+        Decoration::Comment => "t-comment",
+        Decoration::Punctuation | Decoration::Plain => "t-plain",
     }
 }
 

@@ -110,6 +110,15 @@ pub struct Preview {
     pub commits: Commits,
 }
 
+/// What of `text` no reader can read, told before any branch is asked.
+pub fn unread(text: &str) -> Vec<Said> {
+    let parsed = parse_document(text);
+    let faults = parsed.diagnostics.iter();
+    faults
+        .map(|fault| report::said(text, &parsed.written, fault))
+        .collect()
+}
+
 impl Document {
     /// `text`, checked by what `store` declares.
     pub async fn check<'a, S, E>(store: &'a S, text: &str, env: &E) -> Result<Document, Failed>
