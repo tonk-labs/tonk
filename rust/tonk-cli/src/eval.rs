@@ -15,6 +15,8 @@ use crate::output::{self, EvaluateResponse, Format};
 use crate::schema::Schema;
 use crate::site::TonkSite;
 use joined::{Joined, Unread};
+use tonk_library::{Bundled, Included, Load, include};
+use url::Url;
 
 /// Where the document text comes from. Picked by the CLI front
 /// end based on `-c`, the positional argument, or piped stdin.
@@ -27,9 +29,9 @@ pub enum Source {
     File(PathBuf),
     /// Piped stdin or `-`. Diagnostics are labelled `<stdin>`.
     Stdin,
-    /// A file of the standard library, compiled into this binary: its name,
-    /// and what it holds.
-    Library(&'static str, &'static str),
+    /// A file of the standard library, compiled into this binary, by its
+    /// name.
+    Library(&'static str),
 }
 
 impl Source {
@@ -40,8 +42,35 @@ impl Source {
             Source::Inline(_) => "<inline>".to_string(),
             Source::File(path) => path.display().to_string(),
             Source::Stdin => "<stdin>".to_string(),
-            Source::Library(name, _) => format!("<standard library>/{name}"),
+            Source::Library(name) => format!("<standard library>/{name}"),
         }
+    }
+
+    /// Where the document is, which what it includes is named from. One that
+    /// was typed or piped is nowhere, so nothing is beside it.
+    fn location(&self) -> Result<Url, EvalError> {
+        let nowhere =
+            |error: String| EvalError::Io(format!("{} has no location: {error}", self.label()));
+        match self {
+            Source::Inline(_) | Source::Stdin => {
+                Url::parse(NOWHERE).map_err(|error| nowhere(error.to_string()))
+            }
+            Source::Library(name) => tonk_library::root()
+                .join(name)
+                .map_err(|error| nowhere(error.to_string())),
+            Source::File(path) => {
+                let path = std::path::absolute(path);
+                let path = path.map_err(|error| nowhere(error.to_string()))?;
+                Url::from_file_path(path).map_err(|()| nowhere("its path is no URL".into()))
+            }
+        }
+    }
+
+    /// The document with what it includes put in.
+    async fn included(&self) -> Result<Result<Included, Unread>, EvalError> {
+        let text = self.read().await?;
+        let included = include(&text, &self.location()?, &Beside).await;
+        Ok(included.map_err(|missing| Unread::missing(&self.label(), &missing)))
     }
 
     /// Read the document text — async because stdin and file IO
@@ -49,7 +78,9 @@ impl Source {
     async fn read(&self) -> Result<String, EvalError> {
         match self {
             Source::Inline(text) => Ok(text.clone()),
-            Source::Library(_, text) => Ok((*text).to_string()),
+            Source::Library(name) => tonk_library::document(name)
+                .map(str::to_string)
+                .ok_or_else(|| EvalError::Io(format!("the library has no file {name}"))),
             Source::File(path) => tokio::fs::read_to_string(path)
                 .await
                 .map_err(|e| EvalError::Io(format!("failed to read {}: {e}", path.display()))),
@@ -60,6 +91,29 @@ impl Source {
                 String::from_utf8(bytes)
                     .map_err(|e| EvalError::Io(format!("failed to read stdin: {e}")))
             }
+        }
+    }
+}
+
+/// The location of a document that has none.
+const NOWHERE: &str = "nowhere:///";
+
+/// Reads what a document includes: the files of this machine for a file, and
+/// those of the library for a document of the library.
+struct Beside;
+
+impl Load for Beside {
+    async fn load(&self, uri: &Url) -> Result<Vec<u8>, String> {
+        match uri.scheme() {
+            "file" => {
+                let path = uri.to_file_path();
+                let path = path.map_err(|()| "it is no path of this machine".to_string())?;
+                tokio::fs::read(path)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            "nowhere" => Err("only a document in a file can include one".into()),
+            _ => Bundled.load(uri).await,
         }
     }
 }
@@ -159,19 +213,26 @@ pub async fn run_documents(
     options: Options,
 ) -> Result<Outcome, EvalError> {
     let mut documents = Vec::new();
+    let mut unread = Vec::new();
     for source in sources {
-        documents.push((source.label(), source.read().await?));
+        match source.included().await? {
+            Ok(included) => documents.push((source.label(), included)),
+            Err(Unread::Parse(faults) | Unread::Empty(faults)) => unread.push(faults),
+        }
+    }
+    if !unread.is_empty() {
+        return Err(EvalError::Parse(unread.join("\n")));
     }
     if let Some(model) = &options.home {
         // The concept may be declared by the document itself.
         let schema = Schema::read(site).await;
         let mut schema = schema.map_err(|error| EvalError::Io(error.to_string()))?;
         for (_, text) in &documents {
-            schema = schema.with(text);
+            schema = schema.with(&text.text);
         }
         let home = data_ops::home_document(site, &schema, std::slice::from_ref(model)).await;
         let home = home.map_err(|error| EvalError::Analyze(error.to_string()))?;
-        documents.push(("--home".into(), home));
+        documents.push(("--home".into(), Source::Inline(home).included().await??));
     }
     let joined = Joined::of(&documents)?;
 
@@ -293,7 +354,6 @@ impl From<Unread> for EvalError {
         match unread {
             Unread::Parse(faults) => EvalError::Parse(faults),
             Unread::Empty(_) => EvalError::Empty(unread.to_string()),
-            Unread::Includes(_) => EvalError::Analyze(unread.to_string()),
         }
     }
 }

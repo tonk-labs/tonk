@@ -36,18 +36,9 @@ use tonk_account::prefix::{
 
 /// The standard library seeded into a freshly created repository, by the
 /// names of its files: the built-in concepts, commands and rules, and then
-/// the views. Embedded at compile time so it travels with the binary and with
-/// test archives. The worker seeds the same.
-const STANDARD_LIBRARY: [(&str, &str); 2] = [
-    (
-        "core.clj",
-        include_str!("../../tonk-core/assets/library/core.clj"),
-    ),
-    (
-        "views.clj",
-        include_str!("../../tonk-core/assets/library/views.clj"),
-    ),
-];
+/// the elements and the views. `tonk_library` has them compiled in, so they
+/// travel with the binary and with test archives. The worker seeds the same.
+const STANDARD_LIBRARY: [&str; 3] = ["core.clj", "core-elements.clj", "views.clj"];
 
 /// Whether the seeded standard library declares a concept called `name`.
 ///
@@ -64,7 +55,8 @@ pub(crate) fn standard_library_declares_concept(name: &str) -> bool {
 static STANDARD_LIBRARY_CONCEPTS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     STANDARD_LIBRARY
         .iter()
-        .flat_map(|(_, text)| text.lines())
+        .filter_map(|name| tonk_library::document(name))
+        .flat_map(str::lines)
         .filter_map(declared_concept)
         .collect()
 });
@@ -323,7 +315,7 @@ impl TonkSite {
 
     /// Run the standard library against the main branch, as one commit.
     async fn seed_standard_library(&self) -> Result<()> {
-        let library = STANDARD_LIBRARY.map(|(name, text)| crate::eval::Source::Library(name, text));
+        let library = STANDARD_LIBRARY.map(crate::eval::Source::Library);
         crate::eval::run_documents(self, library.into(), crate::eval::Options::default())
             .await
             .map(|_| ())

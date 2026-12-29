@@ -81,6 +81,7 @@ tokio-util = { workspace = true }
 tonk-account = { workspace = true }
 tonk-analytics = { workspace = true }
 tonk-document = { workspace = true }
+tonk-library = { workspace = true }
 tonk-identity = { workspace = true }
 zeroize = { workspace = true }
 tonk-invite = { workspace = true }
