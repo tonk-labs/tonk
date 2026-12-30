@@ -1,3 +1,5 @@
+// The futures of the pinned dialog nest deeper than the default limit.
+#![recursion_limit = "256"]
 #![cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 
 // Storybook SYNC-02/SYNC-04: native worker/MCP publication boundaries.
