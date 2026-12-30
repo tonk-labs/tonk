@@ -1160,7 +1160,7 @@
 ; A profile this device can open.
 (concept :device/profile :the xyz.tonk.device/profile :as {:name text})
 (rule (deduce (?this :device/profile {:name ?name}))
-  (?this :roster/name ?name))
+  (?this :roster/name ?name :in :session))
 
 ; Words that say a command. Asserted on the command itself.
 (concept :intent/action :the xyz.tonk.intent/action :as {:name text})
