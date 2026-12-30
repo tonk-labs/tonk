@@ -1,6 +1,13 @@
 (self) => {
   const form = self.querySelector('form[data-space-create-form]');
   const error = self.querySelector('[data-space-create-error]');
+  // The worker reads what a space starts with while the person names it. A
+  // create that comes sooner waits for that, and reads it itself if it failed.
+  if (!self.hasAttribute('data-space-duplicate')) {
+    Promise.resolve(window.tonk.ready)
+      .then(() => window.tonk.invoke(':space/prepare', { at: Date.now() }))
+      .catch(() => {});
+  }
   if (self.hasAttribute('data-inline')) {
     // The new space row, under the line. Focus goes to its name,
     // except on a touch screen, where a keyboard would cover it.

@@ -95,6 +95,10 @@
 ;   :remote - The server the space syncs with, where it isn't the account's.
 (concept :space/create :the xyz.tonk.space/create :as {:name text :open (option text) :description (option text) :copy-from (option entity) :template (option text) :seed (option text) :remote (option text)})
 
+; Read what a new space starts with, because one is about to be made. It writes nothing.
+;   :at - When the form for a space opened.
+(concept :space/prepare :the xyz.tonk.space/prepare :as {:at natural})
+
 ; How `space/create` went: "created" or "failed". A session fact on the command's own entity.
 (concept :space-creation/status :the xyz.tonk.space-creation/status :as text)
 
