@@ -285,14 +285,71 @@ async fn it_updates_the_library_of_a_space_it_moved() {
     service.stop().await.unwrap();
 }
 
+/// `body` posted to `route` of the space `key`, by tonk's own page.
+async fn post(state: &AppState, key: &str, route: &str, body: String) -> axum::response::Response {
+    use tower::ServiceExt as _;
+
+    let (app, _) = crate::api_router_from_state(state.clone());
+    let at = format!("/api/repository/{key}/branch/main/{route}");
+    let request = axum::http::Request::post(at).header("content-type", "application/json");
+    let mut request = request.body(axum::body::Body::from(body)).unwrap();
+    request.extensions_mut().insert(super::OwnPage);
+    app.oneshot(request).await.unwrap()
+}
+
+/// The stream of a view of the space `key`.
+async fn open_view(state: &AppState, key: &str) -> axum::body::Body {
+    let ask = serde_json::json!({
+        "model": "com.example.note/title", "view": "ui", "wire": dialog_html::wire::VERSION,
+    });
+    let answer = post(state, key, "view", ask.to_string()).await;
+    answer.into_body()
+}
+
+/// What `page` is told, up to `word`.
+async fn hear(page: &mut axum::body::Body, word: &str) -> String {
+    use http_body_util::BodyExt as _;
+
+    let mut said = String::new();
+    while !said.contains(word) {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(30), page.frame()).await;
+        let frame = next.unwrap_or_else(|_| panic!("only this was said: {said}"));
+        let frame = frame.expect("the stream goes on").unwrap();
+        said.push_str(std::str::from_utf8(&frame.into_data().unwrap()).unwrap());
+    }
+    said
+}
+
+/// A page opens several streams at once. The first of them tries the move and
+/// keeps its turn while it waits for the person: each of the others is told
+/// what it waits for too, the one that has the button among them.
+#[dialog_common::test]
+async fn every_stream_of_a_page_is_told_what_its_space_waits_for() {
+    let (state, service, key, _) = founder().await;
+    lay_out_earlier(&state, &key, 0..1).await;
+    let mut pages = Vec::new();
+    for _ in 0..4 {
+        pages.push(open_view(&state, &key).await);
+    }
+    for page in &mut pages {
+        hear(page, "earlier-release").await;
+    }
+
+    let chosen = post(&state, &key, "move/convert", String::new()).await;
+    assert!(chosen.status().is_success(), "{chosen:?}");
+    // Each goes on with the moved space, in which nobody defined this view.
+    for page in &mut pages {
+        hear(page, r#"{"absent":"view"}"#).await;
+    }
+    drop(pages);
+    service.stop().await.unwrap();
+}
+
 /// A space an earlier release wrote here and a later one moved on its server
 /// takes an update of tonk: its page says so and offers no move, and choosing
 /// one all the same, a write and a sync change nothing.
 #[dialog_common::test]
 async fn a_space_a_later_release_moved_on_its_server_takes_an_update() {
-    use http_body_util::BodyExt as _;
-    use tower::ServiceExt as _;
-
     let (state, service, key, _) = founder().await;
     lay_out_earlier(&state, &key, 0..1).await;
     let tonk = state.read().await.clone();
@@ -302,28 +359,11 @@ async fn a_space_a_later_release_moved_on_its_server_takes_an_update() {
     let heads = stands(&state, &key).await;
     let stored = stored_of(&service.address, &key).await;
 
-    let (app, _) = crate::api_router_from_state(state.clone());
-    let post = async |route: &str, body: String| {
-        let at = format!("/api/repository/{key}/branch/main/{route}");
-        let request = axum::http::Request::post(at).header("content-type", "application/json");
-        let mut request = request.body(axum::body::Body::from(body)).unwrap();
-        request.extensions_mut().insert(super::OwnPage);
-        app.clone().oneshot(request).await.unwrap()
-    };
-    let ask = serde_json::json!({
-        "model": "com.example.note/title", "view": "ui", "wire": dialog_html::wire::VERSION,
-    });
-    let mut page = post("view", ask.to_string()).await.into_body();
-    let mut said = String::new();
-    while !said.contains("update-needed") {
-        let next = tokio::time::timeout(std::time::Duration::from_secs(30), page.frame()).await;
-        let frame = next.unwrap_or_else(|_| panic!("only this was said: {said}"));
-        let frame = frame.expect("the stream goes on").unwrap();
-        said.push_str(std::str::from_utf8(&frame.into_data().unwrap()).unwrap());
-    }
+    let mut page = open_view(&state, &key).await;
+    let said = hear(&mut page, "update-needed").await;
     assert!(!said.contains("waits-for") && !said.contains("earlier-release"));
 
-    let chosen = post("move/convert", String::new()).await;
+    let chosen = post(&state, &key, "move/convert", String::new()).await;
     assert_eq!(chosen.status().as_u16(), 426);
     let refused = write(&state, &key, "Tea").await.unwrap_err();
     assert!(refused.contains("update the app"), "{refused}");
