@@ -1447,7 +1447,7 @@ mod tests {
             "/notebook on a profile must not fall through to not-found"
         );
         assert_eq!(
-            concept, "tonk:notebook/index-route",
+            concept, "xyz.tonk.notebook/index-route:",
             "/notebook on a profile mounts the notebook index's pinned model"
         );
 
