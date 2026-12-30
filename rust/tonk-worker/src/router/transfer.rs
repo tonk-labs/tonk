@@ -26,7 +26,7 @@ use std::io::Cursor;
 use tokio::sync::oneshot;
 use tonk_common::log;
 use tonk_handler_macros::wasm_compat;
-use tonk_schema::upgrade::EarlierExport;
+use tonk_schema::upgrade::{EARLIER_EXPORT, EarlierExport};
 
 use super::AppState;
 use super::evaluate::EvaluatePath;
@@ -247,10 +247,6 @@ pub struct ProfileExportPath {
     pub branch: String,
 }
 
-/// Why an export of 0.5 is refused.
-const EARLIER_RELEASE: &str = "an earlier tonk exported this file, and this one cannot convert \
-     its concepts yet. Nothing was imported.";
-
 /// What `/import` answers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportResponse {
@@ -286,7 +282,7 @@ pub async fn import(
         }
     }
     if earlier.is_unconverted() {
-        return Err(TonkWorkerError::Router(EARLIER_RELEASE.to_owned()));
+        return Err(TonkWorkerError::Router(EARLIER_EXPORT.to_owned()));
     }
     // The import commits under the branch's write lock, so a read guard is
     // enough.
@@ -392,7 +388,7 @@ mod earlier_export_tests {
         let before = rows(&state, &path()).await;
         let refused = import(State(state.clone()), Path(path()), csv.clone().into()).await;
         assert!(
-            matches!(&refused, Err(TonkWorkerError::Router(said)) if said == EARLIER_RELEASE),
+            matches!(&refused, Err(TonkWorkerError::Router(said)) if said == EARLIER_EXPORT),
             "{:?}",
             refused.err()
         );

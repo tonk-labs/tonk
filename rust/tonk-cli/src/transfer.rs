@@ -13,7 +13,7 @@ use dialog_repository::{ImportedFacts, LeftOut};
 use futures_util::StreamExt as _;
 use thiserror::Error;
 use tokio::io::AsyncWriteExt;
-use tonk_schema::upgrade::EarlierExport;
+use tonk_schema::upgrade::{EARLIER_EXPORT, EarlierExport};
 
 use crate::ExitCode;
 use crate::site::TonkSite;
@@ -35,10 +35,7 @@ pub enum TransferError {
 
     /// The file defines concepts the way tonk 0.5 stored them, and nothing in
     /// it says that they were converted. Imported, no one of them would work.
-    #[error(
-        "an earlier tonk exported this file, and this one cannot convert its concepts yet. \
-         Nothing was imported."
-    )]
+    #[error("{EARLIER_EXPORT}")]
     EarlierRelease,
 
     /// Whatever read stdout closed it before the export finished, as
