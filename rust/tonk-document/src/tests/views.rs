@@ -24,6 +24,7 @@ fn of(model: &str, entity: Option<&str>) -> Ask {
         model: model.into(),
         view: Some("ui".into()),
         entity: entity.map(|entity| entity.parse().expect("an entity")),
+        why: true,
     }
 }
 
@@ -284,6 +285,20 @@ async fn it_says_what_a_stored_value_is_not() {
         ],
     );
     assert_eq!(said, misfit);
+}
+
+/// Many views of a page are empty by design, and say nothing of it.
+#[dialog_common::test]
+async fn it_reads_no_reason_for_a_page_that_shows_none() {
+    let (stack, env) = holding(DETAIL).await;
+    let quiet = Ask {
+        why: false,
+        ..of("app.todo/card", Some("todo:3"))
+    };
+    let mut view = View::new(stack, quiet);
+    view.step(false, &env).await.expect("it steps");
+    assert_eq!(undrawn(&mut view, &env).await, None);
+    assert_eq!(view.read, None);
 }
 
 /// Text that is no entity a document can write, and is put in none.
@@ -549,6 +564,7 @@ async fn it_draws_each_view_of_the_library() {
                 entity: entity.filter(|_| view != "directory"),
                 model: model.clone(),
                 view: Some(view.clone()),
+                why: true,
             };
             let mut kept = View::new(stack.clone(), ask);
             let frame = kept.step(false, &env).await.expect("it steps");

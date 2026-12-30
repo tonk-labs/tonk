@@ -97,6 +97,7 @@ async fn opens(test: &TestSite, named: &str) -> Result<()> {
         model: named.trim_end_matches(':').to_string(),
         view: None,
         entity: Some("home:1".parse()?),
+        why: false,
     };
     let mut view = tonk_document::View::new(session.state.stack().clone(), ask);
     let drawn = view.step(false, &test.site.operator).await?;

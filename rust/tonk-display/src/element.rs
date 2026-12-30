@@ -90,6 +90,9 @@ struct Shown {
     model: String,
     view: Option<String>,
     entity: Option<String>,
+    /// Whether it says why nothing is drawn of the entity. What the embedder
+    /// put in its place is shown instead.
+    why: bool,
 }
 
 impl Shown {
@@ -114,6 +117,7 @@ impl Shown {
         Ok(Shown {
             model: model.trim_start_matches(':').to_owned(),
             view: named("view"),
+            why: entity.is_some() && !state::has_slot(host, State::NoEntity),
             entity,
         })
     }
@@ -138,6 +142,9 @@ impl Shown {
         set("view", &self.view().into());
         if let Some(entity) = &self.entity {
             set("entity", &entity.as_str().into());
+        }
+        if self.why {
+            set("why", &JsValue::TRUE);
         }
         set("wire", &dialog_html::wire::VERSION.into());
         asked.into()
@@ -1172,7 +1179,7 @@ mod tests {
             .await;
         assert_eq!(
             host.asked(0),
-            json!({ "model": "app.todo/item", "view": "ui", "entity": "todo:1", "wire": 5 })
+            json!({ "model": "app.todo/item", "view": "ui", "entity": "todo:1", "why": true, "wire": 5 })
         );
         assert_eq!(state_of(&display), "loading");
         assert!(!display.has_attribute("data-bound"));
@@ -1191,6 +1198,25 @@ mod tests {
         assert_eq!(shown(&display), "<p>two</p>");
         display.remove();
         assert_eq!(host.ended.length(), 1);
+    }
+
+    /// The worker reads the branch to say why nothing is drawn, and what the
+    /// embedder says of it itself needs no such reason.
+    #[dialog_common::test]
+    async fn it_asks_for_no_reason_it_would_not_show() {
+        let host = Host::new();
+        host.display(
+            "<tonk-display model='app.todo/item' entity='todo:1'>\
+             <b slot='no-entity' hidden></b></tonk-display>",
+        )
+        .await;
+        assert_eq!(host.asked(0).get("why"), None);
+        host.display(
+            "<tonk-display model='app.todo/item' entity='todo:1'>\
+             <b slot='loading' hidden></b></tonk-display>",
+        )
+        .await;
+        assert_eq!(host.asked(1)["why"], json!(true));
     }
 
     #[dialog_common::test]

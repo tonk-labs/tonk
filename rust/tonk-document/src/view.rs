@@ -45,6 +45,9 @@ pub struct Ask {
     pub view: Option<String>,
     /// The entity it is drawn of. A view of none names its subject itself.
     pub entity: Option<Entity>,
+    /// Whether the page would show why nothing is drawn of the entity. To say
+    /// it, the branch is read each time it moved.
+    pub why: bool,
 }
 
 impl Ask {
@@ -364,7 +367,11 @@ impl View {
 
     /// Why the drawing that stands is empty, where the page was not told yet:
     /// what a view of an entity reads of it, and what of that is lacking.
+    /// Nothing is read for a page that did not ask for it.
     pub async fn undrawn<E: Reader>(&mut self, env: &E) -> Result<Option<Frame>, Failed> {
+        if !self.ask.why {
+            return Ok(None);
+        }
         let at = Some(self.stands_at());
         let (State::Kept(subscription, Some(drawn)), Some(entity)) =
             (&mut self.state, &self.ask.entity)
