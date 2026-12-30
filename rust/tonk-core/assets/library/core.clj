@@ -629,6 +629,21 @@
   (?this :site/repo ?repo :in :session)
   (?this :site/branch ?branch :in :session))
 
+; What the move from 0.5 could not say in 0.6, on the thing it is of: the facet
+; of a view, where it is one, and the reason. What it was stands as it was.
+(concept :migration/kept :the xyz.tonk.migration/kept :as text)
+
+; The name a person gave a thing that was kept.
+(concept :migration/name :the xyz.tonk.migration/name :as entity)
+(rule (deduce (?item :migration/name (min ?name)))
+  (?item :migration/kept* _)
+  (?name :name/referent ?item))
+
+; How many things were kept so.
+(concept :migration/left :the xyz.tonk.migration/left :as natural)
+(rule (deduce (tonk:migration :migration/left (count ?item)))
+  (?item :migration/kept* _))
+
 ; Two-portal workspace shell — content portal plus FAB overlay.
 (concept :workspace/shell :the xyz.tonk.workspace/shell :as {:space text :branch text :replica entity :repo text})
 (rule (deduce (?this :workspace/shell {:space ?space :branch ?branch :replica ?replica :repo ?repo}))

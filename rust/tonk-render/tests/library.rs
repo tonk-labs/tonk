@@ -160,3 +160,45 @@ async fn it_draws_the_tree_inspectors_page() {
     assert!(page.contains("data-root=\"tree:root\""), "{page}");
     assert!(page.contains("data-node=\"tree:root\""), "{page}");
 }
+
+/// What the move from 0.5 left as it was is told of on the page of the space,
+/// and listed with its reasons. A space where nothing was left says nothing.
+#[dialog_common::test]
+async fn it_tells_what_the_move_from_0_5_left() {
+    let shell = tab(r#"
+        :site/space "garden"
+        :site/branch "main"
+        :site/replica id:replica
+        :site/repo "did:key:zGarden"
+    "#);
+    let home = r#"
+(assert (id:tonk/space :name/referent :xyz.tonk/blank))
+"#;
+    let left = r#"
+(assert (id:column-view :name/referent concept:columns))
+(assert (concept:columns :migration/kept* "a style that a value writes"))
+(assert (concept:columns :migration/kept* "a name that is not here"))
+(assert (concept:board :migration/kept* "a script"))
+"#;
+    let route = "site:tab@xyz.tonk.workspace/shell";
+    let there = Some("main@did:key:zGarden");
+    for (left, told) in [("", false), (left, true)] {
+        let text = library(tonk_library::SPACE, &format!("{shell}{home}{left}")).await;
+        let host = holding(&[(None, &text), (there, &text)]).await;
+        let route = RenderRoute::parse(route).unwrap();
+        let shell = render(&host, &route).await.unwrap();
+        assert_eq!(shell.contains("left as it was (2)"), told, "{shell}");
+        assert_eq!(shell.contains("migration-left"), told, "{shell}");
+    }
+    let facts = format!("{home}{left}");
+    let kept = page(tonk_library::SPACE, &facts, "xyz.tonk.migration/kept").await;
+    for said in [
+        "id:column-view",
+        "concept:columns",
+        "that a value writes",
+        "not here",
+        "a script",
+    ] {
+        assert!(kept.contains(said), "{said}: {kept}");
+    }
+}

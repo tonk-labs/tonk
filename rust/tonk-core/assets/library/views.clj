@@ -226,10 +226,26 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
 (view/html (?this :workspace-shell-view/ui ?view)
   (?this :workspace/shell {:replica ?replica :repo ?repo :branch ?branch})
   (id:tonk/space :name/referent ?home)
+  (tonk:migration :migration/left (option ?left))
   (?view = [:div {:class "workspace-shell"
                   :style "display:flex; flex-direction:column; min-height:100dvh;"}
+             (option [:p {:class "migration-left"}
+                       "This space was brought to a new version of Tonk, and not everything could be: "
+                       [:a {:href "/xyz.tonk.migration/kept"} "what was left as it was (" ?left ")"]
+                       "."])
              [:div {:class "display-view-slot"}
                [:tonk-display {:entity ?replica :model ?home :with [?branch "@" ?repo]}]]]))
+
+; Everything the move from 0.5 left as it was, each with its reason.
+(concept :migration-kept-view/directory :the xyz.tonk.migration.kept.view/directory :as {:html any})
+
+(view/html (tonk:migration/kept :migration-kept-view/directory ?page)
+  (?item :migration/kept* ?why)
+  (?item :migration/name (option ?name))
+  (?page = [:section {:class "migration-kept"}
+             [:h1 "Left as it was"]
+             [:p "These could not be brought to the new version. Nothing of them is lost: each is kept as it was, and is not in use."]
+             ... (distinct [:p {:data-entity ?item} [:b (option ?name)] " " ?item " " ?why])]))
 
 (concept :directory-route-view/ui :the xyz.tonk.directory.route.view/ui :as {:html any})
 
