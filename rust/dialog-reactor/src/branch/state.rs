@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 
 use crate::ReactorError;
 use crate::env::SettleProvider;
+use crate::refusal::Newer;
 use crate::subscription::{Connection, Listener, Plan, QueryHash, Subscriber};
 
 /// What a move that was not made waits for.
@@ -25,6 +26,8 @@ pub enum Waiting {
     Proof,
     /// Its person, who has to ask for it ([`crate::trial`]).
     Person,
+    /// An update of tonk: a later release moved what its server holds.
+    Update(Newer),
 }
 
 impl Waiting {
@@ -35,13 +38,21 @@ impl Waiting {
             ReactorError::Waits { refused: true, .. } => Some(Self::Proof),
             ReactorError::Waits { .. } => Some(Self::Server),
             ReactorError::Held { .. } => Some(Self::Person),
+            ReactorError::NewerFormat { source, .. } => Newer::of(source).map(Self::Update),
             _ => None,
         }
     }
 
-    /// The error for whoever asks after a move that failed waiting for this.
-    pub(crate) fn error(self) -> ReactorError {
+    /// Whether it may come by itself, so that trying again has a point.
+    pub fn passes(self) -> bool {
+        matches!(self, Self::Server | Self::Proof)
+    }
+
+    /// The error for whoever asks after a move of `branch` that failed waiting
+    /// for this.
+    pub(crate) fn error(self, branch: &Branch) -> ReactorError {
         let refused = match self {
+            Self::Update(newer) => return newer.error(branch),
             Self::Person => {
                 let reason = crate::trial::refusal();
                 return ReactorError::Held { reason };

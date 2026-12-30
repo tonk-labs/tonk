@@ -50,8 +50,8 @@ use web_sys::{CustomEvent, Element, window};
 
 use tonk_host::consumer::{self, Subscription};
 use tonk_host::events::ELEMENT_NEEDED;
-use tonk_template::resolve::{ELEMENT_DICTIONARIES, name_query};
 
+use crate::element_query::{ELEMENT_DICTIONARIES, dictionary, name_query};
 use crate::element_source::{ElementDefinition, element_module};
 
 /// The runtime asset, embedded so the guest bundle carries it and no
@@ -345,14 +345,8 @@ async fn named_entity(consumer: &Element, tag: &str) -> Option<String> {
 
 /// The wire query for one of an entity's dictionaries, serialized for
 /// the host bridge.
-///
-/// The query itself is built in [`tonk_template::resolve`], shared with
-/// the CLI listing and with the test that runs it against a real branch
-/// — the three have to agree, and every way they can silently disagree
-/// reads as "this element declares none of these" rather than as an
-/// error.
 fn dictionary_query(entity: &str, field: &str, domain: &str) -> Option<JsValue> {
-    let query = tonk_template::resolve::element_dictionary_query(entity, field, domain).ok()?;
+    let query = dictionary(entity, field, domain).ok()?;
     serde_wasm_bindgen::to_value(&query).ok()
 }
 

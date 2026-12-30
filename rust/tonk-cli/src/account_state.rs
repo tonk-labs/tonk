@@ -873,7 +873,9 @@ pub async fn ensure_with_operator_and_store(
                 true
             }
             Err(error) => {
-                warnings.push(format!("account pull failed: {error}"));
+                warnings.push(crate::sync::or_account_moved(format!(
+                    "account pull failed: {error}"
+                )));
                 false
             }
         };
@@ -891,7 +893,9 @@ pub async fn ensure_with_operator_and_store(
                 (AccountStateStatus::Ready, true)
             }
             Err(error) => {
-                warnings.push(format!("account hydration failed: {error}"));
+                warnings.push(crate::sync::or_account_moved(format!(
+                    "account hydration failed: {error}"
+                )));
                 trace("ensure: first hydration failed");
                 (AccountStateStatus::Unhydrated, false)
             }
@@ -920,7 +924,9 @@ pub async fn ensure_with_operator_and_store(
         trace("ensure: final push starting");
         progress(format_args!("Pushing local changes…"));
         if let Err(error) = branch.push().perform(&operator).await {
-            warnings.push(format!("account push failed: {error}"));
+            warnings.push(crate::sync::or_account_moved(format!(
+                "account push failed: {error}"
+            )));
         }
         trace("ensure: final push finished");
     } else {

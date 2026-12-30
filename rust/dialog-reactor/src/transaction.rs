@@ -106,7 +106,7 @@ impl<'a> TransactionBuilder<'a> {
 
     /// Apply a typed [`Claim`] from the wire format. Each application
     /// is planned into raw EAV facts (same emitter the
-    /// asserted-notation planner uses); a transient predicate's land
+    /// notation planner uses); a transient predicate's land
     /// in `channel:`, a durable one's in the primary.
     pub fn apply(self, claim: Claim) -> Self {
         match claim {

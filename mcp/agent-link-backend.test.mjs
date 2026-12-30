@@ -106,7 +106,7 @@ console.log('TONK_AGENT_LINK_RESULT ' + JSON.stringify({ result: { title: 'café
     assert.deepEqual(
       await backend.call('tonk_query', {
         agent_link: 'https://tonk.example/agent#private-fixture',
-        document: 'concept:\n',
+        document: '(select (?task :task/title ?title))\n',
       }),
       { title: 'café', tool: 'tonk_query' },
     );
@@ -148,7 +148,10 @@ setTimeout(() => console.log('TONK_AGENT_LINK_RESULT {"result":{"published":true
       },
     },
   });
-  const args = { agent_link: 'https://access.example/agent#fixture', document: 'concept:\n' };
+  const args = {
+    agent_link: 'https://access.example/agent#fixture',
+    document: '(select (?task :task/title ?title))\n',
+  };
   const controller = new AbortController();
   const write = backend.call('tonk_evaluate', args, controller.signal);
   await ready;
@@ -175,7 +178,10 @@ test('disconnected queries and queued writes still cancel without dispatching an
       signal.throwIfAborted();
     },
   });
-  const args = { agent_link: 'https://access.example/agent#fixture', document: 'concept:\n' };
+  const args = {
+    agent_link: 'https://access.example/agent#fixture',
+    document: '(select (?task :task/title ?title))\n',
+  };
   const queryController = new AbortController();
   const query = backend.call('tonk_query', args, queryController.signal);
   await ready;
@@ -214,7 +220,10 @@ test('graceful shutdown finishes the active write and checkpoint but rejects que
       },
     },
   });
-  const args = { agent_link: 'https://access.example/agent#fixture', document: 'concept:\n' };
+  const args = {
+    agent_link: 'https://access.example/agent#fixture',
+    document: '(select (?task :task/title ?title))\n',
+  };
   const write = backend.call('tonk_evaluate', args);
   await ready;
   const queued = backend.call('tonk_evaluate', args);
@@ -252,7 +261,7 @@ test('MCP discovers without OAuth and requires an agent link on every query/eval
       assert.equal(tool.inputSchema.properties.space, undefined);
       const args = {
         agent_link: 'https://tonk.example/agent#tonk-agent-v2=fixture',
-        document: 'concept:\n',
+        document: '(select (?task :task/title ?title))\n',
       };
       const good = await client.callTool({ name: tool.name, arguments: args });
       assert.notEqual(good.isError, true);
@@ -286,7 +295,7 @@ test('invalid shortcut origin is rejected before execution', async () => {
   await assert.rejects(
     backend.call('tonk_query', {
       agent_link: 'https://other.example/@/abc#secret',
-      document: 'concept:\n',
+      document: '(select (?task :task/title ?title))\n',
     }),
     /Could not resolve/,
   );
@@ -305,7 +314,7 @@ test('shortcut failures never log upstream exception text', async (t) => {
   await assert.rejects(
     backend.call('tonk_query', {
       agent_link: 'https://access.example/@/fixture#private-shortcut-fixture',
-      document: 'concept:\n',
+      document: '(select (?task :task/title ?title))\n',
     }),
     /Could not resolve/,
   );
@@ -330,7 +339,7 @@ test('shortcut resolution keeps the seed out of HTTP and reattaches it for the w
   });
   await backend.call('tonk_query', {
     agent_link: 'https://access.example/@/fixture#tonk-agent-v2=private-fixture',
-    document: 'concept:\n',
+    document: '(select (?task :task/title ?title))\n',
   });
 });
 
@@ -348,7 +357,7 @@ test('worker failure is not retried', async () => {
   await assert.rejects(
     backend.call('tonk_evaluate', {
       agent_link: 'https://tonk.example/agent#fixture',
-      document: 'concept:\n',
+      document: '(select (?task :task/title ?title))\n',
     }),
     /Do not repeat/,
   );
@@ -370,7 +379,10 @@ test('bounded admission, serialization and shutdown prevent overlapping workers'
       return { result: {} };
     },
   });
-  const args = { agent_link: 'https://access.example/agent#fixture', document: 'concept:\n' };
+  const args = {
+    agent_link: 'https://access.example/agent#fixture',
+    document: '(select (?task :task/title ?title))\n',
+  };
   const first = backend.call('tonk_query', args);
   await assert.rejects(backend.call('tonk_query', args), /busy/);
   const closing = backend.close();
@@ -397,7 +409,10 @@ test('checkpoint failure after an uncertain evaluation freezes queued calls with
       },
     },
   });
-  const args = { agent_link: 'https://access.example/agent#fixture', document: 'concept:\n' };
+  const args = {
+    agent_link: 'https://access.example/agent#fixture',
+    document: '(select (?task :task/title ?title))\n',
+  };
   const first = backend.call('tonk_evaluate', args);
   const second = backend.call('tonk_evaluate', args);
   await assert.rejects(first, /Durable storage failed/);
@@ -430,7 +445,7 @@ test('shutdown aborts an active worker and checkpoints its closed state', async 
   });
   const call = backend.call('tonk_evaluate', {
     agent_link: 'https://access.example/agent#fixture',
-    document: 'concept:\n',
+    document: '(select (?task :task/title ?title))\n',
   });
   await ready;
   const error = assert.rejects(call, /Unknown write outcome/);

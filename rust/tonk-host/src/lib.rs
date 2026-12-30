@@ -47,7 +47,7 @@ pub mod events {
     pub const QUERY: &str = "tonk-query";
     /// Write a structured `TransactRequest`.
     pub const CLAIM: &str = "tonk-claim";
-    /// Write a raw asserted-notation document.
+    /// Write a raw notation document.
     pub const EVALUATE: &str = "tonk-evaluate";
     /// Close a previously-opened subscription.
     pub const UNSUBSCRIBE: &str = "tonk-unsubscribe";

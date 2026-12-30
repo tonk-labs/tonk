@@ -1,20 +1,14 @@
-dinner-task!:
-  this: id:dinner-ingredients
-  title: "Shop for ingredients"
+(concept :dinner/title :the xyz.tonk.dinner-task/title :as text @description "Task label")
+(concept :dinner/completed :the xyz.tonk.dinner-task/completed :as boolean
+  @description "Whether the task is complete")
+(assert (id:dinner-ingredients :dinner/title "Shop for ingredients"))
+(assert (id:dinner-drinks :dinner/title "Chill drinks" :dinner/completed false))
 
-dinner-task!:
-  this: id:dinner-drinks
-  title: "Chill drinks"
-  completed: false
-
-view!:
-  this: dinner-task
-  show:
-    directory: |
-      <main style="max-width:480px;margin:40px auto;padding:24px">
-        <h1>Dinner checklist</h1>
-        <tonk-display entity="id:dinner-menu" model=dinner-task></tonk-display>
-        <tonk-display entity="id:dinner-ingredients" model=dinner-task></tonk-display>
-        <tonk-display entity="id:dinner-table" model=dinner-task></tonk-display>
-        <tonk-display entity="id:dinner-drinks" model=dinner-task></tonk-display>
-      </main>
+(concept :dinner-view/directory :the xyz.tonk.dinner-task.title.view/directory :as {:html any})
+(view/html (tonk:dinner :dinner-view/directory ?view)
+  (?view = [:main {:style "max-width:480px;margin:40px auto;padding:24px"}
+             [:h1 "Dinner checklist"]
+             [:tonk-display {:entity "id:dinner-menu" :model :xyz.tonk.dinner-task/title}]
+             [:tonk-display {:entity "id:dinner-ingredients" :model :xyz.tonk.dinner-task/title}]
+             [:tonk-display {:entity "id:dinner-table" :model :xyz.tonk.dinner-task/title}]
+             [:tonk-display {:entity "id:dinner-drinks" :model :xyz.tonk.dinner-task/title}]]))

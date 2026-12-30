@@ -43,7 +43,7 @@ if [ -n "${EPISODE_HOME:-}" ]; then
 fi
 
 # The prompt is the generated $RUN_DIR/prompt.md when a prepare hook
-# built one (cold-onboard renders the live core.yaml invite copy);
+# built one (cold-onboard renders the live invite copy of views.clj);
 # otherwise the scenario's static task.md.
 if [ -f "$RUN_DIR/prompt.md" ]; then
   PROMPT_FILE="$RUN_DIR/prompt.md"

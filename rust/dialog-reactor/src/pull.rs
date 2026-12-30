@@ -117,14 +117,7 @@ impl<'a> Pull<'a> {
             // longer fetch fails here, before `hold_root` would refuse it.
             // It is the same refusal: nothing was adopted and the head
             // stays where it was.
-            Err(PullError::Fact(error)) => {
-                return Err(ReactorError::UnreadableHead {
-                    branch: self.branch.name.to_string(),
-                    root: unreadable_block(&error),
-                    reason: error.to_string(),
-                });
-            }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(refused(self.branch.name, error)),
         };
 
         // Hold the root of what the advance would adopt before adopting
@@ -172,6 +165,24 @@ impl<'a> Pull<'a> {
     }
 }
 
+/// What a pull that could not be prepared is reported as. A head in a
+/// format a newer release wrote was read and refused, so it keeps its type:
+/// it is no missing block, and only an update of the app gets past it.
+fn refused(branch: &str, error: PullError) -> ReactorError {
+    match error {
+        PullError::Fact(
+            error
+            @ (DialogCorpusError::NewerFormat { .. } | DialogCorpusError::UnknownField { .. }),
+        ) => PullError::Fact(error).into(),
+        PullError::Fact(error) => ReactorError::UnreadableHead {
+            branch: branch.to_string(),
+            root: unreadable_block(&error),
+            reason: error.to_string(),
+        },
+        error => error.into(),
+    }
+}
+
 /// The block an artifact read named as unreadable, from the message a
 /// hydration failure carries (`block <hash> is not in the local archive
 /// ...`), or `unknown` when the error names none.
@@ -214,5 +225,31 @@ where
             root: root.to_string(),
             reason: error.to_string(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+    #[dialog_common::test]
+    fn it_keeps_a_newer_format_apart_from_a_head_it_cannot_fetch() {
+        let newer = DialogCorpusError::NewerFormat {
+            level: 1,
+            reads_up_to: 0,
+        };
+        assert!(matches!(
+            refused("main", PullError::Fact(newer)),
+            ReactorError::Pull(PullError::Fact(DialogCorpusError::NewerFormat { .. }))
+        ));
+
+        let missing = DialogCorpusError::Storage("block abc is not in the local archive".into());
+        assert!(matches!(
+            refused("main", PullError::Fact(missing)),
+            ReactorError::UnreadableHead { root, .. } if root == "abc"
+        ));
     }
 }

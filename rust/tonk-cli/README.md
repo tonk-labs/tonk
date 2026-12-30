@@ -77,7 +77,7 @@ tonk remote add prod https://access.example.com
 tonk remote set-upstream prod
 tonk push
 tonk pull
-tonk status       # synced | ahead | behind | diverged | no-upstream
+tonk status       # synced | ahead | behind | diverged | newer-format | no-upstream
 
 # Delegate access to the space.
 tonk invite                    # audience-open: anyone holding it can claim

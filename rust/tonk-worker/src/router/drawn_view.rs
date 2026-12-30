@@ -204,16 +204,24 @@ impl Drop for Streamed {
 }
 
 /// Every definition of a view the branch holds, by its entity: a view that is
-/// defined, changed or taken back changes the answer.
+/// defined, changed or taken back changes the answer. Its form stays beside a
+/// rule that is uninstalled, so what the rule derives is asked for too: that
+/// goes with the rule, and is back when the same view is.
 fn definitions() -> ConceptQuery {
-    let shape: Relation = "dialog.meta/shape".parse().expect("a relation");
-    let shape = AttributeDescriptor::new(shape, "", Cardinality::Many, None);
+    let field = |name: &str, relation: &str| {
+        let relation: Relation = relation.parse().expect("a relation");
+        let field = AttributeDescriptor::new(relation, "", Cardinality::Many, None);
+        (name.to_owned(), field)
+    };
+    let fields = vec![
+        field("shape", "dialog.meta/shape"),
+        field("derives", "dialog.rule/derives"),
+    ];
     let mut terms = Parameters::new();
     terms.insert("this".into(), Term::var("this"));
     ConceptQuery {
         terms,
-        predicate: ConceptDescriptor::try_from(vec![("shape".to_owned(), shape)])
-            .expect("a field makes a concept"),
+        predicate: ConceptDescriptor::try_from(fields).expect("a field makes a concept"),
     }
 }
 
@@ -303,7 +311,7 @@ async fn keep(
     let branch = target.branch(&tonk);
 
     // The subscription says when a view was defined. It is also what ends
-    // this: the worker drops a client's subscriptions once the client is
+    // all of it, as the worker drops a client's subscriptions once the client is
     // gone, and every one when it is replaced.
     let mut subscribe = branch.subscribe(definitions());
     if let Some(client) = client.clone() {
@@ -852,6 +860,30 @@ mod tests {
         let host = Host::holding(TODO).await;
         let mut page = host.view("todo:1").await;
         assert_eq!(page.drawn().await["absent"], "view");
+        host.write(CARD).await;
+        assert_eq!(value(&page.drawn().await), Some("Milk"));
+    }
+
+    /// The form of a view stays when the view is uninstalled, so neither that
+    /// nor the same view put back is seen by the form alone.
+    #[dialog_common::test]
+    async fn it_follows_a_view_that_is_uninstalled_and_put_back() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let mut page = host.view("todo:1").await;
+        assert_eq!(value(&page.drawn().await), Some("Milk"));
+
+        host.write("(concept :rule/derives :the dialog.rule/derives :as entity)")
+            .await;
+        let rules = "(select (?rule :rule/derives on:app.todo.title.view/ui))";
+        let rules = host.rows(rules).await;
+        let [rule] = &rules[..] else {
+            panic!("one rule draws it: {rules:?}");
+        };
+        let rule = rule.trim_start_matches('(').split(' ').next();
+        host.write(&format!("(uninstall {})", rule.expect("an entity")))
+            .await;
+        assert_eq!(page.drawn().await["absent"], "view");
+
         host.write(CARD).await;
         assert_eq!(value(&page.drawn().await), Some("Milk"));
     }

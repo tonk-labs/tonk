@@ -130,17 +130,23 @@ async fn founder() -> (
 async fn garden(state: &AppState, remote: &str) -> String {
     let key = create_space_inner(state, "Garden", None).await.unwrap();
     enable_sync_inner(state, &key, remote).await.unwrap();
+    store_garden(state, &key).await;
+    key
+}
+
+/// Put [`GARDEN`] in the place of what the space `key` of `state` holds.
+pub(super) async fn store_garden(state: &AppState, key: &str) {
     let mut packed = ruzstd::decoding::StreamingDecoder::new(GARDEN).unwrap();
     let mut unpacked = Vec::new();
     std::io::copy(&mut packed, &mut unpacked).unwrap();
     let files: std::collections::BTreeMap<String, String> =
         serde_json::from_slice(&unpacked).unwrap();
 
-    let at = state.read().await.registry.space_location(&key).directory;
+    let at = state.read().await.registry.space_location(key).directory;
     let dialog_effects::storage::Directory::At(spaces) = at else {
         panic!("a native worker stores in a directory");
     };
-    let space = std::path::Path::new(&spaces).join(&key);
+    let space = std::path::Path::new(&spaces).join(key);
     assert!(space.join("memory/branch/main/revision").is_file());
     for (path, held) in files {
         let Some(path) = path.strip_prefix("moved/") else {
@@ -153,7 +159,6 @@ async fn garden(state: &AppState, remote: &str) -> String {
             std::fs::write(path, hex::decode(held).unwrap()).unwrap();
         }
     }
-    key
 }
 
 /// The same installation as `state`, as a worker that starts finds it.
@@ -202,6 +207,11 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
             let _ = sync_repository(worker, space).await;
         }
         drain_sync(worker).await;
+        // An update of tonk is not what it waits for.
+        let tonk = worker.read().await.clone();
+        for space in [&key, &garden] {
+            assert!(!tonk.sync_queue.is_held(space, "main"));
+        }
         assert_eq!(stands(worker, &key).await[..2], heads[..2]);
         assert_eq!(stored_of(&service.address, &key).await, stored);
         assert_eq!(stands(worker, &garden).await[..2], grows[..2]);
@@ -277,6 +287,58 @@ async fn it_updates_the_library_of_a_space_it_moved() {
     assert!(updated.expect("the next library installs"));
     let [now] = <[_; 1]>::try_from(installed().await).expect("one library");
     assert_eq!(now.seed.to_string(), version);
+    service.stop().await.unwrap();
+}
+
+/// A space an earlier release wrote here and a later one moved on its server
+/// takes an update of tonk: its page says so and offers no move, and choosing
+/// one all the same, a write and a sync change nothing.
+#[dialog_common::test]
+async fn a_space_a_later_release_moved_on_its_server_takes_an_update() {
+    use http_body_util::BodyExt as _;
+    use tower::ServiceExt as _;
+
+    let (state, service, key, _) = founder().await;
+    lay_out_earlier(&state, &key, 0..1).await;
+    let tonk = state.read().await.clone();
+    let main = sessions(&tonk, &key).await.remove(0);
+    super::account_state::tests::move_upstream(&tonk, main.handle()).await;
+    library::convert(main.handle().of());
+    let heads = stands(&state, &key).await;
+    let stored = stored_of(&service.address, &key).await;
+
+    let (app, _) = crate::api_router_from_state(state.clone());
+    let post = async |route: &str, body: String| {
+        let at = format!("/api/repository/{key}/branch/main/{route}");
+        let request = axum::http::Request::post(at).header("content-type", "application/json");
+        let mut request = request.body(axum::body::Body::from(body)).unwrap();
+        request.extensions_mut().insert(super::OwnPage);
+        app.clone().oneshot(request).await.unwrap()
+    };
+    let ask = serde_json::json!({
+        "model": "com.example.note/title", "view": "ui", "wire": dialog_html::wire::VERSION,
+    });
+    let mut page = post("view", ask.to_string()).await.into_body();
+    let mut said = String::new();
+    while !said.contains("update-needed") {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(30), page.frame()).await;
+        let frame = next.unwrap_or_else(|_| panic!("only this was said: {said}"));
+        let frame = frame.expect("the stream goes on").unwrap();
+        said.push_str(std::str::from_utf8(&frame.into_data().unwrap()).unwrap());
+    }
+    assert!(!said.contains("waits-for") && !said.contains("earlier-release"));
+
+    let chosen = post("move/convert", String::new()).await;
+    assert_eq!(chosen.status().as_u16(), 426);
+    let refused = write(&state, &key, "Tea").await.unwrap_err();
+    assert!(refused.contains("update the app"), "{refused}");
+    let _ = sync_repository(&state, &key).await;
+    drain_sync(&state).await;
+    assert!(tonk.sync_queue.is_held(&key, "main"));
+    assert!(!super::repository::has_arrived(&tonk, &key).await);
+    assert_eq!(stands(&state, &key).await[..1], heads[..1]);
+    assert_eq!(stored_of(&service.address, &key).await, stored);
+    drop(page);
     service.stop().await.unwrap();
 }
 

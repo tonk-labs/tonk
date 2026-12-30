@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # What converts old notation reads it, and its tests write it. Plans and
 # studies are kept as they were written on their day.
 EXEMPT = (
-    "rust/tonk-convert/",
+    "rust/tonk-migration/",
+    "rust/dialog-reactor/tests/stores/",
     "design/",
     "plan/",
     "plans/",

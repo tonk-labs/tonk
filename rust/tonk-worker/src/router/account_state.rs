@@ -597,6 +597,28 @@ pub(crate) async fn record_account_branch(
     }
 }
 
+/// Refuse an account whose head a newer version of tonk wrote, before
+/// anything here is changed for it. The pull would refuse it too, but only
+/// after this device's library was withdrawn, and nothing brings that back:
+/// a held account is not swept again until the app is updated.
+fn readable_account_head(
+    tonk: &TonkState,
+    head: &dialog_repository::Revision,
+) -> Result<(), TonkWorkerError> {
+    head.readable().map_err(|error| {
+        tonk.sync_queue.hold_account_on(&error);
+        TonkWorkerError::Internal(format!("the account cannot be read: {error}"))
+    })
+}
+
+/// The error of a first contact that got no head from the account. Dialog
+/// refuses the head of a newer version of tonk where it's fetched, so that is
+/// where the account is held too.
+fn unreached_account(tonk: &TonkState, error: &tonk_account::RemoteError) -> TonkWorkerError {
+    tonk.sync_queue.hold_account_on(error);
+    TonkWorkerError::Internal(error.to_string())
+}
+
 /// Withdraw this device's own library installation ahead of a first
 /// contact with an account that has content, so the merge carries the
 /// device's own facts and not a second copy of the library. Best-effort:
@@ -689,7 +711,8 @@ async fn take_over_account(
         .map_err(|error| TonkWorkerError::Internal(error.to_string()))?;
 
     match probe_remote_main(&remote, &tonk.operator).await {
-        Ok(RemotePresence::Present(_)) => {
+        Ok(RemotePresence::Present(head)) => {
+            readable_account_head(tonk, &head)?;
             // The account has content, so it has a library: this
             // device's own installation must not ride the merge (see
             // `retract_local_profile_library`).
@@ -708,6 +731,7 @@ async fn take_over_account(
                 .perform(&tonk.operator)
                 .await
                 .map_err(|error| {
+                    tonk.sync_queue.hold_account_on(&error);
                     TonkWorkerError::Internal(format!(
                         "failed to hydrate the account into profile main: {error}"
                     ))
@@ -736,7 +760,8 @@ async fn take_over_account(
                 // through the configured remote. Covered by
                 // `it_adopts_a_losing_candidate_onto_the_winners_content`
                 // in tonk-access-service's `account_remote` tests.
-                Ok(CreateGenesis::Loser(_)) => {
+                Ok(CreateGenesis::Loser(head)) => {
+                    readable_account_head(tonk, &head)?;
                     // Another device won the genesis race, and its
                     // content carries its library.
                     retract_library_before_first_contact(tonk).await;
@@ -747,16 +772,17 @@ async fn take_over_account(
                         .await
                         .map(|_| ())
                         .map_err(|error| {
+                            tonk.sync_queue.hold_account_on(&error);
                             TonkWorkerError::Internal(format!(
                                 "failed to adopt winning account genesis: {error}"
                             ))
                         })?;
                     migrate_adopted_profile_head(tonk).await;
                 }
-                Err(error) => return Err(TonkWorkerError::Internal(error.to_string())),
+                Err(error) => return Err(unreached_account(tonk, &error)),
             }
         }
-        Err(error) => return Err(TonkWorkerError::Internal(error.to_string())),
+        Err(error) => return Err(unreached_account(tonk, &error)),
     }
     // First contact can adopt the remote tree, including an obsolete grant
     // for this device that persist_root already removed locally. Restore the
@@ -821,6 +847,7 @@ async fn try_push_account_main(tonk: &TonkState) -> Result<(), PushRefused> {
         .cloned();
     observe_registration(tonk, declined).await;
     pushed.map_err(|error| {
+        tonk.sync_queue.hold_account_on(&error);
         if super::sync::is_push_out_of_date(&error) {
             PushRefused::OutOfDate(error.to_string())
         } else {
@@ -908,7 +935,10 @@ pub(crate) async fn pull_and_push_account_main(tonk: &TonkState) -> Result<Publi
         .pull(dialog_repository::Download::Operational)
         .perform(&tonk.operator)
         .await
-        .map_err(|error| format!("account pull failed: {error}"))?;
+        .map_err(|error| {
+            tonk.sync_queue.hold_account_on(&error);
+            format!("account pull failed: {error}")
+        })?;
     timing.next("migrate");
     migrate_adopted_profile_head(tonk).await;
     timing.next("push-after-pull");
@@ -1104,7 +1134,10 @@ async fn sync_ready(tonk: &TonkState, _key: &str, publish: Publish) -> Result<()
         .pull(dialog_repository::Download::Operational)
         .perform(&tonk.operator)
         .await
-        .map_err(|error| format!("account pull failed: {error}"))?;
+        .map_err(|error| {
+            tonk.sync_queue.hold_account_on(&error);
+            format!("account pull failed: {error}")
+        })?;
     migrate_adopted_profile_head(tonk).await;
     // The account's own sync is not enough on its own: the operator proves
     // from the PROFILE's access branch, so authority that arrived in the
@@ -1224,6 +1257,19 @@ async fn sweep_account_state(
         if !LEGACY_DISCARDED.swap(true, Ordering::Relaxed) {
             super::repository::delete_legacy_storage(&key).await;
         }
+    }
+
+    // Only an updated tonk can sync this account. What the device already
+    // took from it stays in use; say so again, to a page opened since.
+    if tonk.sync_queue.is_account_held() {
+        super::navigate::notify_outdated(None, true);
+        let status = match trusted_marker(tonk).await {
+            Ok(marker) if marker_matches(marker.as_deref(), &root.root_did) => {
+                AccountStateStatus::Ready
+            }
+            _ => AccountStateStatus::Unhydrated,
+        };
+        return (status, Ok(()));
     }
 
     match trusted_marker(tonk).await {
@@ -4381,6 +4427,138 @@ pub(crate) mod tests {
         );
 
         discard(state, &ready.key);
+    }
+
+    /// Move `branch`'s upstream to the next format level, as a newer version
+    /// of tonk does: the head it holds, signed again at that level.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) async fn move_upstream(
+        tonk: &TonkState,
+        branch: &dialog_repository::Branch,
+    ) -> dialog_repository::Revision {
+        use dialog_capability::identity::{Fields, READS_UP_TO};
+
+        let remote = open_upstream(tonk, branch).await;
+        let mut head = remote
+            .fetch()
+            .perform(&tonk.operator)
+            .await
+            .unwrap()
+            .expect("the upstream has a head");
+        head.format = Fields::at_level(READS_UP_TO + 1);
+        head.signature = dialog_effects::authority::Attest::new(head.payload())
+            .perform(&tonk.operator)
+            .await
+            .unwrap();
+        remote
+            .publish(head.clone())
+            .perform(&tonk.operator)
+            .await
+            .unwrap();
+        head
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn open_upstream(
+        tonk: &TonkState,
+        branch: &dialog_repository::Branch,
+    ) -> dialog_repository::ConnectedBranch {
+        let Some(Upstream::Remote { remote, .. }) = tonk_account::peer::upstream(branch) else {
+            panic!("the branch follows no remote");
+        };
+        remote
+            .branch(tonk_account::MAIN_BRANCH)
+            .open()
+            .perform(&tonk.operator)
+            .await
+            .unwrap()
+    }
+
+    /// A device that signs in to an account a newer version of tonk moved
+    /// keeps its own library: the home page is drawn from it, and nothing
+    /// would bring it back before the update. The account is held.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[dialog_common::test]
+    async fn it_keeps_its_own_library_when_a_newer_version_moved_the_account() {
+        use crate::router::repository::{ProfileLibraryOutcome, reconcile_profile_library};
+
+        let (first, _service, root, remote) = ready_account_state(None).await;
+        let (_, swept) = ensure_account_state_swept(&first).await;
+        swept.expect("the first device publishes the account");
+        let account = first
+            .reactor
+            .profile_repository()
+            .branch(&first.active_branch)
+            .acquire(&first.operator)
+            .await
+            .unwrap();
+        move_upstream(&first, account.handle()).await;
+
+        let second = device_on(&root, &remote, None).await;
+        reconcile_profile_library(&second)
+            .await
+            .expect("the device's own library stands");
+
+        assert_eq!(
+            ensure_account_state(&second).await,
+            AccountStateStatus::Unhydrated
+        );
+        assert!(second.sync_queue.is_account_held());
+        assert_eq!(
+            reconcile_profile_library(&second).await.unwrap(),
+            ProfileLibraryOutcome::Unchanged,
+            "the library was not withdrawn"
+        );
+    }
+
+    /// A push does not replace a head this version cannot read.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[dialog_common::test]
+    async fn it_does_not_push_over_an_account_a_newer_version_moved() {
+        use tonk_schema::prelude::DidExt as _;
+
+        let (home, _service, _root, _remote) = ready_account_state(None).await;
+        let (_, swept) = ensure_account_state_swept(&home).await;
+        swept.expect("the account is published");
+        let account = home
+            .reactor
+            .profile_repository()
+            .branch(&home.active_branch)
+            .acquire(&home.operator)
+            .await
+            .unwrap();
+        let moved = move_upstream(&home, account.handle()).await;
+
+        home.reactor
+            .profile_repository()
+            .branch(&home.active_branch)
+            .transaction()
+            .assert(tonk_schema::ProfileName::new(
+                home.profile.did().this(),
+                "kept here".to_string(),
+            ))
+            .commit()
+            .perform(&home.operator)
+            .await
+            .expect("a change is still kept here");
+        let refused = push_account_main(&home).await.unwrap_err();
+        assert!(tonk_worker_api::says_newer_format(&refused), "{refused}");
+        assert!(home.sync_queue.is_account_held());
+        // The sweep leaves a held account alone, so it has nothing to retry.
+        let _ = ensure_account_state_swept(&home).await;
+
+        let upstream = open_upstream(&home, account.handle()).await;
+        let stands = upstream.fetch().perform(&home.operator).await;
+        let level = moved.format.level().unwrap();
+        assert!(
+            matches!(
+                stands,
+                Err(dialog_repository::FetchRemoteBranchError::Fact(
+                    dialog_corpus::DialogCorpusError::NewerFormat { level: found, .. }
+                )) if found == level
+            ),
+            "the newer head stands: {stands:?}"
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
