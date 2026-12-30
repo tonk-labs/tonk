@@ -514,7 +514,8 @@ fn unavailable_setup(
 ) -> Result<ConnectionSetup, TonkWorkerError> {
     match error {
         dialog_repository::LoadRepositoryError::Storage(
-            dialog_effects::storage::StorageError::NotFound(_),
+            dialog_effects::storage::StorageError::NotFound(_)
+            | dialog_effects::storage::StorageError::Missing { .. },
         ) => Ok(ConnectionSetup::default()),
         error => Err(failure(error)),
     }
@@ -912,6 +913,16 @@ mod tests {
                 .unwrap()
                 .confirmed
         );
+        // A space listed here whose store is gone is as absent as one never
+        // mounted.
+        let missing = StorageError::Missing {
+            name: "gone".into(),
+            repository: "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"
+                .parse()
+                .unwrap(),
+            reason: "nothing is there".into(),
+        };
+        assert!(!unavailable_setup(missing.into()).unwrap().confirmed);
         assert!(unavailable_setup(StorageError::Storage("read failed".into()).into()).is_err());
     }
 
