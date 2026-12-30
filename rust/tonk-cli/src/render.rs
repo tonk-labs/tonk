@@ -68,3 +68,33 @@ pub async fn outline(
 ) -> Result<tonk_render::Outline, RenderError> {
     tonk_render::outline(site, route).await
 }
+
+/// A leading slash addresses the branch's route table. Bare names keep the
+/// entity@model!view shorthand, including qualified names with a slash.
+pub async fn render_target(site: &TonkSite, target: &str) -> Result<String, RenderError> {
+    if target.starts_with('/') {
+        let session = site.place(None).await?;
+        tonk_render::Visit::new(site, session.state.stack(), &site.operator, target)
+            .await?
+            .render()
+            .await
+    } else {
+        render(site, &RenderRoute::parse(target)?).await
+    }
+}
+
+/// Describe the same page that `render_target` draws.
+pub async fn outline_target(
+    site: &TonkSite,
+    target: &str,
+) -> Result<tonk_render::Outline, RenderError> {
+    if target.starts_with('/') {
+        let session = site.place(None).await?;
+        tonk_render::Visit::new(site, session.state.stack(), &site.operator, target)
+            .await?
+            .outline()
+            .await
+    } else {
+        outline(site, &RenderRoute::parse(target)?).await
+    }
+}

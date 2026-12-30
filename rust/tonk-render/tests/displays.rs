@@ -254,3 +254,84 @@ async fn it_keeps_a_display_that_is_not_drawn_in_the_outline() {
     let root = outline(&host, &RenderRoute::parse("app/missing").unwrap()).await;
     assert!(matches!(root, Err(RenderError::NoConcept(_))));
 }
+
+#[dialog_common::test]
+async fn it_visits_a_path_without_changing_the_branch_or_the_next_visit() {
+    let text = r#"
+(concept :route/path :the xyz.tonk.route/path :as text)
+(concept :route/concept :the xyz.tonk.route/concept :as entity)
+(concept :site/entity :the xyz.tonk.site/entity :as entity)
+(concept :site/path :the xyz.tonk.site/path :as text)
+(concept :site/anchor :the xyz.tonk.site/anchor :as text)
+(concept :note/title :the demo.note/title :as text)
+(concept :page/note :the demo.page/note :as entity)
+(rule (deduce (?site :page/note ?note)) (?site :site/entity ?note :in :session))
+(concept :note-view/ui :the demo.page.note.view/ui :as {:html any})
+(view/html (?site :note-view/ui [:p ?title " / " ?anchor])
+  (?site :page/note ?note)
+  (?site :site/anchor ?anchor :in :session)
+  (?note :note/title ?title))
+(assert (site:render :site/entity id:note/one :in :session))
+(assert (id:index :route/path "/index" :route/concept :demo.page/note))
+(assert (id:fallback :route/path "/notes/{*rest}" :route/concept :demo.page/missing))
+(assert (id:notes :route/path "/notes/{entity}" :route/concept :demo.page/note))
+(assert (id:note/one :note/title "One"))
+(assert (id:note/two :note/title "Two"))
+"#;
+    let host = holding(&[(None, text)]).await;
+    let stack = host.primary();
+    let before = stack.primary().revision();
+    let index = host.visit("/index").await.unwrap();
+    assert_eq!(index.render().await.unwrap(), "");
+    let path = "/notes/id%3Anote%2Fone?show=true#here";
+    let visit = host.visit(path).await.unwrap();
+    assert_eq!(visit.render().await.unwrap(), "<p>One / here</p>");
+    assert_eq!(visit.outline().await.unwrap().route, path);
+    let next = host.visit("/notes/id:note%2Ftwo").await.unwrap();
+    assert_eq!(next.render().await.unwrap(), "<p>Two / </p>");
+    assert_eq!(visit.render().await.unwrap(), "<p>One / here</p>");
+    assert!(
+        host.rows(None, "(select (?s :site/path ?path :in :session))")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(before, stack.primary().revision());
+    assert!(
+        matches!(host.visit("/absent").await, Err(RenderError::NoRoute(path)) if path == "/absent")
+    );
+}
+
+/// A route draws its content by a display that names the branch the page is on.
+/// It is read with what the visit put there, the slash of a capture included.
+#[dialog_common::test]
+async fn it_reads_the_visit_in_a_display_that_names_its_branch() {
+    let text = r#"
+(concept :route/path :the xyz.tonk.route/path :as text)
+(concept :route/concept :the xyz.tonk.route/concept :as entity)
+(concept :site/rest :the xyz.tonk.site/rest :as text)
+(concept :site/repo :the xyz.tonk.site/repo :as text)
+(concept :site/branch :the xyz.tonk.site/branch :as text)
+(concept :page/outer :the demo.page/outer :as text)
+(concept :page/inner :the demo.page/inner :as text)
+(concept :outer-view/ui :the demo.page.outer.view/ui :as {:html any})
+(view/html (?site :outer-view/ui ?view)
+  (?site :site/repo ?repo :in :session)
+  (?site :site/branch ?branch :in :session)
+  (?view = [:tonk-display {:with [?branch "@" ?repo] :entity ?site :model :demo.page/inner}]))
+(concept :inner-view/ui :the demo.page.inner.view/ui :as {:html any})
+(view/html (?site :inner-view/ui [:p ?rest])
+  (?site :site/rest ?rest :in :session))
+(assert (id:files :route/path "/files/{*rest}" :route/concept :demo.page/outer))
+"#;
+    let host = holding(&[(None, text)]).await;
+    for (path, shown) in [
+        ("/files/a/b%20c", "<p>a/b c</p>"),
+        ("/files/a%2Fb/", "<p>a/b</p>"),
+        // No text once it is decoded.
+        ("/files/a%FF", "<p>a%FF</p>"),
+    ] {
+        let page = host.visit(path).await.unwrap().render().await.unwrap();
+        assert!(page.contains(shown), "{path}: {page}");
+    }
+}

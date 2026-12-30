@@ -12,6 +12,7 @@ fn block(label: &str, rows: &[&str]) -> Match {
     let row = |row: &&str| Row {
         text: row.to_string(),
         transient: false,
+        sends: Vec::new(),
     };
     Match {
         form: 0,

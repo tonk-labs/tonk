@@ -2,7 +2,7 @@
 //! artifacts.
 
 use anyhow::Result;
-use tonk_cli::transfer::{self, Destination};
+use tonk_cli::transfer::{self, Destination, TransferError};
 
 use crate::common::{ATTRIBUTE_DECL, TestSite};
 
@@ -95,5 +95,39 @@ async fn it_exports_to_stdout_destination() -> Result<()> {
     test.eval_inline(ATTRIBUTE_DECL).await?;
     let bytes = transfer::export(&test.site, Destination::Stdout).await?;
     assert!(bytes > 0, "stdout export wrote nothing");
+    Ok(())
+}
+
+/// A file that defines a field as 0.5 did is refused before anything of it is
+/// written. One of a space that was converted has such rows too, and is taken.
+#[dialog_common::test]
+async fn it_imports_no_unconverted_export_of_0_5() -> Result<()> {
+    let test = TestSite::new().await?;
+    let field = "the:1ZfMCHYrHP1bYBS5y5VFdekM9hxhH4ZzXiGJ4cKxgXB";
+    let rows = format!(
+        "the,of,as,is,cause\n\
+         db.attribute/id,{field},text,xyz.tonk.agent-connection/status,\n\
+         db.attribute/pick,{field},entity,last:,\n"
+    );
+    let path = test.parent.join("from-0.5.csv");
+    tokio::fs::write(&path, &rows).await?;
+    let before = test.tree_root().await?;
+    let refused = transfer::import(&test.site, &path).await;
+    assert!(
+        matches!(refused, Err(TransferError::EarlierRelease)),
+        "{refused:?}"
+    );
+    let planned = transfer::plan_import(&path).await;
+    assert!(
+        matches!(planned, Err(TransferError::EarlierRelease)),
+        "{planned:?}"
+    );
+    assert_eq!(test.tree_root().await?, before);
+
+    let converted = rows + "xyz.tonk.migration/ran,tonk:migration,text,0.6,\n";
+    tokio::fs::write(&path, converted).await?;
+    transfer::import(&test.site, &path).await?;
+    assert_ne!(test.tree_root().await?, before);
+    test.site.branch().await?;
     Ok(())
 }

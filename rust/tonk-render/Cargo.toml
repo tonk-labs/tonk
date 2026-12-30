@@ -9,6 +9,11 @@ edition.workspace = true
 [dependencies]
 async-trait = { workspace = true }
 dialog-corpus = { workspace = true }
+dialog-effects.workspace = true
+dialog-query.workspace = true
+tonk-router.workspace = true
+tonk-schema.workspace = true
+urlencoding.workspace = true
 dialog-html = { workspace = true, features = ["wire"] }
 dialog-notation = { workspace = true, features = ["repository"] }
 dialog-repository = { workspace = true }

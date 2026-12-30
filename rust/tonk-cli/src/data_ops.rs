@@ -347,6 +347,7 @@ pub async fn assert_op(
             }
             entity.to_string()
         }
+        None if shape.command => return send(site, shape, &pairs, write, parsed.json).await,
         None => shape.mint(&pairs)?,
     };
     let doc = shape.assert(&entity, &pairs)?;
@@ -371,6 +372,25 @@ pub async fn assert_op(
         sync,
     )
     .await
+}
+
+/// Send the command `shape` with `pairs`. It leaves no instance to read back:
+/// what it did is what the rules that act on it wrote.
+async fn send(
+    site: &TonkSite,
+    shape: &Shape,
+    pairs: &[(String, String)],
+    write: WriteOptions,
+    json: bool,
+) -> Result<String, DataOpError> {
+    let doc = shape.send(pairs)?;
+    if write.notation {
+        return Ok(doc);
+    }
+    let (outcome, sync) =
+        auto_sync::run_eval_with_report(site, Source::Inline(doc), write.eval(), write.sync())
+            .await?;
+    receipt::sent(&shape.name, write, json, outcome, sync)
 }
 
 /// Retract one field, or the whole instance, from `entity`. A

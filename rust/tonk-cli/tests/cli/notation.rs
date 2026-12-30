@@ -86,6 +86,26 @@ mod when_evaluating_a_document {
     }
 
     /// A dry run says what it would write, and writes nothing.
+    /// A command that nothing in the space acts on is accepted and does
+    /// nothing, so the answer names it.
+    #[dialog_common::test]
+    async fn it_says_which_commands_nothing_acted_on() -> Result<()> {
+        let test = TestSite::new().await?;
+        let declared = r#"(concept :light/on :the app.light/on :as boolean)
+(concept :light/switch :the app.light/switch :as {:lamp entity})
+(concept :light/break :the app.light/break :as {:lamp entity})
+(rule (assert (?lamp :light/on true))
+  (_ :light/switch! {:lamp ?lamp}))"#;
+        test.eval_inline(declared).await?;
+        let sent = "(:light/switch! {:lamp lamp:1})\n(:light/break! {:lamp lamp:1})";
+        let outcome = test.eval_inline(sent).await?;
+        assert_eq!(outcome.unheard, ["app.light/break"]);
+        let lit = test.eval_inline("(select (?lamp :light/on true))").await?;
+        assert!(lit.stdout.contains("lamp:1"), "{}", lit.stdout);
+        assert!(lit.unheard.is_empty());
+        Ok(())
+    }
+
     #[dialog_common::test]
     async fn it_does_not_commit_a_dry_run() -> Result<()> {
         let test = tasks(r#"(assert (task:real :task/title "Real task"))"#).await?;

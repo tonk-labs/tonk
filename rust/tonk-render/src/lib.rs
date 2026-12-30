@@ -12,6 +12,8 @@ mod draw;
 mod outline;
 mod route;
 mod tree;
+mod visit;
+pub use visit::Visit;
 
 use std::collections::BTreeMap;
 
@@ -30,6 +32,9 @@ pub use route::RenderRoute;
 /// Why a page is not drawn.
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
+    /// The branch declares no route for this path.
+    #[error("no route matched `{0}`")]
+    NoRoute(String),
     /// The route is not one.
     #[error("{0}")]
     Route(String),

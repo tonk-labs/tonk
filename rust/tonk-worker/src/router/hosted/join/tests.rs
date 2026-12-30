@@ -356,15 +356,21 @@ async fn a_guest_redeems_a_passlink_without_an_account() {
         assert_eq!(receipt["access"], if writable { "write" } else { "read" });
         let stored = serde_json::to_vec(&guest).unwrap();
         let guest: GuestGrant = serde_json::from_slice(&stored).unwrap();
-        let note = "guest-note!:\n  this: urn:guest:shared\n  title: \"shared note\"\n";
+        let note = "(assert (urn:guest:shared :guest-note/title \"shared note\"))";
         if writable {
-            guest.run(true, "attribute!: &guest-title\n  description: Title\n  the: \"guest.test/title\"\n  as: text\nconcept!: &guest-note\n  description: Note\n  with:\n    title: guest-title\n").await.unwrap();
+            guest
+                .run(
+                    true,
+                    "(concept :guest-note/title :the guest.test/title :as text)",
+                )
+                .await
+                .unwrap();
             guest.run(true, note).await.unwrap();
         } else {
             assert!(guest.run(true, note).await.is_err());
         }
         let found = guest
-            .run(false, "guest-note:\n  title: ?title\n")
+            .run(false, "(select (?note :guest-note/title ?title))")
             .await
             .unwrap();
         assert!(found["matches_after"].to_string().contains("shared note"));
@@ -374,7 +380,7 @@ async fn a_guest_redeems_a_passlink_without_an_account() {
         let pull = peer.call(post("sync/pull", "")).await;
         assert!(pull.status().is_success(), "guest pull: {}", pull.status());
         let doc = format!(
-            "attribute!: &guest-{}\n  description: Guest test\n  the: \"guest.test/{}\"\n  as: text",
+            "(concept :guest-test/{} :the guest.test/{} :as text)",
             if writable { "one" } else { "two" },
             if writable { "one" } else { "two" }
         );

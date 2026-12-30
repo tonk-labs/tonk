@@ -84,6 +84,15 @@ pub enum ShapeError {
         /// The member with no claim.
         field: String,
     },
+    /// No rule concludes the concept, and none acts on it as a command.
+    #[error(
+        "no rule of this space concludes {concept}, or acts on it as a command; \
+         one that Tonk itself acts on is sent with `tonk eval`, as (:{concept}! {{…}})"
+    )]
+    Unmade {
+        /// The concept.
+        concept: String,
+    },
     /// Every field is given, and a new one would still be none.
     #[error(
         "a rule asks more of {concept} than its fields: a new one is written with `tonk eval`, \
@@ -158,6 +167,10 @@ pub struct Shape {
     pub alone: Option<Type>,
     /// Whether every rule that concludes it asks for more than its fields.
     pub conditional: bool,
+    /// Whether a rule concludes it.
+    pub made: bool,
+    /// Whether it is a command: no rule concludes it, and one acts on it.
+    pub command: bool,
 }
 
 /// `kind` as notation writes it.
@@ -222,13 +235,16 @@ impl Shape {
             fields: Vec::new(),
             alone: None,
             conditional: false,
+            made: false,
+            command: false,
         };
         let Type::Record(members) = &claim.value else {
             shape.alone = Some(claim.value.clone());
             return shape;
         };
         let by: Vec<&Concluded> = rules.iter().filter(|rule| rule.the == claim.the).collect();
-        shape.conditional = !by.is_empty() && by.iter().all(|rule| rule.conditions);
+        shape.made = !by.is_empty();
+        shape.conditional = shape.made && by.iter().all(|rule| rule.conditions);
         let own = |name: &str| format!("{}/{name}", claim.the.replacen('/', ".", 1));
         // A record beside it is another concept, and no field.
         let plain = |claim: &&Claim| !matches!(claim.value, Type::Record(_));
@@ -384,6 +400,16 @@ impl Shape {
             text += &format!(" {} {value}", field.relation(self)?);
         }
         Ok(text + "))\n")
+    }
+
+    /// The command with `pairs`, sent.
+    pub fn send(&self, pairs: &[(String, String)]) -> Result<String, ShapeError> {
+        let said = self.said(pairs)?;
+        let members = said
+            .iter()
+            .map(|(field, value)| format!(":{} {value}", field.name));
+        let members: Vec<String> = members.collect();
+        Ok(format!("(:{}! {{{}}})\n", self.name, members.join(" ")))
     }
 
     /// The entity a new one is given: the same for the same values, so that
@@ -575,6 +601,11 @@ impl Field {
     /// there may be many.
     fn relation(&self, of: &Shape) -> Result<String, ShapeError> {
         let Some(claim) = &self.claim else {
+            if !of.made {
+                return Err(ShapeError::Unmade {
+                    concept: of.name.clone(),
+                });
+            }
             return Err(ShapeError::Concluded {
                 concept: of.name.clone(),
                 field: self.name.clone(),

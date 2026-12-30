@@ -278,6 +278,98 @@ async fn it_previews_what_a_document_would_leave_and_writes_nothing() {
     assert!(still.iter().all(|block| block.results.is_empty()));
 }
 
+/// What a write takes the place of, or takes, is said beside it: of a preview
+/// and of a commit alike.
+#[dialog_common::test]
+async fn it_says_what_a_write_takes_the_place_of() {
+    let (stack, env) = holding(&format!(
+        "{TODO}
+(concept :todo/tag :the app.todo/tag :as text)"
+    ))
+    .await;
+    let milk = r#"(todo:1 :todo/title "Milk")"#;
+    let tag = r#"(todo:1 :todo/tag* "cold")"#;
+    run(&stack, &format!("(assert {milk}) (assert {tag})"), &env)
+        .await
+        .unwrap();
+    // A relation the document declares holds nothing yet, and hides nothing
+    // of the others.
+    let text = r#"(concept :todo/done :the app.todo/done :as boolean)
+(assert (todo:1 :todo/title "Oat milk" :todo/done true))
+(assert (todo:1 :todo/tag* "dry"))
+(retract (todo:1 :todo/tag* "cold"))
+(assert (todo:2 :todo/title "Eggs"))"#;
+    let expected = [vec![], vec![milk], vec![], vec![tag], vec![]];
+    let before = |blocks: &[Match]| -> Vec<Vec<String>> {
+        let blocks = blocks.iter();
+        blocks
+            .map(|block| block.results.iter().map(|row| row.text.clone()).collect())
+            .collect()
+    };
+    let document = Document::check(&stack, text, &env).await.unwrap();
+    let would = document.preview(&stack, &env).await.unwrap();
+    assert_eq!(before(&would.before), expected);
+    let done = run(&stack, text, &env).await.unwrap();
+    assert_eq!(before(&done.before), expected);
+}
+
+/// A command is said as it reaches whoever runs it: a space gives a relation
+/// what name it likes, one that says something else too, and a syntax of its
+/// own that sends another record than the one it is called with.
+#[dialog_common::test]
+async fn it_says_what_a_command_sends() {
+    let text = r#"(concept :todo/rename :the app.todo/remove :as {:title text :size integer})
+(deduce {:when #{(?f :syntax-form `(app/tidy ?title))}
+         :assert #{(?f :syntax-expansion* `(:todo/rename! {:title "All" :size 1}))}})"#;
+    let (stack, env) = holding(text).await;
+    let document = Document::check(&stack, r#"(app/tidy "Milk")"#, &env)
+        .await
+        .unwrap();
+    let would = document.preview(&stack, &env).await.unwrap();
+    let row = &would.blocks[0].results[0];
+    assert!(row.transient);
+    let [sends] = &row.sends[..] else {
+        panic!("one is sent: {row:?}");
+    };
+    assert_eq!(sends.relation, "app.todo/remove");
+    let record = serde_json::json!({ "title": "All", "size": 1 });
+    assert_eq!(serde_json::Value::from(sends.record.clone()), record);
+
+    // Two are said as two, whichever form sends them.
+    let text = r#"(assert (todo:c :todo/rename! {:title "Milk" :size 2} :todo/drop! {:id 1}))"#;
+    let text = format!("(concept :todo/drop :the app.todo/drop :as {{:id integer}})\n{text}");
+    let document = Document::check(&stack, &text, &env).await.unwrap();
+    let would = document.preview(&stack, &env).await.unwrap();
+    let sends = would.blocks[1].results[0].sends.iter();
+    let sends: Vec<_> = sends.map(|sends| &*sends.relation).collect();
+    assert_eq!(sends, ["app.todo/remove", "app.todo/drop"]);
+}
+
+/// Whatever value a retraction finds is said, and what a syntax of the
+/// space's own writes as the facts it comes to.
+#[dialog_common::test]
+async fn it_says_each_fact_a_form_leaves_unsaid() {
+    let text = r#"(deduce {:when #{(?f :syntax-form `(app/name ?of ?title))}
+         :assert #{(?f :syntax-expansion* `(assert (?of :todo/title "Bread")))}})"#;
+    let (stack, env) = holding(&format!("{TODO}\n{text}")).await;
+    let text = r#"(assert (todo:1 :todo/title "Milk"))"#;
+    run(&stack, text, &env).await.unwrap();
+    let retract = "(retract (todo:1 :todo/title _))";
+    let milk = r#"(todo:1 :todo/title "Milk")"#;
+    let document = Document::check(&stack, retract, &env).await.unwrap();
+    let would = document.preview(&stack, &env).await.unwrap();
+    assert_eq!(rows(&would.before)[0].1, [milk]);
+    let took = run(&stack, retract, &env).await.unwrap();
+    assert_eq!(rows(&took.before)[0].1, [milk]);
+    assert_eq!(rows(&took.after)[0].1, [""; 0]);
+
+    let made = run(&stack, r#"(app/name todo:3 "Eggs")"#, &env).await;
+    assert_eq!(
+        rows(&made.unwrap().after)[0].1,
+        [r#"(todo:3 :app.todo/title "Bread")"#]
+    );
+}
+
 /// Another writer moved the branch between the check and the commit: what it
 /// declared holds, and nothing of either is lost.
 #[dialog_common::test]
@@ -649,6 +741,18 @@ async fn it_draws_a_view_as_the_branch_changes() {
     assert!(matches!(anew.ops[0], WireOp::Begin { .. }), "{anew:?}");
     let said = serde_json::to_string(&anew).unwrap();
     assert!(!said.contains("button") && said.contains("Milk"), "{said}");
+}
+
+/// A record is told of as it was written, its fields in their order.
+#[dialog_common::test]
+async fn it_tells_a_record_as_it_was_written() {
+    let card = "(concept :app/card :the app.demo/card :as {:name text :age integer})";
+    let (stack, env) = holding(card).await;
+    let fact = r#"(id:a :app/card {:name "Ann" :age 1})"#;
+    let text = format!("(assert {fact})");
+    let document = Document::check(&stack, &text, &env).await.unwrap();
+    let preview = document.preview(&stack, &env).await.unwrap();
+    assert_eq!(preview.blocks[0].results[0].text, fact);
 }
 
 /// A name that is none asks nothing of the branch.
