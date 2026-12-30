@@ -1,6 +1,6 @@
 //! Documents run on a branch, as a cell runs them.
 
-use dialog_corpus::Changes;
+use dialog_corpus::{Changes, Entity};
 use dialog_notation::apply::{Did, Writer};
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
 use dialog_repository::{Stack, StackEnv};
@@ -36,7 +36,9 @@ async fn run(
     env: &(impl Writer + StackEnv),
 ) -> Result<Committed, Failed> {
     let document = Document::check(stack, text, env).await?;
-    document.commit(stack, Changes::new(), |_, _| false, env).await
+    document
+        .commit(stack, Changes::new(), |_, _| false, env)
+        .await
 }
 
 fn rows(blocks: &[Match]) -> Vec<(&str, Vec<&str>)> {
