@@ -12,7 +12,7 @@
 //! one order; the answer says how far the page has to be to have seen it.
 
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use ::axum::Json;
 use ::axum::body::Bytes;
@@ -30,6 +30,8 @@ use futures_util::future::{Either, select};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use tokio::sync::oneshot;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonk_document::{Ask, Document, Frame, View};
 use tonk_handler_macros::wasm_compat;
@@ -132,16 +134,32 @@ struct Found {
     kept: Arc<tokio::sync::Mutex<Kept>>,
 }
 
-/// Each kept view, by the drawings its page may hold.
-static KEPT: LazyLock<Mutex<HashMap<u64, Found>>> = LazyLock::new(Default::default);
+/// Do `with` the kept views, each by the drawings its page may hold.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn known<T>(with: impl FnOnce(&mut HashMap<u64, Found>) -> T) -> T {
+    use std::sync::LazyLock;
+    static KEPT: LazyLock<Mutex<HashMap<u64, Found>>> = LazyLock::new(Default::default);
+    with(&mut KEPT.lock())
+}
+
+/// Do `with` the kept views, each by the drawings its page may hold. A
+/// service worker is one thread, and a branch's stack stays on it.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn known<T>(with: impl FnOnce(&mut HashMap<u64, Found>) -> T) -> T {
+    thread_local! {
+        static KEPT: Mutex<HashMap<u64, Found>> = Mutex::default();
+    }
+    KEPT.with(|kept| with(&mut kept.lock()))
+}
 
 impl Found {
     /// Send `frame` of the view, locked as `kept`: its drawing is known here
     /// before the page can answer to it.
     fn send(&self, kept: &Kept, frame: &Frame) {
         if let Some((nonce, _)) = kept.view.stands() {
-            let mut known = KEPT.lock();
-            known.entry(nonce).or_insert_with(|| self.clone());
+            known(|views| {
+                views.entry(nonce).or_insert_with(|| self.clone());
+            });
         }
         kept.send(frame);
     }
@@ -153,8 +171,7 @@ struct Streamed(Found);
 impl Drop for Streamed {
     fn drop(&mut self) {
         let kept = &self.0.kept;
-        KEPT.lock()
-            .retain(|_, found| !Arc::ptr_eq(&found.kept, kept));
+        known(|views| views.retain(|_, found| !Arc::ptr_eq(&found.kept, kept)));
     }
 }
 
@@ -340,7 +357,7 @@ pub async fn fired(
     if let (QueryTarget::Profile { .. }, Some(client)) = (&target, &client) {
         super::transact::refuse_sealed(&state, client).await?;
     }
-    let found = KEPT.lock().get(&request.nonce).cloned();
+    let found = known(|views| views.get(&request.nonce).cloned());
     let Some(found) = found.filter(|found| found.target == target) else {
         return Err(TonkWorkerError::NotFound(
             "the view is not kept here any more".into(),
