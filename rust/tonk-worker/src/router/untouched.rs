@@ -274,8 +274,15 @@ async fn it_updates_the_library_of_a_space_it_moved() {
     let main = session.handle();
     library::convert(main.of());
 
+    let earlier = stored_of(&service.address, &key).await;
     let updated = upgrade_seed(&tonk, &key).await;
     assert!(!updated.expect("the move brought this library"));
+    // With no edit after it, the move is what the next sync pushes, also for
+    // a space followed at its server, which no sweep looks at.
+    assert!(tonk.sync_queue.is_dirty(&key));
+    tonk.sync_queue.watched(&key);
+    drain_sync(&state).await;
+    assert_ne!(stored_of(&service.address, &key).await, earlier);
     assert!(!main.needs_migration(&tonk.operator).await.unwrap());
     let installed = async || installs::installed(main, &tonk.operator).await.unwrap();
     let [moved] = <[_; 1]>::try_from(installed().await).expect("one library");

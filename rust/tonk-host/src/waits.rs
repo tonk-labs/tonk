@@ -49,8 +49,8 @@ pub const EARLIER_RELEASE: Waits = Waits {
     icon: "box-archive",
     title: "Written by an earlier version of Tonk",
     message: "This is a trial of the next version. It has changed nothing here, and shows \
-              nothing until the space is converted. That is for good, for everyone it is shared \
-              with, so try it on a copy first.",
+              nothing until the space is converted. That is for good, and once it is sent, for \
+              everyone it is shared with. Try it on a copy first.",
     choices: &[("Convert this space", Some(Move::Convert))],
 };
 

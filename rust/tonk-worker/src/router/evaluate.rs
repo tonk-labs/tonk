@@ -392,8 +392,7 @@ async fn evaluate_on_branch<'a>(
     // reactor's commit, so the once-per-process move of a branch an
     // earlier release wrote runs here: a commit into the earlier layout
     // is refused.
-    tonk_branch
-        .migrate_once(env)
+    super::query::move_once(tonk_state, tonk_branch)
         .await
         .map_err(super::transact::reactor_to_error)?;
     let session = tonk_branch
@@ -408,7 +407,7 @@ async fn evaluate_on_branch<'a>(
             return Ok(false);
         }
         session.state.retry_migration();
-        let moved = tonk_branch.migrate_once(env).await;
+        let moved = super::query::move_once(tonk_state, tonk_branch).await;
         moved.map_err(super::transact::reactor_to_error)?;
         Ok::<_, TonkWorkerError>(true)
     };

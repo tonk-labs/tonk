@@ -29,7 +29,7 @@ pub fn refusal() -> String {
     };
     format!(
         "an earlier tonk wrote this, and this build is a trial that would convert it for good, \
-         for everyone it is shared with. Nothing was changed. {how} to convert it, on a copy first"
+         and for everyone it is shared with once it is pushed. Nothing was changed. {how} to convert it, on a copy first"
     )
 }
 

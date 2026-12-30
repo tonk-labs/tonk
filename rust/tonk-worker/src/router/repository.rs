@@ -4618,13 +4618,8 @@ pub(crate) async fn upgrade_seed(tonk: &TonkState, key: &str) -> Result<bool, Re
     // process, as every read and commit through the reactor does. Its record
     // of what is installed is read after that, for the move changes it.
     let (key, _) = content_session(tonk, key).await?;
-    if let Err(error) = tonk
-        .reactor
-        .repository(&key)
-        .branch(CONTENT_BRANCH)
-        .migrate_once(&tonk.operator)
-        .await
-    {
+    let content = tonk.reactor.repository(&key).branch(CONTENT_BRANCH);
+    if let Err(error) = super::query::move_once(tonk, content).await {
         log!("seed upgrade: migrating '{key}' failed: {error}");
     }
     let Some((key, session, current)) = installed_seed(tonk, &key).await? else {
@@ -4900,9 +4895,11 @@ pub(super) async fn install_fresh_from(
     // The install commits through the session's handle, not the reactor's
     // commit, so the once-per-process move of a branch an earlier release
     // wrote runs here.
-    reference.migrate_once(&tonk.operator).await.map_err(|e| {
-        RepositoryError::Internal(format!("migrate '{key}' branch '{branch}': {e}"))
-    })?;
+    super::query::move_once(tonk, reference)
+        .await
+        .map_err(|e| {
+            RepositoryError::Internal(format!("migrate '{key}' branch '{branch}': {e}"))
+        })?;
     let session = reference
         .acquire(&tonk.operator)
         .await
@@ -6962,9 +6959,11 @@ async fn reconcile_prepared_profile_library(
     // commit, so a branch an earlier release wrote is moved here. The move
     // puts the library in and records it, so it comes before what asks which
     // one is installed.
-    branch.migrate_once(&tonk.operator).await.map_err(|error| {
-        RepositoryError::Internal(format!("migrate the profile's branch: {error}"))
-    })?;
+    super::query::move_once(tonk, branch)
+        .await
+        .map_err(|error| {
+            RepositoryError::Internal(format!("migrate the profile's branch: {error}"))
+        })?;
     let session = branch.acquire(&tonk.operator).await.map_err(|error| {
         RepositoryError::Internal(format!("open profile branch for reconciliation: {error}"))
     })?;

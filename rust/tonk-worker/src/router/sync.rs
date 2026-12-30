@@ -1999,7 +1999,7 @@ impl SyncQueue {
     }
 
     /// The watch of `repo` is running: the sweep leaves `repo` to it.
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn watched(&self, repo: &str) {
         if let Ok(mut watching) = self.watching.lock() {
             watching.insert(repo.to_owned(), true);
