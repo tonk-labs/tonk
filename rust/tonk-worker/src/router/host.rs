@@ -53,6 +53,14 @@ use crate::TonkWorkerError;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ClientId(pub String);
 
+/// On a request of a page that is tonk's own, and not one a space draws.
+///
+/// Only the browser's service worker puts it there, which knows whose page
+/// asks. A program that relays requests (the agent peer, the hosted server)
+/// can't tell, so what needs it is refused there by default.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OwnPage;
+
 /// Binding that records which repository and branch an iframe is
 /// bound to. Populated on the iframe's initial navigation fetch;
 /// looked up when `on_message` receives a `hello` from the same

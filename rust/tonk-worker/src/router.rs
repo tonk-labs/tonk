@@ -201,6 +201,7 @@ pub mod bridge;
 pub use bridge::BridgeRegistry;
 
 mod host;
+pub(crate) use host::OwnPage;
 pub use host::{ClientId, ViewBinding, ViewBindings};
 
 mod blob;

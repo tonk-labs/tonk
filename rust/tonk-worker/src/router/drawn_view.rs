@@ -718,7 +718,8 @@ mod tests {
 
     /// A space an earlier release laid out is left as it is, says so on its
     /// page and to who writes, each time, and is drawn once its person asked
-    /// for it. A page of the space may not ask.
+    /// for it. Nobody else may ask: a page of the space, by whichever program its
+    /// requests are relayed, is refused.
     #[dialog_common::test]
     async fn it_draws_a_space_of_an_earlier_release_once_its_person_asks() {
         let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
@@ -754,20 +755,20 @@ mod tests {
         }
 
         let at = format!("{}/move/convert", host.at);
-        let guest = ViewBinding {
-            repo: repo.clone(),
-            branch: "main".to_owned(),
-        };
-        let bindings = host.state.read().await.view_bindings.clone();
-        bindings
-            .write()
-            .await
-            .insert(ClientId("guest".into()), guest);
-        let answer = host.post(&at, "", Some("guest")).await;
-        assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+        for client in [
+            None,
+            Some("guest"),
+            Some("agent-peer-view-1"),
+            Some("mcp-1"),
+        ] {
+            let answer = host.post(&at, "", client).await;
+            assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+        }
         assert_eq!(stands().await, before, "nothing was changed");
 
-        let answer = host.post(&at, "", Some("page")).await;
+        let mut request = Request::post(&at).body(Body::empty()).unwrap();
+        request.extensions_mut().insert(crate::router::OwnPage);
+        let answer = host.app.clone().oneshot(request).await.unwrap();
         assert_eq!(answer.status(), StatusCode::NO_CONTENT);
         assert_eq!(value(&page.drawn().await), Some("Milk"));
         assert!(!stands().await.0);
