@@ -8,7 +8,7 @@ mod held;
 
 use std::collections::BTreeSet;
 
-use held::{holding, library};
+use held::holding;
 use tonk_document::drawing::{Shown, State};
 use tonk_render::{Host, RenderRoute, render};
 
@@ -22,6 +22,18 @@ const TOOLS: &[&str] = &[
 
 fn space() -> Vec<&'static str> {
     [tonk_library::SPACE, TOOLS].concat()
+}
+
+/// The documents `files` of tonk's library, with what they include, and
+/// `text` after them.
+async fn library(files: &[&str], text: &str) -> String {
+    let files = files.iter().map(|file| tonk_library::document(file));
+    let mut whole: Vec<&str> = files.map(|file| file.expect("it is bundled")).collect();
+    whole.push(text);
+    let whole = whole.join("\n");
+    let root = tonk_library::root();
+    let included = tonk_library::include(&whole, &root, &tonk_library::Bundled).await;
+    included.expect("what it includes is bundled").text
 }
 
 /// Where a tab is, as the worker writes it.

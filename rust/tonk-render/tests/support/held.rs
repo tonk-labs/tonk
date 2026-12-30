@@ -34,18 +34,6 @@ pub async fn holding(places: &[(Option<&str>, &str)]) -> Held<impl Reader + Stac
     Held { places: held, env }
 }
 
-/// The documents `files` of tonk's library, with what they include, and
-/// `text` after them.
-pub async fn library(files: &[&str], text: &str) -> String {
-    let files = files.iter().map(|file| tonk_library::document(file));
-    let mut whole: Vec<&str> = files.map(|file| file.expect("it is bundled")).collect();
-    whole.push(text);
-    let whole = whole.join("\n");
-    let root = tonk_library::root();
-    let included = tonk_library::include(&whole, &root, &tonk_library::Bundled).await;
-    included.expect("what it includes is bundled").text
-}
-
 async fn run<E: Reader + StackEnv>(stack: &Stack, text: &str, env: &E) {
     let document = Document::check(stack, text, env).await;
     let document = document.expect("the document is sound");
@@ -54,12 +42,6 @@ async fn run<E: Reader + StackEnv>(stack: &Stack, text: &str, env: &E) {
 }
 
 impl<E: Reader + StackEnv> Held<E> {
-    /// Write `text` on the page's own branch.
-    #[allow(dead_code)]
-    pub async fn write(&self, text: &str) {
-        run(&self.places[&None], text, &self.env).await;
-    }
-
     fn stack(&self, place: Option<&str>) -> Result<&Stack, RenderError> {
         let stack = self.places.get(&place.map(String::from));
         stack.ok_or_else(|| RenderError::Elsewhere(place.unwrap_or("the page").into()))
