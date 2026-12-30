@@ -35,10 +35,14 @@ async fn it_refuses_an_include_it_cannot_read_and_stores_nothing() -> Result<()>
     let before = test.tree_root().await?;
     let path = test.parent.join("note.clj");
     std::fs::write(&path, NOTE)?;
+    // Named in full it is refused as well, though the file is there.
+    let full = url::Url::from_file_path(&path).expect("a full path");
+    let full = NOTE.replace("./body.md", full.as_str());
     let inline = "only a document in a file can include one";
     for (source, why) in [
         (Source::File(path), "cannot include `./body.md`"),
         (Source::Inline(NOTE.into()), inline),
+        (Source::Inline(full), inline),
     ] {
         let error = eval::run_against_site(&test.site, source, eval::Options::default())
             .await

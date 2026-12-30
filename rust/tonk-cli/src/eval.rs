@@ -75,7 +75,10 @@ impl Source {
     /// The document with what it includes put in.
     async fn included(&self) -> Result<Result<Included, Unread>, EvalError> {
         let text = self.read().await?;
-        let included = include(&text, &self.location()?, &Beside).await;
+        let beside = Beside {
+            file: matches!(self, Source::File(_)),
+        };
+        let included = include(&text, &self.location()?, &beside).await;
         Ok(included.map_err(|missing| Unread::missing(&self.label(), &missing)))
     }
 
@@ -105,20 +108,23 @@ impl Source {
 const NOWHERE: &str = "nowhere:///";
 
 /// Reads what a document includes: the files of this machine for a file, and
-/// those of the library for a document of the library.
-struct Beside;
+/// those of the library for a document of the library. One given as text may
+/// be anybody's, so it reads no file, whatever it names.
+struct Beside {
+    file: bool,
+}
 
 impl Load for Beside {
     async fn load(&self, uri: &Url) -> Result<Vec<u8>, String> {
         match uri.scheme() {
-            "file" => {
+            "file" if self.file => {
                 let path = uri.to_file_path();
                 let path = path.map_err(|()| "it is no path of this machine".to_string())?;
                 tokio::fs::read(path)
                     .await
                     .map_err(|error| error.to_string())
             }
-            "nowhere" => Err("only a document in a file can include one".into()),
+            "file" | "nowhere" => Err("only a document in a file can include one".into()),
             _ => Bundled.load(uri).await,
         }
     }
