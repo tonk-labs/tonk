@@ -336,7 +336,7 @@ impl View {
             None
         };
         let fired = Fired {
-            binding: binding.ok_or("the page showed something else than what is there now")?,
+            binding: binding.ok_or("it changed in the meantime")?,
             ..fired.clone()
         };
         let command = drawn
