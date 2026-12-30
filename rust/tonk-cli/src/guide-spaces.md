@@ -47,8 +47,8 @@ kept in the space, and not the label in the account directory.
 
 <!-- tested-example: rename-space -->
 ```clj
-(concept :tonk/rename-repository :the xyz.tonk/rename-repository :as {:subject entity :name text})
-(:tonk/rename-repository! {:subject urn:example:authorized-space :name "New space name"})
+(concept :tonk/rename-repository :the xyz.tonk/rename-repository :as {:space entity :name text})
+(:tonk/rename-repository! {:space urn:example:authorized-space :name "New space name"})
 ```
 
 In the browser the profile has a command of the same name that takes the space

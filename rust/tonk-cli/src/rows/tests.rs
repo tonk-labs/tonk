@@ -56,7 +56,7 @@ fn todo() -> Shape {
             form => Claim::read(form).ok(),
         })
         .collect();
-    find(&claims, "todo").unwrap().unwrap()
+    find(&claims, &[], "todo").unwrap().unwrap()
 }
 
 /// All that isn't a row is a comment, so a reader of notation takes the
