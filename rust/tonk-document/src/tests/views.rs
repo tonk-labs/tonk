@@ -4,7 +4,7 @@ use dialog_html::wire::WireOp;
 use dialog_html::{Datum, Fired, HtmlNode};
 
 use super::*;
-use crate::{Ask, Frame, Missing, Ops, View};
+use crate::{Ask, Facts, Frame, Lack, Missing, Ops, View};
 
 /// A card of a todo: its title, in a field that renames it and beside a
 /// button that takes the todo's title for a new one.
@@ -71,6 +71,17 @@ fn field(ops: &Ops) -> Option<(u32, Option<String>)> {
     })
 }
 
+fn facts(text: &str, lacks: &[(usize, &str)]) -> Facts {
+    let lacks = lacks.iter().map(|(line, why)| Lack {
+        line: *line,
+        why: (*why).to_owned(),
+    });
+    Facts {
+        text: text.to_owned(),
+        lacks: lacks.collect(),
+    }
+}
+
 fn typed(binding: u32, text: &str) -> Fired {
     Fired {
         binding,
@@ -133,18 +144,200 @@ async fn it_draws_nothing_of_an_entity_with_no_row() {
     assert!(matches!(drawn.ops[..], [WireOp::Begin { .. }]));
 }
 
+/// A view that draws an entity by its card, who it is for, and a state the
+/// worker keeps.
+const DETAIL: &str = r#"(concept :todo/card :the app.todo/card :as {:title text :done boolean :due (option text)})
+(concept :todo/owner :the app.todo/owner :as entity)
+(concept :todo/note :the app.todo/note :as text)
+(concept :todo/open :the app.todo/open :as boolean)
+(concept :todo/tag :the app.todo/tag :as text)
+(concept :todo-view/ui :the app.todo.card.view/ui :as {:html any})
+(view/html (?this :todo-view/ui ?view)
+  (?this :todo/card {:title ?title})
+  (?this :todo/owner ?owner)
+  (?this :todo/note (option ?note))
+  (?this :todo/open true :in :session)
+  (?this :todo/tag* ?tag)
+  (?view = [:p ?title ?owner (option [:i ?note]) [:ul ... (distinct [:li ?tag])]]))"#;
+
+/// What the page is told of why nothing is drawn, after the operations.
+async fn undrawn(view: &mut View, env: &impl dialog_notation::live::Reader) -> Option<Facts> {
+    view.step(false, env).await.expect("it steps");
+    match view.undrawn(env).await.expect("it says") {
+        Some(Frame::Undrawn { undrawn }) => Some(undrawn),
+        None => None,
+        other => panic!("why nothing is drawn: {other:?}"),
+    }
+}
+
+#[dialog_common::test]
+async fn it_says_what_an_entity_that_is_not_drawn_lacks() {
+    let (stack, env) = holding(DETAIL).await;
+    let mut view = View::new(stack.clone(), of("app.todo/card", Some("todo:1")));
+    let nothing = facts(
+        "(todo:1 :todo/card _)\n(todo:1 :todo/open _)\n(todo:1 :todo/owner _)",
+        &[
+            (0, "nothing says `:todo/card` of it"),
+            (1, "nothing says `:todo/open` of it"),
+            (2, "nothing says `:todo/owner` of it"),
+        ],
+    );
+    assert_eq!(undrawn(&mut view, &env).await, Some(nothing));
+    assert_eq!(undrawn(&mut view, &env).await, None, "it is said once");
+
+    let text = r#"(assert (todo:1 :todo/card {:title "Milk" :done false}))
+(assert (todo:1 :todo/open true :in :session))"#;
+    run(&stack, text, &env).await.expect("it lands");
+    let owner = facts(
+        "(todo:1 :todo/card\n  {:done false\n   :title \"Milk\"})\n(todo:1 :todo/open true)\n(todo:1 :todo/owner _)",
+        &[(4, "nothing says `:todo/owner` of it")],
+    );
+    assert_eq!(undrawn(&mut view, &env).await, Some(owner));
+
+    // Neither the note nor a tag is needed.
+    let text = "(assert (todo:1 :todo/owner person:1))";
+    run(&stack, text, &env).await.expect("it lands");
+    let drawn = ops(view.step(false, &env).await.expect("it steps"));
+    assert_eq!(texts(&drawn), ["Milk", "person:1"]);
+    assert_eq!(view.undrawn(&env).await.expect("it says"), None);
+
+    let text = "(retract (todo:1 :todo/owner person:1))";
+    run(&stack, text, &env).await.expect("it lands");
+    let again = undrawn(&mut view, &env).await.expect("nothing is drawn");
+    assert_eq!(again.lacks.len(), 1, "and again once it is drawn no more");
+}
+
+/// What another release or a peer stored under the attribute of a concept
+/// that says something else.
+#[dialog_common::test]
+async fn it_says_what_a_stored_value_is_not() {
+    let (stack, env) = holding(DETAIL).await;
+    let other = r#"(concept :todo/card :the app.todo/card :as {:title integer})
+(assert (todo:1 :todo/card {:title 3}))"#;
+    let (empty, elsewhere) = holding("").await;
+    let says = Document::check(&empty, other, &elsewhere)
+        .await
+        .expect("it reads");
+    let says = says
+        .says(empty.primary(), &elsewhere)
+        .await
+        .expect("it says");
+    let said = says.facts.into_iter();
+    let said = said.filter(|fact| fact.the.to_string() == "app.todo/card");
+    let written = stack.transaction().assert(Stored(said.collect())).commit();
+    let written = written.perform(&env).await.expect("a peer writes it");
+    written.publish().perform(&env).await.expect("it lands");
+
+    let mut view = View::new(stack.clone(), of("app.todo/card", Some("todo:1")));
+    let said = undrawn(&mut view, &env).await.expect("nothing is drawn");
+    let misfit = facts(
+        "(todo:1 :todo/card\n  {:title 3})\n(todo:1 :todo/open _)\n(todo:1 :todo/owner _)",
+        &[
+            (0, "`3` is no text"),
+            (2, "nothing says `:todo/open` of it"),
+            (3, "nothing says `:todo/owner` of it"),
+        ],
+    );
+    assert_eq!(said, misfit);
+}
+
+/// Text that is no entity a document can write, and is put in none.
+#[dialog_common::test]
+async fn it_says_nothing_of_an_entity_no_document_writes() {
+    let (stack, env) = holding(DETAIL).await;
+    let entity = "todo:1)".parse().expect("an entity");
+    let ask = Ask {
+        entity: Some(entity),
+        ..of("app.todo/card", None)
+    };
+    let mut view = View::new(stack, ask);
+    assert_eq!(undrawn(&mut view, &env).await, None);
+}
+
+/// A list, a row an item, each with a list of its own.
+const LIST: &str = r#"(concept :todo/title :the app.todo/title :as text)
+(concept :todo/in :the app.todo/in :as entity)
+(concept :list/title :the app.list/title :as text)
+(concept :list-view/ui :the app.list.title.view/ui :as {:html any})
+(view/html (?this :list-view/ui ?view)
+  (?this :list/title ?name)
+  (?todo :todo/in ?this)
+  (?todo :todo/title ?title)
+  (?view = [:section [:h1 ?name] [:ul ... (distinct [:li [:b ?title] ?todo])]]))
+(assert (list:1 :list/title "Shop"))
+(assert (todo:1 :todo/in list:1))
+(assert (todo:1 :todo/title "Milk"))
+(assert (todo:2 :todo/in list:1))
+(assert (todo:2 :todo/title "Oats"))"#;
+
+#[dialog_common::test]
+async fn it_says_which_entity_each_row_is_of() {
+    let (stack, env) = holding(LIST).await;
+    let mut view = View::new(stack.clone(), of("app.list/title", Some("list:1")));
+    assert!(view.rows().is_empty());
+    let drawn = ops(view.step(false, &env).await.expect("it steps"));
+    let tag = |node: u32| {
+        drawn.ops.iter().find_map(|op| match op {
+            WireOp::Create {
+                id,
+                node: HtmlNode::Element { tag, .. },
+            } if *id == node => Some(tag.clone()),
+            _ => None,
+        })
+    };
+    let rows = view.rows();
+    let said: Vec<_> = rows
+        .iter()
+        .map(|row| (tag(row.node), &*row.entity, &*row.relation))
+        .collect();
+    let li = || Some("li".to_owned());
+    assert_eq!(
+        said,
+        [
+            (Some("section".to_owned()), "list:1", "app.list/title"),
+            (li(), "todo:1", "app.todo/in"),
+            (li(), "todo:2", "app.todo/in"),
+        ]
+    );
+
+    let text = "(retract (todo:1 :todo/in list:1))";
+    run(&stack, text, &env).await.expect("it lands");
+    view.step(false, &env).await.expect("it steps");
+    let left = view.rows().into_iter().map(|row| row.entity);
+    assert_eq!(left.collect::<Vec<_>>(), ["list:1", "todo:2"]);
+}
+
 #[dialog_common::test]
 async fn it_says_what_is_missing_and_draws_the_view_once_it_is_there() {
     let (stack, env) = holding("").await;
-    let absent = |absent| Some(Frame::Absent { absent });
+    let absent = |absent| {
+        Some(Frame::Absent {
+            absent,
+            facts: None,
+        })
+    };
     let mut view = View::new(stack.clone(), of("app.todo/title", Some("todo:1")));
     let told = view.step(false, &env).await.expect("it steps");
     assert_eq!(told, absent(Missing::Model));
 
     run(&stack, TODO, &env).await.expect("it lands");
     let told = view.step(true, &env).await.expect("it steps");
-    assert_eq!(told, absent(Missing::View));
+    let milk = facts(r#"(todo:1 :todo/title "Milk")"#, &[]);
+    let there = |facts| Frame::Absent {
+        absent: Missing::View,
+        facts: Some(facts),
+    };
+    let none = facts(
+        "(todo:1 :todo/title _)",
+        &[(0, "nothing says `:todo/title` of it")],
+    );
+    assert_eq!(told, Some(there(none)));
     assert_eq!(view.step(true, &env).await.expect("it steps"), None);
+    run(&stack, r#"(assert (todo:1 :todo/title "Milk"))"#, &env)
+        .await
+        .expect("it lands");
+    let told = view.step(false, &env).await.expect("it steps");
+    assert_eq!(told, Some(there(milk)), "as the facts change");
 
     run(&stack, CARD, &env).await.expect("it lands");
     let drawn = ops(view.step(true, &env).await.expect("it steps"));
@@ -169,6 +362,7 @@ async fn it_reads_no_notation_in_a_name() {
         let told = view.step(false, &env).await.expect("it steps");
         let absent = Some(Frame::Absent {
             absent: Missing::Model,
+            facts: None,
         });
         assert_eq!(told, absent, "{model}");
     }
@@ -301,7 +495,7 @@ async fn it_draws_each_view_of_the_library() {
             let (domain, name) = model.rsplit_once('.')?;
             Some((format!("{domain}/{name}"), view.to_owned()))
         });
-        let mut drawn = 0;
+        let (mut drawn, mut lacking) = (0, 0);
         for (model, view) in relations {
             let entity = Some("todo:1".parse().expect("an entity"));
             let ask = Ask {
@@ -312,11 +506,20 @@ async fn it_draws_each_view_of_the_library() {
             let mut kept = View::new(stack.clone(), ask);
             let frame = kept.step(false, &env).await.expect("it steps");
             match frame {
-                Some(Frame::Ops(ops)) if ops.from == 0 => drawn += 1,
+                Some(Frame::Ops(ops)) if ops.from == 0 => {
+                    drawn += 1;
+                    let why = kept.undrawn(&env).await.expect("it says why");
+                    if let Some(Frame::Undrawn { undrawn }) = why {
+                        let nothing = |lack: &Lack| lack.why.starts_with("nothing says");
+                        assert!(undrawn.lacks.iter().all(nothing), "{undrawn:?}");
+                        lacking += usize::from(!undrawn.lacks.is_empty());
+                    }
+                }
                 other => undrawn.push(format!("{model} {view}: {other:?}")),
             }
         }
         assert!(drawn > 10, "{drawn}");
+        assert!(lacking > 10, "{lacking}");
     }
     assert!(undrawn.is_empty(), "{}", undrawn.join("\n"));
 }

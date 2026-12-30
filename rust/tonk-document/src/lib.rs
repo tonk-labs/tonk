@@ -8,11 +8,13 @@
 //! on the head it was checked on or not at all.
 
 pub mod drawing;
+mod facts;
 pub mod invoke;
 pub mod names;
 mod policy;
 mod preview;
 mod report;
+mod rows;
 mod view;
 
 use std::collections::BTreeSet;
@@ -32,7 +34,9 @@ use dialog_repository::{
 };
 use futures_util::StreamExt as _;
 
+pub use facts::{Facts, Lack};
 pub use policy::policies;
+pub use rows::Row as DrawnRow;
 pub use tonk_worker_api::{Commits, Match, Place, Range, Row, Said, Sends, Severity};
 pub use view::{Ask, Frame, Missing, Ops, View};
 
