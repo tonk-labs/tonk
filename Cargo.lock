@@ -5012,7 +5012,6 @@ dependencies = [
  "dialog-ucan",
  "dialog-ucan-core",
  "dialog-varsig",
- "hex",
  "ipld-core",
  "reqwest 0.12.28",
  "serde",

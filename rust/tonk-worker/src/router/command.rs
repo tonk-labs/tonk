@@ -1236,7 +1236,7 @@ pub(crate) mod tests {
                         }: &Declared| match said(name) {
                 Some((_, field)) => {
                     let form = field.kind.form().to_string();
-                    form == kind.to_string() && (*optional || !field.optional)
+                    form == *kind && (*optional || !field.optional)
                 }
                 None => *optional,
             };

@@ -1506,7 +1506,9 @@ mod tests {
         Ok(())
     }
 
-    /// Of several openers that find no key, one makes it and all hold it.
+    /// Of several openers that find no key, one makes it and all hold it. The
+    /// slower ones never read a key half written: the store writes it to a
+    /// file of its own and links that into place whole.
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn it_gives_racing_openers_one_kept_key() -> anyhow::Result<()> {

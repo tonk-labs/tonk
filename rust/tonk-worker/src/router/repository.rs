@@ -11798,11 +11798,12 @@ mod connection_invite_overlay_tests {
 
         let profile =
             crate::router::CommandEnv::new(state.clone(), crate::router::CommandOrigin::default());
-        dialog_capability::Provider::<AgentHandoffRequest>::execute(
+        dialog_capability::Provider::<tonk_schema::command::NewAgentInvite>::execute(
             &profile,
-            AgentHandoffRequest {
-                fresh: true,
-                space: Some(selected_did.to_string()),
+            tonk_schema::command::NewAgentInvite {
+                this: "cmd:1".parse().unwrap(),
+                space: Some(selected_did.to_string().parse().unwrap()),
+                time: 1.0,
             },
         )
         .await
@@ -11818,11 +11819,12 @@ mod connection_invite_overlay_tests {
                 client: None,
             },
         );
-        let refused = dialog_capability::Provider::<AgentHandoffRequest>::execute(
+        let refused = dialog_capability::Provider::<tonk_schema::command::NewAgentInvite>::execute(
             &selected_space,
-            AgentHandoffRequest {
-                fresh: true,
-                space: Some(other_did.to_string()),
+            tonk_schema::command::NewAgentInvite {
+                this: "cmd:1".parse().unwrap(),
+                space: Some(other_did.to_string().parse().unwrap()),
+                time: 1.0,
             },
         )
         .await;

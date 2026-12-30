@@ -596,7 +596,7 @@ async fn it_gives_each_member_a_spoken_command_needs_a_role() {
             let relation = command.trim_start_matches("(:");
             let mut concepts = declared.values().flatten();
             let claim = &concepts
-                .find(|concept| concept.claim.the.to_string() == relation)
+                .find(|concept| concept.claim.the == *relation)
                 .unwrap_or_else(|| panic!("{relation} is declared"))
                 .claim;
             let Type::Record(members) = &claim.value else {

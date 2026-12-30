@@ -34,13 +34,15 @@ fn retain(root: &Path, name: &str, content: &[u8]) -> anyhow::Result<Value> {
     Ok(json!({"id": name, "path": name, "sha256": hash(content)}))
 }
 
+/// An artifact's id, its fields and what it shares.
+type Told = (Value, BTreeMap<String, Value>, Option<Value>);
+
 /// What each artifact says of itself: its fields, by their names in the plan.
 fn inventory(read: &Value, operations: &[Value]) -> anyhow::Result<Vec<Value>> {
     let forms = read["matches_before"]
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("missing inventory"))?;
-    let mut records: BTreeMap<String, (Value, BTreeMap<String, Value>, Option<Value>)> =
-        BTreeMap::new();
+    let mut records: BTreeMap<String, Told> = BTreeMap::new();
     for row in forms
         .iter()
         .flat_map(|form| form["results"].as_array())
