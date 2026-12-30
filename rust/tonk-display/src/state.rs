@@ -8,8 +8,10 @@
 //! The `set` / `set_error` DOM functions live behind a `wasm32`
 //! cfg gate further down.
 
-#[cfg(target_arch = "wasm32")]
 use crate::notation_format;
+#[cfg(target_arch = "wasm32")]
+use tonk_host::Move;
+#[cfg(target_arch = "wasm32")]
 use tonk_host::error::ErrorKind;
 
 #[cfg(target_arch = "wasm32")]
@@ -68,9 +70,9 @@ pub enum State {
     /// before it answers; the rows follow when it is done. Quiet, like
     /// `loading`, but says what is taking the time.
     Upgrading,
-    /// That move needs the server first, and it can't be reached: nothing
-    /// was written, the worker tries again, and the rows follow. Quiet, and
-    /// says what a person can do.
+    /// That move waits for the server, for access to it or for the person to
+    /// ask for it: nothing was written, and the rows follow once it is made.
+    /// Quiet, and says what a person can do.
     Waiting,
     /// The worker could not move the branch to this release's storage
     /// format. Loud: what the page then reads is what the earlier release
@@ -375,39 +377,64 @@ pub fn set_upgrading(host: &Element) {
     );
 }
 
-/// What the built-in `waiting` notice says, when the embedder slots nothing
-/// for the state. What it says of the data holds: the worker writes nothing
-/// before it has reached the server.
+/// What the built-in `waiting` notice says and offers, when the embedder slots
+/// nothing for the state.
 #[cfg(target_arch = "wasm32")]
-pub const WAITING_TITLE: &str = "This space has to connect once to finish an update";
-/// Its one line of explanation.
-#[cfg(target_arch = "wasm32")]
-pub const WAITING_MESSAGE: &str = "Nothing is lost: everything in it is on this device, with the \
-     changes you have not sent yet. It goes on by itself once you are connected.";
-/// The same where this device has no proof yet that it may read the space.
-#[cfg(target_arch = "wasm32")]
-pub const WAITING_ACCESS: &str = "Nothing is lost: everything in it is on this device, with the \
-     changes you have not sent yet. This device has no access to the space's server yet. \
-     Signing in may be needed. You can also update without the server: what others changed \
-     meanwhile is added once there is access.";
-/// What the button says that tries the server again.
-#[cfg(target_arch = "wasm32")]
-pub const WAITING_RETRY: &str = "Try again";
+pub struct Waits {
+    icon: &'static str,
+    pub title: &'static str,
+    /// Its explanation.
+    pub message: &'static str,
+    /// Its buttons, each with the move it chooses, or with none for asking
+    /// the worker again.
+    pub choices: &'static [(&'static str, Option<Move>)],
+}
+
 /// What the button says that goes on without the server.
 #[cfg(target_arch = "wasm32")]
-pub const WAITING_ALONE: &str = "Update without the server";
+pub const ALONE: &str = "Update without the server";
 
-/// Enter the quiet [`State::Waiting`]: the move needs the server first, and
-/// it can't be reached, or has no proof for this device where it `refused`.
-/// Shows the embedder's `slot="waiting"` child when there is one, else a
-/// neutral callout, which is returned.
+/// The space has to be pulled before it is moved, and its server can't be
+/// reached. What is said of the data holds: the worker writes nothing before.
 #[cfg(target_arch = "wasm32")]
-pub fn set_waiting(host: &Element, refused: bool) -> Option<Element> {
-    let (icon, message) = match refused {
-        true => ("lock", WAITING_ACCESS),
-        false => ("plug", WAITING_MESSAGE),
-    };
-    say(host, State::Waiting, icon, WAITING_TITLE, message)
+pub const NO_SERVER: Waits = Waits {
+    icon: "plug",
+    title: "This space has to connect once to finish an update",
+    message: "Nothing is lost: everything in it is on this device, with the changes you have \
+              not sent yet. It goes on by itself once you are connected.",
+    choices: &[("Try again", None)],
+};
+
+/// The same where this device has no proof yet that it may read the space.
+#[cfg(target_arch = "wasm32")]
+pub const NO_ACCESS: Waits = Waits {
+    icon: "lock",
+    title: "This space has to connect once to finish an update",
+    message: "Nothing is lost: everything in it is on this device, with the changes you have \
+              not sent yet. This device has no access to the space's server yet. Signing in may \
+              be needed. You can also update without the server: what others changed meanwhile is \
+              added once there is access.",
+    choices: &[("Try again", None), (ALONE, Some(Move::Alone))],
+};
+
+/// This build is a trial, which moves only what a person asks it to.
+#[cfg(target_arch = "wasm32")]
+pub const EARLIER_RELEASE: Waits = Waits {
+    icon: "box-archive",
+    title: "Written by an earlier version of Tonk",
+    message: "This is a trial of the next version. It has changed nothing here, and shows \
+              nothing until the space is converted. That is for good, for everyone it is shared \
+              with, so try it on a copy first.",
+    choices: &[("Convert this space", Some(Move::Convert))],
+};
+
+/// Enter the quiet [`State::Waiting`]: the space has to be moved to this
+/// release first, and that waits for something. Shows the embedder's
+/// `slot="waiting"` child when there is one, else a neutral callout, which is
+/// returned.
+#[cfg(target_arch = "wasm32")]
+pub fn set_waiting(host: &Element, waits: &Waits) -> Option<Element> {
+    say(host, State::Waiting, waits.icon, waits.title, waits.message)
 }
 
 /// Add a button to `callout` that says `label` and runs `pressed`.
@@ -1231,7 +1258,8 @@ mod tests {
                 | State::Offline
                 | State::Malformed
                 | State::Upgrading
-                | State::UpgradeFailed => {}
+                | State::UpgradeFailed
+                | State::Waiting => {}
             }
         }
         let mut names: Vec<&str> = ALL.iter().map(|s| s.as_str()).collect();

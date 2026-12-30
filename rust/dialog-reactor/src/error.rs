@@ -58,9 +58,8 @@ pub enum ReactorError {
         /// person may have to sign in, or the proof has still to come.
         refused: bool,
     },
-    /// What an earlier release stored has to move, and this program was told
-    /// not to ([`Libraries::held`](crate::Libraries::held)). Nothing was
-    /// written.
+    /// What an earlier release stored has to move, and its person has not
+    /// asked for it ([`crate::trial`]). Nothing was written.
     #[error("{reason}")]
     Held {
         /// Why, and what a person can do.

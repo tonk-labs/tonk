@@ -17,6 +17,7 @@ use dialog_corpus::{Cardinality, Fact, Relation, Selector, Statement, Update, Va
 use dialog_effects::storage::{Directory, Location};
 use dialog_peer::helpers::{test_grant, test_state, test_system};
 use dialog_peer::{OpenCredential, Peer, Session};
+use dialog_reactor::trial::Converting;
 use dialog_reactor::{Reactor, ReactorError, RepositoryState, installs};
 use dialog_remote_ucan::UcanAddress;
 use dialog_remote_ucan::helpers::UcanServer;
@@ -119,8 +120,8 @@ impl Garden {
     /// A reactor over the space, as each tab's worker and each run of the
     /// command line tool has one of its own.
     async fn reactor(&self) -> Result<Reactor> {
-        let reactor =
-            Reactor::new(self.peer.credential().clone()).with_libraries(Arc::new(Bundled));
+        let reactor = Reactor::new(self.peer.credential().clone())
+            .with_libraries(Arc::new(Converting(Bundled)));
         let state = RepositoryState::new(Arc::new(self.space().await?));
         reactor
             .repos()
@@ -488,5 +489,39 @@ async fn it_moves_by_itself_once_its_access_is_revoked() -> Result<()> {
     let reactor = garden.reactor().await?;
     let opened = reactor.repository("garden").branch("main");
     assert!(opened.migrate_once(&garden.session).await?.is_some());
+    Ok(())
+}
+
+/// A program that was not told to moves nothing, whatever it opens: it
+/// answers why before it asks a server, and the space stays byte for byte.
+#[tokio::test]
+async fn it_moves_nothing_it_was_not_asked_to() -> Result<()> {
+    let garden = Garden::open().await?;
+    let stored = garden.stored()?;
+    let reactor = garden.reactor().await?.with_libraries(Arc::new(Bundled));
+    let opened = || reactor.repository("garden").branch("main");
+    let refused = opened().migrate_once(&garden.session).await;
+    assert!(
+        matches!(refused, Err(ReactorError::Held { .. })),
+        "{refused:?}"
+    );
+    let branch = garden.branch("main").await?;
+    let written = dialog_reactor::migrate(&branch, &Bundled, &garden.session).await;
+    assert!(
+        matches!(written, Err(ReactorError::Held { .. })),
+        "{written:?}"
+    );
+    let saved = opened()
+        .transaction()
+        .assert(text("xyz.pets.pet/name", "id:late", "Late")?)
+        .commit()
+        .perform(&garden.session)
+        .await;
+    assert!(
+        matches!(saved, Err(ReactorError::Held { .. })),
+        "{:?}",
+        saved.err()
+    );
+    assert!(garden.stored()? == stored);
     Ok(())
 }

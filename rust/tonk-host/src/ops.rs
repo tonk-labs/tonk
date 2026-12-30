@@ -37,13 +37,14 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::{future_to_promise, spawn_local};
 use web_sys::{CustomEvent, Element, EventTarget};
 
+use crate::Move;
 use crate::events;
 use crate::host::HostState;
 use crate::http;
 use crate::registry::{Entry, EntryId};
 use crate::stream::Stream;
 use crate::url::{
-    Carries, evaluate_url, fired_url, move_alone_url, query_url, subscribe_url, transact_url,
+    Carries, evaluate_url, fired_url, move_url, query_url, subscribe_url, transact_url,
 };
 use std::rc::Weak;
 
@@ -81,8 +82,8 @@ pub(crate) fn attach_all(
     listeners.push(install_listener(target, events::FIRE, {
         move |ev| handle_fire(&ev)
     }));
-    listeners.push(install_listener(target, events::MOVE_ALONE, {
-        move |ev| handle_move_alone(&ev)
+    listeners.push(install_listener(target, events::MOVE, {
+        move |ev| handle_move(&ev)
     }));
     listeners.push(install_listener(target, events::UNSUBSCRIBE, {
         move |ev| handle_unsubscribe(&ev, &state)
@@ -140,6 +141,9 @@ const WAITING_CONTROL: &str = "waits-for-connection";
 /// The same where this device has no proof yet that it may read the space.
 const REFUSED_CONTROL: &str = "waits-for-access";
 
+/// The same where the person has not asked for a move at all.
+const HELD_CONTROL: &str = "earlier-release";
+
 /// The control frame the worker sends when that move failed: the rows
 /// that follow are what the earlier release left. Delivered to the
 /// consumer's `error` method as an `upgrade` error, with the reason.
@@ -181,7 +185,7 @@ fn handle_control_frame(
         return true;
     }
     match control.name.as_str() {
-        name @ (UPGRADING_CONTROL | WAITING_CONTROL | REFUSED_CONTROL) => {
+        name @ (UPGRADING_CONTROL | WAITING_CONTROL | REFUSED_CONTROL | HELD_CONTROL) => {
             let payload = js_sys::Object::new();
             let _ = Reflect::set(&payload, &"control".into(), &name.into());
             invoke_method(consumer, "notice", &payload, None);
@@ -595,9 +599,9 @@ fn handle_fire(ev: &CustomEvent) {
     let _ = Reflect::set(&detail, &"result".into(), &promise);
 }
 
-/// `tonk-move-alone` handler: the consumer's space is moved without its
-/// server. `detail.result` settles once it is.
-fn handle_move_alone(ev: &CustomEvent) {
+/// `tonk-move` handler: the consumer's space is moved as `detail.choice`
+/// says, [`Move`]. `detail.result` settles once it is.
+fn handle_move(ev: &CustomEvent) {
     claim_event(ev);
     let Ok(detail) = ev.detail().dyn_into::<Object>() else {
         return;
@@ -606,12 +610,25 @@ fn handle_move_alone(ev: &CustomEvent) {
         Ok(route) => route,
         Err(error) => return install_rejected_promise(&detail, error),
     };
-    let url = move_alone_url(space.as_deref(), branch.as_deref(), profile);
+    let choice = match get_string(&detail, "choice").as_deref() {
+        Some("convert") => Move::Convert,
+        Some("alone") => Move::Alone,
+        _ => {
+            let error = ErrorDetail::new(ErrorKind::Parse, "tonk-move: no such detail.choice");
+            return install_rejected_promise(&detail, error);
+        }
+    };
+    let url = move_url(space.as_deref(), branch.as_deref(), profile, choice);
     let promise = future_to_promise(async move {
-        let (status, _) = http::post_answered(&url, "")
+        let (status, answer) = http::post_answered(&url, "")
             .await
             .map_err(|error| error_to_js(&error))?;
-        Ok(status.into())
+        // 503 says that it waits for the server now, which the stream says.
+        if status < 400 || status == 503 {
+            return Ok(status.into());
+        }
+        let error = ErrorDetail::new(ErrorKind::Upgrade, answer);
+        Err(error_to_js(&error))
     });
     let _ = Reflect::set(&detail, &"result".into(), &promise);
 }

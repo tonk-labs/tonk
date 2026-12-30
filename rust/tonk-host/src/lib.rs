@@ -54,9 +54,9 @@ pub mod events {
     pub const DRAW: &str = "tonk-draw";
     /// Send an event of a drawn view back to the worker that keeps it.
     pub const FIRE: &str = "tonk-fire";
-    /// Have the worker move the space without its server, which has no proof
-    /// for this device: a person's choice, never the page's.
-    pub const MOVE_ALONE: &str = "tonk-move-alone";
+    /// Have the worker move what an earlier release wrote: `detail.choice`
+    /// says how. A person's choice, never the page's.
+    pub const MOVE: &str = "tonk-move";
     /// An undefined custom element rendered and needs registering.
     ///
     /// Unlike the operations, this one is dispatched by the
@@ -68,7 +68,16 @@ pub mod events {
 
     /// Every operation's event name. Consumer crates install the
     /// depth annotator on this set.
-    pub const OPERATIONS: &[&str] = &[SUBSCRIBE, QUERY, CLAIM, EVALUATE, DRAW, FIRE, MOVE_ALONE];
+    pub const OPERATIONS: &[&str] = &[SUBSCRIBE, QUERY, CLAIM, EVALUATE, DRAW, FIRE, MOVE];
+}
+
+/// What a person chose for a space that waits to be moved to this release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    /// To convert what an earlier release wrote.
+    Convert,
+    /// To move it without its server, which has no proof for this device.
+    Alone,
 }
 
 // Wasm-only — the installed host, transport, and event-dispatch

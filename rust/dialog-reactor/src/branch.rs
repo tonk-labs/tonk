@@ -7,4 +7,4 @@ mod state;
 
 pub use reference::{BranchReference, ProfileUpgrade, migrate};
 pub use session::BranchSession;
-pub use state::{BranchState, DeliveryHold};
+pub use state::{BranchState, DeliveryHold, Waiting};

@@ -12,8 +12,33 @@ use dialog_repository::{Branch, CommitError, Stack};
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
+use crate::ReactorError;
 use crate::env::SettleProvider;
 use crate::subscription::{Connection, Listener, Plan, QueryHash, Subscriber};
+
+/// What a move that was not made waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waiting {
+    /// Its server, which was not reached.
+    Server,
+    /// A proof that this device may read the space.
+    Proof,
+    /// Its person, who has to ask for it ([`crate::trial`]).
+    Person,
+}
+
+impl Waiting {
+    /// What a move that failed with `error` waits for, if it is to be tried
+    /// again.
+    pub fn of(error: &ReactorError) -> Option<Self> {
+        match error {
+            ReactorError::Waits { refused: true, .. } => Some(Self::Proof),
+            ReactorError::Waits { .. } => Some(Self::Server),
+            ReactorError::Held { .. } => Some(Self::Person),
+            _ => None,
+        }
+    }
+}
 
 /// Cached branch handle plus the subscriptions registered
 /// against it. Held inside the reactor's cache as
@@ -72,6 +97,8 @@ pub struct BranchState {
     /// when there is reason to think it can finish
     /// ([`Self::retry_migration`]).
     migration_failed: std::sync::atomic::AtomicBool,
+    /// What the move waited for the last time it was tried.
+    waiting: Mutex<Option<Waiting>>,
     /// Whether a person chose to have it moved without its server.
     alone: std::sync::atomic::AtomicBool,
     /// Whether this branch was found to hold nothing of an earlier release
@@ -120,6 +147,7 @@ impl BranchState {
             hurry: tokio::sync::Notify::new(),
             migration_claimed: std::sync::atomic::AtomicBool::new(false),
             migration_failed: std::sync::atomic::AtomicBool::new(false),
+            waiting: Mutex::new(None),
             alone: std::sync::atomic::AtomicBool::new(false),
             current: std::sync::atomic::AtomicBool::new(false),
             migrating: std::sync::atomic::AtomicBool::new(false),
@@ -145,8 +173,9 @@ impl BranchState {
             .store(true, std::sync::atomic::Ordering::Release);
     }
 
-    /// Mark that migration as failed.
-    pub(crate) fn fail_migration(&self) {
+    /// Mark that migration as failed with `error`.
+    pub(crate) fn fail_migration(&self, error: &ReactorError) {
+        *self.waiting.lock() = Waiting::of(error);
         self.migration_failed
             .store(true, std::sync::atomic::Ordering::Release);
     }
@@ -180,10 +209,9 @@ impl BranchState {
         self.alone.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// Whether the move failed the last time it was tried.
-    pub fn migration_failed(&self) -> bool {
-        self.migration_failed
-            .load(std::sync::atomic::Ordering::Acquire)
+    /// What the move waited for the last time it was tried, until it is made.
+    pub fn waiting(&self) -> Option<Waiting> {
+        *self.waiting.lock()
     }
 
     /// Held by the one of those waiting for a move who tries it again, across
@@ -215,6 +243,7 @@ impl BranchState {
 
     /// Ask again: a pull may have brought what an earlier release wrote.
     pub(crate) fn reopen_migration(&self) {
+        *self.waiting.lock() = None;
         self.current
             .store(false, std::sync::atomic::Ordering::Release);
         self.migration_claimed

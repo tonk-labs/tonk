@@ -290,7 +290,7 @@ async fn an_upgrade_leaves_a_view_a_person_changed() {
             .await
             .unwrap();
         let rules = rules.into_iter();
-        let rules = rules.filter(|rule| rule.is.to_string().contains(&derives));
+        let rules = rules.filter(|rule| format!("{:?}", rule.is).contains(&derives));
         rules.map(|rule| rule.of).collect::<Vec<_>>()
     };
     let theirs = drawn().await;

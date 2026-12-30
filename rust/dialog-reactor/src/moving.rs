@@ -4,6 +4,8 @@
 //! tonk: the library that goes in the place of the earlier one, what the
 //! earlier one wrote, and the record of the install.
 
+use crate::trial::admitted;
+use dialog_capability::Did;
 use std::collections::HashSet;
 use std::pin::Pin;
 
@@ -28,19 +30,10 @@ pub trait Libraries: ConditionalSend + ConditionalSync {
     /// includes is in it.
     async fn text(&self, source: &str) -> Result<String, String>;
 
-    /// Why nothing may be moved, where that is so: a build that is tried out
-    /// leaves what an earlier release wrote as it is. It is asked before a
-    /// pull and before anything is written.
-    fn held(&self) -> Option<String> {
-        None
-    }
-}
-
-/// Refuse where `libraries` say that nothing may be moved.
-pub(crate) fn admitted(libraries: &dyn Libraries) -> Result<(), ReactorError> {
-    match libraries.held() {
-        Some(reason) => Err(ReactorError::Held { reason }),
-        None => Ok(()),
+    /// Whether the person asked for what an earlier release wrote in the
+    /// space `subject` to be moved (see [`crate::trial`]).
+    fn converts(&self, _subject: &Did) -> bool {
+        false
     }
 }
 
@@ -133,7 +126,7 @@ async fn run<Env: MoveProvider>(
         if !is_due(branch, env).await? {
             return Ok(None);
         }
-        admitted(libraries)?;
+        admitted(libraries, branch.of())?;
         let install = Prepared::for_branch(branch, libraries, env).await?;
         let analyzer = Analyzer::new().map_err(failed)?;
         let analyzer = analyzer.with_policies(tonk_document::policies());

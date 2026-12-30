@@ -13,6 +13,9 @@
 //! and comes from the library's directory and nowhere else, so a library
 //! document cannot reach the data plane (`/api/...`) or another origin.
 
+use std::collections::BTreeSet;
+
+use dialog_capability::Did;
 use tonk_library::{Load, include};
 use url::Url;
 
@@ -137,6 +140,20 @@ impl dialog_reactor::Libraries for Shipped {
     async fn text(&self, source: &str) -> Result<String, String> {
         document(source).await.map_err(|error| error.to_string())
     }
+
+    fn converts(&self, subject: &Did) -> bool {
+        let asked = std::env::var_os(dialog_reactor::trial::CONVERT);
+        dialog_reactor::trial::asked(asked.as_deref()) || CONVERTING.lock().contains(subject)
+    }
+}
+
+/// The spaces a person asked to have converted, on the space's page. Until
+/// this worker ends: a space that was converted needs no asking.
+static CONVERTING: parking_lot::Mutex<BTreeSet<Did>> = parking_lot::Mutex::new(BTreeSet::new());
+
+/// Have the space `subject` converted when it is opened next.
+pub(crate) fn convert(subject: &Did) {
+    CONVERTING.lock().insert(subject.clone());
 }
 
 /// The version `text`, a library whole, is recorded under when installed:

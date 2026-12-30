@@ -24,6 +24,7 @@ use crate::push::Push;
 use crate::query::QueryEffect;
 use crate::subscribe::Subscribe;
 use crate::transaction::TransactionBuilder;
+use crate::trial;
 use crate::{BranchSession, BranchState, Report, RepositoryReference};
 
 /// Names a branch within a repository. Acquire the underlying
@@ -59,7 +60,7 @@ where
     if !moving::is_due(branch, env).await? {
         return Ok(None);
     }
-    moving::admitted(libraries)?;
+    trial::admitted(libraries, branch.of())?;
     moving::catch_up(branch, Download::Operational, env).await?;
     moving::relocate(branch, libraries, env).await
 }
@@ -213,7 +214,7 @@ impl<'a> BranchReference<'a> {
             Err(error) => {
                 // Claimed, so that no read tries it again by itself.
                 state.claim_migration();
-                state.fail_migration();
+                state.fail_migration(&error);
                 Err(error)
             }
         }
@@ -246,7 +247,7 @@ impl<'a> BranchReference<'a> {
         Env: LoadProvider + BranchOpenProvider + MoveProvider + SettleProvider,
     {
         let branch = &state.branch;
-        moving::admitted(self.reactor().libraries())?;
+        trial::admitted(self.reactor().libraries(), branch.of())?;
         if tonk_account::peer::upstream(branch).is_some() && !state.moves_alone() {
             match self.pull(Download::QueriedRanges).perform(env).await {
                 Ok(_) => {}
@@ -339,6 +340,7 @@ impl<'a> BranchReference<'a> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::ProfileUpgrade;
+    use crate::trial::Converting;
     use dialog_capability::Principal as _;
     use dialog_corpus::{Cardinality, Entity, Relation, Statement, Update, Value};
     use dialog_effects::storage::{Directory, Location};
@@ -395,7 +397,7 @@ mod tests {
 
     /// The same, with `notes` more facts.
     async fn write_earlier_profile_with(directory: &Directory, notes: usize) -> anyhow::Result<()> {
-        let peer = open(directory, &ProfileUpgrade(&Bundled)).await?;
+        let peer = open(directory, &ProfileUpgrade(&Converting(Bundled))).await?;
         let attribute: dialog_query::AttributeDescriptor = serde_json::from_value(
             serde_json::json!({ "the": "xyz.tonk.note/title", "as": "text:" }),
         )?;
@@ -443,7 +445,9 @@ mod tests {
         ) -> StepFuture<'a> {
             Box::pin(async move {
                 if self.0.swap(true, Ordering::SeqCst) {
-                    return ProfileUpgrade(&Bundled).upgrade(branch, peer).await;
+                    return ProfileUpgrade(&Converting(Bundled))
+                        .upgrade(branch, peer)
+                        .await;
                 }
                 let other = Repository::from(peer.did())
                     .branch(branch.name())
@@ -451,7 +455,9 @@ mod tests {
                     .perform(peer)
                     .await
                     .map_err(|error| PeerError::Upgrade(error.to_string()))?;
-                ProfileUpgrade(&Bundled).upgrade(&other, peer).await?;
+                ProfileUpgrade(&Converting(Bundled))
+                    .upgrade(&other, peer)
+                    .await?;
                 Err(PeerError::Upgrade("version mismatch".into()))
             })
         }
@@ -489,7 +495,7 @@ mod tests {
         let directory = Directory::At(temp.path().to_string_lossy().into_owned());
         write_earlier_profile(&directory).await?;
 
-        assert_moved(&open(&directory, &ProfileUpgrade(&Bundled)).await?).await
+        assert_moved(&open(&directory, &ProfileUpgrade(&Converting(Bundled))).await?).await
     }
 
     /// A move that rewrites the storage and then fails leaves a branch the
@@ -505,7 +511,7 @@ mod tests {
         assert!(tonk_migration::needed(peer.state(), &peer).await?);
         drop(peer);
 
-        assert_moved(&open(&directory, &ProfileUpgrade(&Bundled)).await?).await
+        assert_moved(&open(&directory, &ProfileUpgrade(&Converting(Bundled))).await?).await
     }
 
     /// Fails without moving anything, as a move that needs what is out of
@@ -548,7 +554,7 @@ mod tests {
 
         let peer = open(&directory, &OutOfReach).await?;
         let reactor = crate::Reactor::new(peer.credential().clone())
-            .with_libraries(std::sync::Arc::new(Bundled));
+            .with_libraries(std::sync::Arc::new(Converting(Bundled)));
         let name = peer.state().name().to_owned();
         let state = || reactor.profile_repository().branch(&name);
         let note = |entity: &str| -> anyhow::Result<Raw> {
@@ -603,7 +609,7 @@ mod tests {
         drop(reactor);
         drop(peer);
 
-        assert_moved(&open(&directory, &ProfileUpgrade(&Bundled)).await?).await
+        assert_moved(&open(&directory, &ProfileUpgrade(&Converting(Bundled))).await?).await
     }
 
     /// A head an earlier release wrote can reach a branch that has moved, on
@@ -617,7 +623,7 @@ mod tests {
 
         let peer = open(&directory, &OutOfReach).await?;
         let reactor = crate::Reactor::new(peer.credential().clone())
-            .with_libraries(std::sync::Arc::new(Bundled));
+            .with_libraries(std::sync::Arc::new(Converting(Bundled)));
         let name = peer.state().name().to_owned();
         let state = || reactor.profile_repository().branch(&name);
         assert!(state().migrate_once(&peer).await?.is_some());

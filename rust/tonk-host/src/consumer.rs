@@ -23,7 +23,7 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{CustomEvent, CustomEventInit, Element, window};
 
-use crate::events;
+use crate::{Move, events};
 
 /// Handle to an open subscription. Hold it for the subscription's
 /// lifetime; call `.cancel()` to tear down, or drop it (no-op —
@@ -183,10 +183,16 @@ pub async fn fire(consumer: &Element, event: &JsValue) -> Result<(u16, JsValue),
     Ok((status, field("answer")))
 }
 
-/// Have the space `consumer` shows moved without its server, as the person
-/// chose. The streams that wait for the move go on with it.
-pub async fn move_alone(consumer: &Element) -> Result<(), ErrorDetail> {
-    let promise = dispatch_one_shot(consumer, events::MOVE_ALONE, &Object::new())?;
+/// Have the space `consumer` shows moved to this release, as the person chose.
+/// The streams that wait for the move go on with it.
+pub async fn move_space(consumer: &Element, choice: Move) -> Result<(), ErrorDetail> {
+    let detail = Object::new();
+    let choice = match choice {
+        Move::Convert => "convert",
+        Move::Alone => "alone",
+    };
+    Reflect::set(&detail, &"choice".into(), &choice.into()).ok();
+    let promise = dispatch_one_shot(consumer, events::MOVE, &detail)?;
     let moved = JsFuture::from(promise).await;
     moved.map(|_| ()).map_err(|e| js_to_error(&e))
 }

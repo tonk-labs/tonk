@@ -24,7 +24,7 @@ use tokio_stream::StreamExt as _;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonk_handler_macros::wasm_compat;
 
-use crate::reactor::{Conclusion, Query, ReactorError};
+use crate::reactor::{Conclusion, Query, ReactorError, Waiting};
 use crate::router::update_pending;
 use crate::{TonkWorkerError, router::AppState};
 
@@ -178,8 +178,13 @@ const WAITING_FRAME: &[u8] = br#"{"control":"waits-for-connection"}"#;
 /// The same where the server was reached, or need not be asked, and there is
 /// no proof that this device may read the space: the person may have to sign
 /// in, or the proof has still to come. The page offers to move without it
-/// ([`move_alone`]).
+/// ([`choose_move`]).
 const REFUSED_FRAME: &[u8] = br#"{"control":"waits-for-access"}"#;
+
+/// The frame a stream sends when its branch was written by an earlier release
+/// and its person has not asked for the move
+/// ([`ReactorError::Held`], [`dialog_reactor::trial`]). Nothing was written.
+const HELD_FRAME: &[u8] = br#"{"control":"earlier-release"}"#;
 
 /// How long after a try that did not reach the server the next one is made:
 /// the first time, and at most. Each doubles the one before.
@@ -239,7 +244,7 @@ async fn move_when_reached(
     target: &QueryTarget,
     page: &tokio::sync::mpsc::UnboundedSender<Bytes>,
 ) -> Result<(), ReactorError> {
-    let mut told: Option<&'static [u8]> = None;
+    let mut told: Option<Waiting> = None;
     let mut pause = RETRY_FIRST;
     loop {
         let opened = {
@@ -252,9 +257,9 @@ async fn move_when_reached(
             Err(error) if is_absence(&error) => return Ok(()),
             Err(error) => return Err(error),
         };
-        if branch.migration_failed() && told.is_none() {
-            told = Some(WAITING_FRAME);
-            let _ = page.send(Bytes::from_static(WAITING_FRAME));
+        if let Some(waits) = branch.waiting().filter(|waits| told != Some(*waits)) {
+            told = Some(waits);
+            let _ = page.send(Bytes::from_static(waiting_frame(waits)));
         }
         branch.hurry();
         let _trying = branch.trying().await;
@@ -263,20 +268,20 @@ async fn move_when_reached(
             branch.retry_migration();
             migrate_while_opening(&tonk, target.branch(&tonk)).await
         };
-        let Err(ReactorError::Waits { refused, .. }) = moved else {
+        let waits = match &moved {
+            Err(error) => Waiting::of(error),
+            Ok(()) => None,
+        };
+        let Some(waits) = waits else {
             return moved;
         };
-        let says = if refused {
-            REFUSED_FRAME
-        } else {
-            WAITING_FRAME
-        };
-        if told != Some(says) {
-            told = Some(says);
-            let _ = page.send(Bytes::from_static(says));
+        if told != Some(waits) {
+            told = Some(waits);
+            let _ = page.send(Bytes::from_static(waiting_frame(waits)));
         }
         tokio::select! {
-            _ = crate::sleep(pause) => {}
+            // A person who has not asked for it is not a cause that passes.
+            _ = crate::sleep(pause), if waits != Waiting::Person => {}
             _ = branch.hurried() => pause = RETRY_FIRST,
             _ = page.closed() => return Ok(()),
         }
@@ -284,19 +289,48 @@ async fn move_when_reached(
     }
 }
 
-/// `POST /api/repository/{repo}/branch/{branch}/move-alone`: a person chose
-/// to have the branch moved without its server, which has no proof for this
-/// device. The streams that wait for the move go on with it.
+/// What a stream says while its branch waits to be moved.
+fn waiting_frame(waits: Waiting) -> &'static [u8] {
+    match waits {
+        Waiting::Server => WAITING_FRAME,
+        Waiting::Proof => REFUSED_FRAME,
+        Waiting::Person => HELD_FRAME,
+    }
+}
+
+/// What a person chose for a space that waits to be moved.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Choice {
+    /// To convert it at all ([`dialog_reactor::trial`]).
+    Convert,
+    /// To move it without its server, which has no proof for this device.
+    Alone,
+}
+
+/// `POST /api/repository/{repo}/branch/{branch}/move/{choice}`: a person chose
+/// how the branch is moved. The streams that wait for the move go on with it.
 #[wasm_compat]
-pub(crate) async fn move_alone(
+pub(crate) async fn choose_move(
     State(state): State<AppState>,
-    Path((repo, branch)): Path<(String, String)>,
+    Path((repo, branch, choice)): Path<(String, String, Choice)>,
 ) -> Result<StatusCode, TonkWorkerError> {
+    let target = match super::names_profile(&state, &repo).await {
+        true => QueryTarget::Profile { branch },
+        false => QueryTarget::Space { repo, branch },
+    };
     let tonk = state.read().await;
-    let branch = tonk.reactor.repository(&repo).branch(&branch);
+    let branch = target.branch(&tonk);
     let session = branch.acquire(&tonk.operator).await;
-    session.map_err(reactor_to_error)?.state.move_alone();
+    let session = session.map_err(reactor_to_error)?;
+    match choice {
+        Choice::Convert => super::library::convert(session.handle().of()),
+        Choice::Alone => session.state.move_alone(),
+    }
+    session.state.retry_migration();
     let moved = branch.migrate_once(&tonk.operator).await;
+    // Whether it was made or waits for something else now, who waits is told.
+    session.state.hurry();
     moved.map_err(reactor_to_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -555,6 +589,7 @@ fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
         | ReactorError::UnreadableHead { .. }
         | ReactorError::Push(_)
         | ReactorError::Upgrade { .. } => TonkWorkerError::Internal(err.to_string()),
+        ReactorError::Held { .. } => held(&err),
         ReactorError::Waits { .. } => waits_for_connection(),
     }
 }
@@ -567,6 +602,15 @@ pub(super) fn waits_for_connection() -> TonkWorkerError {
         code: Some("WAITS_FOR_CONNECTION".to_string()),
         message: "this space has to connect once to finish an update; it is saved after that"
             .to_string(),
+    }
+}
+
+/// What a request that needs a move nobody asked for is answered.
+pub(super) fn held(error: &ReactorError) -> TonkWorkerError {
+    TonkWorkerError::Upstream {
+        status: 409,
+        code: Some("EARLIER_RELEASE".to_string()),
+        message: error.to_string(),
     }
 }
 
@@ -664,6 +708,7 @@ mod tests {
                 | ReactorError::UnreadableHead { .. }
                 | ReactorError::Push(_)
                 | ReactorError::Waits { .. }
+                | ReactorError::Held { .. }
                 | ReactorError::Upgrade { .. } => false,
             }
         }

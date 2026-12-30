@@ -8,6 +8,7 @@
 //! | subscribe| `/api/repository/{space}/branch/{branch}/query?level=N` |
 //! | draw     | `/api/repository/{space}/branch/{branch}/view?level=N` |
 //! | fire     | `/api/repository/{space}/branch/{branch}/view/fired` |
+//! | move     | `/api/repository/{space}/branch/{branch}/move/{choice}` |
 //! | claim    | `/api/repository/{space}/branch/{branch}/transact`  |
 //! | evaluate | `/api/repository/{space}/branch/{branch}/evaluate`  |
 //!
@@ -28,6 +29,8 @@
 //! fill it with. `ops::route_from` rejects that pairing before it
 //! reaches these builders, so `space = None` here means the bare
 //! endpoint.
+
+use crate::Move;
 
 /// What a stream carries, and so which route opens it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,9 +72,18 @@ pub(crate) fn fired_url(space: Option<&str>, branch: Option<&str>, profile: bool
     endpoint(space, branch, profile, "view/fired")
 }
 
-/// Build the URL that has a branch moved without its server.
-pub(crate) fn move_alone_url(space: Option<&str>, branch: Option<&str>, profile: bool) -> String {
-    endpoint(space, branch, profile, "move-alone")
+/// Build the URL that has a branch moved as `choice` says.
+pub(crate) fn move_url(
+    space: Option<&str>,
+    branch: Option<&str>,
+    profile: bool,
+    choice: Move,
+) -> String {
+    let choice = match choice {
+        Move::Convert => "move/convert",
+        Move::Alone => "move/alone",
+    };
+    endpoint(space, branch, profile, choice)
 }
 
 /// Build the `/transact` URL for `tonk-claim`.

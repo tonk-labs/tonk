@@ -1,11 +1,8 @@
-//! Until the trial of dialog 0.6 is over, this build leaves what an earlier
-//! release wrote as it is.
+//! The trial's refusal ([`dialog_reactor::trial`]) as this program asks it.
 //!
-//! Moving a space is for good and reaches everyone it is shared with, so a
-//! person who builds this and runs it in their usual profile must not do it
-//! by opening one. [`admit`] is asked before a profile or a space is opened,
-//! and [`Shipped`] wherever a branch would be moved: one that is joined by
-//! its link is written by an earlier release too.
+//! [`admit`] is asked before a profile or a space is opened, for opening one
+//! is a write already, and [`Shipped`] wherever a branch would be moved: one
+//! that is joined by its link is written by an earlier release too.
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
@@ -14,35 +11,26 @@ use dialog_credentials::Ed25519Signer;
 use dialog_effects::credential::CredentialError;
 use dialog_effects::storage::{self as storage_fx, Directory, Location, LocationExt as _};
 use dialog_peer::{Allowance, Peer};
-use dialog_reactor::Libraries;
+use dialog_reactor::{Libraries, trial};
 use dialog_repository::{ACCESS_BRANCH, Repository};
 use dialog_storage::provider::storage::{NativeSpace, Storage};
-use dialog_varsig::Principal as _;
+use dialog_varsig::{Did, Principal as _};
 use tonk_account::MAIN_BRANCH;
-
-/// The variable that asks for it.
-pub const CONVERT: &str = "TONK_CONVERT_SPACES";
 
 tokio::task_local! {
     static ALLOWED: ();
 }
 
-/// Run `work` as if [`CONVERT`] were set.
+/// Run `work` as if [`trial::CONVERT`] were set.
 pub async fn converting<F: Future>(work: F) -> F::Output {
     ALLOWED.scope((), work).await
 }
 
 /// Why nothing an earlier release wrote may be moved, unless it was asked for.
 fn refusal() -> Option<String> {
-    let asked = crate::invocation::var_os(CONVERT).is_some_and(|value| value == "1");
-    let asked = asked || ALLOWED.try_with(|_| ()).is_ok();
-    (!asked).then(|| {
-        format!(
-            "an earlier tonk wrote this, and this build is a trial that would convert it for \
-             good, for everyone it is shared with. Nothing was changed. Set {CONVERT}=1 to \
-             convert it, on a copy first"
-        )
-    })
+    let set = crate::invocation::var_os(trial::CONVERT);
+    let asked = trial::asked(set.as_deref()) || ALLOWED.try_with(|_| ()).is_ok();
+    (!asked).then(trial::refusal)
 }
 
 /// The library in this binary, for a program that may be told to move nothing.
@@ -55,8 +43,8 @@ impl Libraries for Shipped {
         Libraries::text(&tonk_library::Bundled, source).await
     }
 
-    fn held(&self) -> Option<String> {
-        refusal()
+    fn converts(&self, _: &Did) -> bool {
+        refusal().is_none()
     }
 }
 

@@ -47,9 +47,10 @@ mod repository;
 mod subscribe;
 mod subscription;
 mod transaction;
+pub mod trial;
 
 pub use branch::{
-    BranchReference, BranchSession, BranchState, DeliveryHold, ProfileUpgrade, migrate,
+    BranchReference, BranchSession, BranchState, DeliveryHold, ProfileUpgrade, Waiting, migrate,
 };
 pub use command::control;
 pub use env::{

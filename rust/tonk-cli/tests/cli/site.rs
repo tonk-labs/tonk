@@ -1699,7 +1699,17 @@ async fn it_leaves_a_site_of_an_earlier_release_as_it_is() -> anyhow::Result<()>
     let before = stored(&parent)?;
     let refused = TonkSite::open_with(&root, config.clone()).await;
     let refused = format!("{:#}", refused.err().expect("it is refused"));
-    assert!(refused.contains(tonk_cli::trial::CONVERT), "{refused}");
+    assert!(
+        refused.contains(dialog_reactor::trial::CONVERT),
+        "{refused}"
+    );
+    // Nor does making a space there take the refusal for an empty place.
+    let refused = TonkSite::init_at_with(&root, config.clone()).await;
+    let refused = format!("{:#}", refused.err().expect("it is refused"));
+    assert!(
+        refused.contains(dialog_reactor::trial::CONVERT),
+        "{refused}"
+    );
     assert!(stored(&parent)? == before);
 
     let opened = tonk_cli::trial::converting(TonkSite::open_with(&root, config));

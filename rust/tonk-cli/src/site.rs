@@ -247,6 +247,7 @@ impl TonkSite {
     /// --site <path>` adopts pre-existing storage.
     pub async fn init_at_with(root: &Path, config: SiteConfig) -> Result<Self> {
         crate::connections::reject_generic_open(root)?;
+        crate::trial::admit(&site_location(root, REPO_NAME)?).await?;
         std::fs::create_dir_all(root)
             .with_context(|| format!("failed to create {}", root.display()))?;
         // Record the format beside the data, so the next incompatible change
