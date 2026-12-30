@@ -66,6 +66,8 @@ pub(super) async fn lay_out_earlier(state: &AppState, key: &str, which: std::ops
     let tonk = state.read().await.clone();
     for session in &sessions(&tonk, key).await[which] {
         let branch = session.handle();
+        let disowned = tonk_migration::helpers::disown(branch, &tonk.operator).await;
+        disowned.expect("nothing says that it is of this release");
         let earlier = branch.rekey_storage(0).perform(&tonk.operator).await;
         earlier.expect("laid out");
         let mut head = branch.revision().expect("a head");
@@ -355,9 +357,10 @@ async fn every_stream_of_a_page_is_told_what_its_space_waits_for() {
 
     let chosen = post(&state, &key, "move/convert", String::new()).await;
     assert!(chosen.status().is_success(), "{chosen:?}");
-    // Each goes on with the moved space, in which nobody defined this view.
+    // Each goes on with the moved space, from which the test took the note's
+    // definition with all else that this release wrote.
     for page in &mut pages {
-        hear(page, r#"{"absent":"view"}"#).await;
+        hear(page, r#"{"absent":"model"}"#).await;
     }
     drop(pages);
     service.stop().await.unwrap();

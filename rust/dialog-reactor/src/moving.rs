@@ -17,9 +17,7 @@ use dialog_corpus::{DialogCorpusError, Entity, Fact, Instruction, Relation, Sele
 use dialog_notation::Analyzer;
 use dialog_repository::{Branch, CommitError, Download};
 use futures_util::StreamExt as _;
-use tonk_migration::{
-    Install, Library, MigrationError, Report, Standing, migrate, needed, standing,
-};
+use tonk_migration::{Install, Library, MigrationError, Report, is_unconverted, migrate, needed};
 
 use crate::env::{CommitProvider, PullProvider, SelectProvider};
 use crate::error::ReactorError;
@@ -107,15 +105,29 @@ pub(crate) async fn is_due<Env: MoveProvider>(
     needed(branch, env).await.map_err(unasked)
 }
 
-/// Whether `branch` is one of this release that something of an earlier one
-/// came to late, by an import or from another device. It works without that
-/// being moved.
-pub(crate) async fn is_late<Env: MoveProvider>(
+/// Whether an earlier release wrote `branch`, and nothing has moved it.
+pub(crate) async fn is_earlier<Env: MoveProvider>(
     branch: &Branch,
     env: &Env,
 ) -> Result<bool, ReactorError> {
-    let standing = standing(branch, env).await.map_err(unasked)?;
-    Ok(standing == Standing::Late && !branch.needs_migration(env).await?)
+    let earlier = tonk_migration::is_earlier(branch, env).await;
+    earlier.map_err(unasked)
+}
+
+/// Refuse to move `branch` where that is for its person to ask: an earlier
+/// release made it. One of this release that a device brought back in the
+/// layout of an earlier one is moved unasked, for nothing can be written to it
+/// before.
+pub(crate) async fn may_move<Env: MoveProvider>(
+    branch: &Branch,
+    libraries: &dyn Libraries,
+    env: &Env,
+) -> Result<(), ReactorError> {
+    let Err(refused) = admitted(libraries, branch.of()) else {
+        return Ok(());
+    };
+    let asks = is_unconverted(branch, env).await.map_err(unasked)?;
+    if asks { Err(refused) } else { Ok(()) }
 }
 
 /// What moving that came to: a failure is only said, and tried again when the
@@ -182,10 +194,7 @@ async fn run<Env: MoveProvider>(
         if !is_due(branch, env).await? {
             return Ok(None);
         }
-        // One that is of this release already has nothing left to ask.
-        if !is_late(branch, env).await? {
-            admitted(libraries, branch.of())?;
-        }
+        may_move(branch, libraries, env).await?;
         let install = Prepared::for_branch(branch, libraries, env).await?;
         let analyzer = Analyzer::new().map_err(failed)?;
         let analyzer = analyzer.with_policies(tonk_document::policies());

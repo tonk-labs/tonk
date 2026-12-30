@@ -24,7 +24,6 @@ use crate::push::Push;
 use crate::query::QueryEffect;
 use crate::subscribe::Subscribe;
 use crate::transaction::TransactionBuilder;
-use crate::trial;
 use crate::{BranchSession, BranchState, Report, RepositoryReference, Waiting};
 
 /// Names a branch within a repository. Acquire the underlying
@@ -62,8 +61,10 @@ where
         let moved = moving::relocate(branch, libraries, env).await;
         return Ok(moving::late(branch, moved));
     }
-    trial::admitted(libraries, branch.of())?;
-    moving::catch_up(branch, Download::Operational, env).await?;
+    moving::may_move(branch, libraries, env).await?;
+    if moving::is_earlier(branch, env).await? {
+        moving::catch_up(branch, Download::Operational, env).await?;
+    }
     moving::relocate(branch, libraries, env).await
 }
 
@@ -197,7 +198,7 @@ impl<'a> BranchReference<'a> {
         let state = &session.state;
         // Said to everyone who asks, not only to the first.
         if state.migration_claimed() && state.waiting() == Some(Waiting::Person) {
-            trial::admitted(self.reactor().libraries(), state.branch.of())?;
+            moving::may_move(&state.branch, self.reactor().libraries(), env).await?;
             state.retry_migration();
         }
         // Without the lock first: a branch with nothing to move is the common
@@ -215,7 +216,16 @@ impl<'a> BranchReference<'a> {
             return Ok(None);
         }
         state.set_migrating(true);
-        let outcome = self.catch_up_and_move(state, env).await;
+        // One of this release whose head was brought back in an earlier layout
+        // has no server to ask.
+        let outcome = match moving::is_earlier(&state.branch, env).await {
+            Ok(true) => self.catch_up_and_move(state, env).await,
+            Ok(false) => {
+                let _transacting = state.transactor().lock().await;
+                moving::relocate(&state.branch, self.reactor().libraries(), env).await
+            }
+            Err(error) => Err(error),
+        };
         state.set_migrating(false);
         match outcome {
             Ok(report) => {
@@ -293,6 +303,10 @@ impl<'a> BranchReference<'a> {
     /// pull and push through the reactor asks this first; who syncs the branch
     /// by its handle asks it itself.
     ///
+    /// A branch of this release that a device brought back in an earlier layout
+    /// is moved here, since Dialog pushes none that waits for that. A handle
+    /// that was opened before has to be refreshed after.
+    ///
     /// # Errors
     ///
     /// [`ReactorError::Held`], with how to ask for the move.
@@ -302,9 +316,22 @@ impl<'a> BranchReference<'a> {
     {
         let session = self.acquire(env).await?;
         let branch = &session.state.branch;
-        let refused = trial::admitted(self.reactor().libraries(), branch.of());
-        if refused.is_err() && moving::is_shut(branch, env).await? {
-            return refused;
+        // That is asked of local records alone.
+        if !branch.needs_migration(env).await? {
+            return Ok(());
+        }
+        moving::may_move(branch, self.reactor().libraries(), env).await?;
+        if moving::is_earlier(branch, env).await? {
+            return Ok(());
+        }
+        let _moving = session.state.moving().lock().await;
+        let _transacting = session.state.transactor().lock().await;
+        if moving::relocate(branch, self.reactor().libraries(), env)
+            .await?
+            .is_some()
+        {
+            session.state.reopen_migration();
+            self.reactor().schedule_poll(Arc::clone(&session.state));
         }
         Ok(())
     }
@@ -318,7 +345,7 @@ impl<'a> BranchReference<'a> {
         Env: LoadProvider + BranchOpenProvider + MoveProvider + SettleProvider,
     {
         let branch = &state.branch;
-        trial::admitted(self.reactor().libraries(), branch.of())?;
+        moving::may_move(branch, self.reactor().libraries(), env).await?;
         if tonk_account::peer::upstream(branch).is_some() && !state.moves_alone() {
             match self.pull(Download::QueriedRanges).perform(env).await {
                 Ok(_) => {}

@@ -24,7 +24,7 @@ use crate::store::{DOMAINS, INDEXES, ReadError, SOURCE, defining, is_of_0_5, ope
 /// Which converter asked. Another may answer otherwise of the same space, so
 /// count it up with every change to what it reads, converts or keeps: each
 /// device asks once more then, and not at each release of the application.
-const BY: &str = "11";
+const BY: &str = "12";
 
 /// The cell of the branch that holds the answer. It stays on the device.
 const CELL: &str = "tonk-migration";
@@ -37,10 +37,38 @@ struct Asked {
     tree: [u8; 32],
     /// The addresses of 0.5 that a fact is not to name any more.
     named: BTreeSet<String>,
+    /// Whether this device has seen the space as one of 0.6, whoever asked. It
+    /// stays so: no peer can write here, or take it away.
+    #[serde(default)]
+    ours: bool,
 }
 
 fn cell(branch: &Branch) -> Cell<Asked> {
     branch.subject().branch(branch.name()).cell(CELL)
+}
+
+/// Whether this device has seen the space at `branch` as one of 0.6.
+pub(crate) async fn known<E: Reader>(branch: &Branch, env: &E) -> Result<bool, ReadError> {
+    let cell = cell(branch);
+    cell.resolve().perform(env).await?;
+    Ok(cell.content().is_some_and(|asked| asked.ours))
+}
+
+/// Forget what this device knows of `branch`.
+#[cfg(feature = "helpers")]
+pub(crate) async fn forget<E: MigrateEnv>(branch: &Branch, env: &E) -> Result<(), ReadError> {
+    let cell = cell(branch);
+    cell.resolve().perform(env).await?;
+    if cell.content().is_some() {
+        let forgotten = Asked {
+            by: String::new(),
+            tree: [0; 32],
+            named: BTreeSet::new(),
+            ours: false,
+        };
+        cell.publish(forgotten).perform(env).await?;
+    }
+    Ok(())
 }
 
 /// Whether `branch` held nothing to convert when it was asked last, and
@@ -69,11 +97,12 @@ pub(crate) async fn still<E: MigrateEnv + Reader>(
 }
 
 /// Keep that `branch` holds nothing to convert at `head`, where no fact is to
-/// name one of the addresses `named`.
+/// name one of the addresses `named`, and whether it is one of 0.6.
 pub(crate) async fn keep<E: MigrateEnv + Reader>(
     branch: &Branch,
     head: &Revision,
     named: BTreeSet<String>,
+    ours: bool,
     env: &E,
 ) {
     let cell = cell(branch);
@@ -81,6 +110,7 @@ pub(crate) async fn keep<E: MigrateEnv + Reader>(
         by: BY.into(),
         tree: *head.tree.hash(),
         named,
+        ours,
     };
     // Not kept, it is asked again.
     if cell.resolve().perform(env).await.is_ok() {

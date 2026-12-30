@@ -19,6 +19,8 @@ use dialog_repository::Revision;
 
 use crate::{Libraries, ReactorError};
 
+pub use tonk_migration::is_unconverted;
+
 /// Which build this is. Releasing 0.6 is changing this to
 /// [`Build::Release`], and nothing else.
 pub const BUILD: Build = Build::Trial;

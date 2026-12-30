@@ -797,6 +797,8 @@ pub(crate) mod tests {
         let written = branch.transaction().assert(facts).commit();
         let written = written.perform(&tonk.operator).await.unwrap();
         written.publish().perform(&tonk.operator).await.unwrap();
+        let disowned = tonk_migration::helpers::disown(&branch, &tonk.operator).await;
+        disowned.expect("nothing says that it is of this release");
         let earlier = branch.rekey_storage(0).perform(&tonk.operator).await;
         earlier.expect("the branch is laid out the earlier way");
         space

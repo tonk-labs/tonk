@@ -97,7 +97,7 @@ pub async fn admit(location: &Location) -> Result<()> {
     let space = Repository::from(credential);
     for name in [MAIN_BRANCH, ACCESS_BRANCH] {
         let branch = space.branch(name).open().perform(&peer).await?;
-        anyhow::ensure!(!branch.needs_migration(&peer).await?, refusal);
+        anyhow::ensure!(!trial::is_unconverted(&branch, &peer).await?, refusal);
     }
     Ok(())
 }

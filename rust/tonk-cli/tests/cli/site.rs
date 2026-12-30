@@ -1638,6 +1638,7 @@ async fn it_moves_a_space_of_an_earlier_release_when_it_is_opened() -> anyhow::R
     test.eval_inline("(assert (id:x :repo/name \"Kept\"))")
         .await?;
     let session = test.site.branch().await?;
+    tonk_migration::helpers::disown(session.handle(), &test.site.operator).await?;
     let earlier = session.handle().rekey_storage(0);
     earlier.perform(&test.site.operator).await?;
     assert!(
@@ -1658,7 +1659,10 @@ async fn it_moves_a_space_of_an_earlier_release_when_it_is_opened() -> anyhow::R
     let head = moved.handle().revision();
     assert_eq!(test.site.branch().await?.handle().revision(), head);
     let rows = test
-        .eval_inline("(select (?space :repo/name ?name))")
+        .eval_inline(
+            "(concept :kept/name :the xyz.tonk.repo/name :as text)
+             (select (?space :kept/name ?name))",
+        )
         .await?;
     assert!(rows.stdout.contains("Kept"), "{}", rows.stdout);
     Ok(())
@@ -1695,6 +1699,7 @@ async fn it_leaves_a_site_of_an_earlier_release_as_it_is() -> anyhow::Result<()>
     // and the device keeps that there was nothing.
     TonkSite::open_with(&test.site.root, test.config.clone()).await?;
     let session = test.site.branch().await?;
+    tonk_migration::helpers::disown(session.handle(), &test.site.operator).await?;
     let earlier = session.handle().rekey_storage(0);
     earlier.perform(&test.site.operator).await?;
     let root = test.site.root.clone();

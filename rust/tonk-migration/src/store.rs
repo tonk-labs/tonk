@@ -110,6 +110,42 @@ pub(crate) async fn library_runs<E: Reader>(branch: &Branch, env: &E) -> Result<
     Ok(rules.any(|rule| library.running(&rule.of.to_string())))
 }
 
+/// The concepts `branch` holds as 0.6 stores one, each by its entity,
+/// `tonk/member:`. 0.5 stores none.
+pub(crate) async fn stated<E: Reader>(
+    branch: &Branch,
+    env: &E,
+) -> Result<BTreeSet<String>, ReadError> {
+    let concepts = Selector::new().the("dialog.concept/value".parse()?);
+    let concepts = branch.claims().select(concepts).to_owned().perform(env);
+    let concepts: Vec<Fact> = concepts.await?.try_collect().await?;
+    Ok(concepts.iter().map(|of| of.of.to_string()).collect())
+}
+
+/// Whether there is one of [`stated`].
+pub(crate) async fn states<E: Reader>(branch: &Branch, env: &E) -> Result<bool, ReadError> {
+    let concepts = Selector::new().the("dialog.concept/value".parse()?);
+    let concepts = branch.claims().select(concepts).to_owned().perform(env);
+    let mut concepts = Box::pin(concepts.await?);
+    Ok(concepts.try_next().await?.is_some())
+}
+
+/// The start of what a rule of the notation is found by, where it stands for a
+/// part of another: Dialog keeps the domain, and no 0.5 wrote there.
+const PART: &str = "on:dialog.n.";
+
+/// Whether `branch` holds a rule that only the notation writes: tonk's library
+/// has some.
+pub(crate) async fn deduces<E: Reader>(branch: &Branch, env: &E) -> Result<bool, ReadError> {
+    let rules = valued(branch, "dialog.rule/derives", env).await?;
+    Ok(rules.iter().any(is_part))
+}
+
+/// Whether `rule` says of a rule that it is one of [`deduces`].
+pub(crate) fn is_part(rule: &Fact) -> bool {
+    matches!(&rule.is, Value::Entity(on) if on.as_str().starts_with(PART))
+}
+
 /// Whether the rule at `of` is one that 0.5 wrote, or that Dialog's own
 /// migration made of one. One whose body is gone is neither.
 pub(crate) async fn is_of_0_5<E: Reader>(

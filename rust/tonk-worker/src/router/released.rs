@@ -47,6 +47,8 @@ async fn it_starts_on_a_profile_of_an_earlier_release_once_it_is_released() {
     let profile = tonk.reactor.profile_repository().branch("main");
     let main = profile.acquire(&tonk.operator).await.unwrap();
     let main = main.handle();
+    let disowned = tonk_migration::helpers::disown(main, &tonk.operator).await;
+    disowned.expect("nothing says that it is of this release");
     let laid_out = main.rekey_storage(0).perform(&tonk.operator).await;
     laid_out.expect("the profile is laid out the earlier way");
     let head = main.revision();

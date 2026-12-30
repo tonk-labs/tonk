@@ -15,9 +15,10 @@ use base58::ToBase58 as _;
 use dialog_capability::Subject;
 use dialog_capability::access::AuthorizeError;
 use dialog_capability::identity::{Fields, READS_UP_TO};
-use dialog_corpus::{Cardinality, Fact, Relation, Selector, Statement, Update, Value};
+use dialog_corpus::{Cardinality, Changes, Fact, Relation, Selector, Statement, Update, Value};
 use dialog_effects::authority::Attest;
 use dialog_effects::storage::{Directory, Location};
+use dialog_notation::{Analyzer, answer, apply, check_on};
 use dialog_peer::helpers::{test_grant, test_state, test_system};
 use dialog_peer::{OpenCredential, Peer, Session};
 use dialog_reactor::trial::Converting;
@@ -27,7 +28,7 @@ use dialog_reactor::{
 };
 use dialog_remote_ucan::UcanAddress;
 use dialog_remote_ucan::helpers::UcanServer;
-use dialog_repository::helpers::{Counting, Failing, Order};
+use dialog_repository::helpers::{Counting, Failing, Order, arrive};
 use dialog_repository::{Branch, Download, Repository, RepositoryExt as _, SiteAddress};
 use dialog_storage::provider::storage::{CredentialStore, NativeSpace, Storage};
 use dialog_varsig::Principal as _;
@@ -47,6 +48,10 @@ const EARLIER: &[u8] = include_bytes!("../../tonk-migration/tests/stores/earlier
 
 /// The space `stores/table.sh` makes: tonk's `table.yaml` put in by hand.
 const TABLE: &[u8] = include_bytes!("stores/table.json.zst");
+
+/// The account of `stores/account.rs`, which synced with a service and names a
+/// space. A branch of its profile, it holds no library.
+const ACCOUNT: &[u8] = include_bytes!("stores/account.json.zst");
 
 /// The branch as it was before the last pet, by the name tonk gave it.
 const BEFORE: &str = "restore-5-ddd1fe30e478cb99";
@@ -668,6 +673,52 @@ async fn it_moves_nothing_it_was_not_asked_to() -> Result<()> {
     Ok(())
 }
 
+/// An account of the earlier release holds nothing that says of which release
+/// it is. A program that converts nothing leaves it byte for byte, and one
+/// that converts moves it: other devices of that release keep it meanwhile.
+#[tokio::test]
+async fn it_leaves_an_account_that_nobody_asked_to_move() -> Result<()> {
+    let garden = Garden::of(ACCOUNT).await?;
+    let env = &garden.session;
+    let space = || -> Result<BTreeMap<String, Vec<u8>>> {
+        let mut stored = garden.stored()?;
+        stored.retain(|path, _| path.contains("/moved/"));
+        Ok(stored)
+    };
+    let main = garden.branch("main").await?;
+    let head = main.revision().context("a head")?;
+    assert!(garden.facts(&main, CONCEPT).await?.is_empty());
+    let stored = space()?;
+    for _ in 0..2 {
+        let reactor = garden.reactor().await?.with_libraries(Arc::new(Bundled));
+        let opened = || reactor.repository("garden").branch("main");
+        assert!(opened().migration_pending(env).await?);
+        let refused = opened().migrate_once(env).await;
+        assert!(
+            matches!(refused, Err(ReactorError::Held { .. })),
+            "{refused:?}"
+        );
+        let save = opened().transaction();
+        let save = save.assert(text("xyz.pets.pet/name", "pet:after", "Rex")?);
+        let saved = save.commit().perform(env).await;
+        assert!(
+            matches!(saved, Err(ReactorError::Held { .. })),
+            "{:?}",
+            saved.err()
+        );
+    }
+    let left = garden.branch("main").await?;
+    assert_eq!(left.revision(), Some(head));
+    assert!(!stored.is_empty() && space()? == stored);
+
+    let reactor = garden.reactor().await?;
+    let opened = || reactor.repository("garden").branch("main");
+    opened().acquire(env).await?.state.move_alone();
+    assert!(opened().migrate_once(env).await?.is_some());
+    assert!(!opened().migration_pending(env).await?);
+    Ok(())
+}
+
 /// Write the pet `name` to `branch` as a device on the earlier release does:
 /// in its layout, under a head minted in its format.
 async fn write_earlier(garden: &Garden, branch: &Branch, name: &str) -> Result<()> {
@@ -1026,5 +1077,284 @@ async fn it_moves_a_component_that_was_put_in_by_hand() -> Result<()> {
         titles.iter().any(|title| title.1.contains("My own table")),
         "{titles:?}"
     );
+    Ok(())
+}
+
+/// Take what `the` says of anything off `branch`, as a peer can.
+async fn takes_away(garden: &Garden, branch: &Branch, the: &str) -> Result<usize> {
+    let env = &garden.session;
+    let facts = Selector::new().the(the.parse::<Relation>()?);
+    let facts = branch.claims().select(facts).to_owned().perform(env);
+    let facts: Vec<Fact> = facts.await?.try_collect().await?;
+    let taken = facts.len();
+    let mut away = Changes::new();
+    for fact in facts {
+        Raw(fact).retract(&mut away);
+    }
+    arrive(branch, env, away).await?;
+    Ok(taken)
+}
+
+/// The mark a conversion leaves.
+const RAN: &str = "xyz.tonk.migration/ran";
+
+/// A concept as this release stores it.
+const CONCEPT: &str = "dialog.concept/value";
+
+/// What `main` holds of a library, and the pets that a person has.
+async fn holds(garden: &Garden) -> Result<[BTreeSet<(String, String)>; 3]> {
+    let main = garden.branch("main").await?;
+    Ok([
+        garden.facts(&main, "dialog.rule/derives").await?,
+        garden.facts(&main, CONCEPT).await?,
+        garden.facts(&main, "xyz.pets.pet/name").await?,
+    ])
+}
+
+/// `main` pulls a head that a peer brought back to an earlier layout, by a
+/// program that was told to convert nothing. It opens, reads, saves and is
+/// pushed.
+async fn stays_open(garden: &Garden, told: &str) -> Result<()> {
+    let env = &garden.session;
+    let reactor = garden.reactor().await?.with_libraries(Arc::new(Bundled));
+    let main = || reactor.repository("garden").branch("main");
+    let far = garden.branch("far").await?;
+    let session = main().acquire(env).await?;
+    session.handle().set_upstream(&far).perform(env).await?;
+    main().pull(Download::MinimalRanges).perform(env).await?;
+    assert!(
+        session.handle().needs_migration(env).await?,
+        "{told}: the head came as the peer left it"
+    );
+    let moved = main().migrate_once(env).await;
+    assert!(matches!(moved, Ok(Some(_))), "{told}: {moved:?}");
+    assert!(!main().migration_pending(env).await?, "{told}");
+    let save = main().transaction();
+    let save = save.assert(text("xyz.pets.pet/name", "pet:after", "Rex")?);
+    save.commit().perform(env).await?;
+    let pushed = main().push().perform(env).await?;
+    assert!(pushed.is_some(), "{told}");
+    let far = garden.branch("far").await?;
+    assert!(!far.needs_migration(env).await?, "{told}: cured for all");
+    Ok(())
+}
+
+/// A space of this release whose head a peer brings back in the layout of an
+/// earlier one is opened by a program that converts nothing, whatever the peer
+/// took away with it, and is as it was.
+#[tokio::test]
+async fn it_stays_open_where_its_head_comes_in_an_earlier_layout() -> Result<()> {
+    for (told, taken) in [
+        ("as it is", &[][..]),
+        ("without the mark", &[RAN]),
+        ("without its concepts", &[RAN, CONCEPT]),
+    ] {
+        let garden = Garden::open().await?;
+        let env = &garden.session;
+        let reactor = garden.reactor().await?;
+        let main = || reactor.repository("garden").branch("main");
+        main().migrate_once(env).await?.context("a move")?;
+        assert!(!main().migration_pending(env).await?);
+        let main = garden.branch("main").await?;
+        let far = garden.branch("far").await?;
+        far.reset(main.revision().context("a head")?)
+            .perform(env)
+            .await?;
+        for the in taken {
+            assert!(takes_away(&garden, &far, the).await? > 0, "{the}");
+        }
+        write_earlier(&garden, &far, "Far").await?;
+        let before = holds(&garden).await?;
+        stays_open(&garden, told).await?;
+        let after = holds(&garden).await?;
+        assert!(after[0].is_superset(&before[0]), "{told}: the rules");
+        assert_eq!(after[2].difference(&before[2]).count(), 2, "{told}");
+        if taken.len() < 2 {
+            assert_eq!(after[0], before[0], "{told}: no library a second time");
+            assert_eq!(after[1], before[1], "{told}: the concepts");
+        } else {
+            assert!(after[1].len() > 100, "{told}: the library is put in again");
+        }
+    }
+    Ok(())
+}
+
+/// The same on a device that joins the space with that head, and has not seen
+/// it before: what the space holds says so, whichever of it a peer took away.
+#[tokio::test]
+async fn it_opens_a_space_it_joins_in_an_earlier_layout() -> Result<()> {
+    for taken in [&[][..], &[RAN], &[RAN, CONCEPT]] {
+        let garden = Garden::open().await?;
+        let env = &garden.session;
+        // Nothing here asks what the space is once it is converted, so that
+        // this device keeps no answer.
+        let main = garden.branch("main").await?;
+        let converting = Converting(Bundled);
+        dialog_reactor::migrate(&main, &converting, env)
+            .await?
+            .context("a move")?;
+        for the in taken {
+            assert!(takes_away(&garden, &main, the).await? > 0, "{the}");
+        }
+        write_earlier(&garden, &main, "Far").await?;
+        let reactor = garden.reactor().await?.with_libraries(Arc::new(Bundled));
+        let main = || reactor.repository("garden").branch("main");
+        let moved = main().migrate_once(env).await;
+        assert!(matches!(moved, Ok(Some(_))), "{taken:?}: {moved:?}");
+        let save = main().transaction();
+        let save = save.assert(text("xyz.pets.pet/name", "pet:after", "Rex")?);
+        save.commit().perform(env).await?;
+    }
+    Ok(())
+}
+
+/// A peer that writes what this release writes into a space of an earlier one
+/// keeps nothing of it from being converted: it comes to what it comes to
+/// without that, the library with it.
+#[tokio::test]
+async fn it_converts_in_full_whatever_a_peer_says_of_a_space() -> Result<()> {
+    let mut came_to = Vec::new();
+    for forged in [false, true] {
+        let garden = Garden::open().await?;
+        let env = &garden.session;
+        let main = garden.branch("main").await?;
+        write_earlier(&garden, &main, "Far").await?;
+        if forged {
+            main.migrate().perform(env).await?;
+            let mut write = Changes::new();
+            text(RAN, "tonk:migration", "0.6")?.assert(&mut write);
+            text(CONCEPT, "tonk/member:", "nothing")?.assert(&mut write);
+            arrive(&main, env, write).await?;
+            write_earlier(&garden, &main, "Far").await?;
+        }
+        let reactor = garden.reactor().await?;
+        let reactor = match forged {
+            true => reactor.with_libraries(Arc::new(Bundled)),
+            false => reactor,
+        };
+        let main = reactor.repository("garden").branch("main");
+        let report = main.migrate_once(env).await?.context("a move")?;
+        let entries: Vec<String> = report
+            .entries
+            .iter()
+            .map(|entry| format!("{} {}", entry.of, entry.became.is_ok()))
+            .collect();
+        let [rules, mut concepts, pets] = holds(&garden).await?;
+        concepts.retain(|concept| concept.1 != "nothing");
+        came_to.push((entries, rules, concepts, pets));
+    }
+    let [honest, forged] = &came_to[..] else {
+        anyhow::bail!("two spaces");
+    };
+    assert!(
+        honest.0.len() > 5 && honest.2.len() > 100,
+        "{}",
+        honest.2.len()
+    );
+    assert_eq!(honest, forged);
+    Ok(())
+}
+
+/// Check `text` on `branch`, as `tonk eval` does, and write what it asserts.
+/// The rows it answers.
+async fn says(garden: &Garden, branch: &Branch, text: &str) -> Result<Vec<String>> {
+    let env = &garden.session;
+    let mut analyzer = Analyzer::new()?;
+    let checked = check_on(&analyzer, branch, text, env).await?;
+    if let Some(refused) = checked.refusals().next() {
+        anyhow::bail!("{text}: {}", refused.message);
+    }
+    if !text.starts_with("(select") {
+        apply(&mut analyzer, branch, &checked, env).await?;
+        branch.refresh(env).await?;
+        return Ok(Vec::new());
+    }
+    let mut rows = Vec::new();
+    for form in answer(branch, &checked, env).await.forms {
+        rows.extend(form.answered?.iter().map(ToString::to_string));
+    }
+    rows.sort();
+    Ok(rows)
+}
+
+/// A member's device writes a concept of this release into a space of an
+/// earlier one that nobody converted, past tonk. Another device converts the
+/// rest of it, in whichever layout the head comes: what the earlier release
+/// made and what the member wrote both answer.
+#[tokio::test]
+async fn it_converts_the_rest_of_a_space_that_a_member_wrote_into() -> Result<()> {
+    for earlier in [false, true] {
+        let garden = Garden::open().await?;
+        let env = &garden.session;
+        let far = garden.branch("far").await?;
+        let main = garden.branch("main").await?;
+        let head = main.revision().context("a head")?;
+        far.reset(head).perform(env).await?;
+        far.migrate().perform(env).await?;
+        let note = "(concept :note/title :the com.example.note/title :as text)
+                    (assert (id:note :note/title \"Milk\"))";
+        says(&garden, &far, note).await?;
+        if earlier {
+            write_earlier(&garden, &far, "Far").await?;
+        }
+
+        let reactor = garden.reactor().await?.with_libraries(Arc::new(Bundled));
+        let main = || reactor.repository("garden").branch("main");
+        let session = main().acquire(env).await?;
+        session.handle().set_upstream(&far).perform(env).await?;
+        session
+            .handle()
+            .reset(far.revision().context("a head")?)
+            .perform(env)
+            .await?;
+        let report = main().migrate_once(env).await?.context("a move")?;
+        assert!(report.entries.len() > 5, "{earlier}: {report:?}");
+        assert!(!main().migration_pending(env).await?, "{earlier}");
+
+        let main = garden.branch("main").await?;
+        let pets = says(&garden, &main, "(select (?p :pets/pet ?pet))").await?;
+        assert!(pets.len() >= 3, "{earlier}: {pets:?}");
+        let notes = says(&garden, &main, "(select (?n :note/title ?title))").await?;
+        assert_eq!(notes, ["(id:note :note/title \"Milk\")"], "{earlier}");
+        let [_, concepts, _] = holds(&garden).await?;
+        assert!(concepts.len() > 100, "{earlier}: the library is put in");
+    }
+    Ok(())
+}
+
+/// The branch beside `main` holds nothing that says of which release it is.
+/// `main` says it for both.
+#[tokio::test]
+async fn it_asks_main_of_the_branch_beside_it() -> Result<()> {
+    let garden = Garden::open().await?;
+    let env = &garden.session;
+    let meta = garden.branch("meta").await?;
+    let note = meta.transaction();
+    let note = note.assert(text("xyz.pets.pet/name", "pet:a", "A")?);
+    note.commit()
+        .perform(env)
+        .await?
+        .publish()
+        .perform(env)
+        .await?;
+    write_earlier(&garden, &meta, "Beside").await?;
+
+    // Of a space that nobody converted it waits, as `main` does.
+    let asks = garden.reactor().await?.with_libraries(Arc::new(Bundled));
+    let beside = || asks.repository("garden").branch("meta");
+    let held = beside().migrate_once(env).await;
+    assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
+    let held = beside().may_sync(env).await;
+    assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
+
+    let converts = garden.reactor().await?;
+    let main = converts.repository("garden").branch("main");
+    main.migrate_once(env).await?.context("a move")?;
+    let asks = garden.reactor().await?.with_libraries(Arc::new(Bundled));
+    let beside = || asks.repository("garden").branch("meta");
+    beside().migrate_once(env).await?.context("a move")?;
+    let save = beside().transaction();
+    let save = save.assert(text("xyz.pets.pet/name", "pet:after", "Rex")?);
+    save.commit().perform(env).await?;
     Ok(())
 }
