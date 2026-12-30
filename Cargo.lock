@@ -5591,6 +5591,7 @@ dependencies = [
  "tonk-invite",
  "tonk-worker-api",
  "url",
+ "urlencoding",
  "wasm-bindgen-test",
  "zeroize",
 ]

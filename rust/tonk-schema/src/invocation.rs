@@ -15,8 +15,8 @@
 //!
 //! An invoker that wants to follow a command stamps it with
 //! [`command::InvokedAt`] (when it was run) and [`command::Concept`] (which
-//! command it is), and gives it an entity of its own. Rules in `core.yaml`
-//! and `profile.yaml` (`invocation` and the concepts beside it) then copy
+//! command it is), and gives it an entity of its own. Rules in `core.clj`
+//! and `profile.clj` (`invocation` and the concepts beside it) then copy
 //! that command's lifecycle rows into the stack's `session:` layer, where
 //! the invocation stays for the session: [`Invoked`], [`Of`], and in time
 //! [`Answered`], [`Failed`] or [`Unhandled`], with the [`State`] its
@@ -190,7 +190,7 @@ mod tests {
     wasm_bindgen_test_configure!(run_in_browser);
 
     #[dialog_common::test]
-    fn it_names_the_attributes_the_yaml_declares() {
+    fn it_names_the_attributes_the_library_declares() {
         assert_eq!(
             command::InvokedAt::the().to_string(),
             "xyz.tonk.command/invoked-at"
@@ -213,27 +213,28 @@ mod tests {
         assert_eq!(Reported::the().to_string(), "xyz.tonk.state/reported");
     }
 
-    /// The invocation block of a library document, between its markers.
+    /// What a library document says of invocations: from the comment on the
+    /// first concept a followed command carries to the end of the rule that
+    /// keeps a reported state's words.
     fn block(document: &str) -> &str {
+        const LAST: &str = ":assert #{(?this :state/status ?status :in :session)}})";
         let start = document
-            .find("# invocation-schema:begin")
+            .find("; When the invoker ran it,")
             .expect("the document declares invocations");
-        let end = document
-            .find("# invocation-schema:end")
-            .expect("the block is closed");
-        &document[start..end]
+        let end = document.find(LAST).expect("the block is closed");
+        &document[start..end + LAST.len()]
     }
 
-    const CORE: &str = include_str!("../../tonk-core/assets/library/core.yaml");
-    const PROFILE: &str = include_str!("../../tonk-core/assets/library/profile.yaml");
+    const CORE: &str = include_str!("../../tonk-core/assets/library/core.clj");
+    const PROFILE: &str = include_str!("../../tonk-core/assets/library/profile.clj");
 
     #[dialog_common::test]
     fn the_space_and_the_profile_declare_the_same_invocations() {
         assert_eq!(
             block(CORE),
             block(PROFILE),
-            "a command lands on whichever branch it ran on, so core.yaml and \
-             profile.yaml follow it alike"
+            "a command lands on whichever branch it ran on, so core.clj and \
+             profile.clj follow it alike"
         );
     }
 
@@ -254,8 +255,8 @@ mod tests {
             Reported::the().to_string(),
         ] {
             assert!(
-                declared.contains(&format!("the: {the}\n")),
-                "{the} is named here but not declared in core.yaml"
+                declared.contains(&format!(" :the {the} ")),
+                "{the} is named here but not declared in core.clj"
             );
         }
     }

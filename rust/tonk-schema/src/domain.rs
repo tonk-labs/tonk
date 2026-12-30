@@ -1078,7 +1078,7 @@ pub mod command {
         /// The subject DID of the space to remove, read from the Hub
         /// confirm form's `data-remove` attribute. Deliberately NOT
         /// `dataset/subject`: the declarative `tonk/rename-repository`
-        /// transient (core.yaml) already carries `dataset/subject`, and
+        /// transient (core.clj) already carries `dataset/subject`, and
         /// a remove command matched on `subject` alone would ALSO decode
         /// every rename — deleting the space being renamed. The
         /// distinctly named attribute is both the payload and the
@@ -1998,7 +1998,7 @@ pub mod account {
     /// The derived status label: `case:suspended`, `case:active`,
     /// `case:registered`, `case:retired` or `case:onboarding`, the
     /// first listed that a rule derives. Never written directly — the
-    /// deductive rules in `profile.yaml` conclude it, one per case.
+    /// deductive rules in `profile.clj` conclude it, one per case.
     #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
     #[domain("xyz.tonk.account")]
     #[pick(last)]

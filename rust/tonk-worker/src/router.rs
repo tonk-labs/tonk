@@ -216,6 +216,8 @@ mod suggest;
 
 mod diagnostics;
 
+mod trial;
+
 mod command;
 pub use command::{
     CommandEnv, CommandOrigin, CommandProviders, Scope, Surface, agent_command_providers,
