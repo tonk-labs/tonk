@@ -306,8 +306,9 @@ class TonkProseElement extends HTMLElement {
         this.#scheduleChange(value);
       },
       // The heading acts as a document switcher only where the host says
-      // so. Read once, at construction: an editor that could gain the
-      // behaviour later could navigate away from a document being renamed.
+      // so. Only an editor built with the attribute switches: one that
+      // could gain it later could navigate away from a document being
+      // renamed. Taking the attribute away ends it.
       switcher: this.hasAttribute("switcher")
         ? {
             candidates: () => this.candidates,
@@ -319,6 +320,7 @@ class TonkProseElement extends HTMLElement {
             onCreate: (title) =>
               this.#emit("create", { title, document: this.value }),
             onSuggest: (rows, active) => this.#emit("suggest", { rows, active }),
+            enabled: () => this.hasAttribute("switcher"),
           }
         : undefined,
     });

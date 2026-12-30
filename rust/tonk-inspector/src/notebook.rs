@@ -30,7 +30,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use custom_elements::CustomElement;
 use wasm_bindgen::JsCast;
@@ -46,7 +46,7 @@ use crate::blocks::{
 };
 use crate::cell_output::{render as render_result, render_errors};
 use crate::element::{evaluate, reflect_string, resolve_context};
-use crate::notation::writes;
+use crate::notation::{created_blocks, writes};
 
 /// The language of a cell: the id `<tonk-code>` resolves a grammar by
 /// (`tonk-code/assets/tonk-code-lang-dialog.js`), and the word after a fence
@@ -384,12 +384,8 @@ const RESULT_CLASS: &str = "notebook-cell-result";
 /// A bag of retained listener closures, dropped on disconnect.
 type Closures = Rc<RefCell<Vec<Closure<dyn FnMut(Event)>>>>;
 
-/// The retained MutationObserver callback — kept alive for the element's
-/// lifetime so the observer's closure stays valid.
-type MutationClosure = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
-
-/// The retained MutationObserver itself.
-type ObserverCell = Rc<RefCell<Option<MutationObserver>>>;
+/// A MutationObserver and its callback.
+type Watch = (MutationObserver, Closure<dyn FnMut()>);
 
 /// A single retained event closure, kept alive for as long as the listener
 /// it backs stays registered.
@@ -401,11 +397,8 @@ pub struct TonkNotebookElement {
     /// Set the instant a mount is claimed, so the two lifecycle callbacks
     /// that can both fire cannot each spawn one.
     mounting: Rc<std::cell::Cell<bool>>,
-    closures: Closures,
-    observer: ObserverCell,
-    mutation: MutationClosure,
-    /// The mounted notebook, so a teardown can reach what it registered
-    /// outside this element (the document's `selectionchange`).
+    /// The mounted notebook, with everything it registered. A draft's is
+    /// taken from here when it goes on as the notebook it created.
     notebook: NotebookSlot,
 }
 
@@ -449,9 +442,6 @@ impl CustomElement for TonkNotebookElement {
             return;
         }
         let host = this.clone();
-        let closures = self.closures.clone();
-        let observer = self.observer.clone();
-        let mutation = self.mutation.clone();
         let mounting = self.mounting.clone();
         let slot = self.notebook.clone();
         spawn_local(async move {
@@ -461,7 +451,7 @@ impl CustomElement for TonkNotebookElement {
                 mounting.set(false);
                 return;
             }
-            mount(&host, closures, observer, mutation, slot);
+            mount(&host, slot);
         });
     }
 
@@ -492,29 +482,16 @@ impl CustomElement for TonkNotebookElement {
         // invoked recursively or after being dropped", nothing committed,
         // and nothing another replica wrote was projected.
         let host = this.clone();
-        let closures = self.closures.clone();
-        let observer = self.observer.clone();
-        let mutation = self.mutation.clone();
         let mounting = self.mounting.clone();
         let slot = self.notebook.clone();
         let teardown = Closure::once_into_js(move || {
             if host.is_connected() {
                 return;
             }
-            if let Some(observer) = observer.borrow_mut().take() {
-                observer.disconnect();
-            }
-            mutation.borrow_mut().take();
-            if let Some(notebook) = slot.borrow_mut().take() {
+            let notebook = slot.borrow_mut().take();
+            if let Some(notebook) = notebook {
                 notebook.release();
             }
-            // Take the editor out WITH its listeners, so nothing is left
-            // to call a dropped closure, and a later re-attach mounts a
-            // fresh one instead of finding this one and stopping.
-            if let Ok(Some(provider)) = host.query_selector("tonk-diagnostics-provider") {
-                provider.remove();
-            }
-            closures.borrow_mut().clear();
             mounting.set(false);
         });
         if let Some(window) = window() {
@@ -524,16 +501,162 @@ impl CustomElement for TonkNotebookElement {
     }
 }
 
+thread_local! {
+    /// The draft on this page: the notebook index opens on one.
+    static DRAFT: RefCell<Weak<RefCell<Option<Rc<Notebook>>>>> = const { RefCell::new(Weak::new()) };
+    /// A draft between its page and that of the notebook it created.
+    static PARKED: RefCell<Option<Parked>> = const { RefCell::new(None) };
+}
+
+/// How long a draft waits for the page of its notebook.
+const PARKED_MS: i32 = 30_000;
+
+/// The draft a notebook is being created from.
+///
+/// Its editor goes on as the notebook's. The notebook takes a while to be
+/// written and its page to be drawn, and the author types on meanwhile: with
+/// an editor of its own, the page would open without those letters.
+pub(crate) struct Draft {
+    slot: NotebookSlot,
+    entity: String,
+    title: String,
+    /// The draft's text as the notebook was created with it.
+    document: String,
+}
+
+impl Draft {
+    /// The page's draft, once its author named it: the notebook `entity`,
+    /// called `title`, is created with `document`. Its heading is a title
+    /// from here on, and switches no more.
+    pub(crate) fn becoming(entity: &str, title: &str, document: &str) -> Option<Draft> {
+        let slot = DRAFT.with(|draft| draft.borrow().upgrade())?;
+        let notebook = slot.borrow().clone()?;
+        let _ = notebook.prose.remove_attribute("switcher");
+        Some(Draft {
+            slot,
+            entity: entity.to_owned(),
+            title: title.to_owned(),
+            document: document.to_owned(),
+        })
+    }
+
+    /// The notebook wasn't created: the draft stays one.
+    pub(crate) fn stay(self) {
+        if let Some(notebook) = &*self.slot.borrow() {
+            let _ = notebook.prose.set_attribute("switcher", "");
+        }
+    }
+
+    /// The notebook is there, and its page is asked for next. The editor
+    /// leaves the draft's page, which is taken away before the other one is
+    /// drawn, and waits in the same place for [`mount`] to take it in.
+    pub(crate) fn leave(self) {
+        let Some(notebook) = self.slot.borrow_mut().take() else {
+            return;
+        };
+        let page = window().and_then(|window| window.document());
+        let holder = page.as_ref().and_then(|page| {
+            let holder = page.create_element("div").ok()?;
+            Some((page.body()?, holder.dyn_into::<HtmlElement>().ok()?))
+        });
+        let Some((body, holder)) = holder else {
+            return notebook.release();
+        };
+        let place = notebook.host().get_bounding_client_rect();
+        let style = format!(
+            "position: fixed; left: {}px; top: {}px; width: {}px; height: {}px;",
+            place.left(),
+            place.top(),
+            place.width(),
+            place.height(),
+        );
+        holder.set_class_name("tonk-notebook");
+        let _ = holder.set_attribute("style", &style);
+        // Still a draft: there are no rows here to write against.
+        let _ = holder.set_attribute("draft", "");
+        let with = format!("{}@{}", notebook.branch, notebook.repo);
+        let _ = holder.set_attribute("with", &with);
+        let _ = body.append_child(&holder);
+        notebook.move_to(&holder);
+        let entity = self.entity.clone();
+        let parked = Parked {
+            notebook,
+            entity: self.entity,
+            title: self.title,
+            document: self.document,
+            holder,
+        };
+        let before = PARKED.with(|held| held.borrow_mut().replace(parked));
+        if let Some(before) = before {
+            before.release();
+        }
+        let give_up = Closure::once_into_js(move || {
+            let parked = PARKED.with(|held| {
+                let mut held = held.borrow_mut();
+                held.take_if(|parked| parked.entity == entity)
+            });
+            if let Some(parked) = parked {
+                parked.release();
+            }
+        });
+        if let Some(window) = window() {
+            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+                give_up.unchecked_ref(),
+                PARKED_MS,
+            );
+        }
+    }
+}
+
+/// See [`Draft::leave`].
+struct Parked {
+    notebook: Rc<Notebook>,
+    entity: String,
+    title: String,
+    document: String,
+    /// What holds the editor meanwhile.
+    holder: HtmlElement,
+}
+
+impl Parked {
+    /// Go on as the notebook that `host` shows.
+    fn go_on(self, host: &HtmlElement) {
+        let notebook = self.notebook;
+        host.set_class_name("tonk-notebook");
+        let _ = notebook.prose.set_attribute("placeholder", PLACEHOLDER);
+        // The blocks it was created with are its own inserts, on their way:
+        // once their rows show, what the editor holds beyond them is
+        // committed like any other typing.
+        *notebook.pending.borrow_mut() = Pending {
+            inserts: created_blocks(&self.document),
+            inserts_until: js_sys::Date::now() + PENDING_MS,
+            ..Pending::default()
+        };
+        *notebook.projected.borrow_mut() = self.document;
+        *notebook.title.borrow_mut() = Some(self.title);
+        notebook.goes_on.set(true);
+        notebook.move_to(host);
+        self.holder.remove();
+        if let Some((observer, _)) = notebook.watch.borrow_mut().take() {
+            observer.disconnect();
+        }
+        notebook.observe();
+        notebook.expire_inserts();
+    }
+
+    fn release(self) {
+        self.notebook.release();
+        self.holder.remove();
+    }
+}
+
+/// What an empty notebook says.
+const PLACEHOLDER: &str = "Write, and add a ```dialog block…";
+
 /// Build the editor and start watching for rows. Split out of
 /// `connected_callback` so the deferred, connectedness-guarded path is the
 /// only way in.
-fn mount(
-    this: &HtmlElement,
-    closures: Closures,
-    observer_slot: ObserverCell,
-    mutation_slot: MutationClosure,
-    notebook_slot: NotebookSlot,
-) {
+fn mount(this: &HtmlElement, notebook_slot: NotebookSlot) {
     {
         // Mount ONCE. `connectedCallback` fires on every re-attach, and
         // `<tonk-display>` stamps `with` after mounting the view — so a second
@@ -551,6 +674,17 @@ fn mount(
             .is_some()
         {
             return;
+        }
+        // The draft this notebook was created from goes on here, with its
+        // editor. Any other notebook that opens says the author went
+        // elsewhere, and a draft still on its way is let go.
+        if let Some(parked) = PARKED.with(|parked| parked.borrow_mut().take()) {
+            if this.dataset().get("notebook").as_ref() == Some(&parked.entity) {
+                *notebook_slot.borrow_mut() = Some(parked.notebook.clone());
+                parked.go_on(this);
+                return;
+            }
+            parked.release();
         }
         let Some(context) = resolve_context(this) else {
             this.set_inner_html(
@@ -614,7 +748,7 @@ fn mount(
             let _ = prose.set_attribute("value", "# ");
             let _ = prose.set_attribute("placeholder", "Name a notebook to open or create it...");
         } else {
-            let _ = prose.set_attribute("placeholder", "Write, and add a ```dialog block…");
+            let _ = prose.set_attribute("placeholder", PLACEHOLDER);
             // A notebook page is somewhere you came to WRITE, so it opens
             // ready to: focused, caret at the end of the document. Arriving
             // from the switcher, naming a notebook and carrying on typing
@@ -636,11 +770,13 @@ fn mount(
         let _ = this.append_child(&provider);
 
         let notebook = Rc::new(Notebook {
-            host: this.clone(),
+            host: RefCell::new(this.clone()),
+            provider: provider.clone(),
             prose,
             repo: context.repo,
             branch: context.branch,
-            closures: closures.clone(),
+            closures: Closures::default(),
+            watch: RefCell::new(None),
             cells: RefCell::new(HashMap::new()),
             blocks: RefCell::new(Vec::new()),
             pending: RefCell::new(Pending::default()),
@@ -650,12 +786,16 @@ fn mount(
             // not rename it to itself.
             title: RefCell::new(this.get_attribute("title").filter(|t| !t.is_empty())),
             projected_once: std::cell::Cell::new(false),
+            goes_on: std::cell::Cell::new(false),
             marked: std::cell::Cell::new(-1),
             selection_listener: RefCell::new(None),
             selection_bound: std::cell::Cell::new(false),
             settling: std::cell::Cell::new(false),
         });
         *notebook_slot.borrow_mut() = Some(notebook.clone());
+        if draft {
+            DRAFT.with(|held| *held.borrow_mut() = Rc::downgrade(&notebook_slot));
+        }
 
         notebook.install_editor_listeners();
 
@@ -664,7 +804,7 @@ fn mount(
         // connect. Watch the subtree and bind whatever fences appear —
         // covering both the initial render and every fence added later by
         // typing. `ready` alone would miss the latter.
-        notebook.observe(observer_slot, mutation_slot);
+        notebook.observe();
 
         // Now mount the editor, once its embedded-editor dependency exists.
         let registry = window().map(|w| w.custom_elements());
@@ -712,12 +852,18 @@ struct PendingEdit {
 /// per-fence cells bound so far.
 struct Notebook {
     /// The `<tonk-notebook>` element itself — where the block rows live and
-    /// where the edit commands are dispatched from.
-    host: HtmlElement,
+    /// where the edit commands are dispatched from. Another one once a draft
+    /// goes on as the notebook it created.
+    host: RefCell<HtmlElement>,
+    /// What holds the editor, and moves with it.
+    provider: HtmlElement,
     prose: Element,
     repo: String,
     branch: String,
     closures: Closures,
+    /// What watches the editor and the rows, with its callback, which has to
+    /// live as long.
+    watch: RefCell<Option<Watch>>,
     /// Fence wrappers already wired, keyed by the cell id stamped on them.
     /// Keeps a re-scan from binding the same fence twice.
     cells: RefCell<HashMap<String, Rc<Cell>>>,
@@ -746,6 +892,9 @@ struct Notebook {
     /// Whether the store's blocks have been projected into the editor yet.
     /// Until they have, an edit has nothing truthful to diff against.
     projected_once: std::cell::Cell<bool>,
+    /// Whether this was the draft of its notebook, and waits for the blocks
+    /// it was created with.
+    goes_on: std::cell::Cell<bool>,
     /// The block index the highlight currently marks, so marking is a no-op
     /// when the caret has not left its block. Writing `class` is a DOM
     /// mutation that re-fires `selectionchange`; without this the marker
@@ -764,15 +913,18 @@ struct Notebook {
 }
 
 impl Notebook {
+    fn host(&self) -> HtmlElement {
+        self.host.borrow().clone()
+    }
+
     /// Watch the prose subtree and bind fences as they appear.
-    fn observe(self: &Rc<Self>, slot: ObserverCell, retained: MutationClosure) {
+    fn observe(self: &Rc<Self>) {
         // Project and bind whatever is already present (the observer only
         // reports future mutations, and the rows may have landed already).
         self.project_blocks();
         self.bind_fences();
 
         let notebook = self.clone();
-        let watched = slot.clone();
         let callback = Closure::wrap(Box::new(move || {
             if notebook.settling.get() {
                 return;
@@ -813,9 +965,10 @@ impl Notebook {
             // once the editor has mounted, which is after this observer was
             // created. Observing an already-observed target with the same
             // options is a no-op.
-            if let (Some(observer), Some(root)) =
-                (watched.borrow().as_ref(), notebook.prose.shadow_root())
-            {
+            if let (Some((observer, _)), Some(root)) = (
+                notebook.watch.borrow().as_ref(),
+                notebook.prose.shadow_root(),
+            ) {
                 let init = MutationObserverInit::new();
                 init.set_child_list(true);
                 init.set_subtree(true);
@@ -825,9 +978,9 @@ impl Notebook {
             // Re-register the pane watch every tick: the pane may have only
             // just arrived, and observing an already-observed target with the
             // same options is a no-op.
-            if let (Some(observer), Ok(Some(pane))) = (
-                watched.borrow().as_ref(),
-                notebook.host.query_selector(".notebook-data"),
+            if let (Some((observer, _)), Ok(Some(pane))) = (
+                notebook.watch.borrow().as_ref(),
+                notebook.host().query_selector(".notebook-data"),
             ) {
                 let init = MutationObserverInit::new();
                 init.set_child_list(true);
@@ -876,15 +1029,14 @@ impl Notebook {
         // its arrival is noticed and the pane can then be watched properly.
         // Deliberately not a host SUBTREE watch: that would see the editor's
         // own mutations and re-enter the projection that caused them.
-        if let Ok(Some(pane)) = self.host.query_selector(".notebook-data") {
+        if let Ok(Some(pane)) = self.host().query_selector(".notebook-data") {
             let _ = observer.observe_with_options(&pane, &init);
         }
         let shallow = MutationObserverInit::new();
         shallow.set_child_list(true);
-        let _ = observer.observe_with_options(&self.host, &shallow);
+        let _ = observer.observe_with_options(&self.host(), &shallow);
 
-        *retained.borrow_mut() = Some(callback);
-        *slot.borrow_mut() = Some(observer);
+        *self.watch.borrow_mut() = Some((observer, callback));
 
         // The rows can also land BEFORE the observer registers — the nested
         // displays resolve on their own schedule, and a MutationObserver only
@@ -922,7 +1074,8 @@ impl Notebook {
     /// The blocks the rows currently carry, in document order, or `None`
     /// when there is nothing to project yet.
     fn read_rows(&self) -> Option<Vec<Block>> {
-        let rows = self.host.query_selector_all(".notebook-block-row").ok()?;
+        let host = self.host();
+        let rows = host.query_selector_all(".notebook-block-row").ok()?;
         // Sources come from the block rows, one per block entity, in
         // whatever order they landed. Order comes from the notebook's own
         // `block` sequence, rendered as `.notebook-order__item` rows in
@@ -934,7 +1087,7 @@ impl Notebook {
         // carries the notebook it belongs to, so the filter is here:
         // without it a notebook shows every other notebook's blocks,
         // and editing one rewrites blocks it does not own.
-        let notebook = self.host.dataset().get("notebook");
+        let notebook = host.dataset().get("notebook");
         let mut sources: HashMap<String, String> = HashMap::new();
         let mut arrival: Vec<String> = Vec::new();
         for index in 0..rows.length() {
@@ -966,7 +1119,7 @@ impl Notebook {
 
         let mut ordered: Vec<Block> = Vec::new();
         let mut placed: HashSet<String> = HashSet::new();
-        if let Ok(entries) = self.host.query_selector_all(".notebook-order__item") {
+        if let Ok(entries) = host.query_selector_all(".notebook-order__item") {
             for index in 0..entries.length() {
                 let Some(entry) = entries
                     .item(index)
@@ -1038,10 +1191,16 @@ impl Notebook {
         if !self.adopt_inserts(&rows) {
             return;
         }
+        // The blocks a draft was created with are here: from now on what
+        // its editor holds beyond them is typing to commit.
+        if self.goes_on.replace(false) {
+            *self.blocks.borrow_mut() = rows.clone();
+            self.projected_once.set(true);
+        }
 
         let live = self.live().unwrap_or_default();
         let typed = self.projected_once.get()
-            && !self.host.has_attribute("draft")
+            && !self.is_draft()
             && self.editor_mounted()
             && live != *self.projected.borrow();
         if typed {
@@ -1207,7 +1366,7 @@ impl Notebook {
         // author's body text is not lost: naming the notebook creates it,
         // the page navigates there, and what was typed is projected into
         // the real one.
-        if self.host.has_attribute("draft") {
+        if self.is_draft() {
             return;
         }
         let Some(document) = self.live() else {
@@ -1292,16 +1451,51 @@ impl Notebook {
         let inserting = !edit.created.is_empty();
         self.write(&text);
         if inserting {
-            // Should the inserts never show up, stop waiting for them once
-            // they expire.
-            let notebook = self.clone();
-            let expire = Closure::once_into_js(move || notebook.project_blocks());
-            if let Some(window) = window() {
-                let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
-                    expire.unchecked_ref(),
-                    PENDING_MS as i32 + 50,
-                );
-            }
+            self.expire_inserts();
+        }
+    }
+
+    /// Should the inserts never show up, stop waiting for them once they
+    /// expire.
+    fn expire_inserts(self: &Rc<Self>) {
+        let notebook = self.clone();
+        let expire = Closure::once_into_js(move || notebook.project_blocks());
+        if let Some(window) = window() {
+            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+                expire.unchecked_ref(),
+                PENDING_MS as i32 + 50,
+            );
+        }
+    }
+
+    /// Whether there is no notebook yet to write to.
+    fn is_draft(&self) -> bool {
+        self.host().has_attribute("draft")
+    }
+
+    /// Put the editor under `host`, with the caret where it was. An element
+    /// that is moved loses the focus.
+    fn move_to(self: &Rc<Self>, host: &HtmlElement) {
+        let focused = self.prose.matches(":focus-within").unwrap_or(false);
+        // A cell's own editor, where the caret is in one.
+        let within = self
+            .prose
+            .shadow_root()
+            .and_then(|root| root.active_element());
+        *self.host.borrow_mut() = host.clone();
+        let _ = host.append_child(&self.provider);
+        // The provider knows its cells by what they announced to it, and
+        // forgets them as it is moved.
+        for cell in self.cells.borrow().values() {
+            cell.announce();
+        }
+        if !focused {
+            return;
+        }
+        let cell = within.filter(|within| within.local_name() == "tonk-code");
+        let target = cell.unwrap_or_else(|| self.prose.clone());
+        if let Some(target) = target.dyn_ref::<HtmlElement>() {
+            let _ = target.focus();
         }
     }
 
@@ -1310,7 +1504,7 @@ impl Notebook {
         let notebook = self.clone();
         let text = text.to_owned();
         spawn_local(async move {
-            if let Err(message) = evaluate(&notebook.host, &text, true).await {
+            if let Err(message) = evaluate(&notebook.host(), &text, true).await {
                 web_sys::console::error_1(&format!("notebook: commit failed: {message}").into());
                 // Nothing of this write landed. Stop waiting for its
                 // inserts, and let the next projection compare against
@@ -1332,17 +1526,22 @@ impl Notebook {
 
     /// The notebook these blocks belong to.
     fn notebook_entity(&self) -> String {
-        if let Some(entity) = self.host.dataset().get("notebook") {
+        let dataset = self.host().dataset();
+        if let Some(entity) = dataset.get("notebook") {
             return entity;
         }
-        self.host
-            .dataset()
+        dataset
             .get("subject")
             .unwrap_or_else(|| "id:notebook/scratch".to_owned())
     }
 
-    /// Drop what this notebook registered outside its own subtree.
+    /// Take the editor out WITH its listeners, so nothing is left to call a
+    /// dropped closure, and a later re-attach mounts a fresh one instead of
+    /// finding this one and stopping.
     fn release(&self) {
+        if let Some((observer, _)) = self.watch.borrow_mut().take() {
+            observer.disconnect();
+        }
         if let (Some(listener), Some(document)) = (
             self.selection_listener.borrow_mut().take(),
             window().and_then(|w| w.document()),
@@ -1352,6 +1551,8 @@ impl Notebook {
                 listener.as_ref().unchecked_ref(),
             );
         }
+        self.provider.remove();
+        self.closures.borrow_mut().clear();
     }
 
     /// Commit as the author types, and flush on blur so leaving the editor
@@ -1695,6 +1896,8 @@ impl Notebook {
 /// auto-evaluate needs.
 struct Cell {
     editor: Element,
+    /// The buffer the provider knows the editor by.
+    source: String,
     result: Element,
 }
 
@@ -1710,29 +1913,6 @@ impl Cell {
             notebook.repo, notebook.branch
         );
         let _ = editor.set_attribute("source", &source);
-
-        // Announce the editor to the provider ourselves.
-        //
-        // `<tonk-code>` fires `tonk-code-connect` from its own
-        // `connectedCallback`, but these editors are created by prose's node
-        // view INSIDE its shadow root, on prose's schedule — which can be
-        // before this element appended the editor into the provider at all.
-        // A bubbling announcement made while the tree is still detached
-        // reaches nothing, and the provider then has no LSP client for the
-        // buffer: no diagnostics, no completion, and so no auto-evaluate.
-        //
-        // Re-announcing here is safe: the provider keys its documents by
-        // `source`, so a repeat under the same URI is idempotent.
-        let detail = js_sys::Object::new();
-        let _ = js_sys::Reflect::set(&detail, &"source".into(), &source.as_str().into());
-        let _ = js_sys::Reflect::set(&detail, &"language".into(), &CELL_LANGUAGE.into());
-        let init = web_sys::CustomEventInit::new();
-        init.set_detail(&detail);
-        init.set_bubbles(true);
-        init.set_composed(true);
-        if let Ok(event) = CustomEvent::new_with_event_init_dict("tonk-code-connect", &init) {
-            let _ = editor.dispatch_event(&event);
-        }
 
         let result = window()
             .and_then(|w| w.document())
@@ -1765,11 +1945,38 @@ impl Cell {
 
         let cell = Cell {
             editor: editor.clone(),
+            source,
             result,
         };
+        cell.announce();
 
         cell.install(notebook);
         cell
+    }
+
+    /// Announce the editor to the provider ourselves.
+    ///
+    /// `<tonk-code>` fires `tonk-code-connect` from its own
+    /// `connectedCallback`, but these editors are created by prose's node
+    /// view INSIDE its shadow root, on prose's schedule — which can be
+    /// before this element appended the editor into the provider at all.
+    /// A bubbling announcement made while the tree is still detached
+    /// reaches nothing, and the provider then has no LSP client for the
+    /// buffer: no diagnostics, no completion, and so no auto-evaluate.
+    ///
+    /// Re-announcing is safe: the provider keys its documents by `source`,
+    /// so a repeat under the same URI is idempotent.
+    fn announce(&self) {
+        let detail = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&detail, &"source".into(), &self.source.as_str().into());
+        let _ = js_sys::Reflect::set(&detail, &"language".into(), &CELL_LANGUAGE.into());
+        let init = web_sys::CustomEventInit::new();
+        init.set_detail(&detail);
+        init.set_bubbles(true);
+        init.set_composed(true);
+        if let Ok(event) = CustomEvent::new_with_event_init_dict("tonk-code-connect", &init) {
+            let _ = self.editor.dispatch_event(&event);
+        }
     }
 
     /// Listen for the editor's `diagnostics` frame and evaluate on a clean
@@ -1954,4 +2161,211 @@ fn editor_errors(detail: &JsValue) -> Vec<(u32, String)> {
         Some((line as u32, reflect_string(&error, "message")?))
     })
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tonk_host::events::EVALUATE;
+    use wasm_bindgen_test::wasm_bindgen_test_configure;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    /// The parts of `<tonk-prose>` and `<tonk-code>` a notebook relies on.
+    const EDITORS: &str = r#"
+        if (customElements.get("tonk-prose")) return;
+        customElements.define("tonk-code", class extends HTMLElement {});
+        customElements.define("tonk-prose", class extends HTMLElement {
+            #value = null;
+            editor = {};
+            constructor() { super(); this.attachShadow({ mode: "open" }); }
+            get value() { return this.#value ?? this.getAttribute("value") ?? ""; }
+            set value(next) { this.#value = next; }
+        });
+    "#;
+
+    const CREATED: &str = "notebook:n1";
+
+    fn element(tag: &str, attributes: &[(&str, &str)]) -> HtmlElement {
+        let document = window().unwrap().document().unwrap();
+        let element = document.create_element(tag).unwrap();
+        for (name, value) in attributes {
+            element.set_attribute(name, value).unwrap();
+        }
+        element.unchecked_into()
+    }
+
+    fn body() -> HtmlElement {
+        window().unwrap().document().unwrap().body().unwrap()
+    }
+
+    async fn pass(ms: i32) {
+        let promise = js_sys::Promise::new(&mut |resolve, _| {
+            window()
+                .unwrap()
+                .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms)
+                .unwrap();
+        });
+        JsFuture::from(promise).await.unwrap();
+    }
+
+    fn write(prose: &Element, text: &str) {
+        js_sys::Reflect::set(prose, &"value".into(), &text.into()).unwrap();
+    }
+
+    fn text(prose: &Element) -> String {
+        reflect_string(prose, "value").unwrap()
+    }
+
+    fn prose(host: &Element) -> Option<Element> {
+        host.query_selector("tonk-prose").unwrap()
+    }
+
+    /// The index's draft, mounted, holding `text`.
+    async fn draft(text: &str) -> (HtmlElement, Element) {
+        js_sys::Function::new_no_args(EDITORS)
+            .call0(&JsValue::UNDEFINED)
+            .unwrap();
+        crate::register_notebook();
+        let draft = element(
+            "tonk-notebook",
+            &[("draft", ""), ("with", "main@did:key:z1")],
+        );
+        body().append_child(&draft).unwrap();
+        pass(20).await;
+        let editor = prose(&draft).unwrap();
+        write(&editor, text);
+        (draft, editor)
+    }
+
+    /// The page of the notebook `entity`, holding `blocks` in order.
+    fn page(entity: &str, blocks: &[(&str, &str, &str)]) -> HtmlElement {
+        let page = element(
+            "tonk-notebook",
+            &[
+                ("data-notebook", entity),
+                ("title", "T"),
+                ("with", "main@did:key:z1"),
+            ],
+        );
+        let rows = element("div", &[("class", "notebook-data"), ("hidden", "")]);
+        for (block, key, source) in blocks {
+            let entry = [
+                ("class", "notebook-order__item"),
+                ("data-block", *block),
+                ("data-key", *key),
+            ];
+            rows.append_child(&element("i", &entry)).unwrap();
+            let row = [
+                ("class", "notebook-block-row"),
+                ("data-block", *block),
+                ("data-notebook", entity),
+                ("data-source", *source),
+            ];
+            rows.append_child(&element("i", &row)).unwrap();
+        }
+        page.append_child(&rows).unwrap();
+        page
+    }
+
+    /// Every document evaluated on the page while `during` runs.
+    async fn evaluated(during: impl Future<Output = ()>) -> Vec<String> {
+        let said = Rc::new(RefCell::new(Vec::new()));
+        let heard = said.clone();
+        let listener = Closure::<dyn FnMut(CustomEvent)>::new(move |event: CustomEvent| {
+            let document = reflect_string(event.detail().unchecked_ref(), "document");
+            heard.borrow_mut().extend(document);
+        });
+        let document = window().unwrap().document().unwrap();
+        let callback = listener.as_ref().unchecked_ref();
+        document
+            .add_event_listener_with_callback(EVALUATE, callback)
+            .unwrap();
+        during.await;
+        document
+            .remove_event_listener_with_callback(EVALUATE, callback)
+            .unwrap();
+        said.take()
+    }
+
+    #[dialog_common::test]
+    async fn it_goes_on_with_the_drafts_editor_and_saves_what_was_typed_meanwhile() {
+        let (index, editor) = draft("# T").await;
+        let draft = Draft::becoming(CREATED, "T", "# T").unwrap();
+        assert!(
+            !editor.has_attribute("switcher"),
+            "the heading of what is a notebook now renames"
+        );
+        write(&editor, "# T\n\nwhile it is written");
+        draft.leave();
+        index.remove();
+        pass(20).await;
+        assert!(editor.is_connected(), "typed in between the two pages");
+        write(&editor, "# T\n\nwhile it is written and drawn");
+
+        let page = page(CREATED, &[("id:b1", "N1", "# T")]);
+        let written = evaluated(async {
+            body().append_child(&page).unwrap();
+            pass(100).await;
+        })
+        .await;
+        assert_eq!(prose(&page), Some(editor.clone()), "the same editor");
+        assert_eq!(text(&editor), "# T\n\nwhile it is written and drawn");
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert!(written[0].contains("while it is written and drawn"));
+        assert!(written[0].contains("id:b1"), "the block that is there");
+        assert!(
+            !written[0].contains("insert!"),
+            "no second one: {written:?}"
+        );
+        page.remove();
+        pass(20).await;
+    }
+
+    #[dialog_common::test]
+    async fn it_writes_nothing_where_nothing_was_typed_meanwhile() {
+        let (index, editor) = draft("# T\n\nbody").await;
+        let draft = Draft::becoming(CREATED, "T", "# T\n\nbody").unwrap();
+        draft.leave();
+        index.remove();
+        let blocks = [("id:b1", "N1", "# T"), ("id:b2", "N5", "body")];
+        let page = page(CREATED, &blocks);
+        let written = evaluated(async {
+            body().append_child(&page).unwrap();
+            pass(100).await;
+        })
+        .await;
+        assert_eq!(prose(&page), Some(editor));
+        assert_eq!(written, Vec::<String>::new());
+        page.remove();
+        pass(20).await;
+    }
+
+    #[dialog_common::test]
+    async fn it_stays_a_draft_where_no_notebook_was_created() {
+        let (index, editor) = draft("# T").await;
+        let draft = Draft::becoming(CREATED, "T", "# T").unwrap();
+        write(&editor, "# T\n\ntyped on");
+        draft.stay();
+        assert!(editor.has_attribute("switcher"), "it can be named again");
+        assert_eq!(prose(&index), Some(editor.clone()));
+        assert_eq!(text(&editor), "# T\n\ntyped on");
+        index.remove();
+        pass(20).await;
+    }
+
+    #[dialog_common::test]
+    async fn it_lets_the_draft_go_where_another_notebook_is_opened() {
+        let (index, editor) = draft("# T").await;
+        Draft::becoming(CREATED, "T", "# T").unwrap().leave();
+        index.remove();
+        let other = page("notebook:other", &[("id:b9", "N1", "# Other")]);
+        body().append_child(&other).unwrap();
+        pass(100).await;
+        assert!(!editor.is_connected(), "nothing is left over the page");
+        let shown = prose(&other).unwrap();
+        assert_eq!(text(&shown), "# Other");
+        other.remove();
+        pass(20).await;
+    }
 }

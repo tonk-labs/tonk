@@ -12,23 +12,27 @@ use crate::blocks::{insert_notation, quote};
 /// The title is data, and goes in as a quoted text so nothing in a
 /// notebook's name can change the document's shape.
 pub fn create_notation(entity: &str, title: &str, body: &str) -> Result<String, String> {
-    // Carry the draft's body over, and always leave at least one block.
-    //
-    // Everything under the heading is content the author already typed,
-    // so the notebook they land in has to open with it — otherwise
-    // naming a draft silently discards the writing that prompted the
-    // name. A title-only create has no body at all, and a notebook with
-    // no block has nowhere to start typing.
-    let mut blocks = draft_blocks(body);
-    if blocks.is_empty() {
-        blocks.push(String::new());
-    }
+    let blocks = created_blocks(body);
     let inserts = insert_notation(entity, &vec![None; blocks.len()], &blocks)
         .ok_or_else(|| format!("{entity} is no entity a notebook can have"))?;
     let title = quote(title);
     Ok(format!(
         "(assert ({entity} :notebook/title {title}))\n\n{inserts}"
     ))
+}
+
+/// The blocks a notebook created from the draft `body` starts with.
+///
+/// Everything under the heading is content the author already typed, so the
+/// notebook they land in has to open with it: otherwise naming a draft
+/// silently discards the writing that prompted the name. Always at least one
+/// block: a notebook with none has nowhere to start typing.
+pub fn created_blocks(body: &str) -> Vec<String> {
+    let mut blocks = draft_blocks(body);
+    if blocks.is_empty() {
+        blocks.push(String::new());
+    }
+    blocks
 }
 
 /// Whether `text` is sound notation that writes: anything but a `select`,

@@ -31,6 +31,7 @@ web-sys = { workspace = true, features = [
     "CustomEvent",
     "CustomEventInit",
     "Document",
+    "DomRect",
     "DomTokenList",
     "DomStringMap",
     "Element",
@@ -51,6 +52,7 @@ web-sys = { workspace = true, features = [
     "RequestMode",
     "Response",
     "Selection",
+    "ShadowRoot",
     "Window",
 ] }
 
