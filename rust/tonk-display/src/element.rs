@@ -69,6 +69,8 @@ struct Inner {
     holding: bool,
     /// Why the view draws nothing, where the worker said it.
     undrawn: Option<Facts>,
+    /// Whether what is drawn stands for a view the branch doesn't hold.
+    default: bool,
     /// Whether events that wait are left to be sent should the page go, and
     /// what they are left by.
     left: bool,
@@ -158,6 +160,8 @@ enum Frame {
         nonce: String,
         from: usize,
         ops: Array,
+        /// They begin what stands for a view the branch doesn't hold.
+        default: bool,
     },
     /// The branch doesn't declare the concept, or the view, yet; with what the
     /// concept says of the entity.
@@ -179,6 +183,7 @@ impl Frame {
                 nonce: field("nonce")?.as_string()?,
                 from: field("from")?.as_f64()? as usize,
                 ops: ops.dyn_into().ok()?,
+                default: field("default").is_some_and(|default| default.is_truthy()),
             });
         }
         if let Some(absent) = field("absent") {
@@ -229,6 +234,7 @@ impl CustomElement for TonkDisplay {
             depth_annotator: Some(install_depth_annotator(&host)),
             holding: false,
             undrawn: None,
+            default: false,
             left: false,
             key: key(),
         }));
@@ -384,14 +390,18 @@ fn on_draw(host: &Element, state: &Shared, frame: JsValue, opts: JsValue) {
             nonce,
             from: 0,
             ops,
+            default,
         } => {
+            state.borrow_mut().default = default;
             let reconnect =
                 Reflect::get(&opts, &"reconnect".into()).is_ok_and(|flag| flag.is_truthy());
             if let Err(error) = begin(host, state, nonce, &ops, reconnect.then_some(answer)) {
                 fail(host, state, error);
             }
         }
-        Frame::Ops { nonce, from, ops } => {
+        Frame::Ops {
+            nonce, from, ops, ..
+        } => {
             let follows = {
                 let here = Place { nonce, after: from };
                 let inner = state.borrow();
@@ -574,8 +584,12 @@ fn settled(host: &Element, state: &Shared) {
     if !empty {
         state.borrow_mut().undrawn = None;
     }
-    let undrawn = state.borrow().undrawn.clone();
+    let (undrawn, default) = {
+        let inner = state.borrow();
+        (inner.undrawn.clone(), inner.default)
+    };
     match (empty, entity, undrawn) {
+        (false, ..) if default => state::set(host, State::DefaultView),
         (false, ..) => state::set(host, State::Ready),
         (true, None, _) => state::set(host, State::Empty),
         (true, Some(_), Some(facts)) => state::set_undrawn(host, &facts),
@@ -1198,6 +1212,28 @@ mod tests {
         assert_eq!(shown(&display), "<p>two</p>");
         display.remove();
         assert_eq!(host.ended.length(), 1);
+    }
+
+    /// A concept without a directory of its own is listed all the same, under
+    /// a notice that says so.
+    #[dialog_common::test]
+    async fn it_says_that_a_directory_is_no_view_of_the_concept() {
+        let host = Host::new();
+        let display = host
+            .display("<tonk-display model='app.todo/item'></tonk-display>")
+            .await;
+        let mut listed = says("1", "all");
+        listed["default"] = json!(true);
+        draw(&display, listed).await;
+        assert_eq!(state_of(&display), "default-view");
+        let notice = display.query_selector("wa-callout").unwrap().unwrap();
+        let said = "No `directory` view for app.todo/item; showing the default.";
+        assert_eq!(notice.text_content().as_deref(), Some(said));
+        assert_eq!(shown(&display), "<p>all</p>");
+
+        draw(&display, says("2", "own")).await;
+        assert_eq!(state_of(&display), "ready");
+        assert!(display.query_selector("wa-callout").unwrap().is_none());
     }
 
     /// The worker reads the branch to say why nothing is drawn, and what the

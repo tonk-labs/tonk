@@ -119,6 +119,9 @@ pub struct Ops {
     pub from: usize,
     /// They themselves, the first of a drawing `Begin`.
     pub ops: Vec<WireOp>,
+    /// They begin a drawing that stands for a view the branch does not hold.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
 }
 
 /// An event a page sends back.
@@ -259,6 +262,7 @@ impl Drawn {
             nonce: self.nonce,
             from,
             ops,
+            default: false,
         })
     }
 }
@@ -295,6 +299,8 @@ pub struct View {
     /// Where the branch stood when it was last read why there is nothing to
     /// draw. Until it moves the answer is the same.
     pub(crate) read: Option<Stands>,
+    /// Whether what is drawn stands for a view the branch does not hold.
+    default: bool,
 }
 
 impl View {
@@ -305,6 +311,7 @@ impl View {
             ask,
             state: State::New,
             read: None,
+            default: false,
         }
     }
 
@@ -341,10 +348,13 @@ impl View {
                     self.state = State::Undrawn(frame.clone());
                     return Ok(Some(frame));
                 }
-                Ok(found) => match &self.state {
-                    State::Kept(held, _) if same(held, &found) => {}
-                    _ => self.state = State::Kept(Box::new(found), None),
-                },
+                Ok((found, default)) => {
+                    self.default = default;
+                    match &self.state {
+                        State::Kept(held, _) if same(held, &found) => {}
+                        _ => self.state = State::Kept(Box::new(found), None),
+                    }
+                }
             }
         }
         let State::Kept(subscription, kept) = &mut self.state else {
@@ -362,7 +372,8 @@ impl View {
         let ops = drawn.step(env).await.map_err(Failed::Branch)?;
         let ops = drawn.made(ops);
         *kept = Some(Box::new(drawn));
-        Ok(ops.map(Frame::Ops))
+        let default = self.default;
+        Ok(ops.map(|ops| Frame::Ops(Ops { default, ..ops })))
     }
 
     /// Why the drawing that stands is empty, where the page was not told yet:
@@ -523,7 +534,7 @@ async fn find<E: Reader>(
     stack: &Stack,
     ask: &Ask,
     env: &E,
-) -> Result<Result<Subscription, Frame>, Failed> {
+) -> Result<Result<(Subscription, bool), Frame>, Failed> {
     let absent = |absent, facts| Ok(Err(Frame::Absent { absent, facts }));
     let Some((model, view)) = ask.relations() else {
         return absent(Missing::Model, None);
@@ -546,7 +557,7 @@ async fn find<E: Reader>(
         }
         // What the policy refuses is said now, not where it is drawn.
         return Ok(match Places::shaped(&found.shaped, &policies()) {
-            Ok(_) => Ok(found),
+            Ok(_) => Ok((found, false)),
             Err(error) => Err(refused([error.to_string()])),
         });
     }
@@ -563,9 +574,48 @@ async fn find<E: Reader>(
     }
     let said = match &ask.entity {
         Some(entity) => facts(stack, entity, &[Asked::of(&model)], env).await?,
+        None if view.ends_with(".view/directory") => {
+            let every = every(stack, &model, env).await?;
+            return Ok(every.map(|every| (every, true)));
+        }
         None => None,
     };
     absent(Missing::View, said)
+}
+
+/// The directory of a `model` that has none of its own: a display for each
+/// entity it is of.
+async fn every<E: Reader>(
+    stack: &Stack,
+    model: &str,
+    env: &E,
+) -> Result<Result<Subscription, Frame>, Failed> {
+    let claims = names::related(stack, model, env).await;
+    let claims = claims.map_err(|error| Failed::Branch(error.to_string()))?;
+    let Some(claim) = claims.first() else {
+        return Ok(Err(Frame::Absent {
+            absent: Missing::View,
+            facts: None,
+        }));
+    };
+    let text = format!(
+        "(concept :page/row :the {model} :as {})\n\
+         (concept :page/view :the xyz.tonk.page.view/directory :as {{:html any}})\n\
+         (view/html (page:directory :page/view ?view)\n  \
+           (?this :page/row _)\n  \
+           (?view = [:wa-carousel {{:class \"vertical seamless\" :pagination true \
+             :orientation \"vertical\"}} ... \
+             (distinct [:wa-carousel-item [:tonk-display {{:model :{model} :entity ?this}}]])]))\n\
+         (select (?this :page/view {{:html ?view}}))",
+        claim.value.form()
+    );
+    let checked = checked(stack, &text, env).await?;
+    let asked = checked.steps().iter().find_map(|step| match step {
+        Step::Subscribed(asked) if is_view(&asked.shaped.value) => Some((**asked).clone()),
+        _ => None,
+    });
+    let said = checked.diagnostics().iter();
+    Ok(asked.ok_or_else(|| refused(said.map(|said| said.message.clone()))))
 }
 
 /// A view that is there, and `said` is why it is not drawn.

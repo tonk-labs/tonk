@@ -710,3 +710,32 @@ async fn it_takes_an_event_that_waited_by_what_it_posts() {
     ops(next.step(false, &env).await.expect("it steps"));
     assert!(waited(&next, &field).is_err());
 }
+
+/// `/item` lists what the space has of a concept nobody drew a directory of.
+#[dialog_common::test]
+async fn it_lists_a_concept_that_has_no_directory() {
+    let (stack, env) = holding(TODO).await;
+    let ask = Ask {
+        view: None,
+        ..of("app.todo/title", None)
+    };
+    let mut view = View::new(stack.clone(), ask);
+    let listed = |ops: &Ops| {
+        let said = serde_json::to_string(&ops.ops).unwrap();
+        said.matches("\"tonk-display\"").count()
+    };
+    let drawn = ops(view.step(false, &env).await.expect("it steps"));
+    assert!(drawn.default);
+    let before = listed(&drawn);
+    run(&stack, r#"(assert (todo:9 :todo/title "Rye"))"#, &env)
+        .await
+        .expect("it lands");
+    let more = ops(view.step(false, &env).await.expect("it steps"));
+    assert_eq!((before, listed(&more), more.default), (0, 1, false));
+
+    let own = r#"(concept :title-view/directory :the app.todo.title.view/directory :as {:html any})
+(view/html (page:titles :title-view/directory ?view) (?view = [:p "All"]))"#;
+    run(&stack, own, &env).await.expect("it lands");
+    let drawn = ops(view.step(true, &env).await.expect("it steps"));
+    assert_eq!((texts(&drawn), drawn.default), (vec!["All".into()], false));
+}
