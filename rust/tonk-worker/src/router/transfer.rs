@@ -19,12 +19,14 @@ use ::axum::{
     response::{IntoResponse, Response},
 };
 use dialog_csv::{CsvExporter, CsvImporter};
+use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use tokio::sync::oneshot;
 use tonk_common::log;
 use tonk_handler_macros::wasm_compat;
+use tonk_schema::upgrade::EarlierExport;
 
 use super::AppState;
 use super::evaluate::EvaluatePath;
@@ -245,6 +247,10 @@ pub struct ProfileExportPath {
     pub branch: String,
 }
 
+/// Why an export of 0.5 is refused.
+const EARLIER_RELEASE: &str = "an earlier tonk exported this file, and this one cannot convert \
+     its concepts yet. Nothing was imported.";
+
 /// What `/import` answers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportResponse {
@@ -272,6 +278,16 @@ pub async fn import(
         path.branch,
         body.len()
     );
+    let mut earlier = EarlierExport::default();
+    let mut rows = CsvImporter::from(Cursor::new(body.to_vec()));
+    while let Some(row) = rows.next().await {
+        if let Ok(fact) = row {
+            earlier.see(fact.the.as_str());
+        }
+    }
+    if earlier.is_unconverted() {
+        return Err(TonkWorkerError::Router(EARLIER_RELEASE.to_owned()));
+    }
     // The import commits under the branch's write lock, so a read guard is
     // enough.
     let tonk_state = state.read().await;
@@ -335,6 +351,58 @@ pub async fn import(
         revision: imported.revision,
         left_out: imported.left_out.iter().map(ToString::to_string).collect(),
     }))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod earlier_export_tests {
+    use super::*;
+    use crate::router::command::tests::native::test_state;
+    use crate::router::repository::put_repository;
+
+    async fn rows(state: &AppState, path: &EvaluatePath) -> usize {
+        let state = state.read().await;
+        let branch = state.reactor.repository(&path.repo).branch(&path.branch);
+        let csv = export_branch_csv(&state, branch).await;
+        csv.expect("the branch exports").lines().count()
+    }
+
+    /// An export of a space 0.5 defined is refused before anything of it is
+    /// written; one of a space that was converted has such rows too, and is
+    /// taken. Native, as the state is; the browser runs the same handler.
+    #[dialog_common::test]
+    async fn it_imports_no_unconverted_export_of_0_5() {
+        let state = test_state().await;
+        let made = put_repository(
+            State(state.clone()),
+            Path("moved".to_owned()),
+            HeaderMap::new(),
+            Bytes::from("{}"),
+        );
+        let (_, made) = made.await.expect("a space");
+        let path = || EvaluatePath {
+            repo: made.0.name.clone(),
+            branch: "main".to_owned(),
+        };
+        let field = "the:1ZfMCHYrHP1bYBS5y5VFdekM9hxhH4ZzXiGJ4cKxgXB";
+        let csv = format!(
+            "the,of,as,is,cause\n\
+             db.attribute/id,{field},text,xyz.tonk.agent-connection/status,\n\
+             db.attribute/pick,{field},entity,last:,\n"
+        );
+        let before = rows(&state, &path()).await;
+        let refused = import(State(state.clone()), Path(path()), csv.clone().into()).await;
+        assert!(
+            matches!(&refused, Err(TonkWorkerError::Router(said)) if said == EARLIER_RELEASE),
+            "{:?}",
+            refused.err()
+        );
+        assert_eq!(rows(&state, &path()).await, before);
+
+        let converted = csv + "xyz.tonk.migration/ran,tonk:migration,text,0.6,\n";
+        let taken = import(State(state.clone()), Path(path()), converted.into()).await;
+        assert!(taken.expect("it is taken").0.revision.is_some());
+        assert!(rows(&state, &path()).await > before);
+    }
 }
 
 #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]

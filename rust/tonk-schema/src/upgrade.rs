@@ -70,6 +70,32 @@ const LEGACY_ATTRIBUTE: [&str; 3] = [
     "db.attribute/select",
 ];
 
+/// The relation by which a space says that it was converted from 0.5.
+const CONVERTED: &str = "xyz.tonk.migration/ran";
+
+/// Whether an export is one of a space 0.5 defined and nothing converted:
+/// it holds definitions the way 0.5 stored them, and no word of a
+/// conversion. Imported, none of its concepts would work. A space that was
+/// converted keeps the definitions it had, and says so.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct EarlierExport {
+    defines: bool,
+    converted: bool,
+}
+
+impl EarlierExport {
+    /// Take the relation of one more fact of the export.
+    pub fn see(&mut self, relation: &str) {
+        self.defines |= relation.starts_with("db.attribute/") || relation.starts_with("db.concept");
+        self.converted |= relation == CONVERTED;
+    }
+
+    /// Whether the facts seen are of a space still to be converted.
+    pub fn is_unconverted(&self) -> bool {
+        self.defines && !self.converted
+    }
+}
+
 /// Attributes recorded the way this release records them but under the
 /// identity 0.5 gave them, with the descriptor their facts spell.
 async fn earlier_identities<Env: QueryEnv>(
