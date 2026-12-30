@@ -13,21 +13,32 @@
 //!   [`GUEST_BOOT_LIMIT_MS`], or a `tonk:load` claim that fails twice,
 //!   replaces the frame with a short notice and a button that builds the
 //!   guest again.
+//! - **waiting**: the space has to be moved to this release and waits for
+//!   something first ([`Waits`]). The same place says what for, and offers
+//!   what a person can do. A space's own page may not choose that, so the
+//!   buttons stand here, outside of the guest.
 //!
 //! The state is reflected as `data-site-state` (`booting`, `ready`,
-//! `failed`) so an embedder can style it.
+//! `failed`, `waiting`) so an embedder can style it.
 
 use js_sys::{Function, Reflect};
+use tonk_host::waits::Waits;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, HtmlElement, window};
+
+use tonk_host::consumer;
+use wasm_bindgen_futures::spawn_local;
 
 use super::{StateCell, Trigger, resolve_and_render, teardown};
 
 /// The attribute that reflects where the guest is.
 pub(super) const SITE_STATE: &str = "data-site-state";
 
-/// Marks the notice a failed site shows in place of its frame.
+/// The state of a site whose space waits to be moved.
+pub(super) const WAITING: &str = "waiting";
+
+/// Marks the notice a failed or waiting site shows in place of its frame.
 const FAILURE_ATTR: &str = "data-site-failure";
 
 /// The property that holds the running pulse on a booting frame.
@@ -41,6 +52,9 @@ pub(super) const GUEST_BOOT_LIMIT_MS: i32 = 15_000;
 
 /// Words for a guest that did not answer in time.
 pub(super) const DID_NOT_START: &str = "This page did not start.";
+
+/// Words for a space that a person had moved, and that could not be.
+const NOT_MOVED: &str = "This space could not be converted. Nothing was changed.";
 
 /// Words for a `tonk:load` claim that failed.
 pub(super) const DID_NOT_LOAD: &str = "This page could not be loaded.";
@@ -101,7 +115,95 @@ pub(super) fn ready(host: &Element) {
 /// Show that the site could not load, with a way to build the guest again.
 pub(super) fn fail(host: &HtmlElement, cell: &StateCell, message: &str) {
     tonk_common::diagnostics::count(tonk_common::diagnostics::names::SITE_LOAD_FAILED);
-    let _ = host.set_attribute(SITE_STATE, "failed");
+    let Some(notice) = replace_frame(host, cell, "failed", None, message) else {
+        return;
+    };
+    if message == DID_NOT_LOAD {
+        let _ = notice.set_attribute(FAILURE_ATTR, "load");
+    }
+    let _ = notice.set_attribute("role", "alert");
+    add_button(&notice, "try again", again(host, cell));
+}
+
+/// Show what the space waits for before it can be drawn, and what a person
+/// can do about it. `ask` has the worker try again.
+pub(super) fn wait(
+    host: &HtmlElement,
+    cell: &StateCell,
+    waits: &'static Waits,
+    ask: impl Fn() + Clone + 'static,
+) {
+    let title = Some(waits.title);
+    let Some(notice) = replace_frame(host, cell, WAITING, title, waits.message) else {
+        return;
+    };
+    let _ = notice.set_attribute("role", "status");
+    for &(label, choice) in waits.choices {
+        let Some(choice) = choice else {
+            let (ask, shown) = (ask.clone(), notice.clone());
+            add_button(&notice, label, move || {
+                set_busy(&shown);
+                ask();
+            });
+            continue;
+        };
+        let (host, cell, shown) = (host.clone(), cell.clone(), notice.clone());
+        add_button(&notice, label, move || {
+            let (host, cell, shown) = (host.clone(), cell.clone(), shown.clone());
+            // One press is enough, and the move takes a moment. The stream
+            // says when it is made.
+            set_busy(&shown);
+            spawn_local(async move {
+                if let Err(error) = consumer::move_space(&host, choice).await {
+                    tonk_common::log!("tonk-site: the space was not moved: {error:?}");
+                    if host.is_connected() {
+                        fail(&host, &cell, NOT_MOVED);
+                    }
+                }
+            });
+        });
+    }
+}
+
+/// The branch behind `host` answers again: what was said of its wait goes,
+/// and the guest is shown. So does the word that the page could not be
+/// `loaded`, once it is.
+pub(super) fn answered(host: &HtmlElement, cell: &StateCell, loaded: bool) {
+    let waited = host.get_attribute(SITE_STATE).as_deref() == Some(WAITING);
+    let unloaded = format!(":scope > [{FAILURE_ATTR}=load]");
+    let unloaded = || host.query_selector(&unloaded).ok().flatten().is_some();
+    if !waited && !(loaded && unloaded()) {
+        return;
+    }
+    remove_failure(host);
+    let _ = host.set_attribute(SITE_STATE, "ready");
+    if let Some(frame) = current_frame(cell) {
+        let _ = Reflect::set(&frame, &"hidden".into(), &JsValue::FALSE);
+        if let Some(frame) = frame.dyn_ref::<HtmlElement>() {
+            let _ = frame.style().remove_property("display");
+        }
+    }
+}
+
+/// What builds the guest again.
+fn again(host: &HtmlElement, cell: &StateCell) -> impl FnMut() + 'static {
+    let (host, cell) = (host.clone(), cell.clone());
+    move || {
+        remove_failure(&host);
+        teardown(&cell);
+        resolve_and_render(&host, cell.clone(), Trigger::Retry);
+    }
+}
+
+/// Put a notice in the place of the guest's frame, and `state` on the site.
+fn replace_frame(
+    host: &HtmlElement,
+    cell: &StateCell,
+    state: &str,
+    title: Option<&str>,
+    message: &str,
+) -> Option<Element> {
+    let _ = host.set_attribute(SITE_STATE, state);
     let _ = host.remove_attribute("aria-busy");
     if let Some(frame) = current_frame(cell) {
         stop_pulse(&frame);
@@ -111,42 +213,55 @@ pub(super) fn fail(host: &HtmlElement, cell: &StateCell, message: &str) {
         }
     }
     remove_failure(host);
-    let Some(notice) = failure_notice(message) else {
-        return;
-    };
-    if let Ok(Some(button)) = notice.query_selector("button") {
-        let host = host.clone();
-        let cell = cell.clone();
-        let retry = Closure::<dyn FnMut()>::new(move || {
-            remove_failure(&host);
-            teardown(&cell);
-            resolve_and_render(&host, cell.clone(), Trigger::Retry);
-        });
-        let _ = button.add_event_listener_with_callback("click", retry.as_ref().unchecked_ref());
-        retry.forget();
-    }
+    let notice = notice(title, message)?;
     let _ = host.insert_before(&notice, host.first_child().as_ref());
+    Some(notice)
 }
 
-fn failure_notice(message: &str) -> Option<Element> {
+fn add_button(notice: &Element, label: &str, pressed: impl FnMut() + 'static) {
+    let document = window().and_then(|window| window.document());
+    let Some(Ok(button)) = document.map(|document| document.create_element("button")) else {
+        return;
+    };
+    let _ = button.set_attribute("type", "button");
+    button.set_text_content(Some(label));
+    let pressed = Closure::<dyn FnMut()>::new(pressed);
+    let _ = button.add_event_listener_with_callback("click", pressed.as_ref().unchecked_ref());
+    pressed.forget();
+    let _ = notice.append_child(&button);
+}
+
+/// Have no button of `notice` pressed again.
+fn set_busy(notice: &Element) {
+    let _ = notice.set_attribute("aria-busy", "true");
+    let mut next = notice.first_element_child();
+    while let Some(child) = next {
+        if child.tag_name().eq_ignore_ascii_case("button") {
+            let _ = child.set_attribute("disabled", "");
+        }
+        next = child.next_element_sibling();
+    }
+}
+
+fn notice(title: Option<&str>, message: &str) -> Option<Element> {
     let document = window()?.document()?;
     let notice = document.create_element("div").ok()?;
     let _ = notice.set_attribute(FAILURE_ATTR, "");
-    let _ = notice.set_attribute("role", "alert");
     let _ = notice.set_attribute(
         "style",
         "display:flex;flex-direction:column;align-items:flex-start;gap:12px;\
          padding:24px;color:var(--wa-color-text-normal, inherit);\
          font:inherit;",
     );
+    if let Some(title) = title {
+        let heading = document.create_element("strong").ok()?;
+        heading.set_text_content(Some(title));
+        let _ = notice.append_child(&heading);
+    }
     let text = document.create_element("p").ok()?;
-    let _ = text.set_attribute("style", "margin:0;");
+    let _ = text.set_attribute("style", "margin:0;max-width:60ch;");
     text.set_text_content(Some(message));
-    let button = document.create_element("button").ok()?;
-    let _ = button.set_attribute("type", "button");
-    button.set_text_content(Some("try again"));
     let _ = notice.append_child(&text);
-    let _ = notice.append_child(&button);
     Some(notice)
 }
 

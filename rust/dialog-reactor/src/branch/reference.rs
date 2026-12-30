@@ -183,7 +183,8 @@ impl<'a> BranchReference<'a> {
     ///
     /// Every call asks whether there is anything to move, since a pull can
     /// bring such a head later. A second caller during a move waits for it and
-    /// then returns `None`. One that failed runs again at the next commit and
+    /// then returns `None`, or the same refusal where the move waits for its
+    /// server or its person. One that failed runs again at the next commit and
     /// after the next pull that succeeds, and not on a read, which would
     /// repeat an unreachable server for every one. Schedules a poll when it
     /// commits.
@@ -208,7 +209,11 @@ impl<'a> BranchReference<'a> {
             return Ok(None);
         }
         let _moving = state.moving().lock().await;
-        if state.migration_claimed() || !self.is_due(state, env).await? {
+        if state.migration_claimed() {
+            // Whoever held the lock tried, and the move still waits.
+            return state.waiting().map_or(Ok(None), |waits| Err(waits.error()));
+        }
+        if !self.is_due(state, env).await? {
             return Ok(None);
         }
         // A space of this release is open while what came to it late waits:
@@ -232,9 +237,17 @@ impl<'a> BranchReference<'a> {
             Err(error) => {
                 // Claimed, so that no read tries it again by itself.
                 state.claim_migration();
-                state.fail_migration(&error);
+                // A space that is open meanwhile waits for nothing.
+                state.fail_migration(Waiting::of(&error).filter(|_| !late));
                 if late {
                     return Ok(moving::late(&state.branch, Err(error)));
+                }
+                // Who subscribed before the head of an earlier release came,
+                // as a page does while its space is joined, reads what this
+                // one can't. The stream ends, and the page that opens it
+                // again is told what the space waits for.
+                if state.waiting().is_some() {
+                    state.clear_subscribers();
                 }
                 Err(error)
             }

@@ -357,6 +357,9 @@
             cancel:function(){ sp.postMessage({type:"cancel"}); sp.close(); }
           });
         }
+        // A response of these may have no body, and one relayed as an empty
+        // stream would throw here and leave the caller waiting.
+        if(env.status===204||env.status===205||env.status===304) body=null;
         var rebuilt=new Response(body,
           {status:env.status,statusText:env.statusText,headers:headers});
         // `url` is a readonly getter the constructor can't populate, so a

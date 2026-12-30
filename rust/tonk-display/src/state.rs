@@ -8,9 +8,9 @@
 //! The `set` / `set_error` DOM functions live behind a `wasm32`
 //! cfg gate further down.
 
-#[cfg(target_arch = "wasm32")]
-use tonk_host::Move;
 use tonk_host::error::ErrorKind;
+#[cfg(target_arch = "wasm32")]
+use tonk_host::waits::Waits;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
@@ -374,57 +374,6 @@ pub fn set_upgrading(host: &Element) {
         UPGRADING_MESSAGE,
     );
 }
-
-/// What the built-in `waiting` notice says and offers, when the embedder slots
-/// nothing for the state.
-#[cfg(target_arch = "wasm32")]
-pub struct Waits {
-    icon: &'static str,
-    pub title: &'static str,
-    /// Its explanation.
-    pub message: &'static str,
-    /// Its buttons, each with the move it chooses, or with none for asking
-    /// the worker again.
-    pub choices: &'static [(&'static str, Option<Move>)],
-}
-
-/// What the button says that goes on without the server.
-#[cfg(target_arch = "wasm32")]
-pub const ALONE: &str = "Update without the server";
-
-/// The space has to be pulled before it is moved, and its server can't be
-/// reached. What is said of the data holds: the worker writes nothing before.
-#[cfg(target_arch = "wasm32")]
-pub const NO_SERVER: Waits = Waits {
-    icon: "plug",
-    title: "This space has to connect once to finish an update",
-    message: "Nothing is lost: everything in it is on this device, with the changes you have \
-              not sent yet. It goes on by itself once you are connected.",
-    choices: &[("Try again", None)],
-};
-
-/// The same where this device has no proof yet that it may read the space.
-#[cfg(target_arch = "wasm32")]
-pub const NO_ACCESS: Waits = Waits {
-    icon: "lock",
-    title: "This space has to connect once to finish an update",
-    message: "Nothing is lost: everything in it is on this device, with the changes you have \
-              not sent yet. This device has no access to the space's server yet. Signing in may \
-              be needed. You can also update without the server: what others changed meanwhile is \
-              added once there is access.",
-    choices: &[("Try again", None), (ALONE, Some(Move::Alone))],
-};
-
-/// This build is a trial, which moves only what a person asks it to.
-#[cfg(target_arch = "wasm32")]
-pub const EARLIER_RELEASE: Waits = Waits {
-    icon: "box-archive",
-    title: "Written by an earlier version of Tonk",
-    message: "This is a trial of the next version. It has changed nothing here, and shows \
-              nothing until the space is converted. That is for good, for everyone it is shared \
-              with, so try it on a copy first.",
-    choices: &[("Convert this space", Some(Move::Convert))],
-};
 
 /// Enter the quiet [`State::Waiting`]: the space has to be moved to this
 /// release first, and that waits for something. Shows the embedder's

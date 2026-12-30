@@ -514,6 +514,24 @@ async fn it_moves_nothing_it_was_not_asked_to() -> Result<()> {
         matches!(refused, Err(ReactorError::Held { .. })),
         "{refused:?}"
     );
+    // Two who ask at once are both told, and neither that nothing has to move.
+    let reactor = garden.reactor().await?.with_libraries(Arc::new(Bundled));
+    let opened = || reactor.repository("garden").branch("main");
+    let (first, second) = (opened(), opened());
+    let (one, two) = tokio::join!(
+        first.migrate_once(&garden.session),
+        second.migrate_once(&garden.session)
+    );
+    assert!(
+        matches!(
+            (&one, &two),
+            (
+                Err(ReactorError::Held { .. }),
+                Err(ReactorError::Held { .. })
+            )
+        ),
+        "{one:?} {two:?}"
+    );
     // Whoever opens it next is told of it too.
     assert!(opened().migration_pending(&garden.session).await?);
     let branch = garden.branch("main").await?;

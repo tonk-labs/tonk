@@ -625,7 +625,7 @@ fn handle_move(ev: &CustomEvent) {
     };
     let url = move_url(space.as_deref(), branch.as_deref(), profile, choice);
     let promise = future_to_promise(async move {
-        let (status, answer) = http::post_answered(&url, "", false)
+        let (status, answer) = http::post_answered(&url, "")
             .await
             .map_err(|error| error_to_js(&error))?;
         // 503 says that it waits for the server now, which the stream says.

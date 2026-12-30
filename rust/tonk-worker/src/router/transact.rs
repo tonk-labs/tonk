@@ -651,7 +651,7 @@ pub(super) fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
 /// providers over it after answering. Natively, against a real space,
 /// so the chain is dialog's and not a mirror of the request.
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
+pub(crate) mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use serde_json::{Value as Json, json};
@@ -766,49 +766,50 @@ mod tests {
         assert_eq!(heard(), []);
     }
 
+    /// A space on this device that holds a field as 0.5 stored it, in a branch
+    /// laid out as 0.5 did.
+    pub(crate) async fn space_of_an_earlier_release(state: &AppState) -> dialog_varsig::Did {
+        use dialog_corpus::{Changes, Entity, Statement as _};
+        use dialog_credentials::ed25519::Ed25519Signer;
+        use dialog_query::the;
+        use dialog_varsig::Principal as _;
+
+        let space = Ed25519Signer::generate().await.unwrap().did();
+        let key = space.to_string();
+        let tonk = state.read().await;
+        crate::router::join::mount_replica_with_configuration(&tonk, &space, Default::default())
+            .await
+            .expect("the replica mounts");
+
+        let branch = tonk.reactor.repository(&key).branch("main");
+        let branch = branch.acquire(&tonk.operator).await.unwrap();
+        let branch = branch.handle().clone();
+        let entity = |of: &str| of.parse::<Entity>().unwrap();
+        let field = entity("the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy");
+        let mut facts = Changes::new();
+        let id = the!("db.attribute/id").of(field.clone());
+        id.is("xyz.late.plant/name".to_owned()).assert(&mut facts);
+        let kind = the!("db.attribute/as").of(field.clone());
+        kind.is(entity("text:")).assert(&mut facts);
+        let pick = the!("db.attribute/pick").of(field);
+        pick.is(entity("last:")).assert(&mut facts);
+        let written = branch.transaction().assert(facts).commit();
+        let written = written.perform(&tonk.operator).await.unwrap();
+        written.publish().perform(&tonk.operator).await.unwrap();
+        let earlier = branch.rekey_storage(0).perform(&tonk.operator).await;
+        earlier.expect("the branch is laid out the earlier way");
+        space
+    }
+
     /// The first thing a page sends of a space 0.5 wrote is `:tonk/load`, and
     /// the library that declares it comes with the move. The command is
     /// answered when the space is moved, and told why where its person has
     /// not asked for that, which leaves the space as it was.
     #[dialog_common::test]
     async fn a_command_to_a_space_of_an_earlier_release_waits_for_its_move() {
-        use dialog_corpus::{Changes, Entity, Statement as _};
-        use dialog_credentials::ed25519::Ed25519Signer;
-        use dialog_query::the;
-        use dialog_varsig::Principal as _;
-
         let state = test_state().await;
-        let space = Ed25519Signer::generate().await.unwrap().did();
+        let space = space_of_an_earlier_release(&state).await;
         let key = space.to_string();
-        {
-            let tonk = state.read().await;
-            crate::router::join::mount_replica_with_configuration(
-                &tonk,
-                &space,
-                Default::default(),
-            )
-            .await
-            .expect("the replica mounts");
-
-            // A field as 0.5 stored it, in a branch laid out as it did.
-            let branch = tonk.reactor.repository(&key).branch("main");
-            let branch = branch.acquire(&tonk.operator).await.unwrap();
-            let branch = branch.handle().clone();
-            let entity = |of: &str| of.parse::<Entity>().unwrap();
-            let field = entity("the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy");
-            let mut facts = Changes::new();
-            let id = the!("db.attribute/id").of(field.clone());
-            id.is("xyz.late.plant/name".to_owned()).assert(&mut facts);
-            let kind = the!("db.attribute/as").of(field.clone());
-            kind.is(entity("text:")).assert(&mut facts);
-            let pick = the!("db.attribute/pick").of(field);
-            pick.is(entity("last:")).assert(&mut facts);
-            let written = branch.transaction().assert(facts).commit();
-            let written = written.perform(&tonk.operator).await.unwrap();
-            written.publish().perform(&tonk.operator).await.unwrap();
-            let earlier = branch.rekey_storage(0).perform(&tonk.operator).await;
-            earlier.expect("the branch is laid out the earlier way");
-        }
         let pending = async || {
             let tonk = state.read().await;
             let branch = tonk.reactor.repository(&key).branch("main");

@@ -89,7 +89,7 @@ use super::repository::{
     UpstreamConfiguration, build_repository_info, record_initialized_replica_in_profile,
     record_replica_local_meta,
 };
-use crate::{TonkWorkerError, worker::TonkState};
+use crate::{TonkWorkerError, reactor::ReactorError, worker::TonkState};
 
 /// Default upstream branch wired up when the invite carries a
 /// `remote=` URL.
@@ -650,7 +650,9 @@ async fn open_space(tonk: &TonkState, ticket: Ticket) -> Result<JoinOutcome, Joi
             JoinFailure::claim_failed(format!("failed to open the content branch: {error}"))
         })?;
     pull_upstream(&branch, &tonk.operator).await?;
-    validate_content(&branch, &tonk.operator, &subject).await?;
+    if move_content(tonk, &branch, &subject).await? {
+        validate_content(&branch, &tonk.operator, &subject).await?;
+    }
 
     tonk.reactor
         .refresh_branch(subject.repo_key(), DEFAULT_BRANCH, &tonk.operator)
@@ -1030,59 +1032,35 @@ async fn perform_join(
         Vec::new()
     };
 
-    if prepared.needs_remote_authorization() {
-        let authorized = async {
+    let authorized = async {
+        if prepared.needs_remote_authorization() {
             pull_upstream(&branch, &tonk.operator).await?;
-            validate_content(&branch, &tonk.operator, &prepared.subject).await
         }
-        .await;
-        if let Err(failure) = authorized {
+        let moved = move_content(tonk, &branch, &prepared.subject).await?;
+        if moved && prepared.needs_remote_authorization() {
+            validate_content(&branch, &tonk.operator, &prepared.subject).await?;
+        }
+        Ok(moved)
+    }
+    .await;
+    let moved = match authorized {
+        Ok(moved) => moved,
+        Err(failure) => {
             // The remote did not accept the new chain, so it supersedes
             // nothing: the member keeps proving the way it did before.
             restore_hops(tonk, superseded).await;
             return Err(failure);
         }
-    }
+    };
 
     let reach = effective_command(prepared.chain.proofs().map(|hop| hop.command()))
         .map(ToString::to_string);
     // A read-only join mounts the remote and records it in the account below.
     // A roster commit would leave an unpushable local head on the content branch.
     let can_write = matches!(reach.as_deref(), Some("/" | "/use"));
-    if can_write {
-        // The claim below commits into the content branch directly, not
-        // through the reactor: a branch an earlier release wrote (a renewal,
-        // or a head the pull just adopted) is moved to this release's format
-        // first, once per process, as every reactor commit is. A failure is
-        // logged; the commit reports the refusal.
-        //
-        // The page may have made the reactor open this branch while it had
-        // no head. That handle would answer that nothing needs migrating, so
-        // it takes the pulled head first.
-        tonk.reactor
-            .refresh_branch(prepared.subject.repo_key(), DEFAULT_BRANCH, &tonk.operator)
-            .await
-            .map_err(|error| {
-                JoinFailure::claim_failed(format!("failed to adopt the pulled branch: {error}"))
-            })?;
-        if let Err(error) = tonk
-            .reactor
-            .repository(prepared.subject.repo_key())
-            .branch(DEFAULT_BRANCH)
-            .migrate_once(&tonk.operator)
-            .await
-        {
-            log!(
-                "join: migrating '{}' failed: {error}",
-                prepared.subject.repo_key()
-            );
-        }
-        // The migration committed through the reactor's handle. The claim is
-        // committed through this one, which still holds the head as pulled.
-        branch.refresh(&tonk.operator).await.map_err(|error| {
-            JoinFailure::claim_failed(format!("failed to read the migrated branch: {error}"))
-        })?;
-
+    // Nothing is written into a space that stays as an earlier release wrote
+    // it. Following the link again, once it is converted, records the claim.
+    if can_write && moved {
         // Every claim, including a renewal, lands its roster/provenance/name
         // facts as an ordinary commit; the next sync tick pushes them. Nothing
         // holds other writers of this branch off meanwhile (a space's seeding
@@ -1547,6 +1525,44 @@ fn classify_authorization(authorization: &AuthorizeError) -> JoinFailure {
         }
         _ => JoinFailure::claim_failed(format!("remote refused: {authorization}")),
     }
+}
+
+/// Have the content a join pulled into `branch` moved to this release where
+/// an earlier one wrote it, before it is read or written. `false` where that
+/// waits for a person ([`ReactorError::Held`]): the space is left as it is,
+/// and its page offers to convert it.
+async fn move_content(
+    tonk: &TonkState,
+    branch: &Branch,
+    subject: &Did,
+) -> Result<bool, JoinFailure> {
+    let key = subject.repo_key();
+    let failed = |what: &str, error: String| {
+        JoinFailure::claim_failed(format!("failed to {what} the pulled branch: {error}"))
+    };
+    // The page may have made the reactor open this branch while it had no
+    // head. That handle would answer that nothing needs moving, so it takes
+    // the pulled head first.
+    tonk.reactor
+        .refresh_branch(key, DEFAULT_BRANCH, &tonk.operator)
+        .await
+        .map_err(|error| failed("adopt", error.to_string()))?;
+    let content = tonk.reactor.repository(key).branch(DEFAULT_BRANCH);
+    let session = content.acquire(&tonk.operator).await;
+    let session = session.map_err(|error| failed("open", error.to_string()))?;
+    session.state.retry_migration();
+    match content.migrate_once(&tonk.operator).await {
+        Ok(_) => {}
+        Err(ReactorError::Held { .. }) => return Ok(false),
+        Err(error) => return Err(failed("migrate", error.to_string())),
+    }
+    // It was moved through the reactor's handle, and this one still holds the
+    // head as pulled.
+    branch
+        .refresh(&tonk.operator)
+        .await
+        .map_err(|error| failed("read", error.to_string()))?;
+    Ok(true)
 }
 
 /// Check that a branch carries what navigating into the space needs: the
@@ -4502,5 +4518,53 @@ mod outcome_tests {
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::Join>::execute(&env, command).await;
         assert_eq!(outcome, tonk_schema::invocation::Done::nothing());
+    }
+}
+
+/// What a join does with content an earlier release wrote. Native only, as
+/// its fixture is.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod earlier_release_tests {
+    use dialog_repository::RepositoryExt as _;
+    use tonk_schema::prelude::DidExt as _;
+
+    use crate::router::command::tests::native::test_state;
+    use crate::router::transact::tests::space_of_an_earlier_release;
+
+    /// The content of 0.5 can't be checked by 0.6's names before it is moved,
+    /// so a join has it moved first. Where nobody asked for that it is left
+    /// as it is, and the join goes on, for the space's page is where it is
+    /// asked.
+    #[dialog_common::test]
+    async fn it_takes_in_a_space_that_waits_to_be_converted_as_it_is() {
+        let state = test_state().await;
+        let space = space_of_an_earlier_release(&state).await;
+        let tonk = state.read().await;
+        let open = async || {
+            let space = tonk.profile.space(space.to_string()).load();
+            let space = space.perform(&tonk.operator).await.unwrap();
+            let main = space.branch("main").open();
+            main.perform(&tonk.operator).await.unwrap()
+        };
+        let (branch, before) = (open().await, open().await.revision());
+        // The page that follows the link reads the space before it is here.
+        let query = crate::helpers::named_concept_wire_query();
+        let query: crate::reactor::Query = serde_json::from_value(query).unwrap();
+        let page = tonk.reactor.repository(space.repo_key()).branch("main");
+        let page = page.subscribe(query.into_concept_query().unwrap());
+        let mut page = page.perform(&tonk.operator).await.unwrap();
+
+        let moved = super::move_content(&tonk, &branch, &space).await.unwrap();
+        assert!(!moved);
+        let ended = async { while page.recv().await.is_some() {} };
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(10), ended).await;
+        ended.expect("its stream ends, and it asks again");
+        assert_eq!(open().await.revision(), before, "nothing was written");
+
+        crate::router::library::convert(&space);
+        let moved = super::move_content(&tonk, &branch, &space).await.unwrap();
+        assert!(moved);
+        assert_ne!(branch.revision(), before, "the join goes on from the move");
+        assert!(!branch.needs_migration(&tonk.operator).await.unwrap());
     }
 }
