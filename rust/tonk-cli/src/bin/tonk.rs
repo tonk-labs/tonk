@@ -374,7 +374,7 @@ enum Command {
     /// facet, e.g. `label`). Writes HTML to stdout unless
     /// `--out <file>` is given.
     #[command(
-        after_help = "Examples:\n  tonk render person\n  tonk render alice@person\n  tonk render alice@person!label --out alice.html"
+        after_help = "Examples:\n  tonk render tonk/space\n  tonk render person\n  tonk render person:alice@person\n  tonk render person:alice@person!label --out alice.html"
     )]
     Render {
         /// The render route (e.g. `alice@person!card`).

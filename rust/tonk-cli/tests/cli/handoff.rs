@@ -74,9 +74,9 @@ async fn agent_prompt_is_copyable_without_showing_machine_instructions() -> anyh
     let html = tonk_cli::render::render(&test.site, &route).await?;
     assert!(html.contains("copy the prompt and give it to your tool."));
     assert!(html.contains("copy-label=\"copy prompt\""));
-    assert!(
-        html.contains("npx --yes @tonk/cli join 'https://example.test/join#tonk-agent-v1=secret'")
-    );
+    assert!(html.contains(
+        "npx --yes @tonk/cli join &#39;https://example.test/join#tonk-agent-v1=secret&#39;"
+    ));
     assert!(
         !html.contains("<pre"),
         "machine instructions should not be visible"

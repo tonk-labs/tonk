@@ -11,25 +11,17 @@ use dialog_varsig::Did;
 use serde_json::{Value, json};
 use tonk_document::drawing::Shown;
 use tonk_document::names::Concept;
-use tonk_render::{Drawn, Host, RenderError, RenderRoute, first, named, told};
+use tonk_render::{Drawn, HOME, Host, RenderError, RenderRoute, first, named, told};
 use tonk_schema::prelude::DidExt as _;
 
 use super::repository::CONTENT_BRANCH;
 use crate::AppState;
 
-/// What a route calls the space's home, which it mounts on this peer's
-/// replica. The space says which concept that is: what the name points to.
-const HOME_MODEL: &str = "tonk/space";
-
 /// Longest route an agent may pass.
 const ROUTE_LIMIT: usize = 2048;
 
 /// Read `route` (`entity@model!view`), or the space home when it is empty.
-pub(crate) async fn route(
-    state: &AppState,
-    space: &Did,
-    route: &str,
-) -> Result<RenderRoute, String> {
+pub(crate) fn route(route: &str) -> Result<RenderRoute, String> {
     let route = route.trim();
     if route.len() > ROUTE_LIMIT {
         return Err("Provide a route from tonk_outline, up to 2 KB.".into());
@@ -38,26 +30,10 @@ pub(crate) async fn route(
         return RenderRoute::parse(route).map_err(|error| error.to_string());
     }
     Ok(RenderRoute {
-        model: HOME_MODEL.into(),
-        entity: Some(home_entity(state, space).await),
+        model: HOME.into(),
+        entity: None,
         view: None,
     })
-}
-
-/// The entity the home mounts on: this peer's replica of the space, or
-/// the space itself before a replica is recorded.
-async fn home_entity(state: &AppState, space: &Did) -> String {
-    let tonk = state.read().await;
-    let branch = tonk
-        .reactor
-        .repository(space.repo_key())
-        .branch(CONTENT_BRANCH);
-    if let Ok(session) = branch.acquire(&tonk.operator).await
-        && let Some(replica) = super::session::origin_entity(&tonk, &session).await
-    {
-        return replica.to_string();
-    }
-    space.to_string()
 }
 
 /// The `<tonk-display>` tree rendering `route` mounts, as the agent reads
@@ -75,21 +51,13 @@ pub(crate) async fn outline(
         state: state.clone(),
         space: space.clone(),
     };
-    let failed = |error: RenderError| error.to_string();
+    let mut outline = tonk_render::outline(&backend, route)
+        .await
+        .map_err(|error| error.to_string())?;
     if is_home(route) {
-        let home = RenderRoute {
-            model: backend.home().await.map_err(failed)?,
-            ..route.clone()
-        };
-        let mut outline = tonk_render::outline(&backend, &home)
-            .await
-            .map_err(failed)?;
         outline.route = String::new();
         return Ok(json!({ "space": space.to_string(), "outline": outline }));
     }
-    let outline = tonk_render::outline(&backend, route)
-        .await
-        .map_err(failed)?;
     let mut answer = json!({ "space": space.to_string(), "outline": outline });
     if let Some(title) = title(&backend, route).await {
         answer["outline"]["title"] = json!(title);
@@ -161,7 +129,7 @@ fn text_of(html: &str) -> Option<String> {
 /// Whether `route` names the space home, which each peer mounts on its own
 /// replica, so a view shows it by path rather than by this entity.
 pub(crate) fn is_home(route: &RenderRoute) -> bool {
-    route.model == HOME_MODEL
+    route.model == HOME
 }
 
 /// One space's `main` branch.
@@ -171,17 +139,6 @@ struct Space {
 }
 
 impl Space {
-    /// The concept the space's home is of.
-    async fn home(&self) -> Result<String, RenderError> {
-        const NAMED: &str = "(select (id:tonk/space :name/referent ?home))";
-        let rows = self.rows(None, NAMED).await?;
-        let home = rows.first().and_then(|row| {
-            let (_, home) = row.trim_end_matches(')').rsplit_once(' ')?;
-            Some(home.trim_matches(':').to_owned())
-        });
-        home.ok_or_else(|| RenderError::NoConcept(HOME_MODEL.into()))
-    }
-
     /// The branch of this space `place` names, `main` or `main@did:key:z6Mk`,
     /// or its content where it is none. An agent reads the space it was
     /// granted, and no other a display in it names.

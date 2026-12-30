@@ -7,7 +7,7 @@ use std::pin::Pin;
 use dialog_corpus::Value;
 use dialog_html::HtmlNode;
 use dialog_notation::phase::{Claim, Type};
-use dialog_notation::{Syntax, parse};
+use dialog_notation::{Parameters, Syntax, parse};
 use tonk_document::drawing::{Shown, State};
 use tonk_document::names::Concept;
 
@@ -24,9 +24,10 @@ const TEXT_LIMIT: usize = 240;
 /// `route` as HTML text, with every display in it. One of them that is not
 /// drawn is an error of the whole.
 pub async fn render<H: Host>(host: &H, route: &RenderRoute) -> Result<String, RenderError> {
+    let route = home(host, route).await?;
     let mut walk = Walk::new(host, false);
     let mut html = String::new();
-    let drawn = walk.display(route, None, &mut html).await;
+    let drawn = walk.display(&route, None, &mut html).await;
     drawn.1.map(|()| html)
 }
 
@@ -35,10 +36,42 @@ pub async fn render<H: Host>(host: &H, route: &RenderRoute) -> Result<String, Re
 /// One in it that is not drawn keeps its place with the error, so it hides
 /// none beside it. `route` itself not being drawn is an error.
 pub async fn outline<H: Host>(host: &H, route: &RenderRoute) -> Result<Outline, RenderError> {
+    let resolved = home(host, route).await?;
     let mut walk = Walk::new(host, true);
-    let (outline, drawn) = walk.display(route, None, &mut String::new()).await;
+    let drawn = walk.display(&resolved, None, &mut String::new()).await;
+    let (mut outline, drawn) = drawn;
+    outline.model = route.model.clone();
     drawn.map(|()| outline)
 }
+
+/// `route`, or what it stands for where it is of [`HOME`]: the concept the
+/// name refers to, of the replica that is read, as a page mounts it.
+async fn home<H: Host>(host: &H, route: &RenderRoute) -> Result<RenderRoute, RenderError> {
+    let mut route = route.clone();
+    if route.model != HOME {
+        return Ok(route);
+    }
+    // A branch that names no home may still have a concept of the name.
+    let known = host.concepts(None).await?;
+    let named = "(select (id:tonk/space :name/referent ?home))";
+    let home = match known.contains_key("name/referent") {
+        true => host.rows(None, named).await?,
+        false => Vec::new(),
+    };
+    let Some(home) = home.first().and_then(|row| said(row)) else {
+        return Ok(route);
+    };
+    route.model = home.to_string().trim_matches(':').into();
+    if route.entity.is_none() && known.contains_key("replica/subject") {
+        let replica = "(select (?replica :replica/subject ?space :in :session))";
+        let replicas = host.rows(None, replica).await?;
+        route.entity = replicas.first().and_then(|row| subject(row));
+    }
+    Ok(route)
+}
+
+/// What a space's home is called: its name refers to the concept that is it.
+pub const HOME: &str = "tonk/space";
 
 type Concepts = BTreeMap<String, Vec<Concept>>;
 
@@ -307,12 +340,20 @@ fn question(claim: &Claim) -> String {
 
 /// The entity the row `text` is of.
 fn subject(text: &str) -> Option<String> {
-    let rows = parse(text).ok()?;
-    let [Syntax::Application(of, _)] = &rows[..] else {
-        return None;
-    };
-    match &**of {
+    match row(text)?.0 {
         Syntax::Constant(Value::Entity(entity)) => Some(entity.to_string()),
+        _ => None,
+    }
+}
+
+/// The value the row `text` ends in.
+fn said(text: &str) -> Option<Syntax> {
+    row(text)?.1.items.pop()
+}
+
+fn row(text: &str) -> Option<(Syntax, Parameters)> {
+    match parse(text).ok()?.pop()? {
+        Syntax::Application(of, said) => Some((*of, said)),
         _ => None,
     }
 }

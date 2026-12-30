@@ -23,7 +23,7 @@ use tonk_document::drawing::{Drawing, Shown, State};
 use tonk_document::names::{self, Concept};
 
 pub use dialog_html::wire::WireOp;
-pub use draw::{outline, render};
+pub use draw::{HOME, outline, render};
 pub use outline::{ITEM_LIMIT, Outline, OutlineItem};
 pub use route::RenderRoute;
 

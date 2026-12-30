@@ -34,15 +34,20 @@ async fn drawn(test: &TestSite, route: &str) -> Result<String, RenderError> {
     render::render(&test.site, &RenderRoute::parse(route)?).await
 }
 
-/// A new site holds the views a space starts from.
+/// A new site holds the views a space starts from, and its home is the one
+/// the space names.
 #[dialog_common::test]
-async fn it_seeds_the_views_of_the_library_on_init() -> Result<()> {
+async fn it_draws_the_home_the_space_names() -> Result<()> {
     let test = TestSite::new().await?;
     let concept = tonk_cli::schema::find_concept(&test.site, "tonk/blank").await?;
     assert!(concept.is_some(), "a space's first home is there");
-    let own = test.site.repository.did();
-    let home = drawn(&test, &format!("{own}@tonk/blank")).await?;
-    assert!(home.starts_with('<'), "{home}");
+    let home = drawn(&test, "tonk/space").await?;
+    assert!(home.contains("This space is empty."), "{home}");
+    test.eval_inline(PERSON).await?;
+    test.eval_inline("(assert (id:tonk/space :name/referent :app.people/person))")
+        .await?;
+    // The home is of the replica, which is no person.
+    assert_eq!(drawn(&test, "tonk/space").await?, "");
     Ok(())
 }
 
