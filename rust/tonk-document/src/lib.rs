@@ -17,7 +17,7 @@ mod report;
 use std::collections::BTreeSet;
 use std::pin::pin;
 
-use dialog_corpus::{Cardinality, Changes, Fact, Revision, Statement, Update};
+use dialog_corpus::{Cardinality, Changes, Entity, Fact, Revision, Statement, Update};
 use dialog_notation::apply::{DocumentReport, Stage, stage};
 use dialog_notation::live::{Live, Reader};
 use dialog_notation::store::Read;
@@ -273,13 +273,13 @@ impl Document {
     /// then too, as that writer may have declared something.
     ///
     /// `tick` goes beside the commands it sends, when it sends any.
-    /// `forbids` says of a command's relation whether this document may not
-    /// send it: one that does is [`Failed::Command`].
+    /// `forbids` says of a command, by its entity and relation, whether this document may not send it: one
+    /// that does is [`Failed::Command`].
     pub async fn commit<E>(
         mut self,
         stack: &Stack,
         tick: Changes,
-        forbids: impl Fn(&str) -> bool,
+        forbids: impl Fn(&Entity, &str) -> bool,
         env: &E,
     ) -> Result<Committed, Failed>
     where
@@ -294,8 +294,8 @@ impl Document {
             let before = self.ask(stack, env).await;
             let retractions = Retractions::new();
             let (mut transaction, mut report) = self.stage(stack.transaction(), env).await?;
-            if let Some(sent) = report::sent(&report).find(|sent| forbids(sent)) {
-                return Err(Failed::Command(sent));
+            if let Some((_, sent)) = report::sent(&report).find(|(this, sent)| forbids(this, sent)) {
+                return Err(Failed::Command(sent.to_string()));
             }
             if report::sent(&report).next().is_some() {
                 transaction = transaction.assert(tick.clone());
@@ -330,8 +330,8 @@ impl Document {
         let before = self.ask(branch, env).await;
         let retractions = Retractions::new();
         let (transaction, mut report) = self.stage(branch.transaction(), env).await?;
-        if let Some(sent) = report::sent(&report).next() {
-            return Err(Failed::Command(sent));
+        if let Some((_, sent)) = report::sent(&report).next() {
+            return Err(Failed::Command(sent.to_string()));
         }
         // Published apart: one that loses to another writer fails, and is
         // not built again.

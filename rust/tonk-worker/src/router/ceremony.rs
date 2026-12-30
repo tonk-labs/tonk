@@ -8,7 +8,9 @@
 //! as a [`CeremonyStatus`] row the page subscribes to. Approvals use a
 //! request-specific entity so another handoff cannot supply their status.
 
+use dialog_varsig::Did;
 use tonk_common::log;
+use tonk_schema::command::AuthorizeDevice;
 use tonk_schema::invocation::{Done, Failure, Outcome};
 use tonk_schema::{CeremonyStatus, ceremony, ceremony_state};
 
@@ -319,52 +321,21 @@ impl dialog_capability::Provider<tonk_schema::command::AddRecoveryPhrase>
     }
 }
 
-/// Decode optional account constraints without accepting malformed constraints.
-pub(crate) struct AuthorizeDeviceRequest(tonk_worker_api::DeviceAuthorization);
-impl crate::reactor::Decode for AuthorizeDeviceRequest {
-    fn concepts() -> Vec<&'static dialog_query::ConceptDescriptor> {
-        <tonk_schema::command::AuthorizeDevice as crate::reactor::Decode>::concepts()
-    }
-    fn decode(_entity: dialog_corpus::Entity, facts: &[dialog_corpus::Fact]) -> Option<Self> {
-        decode_authorization(facts).map(Self)
-    }
-}
-impl dialog_capability::Command for AuthorizeDeviceRequest {
-    type Input = Self;
-    type Output = tonk_schema::invocation::Outcome;
-}
-
-fn decode_authorization(
-    facts: &[dialog_corpus::Fact],
-) -> Option<tonk_worker_api::DeviceAuthorization> {
-    use crate::reactor::Decode as _;
-    let entity = facts.first()?.of.clone();
-    // An absent optional field is unbound in the transient decoder. Decode
-    // the original login shape only when no constraint was supplied; an
-    // invalid supplied constraint must never fall back to unrestricted login.
-    let command = if facts
-        .iter()
-        .any(|artifact| artifact.the.to_string() == "xyz.tonk.authorize-device/expected-account")
-    {
-        tonk_schema::command::AuthorizeDevice::decode(entity, facts)?
-    } else {
-        let legacy = tonk_schema::command::legacy::AuthorizeDevice::decode(entity, facts)?;
-        tonk_schema::command::AuthorizeDevice {
-            this: legacy.this,
-            audience: legacy.audience,
-            callback: legacy.callback,
-            name: legacy.name,
-            expected_account: None,
-        }
+/// The authorization `command` asks for, or `None` where it names no device, its
+/// callback is not base58 of a text, or the account it is held to is none: that
+/// one is never taken for a command held to no account.
+fn authorization(command: AuthorizeDevice) -> Option<tonk_worker_api::DeviceAuthorization> {
+    command.audience.parse::<Did>().ok()?;
+    let expected_account = match command.expected_account.trim() {
+        "" => None,
+        account => Some(account.parse::<Did>().ok()?.to_string()),
     };
-    let callback = bs58::decode(&command.callback.0).into_vec().ok()?;
+    let callback = bs58::decode(&command.callback).into_vec().ok()?;
     Some(tonk_worker_api::DeviceAuthorization {
-        audience: command.audience.0.to_string(),
+        audience: command.audience,
         callback: String::from_utf8(callback).ok()?,
-        name: command.name.0,
-        expected_account: command
-            .expected_account
-            .map(|account| account.0.to_string()),
+        name: command.name,
+        expected_account,
     })
 }
 
@@ -372,9 +343,11 @@ fn decode_authorization(
 /// process. Unparseable audience/callback/name skip with a log; an
 /// undeliverable callback is refused before anyone touches a passkey.
 #[dialog_capability::provider]
-impl dialog_capability::Provider<AuthorizeDeviceRequest> for crate::router::CommandEnv {
-    async fn execute(&self, command: AuthorizeDeviceRequest) -> Outcome {
-        let authorization = command.0;
+impl dialog_capability::Provider<AuthorizeDevice> for crate::router::CommandEnv {
+    async fn execute(&self, command: AuthorizeDevice) -> Outcome {
+        let Some(authorization) = authorization(command) else {
+            return Err(Failure::new("the waiting process gave no usable name, address or account"));
+        };
         // Refuse a callback the grant could never be delivered to
         // before asking anyone to touch a passkey.
         if let Err(error) = tonk_worker_api::callback::delivery_url(&authorization.callback, &[]) {

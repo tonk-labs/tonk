@@ -355,7 +355,7 @@ impl dialog_capability::Provider<SignInVia> for super::CommandEnv {
         use tonk_schema::invocation::{Done, Failure};
 
         let tonk = self.state().read().await;
-        match start(&tonk, &command.via.0).await {
+        match start(&tonk, &command.via).await {
             Ok(approval) => {
                 super::navigate::notify_navigate(self.client(), &approval);
                 // The approval comes back through `FinishSignInVia`, which
@@ -385,7 +385,7 @@ impl dialog_capability::Provider<FinishSignInVia> for super::CommandEnv {
         let tonk = self.state().read().await;
         super::ceremony::report(&tonk, ceremony::SIGN_IN_VIA, ceremony_state::WORKING, "").await;
         drop(tonk);
-        let result = finish(self.state(), self.client(), &command.url.0).await;
+        let result = finish(self.state(), self.client(), &command.url).await;
         let tonk = self.state().read().await;
         match result {
             Ok(()) => {

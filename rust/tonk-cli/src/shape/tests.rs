@@ -28,7 +28,7 @@ async fn run(stack: &Stack, text: &str, env: &(impl Writer + StackEnv)) -> Vec<M
         return document.ask(stack, env).await;
     }
     let landed = document
-        .commit(stack, Changes::new(), |_| false, env)
+        .commit(stack, Changes::new(), |_, _| false, env)
         .await
         .unwrap_or_else(|error| panic!("{text}\n{error}"));
     assert_eq!(landed.said, [], "{text}");

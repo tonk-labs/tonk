@@ -117,14 +117,10 @@ final class AccessModel: ObservableObject {
 
   static let emailInvitationScript = """
     const field = (the, as) => ({the, as, cardinality: 'one'});
-    const domain = 'xyz.tonk.send-email-invitation';
     const base = '/api/repository/profile:tonk/branch/' + encodeURIComponent(branch);
-    await api(base + '/transact', {claims: [{op: 'assert', application: {
-      predicate: {kind: 'transient', concept: {with: {
-        id: field(domain + '/id', 'Text'), email: field(domain + '/email', 'Text'),
-        space: field(domain + '/space', 'Entity'), account: field(domain + '/account', 'Entity')
-      }}}, parameters: {this: request, id, email, space, account}
-    }}]});
+    await api(base + '/transact', {invoke: {
+      command: ':tonk/send-email-invitation', record: {id, email, space, account}, this: request
+    }});
     for (let attempt = 0; attempt < 45; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 1000));
       const rows = await api(base + '/query', {
@@ -785,11 +781,7 @@ final class AccessModel: ObservableObject {
   static let expelScript = """
     const field = (the, as) => ({the, as, cardinality: 'one'});
     const base = '/api/repository/' + encodeURIComponent(subject) + '/branch/main';
-    await api(base + '/transact', {claims: [{op: 'assert', application: {
-      predicate: {kind: 'transient', concept: {with: {
-        member: field('xyz.tonk.command.expel-member/member', 'Entity')
-      }}}, parameters: {this: request, member}
-    }}]});
+    await api(base + '/transact', {invoke: {command: ':member/expel', record: {member}, this: request}});
     for (let attempt = 0; attempt < 30; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 1000));
       const rows = await api(base + '/query', {
@@ -944,15 +936,13 @@ final class AccessModel: ObservableObject {
     guard let branch = runtime.catalogBranch else {
       throw HarnessError.message("Wait for your spaces to load, then try again.")
     }
-    let domain = published ? "xyz.tonk.publish" : "xyz.tonk.unpublish"
+    let command = published ? ":space/publish" : ":space/unpublish"
     let result = try await runtime.accountScript(
       """
       const field = (the, as) => ({the, as, cardinality: 'one'});
-      await api('/api/profile/branch/' + encodeURIComponent(branch) + '/transact', {claims: [{op: 'assert', application: {
-        predicate: {kind: 'transient', concept: {with: {
-          space: field(domain + '/space', 'Entity'), time: field(domain + '/time', 'Float')
-        }}}, parameters: {space: subject, time: Date.now()}
-      }}]});
+      await api('/api/profile/branch/' + encodeURIComponent(branch) + '/transact', {invoke: {
+        command, record: {space: subject, time: Date.now()}, this: 'urn:uuid:' + crypto.randomUUID()
+      }});
       const main = '/api/repository/' + encodeURIComponent(subject) + '/branch/main/query';
       for (let attempt = 0; attempt < 30; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 1000));
@@ -969,7 +959,7 @@ final class AccessModel: ObservableObject {
       return {done: false};
       """,
       arguments: [
-        "subject": space.subject, "branch": branch, "domain": domain, "published": published,
+        "subject": space.subject, "branch": branch, "command": command, "published": published,
       ])
     guard result["done"] as? Bool == true else {
       throw HarnessError.message(

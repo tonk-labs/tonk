@@ -288,10 +288,10 @@ impl dialog_capability::Provider<tonk_schema::command::CreateBranch> for crate::
                 "A branch can only be made from the profile.",
             ));
         }
-        let repo = command.space.0.to_string();
-        let name = command.name.0.trim().to_owned();
-        let base = command.base.0.trim().to_owned();
-        let site = command.site.0;
+        let repo = command.space.to_string();
+        let name = command.name.trim().to_owned();
+        let base = command.base.trim().to_owned();
+        let site = command.site;
         log!("command CreateBranch space={repo} name={name} base={base}");
 
         match create_branch(self.state(), &repo, &name, &base).await {

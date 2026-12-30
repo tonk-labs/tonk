@@ -38,6 +38,7 @@ use zeroize::Zeroizing;
 use super::HostedPeer;
 use super::telemetry::Steps;
 use crate::TonkWorkerError;
+use crate::router::command::SaidYes;
 
 mod caps;
 pub use caps::ReadCaps;
@@ -310,11 +311,12 @@ impl SpaceWriter {
     /// An `/evaluate` that runs a [key command](super::propose::KEY_COMMANDS)
     /// is refused before it commits (`403` `KEY_COMMAND_NOT_CONFIRMED`):
     /// only [`Self::apply`] runs one, once the person confirmed it.
-    pub async fn write(&self, request: Request<Body>) -> Response<Body> {
-        self.write_any(refusing_key_commands(request)).await
+    pub async fn write(&self, mut request: Request<Body>) -> Response<Body> {
+        request.extensions_mut().remove::<SaidYes>();
+        self.write_any(request).await
     }
 
-    /// [`Self::write`], key commands included: for a confirmed one.
+    /// [`Self::write`], where `request` may carry the [`SaidYes`].
     async fn write_any(&self, request: Request<Body>) -> Response<Body> {
         let mut steps = Steps::start();
         let mut response = self
@@ -609,6 +611,7 @@ impl SpaceWriter {
                 .method(Method::POST)
                 .uri("/evaluate?transact=true")
                 .header(header::CONTENT_TYPE, "text/plain")
+                .extension(SaidYes)
                 .body(Body::from(taken.document))
                 .expect("static request");
             return self.write_any(request).await;
@@ -1065,22 +1068,6 @@ fn json_answer(value: serde_json::Value) -> Response<Body> {
         header::HeaderValue::from_static("application/json"),
     );
     response
-}
-
-/// `request` with `refuse_key_commands=true` when it is an `/evaluate`
-/// that may commit, so the worker refuses a key command it runs.
-fn refusing_key_commands(mut request: Request<Body>) -> Request<Body> {
-    if request.uri().path() != "/evaluate" {
-        return request;
-    }
-    let refusing = match request.uri().query() {
-        Some(query) => format!("/evaluate?{query}&refuse_key_commands=true"),
-        None => "/evaluate?refuse_key_commands=true".to_owned(),
-    };
-    if let Ok(uri) = refusing.parse() {
-        *request.uri_mut() = uri;
-    }
-    request
 }
 
 fn failure(status: StatusCode, code: &str, message: &str) -> Response<Body> {

@@ -307,171 +307,16 @@ pub async fn put_repository(
     Ok((StatusCode::CREATED, Json(info)))
 }
 
-/// The attribute carrying the optional sync URL on a `space/create` or
-/// `space/enable-sync` transient. Kept in step with those notation
-/// commands' `remote` field `the:`.
-const REMOTE_ATTR: &str = "xyz.tonk.command.create-space/remote";
-
-/// The same field before the command took its own namespace: the DOM
-/// read path that filled it. Still asserted by any branch seeded before
-/// the migration, so both are read.
-const LEGACY_REMOTE_ATTR: &str = "dom.event.current-target.elements.remote/value";
-
-/// Optional short description carried by the new Hub create form. Kept out of
-/// the typed command shape so older profile libraries that declare only the
-/// required name continue to trigger the same provider.
-const DESCRIPTION_ATTR: &str = "xyz.tonk.command.create-space/description";
-
-/// The `space/create` transient's optional seed: the URL of a notation
-/// document evaluated into the new space on top of the standard library
-/// (see [`super::seed`]). Read from the raw facts for the same reasons as
-/// the remote: the command is matched name-only, and a URL decodes as an
-/// entity rather than as text.
-const SEED_ATTR: &str = "xyz.tonk.command.create-space/seed";
-
-const COPY_FROM_ATTR: &str = "xyz.tonk.command.create-space/copy-from";
-
-/// Read the optional remote URL from a transient's facts, tolerating
-/// both `Value::String` and `Value::Entity`.
-///
-/// A URL like `http://host/ucan/` round-trips through JSON, and the
-/// worker's untagged `Value` deserialization picks `Entity` for any
-/// string containing a `:` — so a `String`-typed concept field never
-/// decodes a URL (that's the bug a `remote: String` field hit). Reading
-/// the artifact directly sidesteps the concept decode and accepts either
-/// representation. Empty/whitespace → `None` (a local-only space).
-///
-/// This is why `remote` is still not a field on [`CreateSpace`] even
-/// after the command took its own namespace: the obstacle is how a URL
-/// is *represented*, not how the command is *shaped*, and the two are
-/// separate problems.
-///
-/// [`CreateSpace`]: tonk_schema::command::CreateSpace
-fn remote_from_facts(facts: &[dialog_corpus::Fact]) -> Option<String> {
-    use dialog_corpus::Value;
-
-    facts
-        .iter()
-        .find(|artifact| {
-            let the = artifact.the.to_string();
-            the == REMOTE_ATTR || the == LEGACY_REMOTE_ATTR
-        })
-        .and_then(|artifact| match &artifact.is {
-            Value::String(url) => Some(url.clone()),
-            Value::Entity(uri) => Some(uri.to_string()),
-            _ => None,
-        })
-        .map(|url| url.trim().to_string())
-        .filter(|url| !url.is_empty())
+/// `text` without the blanks around it, where that leaves any.
+fn given(text: Option<String>) -> Option<String> {
+    let text = text?.trim().to_string();
+    (!text.is_empty()).then_some(text)
 }
 
-fn description_from_facts(facts: &[dialog_corpus::Fact]) -> Option<String> {
-    use dialog_corpus::Value;
-
-    facts
-        .iter()
-        .find(|artifact| artifact.the.to_string() == DESCRIPTION_ATTR)
-        .and_then(|artifact| match &artifact.is {
-            Value::String(value) => Some(value.trim().to_owned()),
-            Value::Entity(value) => Some(value.to_string().trim().to_owned()),
-            _ => None,
-        })
-        .filter(|value| !value.is_empty())
-}
-
-fn seed_from_facts(facts: &[dialog_corpus::Fact]) -> Option<String> {
-    use dialog_corpus::Value;
-
-    facts
-        .iter()
-        .find(|artifact| artifact.the.to_string() == SEED_ATTR)
-        .and_then(|artifact| match &artifact.is {
-            Value::String(value) => Some(value.trim().to_owned()),
-            Value::Entity(value) => Some(value.to_string().trim().to_owned()),
-            _ => None,
-        })
-        .filter(|value| !value.is_empty())
-}
-
-/// The `space/create` transient's optional `open` flag.
-///
-/// Absent (or false) means create only — the space appears in the Hub and
-/// the person stays where they are. Present and true means create and
-/// navigate, which is what the Hub's own create form asks for.
-///
-/// Read from the raw facts rather than declared on [`CreateSpace`] for
-/// the same reason the remote is: the command is matched name-only, so a
-/// declared field would make every create that omits it fail to decode.
-const OPEN_ATTR: &str = "xyz.tonk.command.create-space/open";
-
-/// Whether the create asked, explicitly, to stay where it is: an `open`
-/// field that says no. A create that carries no `open` field still lands
-/// its creator in the new space, as every create did before the hub's
-/// inline row asked to stay.
-fn stays_from_facts(facts: &[dialog_corpus::Fact]) -> bool {
-    use dialog_corpus::Value;
-
-    facts
-        .iter()
-        .find(|artifact| artifact.the.to_string() == OPEN_ATTR)
-        .is_some_and(|artifact| match &artifact.is {
-            Value::Boolean(open) => !*open,
-            Value::String(text) => matches!(text.trim(), "false" | "0"),
-            Value::Entity(uri) => uri.to_string() == "case:false",
-            _ => false,
-        })
-}
-
-/// Whether the create should navigate the caller into the new space.
-#[cfg(test)]
-fn open_from_facts(facts: &[dialog_corpus::Fact]) -> bool {
-    use dialog_corpus::Value;
-
-    facts
-        .iter()
-        .find(|artifact| artifact.the.to_string() == OPEN_ATTR)
-        .map(|artifact| match &artifact.is {
-            Value::Boolean(open) => *open,
-            // A form field arrives as text; treat anything but an
-            // explicit falsehood as asking to open, since carrying the
-            // field at all is the request.
-            Value::String(text) => !matches!(text.trim(), "" | "false" | "0"),
-            Value::Entity(uri) => uri.to_string() != "case:false",
-            _ => false,
-        })
-        .unwrap_or(false)
-}
-
-/// The `tonk:enable-sync` transient's target space, read from the raw facts.
-const ENABLE_SYNC_SPACE_ATTR: &str = "xyz.tonk.enable-sync/space";
-
-/// The `tonk:enable-sync` transient's endpoint, read from the raw facts.
-const ENABLE_SYNC_REMOTE_ATTR: &str = "xyz.tonk.enable-sync/remote";
-
-/// Marker asking the handler to mint once the remote is attached.
-const ENABLE_SYNC_SHARE_ATTR: &str = "xyz.tonk.enable-sync/share";
-
-/// Read a fact's value as a string, tolerating both the `String` and
-/// `Entity` representations — a URL or a DID round-trips through JSON as an
-/// `Entity` (any `:`-bearing string does), so a single-representation read
-/// would silently miss them. Mirrors [`remote_from_facts`].
-fn text_fact(facts: &[dialog_corpus::Fact], attribute: &str) -> Option<String> {
-    text_fact_any_target(facts, attribute)
-}
-
-fn text_fact_any_target(facts: &[dialog_corpus::Fact], attribute: &str) -> Option<String> {
-    use dialog_corpus::Value;
-
-    facts
-        .iter()
-        .find(|artifact| artifact.the.to_string() == attribute)
-        .and_then(|artifact| match &artifact.is {
-            Value::String(text) => Some(text.clone()),
-            Value::Entity(entity) => Some(entity.to_string()),
-            _ => None,
-        })
-        .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
+/// Whether the create asked to stay where it is. One that says nothing of it
+/// takes its creator into the new space.
+fn stays(open: Option<&str>) -> bool {
+    matches!(open.map(str::trim), Some("false" | "0"))
 }
 
 /// The default display label for a space created without a user-typed
@@ -579,81 +424,6 @@ async fn existing_space_labels(state: &AppState) -> Vec<String> {
     labels
 }
 
-/// The full decode surface of a `space/create` (or legacy topbar
-/// `space/enable-sync`) transient: the typed [`CreateSpace`] command —
-/// current or legacy shape — plus the optional sync URL read straight
-/// from the raw facts by [`remote_from_facts`].
-///
-/// `CreateSpace` is matched **name-only** so it keeps decoding against an
-/// older, frozen profile descriptor (see [`CreateSpace`]). The remote is
-/// NOT a concept field, both because a required field would break the
-/// frozen-descriptor match and because a URL deserializes as
-/// `Value::Entity`, which a `String` field can't decode — this wrapper's
-/// hand-written [`Decode`](crate::reactor::Decode) is what lets the
-/// typed provider still see it.
-///
-/// [`CreateSpace`]: tonk_schema::command::CreateSpace
-pub(crate) struct CreateSpaceRequest {
-    /// The decoded command (a legacy shape arrives converted).
-    command: tonk_schema::command::CreateSpace,
-    /// The optional sync URL, read from the raw facts.
-    remote: Option<String>,
-    /// The optional description, read from the transient's raw facts.
-    description: Option<String>,
-    /// The optional seed URL, read from the transient's raw facts.
-    seed: Option<String>,
-    template: Option<String>,
-    /// Source space whose main-branch content should be copied.
-    copy_from: Option<String>,
-    /// The create asked to stay where it is rather than open the space.
-    stay: bool,
-}
-
-impl crate::reactor::Decode for CreateSpaceRequest {
-    fn concepts() -> Vec<&'static dialog_query::ConceptDescriptor> {
-        crate::reactor::Migrated::<
-            tonk_schema::command::CreateSpace,
-            tonk_schema::command::legacy::CreateSpace,
-        >::concepts()
-    }
-
-    fn decode(_this: dialog_corpus::Entity, facts: &[dialog_corpus::Fact]) -> Option<Self> {
-        let command = crate::reactor::Migrated::<
-            tonk_schema::command::CreateSpace,
-            tonk_schema::command::legacy::CreateSpace,
-        >::new()
-        .decode(facts)?;
-        Some(Self {
-            command,
-            remote: remote_from_facts(facts),
-            description: description_from_facts(facts),
-            seed: seed_from_facts(facts),
-            template: facts
-                .iter()
-                .find(|fact| fact.the.as_str() == "xyz.tonk.command.create-space/template")
-                .and_then(|fact| match &fact.is {
-                    dialog_corpus::Value::String(value) => Some(value.clone()),
-                    dialog_corpus::Value::Entity(value) => Some(value.to_string()),
-                    _ => None,
-                }),
-            copy_from: facts
-                .iter()
-                .find(|fact| fact.the.as_str() == COPY_FROM_ATTR)
-                .map(|fact| match &fact.is {
-                    dialog_corpus::Value::String(value) => value.clone(),
-                    dialog_corpus::Value::Entity(value) => value.to_string(),
-                    _ => String::new(),
-                }),
-            stay: stays_from_facts(facts),
-        })
-    }
-}
-
-impl dialog_capability::Command for CreateSpaceRequest {
-    type Input = Self;
-    type Output = tonk_schema::invocation::Outcome;
-}
-
 /// Run the "New space" form (`space/create`).
 ///
 /// The repository is **always created** with a freshly minted identity
@@ -673,8 +443,8 @@ impl dialog_capability::Command for CreateSpaceRequest {
 /// the legacy topbar `space/enable-sync` form, which used to mint a
 /// fresh space as a side effect) is refused rather than trusted.
 #[dialog_capability::provider]
-impl dialog_capability::Provider<CreateSpaceRequest> for crate::router::CommandEnv {
-    async fn execute(&self, request: CreateSpaceRequest) -> Outcome {
+impl dialog_capability::Provider<tonk_schema::command::CreateSpace> for crate::router::CommandEnv {
+    async fn execute(&self, request: tonk_schema::command::CreateSpace) -> Outcome {
         execute_create_space(self.clone(), request).await
     }
 }
@@ -687,12 +457,14 @@ fn progress(uri: &str) -> dialog_corpus::Entity {
 
 async fn execute_create_space(
     env: crate::router::CommandEnv,
-    request: CreateSpaceRequest,
+    request: tonk_schema::command::CreateSpace,
 ) -> Outcome {
-    let receipt = request.command.this.clone();
-    let name = request.command.name.0;
-    let remote = request.remote;
-    let description = request.description;
+    let receipt = request.this;
+    let name = request.name;
+    let remote = given(request.remote);
+    let description = given(request.description);
+    let seed = given(request.seed);
+    let copy_from = request.copy_from.map(|space| space.to_string());
     if !env.from_profile() {
         log!(
             "CreateSpace ignored: origin '{}' is not the profile branch — \
@@ -718,13 +490,13 @@ async fn execute_create_space(
         "command CreateSpace name={} remote={:?} seed={:?}",
         name,
         remote,
-        request.seed
+        seed
     );
 
     // A seed is fetched and checked before anything is created, so one that
     // cannot be used fails the create instead of leaving a space without the
     // definitions it was made for.
-    if request.template.is_some() && (request.seed.is_some() || request.copy_from.is_some()) {
+    if request.template.is_some() && (seed.is_some() || copy_from.is_some()) {
         report_space_creation(
             env.state(),
             &receipt,
@@ -736,7 +508,7 @@ async fn execute_create_space(
             "Choose either a template, seed, or duplicate source.",
         ));
     }
-    let seed = match request.template.as_ref().or(request.seed.as_ref()) {
+    let applied = match request.template.as_ref().or(seed.as_ref()) {
         None => None,
         Some(reference) => match prepare_seed(
             &env.state().read().await.clone(),
@@ -769,9 +541,9 @@ async fn execute_create_space(
 
     // Read and validate the source before allocating a new identity. Never
     // combine a copy with a seed that could overwrite its application.
-    let copy = match &request.copy_from {
+    let copy = match &copy_from {
         Some(source) => {
-            let result = if request.seed.is_some() {
+            let result = if seed.is_some() {
                 Err(RepositoryError::Internal(
                     "A duplicate cannot also have a seed URL".into(),
                 ))
@@ -826,7 +598,7 @@ async fn execute_create_space(
 
     // The standard library is in; the seed goes on top of it, before the
     // creator is taken into the space.
-    if let Some(seed) = seed {
+    if let Some(seed) = applied {
         let applied = {
             let tonk = env.state().read().await;
             write_seed(&tonk, &key, &seed).await
@@ -861,7 +633,7 @@ async fn execute_create_space(
     //    doesn't wait on the network; the attach continues in the
     //    worker regardless.
     let href = format!("/space/{key}");
-    if !request.stay {
+    if !stays(request.open.as_deref()) {
         crate::router::navigate::notify_navigate(env.client(), &href);
     }
     report_space_creation(env.state(), &receipt, "created", &href).await;
@@ -875,7 +647,6 @@ async fn execute_create_space(
     // 3. If the form carried a remote, attach it best-effort to
     //    the identity just created. A failure here just leaves it
     //    local-only — retryable from the topbar's Enable sync.
-    //    (`remote_from_facts` already dropped empty/blank URLs.)
     // A blank remote used to mean local-only, which the account
     // directory now advertises account-wide as a space no other
     // device can ever replicate. With an ACTIVE account, the
@@ -956,7 +727,7 @@ async fn write_seed(tonk: &TonkState, key: &str, text: &str) -> Result<(), Repos
         .commit(
             stack,
             dialog_corpus::Changes::new(),
-            |_| false,
+            |_, _| false,
             &tonk.operator,
         )
         .await
@@ -1064,83 +835,6 @@ async fn report_repository_rename(
     }
 }
 
-/// The FAB's routeless share claim's target-space attribute — the
-/// `xyz.tonk.invite/space` fact asserted alongside the `tonk:invite`
-/// transient. Kept in sync with
-/// [`tonk_schema::domain::command::invite::Space`]'s derived attribute.
-///
-/// NOT a matched field on [`tonk_schema::command::Invite`]: every existing
-/// space's `tonk:invite` descriptor is frozen without it, and a required
-/// field would make those transients silently fail to match (the transient
-/// commits, no handler runs) — see that type's doc and
-/// `docs/evolving-command-concepts.md`, which records the same mistake with
-/// `CreateSpace.remote`.
-const INVITE_SPACE_ATTR: &str = "xyz.tonk.invite/space";
-
-/// Read the target space DID from a `tonk:invite` transient's facts,
-/// opportunistically — mirrors [`remote_from_facts`].
-///
-/// `Some` when the FAB's newer profile-dispatched share claim named its
-/// target explicitly (asserted as either a `Value::Entity` DID or a
-/// `Value::String`, tolerating both representations like `remote_from_facts`
-/// does). `None` for an older claim carrying no such fact — the handler
-/// falls back to the dispatch origin in that case.
-fn invite_space_from_facts(facts: &[dialog_corpus::Fact]) -> Option<String> {
-    use dialog_corpus::Value;
-
-    facts
-        .iter()
-        .find(|artifact| artifact.the.to_string() == INVITE_SPACE_ATTR)
-        .and_then(|artifact| match &artifact.is {
-            Value::String(space) => Some(space.clone()),
-            Value::Entity(entity) => Some(entity.to_string()),
-            _ => None,
-        })
-        .map(|space| space.trim().to_string())
-        .filter(|space| !space.is_empty())
-}
-
-/// The full decode surface of a `tonk:invite` transient: the typed
-/// [`Invite`] command — current or legacy shape — plus the optional
-/// target space read from the raw facts by [`invite_space_from_facts`]
-/// (NOT a matched `Invite` field — every existing space's frozen
-/// `tonk:invite` descriptor lacks it).
-///
-/// [`Invite`]: tonk_schema::command::Invite
-pub(crate) struct InviteRequest {
-    /// The decoded command (a legacy shape arrives converted).
-    command: tonk_schema::command::Invite,
-    /// The fact-named target space, when the FAB's routeless share
-    /// claim named one.
-    space: Option<String>,
-}
-
-impl crate::reactor::Decode for InviteRequest {
-    fn concepts() -> Vec<&'static dialog_query::ConceptDescriptor> {
-        crate::reactor::Migrated::<
-            tonk_schema::command::Invite,
-            tonk_schema::command::legacy::Invite,
-        >::concepts()
-    }
-
-    fn decode(_this: dialog_corpus::Entity, facts: &[dialog_corpus::Fact]) -> Option<Self> {
-        let command = crate::reactor::Migrated::<
-            tonk_schema::command::Invite,
-            tonk_schema::command::legacy::Invite,
-        >::new()
-        .decode(facts)?;
-        Some(Self {
-            command,
-            space: invite_space_from_facts(facts),
-        })
-    }
-}
-
-impl dialog_capability::Command for InviteRequest {
-    type Input = Self;
-    type Output = tonk_schema::invocation::Outcome;
-}
-
 /// Run the [`Invite`] command.
 ///
 /// When the FAB's share control (`<tonk-share>`) dispatches a transient
@@ -1162,24 +856,24 @@ impl dialog_capability::Command for InviteRequest {
 /// [`Authorization`]: tonk_schema::command::Authorization
 /// [`Credential`]: tonk_schema::command::Credential
 #[dialog_capability::provider]
-impl dialog_capability::Provider<InviteRequest> for crate::router::CommandEnv {
-    async fn execute(&self, request: InviteRequest) -> Outcome {
+impl dialog_capability::Provider<tonk_schema::command::Invite> for crate::router::CommandEnv {
+    async fn execute(&self, request: tonk_schema::command::Invite) -> Outcome {
         execute_invite(self.clone(), request).await
     }
 }
 
-async fn execute_invite(env: crate::router::CommandEnv, request: InviteRequest) -> Outcome {
+async fn execute_invite(env: crate::router::CommandEnv, request: tonk_schema::command::Invite) -> Outcome {
     use tonk_schema::prelude::DidExt as _;
 
     let repo_name = request
         .space
-        .and_then(|space| space.parse::<dialog_varsig::Did>().ok())
+        .and_then(|space| space.to_string().parse::<dialog_varsig::Did>().ok())
         .map(|did| did.repo_key().to_owned())
         .unwrap_or_else(|| env.origin().repo.clone());
     // The triggering click's timestamp, echoed onto a refusal so a
     // later resubscribe can tell this refusal from a replay of an
     // older one — see `publish_share_blocked`.
-    let time = request.command.time.0;
+    let time = request.time;
 
     if repo_name.is_empty() {
         log!("Invite: no target space (no fact, empty origin), skipping");
@@ -1230,108 +924,52 @@ async fn execute_invite(env: crate::router::CommandEnv, request: InviteRequest) 
     }
 }
 
-/// The full decode surface of a `tonk:enable-sync` transient: the typed
-/// [`EnableSync`] command — current or legacy shape — plus its target
-/// `space`, optional `remote` endpoint, and `share` marker, all read
-/// from the raw facts (a DID or URL round-trips through JSON as a
-/// `Value::Entity`, which a `String` concept field can't decode — see
-/// [`text_fact`]).
-///
-/// [`EnableSync`]: tonk_schema::command::EnableSync
-pub(crate) struct EnableSyncRequest {
-    /// The decoded command (a legacy shape arrives converted).
-    command: tonk_schema::command::EnableSync,
-    /// The target space DID, read from the raw facts.
-    space: Option<String>,
-    /// The endpoint to attach; absent means "wherever this account
-    /// syncs".
-    remote: Option<String>,
-    /// Whether to mint an invite once attached.
-    share: bool,
-}
-
-impl crate::reactor::Decode for EnableSyncRequest {
-    fn concepts() -> Vec<&'static dialog_query::ConceptDescriptor> {
-        crate::reactor::Migrated::<
-            tonk_schema::command::EnableSync,
-            tonk_schema::command::legacy::EnableSync,
-        >::concepts()
-    }
-
-    fn decode(_this: dialog_corpus::Entity, facts: &[dialog_corpus::Fact]) -> Option<Self> {
-        let command = crate::reactor::Migrated::<
-            tonk_schema::command::EnableSync,
-            tonk_schema::command::legacy::EnableSync,
-        >::new()
-        .decode(facts)?;
-        Some(Self {
-            command,
-            space: text_fact(facts, ENABLE_SYNC_SPACE_ATTR),
-            remote: text_fact(facts, ENABLE_SYNC_REMOTE_ATTR),
-            share: text_fact(facts, ENABLE_SYNC_SHARE_ATTR).is_some(),
-        })
-    }
-}
-
-/// The existing handoff trigger plus an explicit request for a new bearer.
-/// Mount events omit `fresh`, so ordinary reconciliation reuses the session link.
-pub(crate) struct AgentHandoffRequest {
-    fresh: bool,
-    /// Explicit target for routeless app chrome. Frozen space views omit it
-    /// and continue to use their dispatch origin.
-    space: Option<String>,
-}
-
-const AGENT_HANDOFF_SPACE_ATTR: &str = "xyz.tonk.agent-handoff/space";
-
-impl crate::reactor::Decode for AgentHandoffRequest {
-    fn concepts() -> Vec<&'static dialog_query::ConceptDescriptor> {
-        <tonk_schema::command::AgentHandoff as crate::reactor::Decode>::concepts()
-    }
-
-    fn decode(this: dialog_corpus::Entity, facts: &[dialog_corpus::Fact]) -> Option<Self> {
-        <tonk_schema::command::AgentHandoff as crate::reactor::Decode>::decode(this, facts)?;
-        Some(Self {
-            fresh: text_fact(facts, "xyz.tonk.agent-handoff/fresh").as_deref() == Some("new"),
-            space: text_fact(facts, AGENT_HANDOFF_SPACE_ATTR),
-        })
-    }
-}
-
-impl dialog_capability::Command for AgentHandoffRequest {
-    type Input = Self;
-    type Output = tonk_schema::invocation::Outcome;
-}
-
 /// Mint an account-scoped handoff for the originating space.
 #[dialog_capability::provider]
-impl dialog_capability::Provider<AgentHandoffRequest> for crate::router::CommandEnv {
-    async fn execute(&self, request: AgentHandoffRequest) -> Outcome {
-        let repo = request
-            .space
-            .and_then(|space| space.parse::<dialog_varsig::Did>().ok())
-            .map(|did| did.repo_key().to_owned())
-            .unwrap_or_else(|| self.origin().repo.clone());
-        if repo.is_empty() || !self.may_target_space(&repo) {
-            log!(
-                "agent handoff ignored: origin '{}' may not target '{}'",
-                self.origin().repo,
-                repo
-            );
-            return Err(Failure::new(
-                "a space can only connect tools to itself, not to another space",
-            ));
-        }
-        if let Err(error) = run_agent_handoff(self, request.fresh, &repo).await {
-            log!("agent handoff failed: {error}");
-            return Err(Failure::new(format!(
-                "couldn't make a tool connection invite: {error}"
-            )));
-        }
-        // A handoff that could not be made still finishes `Ok`, having
-        // published why in its state row, so the outcome is read from there.
-        agent_handoff_outcome(self, &repo).await
+impl dialog_capability::Provider<tonk_schema::command::AgentHandoff> for crate::router::CommandEnv {
+    async fn execute(&self, request: tonk_schema::command::AgentHandoff) -> Outcome {
+        execute_agent_handoff(self, request.space, false).await
     }
+}
+
+/// Mint another account-scoped handoff, whether or not the session has one.
+#[dialog_capability::provider]
+impl dialog_capability::Provider<tonk_schema::command::NewAgentInvite>
+    for crate::router::CommandEnv
+{
+    async fn execute(&self, request: tonk_schema::command::NewAgentInvite) -> Outcome {
+        execute_agent_handoff(self, request.space, true).await
+    }
+}
+
+async fn execute_agent_handoff(
+    env: &crate::router::CommandEnv,
+    space: Option<dialog_corpus::Entity>,
+    fresh: bool,
+) -> Outcome {
+    let repo = space
+        .and_then(|space| space.to_string().parse::<dialog_varsig::Did>().ok())
+        .map(|did| did.repo_key().to_owned())
+        .unwrap_or_else(|| env.origin().repo.clone());
+    if repo.is_empty() || !env.may_target_space(&repo) {
+        log!(
+            "agent handoff ignored: origin '{}' may not target '{}'",
+            env.origin().repo,
+            repo
+        );
+        return Err(Failure::new(
+            "a space can only connect tools to itself, not to another space",
+        ));
+    }
+    if let Err(error) = run_agent_handoff(env, fresh, &repo).await {
+        log!("agent handoff failed: {error}");
+        return Err(Failure::new(format!(
+            "couldn't make a tool connection invite: {error}"
+        )));
+    }
+    // A handoff that could not be made still finishes `Ok`, having
+    // published why in its state row, so the outcome is read from there.
+    agent_handoff_outcome(env, &repo).await
 }
 
 /// What the handoff state just published for `repo` says came of it: done
@@ -2086,11 +1724,6 @@ mod connection_invite_disabled_tests {
     }
 }
 
-impl dialog_capability::Command for EnableSyncRequest {
-    type Input = Self;
-    type Output = tonk_schema::invocation::Outcome;
-}
-
 /// Run the `tonk:enable-sync` command: attach a sync remote to an
 /// existing space, then mint an invite when the transient asks for one.
 ///
@@ -2105,32 +1738,29 @@ impl dialog_capability::Command for EnableSyncRequest {
 /// — see [`CommandEnv::may_target_space`](crate::router::CommandEnv::may_target_space)
 /// and [`require_real_space`].
 #[dialog_capability::provider]
-impl dialog_capability::Provider<EnableSyncRequest> for crate::router::CommandEnv {
-    async fn execute(&self, request: EnableSyncRequest) -> Outcome {
+impl dialog_capability::Provider<tonk_schema::command::EnableSync> for crate::router::CommandEnv {
+    async fn execute(&self, request: tonk_schema::command::EnableSync) -> Outcome {
         execute_enable_sync(self.clone(), request).await
     }
 }
 
 async fn execute_enable_sync(
     env: crate::router::CommandEnv,
-    request: EnableSyncRequest,
+    request: tonk_schema::command::EnableSync,
 ) -> Outcome {
     use dialog_corpus::Entity;
     use tonk_schema::prelude::DidExt as _;
 
-    let time = request.command.time.0;
-    let share = request.share;
-    let Some(space) = request.space else {
-        log!("EnableSync: missing space, skipping");
-        return Err(Failure::new("no space was named to sync"));
-    };
+    let time = request.time;
+    let share = request.share.unwrap_or_default();
+    let space = request.space.to_string();
     // An absent remote means "wherever this account syncs" — the
     // page no longer derives an endpoint from its own origin,
     // which it could not even do reliably: a sealed guest's
     // document is `about:srcdoc`, so it had to be told its own
     // origin by the portal bridge first, and a share before that
     // arrived did nothing at all.
-    let remote = match request.remote {
+    let remote = match given(request.remote) {
         Some(remote) => remote,
         None => {
             let tonk = env.state().read().await;
@@ -2897,7 +2527,7 @@ impl dialog_capability::Provider<tonk_schema::command::PauseSync> for crate::rou
         // branch is always `main`.
         let Some(repo) = command
             .space
-            .0
+            
             .to_string()
             .parse::<dialog_varsig::Did>()
             .ok()
@@ -2925,7 +2555,7 @@ impl dialog_capability::Provider<tonk_schema::command::PauseSync> for crate::rou
                 "couldn't change whether the space syncs: {error}"
             )));
         }
-        Done::with(command.space.0)
+        Done::with(command.space)
     }
 }
 
@@ -2951,7 +2581,7 @@ impl dialog_capability::Provider<tonk_schema::command::ProfileRename>
     for crate::router::CommandEnv
 {
     async fn execute(&self, command: tonk_schema::command::ProfileRename) -> Outcome {
-        let name = command.name.0;
+        let name = command.name;
         let name = name.trim();
         // Don't let a member blank their own name out. Nothing was saved,
         // so the outcome is a refusal rather than a quiet success.
@@ -3070,7 +2700,7 @@ impl dialog_capability::Provider<tonk_schema::command::RenameRepository>
 
         const REFUSED: &str = "This space can't be renamed from here.";
 
-        let Ok(did) = command.space.0.to_string().parse::<dialog_varsig::Did>() else {
+        let Ok(did) = command.space.to_string().parse::<dialog_varsig::Did>() else {
             log!("RenameRepository: unparseable target space, skipping");
             report_repository_rename(self.state(), &command.this, "failed", REFUSED).await;
             return Err(Failure::new(
@@ -3105,7 +2735,7 @@ impl dialog_capability::Provider<tonk_schema::command::RenameRepository>
         }
         log!("command RenameRepository repo={}", repo);
 
-        let result = run_rename_repository(self, &repo, &command.name.0).await;
+        let result = run_rename_repository(self, &repo, &command.name).await;
         let failure_detail = result.as_ref().err().map(ToString::to_string);
         if rename_outcome(result) == RenameOutcome::Failed {
             let detail = failure_detail.unwrap_or_default();
@@ -3212,7 +2842,7 @@ async fn run_rename_repository(
 impl dialog_capability::Provider<tonk_schema::command::RemoveSpace> for crate::router::CommandEnv {
     async fn execute(&self, command: tonk_schema::command::RemoveSpace) -> Outcome {
         let receipt = command.this;
-        let subject = command.subject.0;
+        let subject = command.subject;
         // See the doc above: only the profile branch (empty origin
         // repo) may fire this. A non-empty origin means the fact came
         // from a content branch — matched by shape, not by who asked —
@@ -4692,7 +4322,7 @@ async fn live_install_records_in(
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::CheckUpdate> for crate::router::CommandEnv {
     async fn execute(&self, command: tonk_schema::command::CheckUpdate) -> Outcome {
-        let key = command.space.0.to_string();
+        let key = command.space.to_string();
         if !self.may_target_space(&key) {
             log!("CheckUpdate '{key}': refused from another space's branch");
             return Err(Failure::new(
@@ -4716,7 +4346,7 @@ impl dialog_capability::Provider<tonk_schema::command::CheckUpdate> for crate::r
         }
         // What the check found is recorded on the replica and the space;
         // the outcome is that the check ran.
-        Done::with(command.space.0)
+        Done::with(command.space)
     }
 }
 
@@ -4730,7 +4360,7 @@ impl dialog_capability::Provider<tonk_schema::command::CheckUpdate> for crate::r
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::ForgetInvite> for crate::router::CommandEnv {
     async fn execute(&self, command: tonk_schema::command::ForgetInvite) -> Outcome {
-        let space = command.space.0.clone();
+        let space = command.space.clone();
         if !self.may_target_space(&space.to_string()) {
             log!("ForgetInvite '{space}': refused from another space's branch");
             return Err(Failure::new(
