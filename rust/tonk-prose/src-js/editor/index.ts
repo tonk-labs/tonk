@@ -56,6 +56,29 @@ function markdownClipboardPlugin(): Plugin {
   });
 }
 
+/** Read the caret from the browser before a key is handled.
+ *
+ *  ProseMirror learns of a caret that a click moved from
+ *  `selectionchange`, which comes a little after the click. On a busy page
+ *  Enter can come first, and would act where the caret was before: above
+ *  the first heading, in a document just opened.
+ *
+ *  `domObserver` is not in ProseMirror's types. While an input method
+ *  composes, the text is its own to change, and is left alone. */
+function caretBeforeKeys(): Plugin {
+  type Observed = EditorView & { domObserver: { flush(): void } };
+  return new Plugin({
+    props: {
+      handleDOMEvents: {
+        keydown(view, event) {
+          if (!view.composing && !event.isComposing) (view as Observed).domObserver.flush();
+          return false;
+        },
+      },
+    },
+  });
+}
+
 export function createEditor(
   parent: HTMLElement,
   options: EditorOptions,
@@ -73,6 +96,7 @@ export function createEditor(
       // reads it. Order among the rest is not load-bearing except
       // code-block arrow keys before the base keymap.
       reparse(),
+      caretBeforeKeys(),
       // Before the keymaps, and only when the host asked for it.
       // `handleKeyDown` runs in plugin order, so the switcher has to come
       // first to claim Enter and the arrows while its list is open —
