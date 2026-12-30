@@ -554,6 +554,10 @@ pub fn api_router_from_state(state: AppState) -> (Router, Arc<LspHub>) {
             "/api/repository/{repo}/branch/{branch}/view/fired",
             post(drawn_view::fired),
         )
+        .route(
+            "/api/repository/{repo}/branch/{branch}/view/rows",
+            post(drawn_view::rows),
+        )
         // Host/guest iframe bridge. The shell embeds an iframe
         // pointed at this URL; the handler records the iframe's
         // client id against `{repo, branch}` so its later
