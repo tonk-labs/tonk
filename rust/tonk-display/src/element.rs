@@ -608,6 +608,7 @@ fn on_error(host: &Element, state: &Shared, payload: JsValue, _opts: JsValue) {
 
 /// `notice({ control })`: something about the stream. `upgrading` says the
 /// worker moves the branch to this release's format before it answers.
+/// `waits-for-connection` says that it can't before it has reached the server.
 /// `pending` says the branch is not here yet: what is shown stays, and a
 /// display with nothing shows that there is no such concept, which is where
 /// an embedder says that the space is on its way.
@@ -615,6 +616,15 @@ fn on_notice(host: &Element, state: &Shared, payload: JsValue, _opts: JsValue) {
     let control = Reflect::get(&payload, &"control".into()).ok();
     match control.and_then(|control| control.as_string()).as_deref() {
         Some("upgrading") => state::set_upgrading(host),
+        Some("waits-for-connection") => {
+            let Some(button) = state::set_waiting(host) else {
+                return;
+            };
+            // Asked again, the worker tries the server at once.
+            let (host, state) = (host.clone(), state.clone());
+            let again = Closure::once_into_js(move || ask(&host, &state));
+            let _ = button.add_event_listener_with_callback("click", again.unchecked_ref());
+        }
         Some("pending") if state.borrow().page.is_none() => {
             let model = host.get_attribute("model").unwrap_or_default();
             let missing = notation_format::missing_concept(model.trim_start_matches(':'));
@@ -1321,6 +1331,27 @@ mod tests {
         settle().await;
         assert_eq!(shown(&display), "", "another view starts empty");
         assert_eq!(state_of(&display), "loading");
+    }
+
+    /// A space whose move waits for its server says so and what a person can
+    /// do, and asks again when they do it.
+    #[dialog_common::test]
+    async fn it_says_that_a_space_waits_for_a_connection() {
+        let host = Host::new();
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
+        let display = host.display(markup).await;
+        let waits = json!({ "control": "waits-for-connection" });
+        call(&display, "notice", &js(&waits), &json!({}));
+        assert_eq!(state_of(&display), "waiting");
+        let says = shown(&display);
+        assert!(says.contains(state::WAITING_TITLE), "{says}");
+        assert!(says.contains(state::WAITING_MESSAGE), "{says}");
+        assert!(host.asked(1).is_null());
+
+        let button = display.query_selector("button").unwrap().unwrap();
+        button.unchecked_into::<HtmlElement>().click();
+        settle().await;
+        assert_eq!(host.asked(1), host.asked(0));
     }
 
     #[dialog_common::test]

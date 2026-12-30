@@ -68,6 +68,10 @@ pub enum State {
     /// before it answers; the rows follow when it is done. Quiet, like
     /// `loading`, but says what is taking the time.
     Upgrading,
+    /// That move needs the server first, and it can't be reached: nothing
+    /// was written, the worker tries again, and the rows follow. Quiet, and
+    /// says what a person can do.
+    Waiting,
     /// The worker could not move the branch to this release's storage
     /// format. Loud: what the page then reads is what the earlier release
     /// left, and a reload retries the move.
@@ -91,6 +95,7 @@ impl State {
             State::Offline => "offline",
             State::Malformed => "malformed",
             State::Upgrading => "upgrading",
+            State::Waiting => "waiting",
             State::UpgradeFailed => "upgrade-failed",
         }
     }
@@ -360,35 +365,68 @@ pub const UPGRADING_MESSAGE: &str =
 /// `loading`.
 #[cfg(target_arch = "wasm32")]
 pub fn set_upgrading(host: &Element) {
-    let state = State::Upgrading;
+    let icon = "arrows-rotate";
+    let _ = say(host, State::Upgrading, icon, UPGRADING_TITLE, UPGRADING_MESSAGE);
+}
+
+/// What the built-in `waiting` notice says, when the embedder slots nothing
+/// for the state. What it says of the data holds: the worker writes nothing
+/// before it has reached the server.
+#[cfg(target_arch = "wasm32")]
+pub const WAITING_TITLE: &str = "This space has to connect once to finish an update";
+/// Its one line of explanation.
+#[cfg(target_arch = "wasm32")]
+pub const WAITING_MESSAGE: &str = "Nothing is lost: everything in it is on this device, with the \
+     changes you have not sent yet. It goes on by itself once you are connected.";
+/// What its button says.
+#[cfg(target_arch = "wasm32")]
+pub const WAITING_RETRY: &str = "Try again";
+
+/// Enter the quiet [`State::Waiting`]: the move needs the server first, and
+/// it can't be reached. Shows the embedder's `slot="waiting"` child when there
+/// is one, else a neutral callout whose button is returned.
+#[cfg(target_arch = "wasm32")]
+pub fn set_waiting(host: &Element) -> Option<Element> {
+    let callout = say(host, State::Waiting, "plug", WAITING_TITLE, WAITING_MESSAGE)?;
+    let document = window()?.document()?;
+    let button = document.create_element("button").ok()?;
+    let _ = button.set_attribute("type", "button");
+    button.set_text_content(Some(WAITING_RETRY));
+    let line = document.create_element("div").ok()?;
+    line.append_child(&button).ok()?;
+    callout.append_child(&line).ok()?;
+    Some(button)
+}
+
+/// Enter `state`, and say `title` and `message` in a neutral callout, which is
+/// returned, unless the embedder has a slot for the state.
+#[cfg(target_arch = "wasm32")]
+fn say(host: &Element, state: State, icon: &str, title: &str, message: &str) -> Option<Element> {
     let _ = host.set_attribute("data-state", state.as_str());
     remove_error_callout(host);
     remove_absence_callout(host);
     if update_slot_children(host, Some(state)) {
-        return;
+        return None;
     }
-    let Some(document) = window().and_then(|w| w.document()) else {
-        return;
-    };
-    let Ok(callout) = document.create_element("wa-callout") else {
-        return;
-    };
+    let document = window()?.document()?;
+    let callout = document.create_element("wa-callout").ok()?;
     let _ = callout.set_attribute("variant", "neutral");
     let _ = callout.set_attribute(ABSENCE_CALLOUT_ATTR, "");
-    if let Ok(icon) = document.create_element("wa-icon") {
-        let _ = icon.set_attribute("slot", "icon");
-        let _ = icon.set_attribute("name", "arrows-rotate");
-        let _ = callout.append_child(&icon);
+    if let Ok(sign) = document.create_element("wa-icon") {
+        let _ = sign.set_attribute("slot", "icon");
+        let _ = sign.set_attribute("name", icon);
+        let _ = callout.append_child(&sign);
     }
     if let Ok(strong) = document.create_element("strong") {
-        strong.set_text_content(Some(UPGRADING_TITLE));
+        strong.set_text_content(Some(title));
         let _ = callout.append_child(&strong);
     }
     if let Ok(br) = document.create_element("br") {
         let _ = callout.append_child(&br);
     }
-    let _ = callout.append_child(&document.create_text_node(UPGRADING_MESSAGE));
+    let _ = callout.append_child(&document.create_text_node(message));
     let _ = host.append_child(&callout);
+    Some(callout)
 }
 
 /// Enter a recoverable-absence `state` (`no-model` / `no-view` /
@@ -673,6 +711,7 @@ pub(crate) const ALL: &[State] = &[
     State::Offline,
     State::Malformed,
     State::Upgrading,
+    State::Waiting,
     State::UpgradeFailed,
 ];
 
@@ -724,6 +763,7 @@ mod tests {
         assert_eq!(State::Offline.as_str(), "offline");
         assert_eq!(State::Malformed.as_str(), "malformed");
         assert_eq!(State::Upgrading.as_str(), "upgrading");
+        assert_eq!(State::Waiting.as_str(), "waiting");
         assert_eq!(State::UpgradeFailed.as_str(), "upgrade-failed");
     }
 
@@ -743,6 +783,7 @@ mod tests {
         // An upgrade in progress is as quiet as loading; one that failed
         // is as loud as any other settled failure.
         assert!(!State::Upgrading.is_loud());
+        assert!(!State::Waiting.is_loud());
         assert!(State::UpgradeFailed.is_loud());
     }
 

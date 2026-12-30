@@ -127,6 +127,11 @@ fn retry_held_ms() -> i32 {
 /// once the move is done. Delivered to the consumer's `notice` method.
 const UPGRADING_CONTROL: &str = "upgrading";
 
+/// The control frame the worker sends when that move waits for the server,
+/// which can't be reached: nothing was written, and the rows follow once it
+/// answers. Delivered to the consumer's `notice` method.
+const WAITING_CONTROL: &str = "waits-for-connection";
+
 /// The control frame the worker sends when that move failed: the rows
 /// that follow are what the earlier release left. Delivered to the
 /// consumer's `error` method as an `upgrade` error, with the reason.
@@ -168,9 +173,9 @@ fn handle_control_frame(
         return true;
     }
     match control.name.as_str() {
-        UPGRADING_CONTROL => {
+        name @ (UPGRADING_CONTROL | WAITING_CONTROL) => {
             let payload = js_sys::Object::new();
-            let _ = Reflect::set(&payload, &"control".into(), &UPGRADING_CONTROL.into());
+            let _ = Reflect::set(&payload, &"control".into(), &name.into());
             invoke_method(consumer, "notice", &payload, None);
         }
         UPGRADE_FAILED_CONTROL => {
