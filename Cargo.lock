@@ -5748,6 +5748,7 @@ dependencies = [
  "parking_lot",
  "rand 0.9.5",
  "reqwest 0.12.28",
+ "ruzstd",
  "send_wrapper",
  "serde",
  "serde-wasm-bindgen",

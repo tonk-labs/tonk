@@ -11,7 +11,7 @@ use crate::{
     LspHub,
     axum::{RequestConversion, ResponseConversion},
     bootstrap_profile,
-    router::{AppState, BridgeRegistry, ClientId, ViewBindings, api_router_with_state},
+    router::{AppState, BridgeRegistry, ClientId, OwnPage, ViewBindings, api_router_with_state},
 };
 use axum::{
     Router,
@@ -192,6 +192,10 @@ async fn handle_via_router(
         .await
         .map_err(JsValue::from)?;
 
+    // A guest's request is rewritten, or never gets here ([`route_for`]).
+    if rewritten_path.is_none() && !client_id.is_empty() {
+        request.extensions_mut().insert(OwnPage);
+    }
     if let Some(new_path) = rewritten_path {
         let uri_string = match request.uri().query() {
             Some(q) => format!("{}?{}", new_path, q),

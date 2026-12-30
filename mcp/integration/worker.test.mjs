@@ -8,6 +8,7 @@ import { authoringGuide } from '../authoring.mjs';
 import { startWorker } from '../worker-process.mjs';
 import { createAgentTools } from '../browser.mjs';
 import { createTonkHTTP } from '../http.mjs';
+import { createSpaceSessions } from '../hosted/space-session.mjs';
 
 assert.ok(
   process.env.TONK_WORKER_BINARY,
@@ -104,6 +105,20 @@ test('generic MCP client authors and queries the ordinary native worker', async 
       },
     );
     assert.equal(root.status, 200, await root.text());
+
+    // A page of the space, whose requests its session relays, may not have the
+    // space converted. That it would be is `it_draws_a_space_of_an_earlier_release…`
+    // of tonk-worker; this is that nobody is let in here.
+    const sessions = createSpaceSessions({ resolveWorker: async () => worker });
+    const { token } = sessions.issue({ tenantId: 'integration' }, subject);
+    const asked = await sessions.fetch(
+      new Request(
+        'http://localhost/space-api/api/repository/' + subject + '/branch/main/move/convert',
+        { method: 'POST', headers: { authorization: 'Bearer ' + token } },
+      ),
+    );
+    assert.equal(asked.status, 403);
+    assert.match(await asked.text(), /only tonk's own page may have a space moved/);
 
     // A question writes nothing, whatever it is given.
     const title = '(select (urn:test:task:one :task/title ?title))';

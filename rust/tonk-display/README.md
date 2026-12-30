@@ -25,8 +25,10 @@ A change to `model`, `entity`, or `view` restarts the resolve/subscribe flow. `d
 
 An edit that wasn't saved, or may not have been, is told in two attributes, which `tonk-ui`'s styles show:
 
-- `data-refused` on the display says what became of it, until the person does something more.
+- `data-refused` on the form it was made in, or else on the display, says what became of it, until the person does something more.
 - `data-unsaved` on a field keeps its text and marks it, until the worker says that it holds that text or the person sends it again.
+
+A view's author can have a form close once it is saved: `data-close-dialog` closes the nearest `<wa-dialog>`, and `data-close-radio="<id>"` checks the radio with that id and empties the form. One that is refused stays open.
 
 ## The resolution pipeline
 

@@ -325,16 +325,19 @@ pub(crate) enum Choice {
 /// `POST /api/repository/{repo}/branch/{branch}/move/{choice}`: a person chose
 /// how the branch is moved. The streams that wait for the move go on with it.
 ///
-/// Only tonk's own page may ask. A space's page is refused where its requests
-/// are relayed (`tonk-portal`), and here where it asks by itself.
+/// Only tonk's own page in a browser may ask ([`super::OwnPage`]): whoever else
+/// does is refused, however the request got here. A space's page whose request
+/// tonk's page relays is refused there (`tonk-portal`). A program that is no
+/// browser is told by the variable it is started with.
 #[wasm_compat]
 pub(crate) async fn choose_move(
     State(state): State<AppState>,
     Path((repo, branch, choice)): Path<(String, String, Choice)>,
-    client: Option<axum::Extension<super::ClientId>>,
+    own: Option<axum::Extension<super::OwnPage>>,
 ) -> Result<StatusCode, TonkWorkerError> {
-    if let Some(axum::Extension(client)) = &client {
-        super::transact::refuse_sealed(&state, client).await?;
+    if own.is_none() {
+        let refused = "only tonk's own page may have a space moved";
+        return Err(TonkWorkerError::Forbidden(refused.to_owned()));
     }
     let target = match super::names_profile(&state, &repo).await {
         true => QueryTarget::Profile { branch },

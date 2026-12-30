@@ -201,6 +201,7 @@ pub mod bridge;
 pub use bridge::BridgeRegistry;
 
 mod host;
+pub(crate) use host::OwnPage;
 pub use host::{ClientId, ViewBinding, ViewBindings};
 
 mod blob;
@@ -217,6 +218,9 @@ mod suggest;
 mod diagnostics;
 
 mod trial;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod untouched;
 
 mod command;
 pub use command::{
