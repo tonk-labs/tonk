@@ -2,7 +2,9 @@
 //! wrote, unless its person set the switch, and pushes nothing of it.
 
 use anyhow::{Context as _, Result};
-use dialog_repository::{Branch, Revision};
+use dialog_capability::identity::Fields;
+use dialog_effects::authority::Attest;
+use dialog_repository::{Branch, Repository, Revision};
 use tonk_access_service::helpers::AccessServiceAddress;
 use tonk_cli::site::{SiteConfig, TonkSite};
 use tonk_cli::{account_state, eval, sync};
@@ -23,6 +25,18 @@ async fn write(site: &TonkSite, title: &str) -> Result<(), eval::EvalError> {
 async fn stands(branch: &Branch, site: &TonkSite) -> Result<(bool, Option<Revision>)> {
     let earlier = branch.needs_migration(&site.operator).await?;
     Ok((earlier, branch.revision()))
+}
+
+/// Leave `branch` as an earlier release did: in its layout, under a head
+/// minted in its format.
+async fn lay_out_earlier(branch: &Branch, site: &TonkSite) -> Result<()> {
+    let peer = site.operator.inner();
+    branch.rekey_storage(0).perform(peer).await?;
+    let mut head = branch.revision().context("a head")?;
+    head.format = Fields::at_level(0);
+    head.signature = Attest::new(head.payload()).perform(peer).await?;
+    branch.reset(head).perform(peer).await?;
+    Ok(())
 }
 
 async fn account(fixture: &AccountFixture) -> Result<Branch> {
@@ -86,7 +100,7 @@ async fn it_leaves_a_space_and_an_account_of_an_earlier_release(
 
     // The space alone.
     let main = site.branch().await?.handle().clone();
-    main.rekey_storage(0).perform(&site.operator).await?;
+    lay_out_earlier(&main, &site).await?;
     let head = stands(&main, &site).await?;
     assert!(head.0, "an earlier release wrote it");
     let stored = env.stored().await?;
@@ -111,7 +125,7 @@ async fn it_leaves_a_space_and_an_account_of_an_earlier_release(
 
     // The account too.
     let of_account = account(&fixture).await?;
-    of_account.rekey_storage(0).perform(&site.operator).await?;
+    lay_out_earlier(&of_account, &site).await?;
     let account_head = stands(&of_account, &site).await?;
     assert!(account_head.0, "an earlier release wrote it");
     let refused = TonkSite::open_with(&root, config.clone()).await;
@@ -121,8 +135,17 @@ async fn it_leaves_a_space_and_an_account_of_an_earlier_release(
         "{refused}"
     );
     // Nor by one that had opened its profile before.
-    let _ = swept().await;
-    let of_account = account(&fixture).await?;
+    let refused = swept().await.err().context("it is held")?;
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.contains(dialog_reactor::trial::CONVERT),
+        "{refused}"
+    );
+    let of_account = Repository::from(of_account.of().clone())
+        .branch(of_account.name())
+        .open()
+        .perform(&site.operator)
+        .await?;
     assert_eq!(stands(&of_account, &site).await?, account_head);
     assert_eq!(env.stored().await?, stored);
 

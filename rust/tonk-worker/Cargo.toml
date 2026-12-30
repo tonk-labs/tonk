@@ -154,6 +154,7 @@ getrandom_0_3 = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 axum = { workspace = true, features = ["tokio", "http1"] }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 anyhow = { workspace = true }

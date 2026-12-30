@@ -25,6 +25,9 @@ use super::repository::{create_space_inner, enable_sync_inner};
 use super::{AppState, drain_sync, library, sync_repository};
 use crate::TonkState;
 
+/// The space `garden`, as tonk 0.9.5 wrote it.
+const GARDEN: &[u8] = include_bytes!("../../../tonk-migration/tests/stores/garden.json.zst");
+
 const NOTE: &str = "(concept :note/title :the com.example.note/title :as text)";
 
 /// The branches of the space `key`, and that of the profile, which is the
@@ -55,12 +58,23 @@ async fn stands(state: &AppState, key: &str) -> Vec<(bool, Option<Revision>)> {
     stands
 }
 
-/// Lay out the branches `which` of [`sessions`] as an earlier release did.
+/// Leave the branches `which` of [`sessions`] as an earlier release did: in
+/// its layout, under a head minted in its format.
 async fn lay_out_earlier(state: &AppState, key: &str, which: std::ops::Range<usize>) {
+    use dialog_capability::identity::Fields;
+    use dialog_effects::authority::Attest;
+
     let tonk = state.read().await.clone();
     for session in &sessions(&tonk, key).await[which] {
-        let earlier = session.handle().rekey_storage(0);
-        earlier.perform(&tonk.operator).await.expect("laid out");
+        let branch = session.handle();
+        let earlier = branch.rekey_storage(0).perform(&tonk.operator).await;
+        earlier.expect("laid out");
+        let mut head = branch.revision().expect("a head");
+        head.format = Fields::at_level(0);
+        let signed = Attest::new(head.payload()).perform(&tonk.operator).await;
+        head.signature = signed.expect("signed");
+        let reset = branch.reset(head).perform(&tonk.operator).await;
+        reset.expect("its head is of that release");
     }
 }
 
@@ -111,11 +125,51 @@ async fn founder() -> (
     (state, service, key, link)
 }
 
+/// A new space of `state` that follows `remote`, stored as 0.9.5 stored
+/// [`GARDEN`]: the head it wrote with all that is under it. Whoever has the
+/// space open already doesn't see it. Its routing key.
+async fn garden(state: &AppState, remote: &str) -> String {
+    let key = create_space_inner(state, "Garden", None).await.unwrap();
+    enable_sync_inner(state, &key, remote).await.unwrap();
+    let mut packed = ruzstd::decoding::StreamingDecoder::new(GARDEN).unwrap();
+    let mut unpacked = Vec::new();
+    std::io::copy(&mut packed, &mut unpacked).unwrap();
+    let files: std::collections::BTreeMap<String, String> =
+        serde_json::from_slice(&unpacked).unwrap();
+
+    let at = state.read().await.registry.space_location(&key).directory;
+    let dialog_effects::storage::Directory::At(spaces) = at else {
+        panic!("a native worker stores in a directory");
+    };
+    let space = std::path::Path::new(&spaces).join(&key);
+    assert!(space.join("memory/branch/main/revision").is_file());
+    for (path, held) in files {
+        let Some(path) = path.strip_prefix("moved/") else {
+            continue;
+        };
+        let of_main = ["archive/", "blob/", "memory/branch/main/"];
+        if of_main.iter().any(|part| path.starts_with(part)) && !path.ends_with("/tracking") {
+            let path = space.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, hex::decode(held).unwrap()).unwrap();
+        }
+    }
+    key
+}
+
 /// The same installation as `state`, as a worker that starts finds it.
 async fn started_again(state: &AppState) -> Result<AppState, crate::TonkWorkerError> {
     let tonk = state.read().await.clone();
     let name = tonk.profile_name.clone();
-    let directory = tonk.registry.space_location(&name).directory;
+    // Its profile and the directory of its spaces are side by side.
+    let dialog_effects::storage::Directory::At(spaces) =
+        tonk.registry.space_location(&name).directory
+    else {
+        panic!("a native worker stores in a directory");
+    };
+    let directory = std::path::Path::new(&spaces).parent().unwrap();
+    let directory = directory.to_string_lossy().into_owned();
+    let directory = dialog_effects::storage::Directory::At(directory);
     let registry = crate::device::Registry::new(name.clone(), directory);
     let storage = registry.storage().await?;
     let profile = registry.open_profile(&storage, &name).await?;
@@ -128,6 +182,8 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
     let (state, service, key, _) = founder().await;
     // Not pushed yet: a worker that syncs has something to push.
     write(&state, &key, "Oats").await.unwrap();
+    let garden = garden(&state, &service.address.ucan_endpoint()).await;
+    let state = started_again(&state).await.expect("the worker starts");
 
     lay_out_earlier(&state, &key, 0..2).await;
     let heads = stands(&state, &key).await;
@@ -137,13 +193,20 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
 
     // The space alone, by the worker that runs and by one that starts.
     let again = started_again(&state).await.expect("the worker starts");
+    let grows = stands(&state, &garden).await;
+    assert!(grows[0].0, "0.9.5 wrote it: {grows:?}");
+    let grown = stored_of(&service.address, &garden).await;
     for worker in [&state, &again] {
-        let refused = write(worker, &key, "Tea").await.unwrap_err();
-        assert!(refused.contains("an earlier tonk wrote this"), "{refused}");
-        let _ = sync_repository(worker, &key).await;
+        for space in [&key, &garden] {
+            let refused = write(worker, space, "Tea").await.unwrap_err();
+            assert!(refused.contains("an earlier tonk wrote this"), "{refused}");
+            let _ = sync_repository(worker, space).await;
+        }
         drain_sync(worker).await;
         assert_eq!(stands(worker, &key).await[..2], heads[..2]);
         assert_eq!(stored_of(&service.address, &key).await, stored);
+        assert_eq!(stands(worker, &garden).await[..2], grows[..2]);
+        assert_eq!(stored_of(&service.address, &garden).await, grown);
     }
 
     // The account too, with a commit of its own that is not pushed.
@@ -165,28 +228,23 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
     assert_eq!(stands(&state, &key).await, heads);
     assert_eq!(service.address.stored().await.unwrap(), stored);
 
-    // Asked for, both are moved, and the service has them.
-    let space = state.read().await.reactor.repository(&key);
-    let space = space.branch("main");
-    let space = space
-        .acquire(&state.read().await.operator)
-        .await
-        .unwrap()
-        .handle()
-        .of()
-        .clone();
+    // Asked for, all are moved, and the service has them.
+    let tonk = state.read().await.clone();
+    let space = sessions(&tonk, &key).await[0].handle().of().clone();
     library::convert(&space);
+    let of_garden = sessions(&tonk, &garden).await[0].handle().of().clone();
+    library::convert(&of_garden);
     library::convert(&account);
     let asked = started_again(&state).await.expect("the worker starts");
     write(&asked, &key, "Tea").await.unwrap();
     sync_repository(&asked, &key).await.unwrap();
+    write(&asked, &garden, "Tea").await.unwrap();
+    sync_repository(&asked, &garden).await.unwrap();
     drain_sync(&asked).await;
-    assert!(
-        stands(&asked, &key)
-            .await
-            .iter()
-            .all(|(earlier, _)| !earlier)
-    );
+    assert_ne!(stored_of(&service.address, &garden).await, grown);
+    let moved = stands(&asked, &key).await;
+    // `meta` is moved by what writes it next.
+    assert!(!moved[0].0 && !moved[2].0, "{moved:?}");
     assert_ne!(service.address.stored().await.unwrap(), stored);
     service.stop().await.unwrap();
 }
@@ -223,6 +281,15 @@ async fn the_agent_peer_leaves_a_space_and_a_profile_of_an_earlier_release() {
             let refused = peer.call(tool, &note("Rye")).await;
             refused.expect_err("the space is held");
         }
+        // By a page the space draws, whose requests the peer relays.
+        let at = format!("/api/repository/{key}/branch/main/move/convert");
+        let mut request = axum::http::Request::post(at)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let client = super::ClientId("agent-peer-view-1".to_owned());
+        request.extensions_mut().insert(client);
+        let answer = tower::ServiceExt::oneshot(peer.router(), request).await;
+        assert_eq!(answer.unwrap().status(), axum::http::StatusCode::FORBIDDEN);
         peer.sync().await;
         assert_eq!(stands(&peer.sync_state(), &key).await[..2], heads[..2]);
         assert_eq!(service.address.stored().await.unwrap(), stored);
