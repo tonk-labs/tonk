@@ -376,40 +376,57 @@ mod against_a_service {
     }
 
     /// A space that tonk 0.5 wrote is answered with why it waits, and neither
-    /// what the writer holds of it nor what the service does changes.
+    /// what the writer holds of it nor what the service does changes: one that
+    /// 0.9.5 stored, and one of this release under a head as 0.5 minted it.
     #[dialog_common::test]
     async fn a_space_of_an_earlier_release_is_left_as_it_is() {
-        use crate::router::untouched::{lay_out_earlier, stands};
+        use crate::router::untouched::{lay_out_earlier, stands, store_garden};
 
-        let fixture = Fixture::start().await;
-        let session = session(&fixture.space, "mcp-1", &fixture.remote).await;
-        let writer = fixture.writer_for(&session).await;
-        let (status, body) = evaluate(&writer, fixture.note("before")).await;
-        assert!(status.is_success(), "write: {status}: {body}");
+        for stored_by_0_9_5 in [true, false] {
+            let fixture = Fixture::start().await;
+            let session = session(&fixture.space, "mcp-1", &fixture.remote).await;
+            let root = scratch_root();
+            let space = fixture.space.did();
+            let open = async || {
+                let writer = SpaceWriter::open(&root, &session, &space, &fixture.remote);
+                writer.await.unwrap()
+            };
+            let mut writer = open().await;
+            let (status, body) = evaluate(&writer, fixture.note("before")).await;
+            assert!(status.is_success(), "write: {status}: {body}");
 
-        let key = fixture.space.did().to_string();
-        let state = writer.peer().state.clone();
-        lay_out_earlier(&state, &key, 0..1).await;
-        let head = stands(&state, &key).await[0].clone();
-        assert!(head.0, "laid out as 0.5 did");
-        let stored = fixture.service.address.stored().await.unwrap();
-        for _ in 0..2 {
+            let key = space.to_string();
+            let mut state = writer.peer().state.clone();
+            if stored_by_0_9_5 {
+                writer.close().await;
+                store_garden(&state, &key).await;
+                writer = open().await;
+                state = writer.peer().state.clone();
+            } else {
+                lay_out_earlier(&state, &key, 0..1).await;
+            }
+            let head = stands(&state, &key).await[0].clone();
+            assert!(head.0, "an earlier release wrote it");
+            let stored = fixture.service.address.stored().await.unwrap();
+            for _ in 0..2 {
+                let (status, body) = evaluate(&writer, fixture.note("after")).await;
+                assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+                assert!(body.to_string().contains("earlier tonk"), "{body}");
+                let (status, body) = query(&writer, &notes_of(fixture.run)).await;
+                assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+                writer.push(&writer.peer()).await.expect_err("it is held");
+                assert_eq!(stands(&state, &key).await[0], head);
+                assert_eq!(fixture.service.address.stored().await.unwrap(), stored);
+            }
+
+            crate::router::library::convert(&space);
             let (status, body) = evaluate(&writer, fixture.note("after")).await;
-            assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
-            assert!(body.to_string().contains("earlier tonk"), "{body}");
-            let (status, body) = query(&writer, &notes_of(fixture.run)).await;
-            assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
-            writer.push(&writer.peer()).await.expect_err("it is held");
-            assert_eq!(stands(&state, &key).await[0], head);
-            assert_eq!(fixture.service.address.stored().await.unwrap(), stored);
+            assert!(status.is_success(), "asked for: {status}: {body}");
+            assert!(!stands(&state, &key).await[0].0);
+            assert_ne!(fixture.service.address.stored().await.unwrap(), stored);
+            writer.close().await;
+            fixture.stop().await;
         }
-
-        crate::router::library::convert(&fixture.space.did());
-        let (status, body) = evaluate(&writer, fixture.note("after")).await;
-        assert!(status.is_success(), "asked for: {status}: {body}");
-        assert_ne!(fixture.service.address.stored().await.unwrap(), stored);
-        writer.close().await;
-        fixture.stop().await;
     }
 
     #[dialog_common::test]
