@@ -125,8 +125,9 @@ pub async fn declares<S: Read<E>, E: Reader>(
 /// A link that a person kept says a short name, `table`, `crm/person`, and may
 /// be older than the relations: first what a space of 0.5 called so is meant
 /// ([`moved`]), then what the space itself calls so now, then what `library`
-/// says is tonk's own. A relation is answered as it is, and so is a name that
-/// is two things in the space.
+/// says is tonk's own. `tonk:table` is what 0.5 called tonk's own `table`, and
+/// never what the space calls so. A relation is answered as it is, and so is a
+/// name that is two things in the space.
 pub async fn linked<S: Read<E>, E: Reader>(
     store: &S,
     library: impl Fn(&str) -> bool,
@@ -139,6 +140,13 @@ pub async fn linked<S: Read<E>, E: Reader>(
     }
     if let Some(moved) = moved(store, name, env).await? {
         return Ok(moved);
+    }
+    if let Some(name) = name.strip_prefix("tonk:") {
+        // Said even where it is not there yet, as in `called`.
+        return Ok(match name.rsplit_once('/') {
+            Some((at, name)) => format!("xyz.tonk.{}/{name}", at.replace('/', ".")),
+            None => format!("xyz.tonk/{name}"),
+        });
     }
     Ok(called(&concepts(store, env).await?, library, name))
 }
