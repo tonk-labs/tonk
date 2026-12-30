@@ -54,7 +54,7 @@ impl JoinFailureKind {
             Self::AudienceMismatch => "This invite was issued to a different identity.",
             Self::Expired => "This passlink expired. Ask for a new one.",
             Self::Revoked => "This invite has been revoked.",
-            Self::Unavailable => "Tonk could not reach this space. Try again.",
+            Self::Unavailable => "Tonk could not open this space. Try again.",
             Self::Refused => {
                 "This space's host declined the invite. Its owner needs to check the space's plan."
             }

@@ -728,8 +728,10 @@ account-settings:not([data-linked="true"]) [data-when-linked] { display:none; }
 .hub-page:has(account-settings[data-linking="true"]) [data-settings-view] { display:none; }
 
 /* :join-failure-view/ui, profile.yaml 1711 */
-.join-closed[data-kind="expired"] [data-link-closed],
-.join-closed:not([data-kind="expired"]) [data-link-expired] { display:none; }
+/* Only a link that was taken back is said to be turned off. */
+.join-closed:not([data-kind="expired"]) [data-link-expired],
+.join-closed:not([data-kind="revoked"]) [data-link-closed],
+.join-closed:is([data-kind="expired"], [data-kind="revoked"]) [data-link-failed] { display:none; }
 
 /* :hub-view/ui, profile.yaml 3913 */
     account-settings .pane.fabb-page:not([hidden]) {

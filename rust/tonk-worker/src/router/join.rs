@@ -301,7 +301,7 @@ mod failure_vocabulary {
                 "This invite was issued to a different identity.",
                 "This invite has been revoked.",
                 "This passlink expired. Ask for a new one.",
-                "Tonk could not reach this space. Try again.",
+                "Tonk could not open this space. Try again.",
                 "This space's host declined the invite. Its owner needs to check the space's plan.",
                 "Tonk could not join this space.",
                 "This space is private. Ask someone in it for a passlink.",

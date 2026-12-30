@@ -5,15 +5,12 @@
 //! declares of the command, never what the value looks like: a title that reads
 //! as an entity's name stays a text.
 
-use std::collections::BTreeMap;
-
+use dialog_notation::phase::Claim;
 use dialog_notation::phase::claim::{Field, Type};
 use dialog_notation::{Syntax, parse};
 use dialog_query::{Entity, Value};
 use serde_json::{Map, Value as Json};
 use tonk_worker_api::Invocation;
-
-use crate::names::Concept;
 
 /// Why a command is not sent.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -69,24 +66,27 @@ fn listed(members: &[String]) -> String {
     members.join(", ")
 }
 
-/// The document that sends `invocation`, by the `concepts` of the branch it is
-/// sent on.
-pub fn document(
-    concepts: &BTreeMap<String, Vec<Concept>>,
-    invocation: &Invocation,
-) -> Result<String, NotSent> {
+/// The short name of the command `invocation` sends: `space/create`.
+pub fn name(invocation: &Invocation) -> Result<&str, NotSent> {
     let command = invocation.command.as_str();
-    let name = command
+    command
         .strip_prefix(':')
         .filter(|name| name.contains('/') && !name.contains(['.', '!', '*', ' ']))
-        .ok_or_else(|| NotSent::Name(command.to_string()))?;
+        .ok_or_else(|| NotSent::Name(command.to_string()))
+}
+
+/// The document that sends `invocation`, by what the branch it is sent on
+/// `declared` under its [`name`] ([`named`](crate::names::named)).
+pub fn document(declared: &[Claim], invocation: &Invocation) -> Result<String, NotSent> {
+    let command = invocation.command.as_str();
+    let name = name(invocation)?;
     let this = entity(&invocation.this).ok_or_else(|| NotSent::This(invocation.this.clone()))?;
 
     // Two peers may each have declared the name. The one the record fits is
     // meant; where it fits none, the first says why.
     let mut refused = None;
-    for concept in concepts.get(name).into_iter().flatten() {
-        let Type::Record(members) = &concept.claim.value else {
+    for claim in declared {
+        let Type::Record(members) = &claim.value else {
             continue;
         };
         match record(command, members, &invocation.record) {
@@ -94,7 +94,7 @@ pub fn document(
                 let sent = vec![this.clone(), keyword(&format!("{name}!")), record];
                 let mut forms = vec![assert(sent)];
                 if let Some(at) = invocation.followed_at {
-                    let concept = concept.claim.refers();
+                    let concept = claim.refers();
                     let concept = entity(&concept).ok_or(NotSent::This(concept))?;
                     let at = Syntax::Constant(Value::Float(at));
                     for (relation, value) in [("invoked-at", at), ("concept", concept)] {

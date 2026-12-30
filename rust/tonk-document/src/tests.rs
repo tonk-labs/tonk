@@ -433,6 +433,41 @@ async fn it_lists_the_concepts_a_branch_holds() {
     );
 }
 
+/// What is read by one name is what the list of all has under it, whoever
+/// declared it.
+#[dialog_common::test]
+async fn it_reads_one_name_as_the_list_of_all_has_it() {
+    let own = r#"(concept :todo/card :the app.todo/card :as
+  {:title text :due (option text) :state [:open :closed]})
+(concept :todo/notes :the app.todo.notes :as {text text})"#;
+    let text = format!("{}\n{own}", library(tonk_library::SPACE).await);
+    let (stack, env) = holding(&text).await;
+    // Another peer's of the same name, as a pull brings it.
+    let (empty, other) = holding("").await;
+    let theirs = "(concept :todo/card :the org.todo/card :as {:title text})";
+    let theirs = Document::check(empty.primary(), theirs, &other)
+        .await
+        .unwrap();
+    let theirs = theirs.says(empty.primary(), &other).await.unwrap();
+    let branch = stack.primary();
+    let pulled = branch.transaction().assert(Stored(theirs.facts)).commit();
+    let pulled = pulled.perform(&env).await.unwrap();
+    pulled.publish().perform(&env).await.unwrap();
+
+    let all = names::concepts(&stack, &env).await.unwrap();
+    assert!(all.contains_key("tonk/load"));
+    assert_eq!(all["todo/card"].len(), 2);
+    for (name, held) in &all {
+        let one = names::named(&stack, name, &env).await.unwrap();
+        let held: Vec<_> = held.iter().map(|concept| concept.claim.clone()).collect();
+        assert_eq!(one, held, "{name}");
+    }
+    for other in ["todo/none", "todo", "app.todo/none", "", "no name"] {
+        let one = names::named(&stack, other, &env).await.unwrap();
+        assert_eq!(one, [], "{other}");
+    }
+}
+
 /// A link kept since before relations names a model as its space did.
 #[dialog_common::test]
 async fn it_finds_the_model_a_link_names() {
@@ -507,14 +542,14 @@ async fn invoked(record: serde_json::Value, followed_at: Option<f64>) -> Result<
 (concept :command/concept :the app.command/concept :as entity)"#,
     )
     .await;
-    let concepts = crate::names::concepts(&stack, &env).await.unwrap();
+    let declared = names::named(&stack, "space/create", &env).await.unwrap();
     let invocation = tonk_worker_api::Invocation {
         command: ":space/create".into(),
         record: record.as_object().unwrap().clone(),
         this: "urn:uuid:0b6a1a5e-7a0c-4a4e-9d3e-2f6f0a1c9b11".into(),
         followed_at,
     };
-    let document = crate::invoke::document(&concepts, &invocation);
+    let document = crate::invoke::document(&declared, &invocation);
     let document = document.map_err(|error| error.to_string())?;
     let sent = run(&stack, &document, &env).await;
     let sent = sent.map_err(|error| format!("{document}: {error}"))?;
