@@ -34,29 +34,71 @@ fn retain(root: &Path, name: &str, content: &[u8]) -> anyhow::Result<Value> {
     Ok(json!({"id": name, "path": name, "sha256": hash(content)}))
 }
 
+/// An artifact's id, its fields and what it shares.
+type Told = (Value, BTreeMap<String, Value>, Option<Value>);
+
+/// What each artifact says of itself: its fields, by their names in the plan.
 fn inventory(read: &Value, operations: &[Value]) -> anyhow::Result<Vec<Value>> {
-    let rows = read["matches_before"][0]["results"]
+    let forms = read["matches_before"]
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("missing inventory"))?;
-    Ok(rows
+    let mut records: BTreeMap<String, Told> = BTreeMap::new();
+    for row in forms
         .iter()
-        .map(|row| {
-            let fields = operations
-                .iter()
-                .enumerate()
-                .filter_map(|(i, op)| {
-                    row["fields"]
-                        .get(format!("op-{i}"))
-                        .map(|value| (op["field"].as_str().unwrap().to_owned(), value.clone()))
-                })
-                .collect::<BTreeMap<_, _>>();
-            let mut record = json!({"artifact_id": row["fields"]["artifact-id"], "fields": fields});
-            if let Some(shared) = row["fields"].get("shared") {
-                record["shared_value"] = shared.clone();
+        .flat_map(|form| form["results"].as_array())
+        .flatten()
+    {
+        let (entity, relation, value) = fact(row)?;
+        let record = records.entry(entity).or_default();
+        match relation.as_str() {
+            ":reliability/artifact-id" => record.0 = value,
+            ":reliability/shared" => record.2 = Some(value),
+            relation => {
+                let index = relation
+                    .trim_start_matches(":reliability/op-")
+                    .parse::<usize>()?;
+                let field = operations[index]["field"].as_str().unwrap().to_owned();
+                record.1.insert(field, value);
+            }
+        }
+    }
+    Ok(records
+        .into_values()
+        .map(|(artifact, fields, shared)| {
+            let mut record = json!({"artifact_id": artifact, "fields": fields});
+            if let Some(shared) = shared {
+                record["shared_value"] = shared;
             }
             record
         })
         .collect())
+}
+
+/// A row `(entity :relation "text")` in its three parts.
+fn fact(row: &Value) -> anyhow::Result<(String, String, Value)> {
+    let text = row["text"].as_str().unwrap_or_default();
+    let inner = text
+        .strip_prefix('(')
+        .and_then(|text| text.strip_suffix(')'));
+    let mut parts = inner.unwrap_or_default().splitn(3, ' ');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(entity), Some(relation), Some(value)) => Ok((
+            entity.to_owned(),
+            relation.to_owned(),
+            serde_json::from_str(value)?,
+        )),
+        _ => anyhow::bail!("not a fact: {text}"),
+    }
+}
+
+/// Asks for every field of every artifact.
+fn ask(operations: usize) -> String {
+    let fields = (0..operations).map(|index| format!("op-{index}"));
+    ["artifact-id".to_owned(), "shared".to_owned()]
+        .into_iter()
+        .chain(fields)
+        .map(|field| format!("(select (?this :reliability/{field} ?value))\n"))
+        .collect()
 }
 
 /// Run only on request, into a new private directory. The protocol plan is an
@@ -118,12 +160,16 @@ async fn emit_native_reliability_receipts() -> anyhow::Result<()> {
         let repository = owner.did().to_string();
         service.address.provision_subject(&repository).await?;
         let setup_link = invitation(&owner, [78; 32], &remote).await?;
-        let mut schema = "concept!: &reliability-record\n  with:\n    artifact-id: { the: example.reliability/artifact-id, as: text, description: Registered artifact identity }\n  maybe:\n    shared: { the: example.reliability/shared, as: text, description: Concurrent shared value }\n".to_owned();
-        for i in 0..operations.len() {
-            schema.push_str(&format!(
-                "    op-{i}: {{ the: example.reliability/op-{i}, as: text, description: Registered operation payload }}\n"
-            ));
-        }
+        let ask = ask(operations.len());
+        let schema = ["artifact-id".to_owned(), "shared".to_owned()]
+            .into_iter()
+            .chain((0..operations.len()).map(|index| format!("op-{index}")))
+            .map(|field| {
+                format!(
+                    "(concept :reliability/{field} :the example.reliability/{field} :as text)\n"
+                )
+            })
+            .collect::<String>();
         let setup = invoke(
             state.join("setup"),
             remote.clone(),
@@ -136,7 +182,7 @@ async fn emit_native_reliability_receipts() -> anyhow::Result<()> {
             state.join("initial"),
             remote.clone(),
             setup_link.clone(),
-            "reliability-record:\n".to_owned(),
+            ask.clone(),
             "tonk_query",
         )
         .await?;
@@ -182,6 +228,7 @@ async fn emit_native_reliability_receipts() -> anyhow::Result<()> {
                 let read_link = setup_link.clone();
                 let out = output.clone();
                 let id = case_id.to_owned();
+                let ask = ask.clone();
                 handles.push(tokio::spawn(async move {
                     ready_tx.send((writer.to_string(), ms(clock)))?;
                     barrier.wait().await;
@@ -189,8 +236,14 @@ async fn emit_native_reliability_receipts() -> anyhow::Result<()> {
                     let lock = queue.lock().await;
                     let artifact = operation["artifact_id"].as_str().unwrap();
                     let entity = format!("urn:reliability:{}", hash(artifact.as_bytes()));
-                    let mut document = format!("reliability-record!:\n  this: {entity}\n  artifact-id: {}\n  op-{index}: {}\n", serde_json::to_string(artifact)?, serde_json::to_string(&operation["payload_sha256"])?);
-                    if !operation["shared_value"].is_null() { document.push_str(&format!("  shared: {}\n", serde_json::to_string(&operation["shared_value"])?)); }
+                    let mut fields = format!(
+                        ":reliability/artifact-id {} :reliability/op-{index} {}",
+                        operation["artifact_id"], operation["payload_sha256"],
+                    );
+                    if !operation["shared_value"].is_null() {
+                        fields.push_str(&format!(" :reliability/shared {}", operation["shared_value"]));
+                    }
+                    let document = format!("(assert ({entity} {fields}))");
                     let written = invoke(root.join(format!("writer-{writer}")), remote.clone(), link, document).await?;
                     let native_started = at(clock, written.native_started);
                     let native_finished = at(clock, written.native_finished);
@@ -200,9 +253,10 @@ async fn emit_native_reliability_receipts() -> anyhow::Result<()> {
                     let acknowledged = written.result.is_ok();
                     let published = acknowledged.then_some(native_finished);
                     let required = !acknowledged && evaluations != 0;
-                    let read = invoke_tool(root.join(format!("readback-{index}")), remote, read_link, "reliability-record:\n".to_owned(), "tonk_query").await?;
+                    let read = invoke_tool(root.join(format!("readback-{index}")), remote, read_link, ask.clone(), "tonk_query").await?;
                     let readback_at = at(clock, read.native_finished);
-                    let matched = read.result.as_ref().ok().and_then(|value| value["matches_before"][0]["results"].as_array()).is_some_and(|rows| rows.iter().any(|r| r["this"] == entity && r["fields"][format!("op-{index}")] == operation["payload_sha256"]));
+                    let said = format!("({entity} :reliability/op-{index} {})", operation["payload_sha256"]);
+                    let matched = read.result.as_ref().is_ok_and(|answer| super::told(answer).contains(&said));
                     let status = if matched { "published_verified" } else if written.result.as_ref().err().is_some_and(|e| e.contains("SYNC_CONFLICT")) { "conflict" } else if required { "uncertain" } else { "failed" };
                     let evidence_name = format!("{id}-r{round:02}-w{writer:02}.log");
                     let raw = format!("operation={}\nstarted_ms={started}\nnative_execution_started_ms={native_started}\nnative_execution_finished_ms={native_finished}\nreadback_ms={readback_at}\nwrite:\n{}\nindependent readback:\n{}\n", operation["id"], written.log, read.log);
@@ -251,7 +305,7 @@ async fn emit_native_reliability_receipts() -> anyhow::Result<()> {
                 root.clone(),
                 remote.clone(),
                 observer_link,
-                "reliability-record:\n".to_owned(),
+                ask.clone(),
                 "tonk_query",
             )
             .await?;

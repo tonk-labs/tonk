@@ -4711,7 +4711,8 @@ mod approval_stall_diagnosis {
             );
             tokio::task::yield_now().await;
             let before: Vec<CeremonyStatus> = session
-                .handle()
+                .state
+                .stack()
                 .query()
                 .select(Query::<CeremonyStatus>::default())
                 .perform(&operator)
@@ -4726,7 +4727,8 @@ mod approval_stall_diagnosis {
             let row = tokio::time::timeout(Duration::from_secs(2), async {
                 loop {
                     let rows: Vec<CeremonyStatus> = session
-                        .handle()
+                        .state
+                        .stack()
                         .query()
                         .select(Query::<CeremonyStatus>::default())
                         .perform(&operator)

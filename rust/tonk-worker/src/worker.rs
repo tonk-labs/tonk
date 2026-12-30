@@ -2872,7 +2872,7 @@ mod native_host_tests {
         );
         let repository: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let key = repository["name"].as_str().expect("routing key");
-        let document = "concept!: &host-example\n  with:\n    title: { the: example.host/title, as: text, description: Test title }\nhost-example!:\n  this: urn:host:record\n  title: Shared worker\n";
+        let document = "(concept :host/example :the example.host/title :as text)\n(assert (urn:host:record :host/example \"Shared worker\"))";
         let evaluated = router
             .clone()
             .oneshot(
@@ -2896,8 +2896,8 @@ mod native_host_tests {
             String::from_utf8_lossy(&bytes)
         );
         for document in [
-            "library/install!:\n  component: tonk:library/notebook\n  time: 1.0\n",
-            "notebook/named!:\n  this: urn:host:notebook\n  title: General commands\nblock/edit!:\n  subject: urn:host:block\n  notebook: urn:host:notebook\n  source: Written through the shared worker\n",
+            "(:library/install! {:component tonk:library/notebook :time 1.0})",
+            "(assert (urn:host:notebook :notebook/title \"General commands\"))\n(:block/edit! {:subject urn:host:block :notebook urn:host:notebook :source \"Written through the shared worker\"})",
         ] {
             let response = router
                 .clone()
@@ -2936,7 +2936,9 @@ mod native_host_tests {
                         "/api/repository/{key}/branch/main/evaluate?transact=false"
                     ))
                     .header("content-type", "text/plain")
-                    .body(::axum::body::Body::from("notebook/block:\n"))
+                    .body(::axum::body::Body::from(
+                        "(select (?block :block/source ?source))",
+                    ))
                     .unwrap(),
             )
             .await

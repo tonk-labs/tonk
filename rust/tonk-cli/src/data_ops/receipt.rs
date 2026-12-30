@@ -188,6 +188,42 @@ pub(super) async fn render(
     Ok(out)
 }
 
+/// What is said of the command `concept` once it is sent.
+pub(super) fn sent(
+    concept: &str,
+    write: WriteOptions,
+    json: bool,
+    outcome: eval::Outcome,
+    sync: auto_sync::SyncReport,
+) -> Result<String, DataOpError> {
+    let push = sync.receipt();
+    sync.warn_write();
+    if json {
+        let tree = |revision: &Option<dialog_corpus::Revision>| {
+            revision.as_ref().map(|revision| revision.tree.to_string())
+        };
+        let response = &outcome.response;
+        return serde_json::to_string_pretty(&serde_json::json!({
+            "schemaVersion": "tonk.send.v1",
+            "command": concept,
+            "committed": outcome.committed,
+            "dryRun": write.dry_run,
+            "claims": response.commits.claims,
+            "revisionBefore": tree(&response.revision_before),
+            "revisionAfter": tree(&response.revision_after),
+            "sync": push,
+        }))
+        .map(|text| format!("{text}\n"))
+        .map_err(|error| DataOpError::Io(error.to_string()));
+    }
+    Ok(format!(
+        "{}\n{}push: {}\n",
+        write.summarize(format_args!("sent {concept}")),
+        outcome.stdout,
+        push["push"].as_str().unwrap_or("unknown")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

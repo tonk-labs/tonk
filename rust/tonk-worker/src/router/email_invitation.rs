@@ -324,8 +324,8 @@ mod tests {
             .await
             .unwrap();
         let published = session
-            .handle()
-            .overlay()
+            .state
+            .session()
             .export()
             .iter()
             .any(|(_, attribute, _)| {

@@ -46,8 +46,8 @@ async fn record(
     // A cardinality-one fact is cleared by retracting the value it holds,
     // so read what the overlay has now.
     let held: Vec<Value> = session
-        .handle()
-        .overlay()
+        .state
+        .session()
         .export()
         .iter()
         .filter(|(entity, attribute, _)| *entity == site && attribute.to_string() == SELECTION)
@@ -151,8 +151,8 @@ mod tests {
             .await
             .unwrap();
         let recorded = session
-            .handle()
-            .overlay()
+            .state
+            .session()
             .export()
             .iter()
             .any(|(_, attribute, _)| attribute.to_string() == super::SELECTION);

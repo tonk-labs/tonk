@@ -998,7 +998,8 @@ async fn agent_handoff_outcome(env: &crate::router::CommandEnv, repo: &str) -> O
         }
     };
     let rows: Vec<tonk_schema::command::AgentHandoffState> = match branch
-        .handle()
+        .state
+        .stack()
         .query()
         .select(Query::<tonk_schema::command::AgentHandoffState> {
             this: Term::from(subject.this()),
@@ -1349,7 +1350,8 @@ async fn run_connection_invite_for(
                 .map_err(|error| TonkWorkerError::Internal(error.to_string()))?;
             use tonk_schema::domain::agent_handoff::{Account, Status};
             let ready: Vec<tonk_schema::command::AgentHandoffState> = branch
-                .handle()
+                .state
+                .stack()
                 .query()
                 .select(Query::<tonk_schema::command::AgentHandoffState> {
                     this: Term::from(subject.this()),
@@ -1622,7 +1624,8 @@ mod connection_invite_disabled_tests {
             .await
             .unwrap();
         let rows: Vec<tonk_schema::command::AgentHandoffState> = branch
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::command::AgentHandoffState> {
                 this: Term::var("this"),
@@ -1713,7 +1716,8 @@ mod connection_invite_disabled_tests {
                 .await
                 .unwrap();
             let rows: Vec<tonk_schema::command::AgentHandoffState> = branch
-                .handle()
+                .state
+                .stack()
                 .query()
                 .select(Query::<tonk_schema::command::AgentHandoffState> {
                     this: Term::var("this"),
@@ -8874,7 +8878,8 @@ mod invite_chain_tests {
                 .await
                 .expect("content branch opens");
             let credentials: Vec<Credential> = branch
-                .handle()
+                .state
+                .stack()
                 .query()
                 .select(Query::<Credential> {
                     this: Term::var("this"),
@@ -11339,7 +11344,8 @@ mod connection_invite_overlay_tests {
             .await
             .unwrap();
         branch
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::command::AgentHandoffState> {
                 this: Term::var("this"),
@@ -11364,7 +11370,8 @@ mod connection_invite_overlay_tests {
             .await
             .unwrap();
         let rows: Vec<tonk_schema::command::AgentHandoffState> = branch
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::command::AgentHandoffState> {
                 this: Term::var("this"),
@@ -11547,11 +11554,12 @@ mod connection_invite_overlay_tests {
 
         let profile =
             crate::router::CommandEnv::new(state.clone(), crate::router::CommandOrigin::default());
-        dialog_capability::Provider::<AgentHandoffRequest>::execute(
+        dialog_capability::Provider::<tonk_schema::command::NewAgentInvite>::execute(
             &profile,
-            AgentHandoffRequest {
-                fresh: true,
-                space: Some(selected_did.to_string()),
+            tonk_schema::command::NewAgentInvite {
+                this: "cmd:1".parse().unwrap(),
+                space: Some(selected_did.to_string().parse().unwrap()),
+                time: 1.0,
             },
         )
         .await
@@ -11567,11 +11575,12 @@ mod connection_invite_overlay_tests {
                 client: None,
             },
         );
-        let refused = dialog_capability::Provider::<AgentHandoffRequest>::execute(
+        let refused = dialog_capability::Provider::<tonk_schema::command::NewAgentInvite>::execute(
             &selected_space,
-            AgentHandoffRequest {
-                fresh: true,
-                space: Some(other_did.to_string()),
+            tonk_schema::command::NewAgentInvite {
+                this: "cmd:1".parse().unwrap(),
+                space: Some(other_did.to_string().parse().unwrap()),
+                time: 1.0,
             },
         )
         .await;

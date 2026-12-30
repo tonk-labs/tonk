@@ -52,7 +52,7 @@ use dialog_repository::{
     CommitError, Effect, EffectReport, Failure, Provider as CommandProvider, Stack,
 };
 use tonk_common::log;
-use tonk_schema::command::{ExpelMember, FromAgents, Sent, commands};
+use tonk_schema::command::{FromAgents, Sent, commands};
 
 use super::AppState;
 use crate::reactor::{control, stamp};
@@ -1047,7 +1047,7 @@ pub(crate) mod tests {
     use dialog_notation::phase::claim::Type;
     use dialog_notation::{Syntax, parse};
     use serde_json::{Value as Json, json};
-    use tonk_schema::command::{Declared, ProfileRename, sent};
+    use tonk_schema::command::{Declared, ExpelMember, ProfileRename, sent};
     use tonk_worker_api::Invocation;
 
     use super::*;
@@ -1236,7 +1236,7 @@ pub(crate) mod tests {
                         }: &Declared| match said(name) {
                 Some((_, field)) => {
                     let form = field.kind.form().to_string();
-                    form == kind.to_string() && (*optional || !field.optional)
+                    form == *kind && (*optional || !field.optional)
                 }
                 None => *optional,
             };

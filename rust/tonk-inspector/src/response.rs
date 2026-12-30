@@ -109,6 +109,7 @@ mod tests {
             results: vec![api::Row {
                 text: "(:todo/add! {:n 1})".into(),
                 transient: true,
+                sends: Vec::new(),
             }],
             error: None,
         };

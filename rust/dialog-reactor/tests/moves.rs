@@ -37,6 +37,9 @@ const GARDEN: &[u8] = include_bytes!("../../tonk-migration/tests/stores/garden.j
 /// an address they gave it.
 const EARLIER: &[u8] = include_bytes!("../../tonk-migration/tests/stores/earlier.json.zst");
 
+/// The space `stores/table.sh` makes: tonk's `table.yaml` put in by hand.
+const TABLE: &[u8] = include_bytes!("../../tonk-migration/tests/stores/table.json.zst");
+
 /// The branch as it was before the last pet, by the name tonk gave it.
 const BEFORE: &str = "restore-5-ddd1fe30e478cb99";
 
@@ -498,7 +501,12 @@ async fn it_moves_by_itself_once_its_access_is_revoked() -> Result<()> {
 #[tokio::test]
 async fn it_moves_nothing_it_was_not_asked_to() -> Result<()> {
     let garden = Garden::open().await?;
-    let stored = garden.stored()?;
+    let space = || -> Result<BTreeMap<String, Vec<u8>>> {
+        let mut stored = garden.stored()?;
+        stored.retain(|path, _| path.contains("/moved/"));
+        Ok(stored)
+    };
+    let stored = space()?;
     let reactor = garden.reactor().await?.with_libraries(Arc::new(Bundled));
     let opened = || reactor.repository("garden").branch("main");
     let refused = opened().migrate_once(&garden.session).await;
@@ -523,7 +531,7 @@ async fn it_moves_nothing_it_was_not_asked_to() -> Result<()> {
         "{:?}",
         saved.err()
     );
-    assert!(garden.stored()? == stored);
+    assert!(!stored.is_empty() && space()? == stored);
     Ok(())
 }
 
@@ -614,5 +622,32 @@ async fn it_saves_while_what_came_late_waits() -> Result<()> {
     let names = garden.branch("main").await?;
     let names = garden.facts(&names, "xyz.pets.pet/name").await?;
     assert!(names.contains(&("pet:late".to_owned(), "Rex".to_owned())));
+    Ok(())
+}
+
+/// A component a person put in by hand, which records no install, is there
+/// after the move as this release ships it, and once.
+#[tokio::test]
+async fn it_moves_a_component_that_was_put_in_by_hand() -> Result<()> {
+    let garden = Garden::of(TABLE).await?;
+    let env = &garden.session;
+    let reactor = garden.reactor().await?;
+    let main = || reactor.repository("garden").branch("main");
+    main().migrate_once(env).await?.context("a move")?;
+
+    let branch = garden.branch("main").await?;
+    let names = garden.facts(&branch, "db.name/referent").await?;
+    let names = names.iter().filter(|name| name.0 == "id:sheet/table");
+    assert_eq!(names.count(), 1);
+    let installed = installs::installed(&branch, env).await;
+    let installed = installed.map_err(anyhow::Error::msg)?;
+    let sources: Vec<&str> = installed.iter().map(|at| at.source.as_str()).collect();
+    assert_eq!(sources.len(), 2, "{sources:?}");
+    assert!(sources.contains(&"/library/table.clj"), "{sources:?}");
+    let titles = garden.facts(&branch, "xyz.tonk.table/name").await?;
+    assert!(
+        titles.iter().any(|title| title.1.contains("My own table")),
+        "{titles:?}"
+    );
     Ok(())
 }

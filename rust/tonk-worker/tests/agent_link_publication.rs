@@ -220,6 +220,23 @@ async fn lost_publication_response_is_retained_without_retry() -> anyhow::Result
     race(3, false, false, true).await
 }
 
+const SCHEMA: &str = "(concept :publication/title :the example.publication/title :as text)
+(concept :publication/left :the example.publication/left :as text)
+(concept :publication/right :the example.publication/right :as text)";
+const ASK: &str = "(select (?this :publication/title ?title))
+(select (?this :publication/left ?left))
+(select (?this :publication/right ?right))";
+
+/// Every row of an answer, as notation.
+fn told(answer: &serde_json::Value) -> Vec<String> {
+    let forms = answer["matches_before"].as_array().expect("an answer");
+    let rows = forms
+        .iter()
+        .flat_map(|form| form["results"].as_array().expect("its rows"));
+    rows.map(|row| row["text"].as_str().expect("its text").to_owned())
+        .collect()
+}
+
 async fn race(
     conflicts: usize,
     same_artifact: bool,
@@ -254,29 +271,35 @@ async fn race(
     });
     let root =
         std::env::temp_dir().join(format!("tonk-agent-publication-{}", rand::random::<u64>()));
-    let direct_link = invitation(&owner, [71; 32], &remote).await?;
+    // Agents of its own: a process knows one directory for each.
+    let direct_link = invitation(&owner, rand::random(), &remote).await?;
     let proxy_remote: url::Url = format!("{origin}/ucan/").parse()?;
-    let writer_link = invitation(&owner, [72; 32], &proxy_remote).await?;
+    let writer_link = invitation(&owner, rand::random(), &proxy_remote).await?;
     let mut rival = AgentLinkWorker::new(root.join("rival"), remote.clone());
-    rival.call("tonk_evaluate", &direct_link,
-        "concept!: &publication-record\n  with:\n    title: { the: example.publication/title, as: text, description: Test title }\n  maybe:\n    left: { the: example.publication/left, as: text, description: First writer value }\n    right: { the: example.publication/right, as: text, description: Rival writer value }\npublication-record!:\n  this: urn:publication:base\n  title: Base\n").await.map_err(anyhow::Error::msg)?;
+    rival
+        .call(
+            "tonk_evaluate",
+            &direct_link,
+            &format!("{SCHEMA}\n(assert (urn:publication:base :publication/title \"Base\"))"),
+        )
+        .await
+        .map_err(anyhow::Error::msg)?;
     let mut writer = AgentLinkWorker::new(root.join("writer"), proxy_remote.clone());
     writer
-        .call("tonk_query", &writer_link, "publication-record:\n")
+        .call("tonk_query", &writer_link, ASK)
         .await
         .map_err(anyhow::Error::msg)?;
     remaining.store(conflicts, Ordering::SeqCst);
     let document = if same_artifact {
-        "publication-record!:\n  this: urn:publication:shared\n  title: Original evaluated once\n  left: Writer\n"
+        "(assert (urn:publication:shared :publication/title \"Original evaluated once\" :publication/left \"Writer\"))"
     } else {
-        "publication-record!:\n  title: Original evaluated once\n"
+        "(assert (urn:publication:original :publication/title \"Original evaluated once\"))"
     };
     let started = std::time::Instant::now();
     let write = invoke(
         root.join("writer"),
         proxy_remote,
         writer_link.clone(),
-        // No explicit identity: replay would mint another visible instance.
         document.to_owned(),
     );
     tokio::pin!(write);
@@ -288,8 +311,8 @@ async fn race(
                 let resume = event.ok_or_else(|| anyhow::anyhow!("publication barrier closed"))?;
                 let rival_identity = if conflicts == usize::MAX { 0 } else { rivals };
                 let document = if same_artifact {
-                    "publication-record!:\n  this: urn:publication:shared\n  title: Rival\n  right: Rival\n".to_owned()
-                } else { format!("publication-record!:\n  this: urn:publication:rival:{rival_identity}\n  title: Rival {rivals}\n") };
+                    "(assert (urn:publication:shared :publication/title \"Rival\" :publication/right \"Rival\"))".to_owned()
+                } else { format!("(assert (urn:publication:rival:{rival_identity} :publication/title \"Rival {rivals}\"))") };
                 rival.call("tonk_evaluate", &direct_link, &document).await.map_err(anyhow::Error::msg)?;
                 rivals += 1;
                 resume.send(()).map_err(|_| anyhow::anyhow!("writer abandoned publication"))?;
@@ -338,16 +361,14 @@ async fn race(
                 );
             }
             let retained = writer
-                .call("tonk_query", &writer_link, "publication-record:\n")
+                .call("tonk_query", &writer_link, ASK)
                 .await
                 .map_err(anyhow::Error::msg)?;
             anyhow::ensure!(retained["recovery"]["required"] == true);
             anyhow::ensure!(
-                retained["matches_before"][0]["results"]
-                    .as_array()
-                    .unwrap()
+                told(&retained)
                     .iter()
-                    .filter(|r| r["fields"]["title"] == "Original evaluated once")
+                    .filter(|text| text.contains("\"Original evaluated once\""))
                     .count()
                     == 1
             );
@@ -368,36 +389,36 @@ async fn race(
         );
         let mut reader = AgentLinkWorker::new(root.join("reader"), remote);
         let read = reader
-            .call("tonk_query", &direct_link, "publication-record:\n")
+            .call("tonk_query", &direct_link, ASK)
             .await
             .map_err(anyhow::Error::msg)?;
-        let records = read["matches_before"][0]["results"].as_array().unwrap();
+        let records = told(&read);
         if same_artifact {
-            let shared = records
-                .iter()
-                .find(|r| r["this"] == "urn:publication:shared")
-                .unwrap();
+            let of_shared = |texts: Vec<String>| {
+                let mut texts: Vec<_> = texts
+                    .into_iter()
+                    .filter(|text| text.contains("urn:publication:shared"))
+                    .collect();
+                texts.sort();
+                texts
+            };
+            let shared = of_shared(records);
+            let says = |what: &str| shared.iter().any(|text| text.contains(what));
             anyhow::ensure!(
-                shared["fields"]["left"] == "Writer" && shared["fields"]["right"] == "Rival",
-                "both disjoint fields must survive"
+                says(":publication/left \"Writer\"") && says(":publication/right \"Rival\""),
+                "both disjoint fields must survive: {shared:?}"
             );
             anyhow::ensure!(
-                ["Original evaluated once", "Rival"]
-                    .contains(&shared["fields"]["title"].as_str().unwrap()),
-                "shared field must select a submitted value"
+                says(":publication/title \"Original evaluated once\"")
+                    != says(":publication/title \"Rival\""),
+                "shared field must select a submitted value: {shared:?}"
             );
             let second = rival
-                .call("tonk_query", &direct_link, "publication-record:\n")
+                .call("tonk_query", &direct_link, ASK)
                 .await
                 .map_err(anyhow::Error::msg)?;
-            let other = second["matches_before"][0]["results"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|r| r["this"] == "urn:publication:shared")
-                .unwrap();
             anyhow::ensure!(
-                shared["fields"] == other["fields"],
+                shared == of_shared(told(&second)),
                 "independent replicas must converge"
             );
         } else {
@@ -410,7 +431,7 @@ async fn race(
             anyhow::ensure!(
                 records
                     .iter()
-                    .filter(|r| r["fields"]["title"] == "Original evaluated once")
+                    .filter(|text| text.contains("\"Original evaluated once\""))
                     .count()
                     == original_count,
                 "evaluation must not be replayed"

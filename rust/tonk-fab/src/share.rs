@@ -28,7 +28,7 @@
 //! subscribing to [`crate::logic::invite_link_query_body`] — an INLINE
 //! predicate over the raw `xyz.tonk.credential/link` attribute, not the
 //! rule-derived `tonk:agent-invite` view the deleted `<tonk-display>` used to
-//! read (rules, like views, are frozen at whatever `core.yaml` seeded a space
+//! read (rules, like views, are frozen at whatever `core.clj` seeded a space
 //! with). `render_reset`/`render_update` track the live link in
 //! `current_link` and, if a copy is pending, settle it once a NEW link
 //! (different from what was on screen at click time) arrives.

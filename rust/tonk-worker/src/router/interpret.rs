@@ -69,7 +69,7 @@ impl dialog_capability::Provider<tonk_schema::command::Interpret> for CommandEnv
         };
         let site_text = site.to_string();
         let interpretation = match dialog_reactor::interpret(
-            session.handle(),
+            session.state.stack(),
             &tonk.operator,
             &input,
             Some(site_text.as_str()),
@@ -88,8 +88,8 @@ impl dialog_capability::Provider<tonk_schema::command::Interpret> for CommandEnv
         // Replace the expression's previous intents: drop every entity that
         // points at it, and the expression itself, then write afresh.
         let prior: BTreeSet<Entity> = session
-            .handle()
-            .overlay()
+            .state
+            .session()
             .export()
             .iter()
             .filter(|(_, attribute, change)| {

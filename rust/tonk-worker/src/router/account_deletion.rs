@@ -423,7 +423,8 @@ mod tests {
             .await
             .unwrap();
         let rows: Vec<CeremonyStatus> = session
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<CeremonyStatus>::default())
             .perform(&tonk.operator)

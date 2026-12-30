@@ -1716,3 +1716,37 @@ async fn it_leaves_a_site_of_an_earlier_release_as_it_is() -> anyhow::Result<()>
     opened.await?;
     Ok(())
 }
+
+/// What 0.5 stored of one field, as a peer brings it: the space stays open,
+/// and what it held is read and written as before.
+#[dialog_common::test]
+async fn it_opens_a_space_that_a_peer_brought_a_definition_of_0_5() -> anyhow::Result<()> {
+    let test = crate::common::TestSite::new().await?;
+    test.eval_inline(crate::common::ATTRIBUTE_DECL).await?;
+    let field = "the:1ZfMCHYrHP1bYBS5y5VFdekM9hxhH4ZzXiGJ4cKxgXB";
+    let rows = format!(
+        "the,of,as,is,cause\n\
+         db.attribute/id,{field},text,xyz.tonk.agent-connection/status,\n\
+         db.attribute/pick,{field},entity,last:,\n\
+         db.meta/description,{field},text,A status.,\n"
+    );
+    // Written past the checks of this tool, as what a peer pushes is.
+    let session = test.site.branch().await?;
+    let rows = dialog_csv::CsvImporter::from(std::io::Cursor::new(rows.into_bytes()));
+    let brought = session.handle().import(rows);
+    let brought = brought.perform(&test.site.operator).await?;
+    assert!(brought.left_out.is_empty(), "{:?}", brought.left_out);
+
+    let config = test.config.clone();
+    let site = tonk_cli::site::TonkSite::open_with(&test.site.root, config).await?;
+    let session = site.branch().await?;
+    assert!(
+        tonk_schema::upgrade::has_legacy_definitions(session.handle(), &site.operator)
+            .await
+            .map_err(anyhow::Error::msg)?,
+        "the space holds it"
+    );
+    let schema = tonk_cli::schema::Schema::read(&site).await?;
+    assert!(!schema.list().is_empty());
+    Ok(())
+}

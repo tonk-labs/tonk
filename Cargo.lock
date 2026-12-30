@@ -5023,7 +5023,6 @@ dependencies = [
  "dialog-ucan",
  "dialog-ucan-core",
  "dialog-varsig",
- "hex",
  "ipld-core",
  "reqwest 0.12.28",
  "serde",
@@ -5393,12 +5392,9 @@ dependencies = [
 name = "tonk-intent"
 version = "0.6.16-rc.1"
 dependencies = [
- "dialog-corpus",
- "ipld-core",
  "serde",
  "serde_json",
  "tonk-lingo",
- "tonk-template",
 ]
 
 [[package]]
@@ -5459,6 +5455,7 @@ dependencies = [
  "dialog-corpus",
  "dialog-notation",
  "tokio",
+ "tonk-router",
  "url",
  "wasm-bindgen-test",
  "web-time",
@@ -5718,7 +5715,6 @@ dependencies = [
  "blake3",
  "bs58",
  "bytes",
- "console_error_panic_hook",
  "dialog-capability",
  "dialog-common",
  "dialog-corpus",
@@ -5773,7 +5769,6 @@ dependencies = [
  "tonk-render",
  "tonk-router",
  "tonk-schema",
- "tonk-template",
  "tonk-worker-api",
  "tower",
  "tower-service",

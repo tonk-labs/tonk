@@ -1143,6 +1143,7 @@ async fn json_schema_fields_keep_their_meaning_and_receipt_notation_conflicts() 
 mod when_a_concept_has_the_names_of_an_earlier_release {
     use super::*;
     use tonk_cli::data_ops::{DataOpError, WriteOptions, assert_op, query, retract};
+    use tonk_cli::shape::ShapeError;
 
     const BOARD: &str = r#"(concept :boards/column :the acme.board/column :as entity)
 (concept :board/name :the acme.board/name :as text)
@@ -1215,6 +1216,41 @@ mod when_a_concept_has_the_names_of_an_earlier_release {
         assert!(said.contains("verified"), "{said}");
         let rows = query(&test.site, "issue/item", false).await?;
         assert!(rows.contains("Leak"), "{rows}");
+        Ok(())
+    }
+
+    /// A concept that only a rule's command reads is sent, and is no instance.
+    #[dialog_common::test]
+    async fn it_sends_a_command() -> Result<()> {
+        let test = TestSite::new().await?;
+        let declared = r#"(concept :task/title :the app.task/title :as text)
+(concept :app/finish :the app.demo/finish :as {:job entity :note text})
+(concept :app/archive :the app.demo/archive :as {:job entity})
+(rule (retract (?job :task/title _))
+  (_ :app/finish! {:job ?job :note _}))
+(assert (task:a :task/title "Sow"))
+(assert (task:b :task/title "Dig"))"#;
+        test.eval_inline(declared).await?;
+        let finish = argv(&["--job", "task:a", "--note", "done"]);
+        let missing = assert_op(&test.site, "finish", None, &argv(&["--job", "task:a"])).await;
+        assert!(matches!(missing, Err(DataOpError::MissingRequired(_))));
+        let said = assert_op(&test.site, "finish", None, &finish).await?;
+        assert!(said.contains("sent app/finish"), "{said}");
+        assert!(!said.contains("not-matched"), "{said}");
+        let left = test
+            .eval_inline("(select (?task :task/title ?title))")
+            .await?;
+        assert!(!left.stdout.contains("Sow"), "{}", left.stdout);
+        assert!(left.stdout.contains("Dig"), "{}", left.stdout);
+
+        // Nothing here acts on this one, and nothing concludes it.
+        let before = test.tree_root().await?;
+        let refused = assert_op(&test.site, "archive", None, &argv(&["--job", "task:b"])).await;
+        assert!(
+            matches!(&refused, Err(DataOpError::Shape(ShapeError::Unmade { concept })) if concept == "app/archive"),
+            "{refused:?}"
+        );
+        assert_eq!(test.tree_root().await?, before);
         Ok(())
     }
 }

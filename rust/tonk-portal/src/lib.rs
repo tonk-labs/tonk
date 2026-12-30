@@ -18,7 +18,7 @@
 //!
 //! This crate ships the element. The `portal` concept and its canonical
 //! view (resolved by model) that bridges it to the element live in the
-//! standard library (`tonk-core/assets/library/core.yaml`), seeded by
+//! standard library (`tonk-core/assets/library/core.clj`), seeded by
 //! the service worker at repository creation.
 //!
 //! Set `hide-fab` on a `<tonk-site>` or `<tonk-portal>` before mounting to

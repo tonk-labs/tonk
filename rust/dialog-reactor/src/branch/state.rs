@@ -6,9 +6,9 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use dialog_corpus::Statement;
+use dialog_corpus::{Entity, Statement};
 use dialog_query::ConceptQuery;
-use dialog_repository::{Branch, CommitError, Stack};
+use dialog_repository::{Branch, CommitError, Ephemeral, Stack, session_layer};
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
@@ -307,19 +307,26 @@ impl BranchState {
         &self.transactor
     }
 
-    /// Assert a [`Statement`] into the branch's session overlay —
-    /// ephemeral facts folded into every read of the branch (queries,
-    /// transaction views, and standing subscriptions) but never
-    /// committed. Delegates to [`Branch::overlay`]: dialog owns the
-    /// overlay, and every read through the stack reads it as rows of the
-    /// primary. The stack does not see a write into it, so this schedules
-    /// the stack's poll ([`Stack::schedule_poll`]), which the next settle
-    /// runs. A cardinality-one re-assert overwrites in place.
+    /// The stack's own `session:` layer, where the branch's session facts
+    /// are: what the library's rules read `:in :session`. It is beside the
+    /// branch and no part of it, so a read of [`Self::branch`] alone does
+    /// not see it.
+    pub fn session(&self) -> Ephemeral {
+        let session = self.stack.session(&session_layer());
+        session.expect("`session:` is a session layer")
+    }
+
+    /// Assert a [`Statement`] into the branch's session overlay
+    /// ([`Self::session`]): ephemeral facts every read through the stack
+    /// observes (queries, standing subscriptions) and nothing commits. The
+    /// stack does not see a write into it, so this schedules the stack's
+    /// poll ([`Stack::schedule_poll`]), which the next settle runs. A
+    /// cardinality-one re-assert overwrites in place.
     ///
     /// The overlay holds facts only, so a statement that changes an asset
     /// is refused; that is a mistake in the caller, reported in the log.
     pub fn assert_overlay<S: Statement>(&self, claim: S) {
-        if let Err(error) = self.branch.overlay().assert(claim) {
+        if let Err(error) = self.session().assert(claim) {
             dialog_common::log!("overlay assert refused: {error}");
         }
         self.stack.schedule_poll();
@@ -329,19 +336,16 @@ impl BranchState {
     /// statement that changes an asset is refused, as for
     /// [`assert_overlay`](Self::assert_overlay).
     pub fn retract_overlay<S: Statement>(&self, claim: S) {
-        if let Err(error) = self.branch.overlay().retract(claim) {
+        if let Err(error) = self.session().retract(claim) {
             dialog_common::log!("overlay retract refused: {error}");
         }
         self.stack.schedule_poll();
     }
 
-    /// Drop every fact in the branch's session overlay. Used to keep
-    /// exactly one live entry across keys that differ between writes (e.g.
-    /// each invitation is keyed by a fresh membership DID, so a
-    /// cardinality-one re-assert wouldn't replace the prior one — clearing
-    /// does).
+    /// Drop every fact in the branch's session overlay but what dialog keeps
+    /// there of the stack itself ([`is_own`]).
     pub fn clear_overlay(&self) {
-        self.branch.overlay().clear();
+        self.session().retain_entities(is_own);
         self.stack.schedule_poll();
     }
 
@@ -524,13 +528,19 @@ impl BranchState {
 
     /// Drop every session-overlay fact recorded for entities that
     /// fail `keep` — the branch-level surface of
-    /// [`Overlay::retain_entities`](dialog_repository::Overlay).
+    /// [`Ephemeral::retain_entities`].
     /// Returns whether anything was removed; the caller schedules a
     /// poll when it was, so live subscribers observe the removal.
-    pub fn retain_overlay_entities<F: FnMut(&dialog_corpus::Entity) -> bool>(
-        &self,
-        keep: F,
-    ) -> bool {
-        self.branch.overlay().retain_entities(keep)
+    pub fn retain_overlay_entities<F: FnMut(&Entity) -> bool>(&self, mut keep: F) -> bool {
+        self.session()
+            .retain_entities(|entity| is_own(entity) || keep(entity))
     }
+}
+
+/// Whether `entity` is a layer: what dialog says in `session:` of the stack
+/// itself, the commands it can perform and the layers it made. That is of
+/// this process and no session fact.
+pub(crate) fn is_own(entity: &Entity) -> bool {
+    let name = entity.as_str();
+    name.starts_with("session:") || name.starts_with("channel:")
 }

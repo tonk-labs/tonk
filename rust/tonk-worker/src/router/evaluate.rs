@@ -118,6 +118,7 @@ fn deserialize_bool<'de, D: serde::Deserializer<'de>>(de: D) -> Result<bool, D::
 /// Body: a document of Dialog notation — any mix of questions and
 /// writes. Returns what each form answers and a commit summary in one
 /// response.
+#[allow(clippy::too_many_arguments)] // each is read off the request by axum
 #[wasm_compat]
 pub async fn evaluate(
     State(state): State<AppState>,

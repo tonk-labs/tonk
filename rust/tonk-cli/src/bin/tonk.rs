@@ -3742,11 +3742,15 @@ async fn show_op(
             description: concept.description,
             fields,
             views: view_names,
-            recipes: vec![
-                format!("tonk query {name}"),
-                format!("tonk assert {name} --<field> <value>"),
-                format!("tonk assert {name} <entity> --<field> <value>"),
-            ],
+            recipes: match concept.shape.command {
+                // It is sent, and none is kept to ask for.
+                true => vec![format!("tonk assert {name} --<field> <value>")],
+                false => vec![
+                    format!("tonk query {name}"),
+                    format!("tonk assert {name} --<field> <value>"),
+                    format!("tonk assert {name} <entity> --<field> <value>"),
+                ],
+            },
         };
         if json {
             return print_json(&report);

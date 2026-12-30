@@ -32,7 +32,6 @@ use web_sys::{Element, HtmlDialogElement, HtmlElement};
 use crate::user_error::{self, AccountAction};
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use tonk_host::consumer::{self, Subscription};
-#[cfg(any(test, target_arch = "wasm32"))]
 use tonk_schema::command::request;
 
 thread_local! {

@@ -799,52 +799,22 @@ mod tests {
         );
     }
 
-    /// A rule an earlier dialog release stored under an entity that is not
-    /// its identity is inert: no read finds it and no commit fires it. The
-    /// first read of a branch laid out the way that release wrote moves
-    /// the storage to the band and the rule under its identity; a second
-    /// read finds the branch migrated and reads nothing.
+    /// The first read of a branch laid out the way an earlier dialog release
+    /// wrote moves its storage; a second read finds it moved and moves
+    /// nothing. What such a release stored that dialog no longer commits,
+    /// rules among it, is covered by its own `transaction::migration` tests.
     ///
     /// Native only: it needs a whole worker state, which the native test
-    /// fixture builds. The upgrade itself is target-agnostic dialog code,
-    /// covered on wasm by dialog-repository's `transaction::migration` tests.
+    /// fixture builds.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     #[dialog_common::test]
-    async fn the_first_read_of_a_branch_re_installs_rules_stored_the_earlier_way() {
-        use dialog_corpus::{Entity, Selector, Value};
-        use dialog_query::rule::DeductiveRuleDescriptor;
-        use dialog_query::rule::statement::source_attr;
-        use dialog_query::{AttributeStatement, Cardinality};
-        use futures_util::TryStreamExt as _;
-
+    async fn the_first_read_moves_a_branch_laid_out_the_earlier_way() {
         let state = crate::router::command::tests::native::test_state().await;
         let tonk = state.read().await;
         let branch = tonk
             .reactor
             .profile_repository()
             .branch(&tonk.active_branch);
-        let descriptor: DeductiveRuleDescriptor = serde_json::from_value(serde_json::json!({
-            "deduce": { "with": { "label": { "the": "test.upgrade/label", "as": "Text" } } },
-            "when": [{
-                "assert": { "with": { "name": { "the": "test.upgrade/name", "as": "Text" } } },
-                "where": { "this": { "?": { "name": "this" } }, "name": { "?": { "name": "label" } } }
-            }]
-        }))
-        .expect("a rule descriptor");
-        let rule = descriptor.compile().expect("the rule compiles");
-        let legacy: Entity = "rule:stored-the-earlier-way".parse().expect("an entity");
-        branch
-            .transaction()
-            .assert(AttributeStatement {
-                the: source_attr().into(),
-                of: legacy.clone(),
-                is: Value::Bytes(rule.encode()),
-                cardinality: Some(Cardinality::Many),
-            })
-            .commit()
-            .perform(&tonk.operator)
-            .await
-            .expect("the earlier release's rule is stored");
         // Laid out the way the earlier release wrote, which is what gates
         // the migration.
         let handle = branch
@@ -874,36 +844,6 @@ mod tests {
                 .expect("the layout is read")
         );
 
-        let session = branch
-            .acquire(&tonk.operator)
-            .await
-            .expect("the branch opens");
-        let stored_under = |entity: Entity| {
-            let handle = session.handle().clone();
-            let operator = &tonk.operator;
-            async move {
-                handle
-                    .claims()
-                    .select(Selector::new().the(source_attr()).of(entity))
-                    .perform(operator)
-                    .await
-                    .expect("the source selects")
-                    .try_collect::<Vec<_>>()
-                    .await
-                    .expect("the source reads")
-                    .len()
-            }
-        };
-        assert_eq!(
-            stored_under(rule.this()).await,
-            1,
-            "the rule is under its identity"
-        );
-        assert_eq!(
-            stored_under(legacy).await,
-            0,
-            "and no longer under the earlier entity"
-        );
         assert!(
             matches!(branch.migrate_once(&tonk.operator).await, Ok(None)),
             "a second read does not upgrade again"

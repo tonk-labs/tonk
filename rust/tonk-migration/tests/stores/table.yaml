@@ -1,0 +1,4 @@
+# A table of a person's own, over the concept of tonk's `table.yaml`.
+table!:
+  this: id:table/mine
+  name: My own table
