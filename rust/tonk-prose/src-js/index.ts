@@ -473,6 +473,11 @@ class TonkProseElement extends HTMLElement {
     // `setMarkdown` no-ops when `value` already matches the buffer and
     // otherwise replaces only the span that differs, preserving the
     // caret — so a genuine out-of-band change doesn't reset the view.
+    // An edit still waiting to be told is replaced with the text it was
+    // made in: told now, it would undo this newer write in the store.
+    if (this.#changeTimer !== null) clearTimeout(this.#changeTimer);
+    this.#changeTimer = null;
+    this.#pendingChange = null;
     this.#editor.setMarkdown(value);
   }
 
