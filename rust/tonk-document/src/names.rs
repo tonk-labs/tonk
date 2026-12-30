@@ -263,7 +263,7 @@ fn called(
 }
 
 /// The concept `text` writes.
-fn read(text: &str) -> Option<Claim> {
+pub(crate) fn read(text: &str) -> Option<Claim> {
     Claim::read(parse(text).ok()?.first()?).ok()
 }
 

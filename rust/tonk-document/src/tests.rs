@@ -158,6 +158,49 @@ async fn it_defines_a_concept_and_asks_of_it_in_one_document() {
     assert_eq!(later.unwrap().after[0].results.len(), 1);
 }
 
+/// A row calls its concept by the document's name for it. What draws the row
+/// asks by the relation, which only the document can say: another branch, or
+/// a later document, may call something else so.
+#[dialog_common::test]
+async fn it_says_the_relation_each_row_is_of() {
+    let (stack, env) = holding(TODO).await;
+    let relations = |blocks: &[Match]| -> Vec<Option<String>> {
+        let rows = blocks.iter().flat_map(|block| &block.results);
+        rows.map(|row| row.relation.clone()).collect()
+    };
+    let text = r#"(assert (todo:1 :todo/card {:title "Milk" :size 2}))
+(concept :mine/card :the my.own/thing :as {:title text})
+(assert (mine:1 :mine/card {:title "Mine"}))
+(select (?t :todo/card {:title ?title}))
+(select (?m :mine/card {:title ?title}))
+(select (?t :todo/card* {:title ?title}))
+(select (todo:1 :todo/title ?title))"#;
+    let done = run(&stack, text, &env).await.unwrap();
+    let (todo, mine) = (Some("app.todo/card".into()), Some("my.own/thing".into()));
+    assert_eq!(
+        relations(&done.after),
+        [
+            todo.clone(),
+            None,
+            mine.clone(),
+            todo.clone(),
+            mine.clone(),
+            todo.clone()
+        ]
+    );
+    // Asked alone, it is told by what the branch declares.
+    let asked = "(select (?m :mine/card {:title ?title}))";
+    let later = run(&stack, asked, &env).await.unwrap();
+    assert_eq!(relations(&later.after), [mine]);
+    // A row of two facts is a row of neither concept.
+    run(&stack, r#"(assert (todo:1 :todo/title "Milk"))"#, &env)
+        .await
+        .unwrap();
+    let both = "(select (?t :todo/title ?title :todo/card ?card))";
+    let both = run(&stack, both, &env).await.unwrap();
+    assert_eq!(relations(&both.after), [None]);
+}
+
 #[dialog_common::test]
 async fn it_sends_a_command_which_a_rule_reads() {
     let (stack, env) = holding(TODO).await;
@@ -917,4 +960,39 @@ async fn it_draws_the_librarys_members() {
     let drawn = drawing.step(&env).await.unwrap().expect("a frame");
     let said = serde_json::to_string(&drawn).unwrap();
     assert!(said.contains("roster") && said.contains("Alice"), "{said}");
+}
+
+/// An issue, a table and a notebook go by the names today's addresses and
+/// cells give them, each by the relation its views are of.
+#[dialog_common::test]
+async fn it_finds_an_issue_a_table_and_a_notebook_by_name() {
+    let files = [
+        tonk_library::SPACE,
+        &["issue.clj", "table.clj", "notebook.clj"],
+    ];
+    let facts = r#"
+(assert (issue:1 :issue/title "Gate" :issue/description "Shut" :issue/type bug:.
+                 :issue/priority high:. :issue/status open:.))
+(assert (table:1 :table/name "Budget"))
+(assert (note:1 :notebook/title "Seeds"))"#;
+    let text = format!("{}\n{facts}", library(&files.concat()).await);
+    let (stack, env) = holding(&text).await;
+    for (name, asked) in [
+        ("issue", "(select (issue:1 :tonk/issue {:title ?title}))"),
+        ("table", "(select (table:1 :tonk/table {:name ?name}))"),
+        (
+            "notebook",
+            "(select (note:1 :tonk/notebook {:title ?title}))",
+        ),
+    ] {
+        let relation = format!("xyz.tonk/{name}");
+        let done = run(&stack, asked, &env).await.unwrap();
+        let [row] = &done.after[0].results[..] else {
+            panic!("one row: {:?}", done.after);
+        };
+        assert_eq!(row.relation.as_ref(), Some(&relation));
+        let linked = names::linked(&stack, tonk_library::declares, name, &env).await;
+        assert_eq!(linked.unwrap(), relation);
+        assert!(names::declares(&stack, &relation, &env).await.unwrap());
+    }
 }

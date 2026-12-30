@@ -344,11 +344,12 @@ impl Document {
             .forms
             .into_iter()
             .peekable();
+        let names = report::Names::of(&self.checked);
         let forms = self.forms.iter().enumerate();
         forms
             .map(|(at, form)| {
                 let answered = answers.next_if(|answer| answer.form == at);
-                report::matched(at, form, answered.map(|answer| answer.answered))
+                report::matched(at, form, answered.map(|answer| answer.answered), &names)
             })
             .collect()
     }
@@ -401,9 +402,10 @@ impl Document {
         let pending = preview::Staged::new(transaction, stack);
         let before = self.stands(stack, env).await;
         let mut blocks = self.ask(&pending, env).await;
+        let names = report::Names::of(&self.checked);
         for form in (0..self.forms.len()).filter(|form| !self.asks(*form)) {
             let did = &report.forms[form].did;
-            (_, blocks[form].results) = report::rows(&self.forms[form], did);
+            (_, blocks[form].results) = report::rows(&self.forms[form], did, &names);
         }
         Ok(Preview {
             before,
@@ -604,9 +606,10 @@ impl Document {
         E: Reader,
     {
         let mut after = self.ask(store, env).await;
+        let names = report::Names::of(&self.checked);
         for form in (0..self.forms.len()).filter(|form| !self.asks(*form)) {
             let did = &report.forms[form].did;
-            let (was, is) = report::rows(&self.forms[form], did);
+            let (was, is) = report::rows(&self.forms[form], did, &names);
             // A document that moved nothing wrote what was there already.
             let kept = self.head.as_ref() == Some(&revision);
             // What was retracted is told by the commit, which knows.

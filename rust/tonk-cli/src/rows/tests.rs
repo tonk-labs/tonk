@@ -11,6 +11,7 @@ use crate::shape::{NewField, Shape, declare, find};
 fn block(label: &str, rows: &[&str]) -> Match {
     let row = |row: &&str| Row {
         text: row.to_string(),
+        relation: None,
         transient: false,
         sends: Vec::new(),
     };
