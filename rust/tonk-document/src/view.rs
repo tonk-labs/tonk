@@ -6,17 +6,19 @@
 //! why. The page's `applier.js` (`dialog_html::wire`) applies them.
 //!
 //! An event the page sends back is the command its element was given, built
-//! from the row as it stands ([`View::command`]). A page that has not applied
-//! every operation is refused: it showed the person something else.
+//! from the row as it stands ([`View::command`]). An event is refused where that
+//! command changed after what the page had applied: the person was shown
+//! another. Whatever else of the view changed since does not matter.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dialog_corpus::{Entity, Relation, Value};
 use dialog_html::wire::{WireHost, WireOp};
-use dialog_html::{Fired, HtmlMount};
+use dialog_html::{Command, Datum, Fired, HtmlMount, HtmlNode, Refused};
 use dialog_notation::live::{Live, Reader};
 use dialog_notation::view::leveled::Leveled;
-use dialog_notation::view::mount::Mount;
+use dialog_notation::view::mount::{Edit, Mount};
 use dialog_notation::view::places::Places;
 use dialog_notation::view::shape::{Subscription, is_view};
 use dialog_notation::{Analyzer, Checked, Step, Syntax, check_on};
@@ -110,6 +112,17 @@ struct Drawn {
     nonce: u64,
     /// How many operations were made of it.
     made: usize,
+    /// What each event the page can send would send, by its binding.
+    sends: HashMap<u32, Sends>,
+}
+
+/// What an event of the page would send, but for what the page reads of it.
+struct Sends {
+    /// How many things the page reads.
+    reads: usize,
+    command: Result<Command, Refused>,
+    /// How many operations a page has applied that shows it.
+    since: usize,
 }
 
 impl Drawn {
@@ -126,6 +139,7 @@ impl Drawn {
             html,
             nonce: nonce(),
             made: 0,
+            sends: HashMap::new(),
         })
     }
 
@@ -134,7 +148,47 @@ impl Drawn {
         let frame = self.leveled.poll(env).await.map_err(|e| e.to_string())?;
         let edits = self.mount.apply(frame).map_err(|e| e.to_string())?;
         self.html.apply(&edits).map_err(|e| e.to_string())?;
-        Ok(self.html.host_mut().take())
+        let ops = self.html.host_mut().take();
+        self.sent(&edits, &ops);
+        Ok(ops)
+    }
+
+    /// Keep what each event would send after `edits`, which `ops` draw. A
+    /// change of it alone draws nothing, so the operations do not say it.
+    fn sent(&mut self, edits: &[Edit], ops: &[WireOp]) {
+        let since = self.made + ops.len();
+        let html = &self.html;
+        let command = |binding: u32, reads: usize| {
+            let data = vec![Datum::Absent; reads];
+            html.fired(&Fired { binding, data })
+        };
+        let changes = |edit: &Edit| matches!(edit, Edit::Set { .. } | Edit::Remove { .. });
+        if edits.iter().any(changes) {
+            self.sends.retain(|binding, sends| {
+                let now = command(*binding, sends.reads);
+                if sends.command != now {
+                    sends.command = now;
+                    sends.since = since;
+                }
+                html.element_of(*binding).is_some()
+            });
+        }
+        for op in ops {
+            let (WireOp::Create { node, .. } | WireOp::Set { node, .. }) = op else {
+                continue;
+            };
+            let HtmlNode::Element { events, .. } = node else {
+                continue;
+            };
+            for event in events.iter().filter(|event| event.posts) {
+                let reads = event.reads.len();
+                self.sends.entry(event.binding).or_insert_with(|| Sends {
+                    reads,
+                    command: command(event.binding, reads),
+                    since,
+                });
+            }
+        }
     }
 
     /// `ops` as the next of it; none where nothing changed.
@@ -244,7 +298,9 @@ impl View {
         let State::Kept(_, Some(drawn)) = &self.state else {
             return Err("the view is not drawn".into());
         };
-        if (nonce, after) != (drawn.nonce, drawn.made) {
+        let changed = drawn.sends.get(&fired.binding).map(|sends| sends.since);
+        let shown = nonce == drawn.nonce && after <= drawn.made;
+        if !shown || changed.is_some_and(|since| after < since) {
             return Err("the page showed something else than what is there now".into());
         }
         let command = drawn.html.fired(fired).map_err(|error| error.to_string())?;
@@ -333,21 +389,34 @@ async fn find<E: Reader>(
         // What the policy refuses is said now, not where it is drawn.
         return Ok(match Places::shaped(&found.shaped, &policies()) {
             Ok(_) => Ok(found),
-            Err(error) => Err(Frame::Refused {
-                refused: vec![Said {
-                    severity: Severity::Error,
-                    message: error.to_string(),
-                    form: None,
-                    range: None,
-                }],
-            }),
+            Err(error) => Err(refused([error.to_string()])),
         });
+    }
+    // One that is there and cannot be drawn is not missing: a view stored by
+    // another release, or by a peer.
+    let said = checked.diagnostics().iter();
+    let said: Vec<String> = said.map(|said| said.message.clone()).collect();
+    if !said.is_empty() {
+        return Ok(Err(refused(said)));
     }
     let declared = names::declares(stack, &model, env).await;
     absent(match declared.map_err(|e| Failed::Branch(e.to_string()))? {
         true => Missing::View,
         false => Missing::Model,
     })
+}
+
+/// A view that is there, and `said` is why it is not drawn.
+fn refused(said: impl IntoIterator<Item = String>) -> Frame {
+    let error = |message| Said {
+        severity: Severity::Error,
+        message,
+        form: None,
+        range: None,
+    };
+    Frame::Refused {
+        refused: said.into_iter().map(error).collect(),
+    }
 }
 
 /// `text`, checked by what `stack` declares.

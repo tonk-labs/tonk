@@ -310,3 +310,50 @@ async fn it_draws_each_view_of_the_library() {
         assert!(drawn > 10, "{drawn}");
     }
 }
+
+/// A list that others write to is often ahead of the page. A click counts
+/// unless what it sends is what changed, and then nothing on the page needs
+/// to have changed for it to be refused.
+#[dialog_common::test]
+async fn it_takes_a_late_event_unless_what_it_sends_changed() {
+    let (stack, env) = holding(TODO).await;
+    let copy = r#"(concept :todo-view/ui :the app.todo.title.view/ui :as {:html any})
+(concept :todo/size :the app.todo/size :as integer)
+(view/html (?this :todo-view/ui ?view)
+  (?this :todo/title ?title)
+  (?this :todo/size ?size)
+  (?view = [:label [:button {:onclick (:todo/add! {:title ?title})} "Copy"] [:i ?size]]))
+(assert (todo:1 :todo/title "Milk" :todo/size 1))"#;
+    run(&stack, copy, &env).await.expect("it lands");
+    let mut view = View::new(stack.clone(), of("app.todo/title", Some("todo:1")));
+    let drawn = ops(view.step(false, &env).await.expect("it steps"));
+    let applied = drawn.ops.len();
+    let (binding, _) = field(&drawn).expect("a button");
+    let fired = Fired {
+        binding,
+        data: Vec::new(),
+    };
+
+    run(&stack, "(assert (todo:1 :todo/size 2))", &env)
+        .await
+        .expect("it lands");
+    let other = ops(view.step(false, &env).await.expect("it steps"));
+    assert_eq!(texts(&other), ["2"]);
+    assert!(view.command(drawn.nonce, applied, &fired).is_ok());
+
+    run(
+        &stack,
+        r#"(assert (todo:1 :todo/title "Oats" :todo/size 3))"#,
+        &env,
+    )
+    .await
+    .expect("it lands");
+    let both = ops(view.step(false, &env).await.expect("it steps"));
+    assert_eq!(texts(&both), ["3"], "the page is not told of the title");
+    let made = both.from + both.ops.len();
+    assert!(view.command(drawn.nonce, applied, &fired).is_err());
+    assert!(view.command(drawn.nonce, both.from, &fired).is_err());
+    let now = view.command(drawn.nonce, made, &fired).expect("a command");
+    assert!(now.to_string().contains("Oats"), "{now}");
+    assert!(view.command(drawn.nonce, made + 1, &fired).is_err());
+}
