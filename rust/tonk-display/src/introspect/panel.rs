@@ -36,7 +36,7 @@ use super::command::Command;
 use super::inspect::{Row, Status, rows};
 use super::recorder::Timeline;
 use super::slot::Snapshot;
-use super::source::{Markup, pieces};
+use super::source::{Piece, pieces};
 use crate::notation_format::{self as notation, Fields};
 use crate::notation_tokens::Decoration;
 
@@ -686,14 +686,14 @@ impl Panel {
             let Ok(span) = document.create_element("span") else {
                 continue;
             };
-            let _ = span.set_attribute("class", markup_class(piece.markup));
+            let _ = span.set_attribute("class", piece_class(&piece));
             // A field or command span carries the same key a concept
             // row and a page marker do, so the three highlight each
             // other; plain markup carries none and stays inert.
             if let Some(name) = &piece.name {
                 let _ = span.set_attribute("data-field", name);
             }
-            span.set_text_content(Some(piece.text()));
+            span.set_text_content(Some(&piece.text));
             let _ = source.append_child(&span);
         }
         let _ = section.append_child(&source);
@@ -868,16 +868,12 @@ fn draw_notation(document: &Document, parent: &Element, lines: &notation::Docume
     let _ = parent.append_child(&block);
 }
 
-fn markup_class(markup: Markup) -> &'static str {
-    match markup {
-        Markup::Text => "m-text",
-        Markup::Tag => "m-tag",
-        Markup::Attribute => "m-attr",
-        Markup::Value => "m-value",
-        Markup::Punct => "m-punct",
-        Markup::Comment => "m-comment",
-        Markup::Field => "m-field",
-        Markup::Command => "m-command",
+/// A variable and a command stand out, as they are what the page shows.
+fn piece_class(piece: &Piece) -> &'static str {
+    match (&piece.name, piece.decoration) {
+        (Some(_), Decoration::Variable) => "m-field",
+        (Some(_), _) => "m-command",
+        _ => token_class(piece.decoration),
     }
 }
 
@@ -1007,12 +1003,6 @@ pub const CSS: &str = "\
 .t-plain { color: #8d877f; }
 .source { padding: 6px 12px; line-height: 1.55; white-space: pre-wrap;
           overflow-wrap: anywhere; color: #8d877f; }
-.source .m-text { color: #8d877f; }
-.source .m-tag { color: var(--tonk-triangle, #c89a2b); }
-.source .m-attr { color: var(--tonk-circle, #3d6da8); }
-.source .m-value { color: var(--tonk-square, #b94a3d); }
-.source .m-punct { color: #55504a; }
-.source .m-comment { color: var(--tonk-closure, #7a7268); font-style: italic; }
 .source .m-field { color: #17171a; background: var(--tonk-circle, #3d6da8); }
 .source .m-command { color: #17171a; background: var(--tonk-alarm, #a8302a); }
 .source [data-field]:hover { outline: 1px solid #e6e3de; }
