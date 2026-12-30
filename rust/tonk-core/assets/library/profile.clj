@@ -1186,7 +1186,7 @@
 ; A profile this device can open.
 (concept :device/profile :the xyz.tonk.device/profile :as {:name text})
 (rule (deduce (?this :device/profile {:name ?name}))
-  (?this :roster/name ?name :in :session))
+  (?this :roster/name ?name))
 
 ; Words that say a command. Asserted on the command itself.
 (concept :intent/action :the xyz.tonk.intent/action :as {:name text})
@@ -1364,7 +1364,7 @@
 ; Whether this device syncs a replica, or has paused it.
 (concept :replica/sync-enabled :the xyz.tonk.replica/sync-enabled :as {:enabled boolean})
 (rule (deduce (?this :replica/sync-enabled {:enabled ?enabled}))
-  (?this :sync/enabled ?enabled :in :session))
+  (?this :sync/enabled ?enabled))
 
 ; `space/sync`: the claim `:space/sync` above is the concept.
 
