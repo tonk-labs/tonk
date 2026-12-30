@@ -324,9 +324,10 @@ impl TonkSite {
     /// walking a whole space names each in turn rather than assuming `main`.
     /// Hold the session while using its cached branch handle.
     ///
-    /// A branch whose head an earlier release wrote is refused, and nothing
-    /// of it is changed: its rules and views are in the earlier notation, and
-    /// moving its storage alone would leave them answering nothing.
+    /// A branch an earlier release wrote is moved to this one first, after a
+    /// pull where it has an upstream. While that can't be reached it is
+    /// refused ([`ReactorError::Waits`]) and nothing of it is changed: this
+    /// release does not read the earlier definitions.
     pub async fn named_branch(&self, name: &str) -> Result<BranchSession, ReactorError> {
         let branch = self.reactor.repository(REPO_NAME).branch(name);
         let session = branch.acquire(&self.operator).await.map_err(|error| {
@@ -342,11 +343,7 @@ impl TonkSite {
             }
             error
         })?;
-        if branch.migration_pending(&self.operator).await? {
-            return Err(ReactorError::Upgrade {
-                reason: EARLIER_RELEASE.to_owned(),
-            });
-        }
+        branch.migrate_once(&self.operator).await?;
         Ok(session)
     }
 
@@ -362,10 +359,6 @@ impl TonkSite {
         self.named_branch(&name).await
     }
 }
-
-/// What a branch an earlier release wrote is refused with.
-pub const EARLIER_RELEASE: &str = "an earlier tonk wrote this space, and this one cannot convert \
-     it yet. Nothing was changed: open it with the tonk that wrote it.";
 
 /// Every DID a roster row for this installation could be keyed on, most
 /// specific first.
@@ -1296,7 +1289,8 @@ pub(crate) async fn load_repository(
 /// A reactor over `profile` whose site repository is `repository`, the one
 /// [`load_repository`] loaded, rather than the space its name resolves to.
 pub(crate) fn reactor_for(profile: &Peer<NativeSpace>, repository: &Repository) -> Reactor {
-    let reactor = Reactor::new(profile.credential().clone());
+    let reactor =
+        Reactor::new(profile.credential().clone()).with_libraries(Arc::new(tonk_library::Bundled));
     reactor.repos().write().insert(
         REPO_NAME.to_owned(),
         Arc::new(RepositoryState::new(Arc::new(Repository::from(
@@ -1339,7 +1333,7 @@ pub async fn open_profile(
         &credentials,
         &system,
         create,
-        &dialog_reactor::ProfileUpgrade,
+        &dialog_reactor::ProfileUpgrade(&tonk_library::Bundled),
     )
     .await
     .with_context(|| format!("failed to open profile '{name}'"))?;

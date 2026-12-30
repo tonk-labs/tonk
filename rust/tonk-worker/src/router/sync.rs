@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use ::axum::{Json, extract::Path, extract::State};
 use dialog_capability::access::{AuthorizeError, Recourse};
-use dialog_effects::Rejection;
+pub(crate) use dialog_reactor::refusal::{authorization_reason, rejection_reason};
 use dialog_repository::{PublishError, PullError, Revision};
 use serde::Deserialize;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -394,61 +394,6 @@ fn is_head_moved(error: &crate::reactor::ReactorError) -> bool {
         ))
     )
 }
-
-/// Walk an error's `source()` chain and probe each node for the typed
-/// reason it carries.
-///
-/// Dialog's effect errors keep their reasons intact — an
-/// [`AuthorizeError`] or [`Rejection`] built at the service boundary
-/// rides the chain to the caller — but the carrier variants are
-/// `#[error(transparent)]`, which forwards `source()` PAST the reason,
-/// so a plain downcast walk never lands on it. Each node is therefore
-/// probed for the known carrier enums and the reason read out of the
-/// variant directly.
-macro_rules! chain_reason {
-    ($name:ident, $reason:ty, $variant:ident) => {
-        pub(crate) fn $name<'a>(
-            error: &'a (dyn std::error::Error + 'static),
-        ) -> Option<&'a $reason> {
-            use dialog_corpus::DialogCorpusError;
-            use dialog_effects::archive::ArchiveError;
-            use dialog_effects::blob::BlobError;
-            use dialog_effects::memory::MemoryError;
-            use dialog_repository::ResolveError;
-            let mut current: Option<&'a (dyn std::error::Error + 'static)> = Some(error);
-            while let Some(node) = current {
-                if let Some(reason) = node.downcast_ref::<$reason>() {
-                    return Some(reason);
-                }
-                if let Some(PublishError::$variant(reason)) = node.downcast_ref::<PublishError>() {
-                    return Some(reason);
-                }
-                if let Some(ResolveError::$variant(reason)) = node.downcast_ref::<ResolveError>() {
-                    return Some(reason);
-                }
-                if let Some(MemoryError::$variant(reason)) = node.downcast_ref::<MemoryError>() {
-                    return Some(reason);
-                }
-                if let Some(ArchiveError::$variant(reason)) = node.downcast_ref::<ArchiveError>() {
-                    return Some(reason);
-                }
-                if let Some(BlobError::$variant(reason)) = node.downcast_ref::<BlobError>() {
-                    return Some(reason);
-                }
-                if let Some(DialogCorpusError::$variant(reason)) =
-                    node.downcast_ref::<DialogCorpusError>()
-                {
-                    return Some(reason);
-                }
-                current = node.source();
-            }
-            None
-        }
-    };
-}
-
-chain_reason!(authorization_reason, AuthorizeError, Authorization);
-chain_reason!(rejection_reason, Rejection, Rejected);
 
 fn classified_service_failure(
     error: &(dyn std::error::Error + 'static),
@@ -958,8 +903,10 @@ async fn pull_now(
             // pull commits nothing locally, so no commit-time poll runs,
             // and a view left waiting repainted only on its next
             // unrelated poll (or a manual refresh).
+            // A pull that brought nothing new counts too: a move that waited
+            // for the server can be made now.
+            migrate_adopted_head(&tonk_state, &params.repo, &params.branch).await;
             if after != before {
-                migrate_adopted_head(&tonk_state, &params.repo, &params.branch).await;
                 let session = tonk_state
                     .reactor
                     .repository(&params.repo)
@@ -1435,6 +1382,10 @@ async fn sync_now(
     // branch shows; deliver it now rather than after the push settles —
     // a refused or empty push left views waiting on a repaint that only
     // a manual refresh provided.
+    //
+    // A head an earlier release wrote takes no push, so it moves first,
+    // whether this pull brought it or it waited for the server until now.
+    migrate_adopted_head(&tonk_state, &params.repo, &params.branch).await;
     if after_pull.is_some() && after_pull != before {
         deliver_pulled_head(&tonk_state, &params.repo, &params.branch, &session).await;
     }

@@ -118,56 +118,40 @@ fn request_client(request: &Request) -> Option<String> {
 
 /// Move what an earlier release stored on `branch` to the shape this one
 /// reads and writes, the first time this worker opens the branch (see
-/// [`crate::reactor::BranchReference::migrate_once`]): the storage rewrite
-/// under the number band, attribute and concept definitions recorded the
-/// earlier way, and rules stored under an identity an earlier dialog
-/// release gave them. What moved is logged; a failure is logged and
-/// returned, so a stream can tell its page, and the read proceeds on what
-/// the earlier release left.
+/// [`crate::reactor::BranchReference::migrate_once`]). What moved is logged;
+/// a failure is logged and returned, so a stream can tell its page, and the
+/// read proceeds on what the earlier release left.
 pub(super) async fn migrate_while_opening(
     tonk: &crate::worker::TonkState,
     branch: crate::reactor::BranchReference<'_>,
 ) -> Result<(), ReactorError> {
     match branch.migrate_once(&tonk.operator).await {
         Ok(Some(upgraded)) => {
-            if upgraded.storage.is_some() {
+            let name = branch.repository.name();
+            let rules = &upgraded.migrated.rules;
+            tonk_common::log!(
+                "moved '{name}' to this release: {} of its own definitions converted, \
+                 {} rule(s) installed again",
+                upgraded
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.became.is_ok())
+                    .count(),
+                rules.reinstalled.len()
+            );
+            for entry in &upgraded.entries {
+                if let Err(kept) = &entry.became {
+                    tonk_common::log!("{:?} on '{name}' is kept as it was: {kept:?}", entry.of);
+                }
+            }
+            for (rule, reasons) in &rules.unmapped {
                 tonk_common::log!(
-                    "rewrote the storage of '{}' under one number band",
-                    branch.repository.name()
+                    "rule {rule} on '{name}' answers nothing until it is written again: \
+                     {reasons:?}"
                 );
             }
-            if !upgraded.definitions.is_empty() {
-                tonk_common::log!(
-                    "moved {} definition(s) on '{}' to their current identity",
-                    upgraded.definitions.moves.len() + upgraded.definitions.rewritten.len(),
-                    branch.repository.name()
-                );
-            }
-            if !upgraded.rules.reinstalled.is_empty() {
-                tonk_common::log!(
-                    "re-installed {} rule(s) on '{}' under their current identity",
-                    upgraded.rules.reinstalled.len(),
-                    branch.repository.name()
-                );
-            }
-            for (rule, reasons) in &upgraded.rules.unmapped {
-                tonk_common::log!(
-                    "rule {rule} on '{}' answers nothing until it is written again: {reasons:?}",
-                    branch.repository.name()
-                );
-            }
-            for rule in &upgraded.rules.undecodable {
-                tonk_common::log!(
-                    "rule {rule} on '{}' does not read and answers nothing",
-                    branch.repository.name()
-                );
-            }
-            if !upgraded.rules.rewritten.is_empty() {
-                tonk_common::log!(
-                    "rewrote {} rule body(ies) on '{}' in the current format",
-                    upgraded.rules.rewritten.len(),
-                    branch.repository.name()
-                );
+            for rule in &rules.undecodable {
+                tonk_common::log!("rule {rule} on '{name}' does not read and answers nothing");
             }
             Ok(())
         }
@@ -184,6 +168,17 @@ pub(super) async fn migrate_while_opening(
 /// to this release's storage format. The host hands it to the page as a
 /// notice; the rows follow when the move is done.
 const UPGRADING_FRAME: &[u8] = br#"{"control":"upgrading"}"#;
+
+/// The control frame a stream gets when that move waits for the server
+/// ([`ReactorError::Waits`]): the device is offline, or the server doesn't
+/// answer. Nothing was written. It is tried again until it is made, and the
+/// rows follow then.
+const WAITING_FRAME: &[u8] = br#"{"control":"waits-for-connection"}"#;
+
+/// How long after a try that did not reach the server the next one is made:
+/// the first time, and at most. Each doubles the one before.
+const RETRY_FIRST: web_time::Duration = web_time::Duration::from_secs(2);
+const RETRY_LAST: web_time::Duration = web_time::Duration::from_secs(30);
 
 /// The frame a subscription opens with when its branch is not here yet (a
 /// space still joining or syncing in, a repository not mounted after a
@@ -226,6 +221,56 @@ where
     drop(tokio::spawn(future));
 }
 
+/// Move the branch at `target`, and where the server has to be reached first
+/// and isn't, say so on `page` and try again until it is, or until the page is
+/// gone. No guard on the state is held between two tries.
+///
+/// Every stream of a page asks, so one at a time tries and the others wait for
+/// it. A page that opens meanwhile does not wait the time out: it wakes the
+/// one that tries, so opening the space again tries at once.
+async fn move_when_reached(
+    state: &AppState,
+    target: &QueryTarget,
+    page: &tokio::sync::mpsc::UnboundedSender<Bytes>,
+) -> Result<(), ReactorError> {
+    let mut told = false;
+    let mut pause = RETRY_FIRST;
+    loop {
+        let opened = {
+            let tonk = state.read().await;
+            let branch = target.branch(&tonk);
+            branch.acquire(&tonk.operator).await
+        };
+        let branch = match opened {
+            Ok(session) => session.state,
+            Err(error) if is_absence(&error) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if branch.migration_failed() && !told {
+            told = page.send(Bytes::from_static(WAITING_FRAME)).is_ok();
+        }
+        branch.hurry();
+        let _trying = branch.trying().await;
+        let moved = {
+            let tonk = state.read().await;
+            branch.retry_migration();
+            migrate_while_opening(&tonk, target.branch(&tonk)).await
+        };
+        let Err(ReactorError::Waits { .. }) = moved else {
+            return moved;
+        };
+        if !told {
+            told = page.send(Bytes::from_static(WAITING_FRAME)).is_ok();
+        }
+        tokio::select! {
+            _ = crate::sleep(pause) => {}
+            _ = branch.hurried() => pause = RETRY_FIRST,
+            _ = page.closed() => return Ok(()),
+        }
+        pause = (pause * 2).min(RETRY_LAST);
+    }
+}
+
 /// The stream a page gets when the branch it subscribes to cannot answer
 /// yet. It opens with `notice` at once; then, detached from this request,
 /// it waits for `hydration` to lift when one is given, moves the branch to
@@ -238,7 +283,8 @@ where
 /// opens with [`PENDING_FRAME`] and waits for the
 /// [`crate::router::ProfileHydration`] gate. A failed move sends
 /// `{"control":"upgrade-failed","reason":…}` and the subscription still
-/// opens, on what the earlier release left.
+/// opens, on what the earlier release left. One that waits for the server
+/// sends [`WAITING_FRAME`] and is made as soon as the server answers.
 fn deferred_response(
     state: AppState,
     target: QueryTarget,
@@ -257,19 +303,22 @@ fn deferred_response(
         if let Some(hydration) = hydration {
             hydration.settled().await;
         }
-        // The guard is held for the move and the subscribe only: the
-        // frames are forwarded below without it, as a stream the request
-        // returned directly would be.
+        if let Err(error) = move_when_reached(&state, &target, &sender).await {
+            let failed = serde_json::json!({
+                "control": "upgrade-failed",
+                "reason": error.to_string(),
+            });
+            let _ = sender.send(Bytes::from(failed.to_string()));
+        }
+        if sender.is_closed() {
+            return;
+        }
+        // The guard is held for the subscribe only: the frames are
+        // forwarded below without it, as a stream the request returned
+        // directly would be.
         let subscribed = {
             let tonk = state.read().await;
             let branch = target.branch(&tonk);
-            if let Err(error) = migrate_while_opening(&tonk, branch).await {
-                let failed = serde_json::json!({
-                    "control": "upgrade-failed",
-                    "reason": error.to_string(),
-                });
-                let _ = sender.send(Bytes::from(failed.to_string()));
-            }
             let mut subscribe = branch.subscribe(query.clone()).level(level);
             if let Some(client) = client.clone() {
                 subscribe = subscribe.client(client);
@@ -476,6 +525,18 @@ fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
         | ReactorError::UnreadableHead { .. }
         | ReactorError::Push(_)
         | ReactorError::Upgrade { .. } => TonkWorkerError::Internal(err.to_string()),
+        ReactorError::Waits { .. } => waits_for_connection(),
+    }
+}
+
+/// What a request that needs a move not made yet is answered: the server has
+/// to be reached once first ([`ReactorError::Waits`]).
+pub(super) fn waits_for_connection() -> TonkWorkerError {
+    TonkWorkerError::Upstream {
+        status: 503,
+        code: Some("WAITS_FOR_CONNECTION".to_string()),
+        message: "this space has to connect once to finish an update; it is saved after that"
+            .to_string(),
     }
 }
 
@@ -572,6 +633,7 @@ mod tests {
                 | ReactorError::Download(_)
                 | ReactorError::UnreadableHead { .. }
                 | ReactorError::Push(_)
+                | ReactorError::Waits { .. }
                 | ReactorError::Upgrade { .. } => false,
             }
         }

@@ -603,6 +603,7 @@ fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
         | ReactorError::UnreadableHead { .. }
         | ReactorError::Push(_)
         | ReactorError::Upgrade { .. } => TonkWorkerError::Internal(err.to_string()),
+        ReactorError::Waits { .. } => super::query::waits_for_connection(),
     }
 }
 

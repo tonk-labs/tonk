@@ -19,10 +19,10 @@ use url::Url;
 use crate::TonkWorkerError;
 
 /// What a space is seeded with, by the name its install is recorded under.
-pub(super) const SPACE: &str = "/library/core.clj";
+pub(super) use dialog_reactor::installs::SPACE;
 
 /// What a profile is seeded with, by the name its install is recorded under.
-pub(super) const PROFILE: &str = "/library/profile.clj";
+pub(super) use dialog_reactor::installs::PROFILE;
 
 /// The library at `source`, a name under `/library/`, whole: each of its
 /// files with what it includes put in. A file that is missing is a fault of
@@ -128,6 +128,17 @@ pub(super) fn within(root: &Url, uri: &Url) -> bool {
         && uri.query().is_none()
 }
 
+/// The library as a move from an earlier release reads it, whole.
+pub(crate) struct Shipped;
+
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+impl dialog_reactor::Libraries for Shipped {
+    async fn text(&self, source: &str) -> Result<String, String> {
+        document(source).await.map_err(|error| error.to_string())
+    }
+}
+
 /// The version `text`, a library whole, is recorded under when installed:
 /// `seed:` and its blake3. What it includes is in it, so a change to an
 /// included file moves the version as one to the document does.
@@ -137,7 +148,7 @@ pub(super) fn within(root: &Url, uri: &Url) -> bool {
 /// `xyz.tonk.seed/source` alongside, since a custom seed is a different URL
 /// at the same shape.
 pub(super) fn version(text: &str) -> String {
-    format!("seed:{}", blake3::hash(text.as_bytes()).to_hex())
+    dialog_reactor::installs::seed(text)
 }
 
 /// The library's components a space can install from the palette

@@ -1020,7 +1020,7 @@ dependencies = [
 [[package]]
 name = "dialog-capability"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "async-trait",
  "base58",
@@ -1046,7 +1046,7 @@ dependencies = [
 [[package]]
 name = "dialog-common"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1079,7 +1079,7 @@ dependencies = [
 [[package]]
 name = "dialog-corpus"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "arrayref",
  "async-stream",
@@ -1120,7 +1120,7 @@ dependencies = [
 [[package]]
 name = "dialog-credentials"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "aes-gcm",
  "async-trait",
@@ -1146,7 +1146,7 @@ dependencies = [
 [[package]]
 name = "dialog-csv"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "async-trait",
  "csv-async",
@@ -1160,7 +1160,7 @@ dependencies = [
 [[package]]
 name = "dialog-did-web"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "async-trait",
  "base58",
@@ -1183,7 +1183,7 @@ dependencies = [
 [[package]]
 name = "dialog-effects"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "async-trait",
  "base58",
@@ -1198,7 +1198,7 @@ dependencies = [
 [[package]]
 name = "dialog-html"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "dialog-corpus",
  "dialog-notation",
@@ -1212,7 +1212,7 @@ dependencies = [
 [[package]]
 name = "dialog-identity"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "async-trait",
  "dialog-capability",
@@ -1230,7 +1230,7 @@ dependencies = [
 [[package]]
 name = "dialog-macros"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "blake3",
  "convert_case 0.6.0",
@@ -1242,7 +1242,7 @@ dependencies = [
 [[package]]
 name = "dialog-network"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "async-trait",
  "dialog-capability",
@@ -1259,7 +1259,7 @@ dependencies = [
 [[package]]
 name = "dialog-notation"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "base58",
  "dialog-capability",
@@ -1278,7 +1278,7 @@ dependencies = [
 [[package]]
 name = "dialog-number"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -1290,7 +1290,7 @@ dependencies = [
 [[package]]
 name = "dialog-peer"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1332,7 +1332,7 @@ dependencies = [
 [[package]]
 name = "dialog-peer-iroh"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "async-trait",
  "base58",
@@ -1356,7 +1356,7 @@ dependencies = [
 [[package]]
 name = "dialog-query"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -1402,14 +1402,18 @@ dependencies = [
  "dialog-corpus",
  "dialog-credentials",
  "dialog-effects",
+ "dialog-notation",
  "dialog-peer",
  "dialog-query",
+ "dialog-remote-ucan",
  "dialog-repository",
  "dialog-search-tree",
  "dialog-storage",
+ "dialog-varsig",
  "futures-util",
  "ipld-core",
  "parking_lot",
+ "ruzstd",
  "send_wrapper",
  "serde",
  "serde_json",
@@ -1417,8 +1421,11 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tonk-account",
+ "tonk-document",
  "tonk-intent",
+ "tonk-library",
  "tonk-lingo",
+ "tonk-migration",
  "tonk-schema",
  "wasm-bindgen-test",
  "web-sys",
@@ -1428,7 +1435,7 @@ dependencies = [
 [[package]]
 name = "dialog-remote-fs"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "async-trait",
  "dialog-capability",
@@ -1445,7 +1452,7 @@ dependencies = [
 [[package]]
 name = "dialog-remote-s3"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1486,7 +1493,7 @@ dependencies = [
 [[package]]
 name = "dialog-remote-ucan"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1523,7 +1530,7 @@ dependencies = [
 [[package]]
 name = "dialog-remote-ucan-s3"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1561,7 +1568,7 @@ dependencies = [
 [[package]]
 name = "dialog-repository"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1607,7 +1614,7 @@ dependencies = [
 [[package]]
 name = "dialog-search-tree"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1640,7 +1647,7 @@ dependencies = [
 [[package]]
 name = "dialog-storage"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1683,7 +1690,7 @@ dependencies = [
 [[package]]
 name = "dialog-ucan"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "async-trait",
  "base58",
@@ -1704,7 +1711,7 @@ dependencies = [
 [[package]]
 name = "dialog-ucan-core"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "base64",
  "dialog-common",
@@ -1733,7 +1740,7 @@ dependencies = [
 [[package]]
 name = "dialog-varsig"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "dialog-common",
  "ed25519-dalek 2.2.0",
@@ -2892,7 +2899,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 [[package]]
 name = "merkle-reference"
 version = "0.5.0"
-source = "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=a182f5ae29e6a63631b41779063e75b3c2343677#a182f5ae29e6a63631b41779063e75b3c2343677"
 dependencies = [
  "blake3",
 ]
@@ -4063,6 +4070,12 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
 
 [[package]]
 name = "ryu"
@@ -5457,6 +5470,34 @@ version = "0.6.16-rc.1"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "tonk-migration"
+version = "0.6.16-rc.1"
+dependencies = [
+ "anyhow",
+ "dialog-capability",
+ "dialog-common",
+ "dialog-corpus",
+ "dialog-credentials",
+ "dialog-effects",
+ "dialog-html",
+ "dialog-notation",
+ "dialog-peer",
+ "dialog-query",
+ "dialog-repository",
+ "dialog-storage",
+ "dialog-varsig",
+ "futures-util",
+ "ruzstd",
+ "serde",
+ "serde_ipld_dagcbor",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
 ]
 
 [[package]]

@@ -132,7 +132,7 @@ pub async fn open_local_account_branch(
     // Written directly: a branch an earlier release wrote is moved to this
     // release's format first, since a commit into the earlier layout is
     // refused.
-    dialog_reactor::migrate(&branch, operator)
+    dialog_reactor::migrate(&branch, &tonk_library::Bundled, operator)
         .await
         .context("failed to migrate the local account branch")?;
     Ok(branch)

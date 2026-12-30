@@ -1,0 +1,36 @@
+[package]
+name = "tonk-migration"
+description = "What a space of Dialog 0.5 says, its concepts, commands, views and notebook cells, in the notation of 0.6"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+dialog-corpus = { workspace = true }
+dialog-notation = { workspace = true, features = ["repository"] }
+dialog-query = { workspace = true }
+dialog-repository = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_ipld_dagcbor = { workspace = true }
+serde_json = { workspace = true }
+sha2_0_10 = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+anyhow = { workspace = true }
+dialog-capability = { workspace = true }
+dialog-common = { workspace = true, features = ["helpers"] }
+dialog-credentials = { workspace = true }
+dialog-effects = { workspace = true }
+dialog-html = { workspace = true }
+dialog-peer = { workspace = true, features = ["helpers"] }
+dialog-storage = { workspace = true }
+dialog-varsig = { workspace = true }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros"] }
+
+[lints.rust]
+unsafe_code = "forbid"

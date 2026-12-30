@@ -11,19 +11,20 @@ use dialog_query::ConceptQuery;
 
 use dialog_common::ConditionalSend;
 use dialog_corpus::Exporter;
-use dialog_repository::Importer;
+use dialog_repository::{Download, Importer};
 
-use crate::env::{BranchOpenProvider, CommitProvider, LoadProvider};
+use crate::env::{BranchOpenProvider, LoadProvider, SettleProvider};
 use crate::error::ReactorError;
 use crate::export::Export;
 use crate::import::Import;
+use crate::moving::{self, Libraries, MoveProvider};
 use crate::overlay::OverlayBuilder;
 use crate::pull::Pull;
 use crate::push::Push;
 use crate::query::QueryEffect;
 use crate::subscribe::Subscribe;
 use crate::transaction::TransactionBuilder;
-use crate::{BranchSession, BranchState, RepositoryReference};
+use crate::{BranchSession, BranchState, Report, RepositoryReference};
 
 /// Names a branch within a repository. Acquire the underlying
 /// handle with [`Self::acquire`] or chain to a leaf effect.
@@ -35,108 +36,47 @@ pub struct BranchReference<'a> {
     pub name: &'a str,
 }
 
-/// What [`BranchReference::migrate_once`] moved.
-#[derive(Debug, Clone, Default)]
-pub struct Upgraded {
-    /// The revision the storage rewrite published: the head's tree laid
-    /// out in the number band this release writes.
-    pub storage: Option<dialog_repository::Revision>,
-    /// The attribute and concept definitions written again.
-    pub definitions: tonk_schema::upgrade::DefinitionsUpgraded,
-    /// The rules re-installed.
-    pub rules: dialog_repository::RulesUpgraded,
-}
-
-/// Move what an earlier release stored in `branch` to the shape this
-/// release reads and writes, if its head is laid out the earlier way: the
-/// dialog's own migration, with the attribute and
-/// concept definitions recorded the earlier way moved in it
-/// ([`tonk_schema::upgrade::stage_definitions`]). `None` when nothing an
-/// earlier release wrote is left ([`Branch::needs_migration`]).
+/// Move what an earlier release stored in `branch` to what this one reads and
+/// writes, in one publish: tonk's earlier library withdrawn and the one
+/// `libraries` holds put in its place, what a person wrote converted, and
+/// their rules moved ([`tonk_migration`]). A branch with an upstream is pulled
+/// first. `None` when nothing an earlier release wrote is left.
 ///
 /// For a write into a branch opened outside the reactor (a meta branch a
-/// repository route records into, a blob import, the CLI's account branch),
-/// which the gate in [`BranchReference::migrate_once`] does not cover: a
-/// commit into a tree laid out the earlier way is refused, so run this
-/// first. Through the reactor, prefer `migrate_once`, which also runs once
-/// per process and tells pages that the upgrade is taking place.
-///
-/// [`Branch::migration`]: dialog_repository::Branch::migration
-/// [`Branch::needs_migration`]: dialog_repository::Branch::needs_migration
+/// repository route records into, the CLI's account branch), which the gate in
+/// [`BranchReference::migrate_once`] does not cover: a commit into what an
+/// earlier release wrote is refused, so run this first. Through the reactor,
+/// prefer `migrate_once`, which also runs once per process and tells pages
+/// that the upgrade is taking place.
 pub async fn migrate<Env>(
     branch: &dialog_repository::Branch,
+    libraries: &dyn Libraries,
     env: &Env,
-) -> Result<Option<Upgraded>, ReactorError>
+) -> Result<Option<Report>, ReactorError>
 where
-    Env: LoadProvider + BranchOpenProvider + CommitProvider,
+    Env: MoveProvider,
 {
-    if !needs_upgrade(branch, env).await? {
+    if !moving::is_due(branch, env).await? {
         return Ok(None);
     }
-    migrate_branch(branch, env).await.map(Some)
+    moving::catch_up(branch, Download::Operational, env).await?;
+    moving::relocate(branch, libraries, env).await
 }
 
-/// Whether `branch` holds anything an earlier release wrote that this one
-/// reads otherwise: what dialog has to migrate before it takes a commit,
-/// which this replica's own record says, or a definition under an earlier
-/// identity.
-async fn needs_upgrade<Env>(
-    branch: &dialog_repository::Branch,
-    env: &Env,
-) -> Result<bool, ReactorError>
-where
-    Env: LoadProvider + BranchOpenProvider + CommitProvider,
-{
-    Ok(branch.needs_migration(env).await?
-        || tonk_schema::upgrade::has_legacy_definitions(branch, env)
-            .await
-            .map_err(|reason| ReactorError::Upgrade { reason })?)
-}
-
-/// The migration, unconditionally: dialog's own, then the definitions, each
-/// published for itself, so one that fails half way leaves a branch half
-/// moved. The one place this is called: dialog's migration as one move of
-/// the head (dialog-db#2156) replaces it, and until then no space an earlier
-/// release wrote is to be opened with this one.
-async fn migrate_branch<Env>(
-    branch: &dialog_repository::Branch,
-    env: &Env,
-) -> Result<Upgraded, ReactorError>
-where
-    Env: LoadProvider + BranchOpenProvider + CommitProvider,
-{
-    let upgrade = |reason: String| ReactorError::Upgrade { reason };
-    let moved = match branch.needs_migration(env).await? {
-        true => Some(branch.migrate().perform(env).await?),
-        false => None,
-    };
-    let definitions = tonk_schema::upgrade::upgrade_definitions(branch, env)
-        .await
-        .map_err(upgrade)?;
-    Ok(Upgraded {
-        definitions,
-        storage: moved.as_ref().and_then(|moved| moved.storage.clone()),
-        rules: moved.map(|moved| moved.rules).unwrap_or_default(),
-    })
-}
-
-/// The whole migration, as the [`Upgrade`] a profile is opened with.
+/// The move, as the [`Upgrade`] a profile is opened with: before anything
+/// writes the profile, and with the profile's library.
 ///
-/// A profile's state branch is its account branch, which keeps the
-/// profile library's definitions, and onboarding writes it directly when
-/// the profile opens. Moving only its storage there would leave the later
-/// [`migrate`] gate, which asks only about storage, nothing to do, and
-/// the definitions under their earlier identities. So this moves the
-/// branch when its storage or any of its definitions is in the earlier
-/// form, and a move an earlier open left half done is finished.
+/// A profile whose branch has an upstream is left as it is. It has to pull
+/// first, and pulls as itself, so it opens on what the earlier release wrote
+/// and the reactor moves it ([`BranchReference::migrate_once`]).
 ///
 /// [`Upgrade`]: tonk_account::peer::Upgrade
-pub struct ProfileUpgrade;
+pub struct ProfileUpgrade<'l>(pub &'l dyn Libraries);
 
-impl<S> tonk_account::peer::Upgrade<S> for ProfileUpgrade
+impl<S> tonk_account::peer::Upgrade<S> for ProfileUpgrade<'_>
 where
     S: dialog_peer::PeerSpace,
-    dialog_peer::Peer<S>: LoadProvider + BranchOpenProvider + CommitProvider,
+    dialog_peer::Peer<S>: MoveProvider,
 {
     fn upgrade<'a>(
         &'a self,
@@ -144,15 +84,13 @@ where
         peer: &'a dialog_peer::Peer<S>,
     ) -> dialog_peer::StepFuture<'a> {
         Box::pin(async move {
-            let failed = |error: ReactorError| dialog_peer::PeerError::Upgrade(error.to_string());
-            let needed = needs_upgrade(branch, peer).await.map_err(failed)?;
-            if !needed {
+            if tonk_account::peer::upstream(branch).is_some() {
                 return Ok(());
             }
-            migrate_branch(branch, peer)
-                .await
+            let moved = moving::relocate(branch, self.0, peer).await;
+            moved
                 .map(|_| ())
-                .map_err(failed)
+                .map_err(|error| dialog_peer::PeerError::Upgrade(error.to_string()))
         })
     }
 }
@@ -228,83 +166,102 @@ impl<'a> BranchReference<'a> {
         Ok(BranchSession { state })
     }
 
-    /// Move what an earlier release stored to the shape this one reads
-    /// and writes, once for each time such a head reaches the branch: the
-    /// migration of [`migrate`], under the branch's transactor lock, as a
-    /// commit does, so a write that reaches the branch meanwhile waits for
-    /// it.
+    /// Move what an earlier release stored to what this one reads and writes,
+    /// as [`migrate`] does, once for each time such a head reaches the branch.
     ///
-    /// Gated on which release wrote the head ([`Branch::needs_migration`]),
-    /// which every call asks: a pull can bring such a head after the branch
-    /// has moved. A second caller during the migration waits
-    /// for it and then returns `None`. A failed migration runs again at the
-    /// next commit and after the next pull that succeeds, and not on a
-    /// read: a cause like an unreachable remote would otherwise repeat on
-    /// every one. Schedules a poll when it commits.
+    /// A branch with an upstream is pulled first, without a push, and then
+    /// moved under its transactor lock, as a commit is made, so a write that
+    /// reaches the branch meanwhile waits for both. Where the upstream isn't
+    /// reached, nothing is written and [`ReactorError::Waits`] says so: what
+    /// is there can be read, and a commit is refused with the same.
+    ///
+    /// Every call asks whether there is anything to move, since a pull can
+    /// bring such a head later. A second caller during a move waits for it and
+    /// then returns `None`. One that failed runs again at the next commit and
+    /// after the next pull that succeeds, and not on a read, which would
+    /// repeat an unreachable server for every one. Schedules a poll when it
+    /// commits.
     ///
     /// Every commit through the reactor runs this first (see
-    /// [`crate::transaction::Commit`]), since a commit into a tree laid
-    /// out the earlier way is refused; a read does not need it, and the
-    /// worker's query route runs it to tell the page what is happening.
-    ///
-    /// [`Branch::needs_migration`]: dialog_repository::Branch::needs_migration
-    pub async fn migrate_once<Env>(&self, env: &Env) -> Result<Option<Upgraded>, ReactorError>
+    /// [`crate::transaction::Commit`]); the worker's query route runs it to
+    /// tell the page what is happening.
+    pub async fn migrate_once<Env>(&self, env: &Env) -> Result<Option<Report>, ReactorError>
     where
-        Env: LoadProvider + BranchOpenProvider + CommitProvider,
+        Env: LoadProvider + BranchOpenProvider + MoveProvider + SettleProvider,
     {
         let session = self.acquire(env).await?;
-        let branch = &session.state.branch;
-        // Dialog is asked every time: a pull can bring a head an earlier
-        // release wrote, also one made on the branch itself and not
-        // through the reactor, and the answer comes from local records.
-        // What is kept is that no definition is left to move, which takes
-        // a scan of them.
-        let needs_migration = || async {
-            if branch.needs_migration(env).await? {
-                return Ok::<_, ReactorError>(true);
-            }
-            if session.state.is_current() {
-                return Ok(false);
-            }
-            let needed = needs_upgrade(branch, env).await?;
-            if !needed {
-                session.state.mark_current();
-            }
-            Ok(needed)
-        };
-        // Without the lock first: a branch already moved, or one with
-        // nothing to move, is the common case, and a read that only
-        // asks must not wait on a writer holding the lock.
-        if session.state.migration_claimed() || !needs_migration().await? {
+        let state = &session.state;
+        // Without the lock first: a branch with nothing to move is the common
+        // case, and a read that only asks must not wait for a writer.
+        if state.migration_claimed() || !self.is_due(state, env).await? {
             return Ok(None);
         }
-        // Under the lock: a caller arriving while the migration runs
-        // waits here, and then finds it has run.
-        let _transacting = session.state.transactor().lock().await;
-        if session.state.migration_claimed() || !needs_migration().await? {
+        let _moving = state.moving().lock().await;
+        if state.migration_claimed() || !self.is_due(state, env).await? {
             return Ok(None);
         }
-        // Claimed only now: a branch with nothing to move stays open to a
-        // later head that has.
-        session.state.claim_migration();
-        session.state.set_migrating(true);
-        let outcome = migrate_branch(branch, env).await;
-        session.state.set_migrating(false);
-        let upgraded = outcome.inspect_err(|_| session.state.fail_migration())?;
-        session.state.reopen_migration();
-        self.reactor().schedule_poll(Arc::clone(&session.state));
-        Ok(Some(upgraded))
+        state.set_migrating(true);
+        let outcome = self.catch_up_and_move(state, env).await;
+        state.set_migrating(false);
+        match outcome {
+            Ok(report) => {
+                state.reopen_migration();
+                self.reactor().schedule_poll(Arc::clone(state));
+                Ok(report)
+            }
+            Err(error) => {
+                // Claimed, so that no read tries it again by itself.
+                state.claim_migration();
+                state.fail_migration();
+                Err(error)
+            }
+        }
     }
 
-    /// Whether [`migrate_once`](Self::migrate_once) would move anything,
-    /// or is moving it now: the branch's head is laid out the way an
-    /// earlier release wrote and nothing has migrated it yet in this
-    /// process. One root read when the branch is open; `false` once the
-    /// migration has run. A page reads this to show that an upgrade is
-    /// taking place before it waits for its rows.
+    /// Whether the branch has anything to move. That there is nothing is kept
+    /// until a pull brings something, for asking reads the definitions; what
+    /// Dialog itself has to move it is asked every time, as it answers from
+    /// local records and a head can come beside the reactor.
+    async fn is_due<Env>(&self, state: &BranchState, env: &Env) -> Result<bool, ReactorError>
+    where
+        Env: MoveProvider,
+    {
+        if state.is_current() {
+            return Ok(state.branch.needs_migration(env).await?);
+        }
+        let due = moving::is_due(&state.branch, env).await?;
+        if !due {
+            state.mark_current();
+        }
+        Ok(due)
+    }
+
+    async fn catch_up_and_move<Env>(
+        &self,
+        state: &Arc<BranchState>,
+        env: &Env,
+    ) -> Result<Option<Report>, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider + SettleProvider,
+    {
+        let branch = &state.branch;
+        if tonk_account::peer::upstream(branch).is_some() {
+            match self.pull(Download::QueriedRanges).perform(env).await {
+                Ok(_) => {}
+                Err(error) => moving::waits(branch, error)?,
+            }
+        }
+        let _transacting = state.transactor().lock().await;
+        moving::relocate(branch, self.reactor().libraries(), env).await
+    }
+
+    /// Whether [`migrate_once`](Self::migrate_once) would move anything, or is
+    /// moving it now, and has not failed to since the branch was opened. A
+    /// page reads this to show that an upgrade is taking place before it waits
+    /// for its rows.
     pub async fn migration_pending<Env>(&self, env: &Env) -> Result<bool, ReactorError>
     where
-        Env: LoadProvider + BranchOpenProvider + CommitProvider,
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
     {
         let session = self.acquire(env).await?;
         if session.state.is_migrating() {
@@ -313,10 +270,7 @@ impl<'a> BranchReference<'a> {
         if session.state.migration_claimed() {
             return Ok(false);
         }
-        if session.state.is_current() {
-            return Ok(session.state.branch.needs_migration(env).await?);
-        }
-        needs_upgrade(&session.state.branch, env).await
+        self.is_due(&session.state, env).await
     }
 
     /// The reactor that owns this branch's cache — so leaf effects can
@@ -391,6 +345,7 @@ mod tests {
     use dialog_storage::provider::storage::{NativeSpace, Storage};
     use std::sync::atomic::{AtomicBool, Ordering};
     use tonk_account::peer::{Upgrade, open_peer, open_system};
+    use tonk_library::Bundled;
 
     /// A claim by its raw relation, as the earlier release recorded
     /// definitions.
@@ -438,7 +393,7 @@ mod tests {
 
     /// The same, with `notes` more facts.
     async fn write_earlier_profile_with(directory: &Directory, notes: usize) -> anyhow::Result<()> {
-        let peer = open(directory, &ProfileUpgrade).await?;
+        let peer = open(directory, &ProfileUpgrade(&Bundled)).await?;
         let attribute: dialog_query::AttributeDescriptor = serde_json::from_value(
             serde_json::json!({ "the": "xyz.tonk.note/title", "as": "text:" }),
         )?;
@@ -470,13 +425,7 @@ mod tests {
     /// Whether `peer`'s state branch is wholly in this release's form.
     async fn assert_moved(peer: &Peer<NativeSpace>) -> anyhow::Result<()> {
         assert!(!peer.state().needs_migration(peer).await?);
-        let left = tonk_schema::upgrade::upgrade_definitions(peer.state(), peer)
-            .await
-            .map_err(anyhow::Error::msg)?;
-        assert!(
-            left.is_empty(),
-            "the definitions were upgraded when the profile opened: {left:?}"
-        );
+        assert!(!tonk_migration::needed(peer.state(), peer).await?);
         Ok(())
     }
 
@@ -492,7 +441,7 @@ mod tests {
         ) -> StepFuture<'a> {
             Box::pin(async move {
                 if self.0.swap(true, Ordering::SeqCst) {
-                    return ProfileUpgrade.upgrade(branch, peer).await;
+                    return ProfileUpgrade(&Bundled).upgrade(branch, peer).await;
                 }
                 let other = Repository::from(peer.did())
                     .branch(branch.name())
@@ -500,7 +449,7 @@ mod tests {
                     .perform(peer)
                     .await
                     .map_err(|error| PeerError::Upgrade(error.to_string()))?;
-                ProfileUpgrade.upgrade(&other, peer).await?;
+                ProfileUpgrade(&Bundled).upgrade(&other, peer).await?;
                 Err(PeerError::Upgrade("version mismatch".into()))
             })
         }
@@ -538,7 +487,7 @@ mod tests {
         let directory = Directory::At(temp.path().to_string_lossy().into_owned());
         write_earlier_profile(&directory).await?;
 
-        assert_moved(&open(&directory, &ProfileUpgrade).await?).await
+        assert_moved(&open(&directory, &ProfileUpgrade(&Bundled)).await?).await
     }
 
     /// A move that rewrites the storage and then fails leaves a branch the
@@ -551,10 +500,10 @@ mod tests {
         write_earlier_profile(&directory).await?;
 
         let peer = open(&directory, &Stranded).await?;
-        assert!(super::needs_upgrade(peer.state(), &peer).await?);
+        assert!(tonk_migration::needed(peer.state(), &peer).await?);
         drop(peer);
 
-        assert_moved(&open(&directory, &ProfileUpgrade).await?).await
+        assert_moved(&open(&directory, &ProfileUpgrade(&Bundled)).await?).await
     }
 
     /// Fails without moving anything, as a move that needs what is out of
@@ -596,7 +545,8 @@ mod tests {
         write_earlier_profile_with(&directory, 2_000).await?;
 
         let peer = open(&directory, &OutOfReach).await?;
-        let reactor = crate::Reactor::new(peer.credential().clone());
+        let reactor = crate::Reactor::new(peer.credential().clone())
+            .with_libraries(std::sync::Arc::new(Bundled));
         let name = peer.state().name().to_owned();
         let state = || reactor.profile_repository().branch(&name);
         let note = |entity: &str| -> anyhow::Result<Raw> {
@@ -651,7 +601,7 @@ mod tests {
         drop(reactor);
         drop(peer);
 
-        assert_moved(&open(&directory, &ProfileUpgrade).await?).await
+        assert_moved(&open(&directory, &ProfileUpgrade(&Bundled)).await?).await
     }
 
     /// A head an earlier release wrote can reach a branch that has moved, on
@@ -664,7 +614,8 @@ mod tests {
         write_earlier_profile(&directory).await?;
 
         let peer = open(&directory, &OutOfReach).await?;
-        let reactor = crate::Reactor::new(peer.credential().clone());
+        let reactor = crate::Reactor::new(peer.credential().clone())
+            .with_libraries(std::sync::Arc::new(Bundled));
         let name = peer.state().name().to_owned();
         let state = || reactor.profile_repository().branch(&name);
         assert!(state().migrate_once(&peer).await?.is_some());

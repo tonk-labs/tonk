@@ -39,8 +39,9 @@ use tonk_schema::claim::{Claim, PredicateApplication};
 use tonk_schema::transact::application_plan_from_predicate;
 
 use super::BranchReference;
-use super::env::{BranchOpenProvider, CommitProvider, LoadProvider, SelectProvider};
+use super::env::{BranchOpenProvider, LoadProvider, SettleProvider};
 use super::error::ReactorError;
+use super::moving::MoveProvider;
 
 /// Builder — accumulates assertions and retractions into one
 /// [`Changes`] batch. Chain off `TonkBranch::transaction`.
@@ -210,7 +211,7 @@ impl Commit<'_> {
     /// [`dispatch`](Self::dispatch).
     pub async fn perform<Env>(self, env: &Env) -> Result<Revision, ReactorError>
     where
-        Env: LoadProvider + BranchOpenProvider + CommitProvider + SelectProvider,
+        Env: LoadProvider + BranchOpenProvider + SettleProvider + MoveProvider,
     {
         self.dispatch(env).await.map(|landed| landed.revision)
     }
@@ -230,7 +231,7 @@ impl Commit<'_> {
     /// entity's facts, so it wants every row.
     pub async fn dispatch<Env>(self, env: &Env) -> Result<Landed, ReactorError>
     where
-        Env: LoadProvider + BranchOpenProvider + CommitProvider + SelectProvider,
+        Env: LoadProvider + BranchOpenProvider + SettleProvider + MoveProvider,
     {
         let repo = self.branch.repository.name().to_owned();
         let name = self.branch.name.to_owned();

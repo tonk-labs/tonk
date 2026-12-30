@@ -21,6 +21,7 @@ const REMOTE_AUTHORIZATION_MARGIN_SECONDS: u64 = 60;
 
 /// Operator wrapper that forwards local effects but exclusively owns UCAN
 /// authorization and every remote network fork.
+#[derive(Clone)]
 pub struct AccountBoundOperator {
     inner: Peer<NativeSpace, Session>,
     profile: Peer<NativeSpace>,

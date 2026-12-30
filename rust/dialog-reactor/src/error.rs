@@ -47,6 +47,14 @@ pub enum ReactorError {
     /// A push to upstream failed.
     #[error("push failed: {0}")]
     Push(#[from] PushError),
+    /// What an earlier release stored has to move, and its server has not
+    /// been reached, which comes first: moved without it, the branch would
+    /// bring back what another device deleted. Nothing was written.
+    #[error("it has to connect once to finish an update, and could not: {reason}")]
+    Waits {
+        /// Why the server was not reached.
+        reason: String,
+    },
     /// Moving what an earlier release stored to this release's shape
     /// failed.
     #[error("upgrade failed: {reason}")]

@@ -494,7 +494,7 @@ async fn open_meta(site: &TonkSite) -> Result<Branch, RemoteError> {
         .map_err(|e| RemoteError::Io(format!("failed to open meta branch: {e}")))?;
     // Its callers write into it directly: a meta branch an earlier release
     // wrote is moved to this release's format first.
-    dialog_reactor::migrate(&meta, &site.operator)
+    dialog_reactor::migrate(&meta, &tonk_library::Bundled, &site.operator)
         .await
         .map_err(|e| RemoteError::Io(format!("failed to migrate meta branch: {e}")))?;
     Ok(meta)

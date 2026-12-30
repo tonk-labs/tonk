@@ -252,7 +252,7 @@ mod tests {
         let session = crate::session::open(&profile)
             .await
             .expect("signing session opens");
-        let reactor = crate::Reactor::new(profile.credential().clone());
+        let reactor = crate::reactor_for(profile.credential().clone());
         TonkState::from_parts(
             session.operator,
             session.expires_at,

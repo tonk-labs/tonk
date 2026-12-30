@@ -169,7 +169,7 @@ pub(crate) mod profiles;
 mod profile_name;
 
 mod evaluate;
-mod library;
+pub(crate) mod library;
 mod seed;
 pub use evaluate::{EvaluatePath, EvaluateResponse};
 

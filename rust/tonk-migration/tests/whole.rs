@@ -1,0 +1,1269 @@
+//! A whole space, which the released tonk 0.9.5 wrote, brought to 0.6 in one
+//! call: `stores/garden.sh` made it.
+//!
+//! Native only, as the space is a directory.
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io;
+use std::panic::AssertUnwindSafe;
+use std::sync::Mutex;
+
+use anyhow::{Context as _, Result};
+use dialog_capability::Subject;
+use dialog_corpus::history::Version;
+use dialog_corpus::{Cardinality, Entity, Fact, Instruction, Selector, Statement, Update, Value};
+use dialog_effects::storage::{Directory, Location};
+use dialog_notation::{Analyzer, answer, apply, check_on};
+use dialog_peer::helpers::{test_grant, test_state, test_system};
+use dialog_peer::{OpenCredential, Peer, Session};
+use dialog_repository::{Branch, Download, Repository, RepositoryExt as _};
+use dialog_storage::provider::storage::{CredentialStore, NativeSpace, Storage};
+use dialog_varsig::Principal as _;
+use futures_util::{FutureExt as _, TryStreamExt as _};
+use tempfile::TempDir;
+use tonk_migration::{
+    Changed, Entry, Install, Kept, Library, MigrationError, Origin, Report, beside, changed,
+    migrate, needed,
+};
+
+const GARDEN: &[u8] = include_bytes!("stores/garden.json.zst");
+
+/// The space `stores/ranked.yaml` and `stores/ranked-facts.yaml` make: a
+/// field for each `pick` of 0.5, and lists of values.
+const RANKED: &[u8] = include_bytes!("stores/ranked.json.zst");
+
+/// The space `stores/earlier.yaml` makes: a rule of tonk's library in the words
+/// of an earlier release, and a page with an address of a person's own.
+const EARLIER: &[u8] = include_bytes!("stores/earlier.json.zst");
+
+/// The branch as it was before the last pet, by the name tonk gave it.
+const BEFORE: &str = "restore-5-ddd1fe30e478cb99";
+
+/// What stands for tonk's new library.
+const LIBRARY: &[&str] = &[
+    "(concept :app/title :the app.garden/title :as text)
+     (concept :app/label :the app.garden/label :as text)
+     (concept :workspace/shell :the xyz.tonk.workspace/shell :as {:repo text})
+     (concept :directory/route :the xyz.tonk.directory/route :as {:model text})
+     (concept :artifact/route :the xyz.tonk.artifact/route :as {:model text})
+     (concept :adhoc/route :the xyz.tonk.adhoc/route :as {:model text})",
+    "(rule (?this :app/title ?title) (unless (?this :app/label _))
+           (assert (?this :app/label ?title)))",
+    // The member and its view, as tonk's own declares them.
+    "(concept :membership/name :the xyz.tonk.membership/name :as text)
+     (concept :member-view/ui :the xyz.tonk.member.view/ui :as {:html any})
+     (view/html (?this :member-view/ui ?view)
+       (?this :membership/name ?name)
+       (?view = [:p ?name]))
+     ; Another view places it, and is refused where nothing draws it.
+     (concept :member-view/directory :the xyz.tonk.member.view/directory :as {:html any})
+     (view/html (tonk:member :member-view/directory ?view)
+       (?member :member-view/ui {:html ?row})
+       (?view = [:div {:class \"roster\"} ... (distinct ?row)]))",
+    "(concept :tonk/member :the xyz.tonk/member :as {:name text})
+     (rule (deduce (?this :tonk/member {:name ?name})) (?this :membership/name ?name))",
+];
+
+const PET: &str = "concept:5B3Ebxd3zMQ68hNk2CzuReTyTqWt7UkHWiF6AEAZtLLZ";
+const BOWL: &str = "concept:HWFCiUJWdY2wt5fpUaeJ6RqX6TxDwLmWYiTqrQQWrdTV";
+
+const FEED: &str = "concept:D8ey8dVMDcUgNfCjvVgsVrSpzRhgAHsGdzkie4ghb7Kn";
+
+/// The words that say a command.
+const WORDS: &str = "tonk.dialog.intent.action/name";
+
+fn fresh() -> Result<Analyzer> {
+    Ok(Analyzer::new()?.with_policies(dialog_html::policies()))
+}
+
+struct Garden {
+    repo: Repository<dialog_credentials::Credential>,
+    session: Peer<NativeSpace, Session>,
+    _root: TempDir,
+}
+
+impl Garden {
+    async fn open() -> Result<Self> {
+        Self::of(GARDEN).await
+    }
+
+    async fn of(packed: &[u8]) -> Result<Self> {
+        let root = tempfile::tempdir()?;
+        let mut unpacked = Vec::new();
+        let mut packed = ruzstd::decoding::StreamingDecoder::new(packed)?;
+        io::copy(&mut packed, &mut unpacked)?;
+        let files: std::collections::BTreeMap<String, String> = serde_json::from_slice(&unpacked)?;
+        for (path, held) in files {
+            let bytes: Vec<u8> = (0..held.len())
+                .step_by(2)
+                .map(|at| u8::from_str_radix(&held[at..at + 2], 16))
+                .collect::<Result<_, _>>()?;
+            let path = root.path().join(path);
+            fs::create_dir_all(path.parent().context("a file is in a directory")?)?;
+            fs::write(path, bytes)?;
+        }
+        let base = Directory::At(root.path().to_string_lossy().into_owned());
+        let credential = OpenCredential::open("peer")
+            .at(base.clone())
+            .perform(&CredentialStore::<NativeSpace>::default())
+            .await?;
+        let peer = Peer::new(credential.clone())
+            .at(Location::new(base.clone(), "peer"))
+            .with(Storage::<NativeSpace>::default().owned_by(test_system().await.did()))
+            .space(test_state(&credential.did()))
+            .grant(test_grant().await)
+            .base(base)
+            .await?;
+        let session = peer.session(b"test").space(peer.state());
+        let session = session.allow(Subject::any()).await?;
+        let repo = peer.space("moved").open().perform(&session).await?;
+        Ok(Self {
+            repo,
+            session,
+            _root: root,
+        })
+    }
+
+    async fn branch(&self, name: &str) -> Result<Branch> {
+        Ok(self.repo.branch(name).open().perform(&self.session).await?)
+    }
+
+    /// `name`, a device of its own, at what tonk wrote before the last pet.
+    async fn device(&self, name: &str) -> Result<Branch> {
+        let held = self.branch(BEFORE).await?;
+        let device = self.branch(name).await?;
+        let head = held.revision().context("a head")?;
+        device.reset(head).perform(&self.session).await?;
+        Ok(device)
+    }
+
+    async fn migrate(&self, branch: &Branch, library: &[&str]) -> Result<Option<Report>> {
+        let (report, _) = self.install(branch, library, &[]).await?;
+        Ok(report)
+    }
+
+    /// [`migrate`], and the version of each library's commit.
+    async fn install(
+        &self,
+        branch: &Branch,
+        library: &[&str],
+        withdraw: &[Fact],
+    ) -> Result<(Option<Report>, Vec<Version>)> {
+        let analyzer = fresh()?;
+        let versions = Mutex::new(Vec::new());
+        let record = |source: &str, version: &Version| {
+            versions.lock().expect("no panic").push(*version);
+            vec![Instruction::Assert(
+                installed(source, version),
+                Cardinality::One,
+            )]
+        };
+        let libraries = libraries(library);
+        let install = Install {
+            libraries: &libraries,
+            withdraw,
+            record: &record,
+        };
+        let report = migrate(branch, &install, &analyzer, &self.session).await?;
+        branch.refresh(&self.session).await?;
+        Ok((report, versions.into_inner()?))
+    }
+
+    /// What the commit at `version` asserted.
+    async fn asserted(&self, branch: &Branch, version: &Version) -> Result<Vec<Fact>> {
+        let history = branch.history(&self.session);
+        let records = history.select(*version);
+        let records: Vec<_> = records.try_collect().await?;
+        let asserted = records.iter().filter(|(_, record)| record.is_assertion());
+        Ok(asserted
+            .map(|(_, record)| {
+                let claim = record.claim();
+                Fact {
+                    the: claim.the.clone(),
+                    of: claim.of.clone(),
+                    is: claim.is.clone(),
+                }
+            })
+            .collect())
+    }
+
+    /// The next upgrade, as tonk does it: what the install at each of
+    /// `versions` asserted is taken back, and `library` is put in.
+    async fn upgrade(&self, branch: &Branch, versions: &[Version], library: &[&str]) -> Result<()> {
+        let mut transaction = branch.transaction();
+        for version in versions {
+            for fact in self.asserted(branch, version).await? {
+                transaction = transaction.retract(Said(fact));
+            }
+        }
+        let batch = transaction.commit().perform(&self.session).await?;
+        batch.publish().perform(&self.session).await?;
+        branch.refresh(&self.session).await?;
+        let changed = changed(branch, &self.session).await?;
+        for text in library {
+            self.says(branch, text).await?;
+            let installed = branch.revision().context("a head")?.version();
+            let stored = self.asserted(branch, &installed).await?;
+            let mut transaction = branch.transaction();
+            for fact in beside(&stored, &changed) {
+                transaction = transaction.retract(Said(fact.clone()));
+            }
+            let batch = transaction.commit().perform(&self.session).await?;
+            batch.publish().perform(&self.session).await?;
+            branch.refresh(&self.session).await?;
+        }
+        Ok(())
+    }
+
+    async fn pull(&self, branch: &Branch, from: &Branch) -> Result<()> {
+        let pull = branch.pull(Download::MinimalRanges).from(from);
+        pull.perform(&self.session).await?;
+        branch.refresh(&self.session).await?;
+        Ok(())
+    }
+
+    /// Applies `text`, or gives its rows. Every name in it is the branch's.
+    async fn says(&self, branch: &Branch, text: &str) -> Result<Vec<String>> {
+        let mut analyzer = fresh()?;
+        let checked = check_on(&analyzer, branch, text, &self.session).await?;
+        if let Some(refused) = checked.refusals().next() {
+            anyhow::bail!("{text}: {}", refused.message);
+        }
+        if !text.starts_with("(select") {
+            apply(&mut analyzer, branch, &checked, &self.session).await?;
+            branch.refresh(&self.session).await?;
+            return Ok(Vec::new());
+        }
+        let mut rows = Vec::new();
+        for form in answer(branch, &checked, &self.session).await.forms {
+            rows.extend(form.answered?.iter().map(ToString::to_string));
+        }
+        rows.sort();
+        Ok(rows)
+    }
+
+    async fn facts(&self, branch: &Branch, the: &str) -> Result<BTreeSet<String>> {
+        let facts = Selector::new().the(the.parse()?);
+        let facts = branch.claims().select(facts).to_owned();
+        let facts: Vec<Fact> = facts.perform(&self.session).await?.try_collect().await?;
+        let facts = facts
+            .iter()
+            .map(|fact| format!("{} {:?}", fact.of, fact.is));
+        Ok(facts.collect())
+    }
+}
+
+fn names(changed: &[Changed]) -> BTreeSet<&str> {
+    changed.iter().map(|view| view.name.as_str()).collect()
+}
+
+fn libraries<'a>(library: &[&'a str]) -> Vec<Library<'a>> {
+    let sources = ["/one", "/two", "/three", "/four", "/five"].into_iter();
+    let library = sources.zip(library);
+    library
+        .map(|(source, text)| Library { source, text })
+        .collect()
+}
+
+/// What records the install of `source`.
+fn installed(source: &str, version: &Version) -> Fact {
+    Fact {
+        the: "test.seed/version".parse().expect("a relation"),
+        of: format!("seed:{source}").parse().expect("an entity"),
+        is: Value::String(format!("{version:?}")),
+    }
+}
+
+/// A fact as it is stored, a definition's too.
+struct Said(Fact);
+
+impl Statement for Said {
+    fn assert(self, update: &mut impl Update) {
+        let Fact { the, of, is } = self.0;
+        update.record(the, of, is, Cardinality::Many);
+    }
+
+    fn retract(self, update: &mut impl Update) {
+        let Fact { the, of, is } = self.0;
+        update.unrecord(the, of, is);
+    }
+}
+
+fn kept(report: &Report) -> Vec<(&Origin, &Kept)> {
+    let entries = report.entries.iter();
+    entries
+        .filter_map(|Entry { of, became }| Some((of, became.as_ref().err()?)))
+        .collect()
+}
+
+#[tokio::test]
+async fn it_brings_a_whole_space_over() -> Result<()> {
+    let garden = Garden::open().await?;
+    let main = garden.branch("main").await?;
+    let report = garden.migrate(&main, LIBRARY).await?.context("a report")?;
+
+    assert_eq!(report.entries.len(), 19, "{:?}", report.entries);
+    assert_eq!(
+        kept(&report),
+        [
+            (
+                &Origin::View(PET.into(), "wide".into()),
+                &Kept::NoCounterpart {
+                    said: "a style that a value writes, `--w: {name};`".into()
+                }
+            ),
+            (
+                &Origin::Cell("id:note/2".into()),
+                &Kept::NoCounterpart {
+                    said: "a cell that writes, `pet!`, which was never run".into()
+                }
+            ),
+        ]
+    );
+    // The branch says it too, for whoever was not here.
+    let said = garden.facts(&main, "xyz.tonk.migration/kept").await?;
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(report.migrated.set_aside.len(), 0);
+
+    // A person's facts, by names that the space holds.
+    for (asked, rows) in [
+        (
+            "(select (?p :pets/pet ?r))",
+            &[
+                r#"(p:1 :pets/pet {:age 3 :name "Ann"})"#,
+                r#"(p:2 :pets/pet {:name "Bob"})"#,
+                r#"(p:3 :pets/pet {:name "Cat"})"#,
+            ][..],
+        ),
+        (
+            "(select (?b :pets/bowl ?r))",
+            &[
+                r#"(b:1 :pets/bowl {:food "fish" :meals 2 :owner p:1})"#,
+                r#"(b:2 :pets/bowl {:food "hay" :meals 5 :owner p:2})"#,
+            ],
+        ),
+        // By a rule that reads no command, which Dialog moved.
+        ("(select (?p :pet/mood ?m))", &[r#"(p:1 :pet/mood "glad")"#]),
+    ] {
+        assert_eq!(garden.says(&main, asked).await?, rows, "{asked}");
+    }
+
+    // The command runs its rule, once.
+    garden
+        .says(&main, r#"(:pets/feed! {:bowl b:2 :food "fish"})"#)
+        .await?;
+    let fed = garden.says(&main, "(select (b:2 :pets/bowl ?r))").await?;
+    assert_eq!(
+        fed,
+        [r#"(b:2 :pets/bowl {:food "fish" :meals 6 :owner p:2})"#]
+    );
+    let glad = garden.says(&main, "(select (?p :pet/mood ?m))").await?;
+    assert_eq!(
+        glad,
+        [r#"(p:1 :pet/mood "glad")"#, r#"(p:2 :pet/mood "glad")"#]
+    );
+
+    let cells = garden
+        .facts(&main, "xyz.tonk.notebook.block/source")
+        .await?;
+    let cell = cells.iter().find(|cell| cell.starts_with("id:note/1"));
+    let cell = cell.context("the cell")?;
+    assert!(
+        cell.contains("```dialog\\n(select (?p :pets/pet {:name ?n}))"),
+        "{cell}"
+    );
+    assert!(
+        cell.contains("```clojure\\n(select (?p :pets/pet _))"),
+        "{cell}"
+    );
+    Ok(())
+}
+
+/// A space that Dialog alone has moved, by a build of tonk that ran only
+/// that, comes to what one that nobody opened comes to (#2514).
+#[tokio::test]
+async fn it_converts_what_dialog_moved_alone() -> Result<()> {
+    let garden = Garden::open().await?;
+    let whole = garden.branch("main").await?;
+    let moved = garden.branch("moved").await?;
+    let head = whole.revision().context("a head")?;
+    moved.reset(head).perform(&garden.session).await?;
+    let rules = moved.migrate().perform(&garden.session).await?.rules;
+    moved.refresh(&garden.session).await?;
+    assert!(rules.reinstalled.len() > 5, "{:?}", rules.reinstalled);
+    // Opened again, as after a crash.
+    let moved = garden.branch("moved").await?;
+    assert!(!moved.needs_migration(&garden.session).await?);
+
+    let direct = garden.migrate(&whole, LIBRARY).await?.context("a report")?;
+    let after = garden.migrate(&moved, LIBRARY).await?.context("a report")?;
+    let converted = |report: &Report| -> BTreeSet<String> {
+        let entries = report.entries.iter();
+        let done = entries.filter(|entry| entry.became.is_ok());
+        done.map(|entry| entry.of.to_string()).collect()
+    };
+    // A rule is called what Dialog moved it to, and stands for itself in the
+    // answers below.
+    let named = |of: BTreeSet<String>| -> BTreeSet<String> {
+        of.into_iter().filter(|of| !of.contains("rule:")).collect()
+    };
+    assert_eq!(named(converted(&after)), named(converted(&direct)));
+    assert_eq!(kept(&after).len(), kept(&direct).len());
+    // The rules of each: a rule's identity is what it says.
+    assert_eq!(
+        garden.facts(&moved, "dialog.rule/derives").await?,
+        garden.facts(&whole, "dialog.rule/derives").await?
+    );
+    for read in [
+        "(select (?p :pets/pet ?pet))",
+        "(select (?k :shortcut/command ?c))",
+        "(select (?k :feeder/letter ?l))",
+        "(select (?this :app/label ?label))",
+    ] {
+        assert_eq!(
+            garden.says(&moved, read).await?,
+            garden.says(&whole, read).await?,
+            "{read}"
+        );
+    }
+    let head = moved.revision();
+    assert_eq!(garden.migrate(&moved, LIBRARY).await?.map(drop), None);
+    assert_eq!(moved.revision(), head);
+
+    // Brought together, neither writes again, and each thing is there once.
+    garden.pull(&whole, &moved).await?;
+    let rules = garden.facts(&whole, "dialog.rule/derives").await?;
+    assert_eq!(rules, garden.facts(&moved, "dialog.rule/derives").await?);
+    assert_eq!(garden.migrate(&whole, LIBRARY).await?.map(drop), None);
+    Ok(())
+}
+
+/// A device that Dialog alone moved brings tonk's earlier library back to one
+/// that is converted: the next opening withdraws it.
+#[tokio::test]
+async fn it_withdraws_the_earlier_library_brought_back() -> Result<()> {
+    let garden = Garden::open().await?;
+    let done = garden.device("done").await?;
+    let other = garden.device("other").await?;
+    // As a rule of tonk's own: it names what has another name in 0.6.
+    let library = [
+        LIBRARY,
+        &["(concept :r/status :the xyz.tonk.replica/status :as entity)
+           (concept :r/seeding :the xyz.tonk.replica/seeding :as boolean)
+           (rule (deduce (?r :r/seeding true)) (?r :r/status tonk:blank))"],
+    ]
+    .concat();
+    let library = &library[..];
+    let first = garden.migrate(&done, library).await?.context("a report")?;
+    let rules = garden.facts(&done, "dialog.rule/derives").await?;
+    other.migrate().perform(&garden.session).await?;
+    other.refresh(&garden.session).await?;
+    garden.pull(&done, &other).await?;
+    assert!(garden.facts(&done, "dialog.rule/derives").await?.len() > rules.len());
+    let next = garden.migrate(&done, library).await?.context("a report")?;
+    // The new library's rules are none to convert.
+    assert_eq!(kept(&next), kept(&first));
+    assert_eq!(garden.facts(&done, "dialog.rule/derives").await?, rules);
+    assert_eq!(garden.migrate(&done, library).await?.map(drop), None);
+    Ok(())
+}
+
+/// A rule of a person's own that says what one of tonk's earlier library does,
+/// of a relation of theirs, stays as tonk's is withdrawn. One that says the
+/// same of the same relation is that rule, stored once.
+#[tokio::test]
+async fn it_withdraws_no_rule_that_only_looks_like_the_librarys() -> Result<()> {
+    let garden = Garden::open().await?;
+    let main = garden.branch("main").await?;
+    main.migrate().perform(&garden.session).await?;
+    main.refresh(&garden.session).await?;
+    garden
+        .says(
+            &main,
+            "(concept :ms/name :the xyz.tonk.membership/name :as text)
+             (concept :ms/role :the xyz.tonk.membership/role :as entity)
+             (concept :ms/member :the xyz.tonk.membership/member :as entity)
+             (concept :mine/name :the app.mine/name :as text)
+             (rule (deduce (?who :mine/name* ?name))
+               (?m :ms/name ?name) (?m :ms/role _) (?m :ms/member ?who))",
+        )
+        .await?;
+    let (mine, theirs) = ("on:app.mine/name", "on:xyz.tonk.member.account/name");
+    let concluded = async |of: &str| -> Result<bool> {
+        let rules = garden.facts(&main, "dialog.rule/derives").await?;
+        Ok(rules.iter().any(|rule| rule.contains(&format!("({of})"))))
+    };
+    assert!(concluded(mine).await? && concluded(theirs).await?);
+    garden.migrate(&main, LIBRARY).await?.context("a report")?;
+    assert!(concluded(mine).await? && !concluded(theirs).await?);
+    Ok(())
+}
+
+/// A rule of tonk's library in the words of a release before those whose
+/// addresses are known is withdrawn as the library's own is. Left to Dialog, it
+/// would be the library's rule again, for the next run to find.
+#[tokio::test]
+async fn it_withdraws_a_rule_of_an_earlier_library() -> Result<()> {
+    let garden = Garden::of(EARLIER).await?;
+    let main = garden.branch("main").await?;
+    let invites = async || -> Result<bool> {
+        let rules = garden.facts(&main, "dialog.rule/derives").await?;
+        Ok(rules
+            .iter()
+            .any(|rule| rule.contains("xyz.tonk.agent-invite/link")))
+    };
+    // Dialog alone keeps it running.
+    let alone = garden.branch("alone").await?;
+    let head = main.revision().context("a head")?;
+    alone.reset(head).perform(&garden.session).await?;
+    let moved = alone.migrate().perform(&garden.session).await?.rules;
+    let rule: Entity = "rule:AKq4hrQevzKNaQqRREh6UhN56RDsSiuC6MLwpioUYEaN".parse()?;
+    assert!(moved.reinstalled.iter().any(|(from, _)| *from == rule));
+
+    let report = garden.migrate(&main, LIBRARY).await?.context("a report")?;
+    assert!(!invites().await?);
+    assert_eq!(kept(&report), []);
+    Ok(())
+}
+
+/// One run is all: the next writes nothing, on each space there is here.
+#[tokio::test]
+async fn it_writes_nothing_the_second_time() -> Result<()> {
+    for (name, packed) in [("garden", GARDEN), ("ranked", RANKED), ("earlier", EARLIER)] {
+        let garden = Garden::of(packed).await?;
+        let main = garden.branch("main").await?;
+        garden.migrate(&main, LIBRARY).await?.context("a report")?;
+        let head = main.revision();
+        let again = garden.migrate(&main, LIBRARY).await?;
+        assert!(again.is_none(), "{name}: {again:?}");
+        assert_eq!(main.revision(), head, "{name}");
+    }
+    Ok(())
+}
+
+/// What a view is converted without is said on the branch as well, for the
+/// person who opens the space after.
+#[tokio::test]
+async fn it_says_what_a_view_goes_without() -> Result<()> {
+    let garden = Garden::of(EARLIER).await?;
+    let main = garden.branch("main").await?;
+    garden.migrate(&main, LIBRARY).await?.context("a report")?;
+    let said = garden.facts(&main, "xyz.tonk.migration/without").await?;
+    let said: Vec<&str> = said.iter().map(String::as_str).collect();
+    assert_eq!(
+        said,
+        [r#"id:notes/page String("ui: the style written in it")"#]
+    );
+    Ok(())
+}
+
+/// A route names its page as the page is called now, whatever its address was,
+/// and the path is on the page as well: the library's, and a person's.
+#[tokio::test]
+async fn it_brings_the_routes_of_pages_over() -> Result<()> {
+    let garden = Garden::of(EARLIER).await?;
+    let main = garden.branch("main").await?;
+    let report = garden.migrate(&main, LIBRARY).await?.context("a report")?;
+    let routes = garden.facts(&main, "xyz.tonk.route/concept").await?;
+    let route = routes
+        .iter()
+        .find(|route| route.starts_with("id:route/note "));
+    let route = route.context("the route")?;
+    let called = route.split_once("Entity(").context("an entity")?.1;
+    let called = called.trim_end_matches(')');
+    // The name that the page's concept is declared by.
+    let declared = garden.facts(&main, "dialog.concept/value").await?;
+    let page = |fact: &&String| fact.starts_with(&format!("{called} "));
+    assert!(declared.iter().any(|fact| page(&fact)), "{called}");
+    assert!(called.contains("notes/page") && !called.starts_with("id:"));
+    garden
+        .says(&main, "(select (?p :notes/page ?page))")
+        .await?;
+
+    let mut routes = report
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.of, Origin::Route(_)));
+    assert!(routes.all(|entry| entry.became.is_ok()));
+    let relation = "(concept :page/path :the router.dialog/path :as any)";
+    garden.says(&main, relation).await?;
+    let paths = "(select (?page :page/path* ?path))";
+    assert_eq!(
+        garden.says(&main, paths).await?,
+        [
+            r#"(:adhoc/route :page/path* ['(text ?entity) "@" '(text ?model) "!" '(text ?view)])"#,
+            r#"(:artifact/route :page/path* ['(text ?entity) "@" '(text ?model)])"#,
+            "(:directory/route :page/path* ['(text ?model)])",
+            "(:notes/page :page/path* [:notes '(text ?entity)])",
+            "(:workspace/shell :page/path* [])",
+        ]
+    );
+    // What the notation stores for the same text is the same fact.
+    let notes = "(assert (:notes/page :page/path* '[:notes (text ?entity)]))";
+    garden.says(&main, &format!("{relation} {notes}")).await?;
+    assert_eq!(garden.says(&main, paths).await?.len(), 5);
+    assert_eq!(garden.migrate(&main, LIBRARY).await?.map(drop), None);
+    Ok(())
+}
+
+/// A space that 0.6 made holds nothing to convert, and nothing is written.
+#[tokio::test]
+async fn it_leaves_a_space_of_its_own_release_alone() -> Result<()> {
+    let garden = Garden::open().await?;
+    let new = garden.branch("new").await?;
+    garden.says(&new, LIBRARY[0]).await?;
+    garden
+        .says(&new, r#"(assert (g:1 :app/title "Garden"))"#)
+        .await?;
+    let head = new.revision();
+    assert!(head.is_some());
+    assert_eq!(garden.migrate(&new, LIBRARY).await?.map(drop), None);
+    assert_eq!(new.revision(), head);
+    Ok(())
+}
+
+/// What names a command or a concept as a value names what it is called now:
+/// a fact, a rule, and the words that say the command.
+#[tokio::test]
+async fn it_brings_over_what_names_a_definition() -> Result<()> {
+    let garden = Garden::open().await?;
+    let main = garden.branch("main").await?;
+    let words = garden.facts(&main, WORDS).await?;
+    assert!(words.iter().any(|word| word.starts_with(FEED)), "{words:?}");
+    garden.migrate(&main, LIBRARY).await?.context("a report")?;
+    assert_eq!(
+        garden
+            .says(&main, "(select (?k :shortcut/command ?c))")
+            .await?,
+        [
+            "(k:1 :shortcut/command :xyz.pets/feed)",
+            "(k:2 :shortcut/command :xyz.pets/pet)",
+        ]
+    );
+    let feeder = garden
+        .says(&main, "(select (?k :feeder/letter ?l))")
+        .await?;
+    assert_eq!(feeder, [r#"(k:1 :feeder/letter "f")"#]);
+    // One that is made now is found by the rule as well.
+    garden
+        .says(
+            &main,
+            r#"(assert (k:3 :shortcut/key "g")) (assert (k:3 :shortcut/command :xyz.pets/feed))"#,
+        )
+        .await?;
+    let feeder = garden
+        .says(&main, "(select (k:3 :feeder/letter ?l))")
+        .await?;
+    assert_eq!(feeder, [r#"(k:3 :feeder/letter "g")"#]);
+    let words = garden.facts(&main, WORDS).await?;
+    let said = |of: &str| words.iter().filter(|word| word.starts_with(of)).count();
+    assert_eq!((said(FEED), said("xyz.pets/feed: ")), (0, 2), "{words:?}");
+    Ok(())
+}
+
+/// A person's change to one of tonk's own views is drawn and tonk's is not,
+/// and where theirs is refused tonk's is.
+#[tokio::test]
+async fn it_keeps_a_persons_change_of_a_view_of_tonk() -> Result<()> {
+    let garden = Garden::open().await?;
+    let views = "(select (?r :syntax `(view/html (_ :member-view/ui _) ... _)))";
+    let member = Origin::View("tonk:member".into(), "ui".into());
+
+    let main = garden.branch("main").await?;
+    let report = garden.migrate(&main, LIBRARY).await?.context("a report")?;
+    let changed = report.entries.iter().find(|entry| entry.of == member);
+    assert_eq!(changed.context("the view")?.became, Ok(Vec::new()));
+    let drawn = garden.says(&main, views).await?;
+    let [drawn] = &drawn[..] else {
+        anyhow::bail!("one view of a member: {drawn:?}");
+    };
+    assert!(drawn.contains("mine"), "{drawn}");
+
+    let refusing = garden.device("refusing").await?;
+    // Without the concept that their text reads.
+    let report = garden.migrate(&refusing, &LIBRARY[..3]).await?;
+    let report = report.context("a report")?;
+    let refused = kept(&report).into_iter().find(|(of, _)| **of == member);
+    let (_, refused) = refused.context("the view is kept")?;
+    assert!(matches!(refused, Kept::Refused { .. }), "{refused:?}");
+    let drawn = garden.says(&refusing, views).await?;
+    let [drawn] = &drawn[..] else {
+        anyhow::bail!("one view of a member: {drawn:?}");
+    };
+    assert!(!drawn.contains("mine"), "{drawn}");
+    Ok(())
+}
+
+/// Two devices that convert one space apart hold one definition of each after
+/// they sync, and the same as one that converted alone.
+#[tokio::test]
+async fn it_converts_alike_on_two_devices() -> Result<()> {
+    let garden = Garden::open().await?;
+    let [a, b, alone] = [
+        garden.device("a").await?,
+        garden.device("b").await?,
+        garden.device("alone").await?,
+    ];
+    for device in [&a, &b, &alone] {
+        garden.migrate(device, LIBRARY).await?.context("a report")?;
+    }
+    garden.pull(&a, &b).await?;
+    garden.pull(&b, &a).await?;
+    for the in [
+        "dialog.rule/source",
+        "dialog.rule/derives",
+        "xyz.tonk.migration/kept",
+        "xyz.tonk.migration/converted",
+        "xyz.pets.shortcut/command",
+        WORDS,
+        "xyz.tonk.notebook.block/source",
+    ] {
+        let held = garden.facts(&alone, the).await?;
+        assert!(!held.is_empty(), "{the}");
+        assert_eq!(garden.facts(&a, the).await?, held, "{the}");
+        assert_eq!(garden.facts(&b, the).await?, held, "{the}");
+    }
+    assert!(garden.migrate(&a, LIBRARY).await?.is_none());
+    assert!(garden.migrate(&b, LIBRARY).await?.is_none());
+
+    // One that opens the space only once it is converted has nothing to do.
+    let last = garden.device("last").await?;
+    garden.pull(&last, &a).await?;
+    assert!(garden.migrate(&last, LIBRARY).await?.is_none());
+    let the = "dialog.rule/derives";
+    assert_eq!(
+        garden.facts(&last, the).await?,
+        garden.facts(&alone, the).await?
+    );
+    Ok(())
+}
+
+/// A device still on 0.5 brings a fact after the space was converted. The
+/// conversion runs again, and puts back nothing a person took away since.
+#[tokio::test]
+async fn it_leaves_what_was_changed_since() -> Result<()> {
+    let garden = Garden::open().await?;
+    let late = garden.branch("main").await?;
+    let main = garden.device("device").await?;
+    garden.migrate(&main, LIBRARY).await?.context("a report")?;
+    // Dialog moves the name of a concept that a rule left to it concludes.
+    let named = garden.facts(&main, "xyz.tonk.migration/named").await?;
+    assert_eq!(
+        named.iter().collect::<Vec<_>>(),
+        [r#"concept:GWkBJ3vauHLZyib9dkhNUyEHtSxuXyrSVqKu7MLF3Xfq String("feeling")"#]
+    );
+    let rules = garden.facts(&main, "dialog.rule/derives").await?;
+    let bowl = "(select (?r :syntax `(view/html (_ :bowl-view/ui _) ... _)))";
+    let view = garden.says(&main, bowl).await?;
+    let [view] = &view[..] else {
+        anyhow::bail!("one view of a bowl: {view:?}");
+    };
+    let view = view.split_whitespace().next().unwrap_or_default();
+    let view = view.trim_start_matches('(');
+    garden.says(&main, &format!("(uninstall {view})")).await?;
+    let without = garden.facts(&main, "dialog.rule/derives").await?;
+    assert_eq!(without.len() + 1, rules.len());
+
+    // A path that is taken away since stays away.
+    let gone = "(concept :page/path :the router.dialog/path :as any)
+                (retract (:directory/route :page/path* '[(text ?model)]))";
+    let paths = garden.facts(&main, "router.dialog/path").await?;
+    garden.says(&main, gone).await?;
+    let fewer = garden.facts(&main, "router.dialog/path").await?;
+    assert_eq!((paths.len(), fewer.len()), (4, 3), "{paths:?}");
+
+    garden.pull(&main, &late).await?;
+    let again = garden.migrate(&main, LIBRARY).await?;
+    assert_eq!(garden.facts(&main, "router.dialog/path").await?, fewer);
+    // The cell that was converted is none of 0.5 any more.
+    assert_eq!(again.context("a report")?.entries.len(), 13);
+    assert_eq!(garden.facts(&main, "dialog.rule/derives").await?, without);
+    let kept = garden.facts(&main, "xyz.tonk.migration/kept").await?;
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    let pets = garden.says(&main, "(select (p:3 :pets/pet ?r))").await?;
+    assert_eq!(pets, [r#"(p:3 :pets/pet {:name "Cat"})"#]);
+    Ok(())
+}
+
+/// A text that the check refuses beside the new library is set aside alone,
+/// with what rests on it.
+#[tokio::test]
+async fn it_sets_aside_what_the_library_leaves_no_room_for() -> Result<()> {
+    let garden = Garden::open().await?;
+    let main = garden.branch("main").await?;
+    let library = ["(concept :bowl/food :the app.other/food :as text)"];
+    let report = garden.migrate(&main, &library).await?.context("a report")?;
+    let refused: Vec<_> = kept(&report)
+        .into_iter()
+        .filter(|(_, kept)| matches!(kept, Kept::Refused { .. }))
+        .map(|(of, _)| of)
+        .collect();
+    assert!(
+        refused.contains(&&Origin::Concept(BOWL.into())),
+        "{refused:?}"
+    );
+    assert!(
+        !refused.contains(&&Origin::Concept(PET.into())),
+        "{refused:?}"
+    );
+    let pets = garden.says(&main, "(select (p:1 :pets/pet ?r))").await?;
+    assert_eq!(pets, [r#"(p:1 :pets/pet {:age 3 :name "Ann"})"#]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn it_writes_nothing_where_the_library_is_refused() -> Result<()> {
+    let garden = Garden::open().await?;
+    let main = garden.branch("main").await?;
+    let head = main.revision();
+    let analyzer = fresh()?;
+    let install = Install {
+        libraries: &libraries(&["(rule"]),
+        withdraw: &[],
+        record: &|_: &str, _: &Version| Vec::new(),
+    };
+    let refused = migrate(&main, &install, &analyzer, &garden.session).await;
+    assert!(
+        matches!(refused, Err(MigrationError::Library(_))),
+        "{refused:?}"
+    );
+    main.refresh(&garden.session).await?;
+    assert_eq!(main.revision(), head);
+    assert!(main.needs_migration(&garden.session).await?);
+    Ok(())
+}
+
+/// What 0.5 answered of each concept of `RANKED`.
+const RANKED_ROWS: &[(&str, &[&str])] = &[
+    ("ranked/box", &[r#"(b:1 :ranked/box {:label "A"})"#]),
+    (
+        "ranked/thing",
+        &[
+            r#"(t:1 :ranked/thing {:best 9 :name "One"})"#,
+            r#"(t:2 :ranked/thing {:best 3 :name "Two"})"#,
+        ],
+    ),
+    (
+        "ranked/offer",
+        &[
+            "(o:1 :ranked/offer {:bid 4 :price 2.5})",
+            "(o:2 :ranked/offer {:price 7.5})",
+        ],
+    ),
+    (
+        "ranked/task",
+        &[
+            r#"(k:1 :ranked/task {:state case:open :title "Sweep"})"#,
+            // 0.5 took a value that the list does not have.
+            r#"(k:2 :ranked/task {:state case:waiting :title "Cook"})"#,
+        ],
+    ),
+    ("ranked/size", &[r#"(s:1 :ranked/size {:size "large"})"#]),
+    (
+        "ranked/lamp",
+        &[
+            "(l:1 :ranked/lamp {:light case:broken})",
+            "(l:2 :ranked/lamp {:light case:on})",
+            "(l:3 :ranked/lamp {:light case:known})",
+        ],
+    ),
+    ("ranked/champion", &["(t:1 :ranked/champion {:of 9})"]),
+];
+
+/// A space with a `pick` of each kind goes over whole, and every concept
+/// answers what it answered on 0.5.
+#[tokio::test]
+async fn it_reads_every_pick_as_it_was_read() -> Result<()> {
+    let ranked = Garden::of(RANKED).await?;
+    let main = ranked.branch("main").await?;
+    let report = ranked.migrate(&main, &[]).await?.context("a report")?;
+    assert_eq!(kept(&report), []);
+    assert_eq!(report.migrated.set_aside.len(), 0);
+    for (concept, rows) in RANKED_ROWS {
+        let asked = format!("(select (?t :{concept} ?r))");
+        assert_eq!(ranked.says(&main, &asked).await?, *rows, "{concept}");
+    }
+    Ok(())
+}
+
+/// A save replaces the value, whatever the field picks: 0.5.0 read 5 after
+/// 9 and then 5 were saved under `pick: :max`, and `case:open` again after
+/// `case:done` under a list that says it first.
+#[tokio::test]
+async fn it_replaces_what_a_field_that_picks_holds() -> Result<()> {
+    let ranked = Garden::of(RANKED).await?;
+    let main = ranked.branch("main").await?;
+    ranked.migrate(&main, &[]).await?.context("a report")?;
+    let one = |rows: Vec<String>| rows.join(", ");
+    for (written, asked, read) in [
+        (
+            "(assert (t:1 :thing/best 5))",
+            "t:1 :ranked/thing",
+            ":best 5",
+        ),
+        (
+            "(assert (t:1 :thing/best 7))",
+            "t:1 :ranked/thing",
+            ":best 7",
+        ),
+        (
+            "(assert (o:1 :offer/price 3.5))",
+            "o:1 :ranked/offer",
+            ":price 3.5",
+        ),
+        ("(assert (o:1 :offer/bid 1))", "o:1 :ranked/offer", ":bid 1"),
+        (
+            "(assert (k:1 :task/state case:doing))",
+            "k:1 :ranked/task",
+            ":state case:doing",
+        ),
+        (
+            "(assert (k:1 :task/state case:open))",
+            "k:1 :ranked/task",
+            ":state case:open",
+        ),
+        (
+            "(:ranked/finish! {:task k:1})",
+            "k:1 :ranked/task",
+            ":state case:done",
+        ),
+        (
+            r#"(assert (s:1 :size/size "small"))"#,
+            "s:1 :ranked/size",
+            r#":size "small""#,
+        ),
+        // Rules conclude this one, and the list says which of them holds.
+        (
+            "(assert (l:1 :lamp/broken false))",
+            "l:1 :ranked/lamp",
+            ":light case:on",
+        ),
+    ] {
+        ranked.says(&main, written).await?;
+        let rows = one(ranked
+            .says(&main, &format!("(select ({asked} ?r))"))
+            .await?);
+        assert!(rows.contains(read), "{written}: {rows}");
+    }
+    // The rule that reads the best score reads the one that is held now.
+    let champions = "(select (?t :ranked/champion ?r))";
+    assert_eq!(ranked.says(&main, champions).await?, Vec::<String>::new());
+    Ok(())
+}
+
+/// A command whose rule asks for one best score: the greatest is picked, and
+/// then asked whether it is that one.
+#[tokio::test]
+async fn it_asks_of_what_was_picked() -> Result<()> {
+    let ranked = Garden::of(RANKED).await?;
+    let main = ranked.branch("main").await?;
+    ranked.migrate(&main, &[]).await?.context("a report")?;
+    let cheered = "(select (?t :cheered/cheered ?r))";
+    ranked.says(&main, "(assert (t:2 :thing/best* 9))").await?;
+    ranked.says(&main, "(assert (t:2 :thing/best* 11))").await?;
+    ranked.says(&main, "(:ranked/cheer! {:thing t:2})").await?;
+    assert_eq!(ranked.says(&main, cheered).await?, Vec::<String>::new());
+    // The greatest, though another was written after it.
+    ranked.says(&main, "(assert (t:1 :thing/best* 4))").await?;
+    ranked.says(&main, "(:ranked/cheer! {:thing t:1})").await?;
+    assert_eq!(
+        ranked.says(&main, cheered).await?,
+        ["(t:1 :cheered/cheered true)"]
+    );
+    Ok(())
+}
+
+/// What two devices save apart are two values, and there the field picks:
+/// the greatest and the least, whichever was written last.
+#[tokio::test]
+async fn it_picks_among_what_two_devices_saved() -> Result<()> {
+    let ranked = Garden::of(RANKED).await?;
+    let main = ranked.branch("main").await?;
+    ranked.migrate(&main, &[]).await?.context("a report")?;
+    let other = ranked.branch("other").await?;
+    let head = main.revision().context("a head")?;
+    other.reset(head).perform(&ranked.session).await?;
+
+    ranked.says(&main, "(assert (t:2 :thing/best 9))").await?;
+    ranked
+        .says(&main, "(assert (o:1 :offer/price 1.5))")
+        .await?;
+    ranked.says(&main, "(assert (o:1 :offer/bid 8))").await?;
+    // More was committed here, so what is here is what is written last.
+    for best in [6, 5, 4] {
+        ranked
+            .says(&other, &format!("(assert (t:2 :thing/best {best}))"))
+            .await?;
+        ranked
+            .says(&other, &format!("(assert (o:1 :offer/price {best}.5))"))
+            .await?;
+        ranked
+            .says(&other, &format!("(assert (o:1 :offer/bid {best}))"))
+            .await?;
+    }
+    ranked.pull(&main, &other).await?;
+    ranked.pull(&other, &main).await?;
+    for branch in [&main, &other] {
+        for (asked, rows) in [
+            (
+                "(select (t:2 :thing/best* ?b))",
+                &["(t:2 :thing/best* 4)", "(t:2 :thing/best* 9)"][..],
+            ),
+            ("(select (t:2 :thing/best ?b))", &["(t:2 :thing/best 4)"]),
+            (
+                "(select (t:2 :ranked/thing ?r))",
+                &[r#"(t:2 :ranked/thing {:best 9 :name "Two"})"#],
+            ),
+            (
+                "(select (o:1 :ranked/offer ?r))",
+                &["(o:1 :ranked/offer {:bid 8 :price 1.5})"],
+            ),
+            (
+                "(select (t:2 :ranked/champion ?r))",
+                &["(t:2 :ranked/champion {:of 9})"],
+            ),
+        ] {
+            assert_eq!(ranked.says(branch, asked).await?, rows, "{asked}");
+        }
+    }
+    Ok(())
+}
+
+/// What a page of the space reads: every definition, and a person's facts.
+const RELATIONS: &[&str] = &[
+    "dialog.concept/value",
+    "dialog.rule/source",
+    "dialog.rule/derives",
+    "dialog.rule/on",
+    "router.dialog/path",
+    "xyz.pets.pet/name",
+    "xyz.pets.shortcut/command",
+    "xyz.tonk.migration/converted",
+    "xyz.tonk.migration/changed",
+    "xyz.tonk.migration/kept",
+    "xyz.tonk.notebook.block/source",
+];
+
+/// Tonk's next upgrade takes back what each install asserted. A person's
+/// things are in none of them, so all of theirs stands after it.
+#[tokio::test]
+async fn it_leaves_a_persons_things_to_the_next_upgrade() -> Result<()> {
+    for space in [GARDEN, EARLIER] {
+        let garden = Garden::of(space).await?;
+        let main = garden.branch("main").await?;
+        let (report, versions) = garden.install(&main, LIBRARY, &[]).await?;
+        assert!(report.is_some());
+        assert_eq!(versions.len(), LIBRARY.len());
+        let recorded = garden.facts(&main, "test.seed/version").await?;
+        assert_eq!(recorded.len(), LIBRARY.len());
+
+        let mut before = Vec::new();
+        for the in RELATIONS {
+            before.push(garden.facts(&main, the).await?);
+        }
+        let mine = changed(&main, &garden.session).await?;
+        assert_eq!(names(&mine).contains("member-view/ui"), space == GARDEN);
+        garden.upgrade(&main, &versions, LIBRARY).await?;
+        for (the, mut before) in RELATIONS.iter().zip(before) {
+            if *the == "router.dialog/path" {
+                // The routes of the old library went into the commits of this
+                // one, which states its own from here on.
+                let all = before.len();
+                before.retain(|path| path.starts_with("notes/page: "));
+                assert_eq!(
+                    (all, before.len()),
+                    if space == GARDEN { (4, 0) } else { (5, 1) }
+                );
+            }
+            assert_eq!(garden.facts(&main, the).await?, before, "{the}");
+        }
+        assert!(!needed(&main, &garden.session).await?);
+
+        // One that has no more of the library takes the library's alone.
+        let garden = Garden::of(space).await?;
+        let main = garden.branch("main").await?;
+        let (_, versions) = garden.install(&main, LIBRARY, &[]).await?;
+        let mut own = BTreeSet::new();
+        for version in &versions {
+            for fact in garden.asserted(&main, version).await? {
+                own.insert(format!("{} {:?}", fact.of, fact.is));
+            }
+        }
+        let sources = garden.facts(&main, "dialog.rule/source").await?;
+        garden.upgrade(&main, &versions, &[]).await?;
+        let left = garden.facts(&main, "dialog.rule/source").await?;
+        let expected: BTreeSet<String> = sources.difference(&own).cloned().collect();
+        assert!(!left.is_empty() && left.len() < sources.len());
+        assert_eq!(left, expected);
+    }
+    Ok(())
+}
+
+/// A program that stops between the commits has written nothing: the next run
+/// does all of it.
+#[tokio::test]
+async fn it_writes_nothing_where_it_stops_in_between() -> Result<()> {
+    let garden = Garden::open().await?;
+    let whole = garden.device("whole").await?;
+    let main = garden.device("stopped").await?;
+    let head = main.revision();
+    let (analyzer, libraries) = (fresh()?, libraries(LIBRARY));
+    for stop in ["/one", "/four"] {
+        let install = Install {
+            libraries: &libraries,
+            withdraw: &[],
+            record: &|source: &str, _: &Version| {
+                assert_ne!(source, stop, "stopped");
+                Vec::new()
+            },
+        };
+        let run = migrate(&main, &install, &analyzer, &garden.session);
+        assert!(AssertUnwindSafe(run).catch_unwind().await.is_err());
+        // As a program that is started again reads it.
+        let again = garden.branch("stopped").await?;
+        again.refresh(&garden.session).await?;
+        assert_eq!(again.revision(), head);
+        assert!(needed(&again, &garden.session).await?);
+        assert!(
+            garden
+                .facts(&again, "xyz.tonk.migration/ran")
+                .await?
+                .is_empty()
+        );
+    }
+    let main = garden.branch("stopped").await?;
+    garden.migrate(&main, LIBRARY).await?.context("a report")?;
+    garden.migrate(&whole, LIBRARY).await?.context("a report")?;
+    for the in RELATIONS {
+        let held = garden.facts(&whole, the).await?;
+        assert_eq!(garden.facts(&main, the).await?, held, "{the}");
+    }
+    Ok(())
+}
+
+/// What the old library stated and the new one does too is in the commit of
+/// the new one, where the old install is given. One that is run again puts in
+/// no library, and records none.
+#[tokio::test]
+async fn it_puts_in_the_library_whole_and_once() -> Result<()> {
+    let garden = Garden::open().await?;
+    let shared = r#"(concept :app/title :the app.garden/title :as text)
+                    (assert (tonk:garden :app/title "Garden"))"#;
+    let fact = Fact {
+        the: "app.garden/title".parse()?,
+        of: "tonk:garden".parse()?,
+        is: Value::String("Garden".into()),
+    };
+    // A definition is read again when another device brings something late.
+    let names = Selector::new().the("db.name/value".parse()?);
+    for (withdrawn, holds) in [(false, false), (true, true)] {
+        let main = garden.device(if withdrawn { "a" } else { "b" }).await?;
+        let begun = main.migration().perform(&garden.session).await?;
+        let begun = begun.context("a migration")?.batch.transaction();
+        let begun = begun.assert(Said(fact.clone())).commit();
+        let begun = begun.perform(&garden.session).await?;
+        begun.migrate().perform(&garden.session).await?;
+        main.refresh(&garden.session).await?;
+        assert!(needed(&main, &garden.session).await?);
+
+        let mut withdraw = vec![fact.clone()];
+        let read = main.claims().select(names.clone()).to_owned();
+        let read: Vec<Fact> = read.perform(&garden.session).await?.try_collect().await?;
+        withdraw.extend(read.iter().cloned());
+        let withdraw = if withdrawn { &withdraw[..] } else { &[] };
+        let (_, versions) = garden.install(&main, &[shared], withdraw).await?;
+        let [version] = &versions[..] else {
+            anyhow::bail!("one install: {versions:?}");
+        };
+        let asserted = garden.asserted(&main, version).await?;
+        assert_eq!(asserted.contains(&fact), holds);
+        assert_eq!(garden.facts(&main, "app.garden/title").await?.len(), 1);
+        assert_eq!(
+            garden.facts(&main, "db.name/value").await?.len(),
+            read.len()
+        );
+    }
+
+    let main = garden.branch("main").await?;
+    let late = garden.device("late").await?;
+    garden.install(&late, LIBRARY, &[]).await?;
+    garden.pull(&late, &main).await?;
+    let (report, versions) = garden.install(&late, LIBRARY, &[]).await?;
+    assert!(report.is_some());
+    assert!(versions.is_empty(), "{versions:?}");
+    assert_eq!(garden.facts(&late, "test.seed/version").await?.len(), 4);
+    Ok(())
+}
+
+/// A person's change of one of tonk's views that comes once the space is
+/// converted is drawn in the place of the library's, which was put in before.
+#[tokio::test]
+async fn it_draws_a_change_that_comes_late() -> Result<()> {
+    let garden = Garden::open().await?;
+    let main = garden.branch("main").await?;
+    let late = garden.device("late").await?;
+    let view = Selector::new()
+        .the("xyz.tonk.view/ui".parse()?)
+        .of("tonk:member".parse()?);
+    let view = late.claims().select(view).to_owned();
+    let view: Vec<Fact> = view.perform(&garden.session).await?.try_collect().await?;
+    assert!(!view.is_empty());
+    let begun = late.migration().perform(&garden.session).await?;
+    let mut begun = begun.context("a migration")?.batch.transaction();
+    for fact in &view {
+        begun = begun.retract(Said(fact.clone()));
+    }
+    let begun = begun.commit().perform(&garden.session).await?;
+    begun.migrate().perform(&garden.session).await?;
+    late.refresh(&garden.session).await?;
+
+    garden.migrate(&late, LIBRARY).await?.context("a report")?;
+    let views = "(select (?r :syntax `(view/html (_ :member-view/ui _) ... _)))";
+    let drawn = garden.says(&late, views).await?;
+    assert!(drawn.len() == 1 && !drawn[0].contains("mine"), "{drawn:?}");
+    assert!(changed(&late, &garden.session).await?.is_empty());
+
+    let mut again = late.transaction();
+    for fact in &view {
+        again = again.assert(Said(fact.clone()));
+    }
+    let again = again.commit().perform(&garden.session).await?;
+    again.publish().perform(&garden.session).await?;
+    late.refresh(&garden.session).await?;
+    garden.pull(&late, &main).await?;
+    garden.migrate(&late, LIBRARY).await?.context("a report")?;
+    let drawn = garden.says(&late, views).await?;
+    assert!(drawn.len() == 1 && drawn[0].contains("mine"), "{drawn:?}");
+    let mine = changed(&late, &garden.session).await?;
+    assert_eq!(names(&mine), BTreeSet::from(["member-view/ui"]));
+    // The library's is drawn again once the person's is uninstalled.
+    let rule = drawn[0].split_whitespace().next().unwrap_or_default();
+    let rule = rule.trim_start_matches('(');
+    garden.says(&late, &format!("(uninstall {rule})")).await?;
+    assert!(changed(&late, &garden.session).await?.is_empty());
+    Ok(())
+}
+
+/// Tonk runs all of these in a `Send` future.
+#[tokio::test]
+async fn it_runs_in_a_send_future() -> Result<()> {
+    fn sent<F: Future + Send>(future: F) -> F {
+        future
+    }
+    let garden = Garden::open().await?;
+    let main = garden.branch("main").await?;
+    let analyzer = fresh()?;
+    let libraries = libraries(LIBRARY);
+    let install = Install {
+        libraries: &libraries,
+        withdraw: &[],
+        record: &|_: &str, _: &Version| Vec::new(),
+    };
+    assert!(sent(needed(&main, &garden.session)).await?);
+    let run = migrate(&main, &install, &analyzer, &garden.session);
+    assert!(sent(run).await?.is_some());
+    assert!(!sent(changed(&main, &garden.session)).await?.is_empty());
+    Ok(())
+}

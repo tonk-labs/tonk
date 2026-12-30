@@ -197,3 +197,9 @@ pub use dialog_reactor::*;
 
 #[cfg(any(test, feature = "helpers"))]
 pub mod helpers;
+
+/// A reactor acting as `profile`, which moves a branch an earlier release
+/// wrote with the library this worker ships.
+pub(crate) fn reactor_for(profile: dialog_credentials::SignerCredential) -> Reactor {
+    Reactor::new(profile).with_libraries(std::sync::Arc::new(router::library::Shipped))
+}

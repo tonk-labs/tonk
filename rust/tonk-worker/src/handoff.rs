@@ -307,7 +307,7 @@ mod tests {
         );
 
         let bytes = encode(exported.clone(), "predecessor", 0).expect("encode");
-        let successor = crate::Reactor::new(tonk.profile.credential().clone());
+        let successor = crate::reactor_for(tonk.profile.credential().clone());
         let restored = successor
             .import_overlays(
                 match decode(&bytes, "successor", 0) {

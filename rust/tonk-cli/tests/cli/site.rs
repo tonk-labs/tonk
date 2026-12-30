@@ -1628,43 +1628,30 @@ mod when_reopening_a_site {
     }
 }
 
-/// A space an earlier release wrote is refused by whatever reads or writes
-/// it, on the active branch and by name, and its head stays as it is.
+/// A space an earlier release wrote is moved by the first thing that reads or
+/// writes it, once, and holds what it held.
 #[dialog_common::test]
-async fn it_refuses_a_space_of_an_earlier_release_and_changes_nothing() -> anyhow::Result<()> {
-    use dialog_reactor::ReactorError;
-
+async fn it_moves_a_space_of_an_earlier_release_when_it_is_opened() -> anyhow::Result<()> {
     let test = crate::common::TestSite::new().await?;
-    let session = test.site.branch().await?;
-    session
-        .handle()
-        .rekey_storage(0)
-        .perform(&test.site.operator)
+    test.eval_inline("(assert (id:x :repo/name \"Kept\"))")
         .await?;
-    let head = session.handle().revision();
-
-    let refused = |found: Result<_, ReactorError>| match found {
-        Err(ReactorError::Upgrade { reason }) => reason == tonk_cli::site::EARLIER_RELEASE,
-        _ => false,
-    };
-    assert!(refused(test.site.branch().await));
-    let name = session.handle().name().to_owned();
-    assert!(refused(test.site.named_branch(&name).await));
-    let error = test
-        .eval_inline("(assert (id:x :repo/name \"Written\"))")
-        .await
-        .unwrap_err();
-    assert!(
-        error.to_string().contains(tonk_cli::site::EARLIER_RELEASE),
-        "{error}"
-    );
-
-    assert_eq!(session.handle().revision(), head);
+    let session = test.site.branch().await?;
+    let earlier = session.handle().rekey_storage(0);
+    earlier.perform(&test.site.operator).await?;
     assert!(
         session
             .handle()
             .needs_migration(&test.site.operator)
             .await?
     );
+
+    let moved = test.site.branch().await?;
+    assert!(!moved.handle().needs_migration(&test.site.operator).await?);
+    let head = moved.handle().revision();
+    assert_eq!(test.site.branch().await?.handle().revision(), head);
+    let rows = test
+        .eval_inline("(select ?name (id:x :repo/name ?name))")
+        .await?;
+    assert!(rows.stdout.contains("Kept"), "{}", rows.stdout);
     Ok(())
 }

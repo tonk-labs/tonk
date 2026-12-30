@@ -16,6 +16,7 @@ dialog-capability = { workspace = true }
 dialog-common = { workspace = true }
 dialog-credentials = { workspace = true }
 dialog-effects = { workspace = true }
+dialog-notation = { workspace = true, features = ["repository"] }
 dialog-peer = { workspace = true }
 tonk-lingo = { workspace = true }
 dialog-query = { workspace = true }
@@ -30,7 +31,10 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tonk-account = { workspace = true }
+tonk-document = { workspace = true }
 tonk-intent = { workspace = true }
+tonk-library = { workspace = true }
+tonk-migration = { workspace = true }
 tonk-schema = { workspace = true }
 web-time = { workspace = true }
 
@@ -51,6 +55,10 @@ tokio = { workspace = true, features = ["macros", "rt"] }
 wasm-bindgen-test = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+dialog-peer = { workspace = true, features = ["helpers"] }
+dialog-remote-ucan = { workspace = true }
+dialog-varsig = { workspace = true }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 tempfile = { workspace = true }
 
 [lints.rust]

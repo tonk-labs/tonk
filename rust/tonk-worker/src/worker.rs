@@ -1924,7 +1924,7 @@ async fn open_state(
             )
             .await?
     };
-    let reactor = crate::Reactor::new(profile.credential().clone());
+    let reactor = crate::reactor_for(profile.credential().clone());
     // Session construction reads branch reference cells, but no longer
     // walks or retains delegation content. Hydrating after a construction
     // failure cannot repair entropy, signing, or local reference errors;

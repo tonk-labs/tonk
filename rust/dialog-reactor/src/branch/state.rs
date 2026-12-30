@@ -54,6 +54,14 @@ pub struct BranchState {
     /// block — a transaction. Per branch, so commits to different branches
     /// proceed in parallel.
     transactor: tokio::sync::Mutex<()>,
+    /// Held by whoever moves this branch from an earlier release, across the
+    /// pull that comes first and the move, so that another caller waits for
+    /// both and then finds them done.
+    moving: tokio::sync::Mutex<()>,
+    /// See [`Self::trying`].
+    trying: tokio::sync::Mutex<()>,
+    /// See [`Self::hurry`].
+    hurry: tokio::sync::Notify,
     /// Whether [`BranchReference::migrate_once`] has run this branch's one
     /// migration since it was opened (to completion or to a failure). A
     /// call that found nothing to move does not set it.
@@ -105,6 +113,9 @@ impl BranchState {
             provided: std::sync::atomic::AtomicBool::new(false),
             listeners: Mutex::new(Vec::new()),
             transactor: tokio::sync::Mutex::new(()),
+            moving: tokio::sync::Mutex::new(()),
+            trying: tokio::sync::Mutex::new(()),
+            hurry: tokio::sync::Notify::new(),
             migration_claimed: std::sync::atomic::AtomicBool::new(false),
             migration_failed: std::sync::atomic::AtomicBool::new(false),
             current: std::sync::atomic::AtomicBool::new(false),
@@ -118,6 +129,11 @@ impl BranchState {
     pub fn hold_delivery(self: &Arc<Self>) -> DeliveryHold {
         self.holds.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         DeliveryHold(Arc::clone(self))
+    }
+
+    /// The lock of the branch's move. Take it before the transactor's.
+    pub(crate) fn moving(&self) -> &tokio::sync::Mutex<()> {
+        &self.moving
     }
 
     /// Mark the one migration this branch runs while open as run.
@@ -136,7 +152,7 @@ impl BranchState {
     /// gone or somebody waits for the answer: a pull that succeeded, a
     /// commit. A read does not call it, so a cause that stays is not met
     /// on every read.
-    pub(crate) fn retry_migration(&self) {
+    pub fn retry_migration(&self) {
         if self
             .migration_failed
             .swap(false, std::sync::atomic::Ordering::AcqRel)
@@ -144,6 +160,28 @@ impl BranchState {
             self.migration_claimed
                 .store(false, std::sync::atomic::Ordering::Release);
         }
+    }
+
+    /// Whether the move failed the last time it was tried.
+    pub fn migration_failed(&self) -> bool {
+        self.migration_failed
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Held by the one of those waiting for a move who tries it again, across
+    /// its tries and the time between them.
+    pub async fn trying(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.trying.lock().await
+    }
+
+    /// Have whoever waits between two tries of the move try now.
+    pub fn hurry(&self) {
+        self.hurry.notify_waiters();
+    }
+
+    /// Wait until [`hurry`](Self::hurry) is called.
+    pub async fn hurried(&self) {
+        self.hurry.notified().await;
     }
 
     /// Keep the answer that the branch holds nothing of an earlier release.

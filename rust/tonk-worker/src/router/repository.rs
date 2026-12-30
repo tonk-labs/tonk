@@ -4101,25 +4101,7 @@ impl ProfileLibraryCache {
     }
 }
 
-/// The seed a space is running: both halves, joined on the seed entity.
-///
-/// `seed/available` carries identity and source; `seed/installed` adds
-/// the version its install commit landed at. A space that has fetched an
-/// update has the first without the second for THAT seed, which is why
-/// the version is read separately rather than assumed present.
-#[derive(Clone)]
-struct InstalledSeed {
-    /// The seed's entity — the hash of its bytes.
-    seed: dialog_corpus::Entity,
-    /// Where those bytes were fetched from.
-    source: String,
-    /// The version of the commit that installed it.
-    version: String,
-    /// Whether that commit holds the whole library: the install was recorded
-    /// as [`tonk_schema::SeedInstall`], with no record a release from
-    /// before wrote beside it.
-    complete: bool,
-}
+use dialog_reactor::installs::{self, Installed as InstalledSeed};
 
 /// One complete installation record for the exact profile-library source.
 #[derive(Clone)]
@@ -4145,68 +4127,7 @@ async fn installed_seeds(
     tonk: &TonkState,
     session: &crate::reactor::BranchSession,
 ) -> Result<Vec<InstalledSeed>, String> {
-    use dialog_query::{Output as _, Query, Term};
-
-    let legacy: Vec<tonk_schema::SeedInstalled> = session
-        .handle()
-        .query()
-        .select(Query::<tonk_schema::SeedInstalled> {
-            this: Term::var("this"),
-            prior: Term::var("prior"),
-            version: Term::var("version"),
-        })
-        .perform(&tonk.operator)
-        .try_vec()
-        .await
-        .map_err(|e| format!("{e:?}"))?;
-    let complete: Vec<tonk_schema::SeedInstall> = session
-        .handle()
-        .query()
-        .select(Query::<tonk_schema::SeedInstall> {
-            this: Term::var("this"),
-            prior: Term::var("prior"),
-            version: Term::var("version"),
-        })
-        .perform(&tonk.operator)
-        .try_vec()
-        .await
-        .map_err(|e| format!("{e:?}"))?;
-    let records = legacy
-        .into_iter()
-        .map(|record| (record.this, record.version.0, false))
-        .chain(
-            complete
-                .into_iter()
-                .map(|record| (record.this, record.version.0, true)),
-        );
-
-    let mut seeds = Vec::new();
-    for (seed, version, complete) in records {
-        let available: Vec<tonk_schema::SeedAvailable> = session
-            .handle()
-            .query()
-            .select(Query::<tonk_schema::SeedAvailable> {
-                this: Term::from(seed.clone()),
-                source: Term::var("source"),
-                replaces: Term::var("replaces"),
-            })
-            .perform(&tonk.operator)
-            .try_vec()
-            .await
-            .map_err(|e| format!("{e:?}"))?;
-        let Some(source) = available.into_iter().next() else {
-            // The install half without its identity half. A seed is always
-            // written as both, so this means the record was damaged.
-            return Err(format!("seed {seed} records no source"));
-        };
-        seeds.push(InstalledSeed {
-            seed,
-            source: source.source.0,
-            version,
-            complete,
-        });
-    }
-    Ok(seeds)
+    installs::installed(session.handle(), &tonk.operator).await
 }
 
 /// Read the main seed a space is running, if it recorded one. See
@@ -4870,12 +4791,13 @@ async fn install_seed(
     let mut attempt = 0;
     loop {
         let uninstall = uninstall_claims(tonk, session, &current, &subject).await?;
+        let beside = given_way(tonk, session, &install).await?;
         let prior = current.seed.to_string();
         let source = current.source.clone();
         let record = |installed: &dialog_corpus::history::Version| {
-            installed_seed_facts(&shipped, &source, &prior, installed)
+            installs::record(&shipped, &source, &prior, installed)
         };
-        match stage_reinstall(tonk, session, &uninstall, &install, &record, &[]).await {
+        match stage_reinstall(tonk, session, &uninstall, &install, &beside, &record, &[]).await {
             Ok(_) => {
                 log!(
                     "seed upgrade: '{key}' moves from {prior} to {shipped}: reverted {}, installed {}",
@@ -4956,19 +4878,34 @@ pub(super) async fn install_fresh_from(
         .map_err(|e| RepositoryError::Internal(format!("open '{key}' branch '{branch}': {e}")))?;
     let _committing = session.transactor().lock().await;
     let record = |installed: &dialog_corpus::history::Version| {
-        installed_seed_facts(&seed, source, SEED_NONE, installed)
+        installs::record(&seed, source, SEED_NONE, installed)
     };
+    let beside = given_way(tonk, &session, &install).await?;
     let mut attempt = 0;
-    while let Err(error) = stage_reinstall(tonk, &session, &[], &install, &record, own).await {
+    while let Err(error) =
+        stage_reinstall(tonk, &session, &[], &install, &beside, &record, own).await
+    {
         retry_after_race(tonk, key, &session, &mut attempt, error).await?;
     }
     session.poll(&tonk.operator).await;
     Ok(())
 }
 
+/// Of what `install` stores, what gives way to the space's own views (see
+/// [`installs::given_way`]).
+async fn given_way(
+    tonk: &TonkState,
+    session: &crate::reactor::BranchSession,
+    install: &Says,
+) -> Result<Vec<Fact>, RepositoryError> {
+    installs::given_way(session.handle(), &install.facts, &tonk.operator)
+        .await
+        .map_err(RepositoryError::Internal)
+}
+
 /// Stage `uninstall`, then `install`, then the record `record` writes for the
-/// install's version together with `own`, and publish the three at once.
-/// Answers the head that leaves.
+/// install's version together with `own`, and `beside` taken back, and publish
+/// the three at once. Answers the head that leaves.
 ///
 /// The uninstall commit is skipped when there is nothing to revert, as on a
 /// space's first install.
@@ -4977,6 +4914,7 @@ async fn stage_reinstall(
     session: &crate::reactor::BranchSession,
     uninstall: &[super::claim::RawClaim],
     install: &Says,
+    beside: &[Fact],
     record: SeedRecord<'_>,
     own: &[super::claim::RawClaim],
 ) -> Result<dialog_repository::Revision, dialog_repository::CommitError> {
@@ -5001,7 +4939,7 @@ async fn stage_reinstall(
             .await?
     };
     let version = installed.version();
-    let mut last = installed.transaction();
+    let mut last = installed.transaction().retract(Stored(beside.to_vec()));
     for instruction in record(&version) {
         last = match instruction {
             dialog_corpus::Instruction::Assert(fact, _)
@@ -5070,44 +5008,6 @@ fn with_library<Line: dialog_repository::Line>(
         transaction = transaction.dispatch(command.clone());
     }
     transaction
-}
-
-/// The record of an install at `installed`: the seed and its source
-/// ([`tonk_schema::SeedAvailable`]), and the seed it replaced and the
-/// version of its install commit ([`tonk_schema::SeedInstall`]).
-///
-/// Never [`tonk_schema::SeedInstalled`]: releases from before read only that
-/// to find the install to upgrade, so a worker from one of them leaves a
-/// space recorded this way alone.
-fn installed_seed_facts(
-    seed: &str,
-    source: &str,
-    prior: &str,
-    installed: &dialog_corpus::history::Version,
-) -> Vec<dialog_corpus::Instruction> {
-    use dialog_corpus::Statement as _;
-
-    let (Ok(this), Ok(prior)) = (
-        seed.parse::<dialog_corpus::Entity>(),
-        prior.parse::<dialog_corpus::Entity>(),
-    ) else {
-        log!("seed record: '{seed}' or '{prior}' is not an entity");
-        return Vec::new();
-    };
-    let mut changes = dialog_corpus::Changes::new();
-    tonk_schema::SeedAvailable {
-        this: this.clone(),
-        source: tonk_schema::domain::seed::Source(source.to_owned()),
-        replaces: tonk_schema::domain::seed::Replaces(prior.clone()),
-    }
-    .assert(&mut changes);
-    tonk_schema::SeedInstall {
-        this,
-        prior: tonk_schema::domain::seed::Prior(prior),
-        version: tonk_schema::domain::seed::InstallVersion(encode_seed_version(installed)),
-    }
-    .assert(&mut changes);
-    changes.into_instructions()
 }
 
 /// What an upgrade reverts: every claim the installs it replaces asserted,
@@ -5203,17 +5103,7 @@ async fn declared_by(tonk: &TonkState, seed: &InstalledSeed) -> Vec<super::claim
     }
 }
 
-/// The routes the space library pinned to fixed entities before it shipped
-/// routes as defaults. A space whose installs recorded only what changed can
-/// still hold them, where they would read as routes the space wrote and
-/// shadow the defaults. The router counts them as the library's until the
-/// upgrade withdraws them.
-pub(super) const LEGACY_ROUTES: [&str; 4] = [
-    "id:tonk:route/space",
-    "id:tonk:route/adhoc",
-    "id:tonk:route/artifact",
-    "id:tonk:route/directory",
-];
+pub(super) use dialog_reactor::installs::LEGACY_ROUTES;
 
 /// Every claim currently on `entities`.
 async fn live_claims(
@@ -5221,36 +5111,18 @@ async fn live_claims(
     session: &crate::reactor::BranchSession,
     entities: &[&str],
 ) -> Result<Vec<super::claim::RawClaim>, RepositoryError> {
-    use dialog_corpus::Selector;
-    use futures_util::StreamExt as _;
+    let facts = installs::standing(session.handle(), entities, &tonk.operator).await;
+    let facts = facts.map_err(RepositoryError::Internal)?;
+    Ok(facts.into_iter().map(raw_claim).collect())
+}
 
-    let mut claims = Vec::new();
-    for entity in entities {
-        let entity: dialog_corpus::Entity = entity
-            .parse()
-            .map_err(|e| RepositoryError::Internal(format!("'{entity}' is not an entity: {e}")))?;
-        let stream = session
-            .handle()
-            .claims()
-            .select(Selector::new().of(entity))
-            .perform(&tonk.operator)
-            .await
-            .map_err(|e| RepositoryError::Internal(format!("read legacy routes: {e}")))?;
-        tokio::pin!(stream);
-        while let Some(found) = stream.next().await {
-            let found = found
-                .map_err(|e| RepositoryError::Internal(format!("read legacy route: {e}")))?
-                .to_owned()
-                .map_err(|e| RepositoryError::Internal(format!("read legacy route: {e:?}")))?;
-            claims.push(super::claim::RawClaim {
-                the: found.the,
-                of: found.of,
-                is: found.is,
-                policy: dialog_corpus::Cardinality::Many,
-            });
-        }
+fn raw_claim(fact: dialog_corpus::Fact) -> super::claim::RawClaim {
+    super::claim::RawClaim {
+        the: fact.the,
+        of: fact.of,
+        is: fact.is,
+        policy: dialog_corpus::Cardinality::Many,
     }
-    Ok(claims)
 }
 
 /// A claim's `(attribute, entity, value)`, for telling repeats apart.
@@ -5331,7 +5203,7 @@ fn space_entity(key: &str) -> Result<dialog_corpus::Entity, RepositoryError> {
 
 /// The attribute prefix of an install record's facts, which describe the
 /// install rather than the library.
-const SEED_RECORD_PREFIX: &str = "xyz.tonk.seed/";
+use dialog_reactor::installs::RECORD as SEED_RECORD_PREFIX;
 
 /// Materialize every assertion written by one recorded seed commit.
 async fn assertions_at_version(
@@ -5339,116 +5211,18 @@ async fn assertions_at_version(
     session: &dialog_reactor::BranchSession,
     version: &str,
 ) -> Result<Vec<super::claim::RawClaim>, RepositoryError> {
-    use futures_util::StreamExt as _;
-
-    let Some(version) = decode_seed_version(version) else {
-        return Err(RepositoryError::Internal(format!(
-            "seed version '{version}' does not decode"
-        )));
-    };
-
-    let history = session.handle().history(&tonk.operator);
-    let records = history.select(version);
-    tokio::pin!(records);
-
-    let mut claims = Vec::new();
-    while let Some(record) = records.next().await {
-        let (_, record) =
-            record.map_err(|e| RepositoryError::Internal(format!("read seed history: {e}")))?;
-        if !record.is_assertion() {
-            continue;
-        }
-        let claim = record.claim();
-        claims.push(super::claim::RawClaim {
-            the: claim.the.clone(),
-            of: claim.of.clone(),
-            is: claim.is.clone(),
-            policy: dialog_corpus::Cardinality::Many,
-        });
-    }
-    Ok(claims)
+    let facts = installs::written(session.handle(), version, &tonk.operator).await;
+    let facts = facts.map_err(RepositoryError::Internal)?;
+    Ok(facts.into_iter().map(raw_claim).collect())
 }
 
-/// A revision's version, encoded for the record.
-///
-/// The version's KEY BYTES, not its entity: the entity is a blake3 hash
-/// with no way back, while the key bytes round-trip through
-/// `Version::from_key_bytes`. Storing the entity meant hunting the branch
-/// log for a matching revision, which only works while the install is
-/// still recent.
-pub(crate) fn encode_seed_version(version: &dialog_corpus::history::Version) -> String {
-    use base58::ToBase58 as _;
-
-    version.key_bytes().to_base58()
-}
-
-/// The inverse of [`encode_seed_version`].
-fn decode_seed_version(encoded: &str) -> Option<dialog_corpus::history::Version> {
-    use base58::FromBase58 as _;
-
-    let bytes = encoded.from_base58().ok()?;
-    dialog_corpus::history::Version::from_key_bytes(&bytes).ok()
-}
-
-/// The facts recording a seed install: identity and source
-/// (`seed/available`), plus what it replaced and the version it committed
-/// at (`seed/installed`).
-///
-/// Two concepts on ONE entity. `seed/available` says the seed exists and
-/// where its bytes came from — true of a seed a check merely found, which
-/// is why it carries no install fields. `seed/installed` adds them, and
-/// its presence is what "this space is running it" means.
-///
-/// The version is the whole record of WHAT it installed. A revision's
-/// history is a changelog — every claim it wrote, with its polarity — so
-/// an upgrade reads the prior seed's version and inverts its assertions
-/// rather than consulting a per-component tag. Tagging each definition
-/// meant naming heads whose identity is content-derived, which the source
-/// cannot do.
-///
-/// The version names the commit these facts are asserted ALONGSIDE, not
-/// the one they ride in: the library stages first, its minted version is
-/// read off the batch, and this record commits as the next link. One
-/// publish makes both visible, so a reader never sees a library without
-/// its record.
-pub(crate) fn seed_record_facts(
-    seed: &str,
-    url: &str,
-    prior: &str,
-    replaces: &str,
-    version: &str,
-) -> Vec<dialog_corpus::Instruction> {
-    use dialog_corpus::Statement as _;
-
-    let (Ok(seed), Ok(prior), Ok(replaces)) = (
-        seed.parse::<dialog_corpus::Entity>(),
-        prior.parse::<dialog_corpus::Entity>(),
-        replaces.parse::<dialog_corpus::Entity>(),
-    ) else {
-        log!("seed record: '{seed}', '{prior}' or '{replaces}' is not an entity");
-        return Vec::new();
-    };
-
-    let mut changes = dialog_corpus::Changes::new();
-    tonk_schema::SeedAvailable {
-        this: seed.clone(),
-        source: tonk_schema::domain::seed::Source(url.to_owned()),
-        replaces: tonk_schema::domain::seed::Replaces(replaces),
-    }
-    .assert(&mut changes);
-    tonk_schema::SeedInstalled {
-        this: seed,
-        prior: tonk_schema::domain::seed::Prior(prior),
-        version: tonk_schema::domain::seed::Version(version.to_owned()),
-    }
-    .assert(&mut changes);
-    changes.into_instructions()
-}
+#[cfg(test)]
+use dialog_reactor::installs::encode_version as encode_seed_version;
 
 /// The entity standing for "no seed yet" — what a first install records as
 /// its predecessor, so `prior` is present on every seed rather than absent
 /// on the first.
-const SEED_NONE: &str = "seed:none";
+use dialog_reactor::installs::NONE as SEED_NONE;
 
 /// Fetch a served library file's bytes: the document itself, or a file a
 /// library document includes (see [`super::library`]). Read from this
@@ -5863,7 +5637,9 @@ pub(crate) async fn space_root_prefix_of(
 ///
 /// [`BranchReference::migrate_once`]: dialog_reactor::BranchReference::migrate_once
 async fn migrate_meta(meta: &dialog_repository::Branch, key: &str, tonk: &TonkState) {
-    if let Err(error) = dialog_reactor::migrate(meta, &tonk.operator).await {
+    if let Err(error) =
+        dialog_reactor::migrate(meta, &super::library::Shipped, &tonk.operator).await
+    {
         log!("migrating the meta branch of '{key}' failed: {error}");
     }
 }
@@ -6632,40 +6408,9 @@ async fn recorded_install_versions(
     session: &dialog_reactor::BranchSession,
     source: &str,
 ) -> Result<Vec<String>, RepositoryError> {
-    use dialog_corpus::history::HistorySelector;
-    use futures_util::StreamExt as _;
-
-    let history = session.handle().history(&tonk.operator);
-    let records = history.select(HistorySelector::All);
-    tokio::pin!(records);
-
-    let mut sources: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    let mut versions: Vec<(String, String)> = Vec::new();
-    while let Some(record) = records.next().await {
-        let (_, record) = record
-            .map_err(|e| RepositoryError::Internal(format!("read library install history: {e}")))?;
-        if !record.is_assertion() {
-            continue;
-        }
-        let claim = record.claim();
-        match (claim.the.as_str(), &claim.is) {
-            ("xyz.tonk.seed/source", dialog_corpus::Value::String(source)) => {
-                sources.insert(claim.of.to_string(), source.clone());
-            }
-            (
-                "xyz.tonk.seed/version" | "xyz.tonk.seed/install-version",
-                dialog_corpus::Value::String(version),
-            ) => {
-                versions.push((claim.of.to_string(), version.clone()));
-            }
-            _ => {}
-        }
-    }
-    Ok(versions
-        .into_iter()
-        .filter(|(seed, _)| sources.get(seed).is_some_and(|recorded| recorded == source))
-        .map(|(_, version)| version)
-        .collect())
+    installs::versions(session.handle(), source, &tonk.operator)
+        .await
+        .map_err(RepositoryError::Internal)
 }
 
 /// What [`retract_local_profile_library`] withdrew: the installations it
@@ -7075,15 +6820,21 @@ async fn reconcile_prepared_profile_library(
     prepared: PreparedProfileLibrary,
 ) -> Result<ProfileLibraryOutcome, RepositoryError> {
     let target = prepared.target.clone();
-    let session = tonk
-        .reactor
-        .profile_repository()
-        .branch(&tonk.active_branch)
-        .acquire(&tonk.operator)
-        .await
-        .map_err(|error| {
-            RepositoryError::Internal(format!("open profile branch for reconciliation: {error}"))
-        })?;
+    // Onto the ACTIVE branch. Every branch carries its own copy of the
+    // library: a branch signed out onto, or added for another account,
+    // starts empty and renders nothing until it is seeded.
+    let branch = tonk.reactor.profile_repository();
+    let branch = branch.branch(&tonk.active_branch);
+    // The commits below go through the session's handle, not the reactor's
+    // commit, so a branch an earlier release wrote is moved here. The move
+    // puts the library in and records it, so it comes before what asks which
+    // one is installed.
+    branch.migrate_once(&tonk.operator).await.map_err(|error| {
+        RepositoryError::Internal(format!("migrate the profile's branch: {error}"))
+    })?;
+    let session = branch.acquire(&tonk.operator).await.map_err(|error| {
+        RepositoryError::Internal(format!("open profile branch for reconciliation: {error}"))
+    })?;
     let revision = session.handle().revision();
     let profile = tonk.profile.did().to_string();
     if tonk.profile_library.contains(&profile, &target, &revision) {
@@ -7101,33 +6852,26 @@ async fn reconcile_prepared_profile_library(
 
     let install = prepared.says(tonk).await?;
     let legacy = installations.is_empty() && has_legacy_profile_library(tonk, &session).await?;
-    // The commits below go through the session's handle, not the reactor's
-    // commit, so the once-per-process move of a branch an earlier release
-    // wrote runs here.
-    // Onto the ACTIVE branch, which is the one the session above was
-    // opened on. Every branch carries its own copy of the library: a
-    // branch signed out onto, or added for another account, starts empty
-    // and renders nothing until it is seeded.
-    let branch = tonk.reactor.profile_repository();
-    let branch = branch.branch(&tonk.active_branch);
-    branch.migrate_once(&tonk.operator).await.map_err(|error| {
-        RepositoryError::Internal(format!("migrate the profile's branch: {error}"))
-    })?;
     let _committing = session.transactor().lock().await;
     let mut attempt = 0;
     let (revision, complete_provenance) = loop {
         let current = current_profile_library_retractions(tonk, &session).await?;
+        let beside = given_way(tonk, &session, install).await?;
         let prior = current.running.unwrap_or_else(|| SEED_NONE.to_owned());
         let record = |minted: &dialog_corpus::history::Version| {
-            seed_record_facts(
-                &target,
-                library::PROFILE,
-                &prior,
-                &prior,
-                &encode_seed_version(minted),
-            )
+            installs::record(&target, library::PROFILE, &prior, minted)
         };
-        match stage_reinstall(tonk, &session, &current.retract, install, &record, &[]).await {
+        match stage_reinstall(
+            tonk,
+            &session,
+            &current.retract,
+            install,
+            &beside,
+            &record,
+            &[],
+        )
+        .await
+        {
             Ok(revision) => break (revision, current.complete),
             Err(error) => {
                 retry_after_race(tonk, "profile", &session, &mut attempt, error).await?;
@@ -9358,7 +9102,7 @@ pub(crate) mod profile_library_tests {
                 profile: profile.clone(),
                 storage,
                 profile_name: name.clone(),
-                reactor: crate::Reactor::new(profile.credential().clone()),
+                reactor: crate::reactor_for(profile.credential().clone()),
                 admission: Default::default(),
                 reject_admission_content_reads: Default::default(),
                 retiring: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),

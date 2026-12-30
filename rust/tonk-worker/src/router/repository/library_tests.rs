@@ -518,8 +518,14 @@ fn the_version_in_a_record_reads_back() {
     use dialog_corpus::history::{Edition, Origin, Version};
     let version = Version::new(Origin::from([7u8; 32]), Edition::new(3));
     let encoded = encode_seed_version(&version);
-    assert_eq!(decode_seed_version(&encoded), Some(version));
-    assert_eq!(decode_seed_version("not-a-version"), None);
+    assert_eq!(
+        dialog_reactor::installs::decode_version(&encoded),
+        Some(version)
+    );
+    assert_eq!(
+        dialog_reactor::installs::decode_version("not-a-version"),
+        None
+    );
 }
 
 /// A check says what waits, from where the space's own library came, and

@@ -34,19 +34,22 @@ mod error;
 mod export;
 mod formula;
 mod import;
+pub mod installs;
 pub mod intent;
 pub use intent::{Interpretation, interpret};
+mod moving;
 mod overlay;
 mod pull;
 mod push;
 mod query;
+pub mod refusal;
 mod repository;
 mod subscribe;
 mod subscription;
 mod transaction;
 
 pub use branch::{
-    BranchReference, BranchSession, BranchState, DeliveryHold, ProfileUpgrade, Upgraded, migrate,
+    BranchReference, BranchSession, BranchState, DeliveryHold, ProfileUpgrade, migrate,
 };
 pub use command::control;
 pub use env::{
@@ -54,6 +57,8 @@ pub use env::{
     SelectProvider, SettleProvider,
 };
 pub use error::ReactorError;
+pub use moving::{Libraries, MoveProvider};
+pub use tonk_migration::Report;
 // `PendingSubscription` is declared in this module; re-exported here for
 // symmetry with the other public reactor types.
 pub use export::{Export, ExportError};
@@ -80,6 +85,9 @@ pub struct Reactor {
     /// The key the profile's own repository is cached and named under:
     /// the profile's DID.
     profile_key: String,
+    /// Where the libraries that go in the place of an earlier release's are
+    /// read from.
+    libraries: Arc<dyn Libraries>,
     /// Serializes every subscription registration/adoption with terminal
     /// shutdown. Once closed, the gate never reopens: a registration that
     /// wins the lock is guaranteed to be drained by the following shutdown,
@@ -164,10 +172,23 @@ impl Reactor {
         Self {
             profile_key: profile.did().to_string(),
             profile,
+            libraries: Arc::new(moving::NoLibraries),
             subscription_lifecycle: SubscriptionLifecycle::new(),
             repos: RwLock::new(HashMap::new()),
             pending_subscriptions: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// This reactor, reading from `libraries` what goes in the place of a
+    /// library an earlier release installed. Without them no branch that holds
+    /// such a library is moved, and so none is written to.
+    pub fn with_libraries(mut self, libraries: Arc<dyn Libraries>) -> Self {
+        self.libraries = libraries;
+        self
+    }
+
+    pub(crate) fn libraries(&self) -> &dyn Libraries {
+        &*self.libraries
     }
 
     /// Register a subscription to `query` against a branch that does not

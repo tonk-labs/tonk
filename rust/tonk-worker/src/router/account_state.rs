@@ -2663,7 +2663,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let session = crate::session::open(&profile).await.unwrap();
-        let reactor = crate::Reactor::new(profile.credential().clone());
+        let reactor = crate::reactor_for(profile.credential().clone());
         let state = TonkState::from_parts(
             session.operator,
             session.expires_at,
