@@ -690,6 +690,18 @@ async fn it_draws_a_view_as_the_branch_changes() {
     assert!(!said.contains("button") && said.contains("Milk"), "{said}");
 }
 
+/// A record is told of as it was written, its fields in their order.
+#[dialog_common::test]
+async fn it_tells_a_record_as_it_was_written() {
+    let card = "(concept :app/card :the app.demo/card :as {:name text :age integer})";
+    let (stack, env) = holding(card).await;
+    let fact = r#"(id:a :app/card {:name "Ann" :age 1})"#;
+    let text = format!("(assert {fact})");
+    let document = Document::check(&stack, &text, &env).await.unwrap();
+    let preview = document.preview(&stack, &env).await.unwrap();
+    assert_eq!(preview.blocks[0].results[0].text, fact);
+}
+
 /// A name that is none asks nothing of the branch.
 #[dialog_common::test]
 async fn it_draws_no_view_a_page_misnames() {

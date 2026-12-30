@@ -183,7 +183,10 @@ fn said_whole(syntax: &Syntax) -> bool {
         Syntax::Tuple(items) => items.iter().all(said_whole),
         Syntax::Map(members) => members
             .iter()
-            .all(|(name, value)| said_whole(name) && said_whole(value)),
+            // A field's name is read as a reference.
+            .all(|(name, value)| {
+                (matches!(name, Syntax::Reference(_)) || said_whole(name)) && said_whole(value)
+            }),
         _ => false,
     }
 }
