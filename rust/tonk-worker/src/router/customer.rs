@@ -1682,7 +1682,7 @@ mod tests {
         let env = crate::router::CommandEnv::new(state, crate::router::CommandOrigin::default());
         let command = tonk_schema::command::EnrollCustomer {
             this: "id:enroll".parse().unwrap(),
-            email: tonk_schema::domain::command::enroll::Email("".into()),
+            email: "".into(),
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::EnrollCustomer>::execute(
             &env, command,
@@ -1703,7 +1703,7 @@ mod tests {
         let env = crate::router::CommandEnv::new(state, crate::router::CommandOrigin::default());
         let command = tonk_schema::command::ResendActivation {
             this: "id:resend".parse().unwrap(),
-            at: tonk_schema::domain::command::resend::At(0),
+            at: 0,
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::ResendActivation>::execute(

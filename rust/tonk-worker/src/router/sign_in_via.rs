@@ -437,9 +437,7 @@ mod tests {
         let env = crate::router::CommandEnv::new(state.clone(), Default::default());
         let command = SignInVia {
             this: "id:sign-in-via".parse().unwrap(),
-            via: tonk_schema::domain::command::current::sign_in_via::Via(
-                "https://tonk.network".into(),
-            ),
+            via: "https://tonk.network".into(),
         };
         let outcome = dialog_capability::Provider::<SignInVia>::execute(&env, command).await;
         assert!(
@@ -463,9 +461,7 @@ mod tests {
         let env = crate::router::CommandEnv::new(state.clone(), Default::default());
         let command = FinishSignInVia {
             this: "id:finish-sign-in-via".parse().unwrap(),
-            url: tonk_schema::domain::command::current::finish_sign_in_via::Url(
-                "not an address".into(),
-            ),
+            url: "not an address".into(),
         };
         let outcome = dialog_capability::Provider::<FinishSignInVia>::execute(&env, command).await;
         assert!(
@@ -855,7 +851,7 @@ mod store_tests {
             &env,
             tonk_schema::command::RemoveSpace {
                 this: "cmd:remove-space".parse().expect("entity"),
-                subject: tonk_schema::domain::command::current::remove_space::Subject(space.this()),
+                subject: space.this(),
             },
         )
         .await;

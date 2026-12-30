@@ -299,8 +299,8 @@ describe("shell cache eligibility", () => {
     const { module } = await loadServiceWorker();
     assert.equal(
       module.isShellCacheable(
-        req("https://tonk.test/library/core.yaml", { cache: "no-store" }),
-        "/library/core.yaml",
+        req("https://tonk.test/library/core.clj", { cache: "no-store" }),
+        "/library/core.clj",
       ),
       false,
     );
@@ -1156,7 +1156,7 @@ describe("immutable generation install", () => {
     const stable = new Map([
       ["/", "stable shell"],
       ["/font.woff2", "stable font"],
-      ["/library/core.yaml", "stable library"],
+      ["/library/core.clj", "stable library"],
     ]);
     const changedPath = "/ui-new.js";
     const changedBody = "new ui";
@@ -2015,12 +2015,12 @@ describe("immutable generation caches", () => {
     }});
     const mod = await loadWith({ exports: ["SHELL_CACHE"] });
     const cache = await caches.open(mod.SHELL_CACHE);
-    for (const path of ["/library/core.yaml", "/library/welcome-image.webp"]) {
+    for (const path of ["/library/core.clj", "/library/welcome-image.webp"]) {
       await cache.put("https://tonk.test" + path, new Response("retained bytes"));
       assert.equal(await (await self.tonkBundledAsset(path)).text(), "retained bytes");
     }
     assert.equal(fetches, 0);
-    const absent = await self.tonkBundledAsset("/library/missing.yaml");
+    const absent = await self.tonkBundledAsset("/library/missing.clj");
     assert.equal(absent.status, 503);
     for (const path of ["/api/profile", "/library/../api/profile", "//evil.test/file", "/library/seed?other"]) {
       await assert.rejects(self.tonkBundledAsset(path), /invalid bundled library path/);

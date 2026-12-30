@@ -167,7 +167,6 @@ impl dialog_capability::Provider<tonk_schema::command::Interpret> for CommandEnv
 mod tests {
     use crate::router::command::tests::native::test_state;
     use crate::router::{CommandEnv, CommandOrigin};
-    use tonk_schema::domain::command::current::intent_interpret::{Expression, Input, Site, Time};
 
     /// Input typed in a space this worker does not have cannot be
     /// interpreted, and the outcome says the branch is unavailable instead
@@ -185,10 +184,10 @@ mod tests {
         );
         let command = tonk_schema::command::Interpret {
             this: "id:interpret".parse().unwrap(),
-            expression: Expression("id:expression".parse().unwrap()),
-            input: Input("rename".into()),
-            site: Site("site:test".parse().unwrap()),
-            time: Time(0.0),
+            expression: "id:expression".parse().unwrap(),
+            input: "rename".into(),
+            site: "site:test".parse().unwrap(),
+            time: 0.0,
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::Interpret>::execute(&env, command)

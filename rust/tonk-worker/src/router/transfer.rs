@@ -374,18 +374,17 @@ mod tests {
         (state, info.name)
     }
 
-    /// Seed two `attribute!:` facts on `main` so the branch has
+    /// Declare a concept on `main` so the branch has
     /// artifacts to export. Uses the evaluate route so the path is
     /// the real one a client takes.
     async fn seed(state: &AppState, repo: &str) {
         let (app, _lsp) = api_router_from_state(state.clone());
-        let doc = "attribute!: &probe-name\n  description: A name\n  the: xyz.tonk.probe/name\n  as: text\n  cardinality: :one\n";
+        let doc = "(concept :probe/name :the xyz.tonk.probe/name :as text)";
         let response = app
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/repository/{repo}/branch/main/evaluate"))
                     .method("POST")
-                    .header("content-type", "application/yaml")
                     .body(Body::from(doc))
                     .unwrap(),
             )

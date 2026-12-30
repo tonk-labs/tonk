@@ -597,6 +597,39 @@ pub async fn evaluate_body(
         .map(|(Json(r), _)| r)
 }
 
+/// Write `document` on `branch`, the profile's or a space's, as a test sets it
+/// up. What the document says of itself fails the test.
+#[cfg(test)]
+pub(crate) async fn write_on(
+    tonk: &crate::worker::TonkState,
+    branch: crate::reactor::BranchReference<'_>,
+    document: String,
+) -> EvaluateResponse {
+    let query = EvaluateQuery {
+        transact: true,
+        ..Default::default()
+    };
+    let written = evaluate_on_branch(tonk, branch, None, Bytes::from(document), query).await;
+    let (Json(written), _) = written.expect("the document is written");
+    assert_eq!(written.diagnostics, []);
+    written
+}
+
+/// What the query `query` ends in answers on `branch`, each row as it is
+/// written. It may declare what it asks by, and nothing is committed.
+#[cfg(test)]
+pub(crate) async fn read_on(
+    tonk: &crate::worker::TonkState,
+    branch: crate::reactor::BranchReference<'_>,
+    query: String,
+) -> Result<Vec<String>, TonkWorkerError> {
+    let asked = EvaluateQuery::default();
+    let answer = evaluate_on_branch(tonk, branch, None, Bytes::from(query), asked).await?;
+    let block = answer.0.0.matches_after.into_iter().next_back();
+    let rows = block.into_iter().flat_map(|block| block.results);
+    Ok(rows.map(|row| row.text).collect())
+}
+
 /// [`evaluate_body`], additionally returning the effect of the commands
 /// the committed document landed in the branch's `channel:` layer, the
 /// asking `client` on each command's rows. The bridge's
@@ -700,7 +733,7 @@ mod tests {
         let (app, _) = crate::router::api_router_from_state(state.clone());
         let document = card("id:previewed", "Previewed", 1);
         let ask = |query: &'static str| {
-            let app = app.clone();
+            let (app, document) = (app.clone(), document.clone());
             let url = format!("/api/repository/{repo}/branch/main/evaluate?{query}");
             async move {
                 let response = app
@@ -709,7 +742,7 @@ mod tests {
                             .method("POST")
                             .uri(&url)
                             .header("content-type", "text/plain")
-                            .body(Body::from(document.clone()))
+                            .body(Body::from(document))
                             .unwrap(),
                     )
                     .await
@@ -731,7 +764,7 @@ mod tests {
         assert_eq!(preview.matches_after[0].results.len(), 1);
         assert_eq!(
             preview.matches_after[0].results[0].text,
-            r#"(id:previewed :person/card {:age 1 :name "Previewed"})"#
+            r#"(id:previewed :person/card {:name "Previewed" :age 1})"#
         );
         assert_eq!(preview.revision_after, initial);
         let read = evaluate(&state, &repo, PEOPLE, false).await;

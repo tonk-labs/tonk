@@ -650,7 +650,7 @@ mod tests {
             ),
             tonk_schema::command::Load {
                 this: site.parse().expect("the site entity parses"),
-                path: tonk_schema::domain::command::load::Path("/".to_string()),
+                path: "/".to_string(),
             },
         )
         .await
@@ -1378,7 +1378,6 @@ mod tests {
 mod outcome_tests {
     use crate::router::command::tests::native::test_state;
     use crate::router::{CommandEnv, CommandOrigin};
-    use tonk_schema::domain::command::publish;
 
     const SPACE: &str = "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK";
 
@@ -1396,8 +1395,8 @@ mod outcome_tests {
         let env = CommandEnv::new(state.clone(), origin);
         let command = tonk_schema::command::PublishSpace {
             this: "command:publish-test".parse().unwrap(),
-            space: publish::Space(SPACE.parse().unwrap()),
-            time: publish::Time(1.0),
+            space: SPACE.parse().unwrap(),
+            time: 1.0,
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::PublishSpace>::execute(
             &env, command,

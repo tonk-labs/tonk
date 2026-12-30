@@ -551,7 +551,7 @@ mod tests {
         let env = CommandEnv::new(state, CommandOrigin::default());
         let command = tonk_schema::command::Home {
             this: "id:home".parse().unwrap(),
-            time: tonk_schema::domain::command::current::home::Time(0.0),
+            time: 0.0,
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::Home>::execute(&env, command).await;

@@ -151,7 +151,7 @@ fn each<'a>(fact: &Syntax, facts: impl Iterator<Item = &'a ConceptStatement>) ->
     if said_whole(of) && said.items.iter().all(said_whole) {
         return vec![row(fact)];
     }
-    let named = said.items.chunks_exact(2);
+    let named = said.items.as_chunks::<2>().0.iter();
     let named = named.map(|pair| &pair[0]);
     let named: Vec<_> = named
         .filter(|name| name.as_label().is_some_and(|name| name != "in"))
@@ -250,7 +250,7 @@ pub(crate) fn displaces(form: &Syntax) -> Vec<String> {
     if word != "assert" || !matches!(**of, Syntax::Constant(_)) {
         return Vec::new();
     }
-    let pairs = facts.items.chunks_exact(2);
+    let pairs = facts.items.as_chunks::<2>().0.iter();
     let pairs = pairs.map(|pair| (pair[0].to_string(), &pair[1]));
     let (layer, pairs): (Vec<_>, Vec<_>) = pairs.partition(|(relation, _)| relation == ":in");
     let layer = layer.first().map(|(_, layer)| format!(" :in {layer}"));

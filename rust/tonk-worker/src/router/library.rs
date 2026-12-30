@@ -290,10 +290,8 @@ mod tests {
         let env = crate::router::CommandEnv::new(state, crate::router::CommandOrigin::default());
         let command = tonk_schema::command::InstallComponent {
             this: "id:install".parse().unwrap(),
-            component: tonk_schema::domain::command::current::install_component::Component(
-                "tonk:library/core".parse().unwrap(),
-            ),
-            time: tonk_schema::domain::command::current::install_component::Time(0.0),
+            component: "tonk:library/core".parse().unwrap(),
+            time: 0.0,
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::InstallComponent>::execute(

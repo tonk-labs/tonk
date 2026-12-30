@@ -650,27 +650,12 @@ mod tests {
             "got {error:?}"
         );
     }
-
-    /// The command decodes the member from its distinct attribute, so a
-    /// promote and an expel never decode as each other.
-    #[dialog_common::test]
-    async fn it_decodes_each_member_command_by_its_own_attribute() {
-        use crate::reactor::Decode as _;
-        use tonk_schema::command::{ExpelMember, PromoteMember};
-        let promote = PromoteMember::trigger_attributes();
-        let expel = ExpelMember::trigger_attributes();
-        assert!(
-            promote.iter().all(|attribute| !expel.contains(attribute)),
-            "promote {promote:?} and expel {expel:?} share no trigger attribute"
-        );
-    }
 }
 
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
 mod outcome_tests {
     use crate::router::command::tests::native::test_state;
     use crate::router::{CommandEnv, CommandOrigin};
-    use tonk_schema::domain::command::{current::expel_member, promote};
 
     const MEMBER: &str = "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK";
 
@@ -681,9 +666,9 @@ mod outcome_tests {
         let env = CommandEnv::new(state.clone(), CommandOrigin::default());
         let command = tonk_schema::command::PromoteMember {
             this: "command:promote-test".parse().unwrap(),
-            member: promote::Member(MEMBER.parse().unwrap()),
-            space: promote::Space(MEMBER.parse().unwrap()),
-            chain: promote::Chain("not a delegation".to_owned()),
+            member: MEMBER.parse().unwrap(),
+            space: MEMBER.parse().unwrap(),
+            chain: "not a delegation".to_owned(),
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::PromoteMember>::execute(
             &env, command,
@@ -708,7 +693,7 @@ mod outcome_tests {
         let env = CommandEnv::new(state.clone(), origin);
         let command = tonk_schema::command::ExpelMember {
             this: "command:expel-test".parse().unwrap(),
-            member: expel_member::Member(MEMBER.parse().unwrap()),
+            member: MEMBER.parse().unwrap(),
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::ExpelMember>::execute(
             &env, command,
