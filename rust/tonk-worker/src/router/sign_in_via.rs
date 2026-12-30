@@ -214,6 +214,7 @@ async fn forget_pending(state: &TonkState) {
 /// Record a fresh request to `via` and answer the address to send the
 /// page to.
 async fn start(state: &TonkState, via: &str) -> Result<String, String> {
+    super::trial::admit(via)?;
     let here = super::customer::service_origin().map_err(|error| error.to_string())?;
     let request = hex::encode(rand::random::<[u8; 16]>());
     let approval = approval_url(via, &here, state.profile.did().as_ref(), &request)?;

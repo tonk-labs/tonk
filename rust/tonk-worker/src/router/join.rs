@@ -566,6 +566,7 @@ pub(crate) async fn join_invite(tonk: &TonkState, url: &str) -> Result<JoinOutco
     // that link: claimed from its own host, recorded in this profile.
     let carried = tonk_invite::join_address::carried(url);
     let url = carried.as_deref().unwrap_or(url);
+    super::trial::admit(url).map_err(JoinFailure::refused)?;
     // A space's bare address names no invite: it opens the space for
     // whoever can read it.
     if let Some(public) = Ticket::public_for_url(url)

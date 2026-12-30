@@ -35,7 +35,9 @@ return (root, routed, context, fire) => {
       createElement: (tag) => made(document.createElement(tag)),
       createElementNS: (space, tag) => document.createElementNS(space, tag),
       createTextNode: (text) => document.createTextNode(text),
+      createDocumentFragment: () => document.createDocumentFragment(),
     },
+    get childNodes() { return root.childNodes; },
     replaceChildren: () => root.replaceChildren(),
     insertBefore: (node, next) => root.insertBefore(node, next),
   }, fire);
@@ -95,6 +97,8 @@ pub struct Page {
     /// Where it is.
     pub place: Place,
     applier: Object,
+    /// The telling an event is of: the one that stands as it fires.
+    telling: Rc<RefCell<String>>,
     _fire: Closure<dyn FnMut(JsValue) -> Promise>,
 }
 
@@ -110,11 +114,13 @@ impl Page {
         context: Option<&str>,
         events: &Events,
     ) -> Result<Page, ErrorDetail> {
+        let telling = Rc::new(RefCell::new(nonce.clone()));
         let fire = {
-            let events = events.clone();
-            let nonce = nonce.clone();
-            Closure::wrap(Box::new(move |fired| events.fired(&nonce, fired))
-                as Box<dyn FnMut(JsValue) -> Promise>)
+            let (events, telling) = (events.clone(), telling.clone());
+            Closure::wrap(
+                Box::new(move |fired| events.fired(&telling.borrow(), fired))
+                    as Box<dyn FnMut(JsValue) -> Promise>,
+            )
         };
         let routed: Array = ROUTED.iter().map(|tag| JsValue::from_str(tag)).collect();
         let context = context.map_or(JsValue::NULL, JsValue::from_str);
@@ -126,10 +132,20 @@ impl Page {
             root,
             place: Place { nonce, after: 0 },
             applier: applier.unchecked_into(),
+            telling,
             _fire: fire,
         };
         page.apply(ops)?;
         Ok(page)
+    }
+
+    /// The worker says anew what it says of this same view: `ops` are the
+    /// first of the telling `nonce`. The applier keeps what they leave as it
+    /// is, someone's typing in it included.
+    pub fn retell(&mut self, nonce: String, ops: &Array) -> Result<(), ErrorDetail> {
+        *self.telling.borrow_mut() = nonce.clone();
+        self.place = Place { nonce, after: 0 };
+        self.apply(ops)
     }
 
     /// Apply what follows. An error leaves the page as no telling says it is:
@@ -147,6 +163,15 @@ impl Page {
     pub fn is_empty(&self) -> bool {
         self.root.first_child().is_none()
     }
+}
+
+/// Whether `ops`, the first of a telling, draw nothing.
+pub fn draws_nothing(ops: &Array) -> bool {
+    let places = |op: JsValue| {
+        let place = Reflect::get(&op, &"Place".into()).unwrap_or(JsValue::UNDEFINED);
+        place.is_object()
+    };
+    !ops.iter().any(places)
 }
 
 /// The element a view is drawn under, which the styles name.

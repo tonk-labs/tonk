@@ -773,7 +773,7 @@ impl Command for FinishSignInVia {
 
 /// Rename a space's repository from the FAB.
 ///
-/// The space-side `tonk/rename-repository` rule (`core.yaml`) cannot
+/// The space-side `tonk/rename-repository` rule (`core.clj`) cannot
 /// consume a claim dispatched on the profile branch, so this carries its
 /// target `space` and is executed by a worker handler instead — the
 /// [`PauseSync`] pattern. That is what lets the FAB's name chip depend

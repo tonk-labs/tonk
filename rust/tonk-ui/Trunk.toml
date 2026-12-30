@@ -15,7 +15,7 @@ command_arguments = ["scripts/hash-guest.sh"]
 [serve]
 port = 8080
 # Disable trunk's built-in reload-everything client. A change to a
-# served asset (notably `/library/core.yaml`) otherwise reloads the
+# served asset (notably `/library/core.clj`) otherwise reloads the
 # whole page even when no code changed. The dev-only `hot-swap.js`
 # client connects to trunk's change channel instead and re-seeds the
 # standard library in place, reloading only on a genuine wasm change.

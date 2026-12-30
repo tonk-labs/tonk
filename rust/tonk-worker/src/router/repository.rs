@@ -4345,12 +4345,29 @@ pub(crate) enum ProfileLibraryOutcome {
     Repaired { deferred_cleanup: bool },
 }
 
-/// Complete desired profile-library input, derived from the shipped document
-/// before it is evaluated against any populated branch.
+/// The profile library as shipped. What it says is read off it once, and
+/// only when it has to be installed: a boot that finds it installed already
+/// pays for no reading.
 #[derive(Clone)]
 struct PreparedProfileLibrary {
     target: String,
-    install: std::sync::Arc<Says>,
+    library: std::sync::Arc<str>,
+    says: std::sync::Arc<tokio::sync::OnceCell<Says>>,
+}
+
+impl PreparedProfileLibrary {
+    fn new(library: &str) -> Self {
+        Self {
+            target: library::version(library),
+            library: library.into(),
+            says: Default::default(),
+        }
+    }
+
+    async fn says(&self, tonk: &TonkState) -> Result<&Says, RepositoryError> {
+        let read = || says(tonk, &self.library);
+        self.says.get_or_try_init(read).await
+    }
 }
 
 type ProfileLibraryReceipts = HashMap<String, (String, Option<dialog_repository::Revision>)>;
@@ -4419,7 +4436,7 @@ impl ProfileLibraryCache {
             ));
         }
         let library = shipped(library::PROFILE).await?;
-        let prepared = prepare_profile_library(tonk, &library).await?;
+        let prepared = PreparedProfileLibrary::new(&library);
         *cached = Some(prepared.clone());
         Ok(prepared)
     }
@@ -4429,7 +4446,9 @@ impl ProfileLibraryCache {
         tonk: &TonkState,
         library: &str,
     ) -> Result<PreparedProfileLibrary, RepositoryError> {
-        let prepared = prepare_profile_library(tonk, library).await?;
+        let prepared = PreparedProfileLibrary::new(library);
+        // One that says nothing readable is refused here, not kept.
+        prepared.says(tonk).await?;
         let mut cached = self.input.lock().await;
         *cached = Some(prepared.clone());
         Ok(prepared)
@@ -6293,6 +6312,14 @@ pub(crate) async fn record_replica_local_meta<C>(
 where
     C: Principal + Clone,
 {
+    // No remote is recorded that this build may not reach, whichever way
+    // it was asked for: an invite names its service inside its chain.
+    for remote in configuration.remote.values() {
+        if let SiteAddress::Ucan(address) = &remote.address {
+            super::trial::admit(address.endpoint()).map_err(RepositoryError::Internal)?;
+        }
+    }
+
     // The repository's routing/storage key is its DID suffix; the
     // `display_name` is only used for log context here.
     let did = repository.did();
@@ -7157,17 +7184,6 @@ pub(crate) async fn retract_local_profile_library(
 }
 
 /// What installing `library`, the profile's, writes.
-async fn prepare_profile_library(
-    tonk: &TonkState,
-    library: &str,
-) -> Result<PreparedProfileLibrary, RepositoryError> {
-    let install = says(tonk, library).await?;
-    Ok(PreparedProfileLibrary {
-        target: library::version(library),
-        install: std::sync::Arc::new(install),
-    })
-}
-
 /// The branch documents are read off. Nothing is ever published on it.
 const UNPUBLISHED: &str = "tonk-library-unpublished";
 
@@ -7177,6 +7193,7 @@ const UNPUBLISHED: &str = "tonk-library-unpublished";
 /// it behind.
 pub(super) async fn says(tonk: &TonkState, text: &str) -> Result<Says, RepositoryError> {
     let failed = |error: &dyn std::fmt::Display| RepositoryError::Internal(error.to_string());
+    let started = web_time::Instant::now();
     let profile = tonk.reactor.profile_repository();
     let profile = profile.acquire(&tonk.operator).await;
     let profile = profile.map_err(|error| failed(&error))?.repository();
@@ -7185,6 +7202,11 @@ pub(super) async fn says(tonk: &TonkState, text: &str) -> Result<Says, Repositor
     let document = Document::check(&empty, text, &tonk.operator).await;
     let document = document.map_err(|error| failed(&error))?;
     let says = document.says(&empty, &tonk.operator).await;
+    log!(
+        "library: read {} bytes of notation in {}ms",
+        text.len(),
+        started.elapsed().as_millis()
+    );
     says.map_err(|error| failed(&error))
 }
 
@@ -7268,6 +7290,28 @@ async fn profile_library_installations(
         );
     }
     Ok(profile)
+}
+
+/// Whether the branch still holds everything `installation` wrote on it. An
+/// install that can't be read, or that wrote nothing, doesn't stand.
+async fn install_stands(
+    tonk: &TonkState,
+    session: &dialog_reactor::BranchSession,
+    installation: &ProfileInstallation,
+) -> Result<bool, RepositoryError> {
+    let version = &installation.installed.version.0;
+    let Ok(wrote) = assertions_at_version(tonk, session, version).await else {
+        return Ok(false);
+    };
+    let facts: Vec<Fact> = wrote
+        .into_iter()
+        .map(|claim| Fact {
+            the: claim.the,
+            of: claim.of,
+            is: claim.is,
+        })
+        .collect();
+    Ok(!facts.is_empty() && facts_are_current(tonk, session, &facts).await?)
 }
 
 /// Whether the branch holds every one of `facts`. Something a person wrote
@@ -7400,7 +7444,7 @@ pub(crate) async fn reconcile_profile_library_from(
     tonk: &TonkState,
     library: String,
 ) -> Result<ProfileLibraryOutcome, RepositoryError> {
-    let prepared = prepare_profile_library(tonk, &library).await?;
+    let prepared = PreparedProfileLibrary::new(&library);
     reconcile_prepared_profile_library(tonk, prepared).await
 }
 
@@ -7445,7 +7489,7 @@ async fn reconcile_prepared_profile_library(
     tonk: &TonkState,
     prepared: PreparedProfileLibrary,
 ) -> Result<ProfileLibraryOutcome, RepositoryError> {
-    let PreparedProfileLibrary { target, install } = prepared;
+    let target = prepared.target.clone();
     let session = tonk
         .reactor
         .profile_repository()
@@ -7464,12 +7508,13 @@ async fn reconcile_prepared_profile_library(
     let installations = profile_library_installations(tonk, &session).await?;
     if installations.len() == 1
         && installations[0].installed.this.to_string() == target
-        && facts_are_current(tonk, &session, &install.facts).await?
+        && install_stands(tonk, &session, &installations[0]).await?
     {
         tonk.profile_library.store(profile, target, revision);
         return Ok(ProfileLibraryOutcome::Unchanged);
     }
 
+    let install = prepared.says(tonk).await?;
     let legacy = installations.is_empty() && has_legacy_profile_library(tonk, &session).await?;
     // The commits below go through the session's handle, not the reactor's
     // commit, so the once-per-process move of a branch an earlier release
@@ -7497,7 +7542,7 @@ async fn reconcile_prepared_profile_library(
                 &encode_seed_version(minted),
             )
         };
-        match stage_reinstall(tonk, &session, &current.retract, &install, &record, &[]).await {
+        match stage_reinstall(tonk, &session, &current.retract, install, &record, &[]).await {
             Ok(revision) => break (revision, current.complete),
             Err(error) => {
                 retry_after_race(tonk, "profile", &session, &mut attempt, error).await?;
