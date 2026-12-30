@@ -4613,12 +4613,13 @@ async fn has_welcome_snapshot(tonk: &TonkState, key: &str) -> Result<bool, Repos
 /// which is the common case: this runs on every mount. See
 /// [`install_seed`] for what an upgrade writes and what it leaves alone.
 pub(crate) async fn upgrade_seed(tonk: &TonkState, key: &str) -> Result<bool, RepositoryError> {
-    let Some((key, session, current)) = installed_seed(tonk, key).await? else {
+    // The install commits below write into the branch directly; a branch an
+    // earlier release wrote is moved to this release's format first, once per
+    // process, as every read and commit through the reactor does. Its record
+    // of what is installed is read after that, for the move changes it.
+    let Some((key, _, _)) = installed_seed(tonk, key).await? else {
         return Ok(false);
     };
-    // The install commits below write into the branch directly; a branch
-    // an earlier release wrote is moved to this release's format first,
-    // once per process, as every read and commit through the reactor does.
     if let Err(error) = tonk
         .reactor
         .repository(&key)
@@ -4628,6 +4629,9 @@ pub(crate) async fn upgrade_seed(tonk: &TonkState, key: &str) -> Result<bool, Re
     {
         log!("seed upgrade: migrating '{key}' failed: {error}");
     }
+    let Some((key, session, current)) = installed_seed(tonk, &key).await? else {
+        return Ok(false);
+    };
 
     // Re-fetch the space's OWN source, not the shipped one. A space on a
     // custom seed follows that seed; comparing against the shipped one would
