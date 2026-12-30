@@ -1,6 +1,6 @@
 [package]
 name = "tonk-render"
-description = "Headless (no-DOM) rendering of tonk-display view templates to HTML strings."
+description = "The pages of a space drawn as HTML text, without a browser."
 version.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -8,18 +8,19 @@ edition.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
-dialog-query = { workspace = true }
-html5gum = { workspace = true }
-ipld-core = { workspace = true }
+dialog-corpus = { workspace = true }
+dialog-html = { workspace = true, features = ["wire"] }
+dialog-notation = { workspace = true, features = ["repository"] }
+dialog-repository = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
 thiserror = { workspace = true }
-tonk-schema = { workspace = true }
-tonk-template = { workspace = true }
+tonk-document = { workspace = true }
 
 [dev-dependencies]
 dialog-common = { workspace = true, features = ["helpers"] }
+dialog-peer = { workspace = true, features = ["helpers"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
+tonk-library = { workspace = true }
 wasm-bindgen-test = { workspace = true }
 
 [lints.rust]
