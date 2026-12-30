@@ -122,7 +122,7 @@ mod tests {
     fn add_account() -> tonk_schema::command::AddAccount {
         tonk_schema::command::AddAccount {
             this: "command:add-account-test".parse().unwrap(),
-            time: tonk_schema::domain::command::current::add_account::Time(1.0),
+            time: 1.0,
         }
     }
 

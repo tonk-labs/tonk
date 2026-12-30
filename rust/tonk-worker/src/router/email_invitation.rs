@@ -143,10 +143,7 @@ async fn send(env: &CommandEnv, command: &SendEmailInvitation) -> Result<(), Ton
     let mut args = BTreeMap::from([
         ("invitation".into(), Promised::String(id.clone())),
         ("email".into(), Promised::String(command.email.clone())),
-        (
-            "space".into(),
-            Promised::String(command.space.to_string()),
-        ),
+        ("space".into(), Promised::String(command.space.to_string())),
     ]);
     let prepared = call(&tonk, &root, &origin, "prepare", args.clone()).await?;
     drop(tonk);
@@ -278,14 +275,10 @@ mod tests {
     fn command(id: &str) -> SendEmailInvitation {
         SendEmailInvitation {
             this: "id:send-email-invitation".parse().unwrap(),
-            id: tonk_schema::domain::send_email_invitation::Id(id.into()),
-            email: tonk_schema::domain::send_email_invitation::Email("friend@example.com".into()),
-            space: tonk_schema::domain::send_email_invitation::Space(
-                "did:key:zSpace".parse().unwrap(),
-            ),
-            account: tonk_schema::domain::send_email_invitation::Account(
-                "did:key:zAccount".parse().unwrap(),
-            ),
+            id: id.into(),
+            email: "friend@example.com".into(),
+            space: "did:key:zSpace".parse().unwrap(),
+            account: "did:key:zAccount".parse().unwrap(),
         }
     }
 

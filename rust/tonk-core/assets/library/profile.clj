@@ -349,12 +349,12 @@
 ; it has one.
 ;   :space - The space.
 ;   :time - When it was asked, so asking again re-fires.
-(concept :tonk/agent-handoff :the xyz.tonk/agent-handoff :as {:space (option entity) :time float})
+(concept :tonk/agent-handoff :the xyz.tonk/agent-handoff :as {:space entity :time float})
 
 ; Make another agent's invitation to a space, from the hub or the bar.
 ;   :space - The space.
 ;   :time - When it was asked, so asking again re-fires.
-(concept :tonk/new-agent-invite :the xyz.tonk/new-agent-invite :as {:space (option entity) :time float})
+(concept :tonk/new-agent-invite :the xyz.tonk/new-agent-invite :as {:space entity :time float})
 
 ; Make a member of a space its owner.
 ;   :member - The member's own DID.

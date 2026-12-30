@@ -116,7 +116,6 @@ impl dialog_capability::Provider<tonk_schema::command::SiteSelect> for CommandEn
 mod tests {
     use crate::router::command::tests::native::test_state;
     use crate::router::{CommandEnv, CommandOrigin};
-    use tonk_schema::domain::command::current::site_select::{Site, Text, Time};
 
     /// A selection reported against an entity that is not a site is refused
     /// with an outcome saying so, and nothing is recorded on the profile
@@ -134,9 +133,9 @@ mod tests {
         );
         let command = tonk_schema::command::SiteSelect {
             this: "id:select".parse().unwrap(),
-            site: Site("id:not-a-site".parse().unwrap()),
-            text: Text("hello".into()),
-            time: Time(0.0),
+            site: "id:not-a-site".parse().unwrap(),
+            text: "hello".into(),
+            time: 0.0,
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::SiteSelect>::execute(&env, command)

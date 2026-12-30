@@ -405,9 +405,7 @@ mod tests {
             &env,
             tonk_schema::command::DeleteAccount {
                 this: "cmd:delete-account".parse().expect("entity"),
-                email: tonk_schema::domain::command::delete_account::Email(
-                    "pending@example.test".into(),
-                ),
+                email: "pending@example.test".into(),
             },
         )
         .await;
@@ -456,9 +454,7 @@ mod tests {
         );
         let command = tonk_schema::command::DeleteAccount {
             this: "id:delete-account".parse().unwrap(),
-            email: tonk_schema::domain::command::delete_account::Email(
-                "someone@example.com".into(),
-            ),
+            email: "someone@example.com".into(),
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::DeleteAccount>::execute(
             &env, command,

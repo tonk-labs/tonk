@@ -1358,8 +1358,9 @@ impl SpaceWriter {
         let initialized = async {
             let state = peer.state.read().await;
             let own = repository::repository_name_claims(space, name, None)?;
-            let library = include_str!("../../../../tonk-core/assets/library/core.yaml");
-            repository::install_fresh_seed(&state, space.repo_key(), BRANCH, library, &own).await?;
+            let library = super::super::library::document(super::super::library::SPACE).await?;
+            repository::install_fresh_seed(&state, space.repo_key(), BRANCH, &library, &own)
+                .await?;
             drop(state);
             let request = Request::builder()
                 .method(Method::POST)

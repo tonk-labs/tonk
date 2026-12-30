@@ -23,7 +23,6 @@
   (?this :replica/subject ?subject :in :session))
 
 ; Mint a repo invite — generates a membership keypair and delegation.
-;   :space - The space, where it isn't the one this is sent from.
 ;   :time - The activation's timestamp; makes each dispatch distinct so a repeat click reliably re-fires the handler and rotates the credential.
 (concept :tonk/invite :the xyz.tonk/invite :as {:space (option entity) :time float})
 
@@ -63,10 +62,9 @@
   (?this :authorization/remote ?remote)
   (?this :credential/seed ?code :in :session))
 
-; Request an agent invitation scoped to the current browser account.
-;   :space - The space, where it isn't the one this is sent from.
+; Request an agent invitation to this space, scoped to the current browser account.
 ;   :time - The time this handoff was requested.
-(concept :tonk/agent-handoff :the xyz.tonk/agent-handoff :as {:space (option entity) :time float})
+(concept :tonk/agent-handoff :the xyz.tonk/agent-handoff :as {:time float})
 
 ; Ready marker or a pending or failure explanation.
 (concept :agent-handoff/status :the xyz.tonk.agent-handoff/status :as text)
@@ -85,9 +83,8 @@
   (?this :agent-handoff/account ?account :in :session))
 
 ; Create a separate agent invitation when the user asks for one.
-;   :space - The space, where it isn't the one this is sent from.
 ;   :time - The time a separate invitation was explicitly requested.
-(concept :tonk/new-agent-invite :the xyz.tonk/new-agent-invite :as {:space (option entity) :time float})
+(concept :tonk/new-agent-invite :the xyz.tonk/new-agent-invite :as {:time float})
 
 ; Marker emitted only by the scoped invitation adapter.
 (concept :agent-handoff/mode :the xyz.tonk.agent-handoff/mode :as text)

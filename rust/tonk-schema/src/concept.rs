@@ -133,6 +133,15 @@ pub enum ConceptLookupError {
         /// Entity URI that should have been an attribute.
         entity: String,
     },
+    /// What is stored is no declaration this release reads: another
+    /// release or a peer wrote it. The rest of the space is not concerned.
+    #[error("{entity} does not read as a declaration: {reason}")]
+    Unreadable {
+        /// The attribute or the concept that does not read.
+        entity: String,
+        /// What is wrong with it.
+        reason: String,
+    },
     /// Underlying query failure (I/O, planner, etc.).
     #[error("{message}")]
     Query {
@@ -142,6 +151,23 @@ pub enum ConceptLookupError {
 }
 
 impl ConceptLookupError {
+    /// `entity` holds what does not read, for this `reason`.
+    pub fn unreadable(entity: &Entity, reason: impl Into<String>) -> Self {
+        Self::Unreadable {
+            entity: entity.to_string(),
+            reason: reason.into(),
+        }
+    }
+
+    /// Whether the fault is in what is stored of one declaration, and not in
+    /// reading the store: a listing leaves that one out and goes on.
+    pub fn is_of_the_declaration(&self) -> bool {
+        matches!(
+            self,
+            Self::MissingAttribute { .. } | Self::Unreadable { .. }
+        )
+    }
+
     /// Wrap an underlying query failure as a [`ConceptLookupError`].
     pub fn query(message: impl Into<String>) -> Self {
         Self::Query {
@@ -321,7 +347,7 @@ impl ConceptByEntity {
         }
 
         let descriptor = ConceptDescriptor::try_from(fields)
-            .map_err(|e| ConceptLookupError::query(format!("invalid concept descriptor: {e:?}")))?;
+            .map_err(|e| ConceptLookupError::unreadable(&self.entity, e.to_string()))?;
         Ok(Some(Concept {
             entity: self.entity,
             descriptor,
@@ -384,8 +410,8 @@ impl AttributeByEntity {
             return Ok(None);
         };
         let policy = attribute_policy_facts(&self.entity, source, env).await?;
-        let descriptor =
-            build_attribute_descriptor(&facts, &policy).map_err(ConceptLookupError::query)?;
+        let descriptor = build_attribute_descriptor(&facts, &policy)
+            .map_err(|reason| ConceptLookupError::unreadable(&self.entity, reason))?;
         Ok(Some(Attribute {
             entity: self.entity,
             descriptor,
@@ -485,8 +511,8 @@ impl AttributeById {
             return Ok(None);
         };
         let policy = attribute_policy_facts(&facts.this, source, env).await?;
-        let descriptor =
-            build_attribute_descriptor(&facts, &policy).map_err(ConceptLookupError::query)?;
+        let descriptor = build_attribute_descriptor(&facts, &policy)
+            .map_err(|reason| ConceptLookupError::unreadable(&facts.this, reason))?;
         Ok(Some(Attribute {
             entity: facts.this,
             descriptor,
@@ -1433,6 +1459,12 @@ fn resolve_string_filter(term: &Option<Term<dialog_query::Any>>, input: &Match) 
 /// enumerating its `db.concept.with/*` claims and resolving
 /// each referenced attribute via the [`AnonymousAttribute`]
 /// concept query.
+///
+/// `None` too for a concept that does not read, one with an attribute 0.5
+/// declared `pick: :max` say: every query of the space comes through here,
+/// and none of the others is to fail for it. What was left out, and why, is
+/// [`ConceptDefinition::set_aside`](crate::resolution::ConceptDefinition::set_aside)'s
+/// to say.
 async fn resolve_branch_descriptor<'a, Env>(
     entity: &Entity,
     env: &'a Env,
@@ -1495,8 +1527,9 @@ where
             .try_vec()
             .await?;
         let policy = AttributePolicyFacts::from_claims(policy);
-        let descriptor =
-            build_attribute_descriptor(&facts, &policy).map_err(EvaluationError::Store)?;
+        let Ok(descriptor) = build_attribute_descriptor(&facts, &policy) else {
+            return Ok(None);
+        };
         let field = field_of(descriptor, optional_fields.contains(&field_name));
         fields.push((field_name, field));
     }
@@ -1504,8 +1537,9 @@ where
     if fields.is_empty() {
         return Ok(None);
     }
-    let descriptor = ConceptDescriptor::try_from(fields)
-        .map_err(|e| EvaluationError::Store(format!("invalid concept descriptor: {e:?}")))?;
+    let Ok(descriptor) = ConceptDescriptor::try_from(fields) else {
+        return Ok(None);
+    };
     // `ConceptDescriptor::try_from` leaves `description` as `None`.
     // The concept's own `db.meta/description` claim carries
     // it, so fetch that and fold it in — a JSON round-trip is the

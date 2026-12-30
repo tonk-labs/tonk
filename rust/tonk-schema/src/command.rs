@@ -1314,7 +1314,7 @@ mod tests {
             .into_iter()
             .map(|instruction| match instruction {
                 dialog_corpus::Instruction::Assert(fact, _) => fact,
-                other => panic!("it is asserted: {other:?}"),
+                _ => panic!("it is asserted"),
             })
             .collect();
         assert_eq!(rows.len(), 1, "one record");

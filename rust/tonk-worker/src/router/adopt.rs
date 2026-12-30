@@ -1550,8 +1550,9 @@ mod tests {
             }),
             None,
             None,
+            None,
             axum::http::HeaderMap::new(),
-            axum::body::Bytes::from_static(b"concept:\n"),
+            axum::body::Bytes::from_static(b"(select (_ :replica/subject ?space))"),
         )
         .await;
         assert!(
@@ -1987,9 +1988,7 @@ mod native_tests {
         );
         let command = tonk_schema::command::ReplicateSpace {
             this: "id:replicate".parse().unwrap(),
-            space: tonk_schema::domain::command::current::replicate_space::Space(
-                target.parse().unwrap(),
-            ),
+            space: target.parse().unwrap(),
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::ReplicateSpace>::execute(
             &env, command,

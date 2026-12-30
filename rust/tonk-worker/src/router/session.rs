@@ -1029,9 +1029,7 @@ mod match_route_tests {
 
         if let Some(authored) = authored {
             let branch = tonk.reactor.repository(&key).branch("main");
-            crate::router::evaluate::seed_on_branch(&tonk, branch, authored.to_owned())
-                .await
-                .expect("the space's own route commits");
+            crate::router::evaluate::write_on(&tonk, branch, authored.to_owned()).await;
         }
 
         let session = tonk
@@ -1049,7 +1047,8 @@ mod match_route_tests {
     /// A route a library ships as a command resolves: the rule wrote it.
     #[dialog_common::test]
     async fn it_resolves_a_route_the_library_ships() {
-        let shipped = "seed/route!:\n  path: \"/probe\"\n  concept: probe:library\n";
+        let shipped =
+            r#"(assert (id:probe/route :seed/route! {:path "/probe" :concept probe:library}))"#;
 
         assert_eq!(
             resolve(shipped, None, "/probe").await.as_deref(),
@@ -1062,7 +1061,10 @@ mod match_route_tests {
     /// first: resolved through the real router, not just the sort.
     #[dialog_common::test]
     async fn it_prefers_a_space_route_over_one_a_library_pinned() {
-        let routes = "route!:\n  this: id:tonk:route/space\n  path: \"/probe\"\n  concept: probe:pinned\n\nroute!:\n  this: id:zzz/space-probe\n  path: \"/probe\"\n  concept: probe:space\n";
+        let routes = r#"
+(assert (id:tonk:route/space :route/path "/probe" :route/concept probe:pinned))
+(assert (id:zzz/space-probe :route/path "/probe" :route/concept probe:space))
+"#;
 
         assert_eq!(
             resolve("", Some(routes), "/probe").await.as_deref(),
@@ -1188,30 +1190,17 @@ mod tests {
         stamped_field(app, client, "repo", endpoint).await
     }
 
-    /// The profile library, embedded at compile time — seeded so the profile
-    /// branch has a `route!` table for `/` to match against. Without it the
-    /// stamp is skipped entirely and nothing is written.
-    const PROFILE_LIBRARY: &str = include_str!("../../../tonk-core/assets/library/profile.clj");
-
-    /// The standard library, embedded at compile time — the space-branch
-    /// counterpart of [`PROFILE_LIBRARY`], seeded so `/` matches a route.
-    const CORE_LIBRARY: &str = include_str!("../../../tonk-core/assets/library/core.clj");
-
-    /// The notebook library, embedded at compile time.
-    const NOTEBOOK_LIBRARY: &str = include_str!("../../../tonk-core/assets/library/notebook.yaml");
+    use crate::router::evaluate::write_on;
+    use crate::router::library::{PROFILE, SPACE, document};
 
     #[dialog_common::test]
     async fn it_stamps_a_resolvable_repo_token_on_the_profile_branch() {
         let (app, state, _lsp) = api_router_with_state(test_state().await);
         {
             let tonk = state.read().await;
-            crate::router::evaluate::seed_on_branch(
-                &tonk,
-                tonk.reactor.profile_repository().branch("main"),
-                crate::router::library::inline_includes(PROFILE_LIBRARY),
-            )
-            .await
-            .expect("the profile library seeds");
+            // Without its route for `/` the stamp is skipped.
+            let branch = tonk.reactor.profile_repository().branch("main");
+            write_on(&tonk, branch, document(PROFILE).await.unwrap()).await;
         }
 
         let mut request = Request::builder()
@@ -1273,13 +1262,8 @@ mod tests {
             .to_owned();
         {
             let tonk = state.read().await;
-            crate::router::evaluate::seed_on_branch(
-                &tonk,
-                tonk.reactor.repository(&key).branch("main"),
-                CORE_LIBRARY.to_owned(),
-            )
-            .await
-            .expect("the core library seeds");
+            let branch = tonk.reactor.repository(&key).branch("main");
+            write_on(&tonk, branch, document(SPACE).await.unwrap()).await;
         }
 
         let mut request = Request::builder()
@@ -1310,7 +1294,7 @@ mod tests {
     /// A notebook installed on a PROFILE resolves its route and hands its view
     /// a location that addresses the profile endpoint.
     ///
-    /// This is the whole point: `notebook.yaml` is written once, and its route
+    /// This is the whole point: `notebook.clj` is written once, and its route
     /// view mounts `<tonk-display with="{branch}@{repo}">`. The guest does not
     /// know or care whether it is in a profile or a named space — it only
     /// interpolates the site's fields. So the `repo` the site stamps has to be
@@ -1323,14 +1307,9 @@ mod tests {
             // The profile library first (it declares the shared `view` /
             // `route` concepts), then the notebook on top — the install a
             // author performs to get a notebook onto their profile.
-            for library in [
-                crate::router::library::inline_includes(PROFILE_LIBRARY),
-                NOTEBOOK_LIBRARY.to_owned(),
-            ] {
+            for library in [PROFILE, "/library/notebook.clj"] {
                 let branch = tonk.reactor.profile_repository().branch("main");
-                crate::router::evaluate::seed_on_branch(&tonk, branch, library)
-                    .await
-                    .expect("the library installs on the profile");
+                write_on(&tonk, branch, document(library).await.unwrap()).await;
             }
         }
 
@@ -1428,7 +1407,7 @@ mod load_outcome_tests {
         let env = CommandEnv::new(state.clone(), origin);
         let command = tonk_schema::command::Load {
             this: site.parse().unwrap(),
-            path: tonk_schema::domain::command::load::Path(path.to_owned()),
+            path: path.to_owned(),
         };
         dialog_capability::Provider::<tonk_schema::command::Load>::execute(&env, command).await
     }
