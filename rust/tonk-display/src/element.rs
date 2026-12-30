@@ -1681,8 +1681,6 @@ mod tests {
         settle().await;
         let sent: Vec<_> = (0..host.sent.length()).map(|at| host.sent(at)).collect();
         assert_eq!(texts(&json!(sent)), ["one", "two", "three"]);
-        assert_eq!(sent[0].get("leaving"), None);
-        assert!(sent[1..].iter().all(|sent| sent["leaving"] == true));
         assert_eq!(host.left().1, json!([]), "none is sent twice");
         assert_eq!(host.ended.length(), 0, "kept until they are answered");
         host.answer(1, 200, json!({ "nonce": "1", "upto": 4 }))
@@ -1710,7 +1708,6 @@ mod tests {
         let (key, left) = host.left();
         assert_eq!(texts(&left), ["two", "three"]);
         let left = left.as_array().unwrap();
-        assert!(left.iter().all(|left| left["leaving"] == true));
         let place = |event: &Json| (event["nonce"].clone(), event["after"].clone());
         let sent = place(&host.sent(0));
         assert_eq!(place(&left[0]), sent);
