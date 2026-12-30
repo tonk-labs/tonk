@@ -7,6 +7,10 @@
 //! It is drawn by the top document because its button reloads the app, which
 //! no guest frame is allowed to do. It is not modal: what this device holds
 //! can still be read and edited behind it.
+//!
+//! In a trial of the next version it also says that the account is one of an
+//! earlier version (`{ type: "earlier-account" }`), which a trial leaves alone,
+//! and offers to sign out.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -44,6 +48,8 @@ struct Told {
     /// Each space, and whether any of it is on this device.
     spaces: BTreeMap<String, bool>,
     account: bool,
+    /// The account is one of an earlier version, and this is a trial.
+    earlier: bool,
     /// The address a join could not open.
     join: Option<String>,
     /// The person closed the notice: it stays closed until the next load.
@@ -61,9 +67,16 @@ enum About {
     Account,
     /// A space of which nothing is here: a join, or one never opened here.
     Unopened,
+    /// The account, which this trial leaves to the earlier version.
+    Earlier,
 }
 
 impl About {
+    /// Whether its button signs out, where no update helps.
+    fn signs_out(self) -> bool {
+        self == Self::Earlier
+    }
+
     fn statement(self) -> &'static str {
         match self {
             Self::Space => {
@@ -78,6 +91,11 @@ impl About {
             }
             Self::Unopened => {
                 "This space was moved by a newer version of tonk. Update the app to open it."
+            }
+            Self::Earlier => {
+                "Your account was made with an earlier version of tonk. This is a trial of the \
+                 next version, which leaves it as it is: nothing in your account was changed, \
+                 and your spaces are not shown here. Sign out to try this version without it."
             }
         }
     }
@@ -107,6 +125,9 @@ impl Told {
             } else {
                 About::Unopened
             });
+        }
+        if self.earlier {
+            return Some(About::Earlier);
         }
         self.account.then_some(About::Account)
     }
@@ -153,10 +174,12 @@ fn receive(data: JsValue) {
     let Ok(message) = serde_wasm_bindgen::from_value::<UpdateNeeded>(data) else {
         return;
     };
-    if message.kind != "update-needed" {
+    let earlier = message.kind == "earlier-account";
+    if message.kind != "update-needed" && !earlier {
         return;
     }
     TOLD.with_borrow_mut(|told| match message.space {
+        _ if earlier => told.earlier = true,
         Some(space) => {
             told.spaces.insert(space, message.arrived);
         }
@@ -195,6 +218,14 @@ fn draw() {
     {
         statement.set_text_content(Some(about.statement()));
     }
+    for (button, shown) in [
+        ("[data-update-now]", !about.signs_out()),
+        ("[data-update-sign-out]", about.signs_out()),
+    ] {
+        if let Ok(Some(button)) = notice.query_selector(button) {
+            let _ = button.toggle_attribute_with_force("hidden", !shown);
+        }
+    }
 }
 
 fn build(document: &Document) -> Result<Element, JsValue> {
@@ -207,6 +238,7 @@ fn build(document: &Document) -> Result<Element, JsValue> {
         r#"<p data-update-statement></p>
 <p data-update-outcome hidden></p>
 <div><button type="button" data-update-dismiss>not now</button>
+<button type="button" data-update-sign-out hidden>sign out</button>
 <button type="button" data-update-now>update</button></div>"#,
     );
     let on_dismiss = Closure::<dyn FnMut()>::new(|| {
@@ -225,11 +257,42 @@ fn build(document: &Document) -> Result<Element, JsValue> {
         now.add_event_listener_with_callback("click", on_update.as_ref().unchecked_ref())?;
     }
     on_update.forget();
+    let on_sign_out = Closure::<dyn FnMut()>::new({
+        let notice = notice.clone();
+        move || spawn_local(sign_out(notice.clone()))
+    });
+    if let Some(button) = notice.query_selector("[data-update-sign-out]")? {
+        button.add_event_listener_with_callback("click", on_sign_out.as_ref().unchecked_ref())?;
+    }
+    on_sign_out.forget();
     document
         .body()
         .ok_or_else(|| JsValue::from_str("no body"))?
         .append_child(&notice)?;
     Ok(notice)
+}
+
+/// Leave the account, and load the page without it.
+async fn sign_out(notice: Element) {
+    let button = notice
+        .query_selector("[data-update-sign-out]")
+        .ok()
+        .flatten()
+        .and_then(|button| button.dyn_into::<HtmlButtonElement>().ok());
+    if let Some(button) = &button {
+        button.set_disabled(true);
+    }
+    say(&notice, "Signing out…");
+    match crate::api::sign_out().await {
+        Ok(()) => tonk_host::reload_page(),
+        Err(error) => {
+            web_sys::console::warn_2(&"sign-out failed".into(), &error.to_string().into());
+            say(&notice, "Signing out did not work. Try again.");
+            if let Some(button) = &button {
+                button.set_disabled(false);
+            }
+        }
+    }
 }
 
 /// Load the new version, or say there is none yet.
@@ -334,6 +397,27 @@ mod tests {
         };
         assert_eq!(told.about("/"), Some(About::Account));
         assert_eq!(told.about("/join"), Some(About::Unopened));
+    }
+
+    #[dialog_common::test]
+    fn it_offers_to_sign_out_of_an_account_a_trial_leaves_alone() {
+        TOLD.with_borrow_mut(|told| *told = Told::default());
+        tell(serde_json::json!({ "type": "earlier-account" }));
+        let standing = notice().expect("the notice");
+        let text = standing.text_content().unwrap_or_default();
+        assert!(
+            text.contains("nothing in your account was changed"),
+            "{text}"
+        );
+        assert!(!text.contains("Update the app"), "{text}");
+        let hidden = |button: &str| {
+            let button = standing.query_selector(button).unwrap().expect("a button");
+            button.has_attribute("hidden")
+        };
+        assert!(hidden("[data-update-now]"), "there is no update");
+        assert!(!hidden("[data-update-sign-out]"));
+        standing.remove();
+        TOLD.with_borrow_mut(|told| *told = Told::default());
     }
 
     #[dialog_common::test]

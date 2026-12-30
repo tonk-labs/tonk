@@ -15,6 +15,7 @@ use std::ffi::OsStr;
 
 use async_trait::async_trait;
 use dialog_capability::Did;
+use dialog_repository::Revision;
 
 use crate::{Libraries, ReactorError};
 
@@ -91,6 +92,27 @@ pub fn refusal() -> String {
         "an earlier tonk wrote this, and this build is a trial that would convert it for good, \
          for everyone it is shared with. Nothing was changed. {how} to convert it, on a copy first"
     )
+}
+
+/// Refuse to take in `head`, which a server holds, where an earlier release
+/// wrote it and `subject`, the branch it would come into, may not be moved.
+///
+/// Asked before a branch of this release first follows what a server holds, as
+/// that of a profile does when it signs in to an account. Taken in, the branch
+/// is one of the earlier release, and nothing opens it any more.
+///
+/// # Errors
+///
+/// [`ReactorError::Held`], with how to ask for the move.
+pub fn takes(
+    libraries: &dyn Libraries,
+    subject: &Did,
+    head: &Revision,
+) -> Result<(), ReactorError> {
+    match head.format.await_migration() {
+        true => admitted(libraries, subject),
+        false => Ok(()),
+    }
 }
 
 /// Refuse to move the space `subject` where its person has not asked for it.

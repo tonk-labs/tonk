@@ -1785,6 +1785,9 @@ pub struct SyncQueue {
     held: std::sync::Mutex<std::collections::HashSet<(String, String)>>,
     /// The same of the account.
     account_held: std::sync::atomic::AtomicBool,
+    /// Whether an earlier release wrote the account, which this trial leaves
+    /// as it is ([`dialog_reactor::trial::takes`]).
+    account_earlier: std::sync::atomic::AtomicBool,
 }
 
 impl SyncQueue {
@@ -1827,6 +1830,19 @@ impl SyncQueue {
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             super::navigate::notify_outdated(None, true);
         }
+    }
+
+    /// Leave the account out of every sync: an earlier release wrote it, and
+    /// this trial takes nothing of it in.
+    pub(crate) fn hold_earlier_account(&self) {
+        self.account_earlier
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        super::navigate::notify_earlier_account();
+    }
+
+    pub(crate) fn is_account_earlier(&self) -> bool {
+        self.account_earlier
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(crate) fn is_account_held(&self) -> bool {
