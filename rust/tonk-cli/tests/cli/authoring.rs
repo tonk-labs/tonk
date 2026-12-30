@@ -89,11 +89,30 @@ async fn seed_habit(test: &TestSite) -> Result<()> {
     Ok(())
 }
 
+/// Ask for the home `named` as the page of a space does, which finds a view to
+/// draw it by.
+async fn opens(test: &TestSite, named: &str) -> Result<()> {
+    let session = test.site.branch().await?;
+    let ask = tonk_document::Ask {
+        model: named.trim_end_matches(':').to_string(),
+        view: None,
+        entity: Some("home:1".parse()?),
+    };
+    let mut view = tonk_document::View::new(session.state.stack().clone(), ask);
+    let drawn = view.step(false, &test.site.operator).await?;
+    assert!(
+        matches!(drawn, Some(tonk_document::Frame::Ops(_))),
+        "{named}: {drawn:?}"
+    );
+    Ok(())
+}
+
 /// The concepts whose pages the space opens on, by their relations, and none
 /// where it opens on the page a new space has.
 async fn home(test: &TestSite) -> Result<Vec<String>> {
     let entity = tonk_cli::views::entity_for_name(&test.site, "tonk/space").await?;
-    let rules = tonk_cli::views::rules_of(&test.site, "xyz.tonk.space-home.view/ui").await?;
+    opens(test, entity.as_ref().expect("a space has a home").as_str()).await?;
+    let rules = tonk_cli::views::rules_of(&test.site, tonk_cli::authoring::SPACE_HOME_VIEW).await?;
     match entity.expect("a space has a home").as_str() {
         "xyz.tonk/blank:" => assert!(rules.is_empty(), "{rules:?}"),
         "xyz.tonk.space/home:" => assert_eq!(rules.len(), 1, "{rules:?}"),
