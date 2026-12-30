@@ -2577,6 +2577,24 @@ describe("the failure page", () => {
     assert.doesNotMatch(html, /Reset and reload|unregister|caches\.delete|getRegistrations/);
   });
 
+  test("asks for an update when a newer version moved this browser's data", async () => {
+    withGlobals();
+    const mod = await loadWith({ exports: ["failurePage", "workerHealth"] });
+    mod.workerHealth.state = "failed";
+    mod.workerHealth.error = "failed to open profile 'default': State error: This head needs " +
+      "format level 1, and this release reads up to level 0; upgrade dialog to read it";
+    mod.workerHealth.attempts = 1;
+
+    const html = await mod.failurePage().text();
+    assert.match(html, /This app needs an update/);
+    assert.match(html, /id="update"/);
+    assert.doesNotMatch(html, /upgrade dialog|failed to start|Try again<\/button>/);
+
+    // An ordinary failure must not send anyone to an update.
+    mod.workerHealth.error = "failed to open profile 'default': storage unavailable";
+    assert.doesNotMatch(await mod.failurePage().text(), /needs an update/);
+  });
+
   test("escapes the error text", async () => {
     withGlobals();
     const mod = await loadWith({ exports: ["failurePage", "workerHealth"] });

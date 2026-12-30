@@ -25,6 +25,7 @@ const root = resolve(__dirname, "..");
 const assets = resolve(root, "assets");
 
 const CHROME =
+  process.env.CHROME ??
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PORT = 8899;
 const DEBUG_PORT = 9222;
@@ -293,6 +294,26 @@ async function runTests(evalJs) {
     };
     return true;
   `);
+
+  // 6b. Enter right after a click acts where the click put the caret, though
+  //     the browser has not said yet that it moved (no `selectionchange`
+  //     can come between the two lines that move it and press the key).
+  {
+    const result = await evalJs(`
+      const { el, editor } = await window.__boot((el) => { el.textContent = '# Title\\n\\nbody'; });
+      const view = editor.view; view.focus();
+      await window.__wait(50);
+      const { node } = view.domAtPos(window.__lineStart(view, 'body') + 4);
+      const selection = el.shadowRoot.getSelection?.() ?? document.getSelection();
+      selection.collapse(node, node.nodeType === 3 ? node.length : node.childNodes.length);
+      const stale = view.state.selection.head;
+      view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+      const lines = [];
+      view.state.doc.forEach((node) => lines.push(node.textContent));
+      return { stale, lines };
+    `);
+    check("Enter right after a click acts where the click was", JSON.stringify(result.lines) === '["# Title","body",""]', JSON.stringify(result));
+  }
 
   // 7. Deleting the whole "- " marker on a middle bullet lifts it out,
   //    splitting the list (one operation).

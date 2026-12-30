@@ -22,8 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::rule::{InductiveRule, Polarity};
 
 /// Wire form of a rule head's polarity — `"assert"` / `"retract"`
-/// on the JSON side, mirroring the notation's `assert!:` /
-/// `retract!:` fields. (Dialog's own [`Polarity`] is not a serde
+/// on the JSON side. (Dialog's own [`Polarity`] is not a serde
 /// type; the head field of the embedded descriptor already carries
 /// the same information, so this is a convenience projection.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

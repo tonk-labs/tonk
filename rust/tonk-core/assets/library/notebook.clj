@@ -24,6 +24,12 @@
 ; The notebook's title.
 (concept :notebook/title :the xyz.tonk.notebook/title :as text)
 
+; A notebook. A cell that asks for this is shown each as its document, where
+; `:notebook/title` is a plain fact and shown as text.
+(concept :tonk/notebook :the xyz.tonk/notebook :as {:title text})
+(rule (deduce (?notebook :tonk/notebook {:title ?title}))
+  (?notebook :notebook/title ?title))
+
 ; The notebook's blocks, in document order: a positional relation, each
 ; block under its position, `xyz.tonk.notebook/<position>`. `pick: :all`
 ; per entry in the YAML (line 55), so the renderer iterates the entries.
@@ -336,7 +342,7 @@
 ; `session:`, where it stays for the session, never committed and never
 ; synced. YAML 851.
 
-; GAP: a concept pinned to an entity, `this: tonk:notebook/retitled`, as
+; GAP: a concept pinned to an entity, `tonk:notebook/retitled`, as
 ; `command/invoked` in core. YAML 862.
 
 ; The notebook a followed retitle renamed, as its invocation's output, kept

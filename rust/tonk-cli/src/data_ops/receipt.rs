@@ -67,7 +67,7 @@ async fn verify(
 ) -> Result<(Option<String>, Value, String), DataOpError> {
     let doc = shape.query(Some(entity), pairs)?;
     let read =
-        eval::run_against_site(site, eval::Source::Inline(doc), eval::Options::default()).await?;
+        eval::run_against_site(site, eval::Source::Written(doc), eval::Options::default()).await?;
     let revision = read.response.revision_before.as_ref();
     let revision = revision.map(|revision| revision.tree.to_string());
     let io = |error: anyhow::Error| DataOpError::Io(error.to_string());

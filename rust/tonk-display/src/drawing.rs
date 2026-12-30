@@ -208,7 +208,7 @@ struct Fired {
 
 impl Fired {
     /// It, as the worker takes it, from a page at `place`.
-    fn told(&self, place: &Place, withheld: bool, leaving: bool) -> JsValue {
+    fn told(&self, place: &Place, withheld: bool) -> JsValue {
         let event = Object::new();
         let set = |name: &str, value: &JsValue| Reflect::set(&event, &name.into(), value);
         let _ = set("nonce", &place.nonce.as_str().into());
@@ -224,9 +224,6 @@ impl Fired {
             self.fired.clone()
         };
         let _ = set("fired", &fired);
-        if leaving {
-            let _ = set("leaving", &JsValue::TRUE);
-        }
         event.into()
     }
 
@@ -339,7 +336,7 @@ impl Events {
             return None;
         }
         let event = queue.unsent.pop_front()?;
-        let told = event.told(place, queue.withholds(&event), false);
+        let told = event.told(place, queue.withholds(&event));
         queue.sent = Some(Sent {
             event,
             shown: place.nonce.clone(),
@@ -353,18 +350,18 @@ impl Events {
     pub fn unsent(&self, place: &Place) -> Vec<JsValue> {
         let queue = self.queue.borrow();
         let unsent = queue.unsent.iter();
-        let told = unsent.map(|fired| fired.told(place, queue.withholds(fired), true));
+        let told = unsent.map(|fired| fired.told(place, queue.withholds(fired)));
         told.collect()
     }
 
     /// Every event that still waits, for a page at `place` that goes and can't
-    /// wait for an answer: each is sent now. The page is behind by what it
-    /// sent before, so each says that it is leaving.
+    /// wait for an answer: each is sent now. None is left out for a later one of
+    /// the same field: each may add something.
     pub fn leaving(&self, place: &Place) -> Vec<Leaving> {
         let mut queue = self.queue.borrow_mut();
         let unsent = std::mem::take(&mut queue.unsent);
         let leave = |fired: Fired| Leaving {
-            event: fired.told(place, queue.withholds(&fired), true),
+            event: fired.told(place, queue.withholds(&fired)),
             fired,
         };
         unsent.into_iter().map(leave).collect()

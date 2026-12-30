@@ -82,7 +82,7 @@ Create a local space in a fresh working directory, then write and query a task.
 ```sh
 tonk space new garden
 tonk concept add task --field title:text:one --description "A task to do"
-tonk eval -c 'task!: {title: Water the garden}'
+tonk assert task --title 'Water the garden'
 tonk query task
 ```
 

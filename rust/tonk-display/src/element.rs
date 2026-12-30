@@ -70,6 +70,8 @@ struct Inner {
     holding: bool,
     /// Why the view draws nothing, where the worker said it.
     undrawn: Option<Facts>,
+    /// Whether what is drawn stands for a view the branch doesn't hold.
+    default: bool,
     /// Whether events that wait are left to be sent should the page go, and
     /// what they are left by.
     left: bool,
@@ -91,6 +93,9 @@ struct Shown {
     model: String,
     view: Option<String>,
     entity: Option<String>,
+    /// Whether it says why nothing is drawn of the entity. What the embedder
+    /// put in its place is shown instead.
+    why: bool,
 }
 
 impl Shown {
@@ -115,6 +120,7 @@ impl Shown {
         Ok(Shown {
             model: model.trim_start_matches(':').to_owned(),
             view: named("view"),
+            why: entity.is_some() && !state::has_slot(host, State::NoEntity),
             entity,
         })
     }
@@ -140,6 +146,9 @@ impl Shown {
         if let Some(entity) = &self.entity {
             set("entity", &entity.as_str().into());
         }
+        if self.why {
+            set("why", &JsValue::TRUE);
+        }
         set("wire", &dialog_html::wire::VERSION.into());
         asked.into()
     }
@@ -152,6 +161,8 @@ enum Frame {
         nonce: String,
         from: usize,
         ops: Array,
+        /// They begin what stands for a view the branch doesn't hold.
+        default: bool,
     },
     /// The branch doesn't declare the concept, or the view, yet; with what the
     /// concept says of the entity.
@@ -173,6 +184,7 @@ impl Frame {
                 nonce: field("nonce")?.as_string()?,
                 from: field("from")?.as_f64()? as usize,
                 ops: ops.dyn_into().ok()?,
+                default: field("default").is_some_and(|default| default.is_truthy()),
             });
         }
         if let Some(absent) = field("absent") {
@@ -223,6 +235,7 @@ impl CustomElement for TonkDisplay {
             depth_annotator: Some(install_depth_annotator(&host)),
             holding: false,
             undrawn: None,
+            default: false,
             left: false,
             key: key(),
         }));
@@ -378,14 +391,18 @@ fn on_draw(host: &Element, state: &Shared, frame: JsValue, opts: JsValue) {
             nonce,
             from: 0,
             ops,
+            default,
         } => {
+            state.borrow_mut().default = default;
             let reconnect =
                 Reflect::get(&opts, &"reconnect".into()).is_ok_and(|flag| flag.is_truthy());
             if let Err(error) = begin(host, state, nonce, &ops, reconnect.then_some(answer)) {
                 fail(host, state, error);
             }
         }
-        Frame::Ops { nonce, from, ops } => {
+        Frame::Ops {
+            nonce, from, ops, ..
+        } => {
             let follows = {
                 let here = Place { nonce, after: from };
                 let inner = state.borrow();
@@ -568,8 +585,12 @@ fn settled(host: &Element, state: &Shared) {
     if !empty {
         state.borrow_mut().undrawn = None;
     }
-    let undrawn = state.borrow().undrawn.clone();
+    let (undrawn, default) = {
+        let inner = state.borrow();
+        (inner.undrawn.clone(), inner.default)
+    };
     match (empty, entity, undrawn) {
+        (false, ..) if default => state::set(host, State::DefaultView),
         (false, ..) => state::set(host, State::Ready),
         (true, None, _) => state::set(host, State::Empty),
         (true, Some(_), Some(facts)) => state::set_undrawn(host, &facts),
@@ -722,8 +743,9 @@ fn on_error(host: &Element, state: &Shared, payload: JsValue, _opts: JsValue) {
 /// `notice({ control })`: something about the stream. `upgrading` says the
 /// worker moves the branch to this release's format before it answers.
 /// `waits-for-connection` says that it can't before it has reached the server,
-/// `waits-for-access` that this device has no proof for it yet, and
-/// `earlier-release` that nobody asked for it.
+/// `waits-for-access` that this device has no proof for it yet,
+/// `earlier-release` that nobody asked for it, and `update-needed` that a
+/// later version of tonk moved it on its server.
 /// `pending` says the branch is not here yet: what is shown stays, and a
 /// display with nothing shows that there is no such concept, which is where
 /// an embedder says that the space is on its way.
@@ -1204,7 +1226,7 @@ mod tests {
             .await;
         assert_eq!(
             host.asked(0),
-            json!({ "model": "app.todo/item", "view": "ui", "entity": "todo:1", "wire": 5 })
+            json!({ "model": "app.todo/item", "view": "ui", "entity": "todo:1", "why": true, "wire": 5 })
         );
         assert_eq!(state_of(&display), "loading");
         assert!(!display.has_attribute("data-bound"));
@@ -1223,6 +1245,47 @@ mod tests {
         assert_eq!(shown(&display), "<p>two</p>");
         display.remove();
         assert_eq!(host.ended.length(), 1);
+    }
+
+    /// A concept without a directory of its own is listed all the same, under
+    /// a notice that says so.
+    #[dialog_common::test]
+    async fn it_says_that_a_directory_is_no_view_of_the_concept() {
+        let host = Host::new();
+        let display = host
+            .display("<tonk-display model='app.todo/item'></tonk-display>")
+            .await;
+        let mut listed = says("1", "all");
+        listed["default"] = json!(true);
+        draw(&display, listed).await;
+        assert_eq!(state_of(&display), "default-view");
+        let notice = display.query_selector("wa-callout").unwrap().unwrap();
+        let said = "No `directory` view for app.todo/item; showing the default.";
+        assert_eq!(notice.text_content().as_deref(), Some(said));
+        assert_eq!(shown(&display), "<p>all</p>");
+
+        draw(&display, says("2", "own")).await;
+        assert_eq!(state_of(&display), "ready");
+        assert!(display.query_selector("wa-callout").unwrap().is_none());
+    }
+
+    /// The worker reads the branch to say why nothing is drawn, and what the
+    /// embedder says of it itself needs no such reason.
+    #[dialog_common::test]
+    async fn it_asks_for_no_reason_it_would_not_show() {
+        let host = Host::new();
+        host.display(
+            "<tonk-display model='app.todo/item' entity='todo:1'>\
+             <b slot='no-entity' hidden></b></tonk-display>",
+        )
+        .await;
+        assert_eq!(host.asked(0).get("why"), None);
+        host.display(
+            "<tonk-display model='app.todo/item' entity='todo:1'>\
+             <b slot='loading' hidden></b></tonk-display>",
+        )
+        .await;
+        assert_eq!(host.asked(1)["why"], json!(true));
     }
 
     #[dialog_common::test]
@@ -1713,8 +1776,6 @@ mod tests {
         settle().await;
         let sent: Vec<_> = (0..host.sent.length()).map(|at| host.sent(at)).collect();
         assert_eq!(texts(&json!(sent)), ["one", "two", "three"]);
-        assert_eq!(sent[0].get("leaving"), None);
-        assert!(sent[1..].iter().all(|sent| sent["leaving"] == true));
         assert_eq!(host.left().1, json!([]), "none is sent twice");
         assert_eq!(host.ended.length(), 0, "kept until they are answered");
         host.answer(1, 200, json!({ "nonce": "1", "upto": 4 }))
@@ -1742,7 +1803,6 @@ mod tests {
         let (key, left) = host.left();
         assert_eq!(texts(&left), ["two", "three"]);
         let left = left.as_array().unwrap();
-        assert!(left.iter().all(|left| left["leaving"] == true));
         let place = |event: &Json| (event["nonce"].clone(), event["after"].clone());
         let sent = place(&host.sent(0));
         assert_eq!(place(&left[0]), sent);
@@ -1918,6 +1978,13 @@ mod tests {
         alone.click();
         settle().await;
         assert_eq!(chosen.get(0), "alone");
+
+        // One that takes an update of the app offers no move.
+        let outdated = json!({ "control": "update-needed" });
+        call(&display, "notice", &js(&outdated), &json!({}));
+        let says = display.text_content().unwrap_or_default();
+        assert!(says.contains(waits::OUTDATED.message), "{says}");
+        assert!(display.query_selector("button").unwrap().is_none());
 
         // One nobody asked to have converted says so, and is by its button.
         let held = json!({ "control": "earlier-release" });

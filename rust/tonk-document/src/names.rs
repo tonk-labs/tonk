@@ -74,14 +74,9 @@ pub async fn concepts<S: Read<E>, E: Reader>(
         })
         .collect();
     for row in concepts?.rows {
-        // A concept is kept under its relation as well, `app.todo/title:`,
-        // which has a dot in its domain where a short name has none.
-        let Some(name) = row.of.as_str().strip_suffix(':') else {
+        let Some(name) = short(&row.of) else {
             continue;
         };
-        if name.contains('.') {
-            continue;
-        }
         let Some(claim) = written(name, &row.is).and_then(|text| read(&text)) else {
             continue;
         };
@@ -106,6 +101,45 @@ pub async fn named<S: Read<E>, E: Reader>(
     let held = facts(store, CONCEPT, of, env).await?;
     let held = held.iter().filter_map(|value| read(&written(name, value)?));
     Ok(held.collect())
+}
+
+/// The concepts `store` holds of the relation `relation`, `app.todo/title`, by
+/// each short name it has, without reading any other.
+pub(crate) async fn related<S: Read<E>, E: Reader>(
+    store: &S,
+    relation: &str,
+    env: &E,
+) -> Result<Vec<Claim>, EvaluationError> {
+    let (Ok(value), Ok(of), Ok(memory)) = (
+        CONCEPT.parse::<Relation>(),
+        format!("{relation}:").parse::<Entity>(),
+        MEMORY.parse::<Entity>(),
+    ) else {
+        return Ok(Vec::new());
+    };
+    let mut claims = Vec::new();
+    for held in facts(store, CONCEPT, of, env).await? {
+        let names = AttributeQueryAll::new(
+            Term::from(value.clone()),
+            Term::var("of"),
+            Term::Constant(held.clone()),
+            Term::var("cause"),
+        )
+        .with_layer(Term::from(memory.clone()));
+        let names = store.read(names, &[], env).await?.rows;
+        let names = names.iter().filter_map(|row| short(&row.of));
+        claims.extend(names.filter_map(|name| read(&written(name, &held)?)));
+    }
+    claims.sort_by(|one, other| one.name.cmp(&other.name));
+    Ok(claims)
+}
+
+/// The short name a concept is kept under as `of`, `todo/title`. It is kept
+/// under its relation as well, `app.todo/title:`, which has a dot in its domain
+/// where a short name has none.
+fn short(of: &Entity) -> Option<&str> {
+    let name = of.as_str().strip_suffix(':')?;
+    (!name.contains('.')).then_some(name)
 }
 
 /// Whether `store` holds a concept of `relation`, `app.todo/title`, whatever
@@ -229,7 +263,7 @@ fn called(
 }
 
 /// The concept `text` writes.
-fn read(text: &str) -> Option<Claim> {
+pub(crate) fn read(text: &str) -> Option<Claim> {
     Claim::read(parse(text).ok()?.first()?).ok()
 }
 

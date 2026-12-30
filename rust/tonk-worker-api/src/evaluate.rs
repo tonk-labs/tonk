@@ -55,6 +55,11 @@ pub struct Match {
 pub struct Row {
     /// The row as notation: `(todo:1 :todo/title "Milk")`.
     pub text: String,
+    /// The relation the fact is stored under, `app.todo/title`, where `text`
+    /// is one fact of a concept. `text` calls it by the name it has in the
+    /// document, and what asks for more of the row asks by this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<String>,
     /// A command: it holds for the commit alone, so no read finds it after.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub transient: bool,

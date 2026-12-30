@@ -629,6 +629,15 @@ commands! {
         space: Entity,
     }
 
+    /// `space/prepare`: read what a new space starts with, because one is about
+    /// to be made: the Hub sends it as the form for a space opens. It writes
+    /// nothing, and a create that comes before it is done waits for it.
+    "xyz.tonk.space/prepare", Never =>
+    PrepareSpace {
+        /// When the form opened, so each time it does is a new command.
+        at: u64,
+    }
+
     /// `space/create-branch`: give a space a branch it does not have yet.
     ///
     /// Fired from the panel the space chrome shows when a page asks for a

@@ -2,7 +2,7 @@
 //! earlier release wrote and pushes nothing of it: neither the worker nor
 //! the agent peer, which is a worker of its own.
 //!
-//! Each test compares the heads of the replica's branches and everything
+//! Each of the tests of that compares the heads of the replica's branches and everything
 //! the service stores, and shows at the end, by asking for the move, that
 //! a push would have been seen. They run natively, where the service is; in
 //! a browser `drawn_view`'s
@@ -17,7 +17,6 @@ use axum::{
 };
 use dialog_repository::Revision;
 use tonk_access_service::helpers::AccessServiceAddress;
-use tonk_schema::prelude::DidExt as _;
 
 use super::account_state::tests::ready_account_state;
 use super::evaluate::evaluate_body;
@@ -47,7 +46,7 @@ async fn sessions(tonk: &TonkState, key: &str) -> Vec<dialog_reactor::BranchSess
 }
 
 /// Whether each of [`sessions`] is in an earlier layout, and its head.
-async fn stands(state: &AppState, key: &str) -> Vec<(bool, Option<Revision>)> {
+pub(super) async fn stands(state: &AppState, key: &str) -> Vec<(bool, Option<Revision>)> {
     let tonk = state.read().await.clone();
     let mut stands = Vec::new();
     for session in sessions(&tonk, key).await {
@@ -60,7 +59,7 @@ async fn stands(state: &AppState, key: &str) -> Vec<(bool, Option<Revision>)> {
 
 /// Leave the branches `which` of [`sessions`] as an earlier release did: in
 /// its layout, under a head minted in its format.
-async fn lay_out_earlier(state: &AppState, key: &str, which: std::ops::Range<usize>) {
+pub(super) async fn lay_out_earlier(state: &AppState, key: &str, which: std::ops::Range<usize>) {
     use dialog_capability::identity::Fields;
     use dialog_effects::authority::Attest;
 
@@ -204,6 +203,11 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
             let _ = sync_repository(worker, space).await;
         }
         drain_sync(worker).await;
+        // An update of tonk is not what it waits for.
+        let tonk = worker.read().await.clone();
+        for space in [&key, &garden] {
+            assert!(!tonk.sync_queue.is_held(space, "main"));
+        }
         assert_eq!(stands(worker, &key).await[..2], heads[..2]);
         assert_eq!(stored_of(&service.address, &key).await, stored);
         assert_eq!(stands(worker, &garden).await[..2], grows[..2]);
@@ -247,6 +251,90 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
     // `meta` is moved by what writes it next.
     assert!(!moved[0].0 && !moved[2].0, "{moved:?}");
     assert_ne!(service.address.stored().await.unwrap(), stored);
+    service.stop().await.unwrap();
+}
+
+/// The first look at the library of a space 0.9.5 wrote moves the space, and
+/// goes by what the move recorded, not by the library that stood before. The
+/// library of the next release then takes its place, once.
+#[dialog_common::test]
+async fn it_updates_the_library_of_a_space_it_moved() {
+    use super::repository::{install_seed, upgrade_seed};
+    use dialog_reactor::installs;
+
+    let (state, service, _, _) = founder().await;
+    let key = garden(&state, &service.address.ucan_endpoint()).await;
+    let state = started_again(&state).await.expect("the worker starts");
+    let tonk = state.read().await.clone();
+    let session = &sessions(&tonk, &key).await[0];
+    let main = session.handle();
+    library::convert(main.of());
+
+    let updated = upgrade_seed(&tonk, &key).await;
+    assert!(!updated.expect("the move brought this library"));
+    assert!(!main.needs_migration(&tonk.operator).await.unwrap());
+    let installed = async || installs::installed(main, &tonk.operator).await.unwrap();
+    let [moved] = <[_; 1]>::try_from(installed().await).expect("one library");
+    assert_eq!(moved.source, installs::SPACE);
+
+    let next = library::document(installs::SPACE).await.unwrap() + "\n; the next release\n";
+    let version = library::version(&next);
+    let updated = install_seed(&tonk, &key, session, moved, next).await;
+    assert!(updated.expect("the next library installs"));
+    let [now] = <[_; 1]>::try_from(installed().await).expect("one library");
+    assert_eq!(now.seed.to_string(), version);
+    service.stop().await.unwrap();
+}
+
+/// A space an earlier release wrote here and a later one moved on its server
+/// takes an update of tonk: its page says so and offers no move, and choosing
+/// one all the same, a write and a sync change nothing.
+#[dialog_common::test]
+async fn a_space_a_later_release_moved_on_its_server_takes_an_update() {
+    use http_body_util::BodyExt as _;
+    use tower::ServiceExt as _;
+
+    let (state, service, key, _) = founder().await;
+    lay_out_earlier(&state, &key, 0..1).await;
+    let tonk = state.read().await.clone();
+    let main = sessions(&tonk, &key).await.remove(0);
+    super::account_state::tests::move_upstream(&tonk, main.handle()).await;
+    library::convert(main.handle().of());
+    let heads = stands(&state, &key).await;
+    let stored = stored_of(&service.address, &key).await;
+
+    let (app, _) = crate::api_router_from_state(state.clone());
+    let post = async |route: &str, body: String| {
+        let at = format!("/api/repository/{key}/branch/main/{route}");
+        let request = axum::http::Request::post(at).header("content-type", "application/json");
+        let mut request = request.body(axum::body::Body::from(body)).unwrap();
+        request.extensions_mut().insert(super::OwnPage);
+        app.clone().oneshot(request).await.unwrap()
+    };
+    let ask = serde_json::json!({
+        "model": "com.example.note/title", "view": "ui", "wire": dialog_html::wire::VERSION,
+    });
+    let mut page = post("view", ask.to_string()).await.into_body();
+    let mut said = String::new();
+    while !said.contains("update-needed") {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(30), page.frame()).await;
+        let frame = next.unwrap_or_else(|_| panic!("only this was said: {said}"));
+        let frame = frame.expect("the stream goes on").unwrap();
+        said.push_str(std::str::from_utf8(&frame.into_data().unwrap()).unwrap());
+    }
+    assert!(!said.contains("waits-for") && !said.contains("earlier-release"));
+
+    let chosen = post("move/convert", String::new()).await;
+    assert_eq!(chosen.status().as_u16(), 426);
+    let refused = write(&state, &key, "Tea").await.unwrap_err();
+    assert!(refused.contains("update the app"), "{refused}");
+    let _ = sync_repository(&state, &key).await;
+    drain_sync(&state).await;
+    assert!(tonk.sync_queue.is_held(&key, "main"));
+    assert!(!super::repository::has_arrived(&tonk, &key).await);
+    assert_eq!(stands(&state, &key).await[..1], heads[..1]);
+    assert_eq!(stored_of(&service.address, &key).await, stored);
+    drop(page);
     service.stop().await.unwrap();
 }
 

@@ -212,7 +212,8 @@ async fn mount_and_record(
 ///
 /// Best-effort: a failed pull is logged and the mount still completes,
 /// since the background drain retries the pull and a mount without
-/// content is what it was before.
+/// content is what it was before. Only a space a newer version of tonk
+/// moved is not retried: it is held until the app is updated.
 async fn pull_content_on_mount(tonk: &TonkState, subject: &dialog_varsig::Did) {
     let key = subject.as_str();
     match tonk
@@ -224,7 +225,15 @@ async fn pull_content_on_mount(tonk: &TonkState, subject: &dialog_varsig::Did) {
         .await
     {
         Ok(_) => log!("space adoption: pulled '{subject}' content"),
-        Err(error) => log!("space adoption: content pull for '{subject}' failed: {error}"),
+        Err(error) => {
+            log!("space adoption: content pull for '{subject}' failed: {error}");
+            // Held from here on, not from the next sweep: the query that
+            // mounted the space reads the empty branch next, and without
+            // the hold it answers that nothing is there.
+            if tonk_worker_api::is_newer_format(&error) {
+                tonk.sync_queue.hold(key, super::repository::CONTENT_BRANCH);
+            }
+        }
     }
     tonk.reactor.run_scheduled_polls(&tonk.operator).await;
 }
@@ -760,7 +769,8 @@ mod tests {
             .await
             .expect("profile main acquires");
         let in_flight: Vec<tonk_schema::SpaceReplicating> = main
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::SpaceReplicating> {
                 this: Term::var("this"),
@@ -1552,7 +1562,7 @@ mod tests {
             None,
             None,
             axum::http::HeaderMap::new(),
-            axum::body::Bytes::from_static(b"(select (_ :replica/subject ?space))"),
+            axum::body::Bytes::from_static(b"(concept :replica/subject :the dialog.replica/subject :as entity)\n(select (?replica :replica/subject ?space))"),
         )
         .await;
         assert!(

@@ -3,10 +3,11 @@
 
 use std::collections::BTreeMap;
 
+use crate::names;
 use dialog_corpus::{Entity, Value};
 use dialog_notation::apply::{Did, DocumentReport};
 use dialog_notation::live::LiveError;
-use dialog_notation::{Diagnostic, Parameters, Point, Syntax, Written};
+use dialog_notation::{Checked, Declaration, Diagnostic, Parameters, Point, Syntax, Written};
 use dialog_query::concept::descriptor::ConceptStatement;
 use tonk_worker_api::{Commits, Match, Place, Range, Row, Said, Sends, Severity};
 
@@ -41,11 +42,46 @@ fn place(text: &str, point: Point) -> Place {
     }
 }
 
+/// What a document's names are of: the relation of each concept it declares or
+/// took from the branch, by the name it uses.
+pub(crate) struct Names(BTreeMap<String, String>);
+
+impl Names {
+    pub fn of(checked: &Checked) -> Names {
+        let taken = checked.taken().iter().filter_map(|taken| {
+            let claim = names::read(&taken.claim)?;
+            Some((taken.name.clone(), claim.the))
+        });
+        let declared = checked.declarations().iter().filter_map(|one| match one {
+            Declaration::Claim(one) => Some((one.claim.name.clone(), one.claim.the.clone())),
+            Declaration::Concept(_) => None,
+        });
+        Names(taken.chain(declared).collect())
+    }
+
+    /// The relation of `row`, where it is one fact of one entity.
+    fn relation(&self, row: &Syntax) -> Option<String> {
+        let Syntax::Application(of, said) = row else {
+            return None;
+        };
+        // The fact, and after it the layer it is kept in where it says one.
+        let [name, _, rest @ ..] = &said.items[..] else {
+            return None;
+        };
+        let alone = rest.is_empty() || rest[0].as_label() == Some("in");
+        let name = name.as_label()?.trim_end_matches('*');
+        (alone && matches!(**of, Syntax::Constant(_)))
+            .then(|| self.0.get(name).cloned())
+            .flatten()
+    }
+}
+
 /// The block of `form`, the one at `at`, with what it answered.
 pub(crate) fn matched(
     at: usize,
     form: &Syntax,
     answered: Option<Result<Vec<Syntax>, LiveError>>,
+    names: &Names,
 ) -> Match {
     let (rows, error) = match answered {
         Some(Ok(rows)) => (rows, None),
@@ -54,6 +90,7 @@ pub(crate) fn matched(
     };
     let row = |row: Syntax| Row {
         text: row.to_string(),
+        relation: names.relation(&row),
         transient: false,
         sends: Vec::new(),
     };
@@ -78,10 +115,11 @@ fn label(form: &Syntax) -> Option<String> {
 
 /// The rows of `form`, which writes: those that were there before it was
 /// applied, and those there are after.
-pub(crate) fn rows(form: &Syntax, did: &[Did]) -> (Vec<Row>, Vec<Row>) {
+pub(crate) fn rows(form: &Syntax, did: &[Did], names: &Names) -> (Vec<Row>, Vec<Row>) {
     let sends: Vec<Sends> = did.iter().filter_map(sends).flatten().collect();
     let row = |text: &Syntax| Row {
         text: text.to_string(),
+        relation: names.relation(text),
         transient: !sends.is_empty(),
         sends: sends.clone(),
     };
@@ -103,12 +141,12 @@ pub(crate) fn rows(form: &Syntax, did: &[Did]) -> (Vec<Row>, Vec<Row>) {
     match word {
         Some(("assert", fact)) => {
             match sends.is_empty() {
-                true => (Vec::new(), each(fact, written)),
+                true => (Vec::new(), each(fact, written, names)),
                 // A command may be sent as a fact of the entity it is known by.
                 false => (Vec::new(), vec![row(fact)]),
             }
         }
-        Some(("retract", fact)) => (each(fact, taken), Vec::new()),
+        Some(("retract", fact)) => (each(fact, taken, names), Vec::new()),
         Some(("uninstall", fact)) => {
             let took = |did: &Did| matches!(did, Did::Uninstalled(_));
             match did.iter().any(took) {
@@ -118,7 +156,7 @@ pub(crate) fn rows(form: &Syntax, did: &[Did]) -> (Vec<Row>, Vec<Row>) {
         }
         // A form of a syntax the space made says nothing of what it writes.
         _ if sends.is_empty() && (written.clone().chain(taken.clone())).next().is_some() => {
-            (each(form, taken), each(form, written))
+            (each(form, taken, names), each(form, written, names))
         }
         _ => {
             let made = |did: &Did| matches!(did, Did::Installed(..) | Did::Claimed(_));
@@ -135,9 +173,14 @@ pub(crate) fn rows(form: &Syntax, did: &[Did]) -> (Vec<Row>, Vec<Row>) {
 /// says them whole, and else a row for each entity they are of. A value a
 /// retraction leaves open is one it does not say, and so is all that a form
 /// of the space's own syntax comes to.
-fn each<'a>(fact: &Syntax, facts: impl Iterator<Item = &'a ConceptStatement>) -> Vec<Row> {
+fn each<'a>(
+    fact: &Syntax,
+    facts: impl Iterator<Item = &'a ConceptStatement>,
+    names: &Names,
+) -> Vec<Row> {
     let row = |text: &Syntax| Row {
         text: text.to_string(),
+        relation: names.relation(text),
         transient: false,
         sends: Vec::new(),
     };

@@ -63,7 +63,7 @@ use dialog_effects::archive::Get;
 use dialog_query::{Output as _, Query, Term};
 use dialog_remote_ucan::UcanAddress;
 use dialog_repository::{
-    Branch, PullError, RemoteSite, Repository, RepositoryExt as _, ResolveEnv, SiteAddress,
+    Branch, RemoteSite, Repository, RepositoryExt as _, ResolveEnv, SiteAddress,
 };
 use dialog_ucan::{Ucan, UcanDelegation};
 use dialog_ucan_core::DelegationChain;
@@ -262,6 +262,11 @@ impl From<JoinFailure> for TonkWorkerError {
                 code: Some("JOIN_REFUSED".to_string()),
                 message,
             },
+            JoinFailureKind::Outdated => TonkWorkerError::Upstream {
+                status: 426,
+                code: Some(super::sync::NEWER_FORMAT.to_string()),
+                message,
+            },
             JoinFailureKind::ClaimFailed => TonkWorkerError::Internal(message),
             JoinFailureKind::Private => TonkWorkerError::Forbidden(message),
         }
@@ -280,13 +285,14 @@ mod failure_vocabulary {
     use super::{AuthorizeError, JoinFailure, JoinFailureKind};
     use crate::TonkWorkerError;
 
-    const KINDS: [JoinFailureKind; 9] = [
+    const KINDS: [JoinFailureKind; 10] = [
         JoinFailureKind::Malformed,
         JoinFailureKind::AudienceMismatch,
         JoinFailureKind::Revoked,
         JoinFailureKind::Expired,
         JoinFailureKind::Unavailable,
         JoinFailureKind::Refused,
+        JoinFailureKind::Outdated,
         JoinFailureKind::ClaimFailed,
         JoinFailureKind::Private,
         JoinFailureKind::Trial,
@@ -304,6 +310,7 @@ mod failure_vocabulary {
                 "This passlink expired. Ask for a new one.",
                 "Tonk could not open this space. Try again.",
                 "This space's host declined the invite. Its owner needs to check the space's plan.",
+                "This space was moved by a newer version of tonk. Update the app to open it.",
                 "Tonk could not join this space.",
                 "This space is private. Ask someone in it for a passlink.",
                 "This is a trial of Tonk. It does not open spaces kept anywhere else, so that nothing real is changed by it.",
@@ -323,6 +330,7 @@ mod failure_vocabulary {
                 "expired",
                 "unavailable",
                 "refused",
+                "outdated",
                 "claim-failed",
                 "private",
                 "trial",
@@ -1484,13 +1492,24 @@ async fn pull_upstream(tonk: &TonkState, branch: &Branch) -> Result<(), JoinFail
         }
         Err(ReactorError::Held { .. }) => {
             let fetched = branch.fetch().perform(&tonk.operator).await;
-            fetched.map(drop).map_err(|error| classify_pull(&error))
+            let heads = fetched.map_err(|error| classify_pull(&error))?;
+            // A fetch answers what is there, also where it can't be read.
+            let mut heads = heads.iter().filter_map(|fetched| fetched.revision.as_ref());
+            heads
+                .try_for_each(|head| head.readable())
+                .map_err(|error| classify_pull(&error))
         }
         Err(error) => Err(JoinFailure::claim_failed(error.to_string())),
     }
 }
 
 fn classify_pull(error: &(dyn std::error::Error + 'static)) -> JoinFailure {
+    if tonk_worker_api::is_newer_format(error) {
+        return JoinFailure::new(
+            JoinFailureKind::Outdated,
+            format!("the space is in a newer format: {error}"),
+        );
+    }
     // The typed reasons survive the pull's error chain (dialog carries
     // `AuthorizeError` / `Rejection` intact from the service boundary),
     // so classification is a match, not a code-table lookup.
@@ -1561,6 +1580,7 @@ async fn move_content(
     match content.migrate_once(&tonk.operator).await {
         Ok(_) => {}
         Err(ReactorError::Held { .. }) => return Ok(false),
+        Err(error @ ReactorError::NewerFormat { .. }) => return Err(classify_pull(&error)),
         Err(error) => return Err(failed("migrate", error.to_string())),
     }
     // It was moved through the reactor's handle, and this one still holds the
@@ -2352,6 +2372,10 @@ async fn run_join(
             tonk.reactor.schedule_poll(Arc::clone(&session.state));
             tonk.reactor.run_scheduled_polls(&tonk.operator).await;
             log!("join: the space did not open ({})", failure.kind().as_str());
+            // Private is not what is wrong here, and the page cannot tell.
+            if failure.kind() == JoinFailureKind::Outdated {
+                crate::router::navigate::notify_join_outdated(env.client());
+            }
             // The page shows nothing, but the space did not open, so the
             // invocation says so with the same fixed copy.
             Err(Failure::new(failure.kind().message()))
@@ -2369,6 +2393,9 @@ async fn run_join(
                         .unwrap_or_else(|_| status_entity.clone()),
                 ),
             });
+            if kind == JoinFailureKind::Outdated {
+                crate::router::navigate::notify_join_outdated(env.client());
+            }
             session.state.assert_overlay(JoinFailureFact {
                 this: status_entity,
                 reason: Reason(kind.message().to_owned()),
@@ -3816,6 +3843,23 @@ pub(crate) mod tests {
             super::classify_pull(&refusal).kind(),
             super::JoinFailureKind::ClaimFailed,
         );
+    }
+
+    /// An unreachable remote is not a reason to update, and a space a newer
+    /// version moved is not unreachable: trying again would fail for ever.
+    #[dialog_common::test]
+    fn it_asks_for_an_update_when_the_space_is_in_a_newer_format() {
+        use dialog_corpus::DialogCorpusError;
+        use dialog_repository::PullError;
+
+        let kind = super::classify_pull(&PullError::from(DialogCorpusError::NewerFormat {
+            level: 1,
+            reads_up_to: 0,
+        }))
+        .kind();
+        assert_eq!(kind, super::JoinFailureKind::Outdated);
+        assert!(!kind.retryable());
+        assert!(kind.message().contains("Update the app"));
     }
 
     /// A service that is merely unwell is retryable; only a refusal is

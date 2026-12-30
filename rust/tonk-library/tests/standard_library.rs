@@ -744,6 +744,17 @@ fn it_styles_the_absent_space_as_tonk_edge_chrome() {
         1,
         "the absent-space panel must explain downloading"
     );
+    // A space only an update can bring does not open by itself.
+    for contract in [
+        "<ui-sync-status headless hidden with=\"main@{subject}\">",
+        ".space-unknown-wall[data-sync-status=\"sync:outdated\"] [data-arriving]",
+        "<span data-outdated>{name} needs an app update</span>",
+    ] {
+        assert!(
+            PROFILE.contains(contract),
+            "the downloading panel must say when only an update helps: `{contract}`"
+        );
+    }
     // The two absence walls are task pages (gooey in-browser/PAGES.md):
     // a sheet, the login and invite recovery, and a way on.
     assert_eq!(
@@ -975,7 +986,7 @@ fn it_builds_a_responsive_hub_collection_with_a_settings_route() {
         "<hub-bar class=\"hub-top\">",
         "<svg class=\"hub-logo\"",
         // Your name is a toggle: a chevron, and aria-expanded on the sheet.
-        "<a class=\"hub-me account-trigger\" href=\"/settings\" data-account-trigger role=\"button\"",
+        "<a class=\"hub-me account-trigger\" href=\"/account\" data-account-trigger role=\"button\"",
         "aria-expanded=\"false\" aria-controls=\"account-sheet\">",
         "<section class=\"hub-sheet\" data-spaces-sheet aria-label=\"your spaces\">",
         "<div class=\"hub-line\">",
@@ -1210,7 +1221,7 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
     assert!(!PROFILE.contains(".hub-settings"));
     assert!(PROFILE.contains("href=\"/settings\""));
 
-    // The panel is markup on the branch under an `element!:` that does
+    // The panel is markup on the branch under an element that does
     // only what a view cannot; the Rust element is gone.
     let panel = PROFILE
         .split("<account-settings>")
@@ -1430,7 +1441,8 @@ fn it_renders_join_refusals_as_neutral_edge_walls() {
     assert!(other.contains("{reason}"), "{failure}");
     for rule in [
         ".join-closed:not([data-kind=\"revoked\"]) [data-link-closed]",
-        ".join-closed:is([data-kind=\"expired\"], [data-kind=\"revoked\"]) [data-link-failed]",
+        ".join-closed:not([data-kind=\"outdated\"]) [data-link-outdated]",
+        ".join-closed:is([data-kind=\"expired\"], [data-kind=\"revoked\"], [data-kind=\"outdated\"]) [data-link-failed]",
     ] {
         assert!(PROFILE.contains(rule), "{rule}");
     }

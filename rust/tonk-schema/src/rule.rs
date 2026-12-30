@@ -12,8 +12,7 @@
 //!
 //! What remains here is the one thing dialog does not provide:
 //! resolving a *stored* rule back off a branch by its entity, for the
-//! `rule!: this: <entity> ..: _` retract form that addresses a rule
-//! without restating its body.
+//! retraction that addresses a rule without restating its body.
 
 use dialog_corpus::{Entity, Value};
 use dialog_query::{Output as _, Term};

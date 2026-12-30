@@ -14,6 +14,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// What the name of a value copied off the outer element starts with.
+const HOST_NAMESPACE: &str = "dom.host/";
+
 /// Where a slot's value came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -37,7 +40,7 @@ impl Origin {
     pub fn of(field: &str) -> Self {
         if field == "this" {
             Self::Subject
-        } else if field.starts_with(tonk_template::fields::HOST_NAMESPACE) {
+        } else if field.starts_with(HOST_NAMESPACE) {
             Self::Host
         } else if field.ends_with("/key") {
             Self::Key
@@ -118,7 +121,7 @@ impl Slot {
         let fields = self
             .fields
             .iter()
-            .map(|field| field.trim_start_matches(tonk_template::fields::HOST_NAMESPACE))
+            .map(|field| field.trim_start_matches(HOST_NAMESPACE))
             .collect::<Vec<_>>()
             .join("+");
         match &self.kind {

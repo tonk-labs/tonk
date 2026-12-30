@@ -123,13 +123,12 @@ pub(crate) async fn facts<E: Reader>(
         return Ok(None);
     }
     let failed = |error: &dyn std::fmt::Display| Failed::Branch(error.to_string());
-    let concepts = names::concepts(stack, env).await;
-    let concepts = concepts.map_err(|error| failed(&error))?;
-    let claims = || concepts.values().flatten().map(|concept| &concept.claim);
     let mut lines: Vec<String> = Vec::new();
     let mut lacks = Vec::new();
     for asked in asked {
-        let Some(claim) = claims().find(|claim| claim.the == asked.the) else {
+        let claims = names::related(stack, &asked.the, env).await;
+        let claims = claims.map_err(|error| failed(&error))?;
+        let Some(claim) = claims.first() else {
             continue;
         };
         let mut said = said(stack, &of, asked, claim, env).await?;

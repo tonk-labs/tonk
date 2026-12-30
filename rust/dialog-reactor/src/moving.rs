@@ -4,6 +4,7 @@
 //! tonk: the library that goes in the place of the earlier one, what the
 //! earlier one wrote, and the record of the install.
 
+use crate::refusal::Newer;
 use crate::trial::admitted;
 use dialog_capability::Did;
 use std::collections::HashSet;
@@ -462,7 +463,9 @@ impl<'a> Shipped<'a> {
 /// device's access to was revoked: nothing it holds can reach another, and
 /// waiting would keep the space shut for ever. Everything else is waited for
 /// ([`ReactorError::Waits`]): a server that doesn't answer, and one that has
-/// no proof for this device, since the proof may still come.
+/// no proof for this device, since the proof may still come. Waiting is not
+/// enough where a later release moved the space there: that takes an update
+/// ([`ReactorError::NewerFormat`]).
 pub(crate) async fn catch_up<Env: MoveProvider>(
     branch: &Branch,
     download: Download,
@@ -483,6 +486,9 @@ pub(crate) async fn catch_up<Env: MoveProvider>(
 
 /// What a pull before a move that failed with `error` means for the move.
 pub(crate) fn waits(branch: &Branch, error: ReactorError) -> Result<(), ReactorError> {
+    if let Some(newer) = Newer::of(&error) {
+        return Err(newer.error(branch));
+    }
     let refusal = crate::refusal::authorization_reason(&error);
     if matches!(refusal, Some(AuthorizeError::Revoked { .. })) {
         dialog_common::log!(

@@ -31,6 +31,11 @@
 ; The workbook's display name.
 (concept :table/name :the xyz.tonk.table/name :as text)
 
+; A workbook. A cell that asks for this is shown each as its grid, where
+; `:table/name` is a plain fact and shown as text.
+(concept :tonk/table :the xyz.tonk/table :as {:name text})
+(rule (deduce (?table :tonk/table {:name ?name})) (?table :table/name ?name))
+
 ; The workbook a sheet belongs to. YAML 25.
 (concept :sheet/table :the xyz.tonk.table.sheet/table :as entity)
 
@@ -77,7 +82,7 @@
 ; the YAML's facet concepts (a sheet's name, a cell's content, a column's
 ; width) are the claims above.
 
-; GAP: a concept pinned to an entity, `this: tonk:table/sheet`. The design
+; GAP: a concept pinned to an entity, `tonk:table/sheet`. The design
 ; gives a concept the identity of its attributes. YAML 107.
 
 (concept :table/sheet :the xyz.tonk.table/sheet :as {:name text :order text :table entity})
@@ -155,7 +160,7 @@
 ; Rules.
 
 ; Sheet lifecycle. The created sheet's entity is the command's own: the
-; premise names the invocation, as the YAML reads it with `this: ?this`.
+; premise names the invocation, as the YAML does.
 ; YAML 399-404.
 
 ; Creates a sheet.

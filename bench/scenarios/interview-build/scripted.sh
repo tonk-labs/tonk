@@ -15,46 +15,14 @@ if [ -n "${BENCH_SCRIPTED_INTERVIEW:-}" ]; then
 fi
 
 "$TONK" eval -c '
-attribute!: &meeting-date
-  description: "Meeting date (YYYY-MM-DD)"
-  the: bench.meeting/date
-  as: text
-  cardinality: one
+(concept :meeting/date :the bench.meeting/date :as text @description "Meeting date (YYYY-MM-DD)")
+(concept :meeting/book :the bench.meeting/book :as text @description "Book discussed")
+(concept :meeting-view/directory :the bench.meeting.date.view/directory :as {:html any})
 
-attribute!: &meeting-book
-  description: "Book discussed"
-  the: bench.meeting/book
-  as: text
-  cardinality: one
+(assert (id:meeting-1 :meeting/date "2026-07-01" :meeting/book "The Overstory"))
 
-concept!: &meeting
-  description: "One book club meeting"
-  with:
-    date: meeting-date
-    book: meeting-book
-
-concept!: &view
-  this: tonk:view
-  description: "A display template for rendering an entity"
-  with:
-    model:
-      description: "Concept this view renders"
-      the: xyz.tonk.view/model
-      cardinality: one
-      as: entity
-    display:
-      description: "HTML template for the view"
-      the: xyz.tonk.view/display
-      cardinality: one
-      as: text
-
-meeting!:
-  date: "2026-07-01"
-  book: "The Overstory"
-
-view!: &meetings
-  model: meeting
-  display: |
-    <div class="meeting">{date} — {book}</div>
+(view/html (bench:meetings :meeting-view/directory ?view)
+  (?meeting :meeting/date ?date :meeting/book ?book)
+  (?view = [:div ... (distinct [:div {:class "meeting"} ?date " — " ?book])]))
 '
 "$TONK" status

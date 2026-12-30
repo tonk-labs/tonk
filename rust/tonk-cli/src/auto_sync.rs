@@ -142,7 +142,7 @@ impl SyncReport {
 
     /// Render recovery for an eval whose receipt is already on stdout.
     ///
-    /// Repeating asserted notation can create a second non-idempotent write,
+    /// Repeating notation can create a second non-idempotent write,
     /// so recovery only retries remote delivery of the recorded revision.
     pub fn warn_eval(&self) {
         eprint!("{}", self.eval_warnings());
@@ -151,7 +151,12 @@ impl SyncReport {
     /// What [`Self::warn_eval`] prints, for a caller that relays stderr.
     pub fn eval_warnings(&self) -> String {
         let mut out = String::new();
-        if let Some(error) = &self.push {
+        if let Some(error @ SyncError::NewerFormat) = &self.push {
+            out.push_str(&format!(
+                "warning: local eval was saved, but not sent: {error}\n\
+                 do not repeat the eval\n"
+            ));
+        } else if let Some(error) = &self.push {
             out.push_str(&format!(
                 "warning: local eval was saved, but auto-sync push failed: {error}\n"
             ));
@@ -170,7 +175,9 @@ impl SyncReport {
 
     /// Render recovery for a non-eval write after its local commit.
     pub fn warn_write(&self) {
-        if let Some(error) = &self.push {
+        if let Some(error @ SyncError::NewerFormat) = &self.push {
+            eprintln!("warning: the local write was saved, but not sent: {error}");
+        } else if let Some(error) = &self.push {
             eprintln!(
                 "warning: the local write was saved, but auto-sync push failed: {error}; \
                  inspect with `tonk status`, then retry remote delivery with `tonk push`"
@@ -305,6 +312,10 @@ struct Entry {
     last_pull: Option<std::time::Instant>,
     /// Nothing is tried before this, after a failure.
     retry_at: Option<std::time::Instant>,
+    /// The upstream holds a head only a newer version of tonk reads: no
+    /// background push or pull is tried, since every one would be refused
+    /// alike. What was queued stays queued for after the update.
+    outdated: bool,
     /// A failure not yet told to a command against this space.
     failure: Option<String>,
     /// The working directory and environment of the last command that
@@ -346,6 +357,7 @@ impl Worker {
                     pull_wanted: false,
                     last_pull: None,
                     retry_at: None,
+                    outdated: false,
                     failure: None,
                     environment: None,
                 },
@@ -364,9 +376,17 @@ impl Worker {
             if entry.last_pull.is_none_or(|at| at.elapsed() >= PULL_FRESH) {
                 entry.pull_wanted = true;
             }
-            entry.failure.take()
+            // Said to every command, not once: until the update nothing
+            // this one writes is sent.
+            if entry.outdated {
+                return Some(Told::Outdated);
+            }
+            entry.failure.take().map(Told::Failed)
         });
-        if let Some(Some(failure)) = &failure {
+        if let Some(Some(Told::Outdated)) = &failure {
+            eprintln!("warning: {}", SyncError::NewerFormat);
+        }
+        if let Some(Some(Told::Failed(failure))) = &failure {
             eprintln!(
                 "warning: background sync failed: {failure}; local writes are saved. \
                  Inspect with `tonk status`, then retry with `tonk push`."
@@ -400,7 +420,7 @@ impl Worker {
         let now = std::time::Instant::now();
         let entries = self.entries.lock().expect("sync entries");
         for (root, entry) in entries.iter() {
-            if entry.retry_at.is_some_and(|at| now < at) {
+            if entry.outdated || entry.retry_at.is_some_and(|at| now < at) {
                 continue;
             }
             if let Some(since) = entry.push_since {
@@ -428,6 +448,7 @@ impl Worker {
         self.running
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         *self.active.lock().expect("sync active") = Some(site.root.clone());
+        let mut outdated = false;
         let failure = match &job {
             Job::Push(root) => {
                 // Pushes what is committed now: writes after this one are
@@ -439,6 +460,7 @@ impl Worker {
                 match push_after(site).await {
                     (_, None) => None,
                     (_, Some(error)) => {
+                        outdated = matches!(error, SyncError::NewerFormat);
                         self.with_root(root, |entry| {
                             entry.push_since.get_or_insert_with(std::time::Instant::now);
                         });
@@ -453,7 +475,10 @@ impl Worker {
                 });
                 match sync::pull(site).await {
                     Ok(_) | Err(SyncError::UpstreamNotConfigured { .. }) => None,
-                    Err(error) => Some(format!("pull: {error}")),
+                    Err(error) => {
+                        outdated = matches!(error, SyncError::NewerFormat);
+                        Some(format!("pull: {error}"))
+                    }
                 }
             }
         };
@@ -461,6 +486,7 @@ impl Worker {
             Job::Push(root) | Job::Pull(root) => root,
         };
         self.with_root(root, |entry| {
+            entry.outdated = outdated;
             entry.retry_at = failure
                 .is_some()
                 .then(|| std::time::Instant::now() + RETRY_AFTER);
@@ -507,6 +533,12 @@ type Environment = Option<(
     std::collections::HashMap<std::ffi::OsString, std::ffi::OsString>,
 )>;
 
+/// What a command is told of the background sync before it.
+enum Told {
+    Failed(String),
+    Outdated,
+}
+
 enum Job {
     Push(std::path::PathBuf),
     Pull(std::path::PathBuf),
@@ -533,6 +565,9 @@ pub async fn push_now(site: &TonkSite) -> Result<sync::SyncOutcome, SyncError> {
         let _ = sync::refresh_shared(site, session.handle()).await;
     }
     let pushed = sync::push(site).await;
+    worker.with_entry(site, |entry| {
+        entry.outdated = matches!(pushed, Err(SyncError::NewerFormat));
+    });
     if pushed.is_err() && was_queued {
         worker.with_entry(site, |entry| {
             entry.push_since.get_or_insert_with(std::time::Instant::now);

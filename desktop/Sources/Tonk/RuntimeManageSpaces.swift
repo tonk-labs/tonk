@@ -61,7 +61,7 @@ extension RuntimeModel {
       await api('/api/profile/branch/' + encodeURIComponent(branch) + '/transact', {
         invoke: {
           command: ':tonk/rename-repository', record: {space: subject, name},
-          this: 'urn:uuid:' + crypto.randomUUID()
+          this: `urn:uuid:${crypto.randomUUID()}`
         }
       });
       return {submitted: true};

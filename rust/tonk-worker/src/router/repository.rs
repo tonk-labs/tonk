@@ -4617,9 +4617,7 @@ pub(crate) async fn upgrade_seed(tonk: &TonkState, key: &str) -> Result<bool, Re
     // earlier release wrote is moved to this release's format first, once per
     // process, as every read and commit through the reactor does. Its record
     // of what is installed is read after that, for the move changes it.
-    let Some((key, _, _)) = installed_seed(tonk, key).await? else {
-        return Ok(false);
-    };
+    let (key, _) = content_session(tonk, key).await?;
     if let Err(error) = tonk
         .reactor
         .repository(&key)
@@ -4695,19 +4693,15 @@ pub(super) async fn install_component(
     }
 }
 
-/// The content branch of the space `key` names, under whichever key
-/// spelling opens it, and the seed it runs.
-///
-/// `None` for a space an upgrade must not touch: a Welcome snapshot, or a
-/// space seeded before seeds were recorded.
-async fn installed_seed(
+/// The content branch of space `key`, and the spelling it is mounted under.
+async fn content_session(
     tonk: &TonkState,
     key: &str,
-) -> Result<Option<(String, crate::reactor::BranchSession, InstalledSeed)>, RepositoryError> {
+) -> Result<(String, crate::reactor::BranchSession), RepositoryError> {
     // Replicas exist under either key spelling — legacy mounts used the
     // bare suffix, newer ones the full did:key URI — so try the given
     // spelling and fall back to the other before reporting a miss.
-    let (key, session) = match tonk
+    let found = match tonk
         .reactor
         .repository(key)
         .branch(CONTENT_BRANCH)
@@ -4730,6 +4724,19 @@ async fn installed_seed(
             (alternate, session)
         }
     };
+    Ok(found)
+}
+
+/// The content branch of the space `key` names, under whichever key
+/// spelling opens it, and the seed it runs.
+///
+/// `None` for a space an upgrade must not touch: a Welcome snapshot, or a
+/// space seeded before seeds were recorded.
+async fn installed_seed(
+    tonk: &TonkState,
+    key: &str,
+) -> Result<Option<(String, crate::reactor::BranchSession, InstalledSeed)>, RepositoryError> {
+    let (key, session) = content_session(tonk, key).await?;
 
     // Older onboarding builds recorded their composite inputs as core.yaml.
     // Replaying that library over the imported app replaces its home alias.
@@ -4776,7 +4783,7 @@ async fn installed_seed(
 /// and the space home it ships as commands are written only where the space
 /// has not written its own, in the install commit with the rest. [`uninstall_claims`] is what the uninstall reverts; the space's own
 /// facts are never among them.
-async fn install_seed(
+pub(super) async fn install_seed(
     tonk: &TonkState,
     key: &str,
     session: &crate::reactor::BranchSession,
@@ -6576,9 +6583,7 @@ async fn says_over(
 ) -> Result<Says, RepositoryError> {
     let failed = |error: &dyn std::fmt::Display| RepositoryError::Internal(error.to_string());
     let started = web_time::Instant::now();
-    let document = Document::check(branch, text, &tonk.operator).await;
-    let document = document.map_err(|error| failed(&error))?;
-    let says = document.says(branch, &tonk.operator).await;
+    let says = Document::read(branch, text, &tonk.operator).await;
     log!(
         "library: read {} bytes of notation in {}ms",
         text.len(),
@@ -6600,40 +6605,48 @@ async fn space_library(tonk: &TonkState) -> Result<dialog_repository::Branch, Re
         return Ok(branch);
     }
     let says = space_says(tonk, &library).await?;
+    // Two components are installed at once: the later one finds it written.
     let written = branch
-        .transaction()
-        .assert(Stored(says.facts))
-        .commit()
-        .publish()
+        .transact(|transaction| {
+            std::future::ready(Ok::<_, dialog_repository::CommitError>(
+                transaction.assert(Stored(says.facts.clone())),
+            ))
+        })
         .perform(&tonk.operator)
         .await;
-    match written {
-        Ok(_) => Ok(branch),
-        // Two components are installed at once, and the other wrote it.
-        Err(error) => {
-            let branch = scratch(tonk, &name).await?;
-            let there = branch.revision().is_some();
-            there
-                .then_some(branch)
-                .ok_or_else(|| RepositoryError::Internal(error.to_string()))
-        }
-    }
+    written.map_err(|error| RepositoryError::Internal(error.to_string()))?;
+    Ok(branch)
 }
 
 /// What a space's `library` says, [read](says) once and kept while this worker
 /// runs: it is the same for every space, and reading it is most of the time it
-/// takes to make one. Only the last library read is kept.
+/// takes to make one. Whoever asks while it is being read waits for that
+/// reading.
 async fn space_says(tonk: &TonkState, library: &str) -> Result<Says, RepositoryError> {
-    static READ: std::sync::Mutex<Option<(String, Says)>> = std::sync::Mutex::new(None);
-    let kept = || READ.lock().unwrap_or_else(|held| held.into_inner());
+    static READ: tokio::sync::Mutex<Option<(String, Says)>> = tokio::sync::Mutex::const_new(None);
     let version = library::version(library);
-    let read = kept().as_ref().filter(|(of, _)| *of == version).cloned();
-    if let Some((_, says)) = read {
-        return Ok(says);
+    let mut kept = READ.lock().await;
+    if let Some((of, says)) = &*kept
+        && *of == version
+    {
+        return Ok(says.clone());
     }
     let says = says(tonk, library).await?;
-    *kept() = Some((version, says.clone()));
+    *kept = Some((version, says.clone()));
     Ok(says)
+}
+
+/// Run `space/prepare`: read what a space starts with, before one is made.
+#[dialog_capability::provider]
+impl dialog_capability::Provider<tonk_schema::command::PrepareSpace> for crate::router::CommandEnv {
+    async fn execute(&self, _command: tonk_schema::command::PrepareSpace) -> Outcome {
+        let failed =
+            |error: RepositoryError| Failure::new(format!("couldn't read the library: {error}"));
+        let library = shipped(library::SPACE).await.map_err(failed)?;
+        let tonk = self.state().read().await;
+        space_says(&tonk, &library).await.map_err(failed)?;
+        Done::nothing()
+    }
 }
 
 /// What installing `library`, fetched from `source`, writes. A component is
@@ -6644,8 +6657,11 @@ async fn install_claims_for(
     source: &str,
     library: &str,
 ) -> Result<Says, RepositoryError> {
-    if !library::is_component_url(source) {
+    if source == library::SPACE {
         return space_says(tonk, library).await;
+    }
+    if !library::is_component_url(source) {
+        return says(tonk, library).await;
     }
     says_over(tonk, &space_library(tonk).await?, library).await
 }
@@ -7127,6 +7143,28 @@ where
             log!("tonk/repository label query failed for '{}': {:?}", key, e);
             None
         }
+    }
+}
+
+/// Whether the content of the space `key` ever got to this device: it brings
+/// the space's own name. One that an earlier release wrote is not here for
+/// this one before it is moved: nothing of it is shown until then.
+pub(super) async fn has_arrived(tonk: &TonkState, key: &str) -> bool {
+    let content = tonk.reactor.repository(key).branch(CONTENT_BRANCH);
+    if let Ok(session) = content.acquire(&tonk.operator).await
+        && (session.state.waiting().is_some()
+            || content
+                .migration_pending(&tonk.operator)
+                .await
+                .unwrap_or(false))
+    {
+        return false;
+    }
+    match tonk.profile.space(key).load().perform(&tonk.operator).await {
+        Ok(repository) => repository_display_name(tonk, &repository, key)
+            .await
+            .is_some(),
+        Err(_) => false,
     }
 }
 
@@ -9828,7 +9866,8 @@ mod tests {
             .unwrap();
         let entity: dialog_corpus::Entity = tonk_schema::Replica::SELF_STATE_HERE.parse().unwrap();
         let rows: Vec<tonk_schema::ProfileIdentity> = session
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::ProfileIdentity> {
                 this: Term::from(entity),
@@ -10433,7 +10472,8 @@ mod tests {
 
         let entity: dialog_corpus::Entity = tonk_schema::Replica::SELF_STATE_HERE.parse().unwrap();
         let rows: Vec<tonk_schema::ProfileIdentity> = session
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::ProfileIdentity> {
                 this: Term::from(entity),
@@ -10722,7 +10762,8 @@ mod tests {
             .await
             .expect("profile main opens");
         let rows: Vec<ShareBlocked> = main
-            .handle()
+            .state
+            .stack()
             .query()
             .select(dialog_query::Query::<ShareBlocked> {
                 this: Term::var("this"),
@@ -10754,7 +10795,8 @@ mod tests {
             .await
             .expect("content branch opens");
         let rows: Vec<ShareBlocked> = branch
-            .handle()
+            .state
+            .stack()
             .query()
             .select(dialog_query::Query::<ShareBlocked> {
                 this: Term::var("this"),

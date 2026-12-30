@@ -25,7 +25,7 @@ use dialog_varsig::Principal as _;
 use futures_util::{FutureExt as _, TryStreamExt as _};
 use tempfile::TempDir;
 use tonk_migration::{
-    Changed, Entry, Install, Kept, Library, MigrationError, Origin, Report, Standing, beside,
+    Changed, Entry, Install, Kept, Library, MigrationError, Note, Origin, Report, Standing, beside,
     changed, is_document, migrate, needed, standing, yielding,
 };
 
@@ -53,6 +53,13 @@ const UNCHANGED: &str = "restore-2-5ab9ec5c05609193";
 
 /// The space `stores/upload.yaml` makes: pages that a picture is uploaded to.
 const UPLOAD: &[u8] = include_bytes!("stores/upload.json.zst");
+
+/// The space `stores/changed.sh` makes: what rules read and conclude, changed
+/// by a person who left the rules alone.
+const CHANGED: &[u8] = include_bytes!("stores/changed.json.zst");
+
+/// The branch of `CHANGED` as it was before the change.
+const FIRST: &str = "restore-2-6890493702971001";
 
 /// The first notebook as tonk's new library seeds it.
 const NOTEBOOK: &str = r##"
@@ -2276,6 +2283,125 @@ async fn it_keeps_the_rule_of_a_command_on_a_device_that_moves_later() -> Result
             garden.says(device, &feed).await?;
             assert_ne!(garden.says(device, meals).await?, was, "{both}");
         }
+    }
+    Ok(())
+}
+
+/// What a rule of 0.5 does after a person declared again what it reads or
+/// concludes, as tonk 0.9.5 does it: it answers a command that still has what
+/// it asks for, by the same relations and types, and no other. The report says
+/// which rules answer nothing.
+#[tokio::test]
+async fn it_reads_what_a_person_changed_with_the_rule_left_alone() -> Result<()> {
+    let garden = Garden::of(CHANGED).await?;
+    let main = garden.branch("main").await?;
+    let report = garden.migrate(&main, LIBRARY).await?.context("a report")?;
+    assert_eq!(kept(&report), []);
+    let notes = report.entries.iter().flat_map(|entry| &entry.became);
+    let silent: BTreeSet<&str> = notes
+        .flatten()
+        .filter_map(|note| match note {
+            Note::Earlier { command, .. } => Some(command.as_str()),
+            _ => None,
+        })
+        .collect();
+    let unlike = [
+        ":xyz.changed/cmd-d",
+        ":xyz.changed/cmd-e",
+        ":xyz.changed/cmd-f",
+    ];
+    assert_eq!(silent, BTreeSet::from(unlike));
+    answers(&garden, &main, false).await?;
+
+    // One device moves before the change of the other reaches it. Its rule asks
+    // for the command by the labels of its fields, as 0.6 does, and stays: it
+    // may be the only one left. So it answers a command whose field has
+    // another relation under the same label, which it did not in 0.5.
+    for both in [false, true] {
+        let garden = Garden::of(CHANGED).await?;
+        let first = garden.branch(FIRST).await?;
+        let later = garden.branch("main").await?;
+        garden.migrate(&first, LIBRARY).await?.context("a report")?;
+        if both {
+            garden.migrate(&later, LIBRARY).await?.context("a report")?;
+        }
+        garden.pull(&later, &first).await?;
+        garden.migrate(&later, LIBRARY).await?;
+        garden.pull(&first, &later).await?;
+        garden.migrate(&first, LIBRARY).await?;
+        for device in [&later, &first] {
+            answers(&garden, device, true).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Sends each command of `CHANGED`, and reads what its rules conclude. The rule
+/// of `cmd-f` answers it only where it goes `by_label`.
+async fn answers(garden: &Garden, device: &Branch, by_label: bool) -> Result<()> {
+    // The command, what it says, and whether its rule adds one.
+    let sent = [
+        ("a", ":box id:box/1 :by 1", true),
+        ("a", ":box id:box/1 :by 1 :note \"why\"", true),
+        ("b", ":box id:box/1 :by 1 :note \"why\"", true),
+        ("c", ":box id:box/1 :target id:box/1 :by 1", true),
+        ("d", ":box id:box/1 :by \"1\"", false),
+        ("e", ":box id:box/1", false),
+        ("f", ":box id:box/1 :by 1", by_label),
+        // Its rule reads a field that may be missing, and is no more.
+        ("g", ":box id:box/1 :by 1", true),
+        // It has what the rule of `cmd-a` asks for, which answers both.
+        ("h", ":box id:box/1 :by 1 :why \"x\"", true),
+    ];
+    let count = "(select (id:box/1 :box/count ?count))";
+    let mut held = 0;
+    for (at, (command, says, adds)) in sent.into_iter().enumerate() {
+        let send = format!("(assert (sent:n{at} :changed/cmd-{command}! {{{says}}}))");
+        garden.says(device, &send).await?;
+        held += u32::from(adds);
+        let rows = garden.says(device, count).await?;
+        let wanted = format!("(id:box/1 :box/count {held})");
+        assert_eq!(rows, [wanted], "{} {command} {says}", device.name());
+    }
+    garden
+        .says(device, "(assert (sent:p :changed/press! {:what id:src/1}))")
+        .await?;
+    let concluded = [
+        ("full", vec!["id:part/1", "id:part/2"]),
+        ("made", vec!["id:tag/1", "id:tag/2"]),
+        ("out", vec!["id:src/1", "id:src/2"]),
+        // By a value of the type it had, and one that a command's rule wrote.
+        ("high", vec!["id:gauge/1", "id:src/1"]),
+    ];
+    for (concept, of) in concluded {
+        let ask = format!("(select (?this :changed/{concept} ?held))");
+        let rows = garden.says(device, &ask).await?;
+        let rows = rows.iter().filter_map(|row| row.split(' ').next());
+        let rows: Vec<&str> = rows.map(|row| row.trim_start_matches('(')).collect();
+        assert_eq!(rows, of, "{} {concept}", device.name());
+    }
+    // An element is what its tag names, and a page runs that one's methods:
+    // `tally-row` has an address of its own, and was changed in place.
+    for tag in ["tally-box", "tally-row"] {
+        let named = garden.facts(device, "db.name/referent").await?;
+        let of = format!("id:{tag} ");
+        let named: Vec<_> = named.iter().filter(|name| name.starts_with(&of)).collect();
+        assert_eq!(named.len(), 1, "{} {named:?}", device.name());
+        let the = "db.name/referent";
+        let element = garden.read(device, the, &format!("id:{tag}")).await?;
+        let Some(Value::Entity(element)) = element else {
+            anyhow::bail!("{tag} names nothing");
+        };
+        let the = "xyz.tonk.element.method/connected";
+        let methods = garden.facts(device, the).await?;
+        let of = format!("{element} ");
+        let methods: Vec<_> = methods.iter().filter(|it| it.starts_with(&of)).collect();
+        assert_eq!(methods.len(), 1, "{} {methods:?}", device.name());
+        assert!(
+            methods[0].contains("'two'"),
+            "{} {methods:?}",
+            device.name()
+        );
     }
     Ok(())
 }

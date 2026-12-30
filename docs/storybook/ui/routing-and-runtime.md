@@ -320,6 +320,37 @@ avoid recording credential/passkey inputs.
 
 Source audit pinned to Tonk commit `a3f8670b1`.
 
+## A newer version moved a space
+
+Journey `UI-07`; verification `UI-13`. A newer version of Tonk can move a space,
+an account, or everything on a device to a format this version cannot read. It
+is not a connection failure and retrying cannot cure it, so the app asks for the
+update instead.
+
+- **The space is on this device.** Reading and saving go on. Nothing is synced
+  until the update. A notice stands in a strip of its own under the page, with
+  “update” and “not now”. It covers nothing, and the page has its full height
+  again once it is closed.
+  Signing in to a moved account changes nothing on the device: its own home page
+  stays.
+- **None of it is here yet.** Opening the space, or joining it by a link, says
+  that this app needs an update. It is never shown as empty, still downloading,
+  or unreachable.
+- **This device itself was moved**, because the app ran as the newer version and
+  was then put back. One page says “This app needs an update”. No space opens
+  until then, and the data stays where it is.
+- **The CLI** says the same on `pull`, `push`, `status` and join, and names
+  `tonk update`. What was changed there meanwhile is sent by the next write or
+  by `tonk push`. Of an account it says that the account was moved, not the
+  device.
+
+While a new worker waits to take over, requests from guest frames are held, so
+that open pages do not keep the old worker in place. The hold has a limit: if the
+new worker never takes over, the requests go through.
+
+> Technical note: the worker posts `{ type: "update-needed" }` and leaves the
+> sync of that space alone. The top document draws the notice, since a guest
+> frame may not reload the app.
 
 ## Doctor diagnostics
 

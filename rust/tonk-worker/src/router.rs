@@ -513,7 +513,7 @@ pub fn api_router_from_state(state: AppState) -> (Router, Arc<LspHub>) {
             "/api/repository/{repo}/branch/{branch}/claim/select",
             get(claim::select_claims),
         )
-        // Evaluate route — accepts an asserted-notation document
+        // Evaluate route — accepts a notation document
         // (any mix of queries and mutations), runs the unified
         // analyze → query → plan → commit pipeline, and returns
         // matches plus a commit summary in one response.
@@ -1591,6 +1591,10 @@ pub mod tests {
     /// overlay credential).
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     async fn mint_invite_for(app: &Router, repo: &str, subject: &str) -> MintedInvite {
+        let invite =
+            "(concept :tonk/invite :the xyz.tonk/invite :as {:space (option entity) :time float})";
+        let (status, answer) = evaluate(app, repo, "", invite).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
         // As a page sends it: the worker makes the keypair and the delegation.
         let record = serde_json::json!({ "space": subject, "time": 1.0 });
         let body = tonk_schema::command::request(":tonk/invite", record);
@@ -1707,12 +1711,17 @@ pub mod tests {
             "local-only space starts without a credential link",
         );
 
+        let declared = "(concept :tonk/enable-sync :the xyz.tonk/enable-sync \
+            :as {:space entity :time float :remote (option text) \
+                 :share (option boolean)})";
+        let (status, answer) = evaluate(&app, "profile:tonk", "", declared).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+
         let command = tonk_schema::command::request(
             ":tonk/enable-sync",
             serde_json::json!({
                 "space": subject,
                 "remote": "https://sync.example.test/ucan/",
-                "revocation": "https://relay.example.test/revocations",
                 "share": true,
                 "time": 1.0,
             }),
@@ -2578,7 +2587,7 @@ pub mod tests {
         let state = test_state().await;
         let (app, app_state, _lsp) = super::api_router_with_state(state);
 
-        let (repo, _subject) = put_repo_info(&app, "sync-repo-unreachable").await;
+        let (repo, subject) = put_repo_info(&app, "sync-repo-unreachable").await;
 
         // A real remote address on loopback with nothing listening: the
         // connection is refused immediately (no external network, no
@@ -2620,6 +2629,64 @@ pub mod tests {
             message.contains(&repo),
             "the error should name the repo that failed to reconcile: {message}"
         );
+
+        // Being unreachable is no reason to ask for an update.
+        assert!(!app_state.read().await.sync_queue.is_held(&repo, "main"));
+        // A space only an updated tonk can sync is left alone: this same
+        // unreachable upstream is not asked, so the sweep has no failure to
+        // retry, and its page says why.
+        app_state.read().await.sync_queue.hold(&repo, "main");
+        super::sync_repository(&app_state, &repo)
+            .await
+            .expect("a held branch is not synced");
+        let tonk = app_state.read().await.clone();
+        let session = tonk
+            .reactor
+            .repository(&repo)
+            .branch("main")
+            .acquire(&tonk.operator)
+            .await
+            .unwrap();
+        let shown: Vec<tonk_schema::ReplicaSyncStatus> = {
+            use dialog_query::{Output as _, Query, Term};
+            session
+                .handle()
+                .query()
+                .select(Query::<tonk_schema::ReplicaSyncStatus> {
+                    this: Term::from(
+                        tonk_schema::Replica::SYNC_STATE_HERE
+                            .parse::<dialog_corpus::Entity>()
+                            .unwrap(),
+                    ),
+                    status: Term::var("status"),
+                })
+                .perform(&tonk.operator)
+                .try_vec()
+                .await
+                .unwrap()
+        };
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].status, tonk_schema::Replica::outdated_status());
+
+        // A space's content brings its name (a browser installs it after the
+        // answer to the create, so the test writes its own). What is here can
+        // still be read, so a query that matches nothing says just that.
+        tonk.reactor
+            .repository(&repo)
+            .branch("main")
+            .transaction()
+            .assert(tonk_schema::RepositoryName {
+                this: subject.parse().unwrap(),
+                name: tonk_schema::domain::repo::Name("Here".to_owned()),
+            })
+            .commit()
+            .perform(&tonk.operator)
+            .await
+            .unwrap();
+        assert!(super::repository::has_arrived(&tonk, &repo).await);
+        // Of a space whose content never got here, "nothing matched" would
+        // read as an empty one.
+        assert!(!super::repository::has_arrived(&tonk, "did:key:z6MkNeverHere").await);
     }
 
     #[dialog_common::test]
@@ -2666,7 +2733,7 @@ pub mod tests {
     /// The relations of a person, each a concept of its own.
     const PERSON: &str = "(concept :person/name :the io.gozala.person/name :as text)
 (concept :person/age :the io.gozala.person/age :as integer)
-(concept :person/nick :the io.gozala.person/nick* :as text)";
+(concept :person/nick :the io.gozala.person/nick :as text)";
 
     /// Post `body` to `/evaluate`, asking for what `query` says.
     async fn evaluate(

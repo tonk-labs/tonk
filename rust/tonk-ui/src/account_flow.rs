@@ -6513,7 +6513,7 @@ pub(crate) mod tests {
         Ok(result.json().clone())
     }
 
-    /// POST a YAML document, the way `/evaluate` takes source.
+    /// POST a document of notation, the way `/evaluate` takes source.
     ///
     /// The JSON routes cannot make a replica write real content, and a
     /// replica with nothing to write never presigns — which is what made

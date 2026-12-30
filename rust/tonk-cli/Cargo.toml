@@ -1,6 +1,6 @@
 [package]
 name = "tonk-cli"
-description = "Local-only CLI for reading and writing tonk facts via asserted-notation."
+description = "Local-only CLI for reading and writing tonk facts via notation."
 version.workspace = true
 authors.workspace = true
 license.workspace = true

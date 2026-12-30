@@ -434,8 +434,9 @@ pub fn home(models: &[(&str, &str)], before: &[String]) -> String {
 pub const SPACE_HOME: &str = "space/home";
 /// The relation it is stored by, which the name `tonk/space` refers to.
 pub const SPACE_HOME_RELATION: &str = "xyz.tonk.space/home";
-/// The relation its view is.
-pub const SPACE_HOME_VIEW: &str = "xyz.tonk.space-home.view/ui";
+/// The relation its view is: where a page looks for the `ui` of
+/// [`SPACE_HOME_RELATION`], and where a space moved from 0.5 has its home's.
+pub const SPACE_HOME_VIEW: &str = "xyz.tonk.space.home.view/ui";
 
 #[cfg(test)]
 mod tests {

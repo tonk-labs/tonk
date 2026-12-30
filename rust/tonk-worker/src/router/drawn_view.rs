@@ -59,6 +59,9 @@ pub struct ViewRequest {
     /// The entity it is drawn of.
     #[serde(default)]
     pub entity: Option<String>,
+    /// Whether the page would show why nothing is drawn of the entity.
+    #[serde(default)]
+    pub why: bool,
     /// The operations the page can apply (`dialog_html::wire::VERSION`).
     pub wire: u32,
 }
@@ -75,6 +78,10 @@ struct FiredResponse {
     /// How many operations of it the page has seen what came of the event
     /// after.
     upto: usize,
+    /// Whether it changed what the branch holds. A chat that shows a view
+    /// says so to the person and to the agent.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    saved: bool,
 }
 
 /// A view kept for one stream. Whoever holds it sends what it says before
@@ -94,7 +101,7 @@ impl Kept {
     }
 
     /// What became of an event, as the page's stream now stands.
-    fn answer(&self, request: &Event, refused: Option<String>) -> Response {
+    fn answer(&self, request: &Event, refused: Option<String>, saved: bool) -> Response {
         let (nonce, upto) = self.view.stands().unwrap_or((request.nonce, request.after));
         let status = match refused {
             Some(_) => StatusCode::CONFLICT,
@@ -104,6 +111,7 @@ impl Kept {
             refused,
             nonce,
             upto,
+            saved,
         };
         (status, Json(answer)).into_response()
     }
@@ -116,7 +124,7 @@ impl Kept {
         if ours && let Some(ops) = self.view.put_back(&request.fired) {
             self.send(&Frame::Ops(ops));
         }
-        self.answer(request, Some(why))
+        self.answer(request, Some(why), false)
     }
 }
 
@@ -196,16 +204,24 @@ impl Drop for Streamed {
 }
 
 /// Every definition of a view the branch holds, by its entity: a view that is
-/// defined, changed or taken back changes the answer.
+/// defined, changed or taken back changes the answer. Its form stays beside a
+/// rule that is uninstalled, so what the rule derives is asked for too: that
+/// goes with the rule, and is back when the same view is.
 fn definitions() -> ConceptQuery {
-    let shape: Relation = "dialog.meta/shape".parse().expect("a relation");
-    let shape = AttributeDescriptor::new(shape, "", Cardinality::Many, None);
+    let field = |name: &str, relation: &str| {
+        let relation: Relation = relation.parse().expect("a relation");
+        let field = AttributeDescriptor::new(relation, "", Cardinality::Many, None);
+        (name.to_owned(), field)
+    };
+    let fields = vec![
+        field("shape", "dialog.meta/shape"),
+        field("derives", "dialog.rule/derives"),
+    ];
     let mut terms = Parameters::new();
     terms.insert("this".into(), Term::var("this"));
     ConceptQuery {
         terms,
-        predicate: ConceptDescriptor::try_from(vec![("shape".to_owned(), shape)])
-            .expect("a field makes a concept"),
+        predicate: ConceptDescriptor::try_from(fields).expect("a field makes a concept"),
     }
 }
 
@@ -231,6 +247,7 @@ pub async fn view(
         entity: entity.map_err(|error| {
             TonkWorkerError::Router(format!("the entity does not read: {error}"))
         })?,
+        why: request.why,
     };
     let target = QueryTarget::of(&state, path).await;
     // An answer that never ends would keep a worker that is to be replaced.
@@ -294,7 +311,7 @@ async fn keep(
     let branch = target.branch(&tonk);
 
     // The subscription says when a view was defined. It is also what ends
-    // this: the worker drops a client's subscriptions once the client is
+    // all of it, as the worker drops a client's subscriptions once the client is
     // gone, and every one when it is replaced.
     let mut subscribe = branch.subscribe(definitions());
     if let Some(client) = client.clone() {
@@ -500,12 +517,13 @@ async fn post(
     }
     let after = Some(landed.revision);
     let trees = [&before, &after].map(|at| at.as_ref().map(|at| at.tree.clone()));
-    if let (QueryTarget::Space { repo, .. }, true) = (&found.target, trees[0] != trees[1]) {
+    let saved = trees[0] != trees[1];
+    if let (QueryTarget::Space { repo, .. }, true) = (&found.target, saved) {
         tonk.sync_queue.mark_dirty(repo, super::sync::now_millis());
     }
     let (QueryTarget::Space { branch, .. } | QueryTarget::Profile { branch }) = &found.target;
     super::transact::announce_local_commit(branch, &before, &after);
-    Ok((kept.answer(request, None), landed.effect))
+    Ok((kept.answer(request, None, saved), landed.effect))
 }
 
 fn failed(error: &dyn std::fmt::Display) -> TonkWorkerError {
@@ -632,7 +650,8 @@ mod tests {
 
         async fn view(&self, entity: &str) -> Page {
             let ask = json!({
-                "model": "app.todo/title", "view": "ui", "entity": entity, "wire": VERSION,
+                "model": "app.todo/title", "view": "ui", "entity": entity, "why": true,
+                "wire": VERSION,
             });
             let at = format!("{}/view", self.at);
             let answer = self.post(&at, ask.to_string(), None).await;
@@ -708,6 +727,7 @@ mod tests {
         assert_eq!(answer.status(), StatusCode::OK);
         let answer = json(answer).await;
         assert_eq!(answer["nonce"], drawn["nonce"]);
+        assert_eq!(answer["saved"], true);
 
         let changed = page.drawn().await;
         assert_eq!(value(&changed), Some("Oats"));
@@ -841,6 +861,30 @@ mod tests {
         let host = Host::holding(TODO).await;
         let mut page = host.view("todo:1").await;
         assert_eq!(page.drawn().await["absent"], "view");
+        host.write(CARD).await;
+        assert_eq!(value(&page.drawn().await), Some("Milk"));
+    }
+
+    /// The form of a view stays when the view is uninstalled, so neither that
+    /// nor the same view put back is seen by the form alone.
+    #[dialog_common::test]
+    async fn it_follows_a_view_that_is_uninstalled_and_put_back() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let mut page = host.view("todo:1").await;
+        assert_eq!(value(&page.drawn().await), Some("Milk"));
+
+        host.write("(concept :rule/derives :the dialog.rule/derives :as entity)")
+            .await;
+        let rules = "(select (?rule :rule/derives on:app.todo.title.view/ui))";
+        let rules = host.rows(rules).await;
+        let [rule] = &rules[..] else {
+            panic!("one rule draws it: {rules:?}");
+        };
+        let rule = rule.trim_start_matches('(').split(' ').next();
+        host.write(&format!("(uninstall {})", rule.expect("an entity")))
+            .await;
+        assert_eq!(page.drawn().await["absent"], "view");
+
         host.write(CARD).await;
         assert_eq!(value(&page.drawn().await), Some("Milk"));
     }

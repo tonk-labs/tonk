@@ -431,7 +431,8 @@ mod eval_home {
     /// that draw it.
     async fn home(test: &common::TestSite) -> Result<(String, Vec<String>)> {
         let home = tonk_cli::views::entity_for_name(&test.site, "tonk/space").await?;
-        let rules = tonk_cli::views::rules_of(&test.site, "xyz.tonk.space-home.view/ui").await?;
+        let rules =
+            tonk_cli::views::rules_of(&test.site, tonk_cli::authoring::SPACE_HOME_VIEW).await?;
         let rules = rules.iter().map(ToString::to_string).collect();
         Ok((home.expect("a space has a home").to_string(), rules))
     }

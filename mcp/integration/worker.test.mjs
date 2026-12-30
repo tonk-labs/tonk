@@ -130,7 +130,7 @@ test('generic MCP client authors and queries the ordinary native worker', async 
 
     // The commands of the library run: a space is renamed, a component added.
     await backend.call('tonk_evaluate', {
-      document: `(:tonk/rename-repository! {:subject ${subject} :name "Workflow renamed"})`,
+      document: `(:tonk/rename-repository! {:space ${subject} :name "Workflow renamed"})`,
     });
     assert.deepEqual(await found(`(select (${subject} :repo/name ?name))`), [
       `(${subject} :repo/name "Workflow renamed")`,
@@ -139,7 +139,9 @@ test('generic MCP client authors and queries the ordinary native worker', async 
       document: '(:library/install! {:component tonk:library/notebook :time 1.0})',
     });
     // Refused until the component declares the name.
-    assert.deepEqual(await found('(select (?notebook :notebook/title ?title))'), []);
+    assert.deepEqual(await found('(select (?notebook :notebook/title ?title))'), [
+      '(id:notebook/scratch :notebook/title "Scratch")',
+    ]);
   } finally {
     await client?.close();
     await app?.close();

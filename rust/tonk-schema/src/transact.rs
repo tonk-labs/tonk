@@ -71,8 +71,8 @@ pub fn application_plan_from_predicate(application: PredicateApplication) -> App
 
 /// Hash a `(predicate, payload)` pair to the entity URI that
 /// identifies the assertion's subject. Mirrors the shape the
-/// notation analyzer uses for `ThisIntent::Derived` so a `view!`
-/// assertion in YAML and a `new-view` command rule end up
+/// notation analyzer uses for `ThisIntent::Derived` so a view
+/// asserted in a document and a `new-view` command rule end up
 /// referring to the same entity when their payloads coincide.
 ///
 /// The hash input is the `{assert: <predicate>, where: {…}}`
@@ -184,8 +184,7 @@ pub enum Application {
         /// `&anchor` on the value side, if any.
         name: Option<AnchorName>,
     },
-    /// `rule!:` head with the inductive (`assert!:` / `retract!:`)
-    /// form — a rule that fires at commit time. Distinct from
+    /// An inductive rule: one that fires at commit time. Distinct from
     /// `Concept` because a rule's storage shape is dialog's
     /// `dialog.rule/*` claim set, not a per-attribute map.
     ///
@@ -198,18 +197,17 @@ pub enum Application {
     /// `rule` is boxed because the compiled rule would otherwise
     /// inflate every `Application` variant. The boxed value is
     /// consumed once per claim, so the heap hop is paid at most once
-    /// per `rule!:`.
+    /// per rule.
     Rule {
         /// The compiled rule; dialog's `Statement` impl writes the
         /// native `dialog.rule/*` facts.
         rule: Box<InductiveRule>,
         /// Where the retract target entity came from. Rules are
         /// content-addressed, so installs are always `Derived`; a
-        /// retract addressed by `this: <entity>` carries `Uri`.
+        /// retract that names the entity carries `Uri`.
         this: ThisIntent,
     },
-    /// `rule!:` head with the deductive (`assert:`, no bang) form —
-    /// a rule that derives on query rather than firing on commit.
+    /// A deductive rule: one that derives on query rather than firing on commit.
     /// Same native `dialog.rule/*` storage, minus the trigger index.
     ///
     /// `rule` is boxed for the same reason as [`Application::Rule`].
@@ -313,30 +311,18 @@ fn empty_parameters() -> &'static Parameters {
     EMPTY.get_or_init(Parameters::new)
 }
 
-/// How the entity in `terms["this"]` is selected. Mirrors the
-/// `this:` body field's value forms. Hoisted onto
+/// How the entity in `terms["this"]` is selected. Hoisted onto
 /// [`Application`] / [`ApplicationPlan`] alongside an optional
-/// anchor, since the two intents are orthogonal: every
-/// combination of `this:` and `&anchor` is meaningful.
-///
-/// Examples:
-///
-/// - `person!:` — `Derived` + `anchor = None`
-/// - `person!:\n  this: ?alice` — `Variable("alice")` + `anchor
-///   = None`
-/// - `person!: &alice` — `Derived` + `anchor = Some("alice")`
-///   (publish `id:alice` pointing at the body-derived entity)
-/// - `person!: &alice\n  this: did:key:zX` — `Uri(zX)` +
-///   `anchor = Some("alice")` (publish `id:alice` pointing at
-///   zX without producing a new entity)
+/// name, since the two intents are orthogonal: `Uri` with a name
+/// publishes the name for that entity without producing a new one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThisIntent {
-    /// `this:` omitted. Entity is body-derived
+    /// No entity was named. It is body-derived
     /// (`Entity::of(&body)`); on queries this surfaces as a
     /// fresh anonymous variable so dialog's engine has a slot
     /// to bind matches into.
     Derived,
-    /// `this: ?name`. Bound by query if some preceding query
+    /// A variable. Bound by query if some preceding query
     /// expression names `?name`; otherwise the analyzer mints a
     /// body-derived entity and registers `name` in
     /// `Analysis::variables`.
@@ -553,21 +539,14 @@ fn entity_of_this(terms: &Parameters) -> Option<Entity> {
     }
 }
 
-/// Emit the implicit `name!` assertion that an anchored head
-/// (`person!: &alice`) desugars to.
+/// Emit the name that a named record is published under.
 ///
 /// The anchor name `alice` becomes the entity URI `id:alice`, and
 /// that entity carries a `db.meta/name` claim pointing at the
-/// body-derived target. Equivalent to:
-///
-/// ```yaml
-/// name!:
-///   this:   id:alice
-///   entity: <body-derived target>
-/// ```
+/// body-derived target.
 ///
 /// Cardinality-one on `db.meta/name` means re-running with a
-/// different body retracts the prior `entity:` claim and binds the
+/// different body retracts the prior claim and binds the
 /// name to the new target — same git-tag semantics, but the EAV
 /// hangs off the *name* entity, not the named one.
 ///
