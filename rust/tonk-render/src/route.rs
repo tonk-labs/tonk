@@ -1,32 +1,42 @@
 //! The parsed render route — the `{entity}@{model}!{view}` shorthand
 //! shared by the SW/display routes and `tonk render`.
 
-use crate::page::RenderError;
+use crate::RenderError;
 
 /// A parsed render route.
 ///
 /// Grammar (mirrors the SW/display route shorthand):
-/// - `/{model}` — directory: every instance of the model.
+/// - `/{model}` — the model's `directory`.
 /// - `/{entity}@{model}` — a single entity of the model.
-/// - `/{entity}@{model}!{view}` — a single entity, explicit facet.
-/// - `/{model}!{view}` — directory through an explicit facet.
+/// - `/{entity}@{model}!{view}` — a single entity, explicit view.
+/// - `/{model}!{view}` — all of the model, through an explicit view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderRoute {
-    /// The model concept name or URI.
+    /// The concept: its relation, `xyz.tonk/person`, or a name that is
+    /// short for one, `tonk/person` or `person`.
     pub model: String,
-    /// The target entity (bookmark name or URI). `None` => directory
-    /// mode (render every instance).
+    /// The entity to draw. `None` => what the view draws of them all.
     pub entity: Option<String>,
-    /// The `show` facet to render (`label`, `title`, …). `None` =>
-    /// the mode default: `ui` (entity set) or `directory`.
+    /// Which of the concept's views (`label`, `title`, …). `None` => `ui`
+    /// of an entity, and `directory` of them all.
     pub view: Option<String>,
 }
 
 impl RenderRoute {
+    /// The view it asks for: `ui` of an entity and `directory` of them all,
+    /// where it names none.
+    pub fn view(&self) -> &str {
+        match (&self.view, &self.entity) {
+            (Some(view), _) => view,
+            (None, Some(_)) => "ui",
+            (None, None) => "directory",
+        }
+    }
+
     /// Parse a route string. Leading `/` is optional. The `entity`
     /// is the part before `@`; the `view` is the part after `!`.
     pub fn parse(input: &str) -> Result<Self, RenderError> {
-        let invalid = |msg: String| RenderError::Descriptor(msg);
+        let invalid = |msg: String| RenderError::Route(msg);
         let s = input.strip_prefix('/').unwrap_or(input);
         if s.is_empty() {
             return Err(invalid("empty render route".into()));

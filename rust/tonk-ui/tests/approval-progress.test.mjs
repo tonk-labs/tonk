@@ -1,14 +1,9 @@
 // WEB-10: approval progress belongs to one audience/callback, including remounts.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { form, method as compiled } from './library.mjs';
 
-const library = readFileSync(new URL('../../tonk-core/assets/library/profile.yaml', import.meta.url), 'utf8');
-function method(name) {
-  const section = library.split('element!: &account-settings\n')[1];
-  const source = section.split(`    ${name}: |\n`)[1].split(/\n    [^ ]|\n[^ ]/)[0];
-  return Function(`return (${source.trim()})`)();
-}
+const method = (name) => compiled('account-settings', name);
 function attributes(object = {}) {
   const values = new Map();
   return Object.assign(object, {
@@ -125,9 +120,8 @@ test('approval entity uses the worker encoding and changes with either request f
 // Before approval there is no request-specific row. That is an expected
 // absence, not a malformed ceremony that should expose schema diagnostics.
 test('an approval without a ceremony row has a quiet absence fallback', () => {
-  const display = library.match(/<tonk-display model="state:ceremony"[^>]*>([\s\S]*?)<\/tonk-display>/);
-  assert.ok(display, 'settings contains its ceremony display');
-  assert.match(display[1], /<span slot="no-entity" hidden><\/span>/);
+  const display = form('[:tonk-display {:model :xyz.tonk.ceremony/status');
+  assert.match(display, /\[:span \{:slot "no-entity" :hidden true\}\]/);
 });
 
 // The rows observer re-runs describe on every write under the element, so a

@@ -1,15 +1,10 @@
 // "Your agents": revoking a passlink grant asks for the passkey, and the
 // space stays listed until the worker reports the revocation acknowledged.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { method as compiled } from './library.mjs';
 
-const library = readFileSync(new URL('../../tonk-core/assets/library/profile.yaml', import.meta.url), 'utf8');
-function method(name) {
-  const section = library.split('element!: &hub-discover\n')[1];
-  const source = section.split(`    ${name}: |\n`)[1].split(/\n    [^ ]|\n[^ ]/)[0];
-  return Function(`return (${source.trim()})`)();
-}
+const method = (name) => compiled('hub-discover', name);
 
 const AGENT = 'did:key:agent';
 const SPACE = 'did:key:space';
@@ -112,7 +107,7 @@ test('Give access sends only the explicit grant and waits for the matching level
   self._agents = [agent];
   const grants = [];
   t.mock.method(globalThis, 'setTimeout', fn => fn());
-  window.tonk = { transact: async request => grants.push(request.claims[0].application) };
+  window.tonk = { invoke: async (command, record, options) => grants.push({ command, record, options }) };
   for (const access of ['read', 'write', 'share']) {
     let checks = 0;
     self.agents = async () => {
@@ -121,12 +116,13 @@ test('Give access sends only the explicit grant and waits for the matching level
     };
     await method('give-space')(self, agent, SPACE, 'Trip', access);
     assert.equal(checks, 2);
-    const { parameters, predicate } = grants.at(-1);
-    assert.equal(parameters.agent, AGENT);
-    assert.equal(parameters.space, SPACE);
-    assert.equal(parameters.access, access);
-    assert.equal(predicate.concept.with.access.the, 'xyz.tonk.invite-agent/access');
-    assert.ok(!('time' in parameters), 'never match the legacy write invitation');
+    // A command of its own, so that a grant to read is never taken for the
+    // older invitation, which always gives writing.
+    assert.deepEqual(grants.at(-1), {
+      command: ':agent/grant-access',
+      record: { agent: AGENT, space: SPACE, access },
+      options: { with: 'main@profile:tonk' },
+    });
   }
   await method('give-space')(self, agent, SPACE, 'Trip', 'unknown');
   assert.equal(grants.length, 3);

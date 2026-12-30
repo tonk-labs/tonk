@@ -1,31 +1,27 @@
-//! The views a space renders, read headlessly on a peer.
+//! The views a space draws, read headlessly on a peer.
 //!
 //! An agent asks for a space's outline (the tree of `<tonk-display>`
 //! elements its home mounts) to choose one view to show on its own. It runs
-//! [`tonk_render`] against the space's `main` branch, which is the same
-//! model, view and entity resolution the browser runs.
+//! [`tonk_render`] against the space's `main` branch, which finds and draws a
+//! view as the browser does.
 
-use dialog_query::ConceptQuery;
+use std::collections::BTreeMap;
+
 use dialog_varsig::Did;
 use serde_json::{Value, json};
-use tonk_render::{QueryBackend, RenderError, RenderRoute};
+use tonk_document::drawing::Shown;
+use tonk_document::names::Concept;
+use tonk_render::{Drawn, HOME, Host, RenderError, RenderRoute, first, named, told};
 use tonk_schema::prelude::DidExt as _;
 
 use super::repository::CONTENT_BRANCH;
 use crate::AppState;
 
-/// The model the space home mounts on this peer's replica.
-const HOME_MODEL: &str = "tonk/space";
-
 /// Longest route an agent may pass.
 const ROUTE_LIMIT: usize = 2048;
 
 /// Read `route` (`entity@model!view`), or the space home when it is empty.
-pub(crate) async fn route(
-    state: &AppState,
-    space: &Did,
-    route: &str,
-) -> Result<RenderRoute, String> {
+pub(crate) fn route(route: &str) -> Result<RenderRoute, String> {
     let route = route.trim();
     if route.len() > ROUTE_LIMIT {
         return Err("Provide a route from tonk_outline, up to 2 KB.".into());
@@ -34,26 +30,10 @@ pub(crate) async fn route(
         return RenderRoute::parse(route).map_err(|error| error.to_string());
     }
     Ok(RenderRoute {
-        model: HOME_MODEL.into(),
-        entity: Some(home_entity(state, space).await),
+        model: HOME.into(),
+        entity: None,
         view: None,
     })
-}
-
-/// The entity the home mounts on: this peer's replica of the space, or
-/// the space itself before a replica is recorded.
-async fn home_entity(state: &AppState, space: &Did) -> String {
-    let tonk = state.read().await;
-    let branch = tonk
-        .reactor
-        .repository(space.repo_key())
-        .branch(CONTENT_BRANCH);
-    if let Ok(session) = branch.acquire(&tonk.operator).await
-        && let Some(replica) = super::session::origin_entity(&tonk, &session).await
-    {
-        return replica.to_string();
-    }
-    space.to_string()
 }
 
 /// The `<tonk-display>` tree rendering `route` mounts, as the agent reads
@@ -74,7 +54,7 @@ pub(crate) async fn outline(
     let mut outline = tonk_render::outline(&backend, route)
         .await
         .map_err(|error| error.to_string())?;
-    if outline.model == HOME_MODEL {
+    if is_home(route) {
         outline.route = String::new();
         return Ok(json!({ "space": space.to_string(), "outline": outline }));
     }
@@ -100,7 +80,7 @@ async fn title(backend: &Space, route: &RenderRoute) -> Option<String> {
             entity: Some(entity.clone()),
             view: Some(facet.into()),
         };
-        let Ok(html) = tonk_render::render_page(backend, &faceted).await else {
+        let Ok(html) = tonk_render::render(backend, &faceted).await else {
             continue;
         };
         if let Some(text) = text_of(&html) {
@@ -149,29 +129,67 @@ fn text_of(html: &str) -> Option<String> {
 /// Whether `route` names the space home, which each peer mounts on its own
 /// replica, so a view shows it by path rather than by this entity.
 pub(crate) fn is_home(route: &RenderRoute) -> bool {
-    route.model == HOME_MODEL
+    route.model == HOME
 }
 
-/// Queries against one space's `main` branch.
+/// One space's `main` branch.
 struct Space {
     state: AppState,
     space: Did,
 }
 
-#[async_trait::async_trait(?Send)]
-impl QueryBackend for Space {
-    async fn query(
-        &self,
-        query: ConceptQuery,
-    ) -> Result<Vec<tonk_schema::conclusion::Conclusion>, RenderError> {
-        let tonk = self.state.read().await;
-        tonk.reactor
-            .repository(self.space.repo_key())
-            .branch(CONTENT_BRANCH)
-            .query(query)
-            .perform(&tonk.operator)
+impl Space {
+    /// The branch of this space `place` names, `main` or `main@did:key:z6Mk`,
+    /// or its content where it is none. An agent reads the space it was
+    /// granted, and no other a display in it names.
+    fn branch<'a>(&self, place: Option<&'a str>) -> Result<&'a str, RenderError> {
+        let Some(place) = place else {
+            return Ok(CONTENT_BRANCH);
+        };
+        let (branch, space) = match place.split_once('@') {
+            Some((branch, space)) => (branch, Some(space)),
+            None => (place, None),
+        };
+        let own = |space: &str| space == self.space.to_string() || space == self.space.repo_key();
+        match branch == CONTENT_BRANCH && space.is_none_or(own) {
+            true => Ok(branch),
+            false => Err(RenderError::Elsewhere(place.into())),
+        }
+    }
+}
+
+/// `$read` on the stack of `$place`'s branch, with the environment it reads by.
+macro_rules! on {
+    ($space:expr, $place:expr, |$stack:ident, $env:ident| $read:expr) => {{
+        let branch = $space.branch($place)?;
+        let tonk = $space.state.read().await;
+        let session = tonk
+            .reactor
+            .repository($space.space.repo_key())
+            .branch(branch)
+            .acquire(&tonk.operator)
             .await
-            .map_err(|error| RenderError::Query(error.to_string()))
+            .map_err(|error| RenderError::Read(error.to_string()))?;
+        let ($stack, $env) = (session.state.stack(), &tonk.operator);
+        $read.await
+    }};
+}
+
+#[async_trait::async_trait(?Send)]
+impl Host for Space {
+    async fn draw(&self, place: Option<&str>, shown: &Shown) -> Result<Drawn, RenderError> {
+        on!(self, place, |stack, env| first(stack, shown, env))
+    }
+
+    async fn concepts(
+        &self,
+        place: Option<&str>,
+    ) -> Result<BTreeMap<String, Vec<Concept>>, RenderError> {
+        on!(self, place, |stack, env| named(stack, env))
+    }
+
+    async fn rows(&self, place: Option<&str>, question: &str) -> Result<Vec<String>, RenderError> {
+        on!(self, place, |stack, env| told(stack, question, env))
     }
 }
 
