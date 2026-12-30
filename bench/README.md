@@ -68,7 +68,7 @@ alias via the verified root-concept recipe).
 | interview-build | 3/10 | render-gap persists as a *discovery* problem: the episode issued zero `tonk home`/`tonk view add`/`tonk concept add` commands — it drove every write through `tonk eval` heredocs and never learned the alias-repointing verb exists, so the home screenshot still shows the empty launcher |
 
 The capability gap was closed (the verbs exist and are verified end to end in
-`rust/tonk-cli/tests/authoring.rs`) but the *orientation surfaces the episode
+`rust/tonk-cli/tests/cli/authoring.rs`) but the *orientation surfaces the episode
 actually reads* — the invite prompt and `tonk guide` — still taught eval-first
 and never mentioned `tonk home`.
 
@@ -247,14 +247,14 @@ matched".
 
 **`view` concept not seeded on fresh branches** (top item as of 2026-06-10,
 from-scratch score 3/10): a fresh tonk branch has no built-in `view` concept,
-so any `view!:` assertion fails immediately. The agent wastes turns probing,
+so asserting any view fails immediately. The agent wastes turns probing,
 greps prior runs for a definition, and the copied definition may not register
 correctly. Fix: seed `tonk:view` on fresh branches, or document its canonical
 definition in `tonk guide views` so the guide's examples work out of the box.
 
 **Route shapes**: routing is data, not Leptos code — the service worker builds
 a matchit router from the branch's seeded `route!` table
-(`rust/tonk-core/assets/library/core.yaml`), which has four patterns:
+(`rust/tonk-core/assets/library/core.clj`), which has four patterns:
 
 ```
 /
@@ -281,10 +281,8 @@ through async SW fetch handlers. `bridge.sh` uses WebDriver `execute/async` (the
 `eval-async` command in `browser.sh`) for the pull poll; synchronous eval would
 return before the SW response arrives.
 
-**Notation anchors** — `attribute!:` and `concept!:` are how notation rows are
-anchored in tonk. A bare field assertion without an anchor creates an
-unresolvable row. The annotation `this:` for uniqueness via `FieldValue::Nested`
-is not supported by the analyzer; use a content attribute instead.
+**Declare before use** — a document may only use a relation that it or the space
+declares with `(concept …)`. Without one it is refused.
 
 **`--max-turns` unsupported** — the installed `claude` CLI has no `--max-turns`
 flag. Episodes are bounded by `EPISODE_TIMEOUT` via `timeout(1)` from coreutils.

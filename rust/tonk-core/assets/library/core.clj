@@ -386,7 +386,7 @@
 ;
 ; Most elements declare none, and the map is then simply absent.
 ; That is what a keyed collection means: zero-or-more, so an
-; `element!:` body omitting it is complete, not partial.
+; element that omits it is complete, not partial.
 ;
 ; What all four dictionaries here cost, stated once: a GENERIC
 ; concept query binds every field the concept declares, and a

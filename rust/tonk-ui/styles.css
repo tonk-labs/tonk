@@ -742,7 +742,7 @@ tonk-display > .site-pending:not([hidden]) {
     min-height: 0;
 }
 
-/* The space cards (the `space` directory view in profile.yaml). The
+/* The space cards (the `space` directory view in profile-views.clj). The
    view template carries only markup; its styling lives here so it is
    ready on first paint rather than flashing unstyled while the seed
    loads and the view renders its own <style>. */
@@ -2191,7 +2191,7 @@ account-settings [data-ceremony-status] { color: var(--ink); }
 account-settings [data-ceremony-status][hidden] { display: none; }
 
 /* A device's request (/settings/link) is a task page, drawn by gooey's
-   fabb-pages.css over the hub (see the pane's own style in profile.yaml). */
+   fabb-pages.css over the hub (see the pane's own style in profile-views.css). */
 /* The approval sheet takes the full page inside the settings host. */
 account-settings .s-body:has([data-agent-approval]:not([hidden])) {
     min-height: 0; max-height: none; overflow: visible; padding: 0;

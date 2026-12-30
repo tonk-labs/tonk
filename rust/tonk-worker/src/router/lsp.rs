@@ -1,6 +1,6 @@
 //! In-process language server, exposed over HTTP.
 //!
-//! The carry asserted-notation language server lives inside this
+//! The carry notation language server lives inside this
 //! service worker — same process as the dialog-db, so completion
 //! providers (when we add them) can hit live data without crossing
 //! a network boundary.

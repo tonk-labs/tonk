@@ -2052,9 +2052,8 @@ pub fn invite_state_query_body(subject: &str) -> Result<String, String> {
                     "the": "xyz.tonk.invite/status", "as": "Entity", "cardinality": "one"
                 },
                 // Optional is a FLAG on the attribute, not a separate
-                // block. `maybe:` is the YAML notation's spelling, which
-                // the analyzer translates into this; a hand-built wire
-                // query that uses it declares nothing, and the field is
+                // block. A hand-built wire query that puts it in a block of
+                // its own, `maybe`, declares nothing, and the field is
                 // dropped from the projection without an error.
                 //
                 // That cost a whole share: the invite minted, the row
@@ -2155,10 +2154,9 @@ mod invite_state_query {
         // status and no url yet — would never resolve, and the control
         // would sit on `share` through the whole mint.
         let parsed: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
-        // Optional is a FLAG, not a block. `maybe:` is the YAML
-        // notation's spelling; on the wire an optional attribute stays
+        // Optional is a FLAG, not a block: an optional attribute stays
         // in `with` and carries `"optional": true`. A query that used
-        // `maybe:` declared nothing at all — the field was dropped from
+        // a block `maybe` declared nothing at all — the field was dropped from
         // the projection with no error, and the share control waited out
         // its timeout for a url that was sitting in the row.
         assert!(

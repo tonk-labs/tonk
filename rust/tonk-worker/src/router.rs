@@ -510,7 +510,7 @@ pub fn api_router_from_state(state: AppState) -> (Router, Arc<LspHub>) {
             "/api/repository/{repo}/branch/{branch}/claim/select",
             get(claim::select_claims),
         )
-        // Evaluate route — accepts an asserted-notation document
+        // Evaluate route — accepts a notation document
         // (any mix of queries and mutations), runs the unified
         // analyze → query → plan → commit pipeline, and returns
         // matches plus a commit summary in one response.

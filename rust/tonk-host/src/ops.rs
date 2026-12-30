@@ -1233,7 +1233,7 @@ fn invoke_method_marked(
 
 /// `tonk-evaluate` handler.
 ///
-/// Resolves the route, POSTs the raw asserted-notation text
+/// Resolves the route, POSTs the raw notation text
 /// (`detail.document`) to the `/evaluate` endpoint (with
 /// `?transact=false` for a dry run), resolves the parsed response
 /// into `detail.result`.

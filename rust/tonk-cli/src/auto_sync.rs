@@ -142,7 +142,7 @@ impl SyncReport {
 
     /// Render recovery for an eval whose receipt is already on stdout.
     ///
-    /// Repeating asserted notation can create a second non-idempotent write,
+    /// Repeating notation can create a second non-idempotent write,
     /// so recovery only retries remote delivery of the recorded revision.
     pub fn warn_eval(&self) {
         eprint!("{}", self.eval_warnings());

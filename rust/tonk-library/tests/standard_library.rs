@@ -1221,7 +1221,7 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
     assert!(!PROFILE.contains(".hub-settings"));
     assert!(PROFILE.contains("href=\"/settings\""));
 
-    // The panel is markup on the branch under an `element!:` that does
+    // The panel is markup on the branch under an element that does
     // only what a view cannot; the Rust element is gone.
     let panel = PROFILE
         .split("<account-settings>")

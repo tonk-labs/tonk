@@ -943,7 +943,7 @@ window.STORYBOOK_DATA = {
         "rust/tonk-ui/src/bin/ui.rs",
         "rust/tonk-ui/styles.css",
         "rust/tonk-fab/src/markup.rs",
-        "rust/tonk-core/assets/library/profile.yaml",
+        "rust/tonk-core/assets/library/profile-views.clj",
         "rust/tonk-worker/src/router/repository/duplication.rs"
       ],
       "status": "captured",
@@ -1127,7 +1127,7 @@ window.STORYBOOK_DATA = {
       ],
       "name": "Tonk connection approval",
       "source_paths": [
-        "rust/tonk-core/assets/library/profile.yaml",
+        "rust/tonk-core/assets/library/profile-views.clj",
         "rust/tonk-ui/styles.css",
         "rust/tonk-cli/src/account.rs"
       ],
@@ -1151,7 +1151,7 @@ window.STORYBOOK_DATA = {
       ],
       "name": "Account settings",
       "source_paths": [
-        "rust/tonk-core/assets/library/profile.yaml",
+        "rust/tonk-core/assets/library/profile-views.clj",
         "rust/tonk-ui/styles.css",
         "rust/tonk-ui/src/custody_relay.rs"
       ],
@@ -1174,7 +1174,7 @@ window.STORYBOOK_DATA = {
       ],
       "name": "Devices and revocation",
       "source_paths": [
-        "rust/tonk-core/assets/library/profile.yaml",
+        "rust/tonk-core/assets/library/profile-views.clj",
         "rust/tonk-ui/styles.css"
       ],
       "status": "captured",
@@ -1193,7 +1193,7 @@ window.STORYBOOK_DATA = {
       ],
       "name": "Deletion review",
       "source_paths": [
-        "rust/tonk-core/assets/library/profile.yaml",
+        "rust/tonk-core/assets/library/profile-views.clj",
         "rust/tonk-ui/styles.css"
       ],
       "status": "captured",
@@ -1292,7 +1292,7 @@ window.STORYBOOK_DATA = {
       ],
       "name": "This space is private",
       "source_paths": [
-        "rust/tonk-core/assets/library/profile.yaml",
+        "rust/tonk-core/assets/library/profile-views.clj",
         "rust/tonk-worker/src/router/join.rs"
       ],
       "status": "captured",
@@ -1309,7 +1309,7 @@ window.STORYBOOK_DATA = {
       ],
       "name": "Command status in the bar",
       "source_paths": [
-        "rust/tonk-core/assets/library/profile.yaml",
+        "rust/tonk-core/assets/library/profile-views.clj",
         "rust/tonk-fab/src/markup.rs",
         "rust/tonk-worker/src/router/command.rs"
       ],
@@ -1516,7 +1516,6 @@ window.STORYBOOK_DATA = {
       "source_paths": [
         "rust/tonk-cli/src/authoring.rs",
         "rust/tonk-cli/src/bin/tonk.rs",
-        "rust/tonk-cli/src/data.rs",
         "rust/tonk-cli/src/data_ops.rs",
         "rust/tonk-cli/src/elements.rs",
         "rust/tonk-cli/src/render.rs",
@@ -1524,7 +1523,7 @@ window.STORYBOOK_DATA = {
         "rust/tonk-cli/src/restore.rs",
         "rust/tonk-cli/src/branches.rs",
         "rust/tonk-display/src/registry.rs",
-        "rust/tonk-render/src/page/orchestrate.rs"
+        "rust/tonk-render/src/lib.rs"
       ],
       "status": "captured",
       "summary": "Schema-derived commands expose stable view anchors and entities, then render every matching presentation in browser-equivalent order and frame mode. History inspection and local historical checkout share this CLI surface; the existing capture predates those commands.",

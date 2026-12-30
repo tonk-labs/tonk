@@ -35,14 +35,12 @@ product capture.
    the screen's `visual_commit`, source ownership, and evidence label in
    `screens.json`.
 
-For account and activation states that cannot be reached safely, serve the
-repository root and open `capture/fixture.html?screen=WEB-11` (or another
-supported ID: `WEB-10` through `WEB-15`). The fixture extracts the account
-settings markup from `rust/tonk-core/assets/library/profile.yaml` and fetches
+For the activation states, serve the repository root and open
+`capture/fixture.html?screen=WEB-14` (or `WEB-15`). The fixture fetches
 `rust/tonk-ui/src/activate.html` plus the product styles directly; it does not
-keep copied product markup. Sign-up,
-log-in, and add-an-account are the registration cluster the hub raises and
-are captured from the running product.
+keep copied product markup. The account settings, sign-up, log-in, and
+add-an-account are captured from the running product, with a made-up account on
+the local access service.
 
 ## CLI capture
 
