@@ -1,0 +1,748 @@
+//! `POST /api/repository/{repo}/branch/{branch}/view`: a view a page draws.
+//!
+//! The page names a concept, a view of it and an entity ([`ViewRequest`]).
+//! The answer is a stream of server-sent events for as long as the page
+//! shows it: what draws the view, then what each change of the branch does
+//! to it ([`tonk_document::Frame`]), and the notices `/query` gives of a
+//! branch that is not here yet or is being upgraded. The worker keeps the
+//! view; the page applies what it is sent, and knows no rule.
+//!
+//! `POST .../view/fired` sends an event back ([`FiredRequest`]). What it
+//! changed goes on the stream alone, so that the page applies everything in
+//! one order; the answer says how far the page has to be to have seen it.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use ::axum::Json;
+use ::axum::body::Bytes;
+use ::axum::extract::{Extension, Path, State};
+use ::axum::http::StatusCode;
+use ::axum::response::{IntoResponse, Response};
+use dialog_corpus::Changes;
+use dialog_html::Fired;
+use dialog_html::wire::VERSION;
+use dialog_query::{
+    AttributeDescriptor, Cardinality, ConceptDescriptor, ConceptQuery, Parameters, Relation, Term,
+};
+use dialog_repository::Effect;
+use futures_util::future::{Either, select};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use tokio::sync::oneshot;
+use tokio_stream::wrappers::UnboundedReceiverStream;
+use tonk_document::{Ask, Document, Frame, View};
+use tonk_handler_macros::wasm_compat;
+
+use super::query::{
+    PENDING_FRAME, QueryPath, QueryTarget, UPGRADING_FRAME, is_absence, migrate_while_opening,
+    retry_later, spawn_detached, sse_response,
+};
+use super::transact::{Pending, run_commands_detached};
+use super::{AppState, ClientId, update_pending};
+use crate::TonkWorkerError;
+use crate::worker::{FetchLifetime, TonkState};
+
+/// A view a page asks for.
+#[derive(Debug, Deserialize)]
+pub struct ViewRequest {
+    /// The concept's relation, `xyz.tonk.account/name`.
+    pub model: String,
+    /// The view's name.
+    #[serde(default)]
+    pub view: Option<String>,
+    /// The entity it is drawn of.
+    #[serde(default)]
+    pub entity: Option<String>,
+    /// The operations the page can apply (`dialog_html::wire::VERSION`).
+    pub wire: u32,
+}
+
+/// An event a page sends back.
+#[derive(Debug, Deserialize)]
+pub struct FiredRequest {
+    /// The drawing the page holds.
+    #[serde(with = "dialog_html::wire::nonce")]
+    pub nonce: u64,
+    /// How many operations of it the page applied.
+    pub after: usize,
+    /// What the page read off the event.
+    pub fired: Fired,
+}
+
+/// What became of an event.
+#[derive(Debug, Serialize)]
+struct FiredResponse {
+    /// Why nothing was written, where nothing was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refused: Option<String>,
+    /// The drawing, as it is now.
+    #[serde(with = "dialog_html::wire::nonce")]
+    nonce: u64,
+    /// How many operations of it the page has seen what came of the event
+    /// after.
+    upto: usize,
+}
+
+/// A view kept for one stream. Whoever holds it sends what it says before
+/// letting it go, so the stream has what was made in the order it was made.
+struct Kept {
+    view: View,
+    frames: UnboundedSender<Bytes>,
+}
+
+impl Kept {
+    fn send(&self, frame: &impl Serialize) {
+        match serde_json::to_vec(frame) {
+            // A page that is gone hears nothing; its stream's loop ends it.
+            Ok(frame) => drop(self.frames.send(frame.into())),
+            Err(error) => tonk_common::log!("a view's frame is not written: {error}"),
+        }
+    }
+
+    /// What became of an event, as the page's stream now stands.
+    fn answer(&self, request: &FiredRequest, refused: Option<String>) -> Response {
+        let (nonce, upto) = self.view.stands().unwrap_or((request.nonce, request.after));
+        let status = match refused {
+            Some(_) => StatusCode::CONFLICT,
+            None => StatusCode::OK,
+        };
+        let answer = FiredResponse {
+            refused,
+            nonce,
+            upto,
+        };
+        (status, Json(answer)).into_response()
+    }
+
+    /// Nothing was written: the control goes back to what the data draws.
+    fn refuse(&mut self, request: &FiredRequest, why: String) -> Response {
+        let ours = self.view.stands().map(|(nonce, _)| nonce) == Some(request.nonce);
+        if ours && let Some(ops) = self.view.put_back(&request.fired) {
+            self.send(&Frame::Ops(ops));
+        }
+        self.answer(request, Some(why))
+    }
+}
+
+/// A kept view and where it is kept: an event goes to no other branch.
+#[derive(Clone)]
+struct Found {
+    target: QueryTarget,
+    kept: Arc<tokio::sync::Mutex<Kept>>,
+}
+
+/// Do `with` the kept views, each by the drawings its page may hold.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn known<T>(with: impl FnOnce(&mut HashMap<u64, Found>) -> T) -> T {
+    use std::sync::LazyLock;
+    static KEPT: LazyLock<Mutex<HashMap<u64, Found>>> = LazyLock::new(Default::default);
+    with(&mut KEPT.lock())
+}
+
+/// Do `with` the kept views, each by the drawings its page may hold. A
+/// service worker is one thread, and a branch's stack stays on it.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn known<T>(with: impl FnOnce(&mut HashMap<u64, Found>) -> T) -> T {
+    thread_local! {
+        static KEPT: Mutex<HashMap<u64, Found>> = Mutex::default();
+    }
+    KEPT.with(|kept| with(&mut kept.lock()))
+}
+
+impl Found {
+    /// Send `frame` of the view, locked as `kept`: its drawing is known here
+    /// before the page can answer to it.
+    fn send(&self, kept: &Kept, frame: &Frame) {
+        if let Some((nonce, _)) = kept.view.stands() {
+            known(|views| {
+                views.entry(nonce).or_insert_with(|| self.clone());
+            });
+        }
+        kept.send(frame);
+    }
+}
+
+/// A view's stream. Once it ends, no event of it is taken.
+struct Streamed(Found);
+
+impl Drop for Streamed {
+    fn drop(&mut self) {
+        let kept = &self.0.kept;
+        known(|views| views.retain(|_, found| !Arc::ptr_eq(&found.kept, kept)));
+    }
+}
+
+/// Every definition of a view the branch holds, by its entity: a view that is
+/// defined, changed or taken back changes the answer.
+fn definitions() -> ConceptQuery {
+    let shape: Relation = "dialog.meta/shape".parse().expect("a relation");
+    let shape = AttributeDescriptor::new(shape, "", Cardinality::Many, None);
+    let mut terms = Parameters::new();
+    terms.insert("this".into(), Term::var("this"));
+    ConceptQuery {
+        terms,
+        predicate: ConceptDescriptor::try_from(vec![("shape".to_owned(), shape)])
+            .expect("a field makes a concept"),
+    }
+}
+
+/// `POST /api/repository/{repo}/branch/{branch}/view`
+#[wasm_compat]
+pub async fn view(
+    State(state): State<AppState>,
+    Path(path): Path<QueryPath>,
+    client: Option<Extension<ClientId>>,
+    Json(request): Json<ViewRequest>,
+) -> Result<Response, TonkWorkerError> {
+    if request.wire != VERSION {
+        return Err(TonkWorkerError::Router(format!(
+            "the page applies operations of version {}, and these are of version {VERSION}: \
+             load the page again",
+            request.wire
+        )));
+    }
+    let entity = request.entity.as_deref().map(str::parse).transpose();
+    let ask = Ask {
+        model: request.model,
+        view: request.view,
+        entity: entity.map_err(|error| {
+            TonkWorkerError::Router(format!("the entity does not read: {error}"))
+        })?,
+    };
+    let target = QueryTarget::of(&state, path).await;
+    // An answer that never ends would keep a worker that is to be replaced.
+    if update_pending() || state.read().await.is_retiring() {
+        return Ok(retry_later(None));
+    }
+    let client = client.map(|Extension(client)| client.0);
+    let client = client.filter(|client| !client.is_empty());
+    let (frames, stream) = unbounded_channel::<Bytes>();
+    spawn_detached(async move {
+        if let Err(error) = keep(&state, target, ask, client, frames).await {
+            tonk_common::log!("a view is not kept any more: {error}");
+        }
+    });
+    Ok(sse_response(UnboundedReceiverStream::new(stream)))
+}
+
+/// Keep the view `ask` asks for, sending what it says into `frames`, until the
+/// page closes them or the worker takes its subscriptions away.
+async fn keep(
+    state: &AppState,
+    target: QueryTarget,
+    ask: Ask,
+    client: Option<String>,
+    frames: UnboundedSender<Bytes>,
+) -> Result<(), TonkWorkerError> {
+    // A clone, not a guard: what follows can go over the network.
+    let tonk = state.read().await.clone();
+    match &target {
+        QueryTarget::Space { repo, .. } => {
+            super::adopt::mount_on_first_use(&tonk, state, repo).await;
+        }
+        // It holds no view until the account's content is here.
+        QueryTarget::Profile { branch } => {
+            if *branch == tonk.active_branch && tonk.profile_hydration.in_progress() {
+                let _ = frames.send(Bytes::from_static(PENDING_FRAME));
+                let hydration = tonk.profile_hydration.clone();
+                drop(tonk);
+                hydration.settled().await;
+            }
+        }
+    }
+    let tonk = state.read().await.clone();
+    let env = &tonk.operator;
+    let branch = target.branch(&tonk);
+    if branch.migration_pending(env).await.unwrap_or(false) {
+        let _ = frames.send(Bytes::from_static(UPGRADING_FRAME));
+    }
+    if let Err(error) = migrate_while_opening(&tonk, branch).await {
+        let failed =
+            serde_json::json!({ "control": "upgrade-failed", "reason": error.to_string() });
+        let _ = frames.send(Bytes::from(failed.to_string()));
+    }
+
+    // The subscription says when a view was defined. It is also what ends
+    // this: the worker drops a client's subscriptions once the client is
+    // gone, and every one when it is replaced.
+    let mut subscribe = branch.subscribe(definitions());
+    if let Some(client) = client.clone() {
+        subscribe = subscribe.client(client);
+    }
+    let mut defined = match subscribe.perform(env).await {
+        Ok(defined) => defined,
+        Err(error) if is_absence(&error) => {
+            let pending = Bytes::from_static(PENDING_FRAME);
+            let _ = frames.send(pending.clone());
+            let waiting = tonk.reactor.register_pending(
+                branch.repository.name(),
+                branch.name,
+                definitions(),
+                client,
+                0,
+                pending,
+            );
+            let mut waiting = waiting.map_err(|error| failed(&error))?;
+            // Its own notice, then the first answer of the branch.
+            waiting.recv().await;
+            let here = {
+                let first = std::pin::pin!(waiting.recv());
+                let gone = std::pin::pin!(frames.closed());
+                matches!(select(first, gone).await, Either::Left((Some(_), _)))
+            };
+            if !here {
+                return Ok(());
+            }
+            waiting
+        }
+        Err(error) => return Err(failed(&error)),
+    };
+    let session = branch.acquire(env).await.map_err(|error| failed(&error))?;
+
+    let view = View::new(session.state.stack().clone(), ask);
+    let kept = Kept {
+        view,
+        frames: frames.clone(),
+    };
+    let found = Found {
+        target,
+        kept: Arc::new(tokio::sync::Mutex::new(kept)),
+    };
+    let streamed = Streamed(found.clone());
+    let mut delivered = session.state.delivered();
+    let mut redefined = false;
+    loop {
+        // Before the step: what lands during it wakes the loop again.
+        delivered.borrow_and_update();
+        {
+            let mut kept = found.kept.lock().await;
+            match kept.view.step(redefined, env).await {
+                Ok(frame) => {
+                    redefined = false;
+                    if let Some(frame) = frame {
+                        found.send(&kept, &frame);
+                    }
+                }
+                // The next delivery tries again.
+                Err(error) => tonk_common::log!("a view is not drawn: {error}"),
+            }
+        }
+        let gone = std::pin::pin!(frames.closed());
+        let told = std::pin::pin!(defined.recv());
+        let moved = std::pin::pin!(delivered.changed());
+        match select(gone, select(told, moved)).await {
+            Either::Right((Either::Left((Some(_), _)), _)) => redefined = true,
+            Either::Right((Either::Right((Ok(()), _)), _)) => {}
+            _ => break,
+        }
+    }
+    drop(streamed);
+    Ok(())
+}
+
+/// `POST /api/repository/{repo}/branch/{branch}/view/fired`
+#[wasm_compat]
+pub async fn fired(
+    State(state): State<AppState>,
+    Path(path): Path<QueryPath>,
+    client: Option<Extension<ClientId>>,
+    lifetime: Option<Extension<FetchLifetime>>,
+    Json(request): Json<FiredRequest>,
+) -> Result<Response, TonkWorkerError> {
+    let target = QueryTarget::of(&state, path).await;
+    let client = client.map(|Extension(client)| client);
+    if let (QueryTarget::Profile { .. }, Some(client)) = (&target, &client) {
+        super::transact::refuse_sealed(&state, client).await?;
+    }
+    let found = known(|views| views.get(&request.nonce).cloned());
+    let Some(found) = found.filter(|found| found.target == target) else {
+        return Err(TonkWorkerError::NotFound(
+            "the view is not kept here any more".into(),
+        ));
+    };
+    let tonk = state.read().await.clone();
+    let (answer, effect) = {
+        let mut kept = found.kept.lock().await;
+        post(&tonk, &found, &mut kept, &request, client.as_ref()).await?
+    };
+    if let Some(effect) = effect {
+        let (repo, branch) = match target {
+            QueryTarget::Space { repo, branch } => (repo, branch),
+            QueryTarget::Profile { branch } => (String::new(), branch),
+        };
+        let origin = super::CommandOrigin {
+            repo,
+            branch,
+            client,
+        };
+        let landed = Some(Pending::Landed(effect));
+        run_commands_detached(state, origin, landed, lifetime).await;
+    }
+    Ok(answer)
+}
+
+/// Write the command that `request` fires, and send the page of `kept` what
+/// came of it; with what performs the command, where a provider does.
+async fn post(
+    tonk: &TonkState,
+    found: &Found,
+    kept: &mut Kept,
+    request: &FiredRequest,
+    client: Option<&ClientId>,
+) -> Result<(Response, Option<Effect>), TonkWorkerError> {
+    let env = &tonk.operator;
+    let command = kept
+        .view
+        .command(request.nonce, request.after, &request.fired);
+    let command = match command {
+        Ok(command) => command,
+        Err(why) => return Ok((kept.refuse(request, why), None)),
+    };
+    let session = found.target.branch(tonk).acquire(env).await;
+    let session = session.map_err(|error| failed(&error))?;
+    let stack = session.state.stack();
+    let mut tick = Changes::new();
+    if let Some(client) = client {
+        super::command::client_row(&mut tick, client);
+    }
+    let (before, landed) = {
+        // In turn with the branch's other writers.
+        let _committing = session.transactor().lock().await;
+        let before = session.handle().revision();
+        let landed = match Document::send(stack, command, env).await {
+            Ok(document) => document.commit(stack, tick, |_, _| false, env).await,
+            Err(refused) => Err(refused),
+        };
+        (before, landed)
+    };
+    let landed = match landed {
+        Ok(landed) => landed,
+        Err(error) => return Ok((kept.refuse(request, error.to_string()), None)),
+    };
+    session.poll(env).await;
+    // The command is written: nothing after it is a refusal.
+    match kept.view.landed(&request.fired, env).await {
+        Ok(Some(frame)) => found.send(kept, &frame),
+        Ok(None) => {}
+        Err(error) => tonk_common::log!("a view is not drawn after its event: {error}"),
+    }
+    let after = Some(landed.revision);
+    let trees = [&before, &after].map(|at| at.as_ref().map(|at| at.tree.clone()));
+    if let (QueryTarget::Space { repo, .. }, true) = (&found.target, trees[0] != trees[1]) {
+        tonk.sync_queue.mark_dirty(repo, super::sync::now_millis());
+    }
+    let (QueryTarget::Space { branch, .. } | QueryTarget::Profile { branch }) = &found.target;
+    super::transact::announce_local_commit(branch, &before, &after);
+    Ok((kept.answer(request, None), landed.effect))
+}
+
+fn failed(error: &dyn std::fmt::Display) -> TonkWorkerError {
+    TonkWorkerError::Internal(error.to_string())
+}
+
+// Native because the fixture is. The route is the same in the service worker,
+// and what a view says is tested on both in `tonk-document`.
+#[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
+mod tests {
+    use std::time::Duration;
+
+    use ::axum::Router;
+    use ::axum::body::Body;
+    use ::axum::http::Request;
+    use http_body_util::BodyExt as _;
+    use serde_json::{Value, json};
+    use tonk_schema::prelude::DidExt as _;
+    use tower::ServiceExt as _;
+
+    use super::*;
+    use crate::router::ViewBinding;
+    use crate::router::command::tests::native::test_state;
+    use crate::router::repository::{
+        BranchConfiguration, RepositoryConfiguration, create_repository,
+    };
+
+    const TODO: &str = r#"(concept :todo/title :the app.todo/title :as text)
+(concept :todo/rename :the app.todo/rename :as {:todo entity :title text})
+(rule (_ :todo/rename! {:todo ?todo :title ?title}) (assert (?todo :todo/title ?title)))
+(assert (todo:1 :todo/title "Milk"))"#;
+
+    const CARD: &str = r#"(concept :todo-view/ui :the app.todo.title.view/ui :as {:html any})
+(view/html (?this :todo-view/ui ?view)
+  (?this :todo/title ?title)
+  (?view = [:input {:value ?title
+                    :oninput (:todo/rename! {:todo ?this :title .target.value})}]))"#;
+
+    /// The frames of a view's stream.
+    struct Page {
+        body: Body,
+        held: Vec<u8>,
+    }
+
+    impl Page {
+        /// The next frame; `None` once the stream ended.
+        async fn next(&mut self) -> Option<Value> {
+            let mut frame = async || loop {
+                if let Some(end) = self.held.windows(2).position(|two| two == b"\n\n") {
+                    let event: Vec<u8> = self.held.drain(..end + 2).collect();
+                    let text = std::str::from_utf8(&event[..end]).expect("text");
+                    let data = text.strip_prefix("data: ").expect("an event");
+                    return Some(serde_json::from_str(data).expect("JSON"));
+                }
+                let more = self.body.frame().await?.expect("the stream is read");
+                self.held.extend(more.into_data().expect("data"));
+            };
+            let limit = Duration::from_secs(30);
+            tokio::time::timeout(limit, frame()).await.expect("in time")
+        }
+
+        /// The next frame that is not a notice.
+        async fn drawn(&mut self) -> Value {
+            loop {
+                let frame = self.next().await.expect("the stream goes on");
+                if frame.get("control").is_none() {
+                    return frame;
+                }
+            }
+        }
+    }
+
+    struct Host {
+        state: AppState,
+        app: Router,
+        at: String,
+    }
+
+    impl Host {
+        /// A worker with a space that says `text`.
+        async fn holding(text: &str) -> Host {
+            let state = test_state().await;
+            let main = BranchConfiguration::default();
+            let branches = RepositoryConfiguration::default().branch("main", main);
+            let made = {
+                let tonk = state.read().await;
+                create_repository(&tonk, "Todos", &branches).await
+            };
+            let repo = made.expect("the space is made").did().repo_key().to_owned();
+            let (app, _) = crate::api_router_from_state(state.clone());
+            let at = format!("/api/repository/{repo}/branch/main");
+            let host = Host { state, app, at };
+            host.write(text).await;
+            host
+        }
+
+        async fn post(&self, at: &str, body: impl Into<Body>, client: Option<&str>) -> Response {
+            let mut request = Request::post(at)
+                .header("content-type", "application/json")
+                .body(body.into())
+                .expect("a request");
+            if let Some(client) = client {
+                request.extensions_mut().insert(ClientId(client.into()));
+            }
+            self.app.clone().oneshot(request).await.expect("an answer")
+        }
+
+        async fn write(&self, text: &str) {
+            let at = format!("{}/evaluate", self.at);
+            let answer = self.post(&at, text.to_owned(), None).await;
+            let status = answer.status();
+            let said = answer.into_body().collect().await.expect("a body");
+            assert_eq!(status, StatusCode::OK, "{:?}", said.to_bytes());
+        }
+
+        /// The rows `text` asks for.
+        async fn rows(&self, text: &str) -> Vec<String> {
+            let at = format!("{}/evaluate", self.at);
+            let answer = self.post(&at, text.to_owned(), None).await;
+            let answer = json(answer).await;
+            let rows = answer["matches_after"][0]["results"].as_array();
+            let rows = rows.expect("rows").iter();
+            rows.map(|row| row["text"].as_str().expect("a row").to_owned())
+                .collect()
+        }
+
+        async fn view(&self, entity: &str) -> Page {
+            let ask = json!({
+                "model": "app.todo/title", "view": "ui", "entity": entity, "wire": VERSION,
+            });
+            let at = format!("{}/view", self.at);
+            let answer = self.post(&at, ask.to_string(), None).await;
+            assert_eq!(answer.status(), StatusCode::OK);
+            Page {
+                body: answer.into_body(),
+                held: Vec::new(),
+            }
+        }
+
+        /// Type `text` into the field of the view `drawn` says, as a page
+        /// that applied `after` operations.
+        async fn typed(&self, drawn: &Value, after: usize, text: &str) -> Response {
+            let event = json!({
+                "nonce": drawn["nonce"],
+                "after": after,
+                "fired": { "binding": binding(drawn), "data": [{ "Text": text }] },
+            });
+            let at = format!("{}/view/fired", self.at);
+            self.post(&at, event.to_string(), None).await
+        }
+    }
+
+    async fn json(answer: Response) -> Value {
+        let body = answer.into_body().collect().await.expect("a body");
+        serde_json::from_slice(&body.to_bytes()).expect("JSON")
+    }
+
+    /// The elements `frame` creates or sets.
+    fn elements(frame: &Value) -> impl Iterator<Item = &Value> {
+        let ops = frame["ops"].as_array().into_iter().flatten();
+        let nodes = ops.filter_map(|op| op.get("Create").or(op.get("Set")));
+        nodes.filter_map(|op| op["node"].get("Element"))
+    }
+
+    /// What the field of `frame` holds.
+    fn value(frame: &Value) -> Option<&str> {
+        let attributes = elements(frame).next()?["attributes"].as_array()?;
+        attributes.iter().find(|of| of[0] == "value")?[1].as_str()
+    }
+
+    fn binding(frame: &Value) -> &Value {
+        &elements(frame).next().expect("a field")["events"][0]["binding"]
+    }
+
+    fn count(frame: &Value) -> usize {
+        frame["ops"].as_array().expect("operations").len()
+    }
+
+    #[dialog_common::test]
+    async fn it_streams_a_view_and_each_change_of_it() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let mut page = host.view("todo:1").await;
+        let drawn = page.drawn().await;
+        assert_eq!(drawn["from"], 0);
+        assert_eq!(drawn["ops"][0]["Begin"]["version"], VERSION);
+        assert_eq!(value(&drawn), Some("Milk"));
+
+        host.write(r#"(assert (todo:1 :todo/title "Oats"))"#).await;
+        let changed = page.drawn().await;
+        assert_eq!(changed["nonce"], drawn["nonce"]);
+        assert_eq!(changed["from"], count(&drawn));
+        assert_eq!(value(&changed), Some("Oats"));
+    }
+
+    #[dialog_common::test]
+    async fn it_writes_what_an_event_sends_and_says_how_far_the_page_has_to_be() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let mut page = host.view("todo:1").await;
+        let drawn = page.drawn().await;
+
+        let answer = host.typed(&drawn, count(&drawn), "Oats").await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let answer = json(answer).await;
+        assert_eq!(answer["nonce"], drawn["nonce"]);
+
+        let changed = page.drawn().await;
+        assert_eq!(value(&changed), Some("Oats"));
+        assert_eq!(answer["upto"], count(&drawn) + count(&changed));
+        let asked = host.rows("(select (todo:1 :todo/title ?title))").await;
+        assert_eq!(asked, [r#"(todo:1 :todo/title "Oats")"#]);
+    }
+
+    /// Nothing is written of a page that showed something else, and its field
+    /// goes back to what is there.
+    #[dialog_common::test]
+    async fn it_refuses_an_event_of_a_page_that_is_behind() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let mut page = host.view("todo:1").await;
+        let drawn = page.drawn().await;
+
+        let answer = host.typed(&drawn, count(&drawn) - 1, "Oats").await;
+        assert_eq!(answer.status(), StatusCode::CONFLICT);
+        let answer = json(answer).await;
+        assert!(answer["refused"].is_string(), "{answer}");
+        let back = page.drawn().await;
+        assert_eq!(value(&back), Some("Milk"));
+        assert_eq!(answer["upto"], count(&drawn) + count(&back));
+        let asked = host.rows("(select (todo:1 :todo/title ?title))").await;
+        assert_eq!(asked, [r#"(todo:1 :todo/title "Milk")"#]);
+    }
+
+    /// The view arrives while the page waits, as one that syncs in does.
+    #[dialog_common::test]
+    async fn it_draws_a_view_that_arrives_later() {
+        let host = Host::holding(TODO).await;
+        let mut page = host.view("todo:1").await;
+        assert_eq!(page.drawn().await, json!({ "absent": "view" }));
+        host.write(CARD).await;
+        assert_eq!(value(&page.drawn().await), Some("Milk"));
+    }
+
+    #[dialog_common::test]
+    async fn it_answers_no_event_of_a_view_that_is_gone() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let mut page = host.view("todo:1").await;
+        let drawn = page.drawn().await;
+        let elsewhere = Host {
+            state: host.state.clone(),
+            app: host.app.clone(),
+            at: host.at.replace("/main", "/other"),
+        };
+        let answer = elsewhere.typed(&drawn, count(&drawn), "Oats").await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+
+        drop(page);
+        let limit = Duration::from_secs(30);
+        let closed = async {
+            while host.typed(&drawn, 0, "Oats").await.status() != StatusCode::NOT_FOUND {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(limit, closed).await.expect("in time");
+        let asked = host.rows("(select (todo:1 :todo/title ?title))").await;
+        assert_eq!(asked, [r#"(todo:1 :todo/title "Milk")"#]);
+    }
+
+    /// A stream left open would keep this worker once another replaces it.
+    #[dialog_common::test]
+    async fn it_ends_the_stream_when_the_worker_is_replaced() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let mut page = host.view("todo:1").await;
+        page.drawn().await;
+        host.state.read().await.reactor.shutdown();
+        assert_eq!(page.next().await, None);
+    }
+
+    #[dialog_common::test]
+    async fn it_refuses_a_page_that_applies_other_operations() {
+        let host = Host::holding(TODO).await;
+        let ask = json!({ "model": "app.todo/title", "wire": VERSION + 1 });
+        let at = format!("{}/view", host.at);
+        let answer = host.post(&at, ask.to_string(), None).await;
+        assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// A page shown inside another is bound to its space, and writes the
+    /// profile no more through a view than through `/transact`.
+    #[dialog_common::test]
+    async fn it_takes_no_event_for_the_profile_from_a_sealed_guest() {
+        let host = Host::holding(TODO).await;
+        let (at, bindings) = {
+            let tonk = host.state.read().await;
+            let branch = &tonk.active_branch;
+            let at = format!("/api/repository/profile:tonk/branch/{branch}/view/fired");
+            (at, tonk.view_bindings.clone())
+        };
+        let binding = ViewBinding {
+            repo: "some-repo".to_owned(),
+            branch: "main".to_owned(),
+        };
+        let guest = ClientId("guest".into());
+        bindings.write().await.insert(guest, binding);
+        let event = json!({ "nonce": "1", "after": 0, "fired": { "binding": 0, "data": [] } });
+        let answer = host.post(&at, event.to_string(), Some("guest")).await;
+        assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+        let answer = host.post(&at, event.to_string(), Some("page")).await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND, "it is let in");
+    }
+}

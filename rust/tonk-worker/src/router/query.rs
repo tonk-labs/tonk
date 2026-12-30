@@ -183,19 +183,19 @@ pub(super) async fn migrate_while_opening(
 /// The control frame a stream opens with while its branch is being moved
 /// to this release's storage format. The host hands it to the page as a
 /// notice; the rows follow when the move is done.
-const UPGRADING_FRAME: &[u8] = br#"{"control":"upgrading"}"#;
+pub(super) const UPGRADING_FRAME: &[u8] = br#"{"control":"upgrading"}"#;
 
 /// The frame a subscription opens with when its branch is not here yet (a
 /// space still joining or syncing in, a repository not mounted after a
 /// restart). It is not an answer: the rows follow when the branch arrives.
 /// An empty set would say "nothing matched", and a page already showing
 /// rows would delete them, then insert them again when the branch comes.
-const PENDING_FRAME: &[u8] = br#"{"control":"pending"}"#;
+pub(super) const PENDING_FRAME: &[u8] = br#"{"control":"pending"}"#;
 
 /// Where a query's branch lives, by name, so a stream that outlives the
 /// request that opened it finds the branch again.
-#[derive(Clone)]
-enum QueryTarget {
+#[derive(Clone, PartialEq)]
+pub(super) enum QueryTarget {
     /// A space, by repository name.
     Space { repo: String, branch: String },
     /// The profile's own repository.
@@ -203,7 +203,17 @@ enum QueryTarget {
 }
 
 impl QueryTarget {
-    fn branch<'a>(
+    /// Where the branch at `path` lives: a repository named by the profile's
+    /// key is the profile's own.
+    pub(super) async fn of(state: &AppState, path: QueryPath) -> QueryTarget {
+        let QueryPath { repo, branch } = path;
+        match super::names_profile(state, &repo).await {
+            true => QueryTarget::Profile { branch },
+            false => QueryTarget::Space { repo, branch },
+        }
+    }
+
+    pub(super) fn branch<'a>(
         &'a self,
         tonk: &'a crate::worker::TonkState,
     ) -> crate::reactor::BranchReference<'a> {
@@ -216,7 +226,7 @@ impl QueryTarget {
 
 /// Run `future` detached from the request: on the service worker as a
 /// local task, natively on the runtime.
-fn spawn_detached<F>(future: F)
+pub(super) fn spawn_detached<F>(future: F)
 where
     F: std::future::Future<Output = ()> + dialog_common::ConditionalSend + 'static,
 {
@@ -444,7 +454,7 @@ async fn query_on_branch(
 
 /// Tell a query consumer to hold its reconnect for `controllerchange`, then
 /// close immediately so this response cannot pin the retiring worker.
-fn retry_later(conclusions: Option<Vec<Conclusion>>) -> Response {
+pub(super) fn retry_later(conclusions: Option<Vec<Conclusion>>) -> Response {
     // A branch that is not here has no snapshot to give, only the notice.
     let first = match conclusions {
         Some(conclusions) => {
@@ -486,7 +496,9 @@ fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
 /// one — same content type, same framing, same open stream. The stream
 /// owns the subscriber it reads, so the response body's end, when the
 /// page closes it, drops the subscriber and its dialog reader.
-fn sse_response(frames: impl futures_util::Stream<Item = Bytes> + Send + 'static) -> Response {
+pub(super) fn sse_response(
+    frames: impl futures_util::Stream<Item = Bytes> + Send + 'static,
+) -> Response {
     let body_stream = frames.map(|bytes: Bytes| {
         let mut framed = Vec::with_capacity(bytes.len() + 8);
         framed.extend_from_slice(b"data: ");
@@ -518,7 +530,7 @@ fn sse_response(frames: impl futures_util::Stream<Item = Bytes> + Send + 'static
 /// Absence is not permanent: the subscription stays open against the
 /// named branch, so the moment the repo mounts, the standing query
 /// delivers a real frame.
-fn is_absence(err: &ReactorError) -> bool {
+pub(super) fn is_absence(err: &ReactorError) -> bool {
     matches!(
         err,
         ReactorError::RepositoryNotFound { .. } | ReactorError::BranchNotFound { .. }

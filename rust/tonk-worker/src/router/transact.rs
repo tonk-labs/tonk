@@ -130,7 +130,11 @@ pub async fn transact(
         let tonk_state = state.read().await;
         tonk_state.sync_queue.mark_dirty(&path.repo, now_millis());
     }
-    announce_local_commit(&path.branch, &response.0);
+    announce_local_commit(
+        &path.branch,
+        &response.0.revision_before,
+        &response.0.revision_after,
+    );
     // Run the commands the dispatch landed in `channel:` (now that the
     // state lock is released, so each command's `execute` can re-acquire
     // it) and then drain the polls this request scheduled. `run_commands`
@@ -255,20 +259,19 @@ async fn transact_profile(
     body: Bytes,
 ) -> Result<Json<TransactResponse>, TonkWorkerError> {
     log!("transact profile branch={}", path.branch);
-    if let Some(Extension(client_id)) = &client {
-        let bindings = state.read().await.view_bindings.clone();
-        if bindings.read().await.contains_key(client_id) {
-            return Err(TonkWorkerError::Forbidden(
-                "sealed guests may not write the profile branch".into(),
-            ));
-        }
+    if let Some(Extension(client)) = &client {
+        refuse_sealed(&state, client).await?;
     }
     let (response, commands) = {
         let tonk_state = state.read().await;
         let tonk_branch = tonk_state.reactor.profile_repository().branch(&path.branch);
         transact_on_branch(&tonk_state, tonk_branch, body).await?
     };
-    announce_local_commit(&path.branch, &response.0);
+    announce_local_commit(
+        &path.branch,
+        &response.0.revision_before,
+        &response.0.revision_after,
+    );
     // Profile-branch commits carry an empty `repo` origin: the profile
     // repository is not in the named-repo namespace, and no command
     // landed here loads an origin repository by name. The originating
@@ -288,13 +291,32 @@ async fn transact_profile(
     Ok(response)
 }
 
+/// Refuse `client` a write of the profile's branch where it is a sealed
+/// guest: it is bound to its view's space and branch.
+pub(super) async fn refuse_sealed(
+    state: &AppState,
+    client: &super::ClientId,
+) -> Result<(), TonkWorkerError> {
+    let bindings = state.read().await.view_bindings.clone();
+    match bindings.read().await.contains_key(client) {
+        true => Err(TonkWorkerError::Forbidden(
+            "sealed guests may not write the profile branch".into(),
+        )),
+        false => Ok(()),
+    }
+}
+
 /// Announce a durable commit on [`LOCAL_COMMIT_CHANNEL`] so
 /// cross-cutting listeners (the page's analytics) hear about writes
 /// to any repo without subscribing to per-endpoint channels. A no-op
 /// transact leaves the head unchanged and announces nothing.
-fn announce_local_commit(branch: &str, response: &TransactResponse) {
-    if let Some(revision) = &response.revision_after
-        && response.revision_before.as_ref() != Some(revision)
+pub(super) fn announce_local_commit(
+    branch: &str,
+    before: &Option<Revision>,
+    after: &Option<Revision>,
+) {
+    if let Some(revision) = after
+        && before != after
     {
         broadcast(
             LOCAL_COMMIT_CHANNEL,

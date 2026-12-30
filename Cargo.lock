@@ -5682,6 +5682,7 @@ dependencies = [
  "dialog-credentials",
  "dialog-csv",
  "dialog-effects",
+ "dialog-html",
  "dialog-notation",
  "dialog-peer",
  "dialog-query",
