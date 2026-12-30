@@ -234,7 +234,7 @@ impl GuestGrant {
                 return Ok(Value::Null);
             };
             let route = if write {
-                "evaluate?transact=true&refuse_key_commands=true"
+                "evaluate?transact=true"
             } else {
                 "evaluate?transact=false"
             };

@@ -295,7 +295,7 @@ pub async fn run_documents(
         // Under the turn no local writer that queues can move the head. One
         // that doesn't, an older release of this tool say, still can, and more
         // often than the few times `commit` tries by itself.
-        match document.commit(stack, Changes::new(), |_| false, env).await {
+        match document.commit(stack, Changes::new(), |_, _| false, env).await {
             Ok(committed) => {
                 // The commit went through the stack and not the reactor, which
                 // is told that its subscriptions are to be read again.

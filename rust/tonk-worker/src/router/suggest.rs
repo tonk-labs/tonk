@@ -7,8 +7,7 @@
 //! providers in the order they landed, which is no order the page sets,
 //! so an ask sent in the interpretation's own commit could be answered
 //! before the line was recorded. Once the commit has published, the
-//! command's effect performs the provider registered here: it decodes the ask from the command's
-//! rows, reads the branch's palette vocabulary and what rules derived
+//! command's effect performs the provider registered here: it takes the ask, reads the branch's palette vocabulary and what rules derived
 //! onto the line's intents (through [`dialog_reactor::intent::suggest`]),
 //! and answers with the rows [`dialog_reactor::intent::answer`] makes,
 //! placed in the stack's own `session:` layer: one `intent/reading` per
@@ -25,20 +24,16 @@
 //! every target.
 
 use dialog_corpus::Changes;
-use dialog_query::{ConceptDescriptor, Descriptor};
 use dialog_reactor::intent::{Ask, answer, suggest};
-use dialog_repository::{Command, Failure, Layer, session_layer};
+use dialog_repository::{Failure, Layer, session_layer};
+
+use tonk_schema::command::Suggest;
 
 use crate::router::CommandEnv;
 
-/// The concept the provider is registered for: `intent/suggest`.
-pub(crate) fn concept() -> &'static ConceptDescriptor {
-    <tonk_schema::command::Suggest as Descriptor<ConceptDescriptor>>::descriptor()
-}
-
 /// Answer one landed `intent/suggest`.
-pub(crate) async fn respond(env: CommandEnv, command: Command) -> Result<Changes, Failure> {
-    let ask = Ask::from_rows(command.entity().clone(), command.rows());
+pub(crate) async fn respond(env: CommandEnv, command: Suggest) -> Result<Changes, Failure> {
+    let ask = Ask::from(command);
     // A clone of the state, not its guard: parsing takes a while, and a
     // guard held across it would keep every writer waiting.
     let tonk = env.state().read().await.clone();

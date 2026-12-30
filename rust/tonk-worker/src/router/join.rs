@@ -1998,7 +1998,7 @@ impl dialog_capability::Provider<tonk_schema::command::Join> for crate::router::
         // A link from another host arrives carried, as `/join/{link}`
         // (see `tonk_invite::join_address`): it is the link that joins,
         // while the page it runs on is still this host's `/join`.
-        let page = command.url.0;
+        let page = command.url;
         let carried = tonk_invite::join_address::carried(&page);
         let mut link = carried.clone().unwrap_or_else(|| page.clone());
         if tonk_invite::shortcut::is_shortcut(&link) {

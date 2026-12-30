@@ -43,12 +43,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dialog_corpus::{Cardinality, Change, Changes, Entity, Fact, Relation, Update as _};
+use dialog_corpus::{Cardinality, Change, Changes, Entity, Relation, Update as _};
 use dialog_query::Value;
 use dialog_repository::{Branch, session_layer};
 use futures_util::TryStreamExt as _;
 use serde_json::{Value as Json, json};
 use tonk_intent::{ConceptRows, Proposal, Request, Row, Source};
+use tonk_schema::command::Suggest;
 
 use crate::env::SelectProvider;
 use crate::{FormulaError, Query, project};
@@ -68,7 +69,7 @@ pub const READING: &str = "tonk.dialog.intent.reading";
 /// How many readings an ask gets when it does not say.
 const DEFAULT_MAX: usize = 5;
 
-/// One `intent/suggest`, as its rows carry it.
+/// One `:intent/suggest`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
     /// The command entity, which every row of its answer names.
@@ -90,39 +91,23 @@ pub struct Ask {
     pub memory: Option<String>,
 }
 
-impl Ask {
-    /// The ask the rows of command `this` make. A field the rows do not
-    /// carry is absent; `max` defaults.
-    pub fn from_rows(this: Entity, rows: &[Fact]) -> Self {
-        let field = |name: &str| {
-            let the = format!("{ASK}/{name}");
-            rows.iter()
-                .find(|row| row.of == this && row.the.to_string() == the)
-                .map(|row| &row.is)
-        };
-        let text = |name: &str| match field(name) {
-            Some(Value::String(text)) => Some(text.clone()),
-            Some(Value::Entity(entity)) => Some(entity.to_string()),
-            _ => None,
-        };
-        let number = |name: &str| match field(name) {
-            Some(Value::Float(number)) => Some(*number),
-            Some(Value::UnsignedInt(number)) => Some(*number as f64),
-            Some(Value::SignedInt(number)) => Some(*number as f64),
-            _ => None,
-        };
+impl From<Suggest> for Ask {
+    fn from(sent: Suggest) -> Self {
+        let named = |entity: Option<Entity>| entity.map(|entity| entity.to_string());
         Self {
-            input: text("input").unwrap_or_default(),
-            now: number("now"),
-            max: number("max").map_or(DEFAULT_MAX, |max| max.max(1.0) as usize),
-            subject: text("subject"),
-            site: text("site"),
-            expression: text("expression"),
-            memory: text("memory"),
-            this,
+            this: sent.this,
+            input: sent.input.unwrap_or_default(),
+            now: Some(sent.now),
+            max: sent.max.map_or(DEFAULT_MAX, |max| max.max(1) as usize),
+            subject: named(sent.subject),
+            site: named(sent.site),
+            expression: named(sent.expression),
+            memory: sent.memory,
         }
     }
+}
 
+impl Ask {
     /// Who asks: the tab's site, else the palette opening, else the
     /// entity shown. One answer is held per asker.
     pub fn asker(&self) -> &str {

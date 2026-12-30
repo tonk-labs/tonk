@@ -1,1095 +1,1050 @@
-// The `#[derive(Concept)]` and `#[derive(Attribute)]` macros generate
-// helper types without doc comments; suppress `missing_docs` here.
+// The `#[derive(Concept)]` macro generates helper types without doc comments;
+// suppress `missing_docs` here.
 #![allow(missing_docs)]
 
-//! Command concepts — transient effect triggers dispatched to
-//! typed-Rust handlers in `tonk-worker` after a commit.
+//! The commands the worker answers, and the concepts it keeps of them.
 //!
-//! A command is an ordinary [`Concept`] that is *asserted transiently*:
-//! it triggers a handler and is swept from durable storage at the same
-//! commit, so it fires exactly once and leaves no trace. The worker's
-//! command registry matches a committed transient against these
-//! concepts and runs the corresponding handler.
+//! A command is one record on one relation, sent in the `channel:` layer for
+//! one tick: `(:space/create! {:name "Garden"})`. The library declares it, and
+//! here it is a type, so that a handler gets its members by name. All of them
+//! are in one list ([`commands`]): what a command is called, what it holds
+//! and whether an agent's document may send it are said once, and the worker's
+//! registrations, its guard and the checks against the library read that.
 //!
-//! These types only define the *shape* a command carries. The handler
-//! that reacts to one lives in `tonk-worker`; the transient-ness is a
-//! property of how the command is asserted (the
-//! `dialog.concept/transient` marker), not of the type.
+//! What a handler does lives in `tonk-worker`.
 
 use dialog_capability::Command;
-use dialog_corpus::Entity;
+use dialog_corpus::{
+    Cardinality, Changes, Composite, Entity, Fact, Statement as _, Update as _, Value,
+};
 use dialog_query::Concept;
+use dialog_repository::channel_layer;
+use serde_json::{Map, Value as Json, json};
+use tonk_worker_api::{Invocation, InvokeRequest};
 
-pub mod legacy;
-
-/// `tonk:delete-account`: purge the account from every service and
-/// this device.
-///
-/// Dispatched from the hub's settings page after the person retyped
-/// the account address. The worker checks the address, asks the page
-/// for the account's passkey, signs `/void/customer/purge` with the
-/// recovered root, and reports through [`crate::CeremonyStatus`].
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct DeleteAccount {
-    /// The command entity (a fresh id per submission).
-    pub this: Entity,
-    /// The retyped account email.
-    pub email: crate::domain::command::delete_account::Email,
+/// Whether a document a hosted agent writes may send a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FromAgents {
+    /// As any other write.
+    Runs,
+    /// Once the person said yes: it changes who may use a space or what the
+    /// space is called.
+    Asks,
+    /// No: an agent has no such command.
+    Never,
 }
 
-impl Command for DeleteAccount {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
+/// What a command's member may hold.
+pub trait Member: Sized {
+    /// Its type, as the library declares it.
+    const KIND: &'static str;
+    /// Whether a command may leave it out.
+    const OPTIONAL: bool = false;
+
+    /// The member from what the record holds under its name.
+    fn read(held: Option<Value>) -> Option<Self>;
+
+    /// The member as a record holds it.
+    fn value(&self) -> Option<Value>;
+
+    /// The member as a page's script has it.
+    fn json(&self) -> Json;
 }
 
-/// `tonk:authorize-device`: delegate the account to a waiting process.
-///
-/// The CLI opens `/settings/link?audience=&callback=&name=` and waits on
-/// `callback`; the hub shows what is asking and, on approval, asserts
-/// this. The worker asks the page for the passkey, mints the
-/// `account -> device` grant with the recovered root, and sends the
-/// page to the callback with the grant.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct AuthorizeDevice {
-    /// The command entity (a fresh id per approval).
-    pub this: Entity,
-    /// The device DID to delegate to.
-    pub audience: crate::domain::command::authorize_device::Audience,
-    /// The waiting process's callback URL, base58.
-    pub callback: crate::domain::command::authorize_device::Callback,
-    /// The name the waiting process gave itself.
-    pub name: crate::domain::command::authorize_device::Name,
-    /// Optional account constraint supplied by the waiting CLI.
-    pub expected_account: Option<crate::domain::command::authorize_device::ExpectedAccount>,
-}
+macro_rules! member {
+    ($rust:ty, $kind:literal, $read:expr, $value:expr, $json:expr) => {
+        impl Member for $rust {
+            const KIND: &'static str = $kind;
 
-impl Command for AuthorizeDevice {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
+            fn read(held: Option<Value>) -> Option<Self> {
+                let read: fn(Value) -> Option<Self> = $read;
+                read(held?)
+            }
 
-/// `tonk:add-passkey`: seal the account under a second passkey.
-///
-/// The worker asks the page for both ceremonies — the passkey that
-/// holds the account, and the new one — and re-seals the secret.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct AddPasskey {
-    /// The command entity (a fresh id per click).
-    pub this: Entity,
-    /// The account to add a passkey to. The verb carries no data of its
-    /// own, so it needs one attribute simply to be nameable; see
-    /// [`crate::domain::command::current::add_passkey::Account`].
-    pub account: crate::domain::command::current::add_passkey::Account,
-}
+            fn value(&self) -> Option<Value> {
+                let value: fn(&Self) -> Value = $value;
+                Some(value(self))
+            }
 
-/// `tonk:add-recovery-phrase`: seal the account under a recovery phrase.
-///
-/// The page has already generated the phrase, shown its words and had
-/// them confirmed; it holds them in memory only. The worker refuses an
-/// account that is not active or already has a phrase, then asks the
-/// page to assert the passkey and hand over the phrase with it.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct AddRecoveryPhrase {
-    /// The command entity (a fresh id per click).
-    pub this: Entity,
-    /// The account to set the phrase up for.
-    pub account: crate::domain::command::current::add_recovery_phrase::Account,
-}
-
-impl Command for AddRecoveryPhrase {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-impl From<legacy::AddPasskey> for AddPasskey {
-    fn from(legacy: legacy::AddPasskey) -> Self {
-        Self {
-            account: crate::domain::command::current::add_passkey::Account(legacy.marker.0),
-            this: legacy.this,
-        }
-    }
-}
-
-impl Command for AddPasskey {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Ask whether an address is already registered, so the form can route
-/// before anyone runs a ceremony.
-///
-/// Answers on the overlay as [`crate::EmailStatus`], not in a response
-/// body: the form subscribes to that row and renders the branch it
-/// names. Asserted as the user types, which is why the answer is
-/// overlay-only.
-///
-/// Creating an account with an address that already has one runs the
-/// whole WebAuthn ceremony and fails at the end, leaving an orphan
-/// passkey in the authenticator. Asking first is what avoids that.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct CheckEmail {
-    /// The command entity, minted per invocation.
-    pub this: Entity,
-    /// The address to look up.
-    pub email: crate::domain::command::current::check_email::Email,
-}
-
-impl From<legacy::CheckEmail> for CheckEmail {
-    fn from(legacy: legacy::CheckEmail) -> Self {
-        Self {
-            email: crate::domain::command::current::check_email::Email(legacy.email.0),
-            this: legacy.this,
-        }
-    }
-}
-
-impl Command for CheckEmail {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Create the account for an address, once the lookup said it is free.
-///
-/// The lookup ([`CheckEmail`]) and this were once the same shape
-/// `{this, email}` under one shared DOM read path, so every keystroke's
-/// lookup also decoded as a registration and the worker started a
-/// passkey ceremony while the user was still typing. A marker attribute
-/// patched that; the two now live in separate namespaces, so the shapes
-/// cannot collide and the marker is gone.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct RegisterAccount {
-    /// The command entity, minted per invocation.
-    pub this: Entity,
-    /// The address to register.
-    pub email: crate::domain::command::current::register_account::Email,
-}
-
-impl From<legacy::RegisterAccount> for RegisterAccount {
-    fn from(legacy: legacy::RegisterAccount) -> Self {
-        Self {
-            email: crate::domain::command::current::register_account::Email(legacy.email.0),
-            this: legacy.this,
-        }
-    }
-}
-
-impl Command for RegisterAccount {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Request to create a new space (repository) by local name.
-///
-/// Asserted transiently when a create form submits. The handler records
-/// the replica (`status: blank`) so the Hub shows it installing, then
-/// creates the repository, seeds the standard library, flips the status
-/// to `initialized`, and navigates the creator into it.
-///
-/// Matched **name-only**, deliberately. An optional sync URL rides on
-/// the same transient and is read straight from its facts rather than
-/// declared here: a URL round-trips through JSON as `Value::Entity` (the
-/// untagged decode picks it for any `:`-bearing string), so a
-/// `String`-typed field would never decode one. That is a value
-/// representation problem, not a command shape problem, and it is left
-/// where it was.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct CreateSpace {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The space's local name. Nothing asks for one: every create
-    /// carries the `Untitled` sentinel, which the handler uniquifies
-    /// against the existing labels ("Untitled", "Untitled 2", …), and
-    /// the user renames the space in place on arrival.
-    pub name: crate::domain::command::current::create_space::Name,
-}
-
-impl From<legacy::CreateSpace> for CreateSpace {
-    fn from(legacy: legacy::CreateSpace) -> Self {
-        Self {
-            name: crate::domain::command::current::create_space::Name(legacy.name.0),
-            this: legacy.this,
-        }
-    }
-}
-
-/// `CreateSpace` is a [`dialog_capability::Command`]. The worker
-/// registers it through a wrapper request type (`CreateSpaceRequest`)
-/// whose hand-written decode also reads the optional remote from the
-/// raw facts — the provider then receives both.
-impl Command for CreateSpace {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Load the requesting tab's site for its current path.
-///
-/// Asserted transiently by `<tonk-site>` (via the regular transact API) instead
-/// of the legacy `POST /api/.../site` fetch. The element mints its own site
-/// entity once (`site:<uuid>`) and supplies it as `this`, plus the route `path`.
-/// The command rides the normal event path, so its ancestor `<tonk-repository>` /
-/// `<tonk-branch>` annotate the origin repo/branch — a nested router stamps onto
-/// the space's repo branch, the top-level one onto the profile branch, with no
-/// special endpoint.
-///
-/// On navigation the same `<tonk-site>` re-asserts `tonk:load` with the SAME
-/// `this` and a new `path`; the handler stamps the cardinality-one `tonk:site`
-/// fields, which supersede in place, and the element's live subscription
-/// re-renders — no teardown, no reload. Each `<tonk-site>` mints its own entity,
-/// so two sites on one page (even on the same branch) never clobber.
-///
-/// The worker's `Provider<Load>` does exactly what `register_site`
-/// did: match `path` against the origin branch's `route!` table and stamp the
-/// resolved [`crate::site::Site`] (plus captured route params) onto `this` in
-/// that branch's overlay.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Load {
-    /// The site entity to stamp (`site:<uuid>`), minted by the `<tonk-site>`.
-    pub this: Entity,
-    /// The route path the tab is at, matched against the origin branch's route
-    /// table.
-    pub path: crate::domain::command::load::Path,
-}
-
-/// `Load` is a [`dialog_capability::Command`]; its handler stamps the tab's
-/// `tonk:site` onto the command's `this` from the origin branch.
-impl Command for Load {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Mint a repository invite: a membership keypair, a delegation of the
-/// space's access to its DID, and the private seed on the overlay.
-///
-/// The target space rides on the transient as a raw fact
-/// (`xyz.tonk.invite/space`) that the handler reads opportunistically,
-/// falling back to the dispatch origin — the FAB's share affordance is
-/// routeless, so it must name its target, while a space's own share form
-/// need not.
-///
-/// The timestamp makes each activation a distinct transient, so repeated
-/// Share clicks reliably re-fire the handler and rotate the credential.
-/// It used to be accompanied by a marker attribute, whose whole job was
-/// to stop a [`PauseSync`] transient — an identical `{this, time}`
-/// otherwise — from also decoding as an invite. Per-verb namespaces make
-/// the two disjoint, so the marker is gone.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct Invite {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The activation's timestamp — one click from the next.
-    pub time: crate::domain::command::current::invite::Time,
-}
-
-impl From<legacy::Invite> for Invite {
-    fn from(legacy: legacy::Invite) -> Self {
-        Self {
-            time: crate::domain::command::current::invite::Time(legacy.time.0),
-            this: legacy.this,
-        }
-    }
-}
-
-/// `Invite` is a [`dialog_capability::Command`]; its handler lives in
-/// `tonk-worker` (generates the keypair, delegates, asserts the
-/// authorization + overlay credential).
-impl Command for Invite {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Attach a sync remote to an existing space, and optionally mint an
-/// invite once it is attached.
-///
-/// Dispatched routelessly by the share control when a user accepts the
-/// offer to turn sync on. `space`, `remote` and the `share` request ride
-/// on the transient as raw facts the handler reads directly — `remote`
-/// because a URL cannot be a `String`-typed field (see
-/// [`crate::domain::command::enable_sync::Remote`]), the other two for
-/// symmetry with it.
-///
-/// This used to need a marker attribute, and to be a second command
-/// distinct from the `space/enable-sync` form's, because that form
-/// shared [`CreateSpace`]'s trigger attribute and anything registered
-/// against it would have minted a new space instead of attaching to the
-/// existing one. Both commands now have their own namespace, so neither
-/// workaround is load-bearing.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct EnableSync {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The acceptance's timestamp — one click from the next.
-    pub time: crate::domain::command::current::enable_sync::Time,
-}
-
-impl From<legacy::EnableSync> for EnableSync {
-    fn from(legacy: legacy::EnableSync) -> Self {
-        Self {
-            time: crate::domain::command::current::enable_sync::Time(legacy.time.0),
-            this: legacy.this,
-        }
-    }
-}
-
-/// `EnableSync` is a [`dialog_capability::Command`]; its handler lives in
-/// `tonk-worker` (attaches the remote, then mints when asked).
-impl Command for EnableSync {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Rotate onto a fresh profile and open the account ceremony on it.
-///
-/// Adding an account IS the regular signup, run for a profile that has
-/// none. The worker does the rotation; the ceremony itself is a top-page
-/// dialog with a passkey prompt, which the worker asks the originating
-/// page to raise.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct AddProfile {
-    /// The command entity (a fresh id per click).
-    pub this: Entity,
-    /// The click's timestamp — one attempt from the next.
-    pub time: crate::domain::command::current::add_profile::Time,
-}
-
-/// `AddProfile` is a [`dialog_capability::Command`]; its handler rotates
-/// the profile and notifies the page to open the ceremony.
-impl Command for AddProfile {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Make another profile on this browser the active one.
-///
-/// Dispatched when a switcher row is clicked. Carries the target
-/// profile's storage `handle` and a timestamp so switching back to a
-/// profile re-fires rather than deduplicating.
-///
-/// Naming the handle rather than firing on the profile's own entity is
-/// what lets this dispatch from the ACTIVE profile's branch: the profile
-/// being switched TO has branches this guest cannot reach.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct SwitchProfile {
-    /// The command entity (a fresh id per click).
-    pub this: Entity,
-    /// The click's timestamp — one click from the next.
-    pub time: crate::domain::command::current::switch_profile::Time,
-    /// The storage handle of the profile to make active.
-    pub handle: crate::domain::command::current::switch_profile::Handle,
-}
-
-/// Toggle background sync for a space's replica.
-///
-/// Dispatched when the FAB's sync cap is alt/option-clicked. Carries the
-/// target `space` (the DID to pause) and a timestamp so each click is a
-/// distinct transient; the handler reads the replica's current
-/// `auto-sync` preference for that space and flips it.
-///
-/// Naming the target rather than firing on it is what lets this live on
-/// and dispatch from the PROFILE branch, so the FAB's pause affordance
-/// needs nothing seeded per space.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct PauseSync {
-    /// The command entity (a fresh id per click).
-    pub this: Entity,
-    /// The click's timestamp — one click from the next.
-    pub time: crate::domain::command::current::pause_sync::Time,
-    /// The target space DID — the replica to pause/resume, read in place
-    /// of the dispatch origin.
-    pub space: crate::domain::command::pause_sync::Space,
-}
-
-impl From<legacy::PauseSync> for PauseSync {
-    fn from(legacy: legacy::PauseSync) -> Self {
-        Self {
-            time: crate::domain::command::current::pause_sync::Time(legacy.time.0),
-            space: legacy.space,
-            this: legacy.this,
-        }
-    }
-}
-
-/// Ask whether a newer seed is waiting for a space.
-///
-/// Fetches the space's own seed source and compares the bytes against
-/// what it is running, then asserts the answer as an overlay fact — so a
-/// view can offer the update without an upgrade having happened, and the
-/// answer dies with the worker rather than replicating a device-local
-/// observation.
-///
-/// Carries `space` for the same reason [`PauseSync`] does: the handler
-/// reads its target from the command rather than the dispatch origin, so
-/// the affordance needs nothing seeded on the space's own branch.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct CheckUpdate {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The click's timestamp, so a repeat check re-fires rather than
-    /// decoding as the same transient.
-    pub time: crate::domain::command::current::check_update::Time,
-    /// The space to check, read in place of the dispatch origin.
-    pub space: crate::domain::command::check_update::Space,
-}
-
-impl Command for CheckUpdate {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Pull a space this account has but this device does not.
-///
-/// Replication was only ever implicit: the first data-plane request
-/// naming an unmounted repo tripped `ensure_space_mounted` as a side
-/// effect. That works, but nothing can ASK for it, and a pull large
-/// enough to notice had no state anyone could render — the row sat
-/// looking remote until it abruptly became local.
-///
-/// Carries its target `space` rather than firing on the dispatch
-/// origin, for the same reason [`PauseSync`] does: the affordance is a
-/// Hub card on the PROFILE branch, and the space it names is precisely
-/// the one this device has no replica of.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct ReplicateSpace {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The space to pull, as its subject DID.
-    pub space: crate::domain::command::current::replicate_space::Space,
-}
-
-impl Command for ReplicateSpace {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Drop a space's invite row once its link has reached the clipboard.
-///
-/// [`InviteState`] is a per-session view of one share click, and its url
-/// carries the membership seed in its fragment. Once the clipboard has
-/// the link the row has done its job, so it is evicted rather than left
-/// subscribable for the rest of the session.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct ForgetInvite {
-    /// The command entity (a fresh id per copy).
-    pub this: Entity,
-    /// The copy's timestamp, so each one is a distinct transient.
-    pub time: crate::domain::command::current::forget_invite::Time,
-    /// The space whose invite row to drop.
-    pub space: crate::domain::command::current::forget_invite::Space,
-}
-
-impl Command for ForgetInvite {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// `PauseSync` is a [`dialog_capability::Command`]; its handler lives in
-/// `tonk-worker` (flips the replica's durable `auto-sync` preference).
-impl Command for PauseSync {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// `SwitchProfile` is a [`dialog_capability::Command`]; its handler lives
-/// in `tonk-worker` and lands in the same `activate_named` the HTTP route
-/// uses, so both paths share one validation.
-impl Command for SwitchProfile {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Sign this device out of the account on the active branch.
-///
-/// Dispatched from the settings page. The handler withdraws the device's
-/// authority, disconnects, and moves onto an empty branch, retaining the
-/// account's branch for a later sign-in; the originating tab is then
-/// reloaded onto the fresh branch.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct SignOut {
-    /// The command entity (a fresh id per click).
-    pub this: Entity,
-    /// The click's timestamp, so signing out twice re-fires.
-    pub time: crate::domain::command::current::sign_out::Time,
-}
-
-impl Command for SignOut {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// The FABB's own acts, as commands. Each asks the tab that ran it to
-/// perform one of the bar's actions: the handler records the request on the
-/// tab's site (`xyz.tonk.site/request`), and the bar that tab shows acts on
-/// it as a press of the matching control would. A request, not the effect:
-/// opening a panel, the account ceremony and the clipboard all live in the
-/// page.
-macro_rules! bar_command {
-    ($(#[$doc:meta])* $name:ident, $module:ident) => {
-        $(#[$doc])*
-        #[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-        pub struct $name {
-            /// The command entity (a fresh id per invocation).
-            pub this: Entity,
-            /// The moment it was asked, so asking again re-fires.
-            pub time: crate::domain::command::current::$module::Time,
-        }
-
-        impl Command for $name {
-            type Input = Self;
-            type Output = crate::invocation::Outcome;
+            fn json(&self) -> Json {
+                let json: fn(&Self) -> Json = $json;
+                json(self)
+            }
         }
     };
 }
 
-bar_command!(
+member!(
+    String,
+    "text",
+    |held| match held {
+        Value::String(text) => Some(text),
+        _ => None,
+    },
+    |text| Value::String(text.clone()),
+    |text| json!(text)
+);
+member!(
+    Entity,
+    "entity",
+    |held| match held {
+        Value::Entity(entity) => Some(entity),
+        _ => None,
+    },
+    |entity| Value::Entity(entity.clone()),
+    |entity| json!(entity.to_string())
+);
+member!(
+    f64,
+    "float",
+    |held| match held {
+        Value::Float(number) => Some(number),
+        Value::UnsignedInt(number) => Some(number as f64),
+        Value::SignedInt(number) => Some(number as f64),
+        _ => None,
+    },
+    |number| Value::Float(*number),
+    |number| json!(number)
+);
+member!(
+    u64,
+    "natural",
+    |held| match held {
+        Value::UnsignedInt(number) => number.try_into().ok(),
+        _ => None,
+    },
+    |number| Value::UnsignedInt((*number).into()),
+    |number| json!(number)
+);
+member!(
+    bool,
+    "boolean",
+    |held| match held {
+        Value::Boolean(held) => Some(held),
+        _ => None,
+    },
+    |held| Value::Boolean(*held),
+    |held| json!(held)
+);
+
+impl<T: Member> Member for Option<T> {
+    const KIND: &'static str = T::KIND;
+    const OPTIONAL: bool = true;
+
+    fn read(held: Option<Value>) -> Option<Self> {
+        match held {
+            None => Some(None),
+            held => T::read(held).map(Some),
+        }
+    }
+
+    fn value(&self) -> Option<Value> {
+        self.as_ref().and_then(T::value)
+    }
+
+    fn json(&self) -> Json {
+        self.as_ref().map_or(Json::Null, T::json)
+    }
+}
+
+/// A member as a command declares it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declared {
+    /// Its name.
+    pub name: String,
+    /// Its type, as the library writes it.
+    pub kind: &'static str,
+    /// Whether it may be left out.
+    pub optional: bool,
+}
+
+/// One entry of the list: a command by what is said of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// The relation its record is sent on.
+    pub relation: &'static str,
+    /// Whether an agent's document may send it.
+    pub agents: FromAgents,
+    /// What its record holds.
+    pub members: Vec<Declared>,
+}
+
+impl Entry {
+    /// What a person calls it: `:space/create`.
+    pub fn name(&self) -> String {
+        name(self.relation)
+    }
+}
+
+/// A command as a type: the record on [`RELATION`](Self::RELATION).
+pub trait Sent: Sized {
+    /// The relation its record is sent on.
+    const RELATION: &'static str;
+
+    /// Its entry in the list.
+    fn entry() -> Entry;
+
+    /// The command `this` sent as `record`, or why it is none.
+    fn read(this: Entity, record: &Composite) -> Result<Self, String>;
+
+    /// Its entity.
+    fn this(&self) -> &Entity;
+
+    /// Its members, those left out aside.
+    fn members(&self) -> Vec<(String, Value)>;
+
+    /// Its members as a page's script has them.
+    fn json(&self) -> Map<String, Json>;
+
+    /// What a person calls it: `:space/create`.
+    fn name() -> String {
+        name(Self::RELATION)
+    }
+
+    /// The command among the `rows` that landed for one entity, or why they
+    /// are none.
+    fn landed(rows: &[Fact]) -> Result<Self, String> {
+        let mut sent = rows.iter().filter(|row| row.the.as_str() == Self::RELATION);
+        match (sent.next().map(|row| (&row.of, &row.is)), sent.next()) {
+            (Some((this, Value::Composite(record))), None) => Self::read(this.clone(), record),
+            _ => Err(format!("`{}` is sent as one record", Self::name())),
+        }
+    }
+
+    /// Send it: its record, among the `channel:` share of `changes`.
+    fn send(&self, changes: &mut Changes) {
+        let members = self.members().into_iter();
+        let members = members.map(|(name, value)| (Value::String(name), value));
+        associate(
+            changes,
+            Self::RELATION,
+            self.this().clone(),
+            members.collect(),
+        );
+    }
+
+    /// The body of `/transact` that sends it, by the name its branch declares.
+    fn request(&self) -> InvokeRequest {
+        let mut record = self.json();
+        record.retain(|_, value| !value.is_null());
+        InvokeRequest {
+            invoke: Invocation {
+                command: Self::name(),
+                record,
+                this: self.this().to_string(),
+                followed_at: None,
+            },
+        }
+    }
+}
+
+/// The body of `/transact` that sends `command` with what `record` holds, as a
+/// command of its own. A member that is `null` is left out.
+pub fn request(command: &str, record: Json) -> Json {
+    let Json::Object(record) = record else {
+        unreachable!("a command's record is an object")
+    };
+    let this = Entity::new().expect("a fresh entity").to_string();
+    json!({ "invoke": { "command": command, "record": record, "this": this } })
+}
+
+/// The rows that send `invocation`, by the list alone: for a branch that has no
+/// library to say what the command holds.
+pub fn sent(invocation: &Invocation) -> Result<Changes, String> {
+    let command = &invocation.command;
+    let entry = commands()
+        .into_iter()
+        .find(|entry| entry.name() == *command);
+    let entry = entry.ok_or_else(|| format!("no command `{command}` is known here"))?;
+    let this = invocation.this.parse::<Entity>();
+    let this =
+        this.map_err(|_| format!("`{}` is no entity to send a command as", invocation.this))?;
+    let mut given = invocation.record.clone();
+    given.retain(|_, value| !value.is_null());
+    let mut record = Vec::new();
+    for Declared {
+        name,
+        kind,
+        optional,
+    } in entry.members
+    {
+        let value = match given.remove(&name) {
+            Some(value) => typed(kind, &value),
+            None if optional => continue,
+            None => None,
+        };
+        let value = value.ok_or_else(|| format!("`{command}` needs its `:{name}`, {kind}"))?;
+        record.push((Value::String(name), value));
+    }
+    if let Some(name) = given.keys().next() {
+        return Err(format!("`{command}` has no member `:{name}`"));
+    }
+    let mut changes = Changes::new();
+    associate(&mut changes, entry.relation, this, record);
+    Ok(changes)
+}
+
+/// `value` as a member of the type `kind` holds it.
+fn typed(kind: &str, value: &Json) -> Option<Value> {
+    Some(match kind {
+        "text" => Value::String(value.as_str()?.to_string()),
+        "entity" => Value::Entity(value.as_str()?.parse().ok()?),
+        "float" => Value::Float(value.as_f64()?),
+        "natural" => Value::UnsignedInt(value.as_u64()?.into()),
+        "boolean" => Value::Boolean(value.as_bool()?),
+        _ => return None,
+    })
+}
+
+/// Write the command `this` on `relation`, for the tick of the `channel:`
+/// layer the rest of it is sent in.
+fn associate(changes: &mut Changes, relation: &str, this: Entity, record: Vec<(Value, Value)>) {
+    let record = Composite::map(record).expect("a command's members are scalars");
+    let relation = relation.parse().expect("a command's relation parses");
+    let mut sent = Changes::new();
+    sent.associate(relation, this, Value::Composite(record), Cardinality::Many);
+    sent.at(channel_layer()).assert(changes);
+}
+
+/// What a person calls the command of `relation`: `:space/create` for
+/// `xyz.tonk.space/create`, `:tonk/join` for `xyz.tonk/join`.
+fn name(relation: &str) -> String {
+    let (domain, name) = relation.split_once('/').unwrap_or((relation, ""));
+    let domain = domain.rsplit('.').next().unwrap_or(domain);
+    format!(":{domain}/{name}")
+}
+
+/// The name a member has in a record: `copy-from` for `copy_from`.
+fn member(field: &str) -> String {
+    field.replace('_', "-")
+}
+
+/// What `record` holds under `name`.
+fn held(record: &Composite, name: &str) -> Option<Value> {
+    record.first(&Value::String(name.to_string()))
+}
+
+macro_rules! commands {
+    ($($(#[$doc:meta])* $relation:literal, $agents:ident => $name:ident {
+        $($(#[$about:meta])* $field:ident: $kind:ty,)*
+    })*) => {
+        $(
+            $(#[$doc])*
+            #[derive(Clone, PartialEq)]
+            pub struct $name {
+                /// The command's own entity, fresh for each one sent.
+                pub this: Entity,
+                $($(#[$about])* pub $field: $kind,)*
+            }
+
+            impl Sent for $name {
+                const RELATION: &'static str = $relation;
+
+                fn entry() -> Entry {
+                    Entry {
+                        relation: $relation,
+                        agents: FromAgents::$agents,
+                        members: vec![$(Declared {
+                            name: member(stringify!($field)),
+                            kind: <$kind as Member>::KIND,
+                            optional: <$kind as Member>::OPTIONAL,
+                        },)*],
+                    }
+                }
+
+                fn read(this: Entity, record: &Composite) -> Result<Self, String> {
+                    $(
+                        let name = member(stringify!($field));
+                        let Some($field) = <$kind as Member>::read(held(record, &name)) else {
+                            let (command, kind) = (Self::name(), <$kind as Member>::KIND);
+                            return Err(format!("`{command}` needs its `:{name}`, {kind}"));
+                        };
+                    )*
+                    Ok(Self { this, $($field,)* })
+                }
+
+                fn this(&self) -> &Entity {
+                    &self.this
+                }
+
+                fn members(&self) -> Vec<(String, Value)> {
+                    let members = [$((stringify!($field), self.$field.value()),)*];
+                    let held = members.into_iter();
+                    held.filter_map(|(name, value)| Some((member(name), value?))).collect()
+                }
+
+                fn json(&self) -> Map<String, Json> {
+                    let members = [$((stringify!($field), self.$field.json()),)*];
+                    members.into_iter().map(|(name, value)| (member(name), value)).collect()
+                }
+            }
+
+            impl Command for $name {
+                type Input = Self;
+                type Output = crate::invocation::Outcome;
+            }
+
+            /// Without its members: an invite's address holds a key, and what
+            /// is printed may be logged.
+            impl std::fmt::Debug for $name {
+                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    write!(f, "{} {}", <Self as Sent>::name(), self.this)
+                }
+            }
+        )*
+
+        /// Every command there is.
+        pub fn commands() -> Vec<Entry> {
+            vec![$($name::entry(),)*]
+        }
+    };
+}
+
+commands! {
+    /// `:tonk/delete-account`: purge the account from every service and
+    /// this device.
+    ///
+    /// Dispatched from the hub's settings page after the person retyped
+    /// the account address. The worker checks the address, asks the page
+    /// for the account's passkey, signs `/void/customer/purge` with the
+    /// recovered root, and reports through [`crate::CeremonyStatus`].
+    "xyz.tonk/delete-account", Never =>
+    DeleteAccount {
+        /// The account address, typed again.
+        email: String,
+    }
+
+    /// `:tonk/authorize-device`: delegate the account to a waiting process.
+    ///
+    /// The CLI opens `/settings/link?audience=&callback=&name=` and waits on
+    /// `callback`; the hub shows what is asking and, on approval, asserts
+    /// this. The worker asks the page for the passkey, mints the
+    /// `account -> device` grant with the recovered root, and sends the
+    /// page to the callback with the grant.
+    "xyz.tonk/authorize-device", Never =>
+    AuthorizeDevice {
+        /// The device to delegate to.
+        audience: String,
+        /// The waiting process's callback address, base58.
+        callback: String,
+        /// The name the waiting process gave itself.
+        name: String,
+        /// The one account the waiting process takes; empty where it named none.
+        expected_account: String,
+    }
+
+    /// `:tonk/add-passkey`: seal the account under a second passkey.
+    ///
+    /// The worker asks the page for both ceremonies — the passkey that
+    /// holds the account, and the new one — and re-seals the secret.
+    "xyz.tonk/add-passkey", Never =>
+    AddPasskey {
+        /// The account to add a passkey to.
+        account: Entity,
+    }
+
+    /// `:tonk/add-recovery-phrase`: seal the account under a recovery phrase.
+    ///
+    /// The page has already generated the phrase, shown its words and had
+    /// them confirmed; it holds them in memory only. The worker refuses an
+    /// account that is not active or already has a phrase, then asks the
+    /// page to assert the passkey and hand over the phrase with it.
+    "xyz.tonk/add-recovery-phrase", Never =>
+    AddRecoveryPhrase {
+        /// The account to set the phrase up for.
+        account: Entity,
+    }
+
+    /// Ask whether an address is already registered, so the form can route
+    /// before anyone runs a ceremony.
+    ///
+    /// Answers on the overlay as [`crate::EmailStatus`], not in a response
+    /// body: the form subscribes to that row and renders the branch it
+    /// names. Asserted as the user types, which is why the answer is
+    /// overlay-only.
+    ///
+    /// Creating an account with an address that already has one runs the
+    /// whole WebAuthn ceremony and fails at the end, leaving an orphan
+    /// passkey in the authenticator. Asking first is what avoids that.
+    "xyz.tonk/check-email", Never =>
+    CheckEmail {
+        /// The address to look up.
+        email: String,
+    }
+
+    /// Create the account for an address, once [`CheckEmail`] said it is free.
+    "xyz.tonk/register-account", Never =>
+    RegisterAccount {
+        /// The address to register.
+        email: String,
+    }
+
+    /// Register this profile's account as a customer of the access service.
+    ///
+    /// A command rather than a request: the outcome is the `AccountCustomer`
+    /// fact, which every device on the account reads and every tab showing
+    /// registration state already subscribes to. A caller that used to await
+    /// a receipt watches that fact instead, which is also what lets a
+    /// confirmation performed elsewhere reach a waiting screen.
+    ///
+    /// Idempotent by the service's own rule: enrolling an account that is
+    /// still awaiting activation resends its link, and one already active is
+    /// answered as active rather than refused.
+    "xyz.tonk/enroll", Never =>
+    EnrollCustomer {
+        /// The address to enroll. Empty means the account's recorded one, which is
+        /// what the login and resend paths want.
+        email: String,
+    }
+
+    /// Ask the access service to mail this account's activation link again.
+    ///
+    /// No address and no ceremony: the enrollment's rows stand at the
+    /// service, so the only thing left is the mail, and the worker signs the
+    /// self-subjected `/customer/resend` invocation with its own device key.
+    /// Deliberately NOT a re-enrollment — that path runs a passkey ceremony
+    /// the person waiting on an email never asked for.
+    "xyz.tonk.account/resend-activation", Never =>
+    ResendActivation {
+        /// When it was pressed, so a second press is a new command.
+        at: u64,
+    }
+
+    /// `:tonk/sign-in-via`: sign this browser in through another deployment.
+    ///
+    /// The browser-side `tonk account login --via`: the worker sends the page
+    /// to `<via>/settings/link` asking for an `account -> device` grant for
+    /// this profile, with this deployment's `/settings/link` as the callback.
+    /// The person approves there with the passkey that deployment holds.
+    "xyz.tonk/sign-in-via", Never =>
+    SignInVia {
+        /// The deployment holding the account, as an origin.
+        via: String,
+    }
+
+    /// `:tonk/finish-sign-in-via`: install the grant the other deployment
+    /// approved for this browser.
+    ///
+    /// Dispatched by the settings page when it loads on the callback the
+    /// approval came back to. The worker checks the answer belongs to the
+    /// request this profile made, installs the grant as this profile's
+    /// account root, attaches the account where the grant says it syncs, and
+    /// reports through [`crate::CeremonyStatus`].
+    "xyz.tonk/finish-sign-in-via", Never =>
+    FinishSignInVia {
+        /// The callback address, fragment included.
+        url: String,
+    }
+
+    /// Rotate onto a fresh profile and open the account ceremony on it.
+    ///
+    /// Adding an account IS the regular signup, run for a profile that has
+    /// none. The worker does the rotation; the ceremony itself is a top-page
+    /// dialog with a passkey prompt, which the worker asks the originating
+    /// page to raise.
+    "xyz.tonk/add-profile", Never =>
+    AddProfile {
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Make another profile on this browser the active one.
+    ///
+    /// It names the profile's storage handle, since the profile being switched
+    /// to has branches the page asking cannot reach.
+    "xyz.tonk/switch-profile", Never =>
+    SwitchProfile {
+        /// The storage handle of the profile to make active.
+        handle: String,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Sign this device out of the account on the active branch.
+    ///
+    /// Dispatched from the settings page. The handler withdraws the device's
+    /// authority, disconnects, and moves onto an empty branch, retaining the
+    /// account's branch for a later sign-in; the originating tab is then
+    /// reloaded onto the fresh branch.
+    "xyz.tonk/sign-out", Never =>
+    SignOut {
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Rename the signed-in member (set their display name).
+    ///
+    /// The handler keeps the name on the profile's branch and stamps it on the
+    /// member's row of the space it was sent from.
+    "xyz.tonk.profile/rename", Never =>
+    ProfileRename {
+        /// The new display name.
+        name: String,
+    }
+
+    /// Create a space.
+    ///
+    /// The handler records the replica (`status: blank`) so the hub shows it
+    /// installing, then creates the repository, puts the library in it, flips the
+    /// status to `initialized`, and takes who asked into it.
+    "xyz.tonk.space/create", Never =>
+    CreateSpace {
+        /// The space's local name. `Untitled` where nobody was asked for one: the
+        /// handler makes it unique among the names there are ("Untitled 2").
+        name: String,
+        /// `"false"` stays where it is; anything else opens the space.
+        open: Option<String>,
+        /// What the space is for.
+        description: Option<String>,
+        /// The space whose main branch to copy into the new one.
+        copy_from: Option<Entity>,
+        /// The template to start from: a catalog's address with the template's
+        /// name after a `#`.
+        template: Option<String>,
+        /// The document to start from, by its address.
+        seed: Option<String>,
+        /// The server the space syncs with, where it isn't the account's.
+        remote: Option<String>,
+    }
+
+    /// Remove a space from this device: its replica's record on the profile's
+    /// branch, its place in the reactor and in sync, and its local storage.
+    ///
+    /// Only this device's: a synced space can be joined again by an invite, and
+    /// what is on the server stays. An owned hosted space does not send this:
+    /// `<space-remove>` goes through the reviewed deletion instead.
+    "xyz.tonk.space/remove", Never =>
+    RemoveSpace {
+        /// The space to remove, by its subject.
+        subject: Entity,
+    }
+
+    /// Pull a space this account has and this device does not.
+    ///
+    /// It names its space: the row it is sent from is on the profile's branch,
+    /// and the space is the very one this device has no replica of.
+    "xyz.tonk.space/replicate", Never =>
+    ReplicateSpace {
+        /// The space, by its subject.
+        space: Entity,
+    }
+
+    /// `space/create-branch`: give a space a branch it does not have yet.
+    ///
+    /// Fired from the panel the space chrome shows when a page asks for a
+    /// branch the space lacks (`/space/{branch}@{did}`). The worker's handler
+    /// starts the branch from the same-named branch on the space's remote when
+    /// there is one, else from `base` (`main` as it is now, or the standard
+    /// library alone), and has it track that remote branch when the space has a
+    /// remote. Only the profile branch may fire it.
+    "xyz.tonk.space/create-branch", Never =>
+    CreateBranch {
+        /// The space to make the branch in, by its subject.
+        space: String,
+        /// The new branch's name.
+        name: String,
+        /// What it starts from, when the remote has no such branch.
+        base: String,
+        /// The tab's site that asked.
+        site: Entity,
+    }
+
+    /// Attach a sync remote to a space there is, and then mint an invite, where
+    /// asked to.
+    "xyz.tonk/enable-sync", Never =>
+    EnableSync {
+        /// The space to attach it to.
+        space: Entity,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+        /// The server to attach; left out, wherever this account syncs.
+        remote: Option<String>,
+        /// Whether to mint an invite once attached.
+        share: Option<bool>,
+    }
+
+    /// Pause a space's sync, or resume it.
+    ///
+    /// The handler reads the replica's own `auto-sync` preference and flips it.
+    /// It names its space, so the bar needs nothing from the space's own branch.
+    "xyz.tonk/pause-sync", Never =>
+    PauseSync {
+        /// The space, by its subject.
+        space: Entity,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Ask whether a newer seed is waiting for a space.
+    ///
+    /// The handler fetches the space's seed, compares it with what the space
+    /// runs, and writes the answer in the session, so that a view can offer the
+    /// update and nothing about this device is replicated.
+    "xyz.tonk/check-update", Never =>
+    CheckUpdate {
+        /// The space, by its subject.
+        space: Entity,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Mint an invite to a space: a membership keypair, a delegation of the
+    /// space's access to it, and the private seed in the session.
+    "xyz.tonk/invite", Asks =>
+    Invite {
+        /// The space, where it isn't the one this was sent from. The bar is on no
+        /// space's branch and names it; a space's own share form need not.
+        space: Option<Entity>,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Drop a space's invite row once its link has reached the clipboard.
+    ///
+    /// [`InviteState`] is a per-session view of one share click, and its url
+    /// carries the membership seed in its fragment. Once the clipboard has
+    /// the link the row has done its job, so it is evicted rather than left
+    /// subscribable for the rest of the session.
+    "xyz.tonk/forget-invite", Never =>
+    ForgetInvite {
+        /// The space, by its subject.
+        space: Entity,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Ask for an agent's invitation to a space, the session's own where it has
+    /// one already.
+    "xyz.tonk/agent-handoff", Never =>
+    AgentHandoff {
+        /// The space, where it isn't the one this was sent from.
+        space: Option<Entity>,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Make another agent's invitation, beside the one the session has.
+    "xyz.tonk/new-agent-invite", Never =>
+    NewAgentInvite {
+        /// The space, where it isn't the one this was sent from.
+        space: Option<Entity>,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Redeem an invite URL and join its space.
+    ///
+    /// Sent by the join page's element, which reads the page's address: the
+    /// service worker cannot see the fragment, where an open invite's seed is.
+    /// The handler claims the invite and drives [`JoinStatus`].
+    "xyz.tonk/join", Never =>
+    Join {
+        /// The complete invite URL, fragment included.
+        url: String,
+    }
+
+    /// Promote a member of a space to admin.
+    ///
+    /// Dispatched by the FAB's roster after the page minted the admin hop
+    /// under the passkey: the guest asks the outer page to delegate `/` on
+    /// the space to the member's account, and the page answers with the hop
+    /// signed by the promoter's account root. The worker's handler proves the
+    /// promoter's own `/` chain from the space db, appends the hop, checks it
+    /// is the one asked for, retains the chain beside the invites, and stamps
+    /// `MemberRole::admin`. No device key sits in the admin chain, so signing
+    /// a device out never takes the admins it promoted with it.
+    ///
+    /// Routeless like `:tonk/pause-sync`: the command names its `space` rather
+    /// than firing on it, so the FAB needs nothing seeded per space.
+    "xyz.tonk.member/promote", Never =>
+    PromoteMember {
+        /// The member's own DID, which the membership is kept under.
+        member: Entity,
+        /// The space the promotion is in.
+        space: Entity,
+        /// The hop `promoter-account -> member` the page minted, base58.
+        chain: String,
+    }
+
+    /// Revoke a member's access to a space.
+    ///
+    /// Asserted transiently by the roster row's expel control; the handler
+    /// revokes the hop that admits the member under the remover's own `/`
+    /// chain, records it at the space's access service, and retracts the
+    /// member's roster rows. The service refuses a revocation minted under a
+    /// member's `/use` chain, so holding the space is what lets this take
+    /// effect, not the role fact.
+    "xyz.tonk.member/expel", Asks =>
+    ExpelMember {
+        /// The member's own DID, which the membership is kept under.
+        member: Entity,
+    }
+
+    /// Rename a space.
+    ///
+    /// It names its space, so it works the same from the hub, the bar and the
+    /// space itself.
+    "xyz.tonk/rename-repository", Asks =>
+    RenameRepository {
+        /// The space to rename.
+        space: Entity,
+        /// Its new name.
+        name: String,
+    }
+
+    /// Make a space readable by anyone.
+    ///
+    /// Delegates `/use/get` on the space to the public principal, records it
+    /// as an invitation of kind `public`, and leaves the chain in the space as
+    /// that principal's ticket, so the space's bare address opens it for
+    /// whoever visits. Only someone holding `/` on the space may, since only
+    /// they could take it back.
+    ///
+    /// Routeless like `:tonk/pause-sync`: the command names its `space`.
+    "xyz.tonk.space/publish", Never =>
+    PublishSpace {
+        /// The space, by its subject.
+        space: Entity,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Make a published space private again: take its public ticket back so
+    /// the next visitor finds none, and revoke the delegation so a reader who
+    /// already claimed it stops reading.
+    "xyz.tonk.space/unpublish", Never =>
+    UnpublishSpace {
+        /// The space, by its subject.
+        space: Entity,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Let one of this account's agents read and write a space.
+    ///
+    /// Delegates the space to the agent space's DID and keeps the chains in
+    /// the agent space, with a directory entry naming the space, which is
+    /// where the hosted agent lists what it can reach. Nothing is handed to
+    /// anyone: the agent finds the space the next time it lists its spaces.
+    ///
+    /// Routeless like `space/publish`: the command names its `space`.
+    "xyz.tonk.space/invite-agent", Never =>
+    InviteAgent {
+        /// The agent space, by its subject.
+        agent: Entity,
+        /// The space to let it into.
+        space: Entity,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Grant a hosted agent an explicit level of access to a space.
+    "xyz.tonk.agent/grant-access", Never =>
+    GrantAgentAccess {
+        /// The agent space, by its subject.
+        agent: Entity,
+        /// The space to let it into.
+        space: Entity,
+        /// `read`, `write` or `share`.
+        access: String,
+    }
+
+    /// Let the account registered under an email address read and write a
+    /// space.
+    ///
+    /// Resolves the address to the account's DID at the access service, the
+    /// way signing in does, delegates the space to that DID as a scoped
+    /// invite, and leaves the chain in the space as that account's ticket.
+    /// Opening the space's address on any device of that account claims it.
+    ///
+    /// Routeless like `space/publish`: the command names its `space`.
+    "xyz.tonk.space/invite-email", Never =>
+    InviteByEmail {
+        /// The address the account is registered under.
+        email: String,
+        /// The space to let it into.
+        space: Entity,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Mail an invitation to a space. Its outcome is kept on this command's own
+    /// entity ([`EmailInvitationStatus`]).
+    "xyz.tonk/send-email-invitation", Never =>
+    SendEmailInvitation {
+        /// The invitation.
+        id: String,
+        /// Whom to mail it to.
+        email: String,
+        /// The space.
+        space: Entity,
+        /// The account it is sent for.
+        account: Entity,
+    }
+
+    /// Take up a mailed invitation. Its outcome is kept on this command's own
+    /// entity ([`EmailInvitationStatus`]).
+    "xyz.tonk/claim-email-invitation", Never =>
+    ClaimEmailInvitation {
+        /// The invitation.
+        id: String,
+        /// The account that takes it up.
+        account: Entity,
+    }
+
+    /// Manage or redeem a personal invitation. The answer is kept on this
+    /// command's own entity ([`PersonalInviteResult`]).
+    "xyz.tonk/personal-invite", Never =>
+    PersonalInvite {
+        /// The account.
+        account: Entity,
+        /// The request as JSON, which may hold a secret.
+        request: String,
+    }
+
+    /// Stamp the tab's site for the path the tab is at.
+    ///
+    /// Sent by `<tonk-site>`, which makes its site's entity once (`site:<uuid>`)
+    /// and sends this *as* that entity, again with a new path when the tab
+    /// navigates. The handler matches the path against the routes of the branch
+    /// it was sent on and stamps [`crate::site::Site`] there, in the session.
+    "xyz.tonk/load", Never =>
+    Load {
+        /// The path the tab is at.
+        path: String,
+    }
+
+    /// `site/select`: what the page in a tab has selected, reported by the
+    /// page as it changes. The handler records it on the tab's site as
+    /// `xyz.tonk.site/selection`, in the session overlay of the branch it came
+    /// from and of the profile, so rules and the palette read it as a site
+    /// fact. An empty `text` clears it.
+    "xyz.tonk/site-select", Never =>
+    SiteSelect {
+        /// The tab's site.
+        site: Entity,
+        /// The selected text; empty when the selection was cleared.
+        text: String,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// Take the page that asked back to the hub.
+    ///
+    /// What the FAB's home button does with a link, as a command, so it can be
+    /// said: the handler posts a navigation to the originating page, the way a
+    /// join lands its tab on the new space.
+    "xyz.tonk/home", Never =>
+    Home {
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// `library/install`: add one of the library's components (notebook,
+    /// table, …) to the space it is said in. Additive: the component's
+    /// definitions are evaluated into the branch beside what is there, and the
+    /// space's installed seed is neither recorded nor replaced.
+    "xyz.tonk.library/install", Runs =>
+    InstallComponent {
+        /// Which component: `tonk:library/<name>`.
+        component: Entity,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// `intent/interpret`: what was typed in the command palette, where it
+    /// was opened. The handler is the parser: it records the expression (the
+    /// input, the site, and the site's selection) and one `intent` per command
+    /// the input could mean, in the session overlay of the branch it came from.
+    /// Rules derive values for those commands' fields onto the intents, and
+    /// [`Suggest`] reads them back as readings.
+    "xyz.tonk/intent-interpret", Never =>
+    Interpret {
+        /// The palette's opening it belongs to.
+        expression: Entity,
+        /// Exactly what is typed.
+        input: String,
+        /// The tab's site.
+        site: Entity,
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
+    /// What a line typed in the palette could mean. Answered by one
+    /// `intent/reading` per reading and an `intent/answer`, in the `session:`
+    /// layer of the branch it was sent on, all naming this command.
+    "xyz.tonk/intent-suggest", Never =>
+    Suggest {
+        /// The caller's clock in milliseconds.
+        now: f64,
+        /// What was typed; empty asks for the menu. Left out where `expression`
+        /// names what was typed.
+        input: Option<String>,
+        /// How many readings at most.
+        max: Option<u64>,
+        /// The entity the page shows: what "this" means.
+        subject: Option<Entity>,
+        /// The tab's site, whose selection is tried in every reading.
+        site: Option<Entity>,
+        /// An expression [`Interpret`] recorded.
+        expression: Option<Entity>,
+        /// What was run from the palette before, kept on another branch, as JSON.
+        memory: Option<String>,
+    }
+
     /// Start adding an account to this profile (the bar's "add an account").
-    AddAccount,
-    add_account
-);
-bar_command!(
+    /// The page does it: the handler only records on the tab's site that it was
+    /// asked.
+    "xyz.tonk.account/add", Never =>
+    AddAccount {
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
     /// Copy a link that invites someone into the space (the bar's share).
-    ShareLink,
-    share_link
-);
-bar_command!(
+    /// The page does it: the handler only records on the tab's site that it was
+    /// asked.
+    "xyz.tonk.space/share-link", Never =>
+    ShareLink {
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
     /// Show who is in the space (the bar's members panel).
-    ViewMembers,
-    view_members
-);
-bar_command!(
+    /// The page does it: the handler only records on the tab's site that it was
+    /// asked.
+    "xyz.tonk.space/view-members", Never =>
+    ViewMembers {
+        /// When it was asked, so asking again is a new command.
+        time: f64,
+    }
+
     /// Invite an agent into the space (the bar's agent panel).
-    ConnectAgent,
-    connect_agent
-);
-bar_command!(
-    /// Connect this space, or confirm the email that would (the bar's
-    /// condition, when it offers one).
-    ConnectSpace,
-    connect_space
-);
-bar_command!(
-    /// Open the introspection overlay in the tab that asked, to pick a
-    /// display to look inside. Not the bar's own act, but the same shape
-    /// for the same reason: opening an overlay is a page capability, so
-    /// the handler can only record that it was asked.
-    Inspect,
-    inspect
-);
-
-/// `intent/interpret`: what was typed in the command palette, where it
-/// was opened. The handler is the parser: it records the expression (the
-/// input, the site, and the site's selection) and one `intent` per command
-/// the input could mean, in the session overlay of the branch it came from.
-/// Rules derive values for those commands' fields onto the intents, and
-/// [`Suggest`] reads them back as readings.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct Interpret {
-    /// The command entity (a fresh id per keystroke).
-    pub this: Entity,
-    /// The palette opening it belongs to.
-    pub expression: crate::domain::command::current::intent_interpret::Expression,
-    /// Exactly what is typed.
-    pub input: crate::domain::command::current::intent_interpret::Input,
-    /// The tab's site.
-    pub site: crate::domain::command::current::intent_interpret::Site,
-    /// When it was typed.
-    pub time: crate::domain::command::current::intent_interpret::Time,
-}
-
-impl Command for Interpret {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// `intent/suggest`: what a line typed in the command palette could mean.
-/// Asked by the page through the transact path, and answered by a
-/// provider the worker registers on the branch's stack
-/// ([`Stack::provide`](dialog_repository::Stack::provide)), which reads
-/// the branch's palette vocabulary and writes one `intent/reading` per
-/// reading and an `intent/answer` into the branch's `session:` layer, all
-/// naming this command, so the tab that asked reads its own answer.
-///
-/// The caller's clock is what every ask carries; the rest is optional,
-/// as the provider reads it: the input is absent when the ask names an
-/// interpreted expression, whose recorded input stands in, and the
-/// count defaults. The other optional fields (`subject`, `site`,
-/// `expression`, `memory`; see the library's declaration) are read from
-/// the command's rows by the provider. A stack provider claims an ask
-/// whose rows satisfy this concept's required fields, so a field every
-/// ask does not carry must not be required here.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct Suggest {
-    /// The command entity (a fresh id per ask), which its answer names.
-    pub this: Entity,
-    /// What was typed; empty asks for the menu; absent when the ask
-    /// names an interpreted expression.
-    pub input: Option<crate::domain::command::current::intent_suggest::Input>,
-    /// The caller's clock in milliseconds.
-    pub now: crate::domain::command::current::intent_suggest::Now,
-    /// How many readings at most; the provider's default when absent.
-    pub max: Option<crate::domain::command::current::intent_suggest::Max>,
-}
-
-impl Command for Suggest {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// `space/create-branch`: give a space a branch it does not have yet.
-///
-/// Fired from the panel the space chrome shows when a page asks for a
-/// branch the space lacks (`/space/{branch}@{did}`). The worker's handler
-/// starts the branch from the same-named branch on the space's remote when
-/// there is one, else from `base` (`main` as it is now, or the standard
-/// library alone), and has it track that remote branch when the space has a
-/// remote. Only the profile branch may fire it.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct CreateBranch {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The space to make the branch in.
-    pub space: crate::domain::command::current::create_branch::Space,
-    /// The new branch's name.
-    pub name: crate::domain::command::current::create_branch::Name,
-    /// What the branch starts from, when the remote has no such branch.
-    pub base: crate::domain::command::current::create_branch::Base,
-    /// The tab's site that asked.
-    pub site: crate::domain::command::current::create_branch::Site,
-}
-
-impl Command for CreateBranch {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// `site/select`: what the page in a tab has selected, reported by the
-/// page as it changes. The handler records it on the tab's site as
-/// `xyz.tonk.site/selection`, in the session overlay of the branch it came
-/// from and of the profile, so rules and the palette read it as a site
-/// fact. An empty `text` clears it.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct SiteSelect {
-    /// The command entity (a fresh id per report).
-    pub this: Entity,
-    /// The tab's site entity.
-    pub site: crate::domain::command::current::site_select::Site,
-    /// The selected text; empty when the selection was cleared.
-    pub text: crate::domain::command::current::site_select::Text,
-    /// When it changed.
-    pub time: crate::domain::command::current::site_select::Time,
-}
-
-impl Command for SiteSelect {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Take the page that asked back to the hub.
-///
-/// What the FAB's home button does with a link, as a command, so it can be
-/// said: the handler posts a navigation to the originating page, the way a
-/// join lands its tab on the new space.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct Home {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The moment it was asked, so going home twice re-fires.
-    pub time: crate::domain::command::current::home::Time,
-}
-
-impl Command for Home {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// `library/install`: add one of the library's components (notebook,
-/// table, …) to the space it is said in. Additive: the component's
-/// definitions are evaluated into the branch beside what is there, and the
-/// space's installed seed is neither recorded nor replaced.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct InstallComponent {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// Which component: `tonk:library/<name>`.
-    pub component: crate::domain::command::current::install_component::Component,
-    /// The moment it was asked.
-    pub time: crate::domain::command::current::install_component::Time,
-}
-
-impl Command for InstallComponent {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// `tonk:sign-in-via`: sign this browser in through another deployment.
-///
-/// The browser-side `tonk account login --via`: the worker sends the page
-/// to `<via>/settings/link` asking for an `account -> device` grant for
-/// this profile, with this deployment's `/settings/link` as the callback.
-/// The person approves there with the passkey that deployment holds.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct SignInVia {
-    /// The command entity (a fresh id per click).
-    pub this: Entity,
-    /// The deployment holding the account, as an origin.
-    pub via: crate::domain::command::current::sign_in_via::Via,
-}
-
-impl Command for SignInVia {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// `tonk:finish-sign-in-via`: install the grant the other deployment
-/// approved for this browser.
-///
-/// Dispatched by the settings page when it loads on the callback the
-/// approval came back to. The worker checks the answer belongs to the
-/// request this profile made, installs the grant as this profile's
-/// account root, attaches the account where the grant says it syncs, and
-/// reports through [`crate::CeremonyStatus`].
-#[derive(Concept, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct FinishSignInVia {
-    /// The command entity (a fresh id per return).
-    pub this: Entity,
-    /// The callback address, fragment included.
-    pub url: crate::domain::command::current::finish_sign_in_via::Url,
-}
-
-/// Redacted like [`Join`]'s: the url carries the grant in its fragment,
-/// so it must never reach a log.
-impl std::fmt::Debug for FinishSignInVia {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("FinishSignInVia")
-            .field("this", &self.this)
-            .field("url", &"[redacted]")
-            .finish()
+    /// The page does it: the handler only records on the tab's site that it was
+    /// asked.
+    "xyz.tonk.agent/connect", Never =>
+    ConnectAgent {
+        /// When it was asked, so asking again is a new command.
+        time: f64,
     }
-}
 
-impl Command for FinishSignInVia {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Rename a space's repository from the FAB.
-///
-/// The space-side `tonk/rename-repository` rule (`core.clj`) cannot
-/// consume a claim dispatched on the profile branch, so this carries its
-/// target `space` and is executed by a worker handler instead — the
-/// [`PauseSync`] pattern. That is what lets the FAB's name chip depend
-/// on nothing seeded per space.
-///
-/// It shared `currentTarget.value` with [`ProfileRename`], and a marker
-/// attribute is what kept the two shapes disjoint. They now have
-/// separate namespaces, so neither carries one.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct RenameRepository {
-    /// The command entity (a fresh id per commit).
-    pub this: Entity,
-    /// The new repository name.
-    pub name: crate::domain::command::current::rename_repository::Name,
-    /// The target space DID — the repository to rename.
-    pub space: crate::domain::command::rename_repository::Space,
-}
-
-impl From<legacy::RenameRepository> for RenameRepository {
-    fn from(legacy: legacy::RenameRepository) -> Self {
-        Self {
-            name: crate::domain::command::current::rename_repository::Name(legacy.name.0),
-            space: legacy.space,
-            this: legacy.this,
-        }
+    /// Connect this space, or confirm the email that would.
+    /// The page does it: the handler only records on the tab's site that it was
+    /// asked.
+    "xyz.tonk.space/connect", Never =>
+    ConnectSpace {
+        /// When it was asked, so asking again is a new command.
+        time: f64,
     }
-}
 
-impl Command for RenameRepository {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Rename the signed-in member (set their display name).
-///
-/// Asserted transiently when the topbar identity chip's
-/// `<inline-editable>` commits. The handler persists the override to the
-/// profile meta branch and re-stamps `MemberName` on the origin space.
-///
-/// See [`RenameRepository`] for the marker these two used to need.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ProfileRename {
-    /// The command entity (a fresh id per commit).
-    pub this: Entity,
-    /// The new display name.
-    pub name: crate::domain::command::current::profile_rename::Name,
-}
-
-impl From<legacy::ProfileRename> for ProfileRename {
-    fn from(legacy: legacy::ProfileRename) -> Self {
-        Self {
-            name: crate::domain::command::current::profile_rename::Name(legacy.name.0),
-            this: legacy.this,
-        }
+    /// Open the introspection overlay, to pick a display to look inside.
+    /// The page does it: the handler only records on the tab's site that it was
+    /// asked.
+    "xyz.tonk.devtools/inspect", Never =>
+    Inspect {
+        /// When it was asked, so asking again is a new command.
+        time: f64,
     }
-}
-
-impl Command for ProfileRename {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Request to remove a space from this device: retract its replica
-/// record from the profile meta branch (the Hub row's source of truth),
-/// detach it from the reactor/sync, and delete its local storage.
-///
-/// Removal is device-local: a synced space can be rejoined via an invite
-/// link, and server-side data is untouched. An owned hosted space does
-/// NOT submit this — `<space-remove>` routes that verb through the
-/// reviewed account-space deletion flow instead.
-///
-/// The field is called `subject`, which is what it is. It used to be
-/// read from `data-remove` rather than the honest `data-subject` for one
-/// reason: a `dataset/subject` field would also have matched every
-/// [`RenameRepository`] transient and turned each rename into a
-/// deletion.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct RemoveSpace {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The subject DID of the space to remove.
-    pub subject: crate::domain::command::current::remove_space::Subject,
-}
-
-impl From<legacy::RemoveSpace> for RemoveSpace {
-    fn from(legacy: legacy::RemoveSpace) -> Self {
-        Self {
-            subject: crate::domain::command::current::remove_space::Subject(legacy.subject.0),
-            this: legacy.this,
-        }
-    }
-}
-
-/// `RemoveSpace` is a [`dialog_capability::Command`], run by the
-/// worker's `Provider<RemoveSpace>` — which also enforces that only the
-/// profile branch may fire it.
-impl Command for RemoveSpace {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Promote a member of a space to admin.
-///
-/// Dispatched by the FAB's roster after the page minted the admin hop
-/// under the passkey: the guest asks the outer page to delegate `/` on
-/// the space to the member's account, and the page answers with the hop
-/// signed by the promoter's account root. The worker's handler proves the
-/// promoter's own `/` chain from the space db, appends the hop, checks it
-/// is the one asked for, retains the chain beside the invites, and stamps
-/// `MemberRole::admin`. No device key sits in the admin chain, so signing
-/// a device out never takes the admins it promoted with it.
-///
-/// Routeless like `tonk:pause-sync`: the command names its `space` rather
-/// than firing on it, so the FAB needs nothing seeded per space.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct PromoteMember {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The DID the member's membership is keyed on.
-    pub member: crate::domain::command::promote::Member,
-    /// The space the promotion is in.
-    pub space: crate::domain::command::promote::Space,
-    /// The page-minted `promoter-account -> member` hop, base58.
-    pub chain: crate::domain::command::promote::Chain,
-}
-
-impl Command for PromoteMember {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Make a space readable by anyone.
-///
-/// Delegates `/use/get` on the space to the public principal, records it
-/// as an invitation of kind `public`, and leaves the chain in the space as
-/// that principal's ticket, so the space's bare address opens it for
-/// whoever visits. Only someone holding `/` on the space may, since only
-/// they could take it back.
-///
-/// Routeless like `tonk:pause-sync`: the command names its `space`.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct PublishSpace {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The space to publish.
-    pub space: crate::domain::command::publish::Space,
-    /// The press's timestamp.
-    pub time: crate::domain::command::publish::Time,
-}
-
-impl Command for PublishSpace {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Make a published space private again: take its public ticket back so
-/// the next visitor finds none, and revoke the delegation so a reader who
-/// already claimed it stops reading.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct UnpublishSpace {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The space to unpublish.
-    pub space: crate::domain::command::unpublish::Space,
-    /// The press's timestamp.
-    pub time: crate::domain::command::unpublish::Time,
-}
-
-impl Command for UnpublishSpace {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Let one of this account's agents read and write a space.
-///
-/// Delegates the space to the agent space's DID and keeps the chains in
-/// the agent space, with a directory entry naming the space, which is
-/// where the hosted agent lists what it can reach. Nothing is handed to
-/// anyone: the agent finds the space the next time it lists its spaces.
-///
-/// Routeless like `space/publish`: the command names its `space`.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct InviteAgent {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The agent space's subject DID.
-    pub agent: crate::domain::command::invite_agent::Agent,
-    /// The space to let it into.
-    pub space: crate::domain::command::invite_agent::Space,
-    /// When it was asked.
-    pub time: crate::domain::command::invite_agent::Time,
-}
-
-impl Command for InviteAgent {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Grant a hosted agent an explicit level of access. This shape omits
-/// InviteAgent's time attribute so a legacy worker cannot grant write instead.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct GrantAgentAccess {
-    /// A fresh request per grant.
-    pub this: Entity,
-    /// The agent selected in settings.
-    pub agent: crate::domain::command::invite_agent::Agent,
-    /// The selected space.
-    pub space: crate::domain::command::invite_agent::Space,
-    /// One of read, write, or share.
-    pub access: crate::domain::command::invite_agent::Access,
-}
-
-impl Command for GrantAgentAccess {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Let the account registered under an email address read and write a
-/// space.
-///
-/// Resolves the address to the account's DID at the access service, the
-/// way signing in does, delegates the space to that DID as a scoped
-/// invite, and leaves the chain in the space as that account's ticket.
-/// Opening the space's address on any device of that account claims it.
-///
-/// Routeless like `space/publish`: the command names its `space`.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct InviteByEmail {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The address the account is registered under.
-    pub email: crate::domain::command::invite_email::Email,
-    /// The space to let it into.
-    pub space: crate::domain::command::invite_email::Space,
-    /// When it was asked.
-    pub time: crate::domain::command::invite_email::Time,
-}
-
-impl Command for InviteByEmail {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Register this profile's account as a customer of the access service.
-///
-/// A command rather than a request: the outcome is the `AccountCustomer`
-/// fact, which every device on the account reads and every tab showing
-/// registration state already subscribes to. A caller that used to await
-/// a receipt watches that fact instead, which is also what lets a
-/// confirmation performed elsewhere reach a waiting screen.
-///
-/// Idempotent by the service's own rule: enrolling an account that is
-/// still awaiting activation resends its link, and one already active is
-/// answered as active rather than refused.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct EnrollCustomer {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The address to enroll. Empty means the account's recorded one,
-    /// which is what the login and resend paths want.
-    pub email: crate::domain::command::enroll::Email,
-}
-
-impl Command for EnrollCustomer {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Ask the access service to mail this account's activation link again.
-///
-/// No address and no ceremony: the enrollment's rows stand at the
-/// service, so the only thing left is the mail, and the worker signs the
-/// self-subjected `/customer/resend` invocation with its own device key.
-/// Deliberately NOT a re-enrollment — that path runs a passkey ceremony
-/// the person waiting on an email never asked for.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ResendActivation {
-    /// The command entity (a fresh id per press).
-    pub this: Entity,
-    /// When the resend was pressed, so a second press re-fires.
-    pub at: crate::domain::command::resend::At,
-}
-
-impl Command for ResendActivation {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Revoke a member's access to a space.
-///
-/// Asserted transiently by the roster row's expel control; the handler
-/// revokes the hop that admits the member under the remover's own `/`
-/// chain, records it at the space's access service, and retracts the
-/// member's roster rows. The service refuses a revocation minted under a
-/// member's `/use` chain, so holding the space is what lets this take
-/// effect, not the role fact.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ExpelMember {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The DID the member's membership is keyed on.
-    pub member: crate::domain::command::current::expel_member::Member,
-}
-
-impl From<legacy::ExpelMember> for ExpelMember {
-    fn from(legacy: legacy::ExpelMember) -> Self {
-        Self {
-            member: crate::domain::command::current::expel_member::Member(legacy.member.0),
-            this: legacy.this,
-        }
-    }
-}
-
-impl Command for ExpelMember {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
 }
 
 /// The durable fact a `tonk:invite` handler asserts: the public
@@ -1227,47 +1182,6 @@ pub struct ShareBlocked {
     pub time: crate::domain::share::Time,
 }
 
-/// Redeem an invite URL and join its space.
-///
-/// Fired by the /join view's page element, which reads the page location
-/// (the service worker cannot see the `#fragment`, where an open
-/// invite's seed rides). The handler claims the invite and drives
-/// `tonk:join/status` (pending → failed, or retract + durable replica on
-/// success).
-#[derive(Concept, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Join {
-    /// The command entity (a fresh id per invocation).
-    pub this: Entity,
-    /// The complete invite URL, fragment included.
-    pub url: crate::domain::command::current::join::Url,
-}
-
-impl From<legacy::Join> for Join {
-    fn from(legacy: legacy::Join) -> Self {
-        Self {
-            url: crate::domain::command::current::join::Url(legacy.url.0),
-            this: legacy.this,
-        }
-    }
-}
-
-impl std::fmt::Debug for Join {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("Join")
-            .field("this", &self.this)
-            .field("url", &"[redacted]")
-            .finish()
-    }
-}
-
-/// `Join` is a [`dialog_capability::Command`]; its handler lives in
-/// `tonk-worker` (claims the carried invite URL and drives `JoinStatus`).
-impl Command for Join {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
 /// The overlay-only fact tracking an in-flight join, at the fixed
 /// `tonk:join/status` entity (`this`). Just `status` — `tonk:pending`
 /// while claiming, `tonk:failed` on error — so this resolves the moment a
@@ -1301,6 +1215,51 @@ pub struct JoinFailure {
     pub kind: crate::domain::join::Kind,
 }
 
+/// Session-only agent handoff state, keyed by the repository subject.
+#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AgentHandoffState {
+    /// Repository subject.
+    pub this: Entity,
+    /// Ready marker or pending/failure message.
+    pub status: crate::domain::agent_handoff::Status,
+    /// Scoped URL when ready; empty otherwise.
+    pub link: crate::domain::agent_handoff::Link,
+    /// Required account; device placeholder until a signed-in account resolves.
+    pub account: crate::domain::agent_handoff::Account,
+}
+
+/// EmailInvitationStatus through the profile command channel.
+#[derive(Concept, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct EmailInvitationStatus {
+    /// Request entity; outcomes reuse this entity.
+    pub this: Entity,
+    /// state for this operation.
+    pub state: crate::domain::email_invitation_status::State,
+    /// message for this operation.
+    pub message: crate::domain::email_invitation_status::Message,
+}
+
+/// An answer in the profile overlay, never in replicated data.
+#[derive(Concept, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PersonalInviteResult {
+    /// Identifies the request.
+    pub this: Entity,
+    /// Safe status or account-private management response.
+    pub result: crate::domain::personal_invite::Answer,
+}
+
+impl std::fmt::Debug for EmailInvitationStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EmailInvitationStatus { .. }")
+    }
+}
+
+impl std::fmt::Debug for PersonalInviteResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PersonalInviteResult { .. }")
+    }
+}
+
 #[cfg(test)]
 mod share_blocked {
     #[cfg(target_arch = "wasm32")]
@@ -1326,161 +1285,84 @@ mod share_blocked {
 }
 
 #[cfg(test)]
-mod enable_sync {
+mod tests {
     #[cfg(target_arch = "wasm32")]
     use wasm_bindgen_test::wasm_bindgen_test_configure;
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_test_configure!(run_in_browser);
 
+    use super::*;
+
+    fn create() -> CreateSpace {
+        CreateSpace {
+            this: "cmd:1".parse().unwrap(),
+            name: "Garden".into(),
+            open: None,
+            description: None,
+            copy_from: Some("did:key:zOther".parse().unwrap()),
+            template: None,
+            seed: None,
+            remote: None,
+        }
+    }
+
     #[dialog_common::test]
-    fn it_carries_a_marker_no_other_command_carries() {
-        use crate::domain::command::enable_sync;
+    fn it_reads_the_command_it_sent() {
+        let mut changes = Changes::new();
+        create().send(&mut changes);
+        let rows: Vec<Fact> = changes
+            .into_iter()
+            .map(|instruction| match instruction {
+                dialog_corpus::Instruction::Assert(fact, _) => fact,
+                other => panic!("it is asserted: {other:?}"),
+            })
+            .collect();
+        assert_eq!(rows.len(), 1, "one record");
+        assert_eq!(CreateSpace::landed(&rows), Ok(create()));
+        let other = Join::landed(&rows);
+        assert_eq!(other, Err("`:tonk/join` is sent as one record".into()));
+    }
 
+    #[dialog_common::test]
+    fn it_sends_by_name_where_no_library_says_how() {
+        let mut changes = Changes::new();
+        create().send(&mut changes);
+        let mut invocation = create().request().invoke;
+        assert_eq!(sent(&invocation), Ok(changes));
+        invocation.record.insert("nmae".into(), json!("Garden"));
+        let refused = Err("`:space/create` has no member `:nmae`".into());
+        assert_eq!(sent(&invocation), refused);
+        invocation.record = Map::from_iter([("name".to_string(), json!(3))]);
         assert_eq!(
-            enable_sync::EnableSync::the().to_string(),
-            "dom.event.current-target.dataset/enable-sync"
-        );
-        assert_eq!(
-            enable_sync::Space::the().to_string(),
-            "xyz.tonk.enable-sync/space"
-        );
-        assert_eq!(
-            enable_sync::Remote::the().to_string(),
-            "xyz.tonk.enable-sync/remote"
-        );
-        assert_eq!(
-            enable_sync::Share::the().to_string(),
-            "xyz.tonk.enable-sync/share"
-        );
-        // Shared verbatim with every other command's timestamp, so it must
-        // stay on the `dom.event` domain rather than this command's own.
-        assert_eq!(
-            enable_sync::TimeStamp::the().to_string(),
-            "dom.event/time-stamp"
+            sent(&invocation),
+            Err("`:space/create` needs its `:name`, text".into())
         );
     }
-}
 
-/// Request an account-matched agent invitation independently of ordinary sharing.
-#[derive(Concept, Debug, Clone, PartialEq, PartialOrd)]
-pub struct AgentHandoff {
-    /// Command entity.
-    pub this: Entity,
-    /// Request time.
-    pub time: crate::domain::agent_handoff::Time,
-}
-
-impl Command for AgentHandoff {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// Session-only agent handoff state, keyed by the repository subject.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct AgentHandoffState {
-    /// Repository subject.
-    pub this: Entity,
-    /// Ready marker or pending/failure message.
-    pub status: crate::domain::agent_handoff::Status,
-    /// Scoped URL when ready; empty otherwise.
-    pub link: crate::domain::agent_handoff::Link,
-    /// Required account; device placeholder until a signed-in account resolves.
-    pub account: crate::domain::agent_handoff::Account,
-}
-
-/// SendEmailInvitation through the profile command channel.
-#[derive(Concept, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct SendEmailInvitation {
-    /// Request entity; outcomes reuse this entity.
-    pub this: Entity,
-    /// id for this operation.
-    pub id: crate::domain::send_email_invitation::Id,
-    /// email for this operation.
-    pub email: crate::domain::send_email_invitation::Email,
-    /// space for this operation.
-    pub space: crate::domain::send_email_invitation::Space,
-    /// account for this operation.
-    pub account: crate::domain::send_email_invitation::Account,
-}
-impl Command for SendEmailInvitation {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// ClaimEmailInvitation through the profile command channel.
-#[derive(Concept, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ClaimEmailInvitation {
-    /// Request entity; outcomes reuse this entity.
-    pub this: Entity,
-    /// id for this operation.
-    pub id: crate::domain::claim_email_invitation::Id,
-    /// account for this operation.
-    pub account: crate::domain::claim_email_invitation::Account,
-}
-impl Command for ClaimEmailInvitation {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-
-/// EmailInvitationStatus through the profile command channel.
-#[derive(Concept, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct EmailInvitationStatus {
-    /// Request entity; outcomes reuse this entity.
-    pub this: Entity,
-    /// state for this operation.
-    pub state: crate::domain::email_invitation_status::State,
-    /// message for this operation.
-    pub message: crate::domain::email_invitation_status::Message,
-}
-
-impl std::fmt::Debug for SendEmailInvitation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SendEmailInvitation { .. }")
+    #[dialog_common::test]
+    fn it_says_which_member_is_missing() {
+        let record = Composite::map([]).unwrap();
+        let read = CreateSpace::read("cmd:1".parse().unwrap(), &record);
+        assert_eq!(read, Err("`:space/create` needs its `:name`, text".into()));
     }
-}
 
-impl std::fmt::Debug for ClaimEmailInvitation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ClaimEmailInvitation { .. }")
+    #[dialog_common::test]
+    fn it_asks_by_the_name_the_library_declares() {
+        let request = serde_json::to_value(create().request()).unwrap();
+        let sent = json!({ "invoke": {
+            "command": ":space/create",
+            "record": { "name": "Garden", "copy-from": "did:key:zOther" },
+            "this": "cmd:1",
+        } });
+        assert_eq!(request, sent);
     }
-}
 
-impl std::fmt::Debug for EmailInvitationStatus {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("EmailInvitationStatus { .. }")
-    }
-}
-
-/// Manage or redeem a personal invitation from the active profile.
-#[derive(Concept, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct PersonalInvite {
-    /// Request entity.
-    pub this: Entity,
-    /// The selected account.
-    pub account: crate::domain::personal_invite::Account,
-    /// The request, possibly including a secret.
-    pub request: crate::domain::personal_invite::Request,
-}
-impl Command for PersonalInvite {
-    type Input = Self;
-    type Output = crate::invocation::Outcome;
-}
-impl std::fmt::Debug for PersonalInvite {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("PersonalInvite { .. }")
-    }
-}
-
-/// An answer in the profile overlay, never in replicated data.
-#[derive(Concept, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct PersonalInviteResult {
-    /// Identifies the request.
-    pub this: Entity,
-    /// Safe status or account-private management response.
-    pub result: crate::domain::personal_invite::Answer,
-}
-impl std::fmt::Debug for PersonalInviteResult {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("PersonalInviteResult { .. }")
+    #[dialog_common::test]
+    fn it_has_each_command_once() {
+        let mut relations: Vec<_> = commands().iter().map(|entry| entry.relation).collect();
+        let all = relations.len();
+        relations.sort();
+        relations.dedup();
+        assert_eq!(relations.len(), all);
     }
 }

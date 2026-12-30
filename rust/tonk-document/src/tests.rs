@@ -36,7 +36,7 @@ async fn run(
     env: &(impl Writer + StackEnv),
 ) -> Result<Committed, Failed> {
     let document = Document::check(stack, text, env).await?;
-    document.commit(stack, Changes::new(), |_| false, env).await
+    document.commit(stack, Changes::new(), |_, _| false, env).await
 }
 
 fn rows(blocks: &[Match]) -> Vec<(&str, Vec<&str>)> {
@@ -170,7 +170,7 @@ async fn it_sends_no_command_that_is_forbidden() {
     let head = stack.head();
     let text = "(assert (todo:1 :todo/title \"Milk\"))\n(:todo/add! {:title \"Eggs\"})";
     let document = Document::check(&stack, text, &env).await.unwrap();
-    let forbids = |sent: &str| sent == "app.todo/add";
+    let forbids = |_: &Entity, sent: &str| sent == "app.todo/add";
     let failed = document.commit(&stack, Changes::new(), forbids, &env).await;
     assert!(matches!(failed, Err(Failed::Command(sent)) if sent == "app.todo/add"));
     assert_eq!(stack.head(), head, "and nothing beside it is written");
@@ -283,7 +283,7 @@ async fn it_commits_over_what_another_writer_left() {
         .await
         .unwrap();
     let done = document
-        .commit(&stack, Changes::new(), |_| false, &env)
+        .commit(&stack, Changes::new(), |_, _| false, &env)
         .await;
     done.unwrap();
     let left = run(&stack, "(select (?t :todo/title ?title))", &env).await;

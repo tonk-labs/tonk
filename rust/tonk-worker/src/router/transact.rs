@@ -111,8 +111,7 @@ pub async fn transact(
             .reactor
             .repository(&path.repo)
             .branch(&path.branch);
-        let client = client.as_ref().map(|Extension(id)| id.clone());
-        transact_on_branch(&tonk_state, tonk_branch, client, body).await?
+        transact_on_branch(&tonk_state, tonk_branch, body).await?
     };
     // Mark the repo dirty so the next sync drain pushes its new commits — but
     // ONLY if the commit actually moved the tree. The SW owns the sync
@@ -174,7 +173,7 @@ async fn send(
         path.repo,
         path.branch
     );
-    let document = {
+    let named = {
         let profile = super::names_profile(&state, &path.repo).await;
         let tonk_state = state.read().await.clone();
         if !profile {
@@ -185,12 +184,39 @@ async fn send(
             false => tonk_state.reactor.repository(&path.repo),
         };
         let env = &tonk_state.operator;
-        let session = repository.branch(&path.branch).acquire(env).await;
-        let session = session.map_err(reactor_to_error)?;
-        let concepts = tonk_document::names::concepts(session.state.stack(), env).await;
-        let concepts = concepts.map_err(|error| TonkWorkerError::Internal(error.to_string()))?;
-        tonk_document::invoke::document(&concepts, &invocation)
-            .map_err(|error| TonkWorkerError::Router(error.to_string()))?
+        // A branch nobody has made yet has no library that declares a command,
+        // nor anything a commit should make: `:tonk/load` reaches one of a tab
+        // that opens `/space/{branch}@{did}`, or a space not yet here.
+        let session = match repository.branch(&path.branch).acquire(env).await {
+            Ok(session) if session.handle().revision().is_some() => Some(session),
+            Ok(_) => None,
+            Err(error) if is_absence(&error) => None,
+            Err(error) => return Err(reactor_to_error(error)),
+        };
+        match session {
+            Some(session) => {
+                let concepts = tonk_document::names::concepts(session.state.stack(), env).await;
+                let concepts =
+                    concepts.map_err(|error| TonkWorkerError::Internal(error.to_string()))?;
+                let document = tonk_document::invoke::document(&concepts, &invocation);
+                Some(document.map_err(|error| TonkWorkerError::Router(error.to_string()))?)
+            }
+            None => None,
+        }
+    };
+    let Some(document) = named else {
+        let command = tonk_schema::command::sent(&invocation).map_err(TonkWorkerError::Router)?;
+        let origin = super::CommandOrigin {
+            repo: path.repo,
+            branch: path.branch,
+            client: client.map(|Extension(id)| id),
+        };
+        run_commands_detached(state, origin, Some(Pending::Relay(command)), lifetime).await;
+        return Ok(Json(TransactResponse {
+            revision_before: None,
+            revision_after: None,
+            commits: Commits::default(),
+        }));
     };
     let Json(sent) = super::evaluate::evaluate(
         State(state),
@@ -201,6 +227,7 @@ async fn send(
         axum::extract::Query(Default::default()),
         client,
         lifetime,
+        None,
         headers,
         document.into(),
     )
@@ -239,8 +266,7 @@ async fn transact_profile(
     let (response, commands) = {
         let tonk_state = state.read().await;
         let tonk_branch = tonk_state.reactor.profile_repository().branch(&path.branch);
-        let client = client.as_ref().map(|Extension(id)| id.clone());
-        transact_on_branch(&tonk_state, tonk_branch, client, body).await?
+        transact_on_branch(&tonk_state, tonk_branch, body).await?
     };
     announce_local_commit(&path.branch, &response.0);
     // Profile-branch commits carry an empty `repo` origin: the profile
@@ -349,78 +375,19 @@ async fn run_pending(state: &AppState, origin: super::CommandOrigin, pending: Op
 async fn transact_on_branch<'a>(
     tonk_state: &'a crate::worker::TonkState,
     tonk_branch: BranchReference<'a>,
-    client: Option<super::ClientId>,
     body: Bytes,
 ) -> Result<(Json<TransactResponse>, Option<Pending>), TonkWorkerError> {
     let request: TransactRequest = serde_json::from_slice(&body)
         .map_err(|e| TonkWorkerError::Router(format!("invalid TransactRequest body: {e}")))?;
 
-    // A transact carrying ONLY commands writes nothing durable — the
-    // canonical case is `tonk:load`, the site stamp, whose effect lands in
-    // the session overlay (device-local, dies with the worker) and never
-    // touches the branch. Failing it because the repository has not been
-    // replicated yet is wrong twice over: there is no write to reject,
-    // and the page that needs the stamp is exactly the page sitting on a
-    // space it has just asked to join. Its claim was lost, so the site
-    // was never stamped and the view sat on a spinner even after the
-    // repo arrived.
-    //
-    // Durable claims still require the branch: a write to a repository
-    // this device does not hold is a genuine error, not an absence.
-    //
-    // A command on a branch this device does not hold has no session to
-    // land in `channel:`, so these two paths hand the command's facts to
-    // the providers directly (`transient_changes`) instead of reading them
-    // back from the layer. That is the one place a command reaches a
-    // provider without going through dialog.
-    let all_transient = request
-        .claims
-        .iter()
-        .all(|claim| claim.application().is_transient());
-
-    let session = match tonk_branch.acquire(&tonk_state.operator).await {
-        Ok(session) => session,
-        Err(error) if all_transient && !request.claims.is_empty() && is_absence(&error) => {
-            // Emit the commands WITHOUT a branch: they are the payload
-            // the providers need (this is how `tonk:load` reaches its
-            // handler), and none of them writes to storage. Returning an
-            // empty `Changes` here instead would answer 200 and still
-            // drop the command, which is the same silent loss with a
-            // friendlier status code.
-            let transients = transient_changes(request.claims)?;
-            return Ok((
-                Json(TransactResponse {
-                    revision_before: None,
-                    revision_after: None,
-                    commits: Commits::default(),
-                }),
-                (!transients.is_empty()).then_some(Pending::Relay(transients)),
-            ));
-        }
-        Err(error) => return Err(reactor_to_error(error)),
-    };
+    if let Some(claim) = (request.claims.iter()).find(|claim| claim.application().is_transient()) {
+        return Err(TonkWorkerError::Router(old_command(claim)));
+    }
+    let session = tonk_branch.acquire(&tonk_state.operator).await;
+    let session = session.map_err(reactor_to_error)?;
 
     let revision_before = session.handle().revision();
     let claim_count = request.claims.len();
-
-    // A branch with no head is one nobody has made yet: a tab opening
-    // `/space/{branch}@{did}` asserts its `tonk:load` here before the
-    // branch exists. Committing would publish an empty first revision and
-    // make the branch, which only `space/create-branch` may do. With only
-    // commands there is nothing durable to write, and no library on the
-    // branch whose rules could derive anything from them, so hand them to
-    // the providers as the absent-repository path above does.
-    if all_transient && revision_before.is_none() && !request.claims.is_empty() {
-        let transients = transient_changes(request.claims)?;
-        return Ok((
-            Json(TransactResponse {
-                revision_before: None,
-                revision_after: None,
-                commits: Commits::default(),
-            }),
-            (!transients.is_empty()).then_some(Pending::Relay(transients)),
-        ));
-    }
 
     // No claims: short-circuit to a no-op response so callers
     // can submit empty batches without paying for a commit.
@@ -435,18 +402,7 @@ async fn transact_on_branch<'a>(
         ));
     }
 
-    // The asking client rides on the tick, a row of `channel:` itself
-    // beside the commands, so their providers read it from the tick.
     let mut builder = tonk_branch.transaction();
-    if let Some(entity) = client
-        .as_ref()
-        .and_then(|client| crate::reactor::control::client_entity(&client.0))
-    {
-        builder = builder.stamp(
-            crate::reactor::control::client(),
-            dialog_corpus::Value::Entity(entity),
-        );
-    }
     for source in request.claims {
         // Validate and type-coerce the wire claim against its
         // predicate's declared types before it can emit any facts. A
@@ -610,35 +566,18 @@ mod profile_write_boundary {
     }
 }
 
-/// Bucket an all-transient claim list into a [`dialog_corpus::Changes`]
-/// without a branch.
-///
-/// Mirrors what `TransactionBuilder::apply` does for the transient case,
-/// minus the branch it has no need for: transients are dispatched to
-/// command handlers and swept, never written to storage. This is what
-/// lets a `tonk:load` site stamp reach its handler while the repository
-/// is still absent.
-fn transient_changes(
-    claims: Vec<tonk_schema::claim::SourceClaim>,
-) -> Result<dialog_corpus::Changes, TonkWorkerError> {
-    // `Statement` carries the `assert`/`retract` methods on the plan.
-    use dialog_corpus::Statement as _;
-    use tonk_schema::transact::application_plan_from_predicate;
-
-    let mut changes = dialog_corpus::Changes::new();
-    for source in claims {
-        let claim = Claim::try_from(source)
-            .map_err(|e| TonkWorkerError::Router(format!("invalid claim: {e}")))?;
-        match claim {
-            Claim::Assert(application) => {
-                application_plan_from_predicate(application).assert(&mut changes);
-            }
-            Claim::Retract(application) => {
-                application_plan_from_predicate(application).retract(&mut changes);
-            }
-        }
-    }
-    Ok(changes)
+/// What is said to a caller that sends a command as claims of its fields, the
+/// form it had before 0.6.
+fn old_command(claim: &tonk_schema::claim::SourceClaim) -> String {
+    let fields = claim.application().parameters.keys().cloned();
+    let fields = fields.filter(|field| field != "this").collect::<Vec<_>>();
+    format!(
+        "a command is no claim of its fields ({}) any more: send it by the name the library \
+         declares, `{{\"invoke\": {{\"command\": \":space/create\", \"record\": {{\"name\": \
+         \"Garden\"}}, \"this\": \"cmd:…\"}}}}`; a program that sends claims is from before 0.6 \
+         and needs its update",
+        fields.join(", ")
+    )
 }
 
 /// Whether this failure means "there is nothing here" rather than

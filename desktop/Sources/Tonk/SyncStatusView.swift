@@ -86,13 +86,10 @@ final class DesktopSyncState: ObservableObject {
     do {
       _ = try await runtime.accountScript(
         """
-        const field = (the, as) => ({the, as, cardinality: 'one'});
-        await api('/api/profile/branch/' + encodeURIComponent(branch) + '/transact', {claims: [{op: 'assert', application: {
-          predicate: {kind: 'transient', concept: {with: {
-            space: field('xyz.tonk.pause-sync/space', 'Entity'),
-            time: field('xyz.tonk.command.pause-sync/time', 'Float')
-          }}}, parameters: {space: subject, time: Date.now()}
-        }}]});
+        await api('/api/profile/branch/' + encodeURIComponent(branch) + '/transact', {invoke: {
+          command: ':tonk/pause-sync', record: {space: subject, time: Date.now()},
+          this: 'urn:uuid:' + crypto.randomUUID()
+        }});
         return {submitted: true};
         """, arguments: ["subject": space.subject, "branch": branch])
       changing = false

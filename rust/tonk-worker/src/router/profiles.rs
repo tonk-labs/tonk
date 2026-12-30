@@ -373,7 +373,7 @@ impl dialog_capability::Provider<tonk_schema::command::SwitchProfile>
     for crate::router::CommandEnv
 {
     async fn execute(&self, command: tonk_schema::command::SwitchProfile) -> Outcome {
-        let handle = command.handle.0;
+        let handle = command.handle;
         if handle.is_empty() {
             log!("SwitchProfile: empty handle, skipping");
             return Err(Failure::new("No account was named to switch to."));

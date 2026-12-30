@@ -309,9 +309,9 @@ impl dialog_capability::Provider<tonk_schema::command::PromoteMember>
     async fn execute(&self, command: tonk_schema::command::PromoteMember) -> Outcome {
         use tonk_schema::prelude::DidExt as _;
         let decoded = (|| {
-            let space: Did = command.space.0.to_string().parse().ok()?;
-            let member: Did = command.member.0.to_string().parse().ok()?;
-            let bytes = bs58::decode(&command.chain.0).into_vec().ok()?;
+            let space: Did = command.space.to_string().parse().ok()?;
+            let member: Did = command.member.to_string().parse().ok()?;
+            let bytes = bs58::decode(&command.chain).into_vec().ok()?;
             let hop = DelegationChain::try_from(bytes.as_slice()).ok()?;
             Some((space.repo_key().to_owned(), member, hop))
         })();
@@ -346,7 +346,7 @@ impl dialog_capability::Provider<tonk_schema::command::PromoteMember>
 impl dialog_capability::Provider<tonk_schema::command::ExpelMember> for crate::router::CommandEnv {
     async fn execute(&self, command: tonk_schema::command::ExpelMember) -> Outcome {
         use tonk_schema::prelude::DidExt as _;
-        let Ok(member) = command.member.0.to_string().parse::<Did>() else {
+        let Ok(member) = command.member.to_string().parse::<Did>() else {
             log!("member/expel: no/unparseable member, skipping");
             return Err(Failure::new("The member to remove could not be read."));
         };

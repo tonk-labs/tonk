@@ -92,7 +92,7 @@ impl dialog_capability::Provider<tonk_schema::command::CheckEmail> for crate::ro
     ) -> tonk_schema::invocation::Outcome {
         use tonk_schema::invocation::{Done, Failure};
 
-        let email = command.email.0;
+        let email = command.email;
         if email.trim().is_empty() {
             return Done::nothing();
         }
@@ -260,7 +260,7 @@ impl dialog_capability::Provider<tonk_schema::command::RegisterAccount>
         use tonk_common::log;
         use tonk_schema::invocation::{Done, Failure};
 
-        let email = command.email.0;
+        let email = command.email;
         if split_address(&email).is_none() {
             return Err(Failure::new(
                 "that is not an email address an account can be made for",
