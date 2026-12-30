@@ -6,7 +6,7 @@
 //! edge.
 //!
 //! It keeps the tag `<tonk-fab>` because that is the mount contract — the
-//! space route in `profile.yaml` renders `<tonk-fab with="main@profile:tonk"
+//! space route in `profile.clj` renders `<tonk-fab with="main@profile:tonk"
 //! space={id}>`, and the DID it passes addresses every subscription. The
 //! spec's standalone `tonk-fab` (a bare sync circle) is a documentation
 //! component with no product use, so the name is spent here on the thing that

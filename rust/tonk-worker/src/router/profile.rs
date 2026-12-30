@@ -180,7 +180,7 @@ pub(crate) async fn active_account(tonk: &crate::worker::TonkState) -> Option<En
 
 /// The account `branch` follows, or `None` for a branch following nothing.
 ///
-/// The traversal `meta.yaml` declares as the `account` rule, walked here
+/// What the `meta` library names `:branch/upstream`, walked here
 /// because the worker needs the answer on `meta`, where no rule runs.
 async fn account_followed_by(tonk: &crate::worker::TonkState, branch: &Entity) -> Option<Entity> {
     upstream_replica(tonk, branch)

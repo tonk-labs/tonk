@@ -1490,7 +1490,7 @@ fn real_href(state: &Rc<RefCell<PortalState>>, href: &str) -> String {
 /// tries to boot the whole app inside the sealed frame, where the origin is
 /// opaque: no service worker, every asset CORS-blocked, and the renderer dies.
 ///
-/// These names are the profile's own route table (`profile.yaml`), which no
+/// These names are the profile's own route table (`profile.clj`), which no
 /// space route shadows, so passing them through is unambiguous.
 fn is_top_level_route(rest: &str) -> bool {
     let head = rest.split(['/', '?', '#']).next().unwrap_or(rest);

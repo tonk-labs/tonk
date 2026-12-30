@@ -140,7 +140,7 @@ pub fn geometry_box(intent: &FabIntent, vw: f64, vh: f64) -> FabBox {
 /// The resting position is expressed as two CSS classes on `<tonk-fab>` — a vertical
 /// one (`fab-dock-top` / `fab-dock-bottom`) and a horizontal one
 /// (`fab-dock-left` / `fab-dock-right`) — and the actual pixel placement + the
-/// submenu open-direction live in the view's stylesheet (profile.yaml). This
+/// submenu open-direction live in the view's stylesheet (profile.clj). This
 /// enum owns only the persisted fallback seat; the live page keeps the exact
 /// point selected by [`snap_to_nearest_edge`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1342,7 +1342,7 @@ pub fn space_with(space_did: &str) -> String {
 ///
 /// An INLINE predicate over the raw `xyz.tonk.repo/name` attribute — it names
 /// no concept, so nothing need be seeded on the space's branch and an old
-/// `core.yaml` cannot break it. Mirrors `<ui-sync-status>`'s
+/// `core.clj` cannot break it. Mirrors `<ui-sync-status>`'s
 /// `status_query_body`. `this` is bound to the repo subject by the caller.
 pub fn repo_name_query_body(subject: &str) -> Result<String, String> {
     if subject.is_empty() {
@@ -1382,7 +1382,7 @@ mod space_name {
     fn it_queries_the_repo_name_by_raw_attribute() {
         let body = repo_name_query_body("did:key:z6Mk").expect("query body builds");
         // The raw attribute URI — NOT a concept name. Nothing seeded is needed,
-        // so an old core.yaml cannot break this read.
+        // so an old core.clj cannot break this read.
         assert!(body.contains("xyz.tonk.repo/name"));
         assert!(body.contains("did:key:z6Mk"));
         assert!(!body.contains("tonk:repository"));
@@ -1755,7 +1755,7 @@ mod profile_name {
     fn it_queries_the_profile_display_name_by_raw_attribute() {
         let body = profile_name_query_body();
         // The raw attribute URI — NOT the deleted `tonk:profile/name-view`.
-        // Nothing seeded is needed, so an old core.yaml cannot break this.
+        // Nothing seeded is needed, so an old core.clj cannot break this.
         assert!(body.contains("xyz.tonk.profile/display-name"));
         assert!(!body.contains("tonk:profile/name"));
         // Directory mode: `this` is unbound (see `member_roster_query_body`'s
@@ -1906,7 +1906,7 @@ mod invite {
 ///
 /// An INLINE predicate over the raw `xyz.tonk.credential/link` attribute —
 /// not the rule-derived `tonk:agent-invite` view the seeded FAB used to
-/// read: rules, like views, are frozen at whatever `core.yaml` seeded a
+/// read: rules, like views, are frozen at whatever `core.clj` seeded a
 /// space with, so reading the raw attribute instead depends on nothing
 /// seeded. `this` is bound to the space's own subject DID (the same entity
 /// `InviteHandler` keys the credential by), mirroring
@@ -1947,7 +1947,7 @@ mod invite_link {
 ///
 /// An INLINE predicate over the raw `xyz.tonk.share/*` attributes, for the
 /// same reason [`invite_link_query_body`] is inline: rules and views are
-/// frozen at whatever `core.yaml` seeded a space with, so reading raw
+/// frozen at whatever `core.clj` seeded a space with, so reading raw
 /// attributes depends on nothing seeded and works on spaces that predate this
 /// feature. `this` binds to the space's subject DID, the entity the worker
 /// keys the refusal by.
@@ -2147,7 +2147,7 @@ mod invite_state_query {
     fn it_reads_the_status_and_an_optional_url() {
         let body = invite_state_query_body("did:key:z6Mk").expect("query body builds");
         // Raw attribute URIs, not a concept name: nothing seeded is
-        // needed, so an old core.yaml cannot break the read.
+        // needed, so an old core.clj cannot break the read.
         assert!(body.contains("xyz.tonk.invite/status"));
         assert!(body.contains("xyz.tonk.invite/url"));
         assert!(body.contains("did:key:z6Mk"));
