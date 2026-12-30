@@ -44,7 +44,7 @@ pub use deployment::DeploymentConfig;
 mod invoke;
 pub use invoke::{Invocation, InvokeRequest};
 
-pub use evaluate::{Commits, EvaluateResponse, Match, Place, Range, Row, Said, Severity};
+pub use evaluate::{Commits, EvaluateResponse, Match, Place, Range, Row, Said, Sends, Severity};
 pub use identify::IdentifyResponse;
 pub use identity::{
     AccountCreation, AccountPurge, AgentAuthorization, AgentRevocation, AgentSpaceChoice,

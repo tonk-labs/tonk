@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 use std::pin::pin;
 
 use dialog_corpus::{Cardinality, Changes, Entity, Fact, Revision, Statement, Update};
-use dialog_notation::apply::{DocumentReport, Stage, stage};
+use dialog_notation::apply::{Did, DocumentReport, Stage, stage};
 use dialog_notation::live::{Live, Reader};
 use dialog_notation::store::Read;
 use dialog_notation::{
@@ -32,7 +32,7 @@ use dialog_repository::{
 use futures_util::StreamExt as _;
 
 pub use policy::policies;
-pub use tonk_worker_api::{Commits, Match, Place, Range, Row, Said, Severity};
+pub use tonk_worker_api::{Commits, Match, Place, Range, Row, Said, Sends, Severity};
 
 /// How often a commit is made again when another writer moved the branch.
 const ATTEMPTS: usize = 5;
@@ -116,6 +116,9 @@ pub struct Committed {
 
 /// What a document would leave.
 pub struct Preview {
+    /// Each form, as the branch stands: what a question answers, and what a
+    /// write would take or put another value in place of.
+    pub before: Vec<Match>,
     /// Each form, as it would be answered.
     pub blocks: Vec<Match>,
     /// How much it would write.
@@ -227,6 +230,44 @@ impl Document {
             .collect()
     }
 
+    /// [`Self::ask`], with what each form that writes takes from `store`, or
+    /// puts another value in place of.
+    async fn stands<S, E>(&self, store: &S, env: &E) -> Vec<Match>
+    where
+        S: Store + Read<E> + dialog_common::ConditionalSync,
+        for<'a> &'a S: Into<StoredRules<'a>> + Into<Live>,
+        E: Reader,
+    {
+        let mut blocks = self.ask(store, env).await;
+        let writes = (0..self.forms.len()).filter(|form| !self.asks(*form));
+        let questions = writes.flat_map(|form| {
+            let asked = report::displaces(&self.forms[form]).into_iter();
+            asked.map(move |question| (form, question))
+        });
+        let questions: Vec<(usize, String)> = questions.collect();
+        if questions.is_empty() {
+            return blocks;
+        }
+        let whole: Vec<&str> = questions.iter().map(|(_, asked)| &**asked).collect();
+        if let Ok(asked) = Document::check(store, &whole.join("\n"), env).await {
+            let answers = asked.ask(store, env).await;
+            for ((form, _), answer) in questions.iter().zip(answers) {
+                blocks[*form].results.extend(answer.results);
+            }
+            return blocks;
+        }
+        // One is of a relation the document itself declares, of which the
+        // branch holds nothing. The others are asked without it.
+        for (form, question) in &questions {
+            if let Ok(asked) = Document::check(store, question, env).await {
+                let answers = asked.ask(store, env).await.into_iter();
+                let rows = answers.flat_map(|answer| answer.results);
+                blocks[*form].results.extend(rows);
+            }
+        }
+        blocks
+    }
+
     /// Each form as it would be answered had the document been applied to
     /// `stack`, and how much it would write. Nothing is written.
     pub async fn preview<E>(&self, stack: &Stack, env: &E) -> Result<Preview, Failed>
@@ -235,12 +276,14 @@ impl Document {
     {
         let (transaction, report) = self.stage(stack.transaction(), env).await?;
         let pending = preview::Staged::new(transaction, stack);
+        let before = self.stands(stack, env).await;
         let mut blocks = self.ask(&pending, env).await;
         for form in (0..self.forms.len()).filter(|form| !self.asks(*form)) {
             let did = &report.forms[form].did;
             (_, blocks[form].results) = report::rows(&self.forms[form], did);
         }
         Ok(Preview {
+            before,
             blocks,
             commits: report::commits(&report),
         })
@@ -291,7 +334,7 @@ impl Document {
             if stack.head() != self.head {
                 self = Document::check(stack, &self.text, env).await?;
             }
-            let before = self.ask(stack, env).await;
+            let before = self.stands(stack, env).await;
             let retractions = Retractions::new();
             let (mut transaction, mut report) = self.stage(stack.transaction(), env).await?;
             if let Some((_, sent)) = report::sent(&report).find(|(this, sent)| forbids(this, sent))
@@ -328,7 +371,7 @@ impl Document {
         if branch.head() != self.head {
             return Err(Failed::Moved);
         }
-        let before = self.ask(branch, env).await;
+        let before = self.stands(branch, env).await;
         let retractions = Retractions::new();
         let (transaction, mut report) = self.stage(branch.transaction(), env).await?;
         if let Some((_, sent)) = report::sent(&report).next() {
@@ -407,7 +450,12 @@ impl Document {
             let (was, is) = report::rows(&self.forms[form], did);
             // A document that moved nothing wrote what was there already.
             let kept = self.head.as_ref() == Some(&revision);
-            before[form].results = if kept { is.clone() } else { was };
+            // What was retracted is told by the commit, which knows.
+            if kept {
+                before[form].results = is.clone();
+            } else if !did.iter().any(|did| matches!(did, Did::Asserted(_))) || !was.is_empty() {
+                before[form].results = was;
+            }
             after[form].results = is;
         }
         // The document is on the branch: what cannot be read now is not

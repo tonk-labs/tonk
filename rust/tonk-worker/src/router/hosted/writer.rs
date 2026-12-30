@@ -308,7 +308,7 @@ impl SpaceWriter {
     /// `lock` (waiting for the write before it), `reopen`, `pull`, `eval`,
     /// `push` and `landed`, each when it ran.
     ///
-    /// An `/evaluate` that runs a [key command](super::propose::KEY_COMMANDS)
+    /// An `/evaluate` that runs a [key command](super::propose::key_commands)
     /// is refused before it commits (`403` `KEY_COMMAND_NOT_CONFIRMED`):
     /// only [`Self::apply`] runs one, once the person confirmed it.
     pub async fn write(&self, mut request: Request<Body>) -> Response<Body> {
@@ -465,7 +465,7 @@ impl SpaceWriter {
     ///
     /// A document that runs a command is not held (its effects are not in
     /// the preview, and a revision-checked write refuses commands), unless
-    /// the command is a [key command](super::propose::KEY_COMMANDS) and
+    /// the command is a [key command](super::propose::key_commands) and
     /// the document does nothing else: the person confirms that command
     /// and its spelled-out inputs. Beside other changes, a key command is
     /// refused (`KEY_COMMAND_NOT_ALONE`).
@@ -496,17 +496,11 @@ impl SpaceWriter {
             return failure(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "NOTHING_TO_PROPOSE",
-                "this document writes nothing, so there is nothing to confirm: only a \
-                 `concept!:` head (with `!`) or a command writes",
+                "this document writes nothing, so there is nothing to confirm: only an \
+                 `assert`, `retract`, a definition or a command writes",
             );
         }
-        let runs_a_command = evaluation["matches_after"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|block| block["results"].as_array())
-            .flatten()
-            .any(|result| result["transient"].as_bool().unwrap_or(false));
+        let runs_a_command = !super::propose::sends(&evaluation).is_empty();
         if runs_a_command {
             let Some(key) = super::propose::key_command(&evaluation) else {
                 return failure(
@@ -516,26 +510,32 @@ impl SpaceWriter {
                      cannot be confirmed first: write it without confirm",
                 );
             };
-            // The command must be the document's one expression: no query
-            // beside it can bind its inputs to other values by the time
-            // the person answers, and no write beside it can come along.
-            let alone = matches!(
-                evaluation["matches_after"].as_array().map(Vec::as_slice),
-                Some([block]) if block["results"].as_array().is_some_and(|results| results.len() == 1)
-            );
+            let alone = super::propose::sends_alone(&evaluation);
             if !alone {
                 return failure(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "KEY_COMMAND_NOT_ALONE",
                     &format!(
                         "this document runs {}, which the person confirms on its own: send it \
-                         alone, and the other changes in a write of their own",
+                         alone and written out, and the other changes in a write of their own",
+                        key.name
+                    ),
+                );
+            }
+            // The card names this space alone.
+            let space = self.space().to_string();
+            if key.space().is_some_and(|named| named != space) {
+                return failure(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "KEY_COMMAND_ELSEWHERE",
+                    &format!(
+                        "this document runs {} for another space: send it to that space",
                         key.name
                     ),
                 );
             }
             // Notation and the named MCP tool use the same connection-bound share card.
-            if key.name == "tonk/invite" {
+            if key.invites() {
                 return json_answer(serde_json::json!({"request_passlink":true}));
             }
         }

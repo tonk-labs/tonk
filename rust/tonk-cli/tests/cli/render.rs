@@ -138,3 +138,26 @@ async fn it_outlines_a_page_with_a_route_for_each_record() -> Result<()> {
     }
     Ok(())
 }
+
+#[dialog_common::test]
+async fn it_renders_and_outlines_the_same_path() -> Result<()> {
+    let test = people().await?;
+    test.eval_inline(
+        r#"
+(concept :app/card :the app.people/card :as entity)
+(concept :card-view/ui :the app.people.card.view/ui :as {:html any})
+(view/html (?site :card-view/ui ?view)
+  (?site :site/entity ?person :in :session)
+  (?view = [:tonk-display {:model :app.people/person :entity ?person}]))
+(assert (id:card :route/path "/people/{entity}" :route/concept :app.people/card))
+"#,
+    )
+    .await?;
+    let target = "/people/person:ann";
+    let html = render::render_target(&test.site, target).await?;
+    assert!(html.contains("<h2>Ann</h2>"), "{html}");
+    let tree = render::outline_target(&test.site, target).await?;
+    assert_eq!(tree.route, target);
+    assert_eq!(tree.children[0].entity.as_deref(), Some("person:ann"));
+    Ok(())
+}

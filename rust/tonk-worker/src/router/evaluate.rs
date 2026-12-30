@@ -415,12 +415,12 @@ async fn evaluate_on_branch<'a>(
     // for a writer, nor make one wait.
     if !(query.transact && document.writes()) {
         let revision = session.handle().revision();
-        let matches_before = document.ask(stack, env).await;
+        let mut matches_before = document.ask(stack, env).await;
         let mut matches_after = matches_before.clone();
         let mut commits = Commits::default();
         if query.preview && !query.transact {
             let would = document.preview(stack, env).await.map_err(refused)?;
-            (matches_after, commits) = (would.blocks, would.commits);
+            (matches_before, matches_after, commits) = (would.before, would.blocks, would.commits);
         }
         let response = EvaluateResponse {
             revision_before: revision.clone(),

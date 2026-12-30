@@ -303,7 +303,8 @@ Provisioning from the account provider by subject is a proposed change.
 (concept :tonk/rename-repository :the xyz.tonk/rename-repository :as {:subject entity :name text})
 ```
 
-This is the content branch declaration. The profile uses `:space` in place of\n`:subject`. A content rule binds `:subject` to `?this` so the name lands on the space entity
+This is the content branch declaration. The profile uses `:space` in place of
+`:subject`. A content rule binds `:subject` to `?this` so the name lands on the space entity
 directly. `name` is cardinality-one, so it overwrites in place.
 
 The editable source of truth is `tonk/repository` on the space's own content
