@@ -765,6 +765,62 @@ async fn it_tells_the_commands_of_a_document_apart() {
     assert_eq!(titles.count(), 0);
 }
 
+/// A library's facts and commands are the same read with one check as with
+/// two, in the order written, but for its descriptions, which the second of
+/// two checks is not told of; and a document with something wrong is refused
+/// alike.
+#[dialog_common::test]
+async fn it_reads_a_library_with_one_check_as_with_two() {
+    let (env, peer) = test_session_with_peer().await;
+    let repo = test_repo(&env, &peer).await;
+    let empty = repo.branch("empty").open().perform(&env).await.unwrap();
+    let todo = format!("{TODO}\n(assert (todo:1 :todo/add! {{:title \"Müsli\"}}))");
+    let after = format!("{todo} (assert (todo:2 :todo/title \"Tea\"))\n");
+    let mut sent = Vec::new();
+    for text in [
+        library(tonk_library::SPACE).await,
+        library(tonk_library::PROFILE).await,
+        todo.clone(),
+        after,
+    ] {
+        let twice = Document::check(&empty, &text, &env).await.unwrap();
+        let twice = twice.says(&empty, &env).await.unwrap();
+        let once = Document::read(&empty, &text, &env).await.unwrap();
+        assert_eq!(once.commands, twice.commands);
+        let facts = |says: &crate::Says| {
+            let facts = says.facts.iter();
+            let facts = facts.map(|fact| format!("{} {} {:?}", fact.of, fact.the, fact.is));
+            facts.collect::<BTreeSet<_>>()
+        };
+        let (once_facts, twice) = (facts(&once), facts(&twice));
+        assert!(twice.is_subset(&once_facts));
+        let more: Vec<_> = once_facts.difference(&twice).collect();
+        let described = |fact: &&&String| fact.contains(" syntax.meta/description ");
+        assert_eq!(
+            more.iter().filter(described).count(),
+            more.len(),
+            "{more:?}"
+        );
+        if text.contains("the library ships") {
+            let route = "A route the library ships applies where no route claims its path.";
+            assert!(more.iter().any(|fact| fact.contains(route)), "{more:?}");
+        }
+        sent.push((crate::apart(&text).1.len(), once.commands.len()));
+    }
+    assert_eq!(sent[2..], [(1, 1), (1, 1)]);
+    assert!(sent[0].0 > 1 && sent[0].0 == sent[0].1, "{sent:?}");
+
+    for wrong in [
+        todo.replace(":todo/add! {:title \"Müsli\"}", ":todo/add! {:title 1}"),
+        format!("{todo}\n(assert (todo:2 :todo/title 1))"),
+    ] {
+        let told = Document::check(&empty, &wrong, &env).await;
+        let told = told.err().expect("it is wrong").to_string();
+        let read = Document::read(&empty, &wrong, &env).await;
+        assert_eq!(read.err().expect("it is wrong").to_string(), told);
+    }
+}
+
 const LIST: &str = r#"(concept :todo-view/ui :the app.todo.view/ui :as {:html any})
 (view/html (?this :todo-view/ui ?view)
   (?this :todo/title ?title)

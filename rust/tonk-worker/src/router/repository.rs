@@ -6811,9 +6811,7 @@ async fn says_over(
 ) -> Result<Says, RepositoryError> {
     let failed = |error: &dyn std::fmt::Display| RepositoryError::Internal(error.to_string());
     let started = web_time::Instant::now();
-    let document = Document::check(branch, text, &tonk.operator).await;
-    let document = document.map_err(|error| failed(&error))?;
-    let says = document.says(branch, &tonk.operator).await;
+    let says = Document::read(branch, text, &tonk.operator).await;
     log!(
         "library: read {} bytes of notation in {}ms",
         text.len(),

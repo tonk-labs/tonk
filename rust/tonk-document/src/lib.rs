@@ -25,8 +25,8 @@ use dialog_notation::apply::{Did, DocumentReport, Stage, stage};
 use dialog_notation::live::{Live, Reader};
 use dialog_notation::store::Read;
 use dialog_notation::{
-    Analyzer, Checked, Step, StoredRules, Syntax, Written, answer, check_on, check_trees,
-    not_in_force, parse_document,
+    Analyzer, Checked, Point, Segment, Step, StoredRules, Syntax, Written, answer, check_on,
+    check_trees, not_in_force, parse_document,
 };
 use dialog_query::concept::descriptor::ConceptStatement;
 use dialog_repository::{
@@ -141,6 +141,62 @@ pub fn misread(text: &str) -> Vec<Said> {
     diagnostics
         .map(|diagnostic| report::said(text, &parsed.written, diagnostic))
         .collect()
+}
+
+/// `text` with each form blanked that only sends commands, so that the rest
+/// stands where it stood, and those forms.
+fn apart(text: &str) -> (String, Vec<Syntax>) {
+    let parsed = parse_document(text);
+    let mut rest = String::with_capacity(text.len());
+    let mut sends = Vec::new();
+    let starts = std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1));
+    let starts: Vec<usize> = starts.collect();
+    let offset = |point: Point| {
+        let line = *starts.get(point.line as usize)?;
+        let mut columns = text[line..].char_indices().map(|(at, _)| line + at);
+        let past = (point.column as usize == text[line..].chars().count()).then_some(text.len());
+        columns.nth(point.column as usize).or(past)
+    };
+    let mut taken = 0;
+    for (at, form) in parsed.trees.iter().enumerate() {
+        if !sends_only(form) {
+            continue;
+        }
+        let span = parsed.written.span(&[Segment::Item(at)]);
+        let span = span.and_then(|span| Some((offset(span.start)?, offset(span.end)?)));
+        // A form that has no place is left for the whole to be checked with.
+        let Some((start, end)) = span else {
+            continue;
+        };
+        rest.push_str(&text[taken..start]);
+        rest.extend(text[start..end].chars().map(|char| match char {
+            '\n' => '\n',
+            _ => ' ',
+        }));
+        taken = end;
+        sends.push(form.clone());
+    }
+    rest.push_str(&text[taken..]);
+    (rest, sends)
+}
+
+/// Whether `form` sends commands and writes nothing: each relation it asserts
+/// ends in `!`.
+fn sends_only(form: &Syntax) -> bool {
+    let (Some("assert"), Syntax::Application(_, asserted)) = (form.applies(), form) else {
+        return false;
+    };
+    let command = |relation: &Syntax| {
+        let relation = relation.to_string();
+        relation.starts_with(':') && relation.ends_with('!')
+    };
+    let sends = |fact: &Syntax| match fact {
+        Syntax::Application(_, said) => {
+            !said.items.is_empty() && said.items.iter().step_by(2).all(command)
+        }
+        _ => false,
+    };
+    !asserted.items.is_empty() && asserted.items.iter().all(sends)
 }
 
 /// What a document says: what it writes, and what it sends.
@@ -450,6 +506,42 @@ impl Document {
         let landed = (batch.await?.publish().perform(env).await?, None);
         report.told(retractions.take());
         Ok(self.committed(branch, before, landed, report, env).await)
+    }
+
+    /// [`says`](Self::says) of `text`, read off `store`, checked once and not
+    /// twice where its commands are forms of their own, as a library's are:
+    /// the rest is checked without them, and they are checked by what it
+    /// declares.
+    pub async fn read<E>(store: &Branch, text: &str, env: &E) -> Result<Says, Failed>
+    where
+        E: Reader + StackEnv,
+    {
+        let (rest, sends) = apart(text);
+        if sends.is_empty() {
+            return Document::check(store, text, env)
+                .await?
+                .says(store, env)
+                .await;
+        }
+        // What is refused of either is told of the whole text.
+        if let Ok(rest) = Document::check(store, &rest, env).await {
+            let mut analyzer = rest.analyzer.clone();
+            analyzer.applied(&rest.checked);
+            let sent = check_trees(&analyzer, store, sends, env).await;
+            let sent = sent.map_err(|error| Failed::Branch(error.to_string()))?;
+            let commands = sent.steps().iter().map(|step| match step {
+                Step::Issue(command) => Some(command.clone()),
+                _ => None,
+            });
+            let commands: Option<Vec<_>> = commands.collect();
+            if let (None, Some(commands)) = (sent.refusals().next(), commands) {
+                let mut says = rest.says(store, env).await?;
+                says.commands.extend(commands);
+                return Ok(says);
+            }
+        }
+        let whole = Document::check(store, text, env).await?;
+        whole.says(store, env).await
     }
 
     /// What it says, whatever another branch holds already: read off a
