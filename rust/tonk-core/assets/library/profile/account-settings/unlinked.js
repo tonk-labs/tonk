@@ -1,1 +1,1 @@
-(self) => !self.linked() && document.querySelector('[data-account-link]')?.dataset.state === 'empty'
+(self) => !self.linked() && document.querySelector('[data-account-link]') !== null

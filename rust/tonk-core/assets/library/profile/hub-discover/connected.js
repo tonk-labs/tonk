@@ -2,7 +2,6 @@
   self.setupEndpoint();
   self.styled();
   self.agents();
-  self.watchList();
   self.list();
   if (self.__wired) return;
   self.__wired = true;
@@ -34,7 +33,6 @@
       if (event.target.closest('[data-start-create]')) self.querySelector('space-create[data-inline]')?.open();
       return;
     }
-    if (event.target?.closest?.('[data-spaces-retry]')) { self.listRetry(); return; }
     if (event.target?.closest?.('[data-hub-undo]')) { self.undo(); return; }
 
   });

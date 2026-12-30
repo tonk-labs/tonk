@@ -996,3 +996,62 @@ async fn it_finds_an_issue_a_table_and_a_notebook_by_name() {
         assert!(names::declares(&stack, &relation, &env).await.unwrap());
     }
 }
+
+/// The hub's page with the facts of `said`, as it is sent to a browser.
+async fn hub(text: &str, said: &[&str]) -> String {
+    let (stack, env) = holding(text).await;
+    let site = r#"(assert (site:1 :site/path "/settings" :in :session))"#;
+    for fact in [&[site], said].concat() {
+        run(&stack, fact, &env).await.expect("the fact lands");
+    }
+    let shown = Shown {
+        model: "xyz.tonk/hub".into(),
+        view: "ui".into(),
+        entity: Some("site:1".into()),
+    };
+    let mut drawing = Drawing::new(stack, &shown).unwrap();
+    let drawn = drawing.step(&env).await.unwrap().expect("a frame");
+    assert_eq!(drawn.state, State::Ready, "{said:?}");
+    serde_json::to_string(&drawn).unwrap()
+}
+
+/// The hub is one page of many facts. A fact that is missing takes its own
+/// part away and no other.
+#[dialog_common::test]
+async fn it_draws_the_hub_without_any_one_part() {
+    let text = library(tonk_library::PROFILE).await;
+    let facts = [
+        (
+            r#"(assert (did:key:zSpace :space/subject did:key:zSpace :space/name "One"))"#,
+            "space-card",
+        ),
+        (
+            r#"(assert (state:link :link/account did:key:zAccount :in :session))"#,
+            "data-account-linked",
+        ),
+        (
+            r#"(assert (state:linking :account/linking true :in :session))"#,
+            "account-linking-notice",
+        ),
+        (
+            r#"(assert (did:key:zAccount :account/registered-at 1 :account/customer-email "a@tonk.test" :account/provider-address "https://tonk.test"))"#,
+            "account-email-notice",
+        ),
+    ];
+    let all: Vec<_> = facts.iter().map(|(fact, _)| *fact).collect();
+    let whole = hub(&text, &all).await;
+    for (_, mark) in facts {
+        assert!(whole.contains(mark), "{mark}");
+    }
+    for (missing, (_, gone)) in facts.iter().enumerate() {
+        let mut rest = all.clone();
+        rest.remove(missing);
+        let page = hub(&text, &rest).await;
+        assert!(page.contains("data-space-create-open"), "{gone}");
+        for (_, mark) in &facts {
+            assert_eq!(page.contains(mark), mark != gone, "{mark} without {gone}");
+        }
+    }
+    let none = hub(&text, &[]).await;
+    assert!(none.contains("No spaces yet."));
+}

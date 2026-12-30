@@ -1756,33 +1756,20 @@ fn it_unfolds_a_hub_row_and_opens_its_space_separately() {
     }
 }
 
-/// While the spaces list loads, placeholder rows hold its place past
-/// 400ms and Tonk's line says `loading`; when the service worker cannot
-/// be reached before any row shows, the sheet says so with `try again`.
+/// The spaces list comes with the page, so it is never shown loading: a list
+/// without a space says so.
 #[dialog_common::test]
-fn it_shows_loading_rows_and_a_didnt_load_sheet_for_the_spaces_list() {
+fn it_says_when_there_are_no_spaces() {
     for contract in [
-        "<ul slot=\"loading\" class=\"hub-wait\" aria-hidden=\"true\">",
-        "<div class=\"hub-skel\"><i></i><i></i></div>",
-        ".hub-wait { list-style:none; margin:0; padding:0; animation:hub-wait-in 400ms step-end; }",
-        "<div slot=\"offline\" class=\"hub-empty hub-failed\"><p>Your spaces didn’t load. Check your connection and try again.</p><button class=\"hub-btn hub-btn--main\" type=\"button\" data-spaces-retry>try again</button></div>",
-        "tonk-display:has(.space-card) > .hub-failed { display:none; }",
-        "count.textContent = list === 'loading' ? 'loading' : list === 'ready' ? '0' : '';",
-        "button.disabled = list === 'loading';",
-        "if (event.target?.closest?.('[data-spaces-retry]')) { self.listRetry(); return; }",
+        "<div class=\"hub-empty\"><p>No spaces yet.</p></div>",
+        "[data-spaces-list]:has(.space-card) > .hub-empty { display:none; }",
+        "sheet.querySelector('hub-collection')?.count?.();",
     ] {
         assert!(
             PROFILE.contains(contract),
             "the spaces sheet must carry `{contract}`",
         );
     }
-    assert_eq!(
-        PROFILE
-            .matches("<li class=\"hub-wait-row\"><div class=\"hub-skel\">")
-            .count(),
-        5,
-        "five placeholder rows",
-    );
 }
 
 /// A rename or a removal in the hub leaves a receipt in the spaces line,

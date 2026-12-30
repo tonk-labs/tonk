@@ -58,7 +58,6 @@
 (assert (tonk:element/hub-discover :element/method {"agents-revoke" "@include ./profile/hub-discover/agents-revoke.js"}))
 (assert (tonk:element/hub-discover :element/method {"agents-watch" "@include ./profile/hub-discover/agents-watch.js"}))
 (assert (tonk:element/hub-discover :element/method {"list" "@include ./profile/hub-discover/list.js"}))
-(assert (tonk:element/hub-discover :element/method {"list-retry" "@include ./profile/hub-discover/list-retry.js"}))
 (assert (tonk:element/hub-discover :element/method {"receipt" "@include ./profile/hub-discover/receipt.js"}))
 (assert (tonk:element/hub-discover :element/method {"note" "@include ./profile/hub-discover/note.js"}))
 (assert (tonk:element/hub-discover :element/method {"fail" "@include ./profile/hub-discover/fail.js"}))
@@ -69,7 +68,6 @@
 (assert (tonk:element/hub-discover :element/method {"start-help" "@include ./profile/hub-discover/start-help.js"}))
 (assert (tonk:element/hub-discover :element/method {"setup-endpoint" "@include ./profile/hub-discover/setup-endpoint.js"}))
 (assert (tonk:element/hub-discover :element/method {"copy-start-prompt" "@include ./profile/hub-discover/copy-start-prompt.js"}))
-(assert (tonk:element/hub-discover :element/method {"watch-list" "@include ./profile/hub-discover/watch-list.js"}))
 (assert (tonk:element/hub-discover :element/method {"styled" "@include ./profile/hub-discover/styled.js"}))
 (assert (tonk:element/hub-discover :element/method {"connected" "@include ./profile/hub-discover/connected.js"}))
 

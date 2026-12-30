@@ -23,13 +23,7 @@
 ; YAML 359, `directory`.
 (concept :space-view/directory :the xyz.tonk.space.view/directory :as {:html any})
 
-; Without a space there is no view, and `hub-discover` shows the display's own
-; "No spaces yet.".
-(concept :space-view/some :the xyz.tonk.space.view/some :as boolean)
-(rule (deduce (tonk:space :space-view/some true)) (_ :tonk/space _))
-
 (view/html (tonk:space :space-view/directory ?view)
-  (tonk:space :space-view/some true)
   (?this :tonk/space {:subject ?subject :opened (option ?opened) :owner (option ?owner) :presence (option ?presence) :name (option ?name) :sync (option ?sync) :provider (option ?provider) :founded-at (option ?founded-at)})
   (?this :space-view/pinned (option ?pinned))
   (?view = [:hub-collection {:class "hub-rows"
@@ -440,8 +434,53 @@
 ; YAML 3913, `ui`.
 (concept :hub-view/ui :the xyz.tonk.hub.view/ui :as {:html any})
 
+; What the hub shows beside its own words, each a list that may be empty.
+(concept :hub-account/label :the xyz.tonk.hub.account/label :as {:html any})
+(concept :hub-account/names :the xyz.tonk.hub.account/names :as {:html any})
+(concept :hub-account/status :the xyz.tonk.hub.account/status :as {:html any})
+(concept :hub-account/linking :the xyz.tonk.hub.account/linking :as {:html any})
+
+(view/html (tonk:account :hub-account/names ?view)
+  (_ :account/link {:account ?account})
+  (?account :account-name-view/directory {:html ?name})
+  (?view = [:span ... (distinct ?name)]))
+
+(view/html (tonk:account :hub-account/label ?view)
+  (?link :account/link _)
+  (tonk:account :hub-account/names {:html ?names})
+  (?view = [:span {:data-account-link ""}
+             ?names
+             ... (distinct [:span {:data-account-linked "" :data-of ?link :hidden true}])]))
+
+(view/html (tonk:account :hub-account/status ?view)
+  (?account :account/status ?status)
+  (?view = [:div {:data-notices ""}
+             ... (distinct [:aside {:class "account-email-notice"
+                                    :data-account-status ?status
+                                    :data-of ?account
+                                    :aria-label "account activation"}
+                             [:span "Check your email to finish setting up this account."]
+                             [:resend-activation
+                               [:button {:type "button" :data-resend-activation ""} "resend activation email"]
+                               [:span {:class "resend-status" :data-resend-status "" :role "status"}]]])]))
+
+(view/html (tonk:account :hub-account/linking ?view)
+  (?link :account/linking _ :in :session)
+  (?view = [:div {:data-notices "linking"}
+             ... (distinct [:aside {:class "account-linking-notice"
+                                    :role "status"
+                                    :aria-label "account sync"
+                                    :data-account-linking ""
+                                    :data-of ?link}
+                             [:span {:class "tonk-pulse" :aria-hidden "true"}] " "
+                             [:span "Bringing your spaces from your account…"]])]))
+
 (view/html (?this :hub-view/ui ?view)
   (?this :tonk/hub _)
+  (tonk:space :space-view/directory {:html ?spaces})
+  (tonk:account :hub-account/label {:html ?label})
+  (tonk:account :hub-account/status {:html ?status})
+  (tonk:account :hub-account/linking {:html ?linking})
   (?view = [:div {:class "hub-page tonk-hub" :style "visibility:hidden" :data-styling ""}
              [:tab-title {:text "Tonk"}]
              [:hub-bar {:class "hub-top"}
@@ -456,16 +495,15 @@
                     :aria-expanded "false"
                     :aria-controls "account-sheet"}
                  [:span {:data-account-label ""}
-                   [:tonk-display {:model :xyz.tonk.account/link :view "label" :data-account-link ""}
-                     [:span {:slot "empty"} "add an account"]]]
+                   ?label
+                   [:span {:data-account-none ""} "add an account"]]
                  [:svg {:class "hub-ic" :viewBox "0 0 16 16" :aria-hidden "true"}
                    [:path {:d "M4 6l4 4 4-4" :fill "none" :stroke "currentColor" :stroke-width "1.5"
                            :stroke-linecap "round" :stroke-linejoin "round"}]]]]
              [:main
                [:h1 {:class "hub-sr"} "your spaces and account"]
-               [:tonk-display {:model :xyz.tonk.account/status :view "notice"}]
-               [:tonk-display {:model :xyz.tonk.account/linking :view "notice"}
-                 [:span {:slot "empty"}]]
+               ?status
+               ?linking
                [:hub-discover {:data-spaces-view "" :collection "spaces"}
                  [:section {:class "hub-sheet"}
                    [:button {:type "button"
@@ -694,18 +732,9 @@
                      [:p {:role "status"}]
                      [:div {:class "hub-ask-acts"}
                        [:button {:type "button" :class "hub-btn"} "done"]]]
-                   [:tonk-display {:model :xyz.tonk/space}
-                     [:ul {:slot "loading" :class "hub-wait" :aria-hidden "true"}
-                       [:li {:class "hub-wait-row"} [:div {:class "hub-skel"} [:i] [:i]]]
-                       [:li {:class "hub-wait-row"} [:div {:class "hub-skel"} [:i] [:i]]]
-                       [:li {:class "hub-wait-row"} [:div {:class "hub-skel"} [:i] [:i]]]
-                       [:li {:class "hub-wait-row"} [:div {:class "hub-skel"} [:i] [:i]]]
-                       [:li {:class "hub-wait-row"} [:div {:class "hub-skel"} [:i] [:i]]]]
-                     [:div {:slot "empty" :class "hub-empty"} [:p "No spaces yet."]]
-                     [:div {:slot "offline" :class "hub-empty hub-failed"}
-                       [:p "Your spaces didn’t load. Check your connection and try again."]
-                       [:button {:class "hub-btn hub-btn--main" :type "button" :data-spaces-retry ""}
-                         "try again"]]]]]
+                   [:div {:data-spaces-list ""}
+                     ?spaces
+                     [:div {:class "hub-empty"} [:p "No spaces yet."]]]]]
                [:section {:class "settings chrome" :data-settings-view ""}
                  [:a {:class "settings-back" :href "/" :data-return-spaces ""} "‹ back to spaces"]
                  [:h1 {:class "settings-title"} "account settings"]
@@ -1357,18 +1386,6 @@
                    "There’s nothing at this address. Check the link, or ask whoever sent it."]
                  [:div {:class "fabb-actions"} [:a {:href "/"} "your spaces"]]]]]))
 
-; YAML 5628, `notice`.
-(concept :account-linking-view/notice :the xyz.tonk.account.linking.view/notice :as {:html any})
-
-(view/html (?this :account-linking-view/notice ?view)
-  (?this :account/linking _ :in :session)
-  (?view = [:aside {:class "account-linking-notice"
-                    :role "status"
-                    :aria-label "account sync"
-                    :data-account-linking ""}
-             [:span {:class "tonk-pulse" :aria-hidden "true"}] " "
-             [:span "Bringing your spaces from your account…"]]))
-
 ; YAML 5654, `label`.
 (concept :account-link-view/label :the xyz.tonk.account.link.view/label :as {:html any})
 
@@ -1378,19 +1395,6 @@
              [:span {:data-account-linked "" :hidden true}]
              [:tonk-display {:model :xyz.tonk.account/name :entity ?account :view "directory"}
                [:span {:slot "no-entity"}]]]))
-
-; YAML 5771, `notice`.
-(concept :account-status-view/notice :the xyz.tonk.account.status.view/notice :as {:html any})
-
-(view/html (?this :account-status-view/notice ?view)
-  (?this :account/status ?status)
-  (?view = [:aside {:class "account-email-notice"
-                    :data-account-status ?status
-                    :aria-label "account activation"}
-             [:span "Check your email to finish setting up this account."]
-             [:resend-activation
-               [:button {:type "button" :data-resend-activation ""} "resend activation email"]
-               [:span {:class "resend-status" :data-resend-status "" :role "status"}]]]))
 
 ; YAML 8350, `settings`.
 (concept :ceremony-status-view/settings :the xyz.tonk.ceremony.status.view/settings :as {:html any})
