@@ -89,8 +89,8 @@ mod when_evaluating_a_document {
     /// A command that nothing in the space acts on is accepted and does
     /// nothing, so the answer names it.
     #[dialog_common::test]
-    async fn it_says_which_commands_nothing_acted_on() -> anyhow::Result<()> {
-        let test = common::TestSite::new().await?;
+    async fn it_says_which_commands_nothing_acted_on() -> Result<()> {
+        let test = TestSite::new().await?;
         let declared = r#"(concept :light/on :the app.light/on :as boolean)
 (concept :light/switch :the app.light/switch :as {:lamp entity})
 (concept :light/break :the app.light/break :as {:lamp entity})

@@ -376,7 +376,7 @@ async fn unheard<E: Reader>(
         let rules = AttributeQueryAll::new(
             Term::from(on.clone()),
             Term::var("of"),
-            Term::from(Value::Entity(read)),
+            Term::Constant(Value::Entity(read)),
             Term::var("cause"),
         );
         if stack.read(rules, &[], env).await?.rows.is_empty() {

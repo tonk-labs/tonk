@@ -717,7 +717,7 @@ fn facts(row: &Row) -> Option<(String, Vec<(String, Syntax)>)> {
         return None;
     }
     let mut facts = Vec::new();
-    for pair in said.items.chunks_exact(2) {
+    for pair in said.items.as_chunks::<2>().0 {
         let relation = pair[0].to_string();
         match &pair[1] {
             // Where it is kept.
