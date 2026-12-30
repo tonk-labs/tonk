@@ -1233,9 +1233,9 @@
        assets so the service worker can fetch and seed it at repository
        creation, instead of embedding it at compile time; editing
        core.clj updates the library without rebuilding the wasm. The
-       whole directory is copied, not a list of files: a library
-       document can `!include` a file beside it, and the worker fetches
-       that file from the same served `/library/` directory. -->
+       whole directory is copied, not a list of files, and then
+       scripts/whole-library.sh puts what a document includes in it,
+       so that the worker fetches one file for a library. -->
         <link
             data-trunk
             rel="copy-dir"
