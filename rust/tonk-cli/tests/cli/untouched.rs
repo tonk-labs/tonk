@@ -57,6 +57,7 @@ async fn account(fixture: &AccountFixture) -> Result<Branch> {
 async fn it_leaves_a_space_and_an_account_of_an_earlier_release(
     env: AccessServiceAddress,
 ) -> Result<()> {
+    let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
     let remote = format!("{}/", env.access_service_url.trim_end_matches('/'));
     let fixture = AccountFixture::with_account_remote(&remote).await?;
     fixture.activate_with(&env).await?;

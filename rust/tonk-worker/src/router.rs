@@ -219,6 +219,9 @@ mod diagnostics;
 
 mod trial;
 
+#[cfg(test)]
+mod released;
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod untouched;
 

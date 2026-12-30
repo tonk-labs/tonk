@@ -179,6 +179,7 @@ async fn started_again(state: &AppState) -> Result<AppState, crate::TonkWorkerEr
 
 #[dialog_common::test]
 async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
+    let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
     let (state, service, key, _) = founder().await;
     // Not pushed yet: a worker that syncs has something to push.
     write(&state, &key, "Oats").await.unwrap();
@@ -252,6 +253,7 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
 #[cfg(feature = "native-host")]
 #[dialog_common::test]
 async fn the_agent_peer_leaves_a_space_and_a_profile_of_an_earlier_release() {
+    let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
     use super::LocalPeer;
     use serde_json::json;
 

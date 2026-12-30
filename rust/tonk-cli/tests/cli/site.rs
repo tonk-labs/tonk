@@ -1633,6 +1633,7 @@ mod when_reopening_a_site {
 /// is only where it was asked for.
 #[dialog_common::test]
 async fn it_moves_a_space_of_an_earlier_release_when_it_is_opened() -> anyhow::Result<()> {
+    let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
     let test = crate::common::TestSite::new().await?;
     test.eval_inline("(assert (id:x :repo/name \"Kept\"))")
         .await?;
@@ -1686,9 +1687,13 @@ fn stored(at: &std::path::Path) -> std::io::Result<Vec<(std::path::PathBuf, Vec<
 /// profile as it was.
 #[dialog_common::test]
 async fn it_leaves_a_site_of_an_earlier_release_as_it_is() -> anyhow::Result<()> {
+    let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
     use tonk_cli::site::TonkSite;
 
     let test = crate::common::TestSite::new().await?;
+    // A profile that is opened again is looked at for something to convert,
+    // and the device keeps that there was nothing.
+    TonkSite::open_with(&test.site.root, test.config.clone()).await?;
     let session = test.site.branch().await?;
     let earlier = session.handle().rekey_storage(0);
     earlier.perform(&test.site.operator).await?;

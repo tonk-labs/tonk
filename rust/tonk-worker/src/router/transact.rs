@@ -807,6 +807,7 @@ pub(crate) mod tests {
     /// not asked for that, which leaves the space as it was.
     #[dialog_common::test]
     async fn a_command_to_a_space_of_an_earlier_release_waits_for_its_move() {
+        let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
         let state = test_state().await;
         let space = space_of_an_earlier_release(&state).await;
         let key = space.to_string();

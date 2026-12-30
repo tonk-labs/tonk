@@ -163,7 +163,7 @@ impl dialog_reactor::Libraries for Shipped {
 
     fn converts(&self, subject: &Did) -> bool {
         let asked = std::env::var_os(dialog_reactor::trial::CONVERT);
-        dialog_reactor::trial::asked(asked.as_deref()) || CONVERTING.lock().contains(subject)
+        dialog_reactor::trial::converts(asked.as_deref()) || CONVERTING.lock().contains(subject)
     }
 }
 

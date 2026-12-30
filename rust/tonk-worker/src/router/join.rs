@@ -4544,6 +4544,7 @@ mod earlier_release_tests {
     /// asked.
     #[dialog_common::test]
     async fn it_takes_in_a_space_that_waits_to_be_converted_as_it_is() {
+        let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
         let state = test_state().await;
         let space = space_of_an_earlier_release(&state).await;
         let tonk = state.read().await;
@@ -4580,6 +4581,7 @@ mod earlier_release_tests {
     /// others wrote meanwhile isn't merged into it.
     #[dialog_common::test]
     async fn it_asks_the_remote_and_merges_nothing_into_a_space_that_waits() {
+        let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
         let state = test_state().await;
         let space = space_of_an_earlier_release(&state).await;
         let tonk = state.read().await;

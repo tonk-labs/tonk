@@ -482,6 +482,30 @@ describe("exact fetch routing", () => {
     assert.equal((await api.response()).status, 503);
   });
 
+  test("a trial that found an earlier Tonk's profile says so, and not that it failed", async () => {
+    const { self } = withGlobals();
+    const mod = await loadWith({
+      buildId: "published-build",
+      wasmHash: "dev",
+      assetPaths: ["/"],
+      exports: ["workerHealth", "TRIAL_REFUSAL"],
+    });
+    const rust = readFileSync(join(HERE, "..", "..", "dialog-reactor", "src", "trial.rs"), "utf8");
+    assert.ok(rust.includes(mod.TRIAL_REFUSAL), "the worker's refusal is told by its words");
+    const shown = async (error) => {
+      mod.workerHealth.state = "failed";
+      mod.workerHealth.error = error;
+      const visit = fetchEvent({ method: "GET", mode: "navigate", url: "https://tonk.test/" }, "top-level");
+      self.onfetch(visit.event);
+      return (await visit.response()).text();
+    };
+    const trial = await shown(`Failed to initialize the worker: an earlier tonk wrote this, and ${mod.TRIAL_REFUSAL}`);
+    assert.match(trial, /This is a trial version of Tonk/);
+    assert.match(trial, /Nothing was changed/);
+    assert.doesNotMatch(trial, /failed to start/);
+    assert.match(await shown("broken wasm"), /Tonk failed to start/);
+  });
+
   test("delegates live edge routes instead of turning them into retained-cache 503s", async () => {
     const { self } = withGlobals({
       fetchImpl: async () => new Response(new Uint8Array([0])),

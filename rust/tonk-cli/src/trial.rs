@@ -28,7 +28,7 @@ pub async fn converting<F: Future>(work: F) -> F::Output {
 /// Why nothing an earlier release wrote may be moved, unless it was asked for.
 fn refusal() -> Option<String> {
     let set = crate::invocation::var_os(trial::CONVERT);
-    let asked = trial::asked(set.as_deref()) || ALLOWED.try_with(|_| ()).is_ok();
+    let asked = trial::converts(set.as_deref()) || ALLOWED.try_with(|_| ()).is_ok();
     (!asked).then(trial::refusal)
 }
 
