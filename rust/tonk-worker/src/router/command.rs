@@ -727,6 +727,7 @@ pub fn command_providers() -> CommandProviders {
     use Surface::{Both, Profile, Space};
     CommandProviders::new()
         .command::<tonk_schema::command::CreateSpace>(Profile)
+        .command::<tonk_schema::command::PrepareSpace>(Profile)
         // A space may request an invite FOR ITSELF: the space view's
         // blank-canvas share (and the seeded `tonk:invite` descriptor)
         // dispatches on the space's own branch, and the refusal flow
@@ -1567,6 +1568,33 @@ pub(crate) mod tests {
                 branch: "main".into(),
                 client: None,
             }
+        }
+
+        /// Preparing for a space makes none and saves nothing in the profile.
+        /// One asked for meanwhile is made all the same.
+        #[dialog_common::test]
+        async fn it_prepares_for_a_space_and_writes_nothing() {
+            async fn saved(state: &AppState) -> String {
+                let tonk = state.read().await;
+                let profile = tonk.reactor.profile_repository();
+                let branch = profile.branch(&tonk.active_branch);
+                let branch = branch.acquire(&tonk.operator).await.unwrap();
+                format!("{:?}", branch.handle().revision())
+            }
+            let state = test_state().await;
+            let before = saved(&state).await;
+            let record = json!({ "at": 1 });
+            let sent = sends(":space/prepare", record.clone());
+            invoke_commands(&state, origin("did:key:zSomeSpace"), sent).await;
+            from_hub(&state, ":space/prepare", record.clone()).await;
+            assert_eq!(saved(&state).await, before);
+            assert!(space_subjects(&state).await.is_empty());
+
+            let prepare = from_hub(&state, ":space/prepare", record);
+            let create = from_hub(&state, ":space/create", json!({ "name": "Garden" }));
+            futures_util::join!(prepare, create);
+            assert_eq!(space_subjects(&state).await.len(), 1);
+            assert_ne!(saved(&state).await, before);
         }
 
         #[dialog_common::test]

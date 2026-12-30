@@ -760,7 +760,8 @@ mod tests {
             .await
             .expect("profile main acquires");
         let in_flight: Vec<tonk_schema::SpaceReplicating> = main
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::SpaceReplicating> {
                 this: Term::var("this"),
@@ -1552,7 +1553,7 @@ mod tests {
             None,
             None,
             axum::http::HeaderMap::new(),
-            axum::body::Bytes::from_static(b"(select (_ :replica/subject ?space))"),
+            axum::body::Bytes::from_static(b"(concept :replica/subject :the dialog.replica/subject :as entity)\n(select (?replica :replica/subject ?space))"),
         )
         .await;
         assert!(

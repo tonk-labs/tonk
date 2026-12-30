@@ -1588,6 +1588,10 @@ pub mod tests {
     /// overlay credential).
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     async fn mint_invite_for(app: &Router, repo: &str, subject: &str) -> MintedInvite {
+        let invite =
+            "(concept :tonk/invite :the xyz.tonk/invite :as {:space (option entity) :time float})";
+        let (status, answer) = evaluate(app, repo, "", invite).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
         // As a page sends it: the worker makes the keypair and the delegation.
         let record = serde_json::json!({ "space": subject, "time": 1.0 });
         let body = tonk_schema::command::request(":tonk/invite", record);
@@ -1704,12 +1708,17 @@ pub mod tests {
             "local-only space starts without a credential link",
         );
 
+        let declared = "(concept :tonk/enable-sync :the xyz.tonk/enable-sync \
+            :as {:space entity :time float :remote (option text) \
+                 :share (option boolean)})";
+        let (status, answer) = evaluate(&app, "profile:tonk", "", declared).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+
         let command = tonk_schema::command::request(
             ":tonk/enable-sync",
             serde_json::json!({
                 "space": subject,
                 "remote": "https://sync.example.test/ucan/",
-                "revocation": "https://relay.example.test/revocations",
                 "share": true,
                 "time": 1.0,
             }),
@@ -2663,7 +2672,7 @@ pub mod tests {
     /// The relations of a person, each a concept of its own.
     const PERSON: &str = "(concept :person/name :the io.gozala.person/name :as text)
 (concept :person/age :the io.gozala.person/age :as integer)
-(concept :person/nick :the io.gozala.person/nick* :as text)";
+(concept :person/nick :the io.gozala.person/nick :as text)";
 
     /// Post `body` to `/evaluate`, asking for what `query` says.
     async fn evaluate(

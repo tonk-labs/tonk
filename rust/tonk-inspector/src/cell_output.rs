@@ -138,7 +138,8 @@ fn render_block(block: &QueryMatchBlock, with: &str) -> String {
 /// re-reading it would find nothing.
 fn render_card(result: &QueryResult, with: &str) -> String {
     let row = Row::read(&result.text).filter(|row| row.record && !result.transient);
-    let Some((row, this)) = row.and_then(|row| Some((row.clone(), row.this?))) else {
+    let card = row.and_then(|row| Some((row.this.clone()?, row)));
+    let Some(((this, row), relation)) = card.zip(result.relation.as_deref()) else {
         return format!(
             "<div class=\"nb-card nb-card--notation\">{}</div>",
             notation(&result.text)
@@ -156,7 +157,7 @@ fn render_card(result: &QueryResult, with: &str) -> String {
            <div class=\"nb-card__title\">{named}<span class=\"nb-card__entity\">{this}</span></div>\
            <tonk-display entity=\"{this}\" model=\"{}\" with=\"{}\"></tonk-display>\
          </div>",
-        esc(row.relation.trim_end_matches('*')),
+        esc(relation),
         esc(with),
         named = named.unwrap_or_default(),
         this = esc(&this),
@@ -182,6 +183,7 @@ mod tests {
     fn result(text: &str) -> QueryResult {
         QueryResult {
             text: text.to_owned(),
+            relation: None,
             transient: false,
         }
     }
@@ -258,10 +260,12 @@ mod tests {
     /// context resolution reads an element's own `with`.
     #[dialog_common::test]
     fn it_hands_a_concept_to_a_display() {
-        let html = render_card(&result(r#"(id:alice :person/card* {:name "Alice"})"#), WITH);
+        let mut alice = result(r#"(id:alice :person/card* {:name "Alice"})"#);
+        alice.relation = Some("app.crm.person/card".into());
+        let html = render_card(&alice, WITH);
         assert!(html.contains("<tonk-display"), "{html}");
         assert!(html.contains("entity=\"id:alice\""), "{html}");
-        assert!(html.contains("model=\"person/card\""), "{html}");
+        assert!(html.contains("model=\"app.crm.person/card\""), "{html}");
         assert!(html.contains("with=\"main@id:repo\""), "{html}");
         // Among many results each says which it is, with its name.
         assert!(html.contains("nb-card__name\">Alice<"), "{html}");
@@ -275,6 +279,8 @@ mod tests {
         for text in [
             "(id:alice :person/name \"A & B </script>\")",
             "(concept :person/name :the app.person/name :as text)",
+            // No relation came with it, and its name is none.
+            "(id:alice :person/card {:name \"</script>\"})",
         ] {
             let html = render_card(&result(text), WITH);
             assert!(!html.contains("<tonk-display"), "{html}");

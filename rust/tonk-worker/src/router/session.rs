@@ -1437,7 +1437,7 @@ mod tests {
             .await
             .expect("the home route stamps a concept")
         };
-        assert_eq!(home, "tonk:hub", "the profile's `/` is the Hub");
+        assert_eq!(home, "xyz.tonk/hub:", "the profile's `/` is the Hub");
         assert_ne!(
             concept, home,
             "/notebook on a profile must match the notebook index route, not the Hub"
@@ -1447,7 +1447,7 @@ mod tests {
             "/notebook on a profile must not fall through to not-found"
         );
         assert_eq!(
-            concept, "tonk:notebook/index-route",
+            concept, "xyz.tonk.notebook/index-route:",
             "/notebook on a profile mounts the notebook index's pinned model"
         );
 

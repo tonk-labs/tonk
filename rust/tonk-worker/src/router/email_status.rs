@@ -574,7 +574,14 @@ mod wire_tests {
 
     #[dialog_common::test]
     async fn it_answers_the_form_on_the_branch_it_asked_from() {
-        let (app, _state, _lsp) = api_router_with_state(test_state().await);
+        let (app, state, _lsp) = api_router_with_state(test_state().await);
+        {
+            let tonk = state.read().await;
+            let main = tonk.reactor.profile_repository().branch("main");
+            let declared =
+                "(concept :tonk/check-email :the xyz.tonk/check-email :as {:email text})";
+            crate::router::evaluate::write_on(&tonk, main, declared.into()).await;
+        }
         let address = "nobody-has-this@example.com";
         post(
             &app,

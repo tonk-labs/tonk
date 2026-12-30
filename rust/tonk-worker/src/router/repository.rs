@@ -6576,9 +6576,7 @@ async fn says_over(
 ) -> Result<Says, RepositoryError> {
     let failed = |error: &dyn std::fmt::Display| RepositoryError::Internal(error.to_string());
     let started = web_time::Instant::now();
-    let document = Document::check(branch, text, &tonk.operator).await;
-    let document = document.map_err(|error| failed(&error))?;
-    let says = document.says(branch, &tonk.operator).await;
+    let says = Document::read(branch, text, &tonk.operator).await;
     log!(
         "library: read {} bytes of notation in {}ms",
         text.len(),
@@ -6622,18 +6620,33 @@ async fn space_library(tonk: &TonkState) -> Result<dialog_repository::Branch, Re
 
 /// What a space's `library` says, [read](says) once and kept while this worker
 /// runs: it is the same for every space, and reading it is most of the time it
-/// takes to make one. Only the last library read is kept.
+/// takes to make one. Whoever asks while it is being read waits for that
+/// reading.
 async fn space_says(tonk: &TonkState, library: &str) -> Result<Says, RepositoryError> {
-    static READ: std::sync::Mutex<Option<(String, Says)>> = std::sync::Mutex::new(None);
-    let kept = || READ.lock().unwrap_or_else(|held| held.into_inner());
+    static READ: tokio::sync::Mutex<Option<(String, Says)>> = tokio::sync::Mutex::const_new(None);
     let version = library::version(library);
-    let read = kept().as_ref().filter(|(of, _)| *of == version).cloned();
-    if let Some((_, says)) = read {
-        return Ok(says);
+    let mut kept = READ.lock().await;
+    if let Some((of, says)) = &*kept
+        && *of == version
+    {
+        return Ok(says.clone());
     }
     let says = says(tonk, library).await?;
-    *kept() = Some((version, says.clone()));
+    *kept = Some((version, says.clone()));
     Ok(says)
+}
+
+/// Run `space/prepare`: read what a space starts with, before one is made.
+#[dialog_capability::provider]
+impl dialog_capability::Provider<tonk_schema::command::PrepareSpace> for crate::router::CommandEnv {
+    async fn execute(&self, _command: tonk_schema::command::PrepareSpace) -> Outcome {
+        let failed =
+            |error: RepositoryError| Failure::new(format!("couldn't read the library: {error}"));
+        let library = shipped(library::SPACE).await.map_err(failed)?;
+        let tonk = self.state().read().await;
+        space_says(&tonk, &library).await.map_err(failed)?;
+        Done::nothing()
+    }
 }
 
 /// What installing `library`, fetched from `source`, writes. A component is
@@ -6644,8 +6657,11 @@ async fn install_claims_for(
     source: &str,
     library: &str,
 ) -> Result<Says, RepositoryError> {
-    if !library::is_component_url(source) {
+    if source == library::SPACE {
         return space_says(tonk, library).await;
+    }
+    if !library::is_component_url(source) {
+        return says(tonk, library).await;
     }
     says_over(tonk, &space_library(tonk).await?, library).await
 }
@@ -9828,7 +9844,8 @@ mod tests {
             .unwrap();
         let entity: dialog_corpus::Entity = tonk_schema::Replica::SELF_STATE_HERE.parse().unwrap();
         let rows: Vec<tonk_schema::ProfileIdentity> = session
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::ProfileIdentity> {
                 this: Term::from(entity),
@@ -10433,7 +10450,8 @@ mod tests {
 
         let entity: dialog_corpus::Entity = tonk_schema::Replica::SELF_STATE_HERE.parse().unwrap();
         let rows: Vec<tonk_schema::ProfileIdentity> = session
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::ProfileIdentity> {
                 this: Term::from(entity),
@@ -10722,7 +10740,8 @@ mod tests {
             .await
             .expect("profile main opens");
         let rows: Vec<ShareBlocked> = main
-            .handle()
+            .state
+            .stack()
             .query()
             .select(dialog_query::Query::<ShareBlocked> {
                 this: Term::var("this"),
@@ -10754,7 +10773,8 @@ mod tests {
             .await
             .expect("content branch opens");
         let rows: Vec<ShareBlocked> = branch
-            .handle()
+            .state
+            .stack()
             .query()
             .select(dialog_query::Query::<ShareBlocked> {
                 this: Term::var("this"),

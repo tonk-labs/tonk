@@ -24,6 +24,7 @@ fn of(model: &str, entity: Option<&str>) -> Ask {
         model: model.into(),
         view: Some("ui".into()),
         entity: entity.map(|entity| entity.parse().expect("an entity")),
+        why: true,
     }
 }
 
@@ -221,6 +222,37 @@ async fn it_says_what_an_entity_that_is_not_drawn_lacks() {
     assert_eq!(again.lacks.len(), 1, "and again once it is drawn no more");
 }
 
+/// What is not drawn is read again once the branch or a layer beside it moved,
+/// and not each time the page's worker looks: opening any view makes it look.
+#[dialog_common::test]
+async fn it_reads_what_is_not_drawn_again_only_where_something_moved() {
+    for ask in [
+        of("app.todo/card", Some("todo:1")),
+        of("app.todo/none", None),
+    ] {
+        let (stack, env) = holding(DETAIL).await;
+        let mut view = View::new(stack.clone(), ask);
+        view.step(false, &env).await.expect("it steps");
+        view.undrawn(&env).await.expect("it says");
+        let read = view.read.clone();
+        assert!(read.is_some());
+        view.step(false, &env).await.expect("it steps");
+        view.undrawn(&env).await.expect("it says");
+        assert_eq!(view.read, read);
+
+        for text in [
+            "(assert (todo:2 :todo/note \"tall\"))",
+            "(assert (todo:2 :todo/open true :in :session))",
+        ] {
+            run(&stack, text, &env).await.expect("it lands");
+            let before = view.read.clone();
+            view.step(false, &env).await.expect("it steps");
+            view.undrawn(&env).await.expect("it says");
+            assert_ne!(view.read, before, "{text}");
+        }
+    }
+}
+
 /// What another release or a peer stored under the attribute of a concept
 /// that says something else.
 #[dialog_common::test]
@@ -253,6 +285,20 @@ async fn it_says_what_a_stored_value_is_not() {
         ],
     );
     assert_eq!(said, misfit);
+}
+
+/// Many views of a page are empty by design, and say nothing of it.
+#[dialog_common::test]
+async fn it_reads_no_reason_for_a_page_that_shows_none() {
+    let (stack, env) = holding(DETAIL).await;
+    let quiet = Ask {
+        why: false,
+        ..of("app.todo/card", Some("todo:3"))
+    };
+    let mut view = View::new(stack, quiet);
+    view.step(false, &env).await.expect("it steps");
+    assert_eq!(undrawn(&mut view, &env).await, None);
+    assert_eq!(view.read, None);
 }
 
 /// Text that is no entity a document can write, and is put in none.
@@ -518,6 +564,7 @@ async fn it_draws_each_view_of_the_library() {
                 entity: entity.filter(|_| view != "directory"),
                 model: model.clone(),
                 view: Some(view.clone()),
+                why: true,
             };
             let mut kept = View::new(stack.clone(), ask);
             let frame = kept.step(false, &env).await.expect("it steps");
@@ -662,4 +709,33 @@ async fn it_takes_an_event_that_waited_by_what_it_posts() {
     run(&stack, gone, &env).await.expect("it lands");
     ops(next.step(false, &env).await.expect("it steps"));
     assert!(waited(&next, &field).is_err());
+}
+
+/// `/item` lists what the space has of a concept nobody drew a directory of.
+#[dialog_common::test]
+async fn it_lists_a_concept_that_has_no_directory() {
+    let (stack, env) = holding(TODO).await;
+    let ask = Ask {
+        view: None,
+        ..of("app.todo/title", None)
+    };
+    let mut view = View::new(stack.clone(), ask);
+    let listed = |ops: &Ops| {
+        let said = serde_json::to_string(&ops.ops).unwrap();
+        said.matches("\"tonk-display\"").count()
+    };
+    let drawn = ops(view.step(false, &env).await.expect("it steps"));
+    assert!(drawn.default);
+    let before = listed(&drawn);
+    run(&stack, r#"(assert (todo:9 :todo/title "Rye"))"#, &env)
+        .await
+        .expect("it lands");
+    let more = ops(view.step(false, &env).await.expect("it steps"));
+    assert_eq!((before, listed(&more), more.default), (0, 1, false));
+
+    let own = r#"(concept :title-view/directory :the app.todo.title.view/directory :as {:html any})
+(view/html (page:titles :title-view/directory ?view) (?view = [:p "All"]))"#;
+    run(&stack, own, &env).await.expect("it lands");
+    let drawn = ops(view.step(true, &env).await.expect("it steps"));
+    assert_eq!((texts(&drawn), drawn.default), (vec!["All".into()], false));
 }

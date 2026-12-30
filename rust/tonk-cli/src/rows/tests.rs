@@ -12,6 +12,7 @@ use tonk_worker_api::Row;
 fn block(label: &str, rows: &[&str]) -> Match {
     let row = |row: &&str| Row {
         text: row.to_string(),
+        relation: None,
         transient: false,
         sends: Vec::new(),
     };

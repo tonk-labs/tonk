@@ -553,9 +553,10 @@ impl BranchState {
 }
 
 /// Whether `entity` is a layer: what dialog says in `session:` of the stack
-/// itself, the commands it can perform and the layers it made. That is of
-/// this process and no session fact.
+/// itself, the commands it can perform, the layers it made and the branch
+/// `memory:` is. That is of this process and no session fact.
 pub(crate) fn is_own(entity: &Entity) -> bool {
     let name = entity.as_str();
-    name.starts_with("session:") || name.starts_with("channel:")
+    let layers = ["session:", "channel:", "memory:"];
+    layers.iter().any(|layer| name.starts_with(layer))
 }

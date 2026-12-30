@@ -86,6 +86,10 @@ pub struct QueryMatchBlock {
 pub struct QueryResult {
     /// The row as notation: `(todo:1 :todo/title "Milk")`.
     pub text: String,
+    /// The relation it is stored under, `app.todo/title`, which a view is
+    /// asked for by: `text` says a name.
+    #[serde(default)]
+    pub relation: Option<String>,
     /// A command: in the response but never written to the branch, so it
     /// cannot be re-read from the store and has to be drawn from `text`.
     #[serde(default)]
@@ -108,6 +112,7 @@ mod tests {
             label: "todo/add!".into(),
             results: vec![api::Row {
                 text: "(:todo/add! {:n 1})".into(),
+                relation: Some("app.todo/add".into()),
                 transient: true,
                 sends: Vec::new(),
             }],

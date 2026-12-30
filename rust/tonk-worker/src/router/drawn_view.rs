@@ -59,6 +59,9 @@ pub struct ViewRequest {
     /// The entity it is drawn of.
     #[serde(default)]
     pub entity: Option<String>,
+    /// Whether the page would show why nothing is drawn of the entity.
+    #[serde(default)]
+    pub why: bool,
     /// The operations the page can apply (`dialog_html::wire::VERSION`).
     pub wire: u32,
 }
@@ -231,6 +234,7 @@ pub async fn view(
         entity: entity.map_err(|error| {
             TonkWorkerError::Router(format!("the entity does not read: {error}"))
         })?,
+        why: request.why,
     };
     let target = QueryTarget::of(&state, path).await;
     // An answer that never ends would keep a worker that is to be replaced.
@@ -632,7 +636,8 @@ mod tests {
 
         async fn view(&self, entity: &str) -> Page {
             let ask = json!({
-                "model": "app.todo/title", "view": "ui", "entity": entity, "wire": VERSION,
+                "model": "app.todo/title", "view": "ui", "entity": entity, "why": true,
+                "wire": VERSION,
             });
             let at = format!("{}/view", self.at);
             let answer = self.post(&at, ask.to_string(), None).await;

@@ -653,6 +653,14 @@ pub fn set_default_view(host: &Element, facts: &Facts) {
     }
 }
 
+/// Whether the embedder put something of its own in `host` to show in `state`.
+#[cfg(target_arch = "wasm32")]
+pub fn has_slot(host: &Element, state: State) -> bool {
+    let slot = format!(":scope > [slot=\"{}\"]", state.as_str());
+    host.query_selector(&slot)
+        .is_ok_and(|child| child.is_some())
+}
+
 /// Project the host's `slot="…"` children manually (no shadow root):
 /// show the child whose `slot` equals `current`'s `data-state` value,
 /// hide every other slot child. Returns whether a child matching

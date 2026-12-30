@@ -95,6 +95,10 @@
 ;   :remote - The server the space syncs with, where it isn't the account's.
 (concept :space/create :the xyz.tonk.space/create :as {:name text :open (option text) :description (option text) :copy-from (option entity) :template (option text) :seed (option text) :remote (option text)})
 
+; Read what a new space starts with, because one is about to be made. It writes nothing.
+;   :at - When the form for a space opened.
+(concept :space/prepare :the xyz.tonk.space/prepare :as {:at natural})
+
 ; How `space/create` went: "created" or "failed". A session fact on the command's own entity.
 (concept :space-creation/status :the xyz.tonk.space-creation/status :as text)
 
@@ -777,6 +781,10 @@
 
 ; The repository location token, picked off the site entity.
 (concept :site/repo :the xyz.tonk.site/repo :as text)
+
+; The target entity from the path, picked off the site entity. A notebook
+; that a person installs on a profile reads it.
+(concept :site/entity :the xyz.tonk.site/entity :as entity)
 
 ; The /inspector page — a query inspector over the profile DB.
 (concept :inspector/route :the xyz.tonk.inspector/route :as {:path text :repo text :branch text :profile-branch (option text)})
