@@ -6834,7 +6834,7 @@ async fn space_library(tonk: &TonkState) -> Result<dialog_repository::Branch, Re
     if branch.revision().is_some() {
         return Ok(branch);
     }
-    let says = says(tonk, &library).await?;
+    let says = space_says(tonk, &library).await?;
     let written = branch
         .transaction()
         .assert(Stored(says.facts))
@@ -6855,6 +6855,22 @@ async fn space_library(tonk: &TonkState) -> Result<dialog_repository::Branch, Re
     }
 }
 
+/// What a space's `library` says, [read](says) once and kept while this worker
+/// runs: it is the same for every space, and reading it is most of the time it
+/// takes to make one. Only the last library read is kept.
+async fn space_says(tonk: &TonkState, library: &str) -> Result<Says, RepositoryError> {
+    static READ: std::sync::Mutex<Option<(String, Says)>> = std::sync::Mutex::new(None);
+    let kept = || READ.lock().unwrap_or_else(|held| held.into_inner());
+    let version = library::version(library);
+    let read = kept().as_ref().filter(|(of, _)| *of == version).cloned();
+    if let Some((_, says)) = read {
+        return Ok(says);
+    }
+    let says = says(tonk, library).await?;
+    *kept() = Some((version, says.clone()));
+    Ok(says)
+}
+
 /// What installing `library`, fetched from `source`, writes. A component is
 /// read after the space's library, whose definitions it relies on, and what
 /// that says too is the space's: taking the component back leaves it.
@@ -6864,7 +6880,7 @@ async fn install_claims_for(
     library: &str,
 ) -> Result<Says, RepositoryError> {
     if !library::is_component_url(source) {
-        return says(tonk, library).await;
+        return space_says(tonk, library).await;
     }
     says_over(tonk, &space_library(tonk).await?, library).await
 }
