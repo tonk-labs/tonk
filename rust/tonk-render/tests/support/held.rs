@@ -42,6 +42,12 @@ async fn run<E: Reader + StackEnv>(stack: &Stack, text: &str, env: &E) {
 }
 
 impl<E: Reader + StackEnv> Held<E> {
+    pub fn primary(&self) -> &Stack {
+        self.stack(None).unwrap()
+    }
+    pub async fn visit(&self, path: &str) -> Result<tonk_render::Visit<'_, Self, E>, RenderError> {
+        tonk_render::Visit::new(self, self.primary(), &self.env, path).await
+    }
     fn stack(&self, place: Option<&str>) -> Result<&Stack, RenderError> {
         let stack = self.places.get(&place.map(String::from));
         stack.ok_or_else(|| RenderError::Elsewhere(place.unwrap_or("the page").into()))

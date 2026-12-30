@@ -254,3 +254,50 @@ async fn it_keeps_a_display_that_is_not_drawn_in_the_outline() {
     let root = outline(&host, &RenderRoute::parse("app/missing").unwrap()).await;
     assert!(matches!(root, Err(RenderError::NoConcept(_))));
 }
+
+#[dialog_common::test]
+async fn it_visits_a_path_without_changing_the_branch_or_the_next_visit() {
+    let text = r#"
+(concept :route/path :the xyz.tonk.route/path :as text)
+(concept :route/concept :the xyz.tonk.route/concept :as entity)
+(concept :site/entity :the xyz.tonk.site/entity :as entity)
+(concept :site/path :the xyz.tonk.site/path :as text)
+(concept :site/anchor :the xyz.tonk.site/anchor :as text)
+(concept :note/title :the demo.note/title :as text)
+(concept :page/note :the demo.page/note :as entity)
+(rule (deduce (?site :page/note ?note)) (?site :site/entity ?note :in :session))
+(concept :note-view/ui :the demo.page.note.view/ui :as {:html any})
+(view/html (?site :note-view/ui [:p ?title " / " ?anchor])
+  (?site :page/note ?note)
+  (?site :site/anchor ?anchor :in :session)
+  (?note :note/title ?title))
+(assert (site:render :site/entity id:note/one :in :session))
+(assert (id:index :route/path "/index" :route/concept :demo.page/note))
+(assert (id:fallback :route/path "/notes/{*rest}" :route/concept :demo.page/missing))
+(assert (id:notes :route/path "/notes/{entity}" :route/concept :demo.page/note))
+(assert (id:note/one :note/title "One"))
+(assert (id:note/two :note/title "Two"))
+"#;
+    let host = holding(&[(None, text)]).await;
+    let stack = host.primary();
+    let before = stack.primary().revision();
+    let index = host.visit("/index").await.unwrap();
+    assert_eq!(index.render().await.unwrap(), "");
+    let path = "/notes/id%3Anote%2Fone?show=true#here";
+    let visit = host.visit(path).await.unwrap();
+    assert_eq!(visit.render().await.unwrap(), "<p>One / here</p>");
+    assert_eq!(visit.outline().await.unwrap().route, path);
+    let next = host.visit("/notes/id:note%2Ftwo").await.unwrap();
+    assert_eq!(next.render().await.unwrap(), "<p>Two / </p>");
+    assert_eq!(visit.render().await.unwrap(), "<p>One / here</p>");
+    assert!(
+        host.rows(None, "(select (?s :site/path ?path :in :session))")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(before, stack.primary().revision());
+    assert!(
+        matches!(host.visit("/absent").await, Err(RenderError::NoRoute(path)) if path == "/absent")
+    );
+}
