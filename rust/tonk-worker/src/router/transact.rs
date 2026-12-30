@@ -192,7 +192,17 @@ async fn send(
         // nor anything a commit should make: `:tonk/load` reaches one of a tab
         // that opens `/space/{branch}@{did}`, or a space not yet here.
         let session = match repository.branch(&path.branch).acquire(env).await {
-            Ok(session) if session.handle().revision().is_some() => Some(session),
+            Ok(session) if session.handle().revision().is_some() => {
+                // The library that declares the command comes with the move of
+                // a space an earlier release wrote. So a command waits for it,
+                // tries one that failed again, and is answered why it waits,
+                // each as a commit is.
+                session.state.retry_migration();
+                super::query::migrate_while_opening(&tonk_state, repository.branch(&path.branch))
+                    .await
+                    .map_err(reactor_to_error)?;
+                Some(session)
+            }
             Ok(_) => None,
             Err(error) if is_absence(&error) => None,
             Err(error) => return Err(reactor_to_error(error)),
@@ -641,7 +651,7 @@ pub(super) fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
 /// providers over it after answering. Natively, against a real space,
 /// so the chain is dialog's and not a mirror of the request.
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
+pub(crate) mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use serde_json::{Value as Json, json};
@@ -754,5 +764,81 @@ mod tests {
         let (before, after) = head(&answer);
         assert_ne!(before, after);
         assert_eq!(heard(), []);
+    }
+
+    /// A space on this device that holds a field as 0.5 stored it, in a branch
+    /// laid out as 0.5 did.
+    pub(crate) async fn space_of_an_earlier_release(state: &AppState) -> dialog_varsig::Did {
+        use dialog_corpus::{Changes, Entity, Statement as _};
+        use dialog_credentials::ed25519::Ed25519Signer;
+        use dialog_query::the;
+        use dialog_varsig::Principal as _;
+
+        let space = Ed25519Signer::generate().await.unwrap().did();
+        let key = space.to_string();
+        let tonk = state.read().await;
+        crate::router::join::mount_replica_with_configuration(&tonk, &space, Default::default())
+            .await
+            .expect("the replica mounts");
+
+        let branch = tonk.reactor.repository(&key).branch("main");
+        let branch = branch.acquire(&tonk.operator).await.unwrap();
+        let branch = branch.handle().clone();
+        let entity = |of: &str| of.parse::<Entity>().unwrap();
+        let field = entity("the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy");
+        let mut facts = Changes::new();
+        let id = the!("db.attribute/id").of(field.clone());
+        id.is("xyz.late.plant/name".to_owned()).assert(&mut facts);
+        let kind = the!("db.attribute/as").of(field.clone());
+        kind.is(entity("text:")).assert(&mut facts);
+        let pick = the!("db.attribute/pick").of(field);
+        pick.is(entity("last:")).assert(&mut facts);
+        let written = branch.transaction().assert(facts).commit();
+        let written = written.perform(&tonk.operator).await.unwrap();
+        written.publish().perform(&tonk.operator).await.unwrap();
+        let earlier = branch.rekey_storage(0).perform(&tonk.operator).await;
+        earlier.expect("the branch is laid out the earlier way");
+        space
+    }
+
+    /// The first thing a page sends of a space 0.5 wrote is `:tonk/load`, and
+    /// the library that declares it comes with the move. The command is
+    /// answered when the space is moved, and told why where its person has
+    /// not asked for that, which leaves the space as it was.
+    #[dialog_common::test]
+    async fn a_command_to_a_space_of_an_earlier_release_waits_for_its_move() {
+        let state = test_state().await;
+        let space = space_of_an_earlier_release(&state).await;
+        let key = space.to_string();
+        let pending = async || {
+            let tonk = state.read().await;
+            let branch = tonk.reactor.repository(&key).branch("main");
+            branch.migration_pending(&tonk.operator).await.unwrap()
+        };
+        let at = format!("{key}/branch/main");
+        let load = || {
+            json!({ "invoke": {
+                "command": ":tonk/load", "record": { "path": "/" }, "this": "site:one"
+            } })
+        };
+
+        let (status, answer) = transact(&state, &at, load()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert!(answer.contains("EARLIER_RELEASE"), "{answer}");
+        assert!(pending().await, "the space is as it was");
+        // One that writes is told so as well: it may never be converted, and
+        // what was typed must not wait here for that.
+        let kept = || claim("durable", "xyz.tonk.test/control-name");
+        let (status, answer) = transact(&state, &at, kept()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert!(answer.contains("EARLIER_RELEASE"), "{answer}");
+        assert!(pending().await, "nothing was written");
+
+        crate::router::library::convert(&space);
+        let (status, answer) = transact(&state, &at, load()).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(!pending().await, "the space is moved");
+        let (status, answer) = transact(&state, &at, kept()).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
     }
 }

@@ -1241,6 +1241,8 @@
                              :model :xyz.tonk/repository
                              :view "title"}
                [:tab-title {:slot "no-entity" :hidden true :text "Untitled — Tonk"}]
+               [:span {:slot "waiting" :hidden true}]
+               [:span {:slot "upgrading" :hidden true}]
                [:div {:slot "no-model" :hidden true :class "space-unknown"}
                  [:tonk-display {:with [?profile-branch "@profile:tonk"]
                                  :entity ?space-repo

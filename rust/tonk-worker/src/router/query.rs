@@ -283,6 +283,10 @@ pub(super) async fn move_when_reached(
             Ok(()) => None,
         };
         let Some(waits) = waits else {
+            if let (Ok(()), Some(_), QueryTarget::Space { repo, .. }) = (&moved, told, target) {
+                let tonk = state.read().await;
+                super::session::stamp_waiting_sites(&tonk, repo).await;
+            }
             return moved;
         };
         if told != Some(waits) {
@@ -859,7 +863,11 @@ mod tests {
             "a branch the earlier release laid out needs migrating"
         );
 
-        let _ = migrate_while_opening(&tonk, branch).await;
+        // Asked for, as a trial build moves nothing by itself.
+        crate::router::library::convert(handle.of());
+        migrate_while_opening(&tonk, branch)
+            .await
+            .expect("the first read moves it");
         assert!(
             !branch
                 .migration_pending(&tonk.operator)

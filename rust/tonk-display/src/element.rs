@@ -20,6 +20,7 @@ use tonk_common::diagnostics::{self, names};
 use tonk_host::consumer::{self as host_consumer, Subscription};
 use tonk_host::error::{ErrorDetail, ErrorKind};
 use tonk_host::install_depth_annotator;
+use tonk_host::waits;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{CustomEvent, CustomEventInit, Element, HtmlElement, window};
@@ -751,24 +752,27 @@ fn on_notice(host: &Element, state: &Shared, payload: JsValue, _opts: JsValue) {
     let control = Reflect::get(&payload, &"control".into()).ok();
     match control.and_then(|control| control.as_string()).as_deref() {
         Some("upgrading") => state::set_upgrading(host),
-        Some("waits-for-connection") => wait(host, state, &state::NO_SERVER),
-        Some("waits-for-access") => wait(host, state, &state::NO_ACCESS),
-        Some("earlier-release") => wait(host, state, &state::EARLIER_RELEASE),
         Some("pending") if state.borrow().page.is_none() => {
             let model = host.get_attribute("model").unwrap_or_default();
             let missing = notation_format::missing_concept(model.trim_start_matches(':'));
             state::set_absence(host, State::NoModel, "Model not found", &missing);
         }
-        _ => {}
+        control => {
+            if let Some(waits) = control.and_then(waits::of) {
+                wait(host, state, waits);
+            }
+        }
     }
 }
 
 /// Say what the space waits for, and offer what a person can do about it.
-fn wait(host: &Element, state: &Shared, waits: &state::Waits) {
+fn wait(host: &Element, state: &Shared, waits: &waits::Waits) {
     let Some(callout) = state::set_waiting(host, waits) else {
         return;
     };
-    for &(label, choice) in waits.choices {
+    let may_move = waits::may_move();
+    let choices = waits.choices.iter();
+    for &(label, choice) in choices.filter(|(_, choice)| choice.is_none() || may_move) {
         let (host, state) = (host.clone(), state.clone());
         let pressed = Closure::once_into_js(move || {
             let Some(choice) = choice else {
@@ -1922,9 +1926,9 @@ mod tests {
         call(&display, "notice", &js(&waits), &json!({}));
         assert_eq!(state_of(&display), "waiting");
         let says = display.text_content().unwrap_or_default();
-        assert!(says.contains(state::NO_SERVER.title), "{says}");
-        assert!(says.contains(state::NO_SERVER.message), "{says}");
-        assert!(!says.contains(state::ALONE), "{says}");
+        assert!(says.contains(waits::NO_SERVER.title), "{says}");
+        assert!(says.contains(waits::NO_SERVER.message), "{says}");
+        assert!(!says.contains(waits::ALONE), "{says}");
         assert_eq!(host.asked.length(), 1);
 
         let button = display.query_selector("button").unwrap().unwrap();
@@ -1937,6 +1941,9 @@ mod tests {
     /// and leaves it to the person to go on without the server.
     #[dialog_common::test]
     async fn it_lets_a_person_move_a_space_without_its_server() {
+        // Tonk's own page, whatever page another test here was in.
+        let window = web_sys::window().unwrap();
+        Reflect::delete_property(&window, &"tonk".into()).unwrap();
         let host = Host::new();
         let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
         let display = host.display(markup).await;
@@ -1960,13 +1967,13 @@ mod tests {
         call(&display, "notice", &js(&waits), &json!({}));
         assert_eq!(state_of(&display), "waiting");
         let says = display.text_content().unwrap_or_default();
-        assert!(says.contains(state::NO_ACCESS.message), "{says}");
+        assert!(says.contains(waits::NO_ACCESS.message), "{says}");
         assert_eq!(chosen.length(), 0);
 
         let buttons = display.query_selector_all("button").unwrap();
         assert_eq!(buttons.length(), 2);
         let alone: HtmlElement = buttons.item(1).unwrap().unchecked_into();
-        assert_eq!(alone.text_content().as_deref(), Some(state::ALONE));
+        assert_eq!(alone.text_content().as_deref(), Some(waits::ALONE));
         alone.click();
         settle().await;
         assert_eq!(chosen.get(0), "alone");
@@ -1975,12 +1982,40 @@ mod tests {
         let held = json!({ "control": "earlier-release" });
         call(&display, "notice", &js(&held), &json!({}));
         let says = display.text_content().unwrap_or_default();
-        assert!(says.contains(state::EARLIER_RELEASE.message), "{says}");
+        assert!(says.contains(waits::EARLIER_RELEASE.message), "{says}");
         assert_eq!(chosen.length(), 1);
         let button = display.query_selector("button").unwrap().unwrap();
         button.unchecked_into::<HtmlElement>().click();
         settle().await;
         assert_eq!(chosen.get(1), "convert");
+    }
+
+    /// A page of a space can't choose a move, so what waits there says why
+    /// and offers only what works.
+    #[dialog_common::test]
+    async fn it_offers_no_move_in_a_page_of_a_space() {
+        let host = Host::new();
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
+        let display = host.display(markup).await;
+        let window = web_sys::window().unwrap();
+        let before = Reflect::get(&window, &"tonk".into()).unwrap();
+        let mut offered = Vec::new();
+        for with in ["main@did:key:zSpace", "main@profile:tonk"] {
+            let page = json!({ "context": { "origin": "https://tonk.example", "with": with } });
+            Reflect::set(&window, &"tonk".into(), &js(&page)).unwrap();
+            for control in ["earlier-release", "waits-for-access"] {
+                call(
+                    &display,
+                    "notice",
+                    &js(&json!({ "control": control })),
+                    &json!({}),
+                );
+                assert_eq!(state_of(&display), "waiting");
+                offered.push(display.query_selector_all("button").unwrap().length());
+            }
+        }
+        Reflect::set(&window, &"tonk".into(), &before).unwrap();
+        assert_eq!(offered, [0, 1, 1, 2]);
     }
 
     #[dialog_common::test]
