@@ -1,3 +1,5 @@
+// The futures of the pinned dialog nest deeper than the default limit.
+#![recursion_limit = "256"]
 #![cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 
 use dialog_credentials::{Ed25519Signer, Signer};
