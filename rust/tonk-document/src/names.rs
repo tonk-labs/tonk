@@ -93,6 +93,21 @@ pub async fn concepts<S: Read<E>, E: Reader>(
     Ok(names)
 }
 
+/// The concepts `store` holds under the short name `name`, `todo/title`, as
+/// [`concepts`] has them, without reading any other.
+pub async fn named<S: Read<E>, E: Reader>(
+    store: &S,
+    name: &str,
+    env: &E,
+) -> Result<Vec<Claim>, EvaluationError> {
+    let Ok(of) = format!("{name}:").parse::<Entity>() else {
+        return Ok(Vec::new());
+    };
+    let held = facts(store, CONCEPT, of, env).await?;
+    let held = held.iter().filter_map(|value| read(&written(name, value)?));
+    Ok(held.collect())
+}
+
 /// Whether `store` holds a concept of `relation`, `app.todo/title`, whatever
 /// it is called there.
 pub async fn declares<S: Read<E>, E: Reader>(
