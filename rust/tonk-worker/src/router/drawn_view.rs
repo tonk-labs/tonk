@@ -413,7 +413,7 @@ async fn post(
         let _committing = session.transactor().lock().await;
         let before = session.handle().revision();
         let landed = match Document::send(stack, command, env).await {
-            Ok(document) => document.commit(stack, tick, |_| false, env).await,
+            Ok(document) => document.commit(stack, tick, |_, _| false, env).await,
             Err(refused) => Err(refused),
         };
         (before, landed)

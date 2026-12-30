@@ -12,6 +12,7 @@ fn block(label: &str, rows: &[&str]) -> Match {
     let row = |row: &&str| Row {
         text: row.to_string(),
         transient: false,
+        sends: Vec::new(),
     };
     Match {
         form: 0,
@@ -56,7 +57,7 @@ fn todo() -> Shape {
             form => Claim::read(form).ok(),
         })
         .collect();
-    find(&claims, "todo").unwrap().unwrap()
+    find(&claims, &[], "todo").unwrap().unwrap()
 }
 
 /// All that isn't a row is a comment, so a reader of notation takes the

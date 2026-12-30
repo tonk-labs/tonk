@@ -120,6 +120,10 @@ async fn main(req: Request, env: Env, ctx: Context) -> Result<Response> {
             Err(_) => Response::error("this deployment serves no /mcp", 404),
         };
     }
+    // Wasm over the size of an asset, sent as the build compressed it.
+    if let Some(file) = handlers::packed_wasm::Packed::at(&req.path()) {
+        return file.serve(req, env).await;
+    }
     let router = Router::new();
 
     router

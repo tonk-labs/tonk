@@ -266,4 +266,4 @@ before a new space is allocated. Storage failures after allocation can leave an
 unfinished copy, reported through the existing creation receipt.
 
 The profile `space/create` command accepts an optional `copy-from` source DID
-(`xyz.tonk.command.create-space/copy-from`), mutually exclusive with `seed`.
+(`:copy-from`), mutually exclusive with `seed`.

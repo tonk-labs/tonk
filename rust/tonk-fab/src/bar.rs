@@ -12,7 +12,7 @@
 //!
 //! ## Attributes
 //!
-//! - `space` — the space's DID. The mount contract from `profile.yaml`; it
+//! - `space` — the space's DID. The mount contract from `profile.clj`; it
 //!   addresses subscriptions, it is not shown.
 //! - `label` — the space's display name, which IS shown. Written onto the
 //!   host by the headless name subscriber, so the bar renders text it owns

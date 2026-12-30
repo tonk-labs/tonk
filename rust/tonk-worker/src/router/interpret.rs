@@ -47,10 +47,10 @@ fn intent(expression: &Entity, command: &str) -> Option<Entity> {
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::Interpret> for CommandEnv {
     async fn execute(&self, command: tonk_schema::command::Interpret) -> Outcome {
-        let expression = command.expression.0;
-        let input = command.input.0;
-        let site = command.site.0;
-        let time = command.time.0;
+        let expression = command.expression;
+        let input = command.input;
+        let site = command.site;
+        let time = command.time;
         let tonk = self.state().read().await;
         let origin = self.origin().clone();
         let branch = || {
@@ -69,7 +69,7 @@ impl dialog_capability::Provider<tonk_schema::command::Interpret> for CommandEnv
         };
         let site_text = site.to_string();
         let interpretation = match dialog_reactor::interpret(
-            session.handle(),
+            session.state.stack(),
             &tonk.operator,
             &input,
             Some(site_text.as_str()),
@@ -88,8 +88,8 @@ impl dialog_capability::Provider<tonk_schema::command::Interpret> for CommandEnv
         // Replace the expression's previous intents: drop every entity that
         // points at it, and the expression itself, then write afresh.
         let prior: BTreeSet<Entity> = session
-            .handle()
-            .overlay()
+            .state
+            .session()
             .export()
             .iter()
             .filter(|(_, attribute, change)| {
@@ -167,7 +167,6 @@ impl dialog_capability::Provider<tonk_schema::command::Interpret> for CommandEnv
 mod tests {
     use crate::router::command::tests::native::test_state;
     use crate::router::{CommandEnv, CommandOrigin};
-    use tonk_schema::domain::command::current::intent_interpret::{Expression, Input, Site, Time};
 
     /// Input typed in a space this worker does not have cannot be
     /// interpreted, and the outcome says the branch is unavailable instead
@@ -185,10 +184,10 @@ mod tests {
         );
         let command = tonk_schema::command::Interpret {
             this: "id:interpret".parse().unwrap(),
-            expression: Expression("id:expression".parse().unwrap()),
-            input: Input("rename".into()),
-            site: Site("site:test".parse().unwrap()),
-            time: Time(0.0),
+            expression: "id:expression".parse().unwrap(),
+            input: "rename".into(),
+            site: "site:test".parse().unwrap(),
+            time: 0.0,
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::Interpret>::execute(&env, command)

@@ -13,11 +13,12 @@
 //!   (?this :todo/title ?title))
 //! ```
 //!
-//! So a field is the claim in the record's own domain, `xyz.tonk.todo/…`. One
-//! the record does not name, `tag`, has many values: a record has one value
-//! for a member. A concept with a member that has no such claim is concluded
-//! of something else. It can be asked, and what it is concluded of is what an
-//! author writes.
+//! So a field is the claim that the rule reads for it. It may have a name
+//! that has nothing to do with the record's: an earlier release let a person
+//! choose. A claim that the rule asks for without a member, and one beside
+//! the others that no record reads, `tag`, has many values: a record has one
+//! value for a member. A member that a rule makes of something else can be
+//! asked, and what it is made of is what an author writes.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +26,10 @@ use dialog_corpus::Entity;
 use dialog_notation::phase::{Claim, Type};
 use dialog_notation::{Syntax, parse_document};
 use dialog_query::Value;
+
+mod concluded;
+
+pub use concluded::{Concluded, Reading};
 
 /// The domain of a concept whose name says none.
 const DOMAIN: &str = "xyz.tonk";
@@ -79,6 +84,24 @@ pub enum ShapeError {
         /// The member with no claim.
         field: String,
     },
+    /// No rule concludes the concept, and none acts on it as a command.
+    #[error(
+        "no rule of this space concludes {concept}, or acts on it as a command; \
+         one that Tonk itself acts on is sent with `tonk eval`, as (:{concept}! {{…}})"
+    )]
+    Unmade {
+        /// The concept.
+        concept: String,
+    },
+    /// Every field is given, and a new one would still be none.
+    #[error(
+        "a rule asks more of {concept} than its fields: a new one is written with `tonk eval`, \
+         and what the rule reads with it"
+    )]
+    Conditional {
+        /// The concept.
+        concept: String,
+    },
     /// The text is no entity.
     #[error("'{raw}' is no entity; one is written like task:one or did:key:z6Mk")]
     BadEntity {
@@ -118,12 +141,17 @@ pub struct Field {
     /// The claim its facts are written by, `todo/title`. None where a rule
     /// concludes it of something else.
     pub claim: Option<String>,
+    /// The relation its facts are stored under, `xyz.tonk.todo/title`.
+    pub stored: Option<String>,
     /// The type of a value.
     pub kind: Type,
     /// Whether the record holds without it.
     pub optional: bool,
     /// Whether an entity may have many.
     pub many: bool,
+    /// Whether its value is one elected of many, so that one written stands
+    /// beside the others.
+    pub elected: bool,
 }
 
 /// A concept: a record, or a claim alone, `todo/title`.
@@ -137,6 +165,12 @@ pub struct Shape {
     pub fields: Vec<Field>,
     /// Its type, where it is a claim alone.
     pub alone: Option<Type>,
+    /// Whether every rule that concludes it asks for more than its fields.
+    pub conditional: bool,
+    /// Whether a rule concludes it.
+    pub made: bool,
+    /// Whether it is a command: no rule concludes it, and one acts on it.
+    pub command: bool,
 }
 
 /// `kind` as notation writes it.
@@ -163,18 +197,27 @@ fn last(name: &str) -> &str {
 
 /// The concept `name` stands for among `claims`: the one of that short name,
 /// or the only record whose name ends in it. `todo` finds `tonk/todo`.
-pub fn find(claims: &[Claim], name: &str) -> Result<Option<Shape>, ShapeError> {
+///
+/// `rules` are what the rules of the space read.
+pub fn find(
+    claims: &[Claim],
+    rules: &[Concluded],
+    name: &str,
+) -> Result<Option<Shape>, ShapeError> {
     let name = name.trim_start_matches(':');
     let exact = claims.iter().find(|claim| claim.name == name);
     if let Some(claim) = exact {
-        return Ok(Some(Shape::of(claims, claim)));
+        return Ok(Some(Shape::of(claims, rules, claim)));
     }
     let records = claims
         .iter()
         .filter(|claim| matches!(claim.value, Type::Record(_)) && last(&claim.name) == name);
     let fits: BTreeMap<&str, &Claim> = records.map(|claim| (&*claim.name, claim)).collect();
     match fits.len() {
-        0 | 1 => Ok(fits.values().next().map(|claim| Shape::of(claims, claim))),
+        0 | 1 => Ok(fits
+            .values()
+            .next()
+            .map(|claim| Shape::of(claims, rules, claim))),
         _ => Err(ShapeError::Ambiguous {
             name: name.into(),
             fits: fits.into_keys().map(Into::into).collect(),
@@ -183,46 +226,139 @@ pub fn find(claims: &[Claim], name: &str) -> Result<Option<Shape>, ShapeError> {
 }
 
 impl Shape {
-    /// What `claim` is, with what the others say of its fields.
-    pub fn of(claims: &[Claim], claim: &Claim) -> Shape {
+    /// What `claim` is, with what `rules` and the other claims say of its
+    /// fields.
+    pub fn of(claims: &[Claim], rules: &[Concluded], claim: &Claim) -> Shape {
         let mut shape = Shape {
             name: claim.name.clone(),
             full: claim.the.clone(),
             fields: Vec::new(),
             alone: None,
+            conditional: false,
+            made: false,
+            command: false,
         };
         let Type::Record(members) = &claim.value else {
             shape.alone = Some(claim.value.clone());
             return shape;
         };
-        let domain = format!("{}/", claim.the.replacen('/', ".", 1));
-        let own: BTreeMap<&str, &Claim> = claims
-            .iter()
-            .filter_map(|other| Some((other.the.strip_prefix(&domain)?, other)))
-            .collect();
+        let by: Vec<&Concluded> = rules.iter().filter(|rule| rule.the == claim.the).collect();
+        shape.made = !by.is_empty();
+        shape.conditional = shape.made && by.iter().all(|rule| rule.conditions);
+        let own = |name: &str| format!("{}/{name}", claim.the.replacen('/', ".", 1));
+        // A record beside it is another concept, and no field.
+        let plain = |claim: &&Claim| !matches!(claim.value, Type::Record(_));
+        let at = |the: &str| claims.iter().filter(plain).find(|one| one.the == the);
+
         for (name, member) in members {
+            let own = own(name);
+            let read: Vec<&Reading> = by
+                .iter()
+                .filter_map(|rule| rule.members.get(name))
+                .collect();
+            let reading = match &read[..] {
+                // No rule is read yet, or a record is stored as it is.
+                [] if by.is_empty() => Some((own, false)),
+                [] => None,
+                [first, rest @ ..] if rest.iter().all(|one| one == first) => {
+                    Some((first.the.clone(), first.elected))
+                }
+                // Rules that read different facts agree on none, but for the
+                // one that is named as the field is.
+                several => several
+                    .iter()
+                    .find(|one| one.the == own)
+                    .map(|one| (one.the.clone(), one.elected)),
+            };
+            let held = reading.and_then(|(the, elected)| Some((at(&the)?, elected)));
             shape.fields.push(Field {
                 name: name.clone(),
-                claim: own.get(&**name).map(|claim| claim.name.clone()),
+                claim: held.map(|(claim, _)| claim.name.clone()),
+                stored: held.map(|(claim, _)| claim.the.clone()),
                 kind: member.kind.clone(),
                 optional: member.optional,
                 many: false,
+                elected: held.is_some_and(|(_, elected)| elected),
             });
         }
-        for (name, claim) in own {
-            // A record beside it is another concept, and no field.
-            let field = !matches!(claim.value, Type::Record(_));
-            if field && !members.iter().any(|(member, _)| member == name) {
-                shape.fields.push(Field {
-                    name: name.into(),
-                    claim: Some(claim.name.clone()),
-                    kind: claim.value.clone(),
-                    optional: true,
-                    many: true,
-                });
+
+        // What every rule a new one may hold by asks for, and no member shows.
+        let mut free = by.clone();
+        if !shape.conditional {
+            free.retain(|rule| !rule.conditions);
+        }
+        let mut needed = free
+            .first()
+            .map_or_else(Default::default, |rule| rule.needs.clone());
+        needed.retain(|the| free.iter().all(|rule| rule.needs.contains(the)));
+        shape.conditional |= needed.iter().any(|the| at(the).is_none());
+        let beside = shape.beside(claims, rules, claim);
+        for claim in claims.iter().filter(plain) {
+            let name = last(&claim.the.replace('.', "/")).to_string();
+            let required = needed.contains(&claim.the);
+            let taken = shape.fields.iter().any(|field| field.name == name);
+            if taken || !(required || beside(&claim.the)) {
+                // One that is needed and has no name of its own is asked for
+                // by no flag.
+                shape.conditional |= taken && required;
+                continue;
             }
+            shape.fields.push(Field {
+                name,
+                claim: Some(claim.name.clone()),
+                stored: Some(claim.the.clone()),
+                kind: claim.value.clone(),
+                optional: !required,
+                many: true,
+                elected: false,
+            });
         }
         shape
+    }
+
+    /// Whether a relation is a field of many values that no rule tells of: it
+    /// is in the record's own domain, or in the one that holds all the
+    /// record's facts and those of no other record.
+    fn beside<'a>(
+        &self,
+        claims: &'a [Claim],
+        rules: &'a [Concluded],
+        claim: &'a Claim,
+    ) -> impl Fn(&str) -> bool + use<'a> {
+        let domain = |the: &str| the.rsplit_once('/').map(|(domain, _)| domain.to_string());
+        let own = claim.the.replacen('/', ".", 1);
+        let held: BTreeSet<_> = self
+            .fields
+            .iter()
+            .filter_map(|field| domain(field.stored.as_deref()?))
+            .collect();
+        let shared = match &held.into_iter().collect::<Vec<_>>()[..] {
+            [one] => Some(one.clone()),
+            _ => None,
+        };
+        // One with a record in it, `xyz.tonk`, is the domain of many things.
+        let shared = shared.filter(|shared| {
+            let reads = |rule: &Concluded| {
+                let members = rule.members.values().map(|reading| &reading.the);
+                members
+                    .chain(&rule.needs)
+                    .any(|the| domain(the).as_ref() == Some(shared))
+            };
+            let other = rules
+                .iter()
+                .any(|rule| rule.the != claim.the && reads(rule));
+            let records = claims
+                .iter()
+                .filter(|one| matches!(one.value, Type::Record(_)) && one.the != claim.the);
+            !other
+                && !records
+                    .into_iter()
+                    .any(|one| domain(&one.the).as_ref() == Some(shared))
+        });
+        move |the| {
+            let held = domain(the);
+            held.as_ref() == Some(&own) || (held.is_some() && held == shared)
+        }
     }
 
     /// The field `name`.
@@ -266,9 +402,27 @@ impl Shape {
         Ok(text + "))\n")
     }
 
+    /// The command with `pairs`, sent.
+    pub fn send(&self, pairs: &[(String, String)]) -> Result<String, ShapeError> {
+        let said = self.said(pairs)?;
+        let members = said
+            .iter()
+            .map(|(field, value)| format!(":{} {value}", field.name));
+        let members: Vec<String> = members.collect();
+        Ok(format!("(:{}! {{{}}})\n", self.name, members.join(" ")))
+    }
+
     /// The entity a new one is given: the same for the same values, so that
     /// a write sent twice makes one.
+    ///
+    /// One that would be none is refused: where a rule asks for what no field
+    /// says.
     pub fn mint(&self, pairs: &[(String, String)]) -> Result<String, ShapeError> {
+        if self.conditional {
+            return Err(ShapeError::Conditional {
+                concept: self.name.clone(),
+            });
+        }
         let mut said = self.said(pairs)?;
         said.sort_by(|(one, a), (other, b)| (&one.name, a).cmp(&(&other.name, b)));
         let mut hash = blake3::Hasher::new();
@@ -330,7 +484,6 @@ impl Shape {
     /// The relations its facts are stored under, one of them ending in `/`
     /// where it has a relation for each key.
     pub fn stored(&self) -> BTreeSet<String> {
-        let domain = self.full.replacen('/', ".", 1);
         let relation = |full: String, kind: &Type| match kind {
             Type::Keyed { .. } => format!("{}/", full.replacen('/', ".", 1)),
             _ => full,
@@ -340,7 +493,7 @@ impl Shape {
             None => {
                 let fields = self.fields.iter();
                 fields
-                    .map(|field| relation(format!("{domain}/{}", field.name), &field.kind))
+                    .filter_map(|field| Some(relation(field.stored.clone()?, &field.kind)))
                     .collect()
             }
         }
@@ -416,7 +569,15 @@ impl Shape {
         let subject = entity(subject)?;
         let taken: Vec<&Field> = match field {
             Some(name) => vec![self.field(name)?],
-            None => self.fields.iter().collect(),
+            None => {
+                let held = self.fields.iter().filter(|field| field.claim.is_some());
+                let held: Vec<&Field> = held.collect();
+                // While a field it cannot be without stands, so does it.
+                match self.fields.iter().find(|field| !field.optional) {
+                    Some(first) if held.iter().all(|field| field.optional) => vec![first],
+                    _ => held,
+                }
+            }
         };
         let mut text = String::new();
         for field in taken {
@@ -440,12 +601,17 @@ impl Field {
     /// there may be many.
     fn relation(&self, of: &Shape) -> Result<String, ShapeError> {
         let Some(claim) = &self.claim else {
+            if !of.made {
+                return Err(ShapeError::Unmade {
+                    concept: of.name.clone(),
+                });
+            }
             return Err(ShapeError::Concluded {
                 concept: of.name.clone(),
                 field: self.name.clone(),
             });
         };
-        let star = if self.many { "*" } else { "" };
+        let star = if self.many || self.elected { "*" } else { "" };
         Ok(format!(":{claim}{star}"))
     }
 

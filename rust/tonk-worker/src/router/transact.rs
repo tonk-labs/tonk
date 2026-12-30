@@ -111,8 +111,7 @@ pub async fn transact(
             .reactor
             .repository(&path.repo)
             .branch(&path.branch);
-        let client = client.as_ref().map(|Extension(id)| id.clone());
-        transact_on_branch(&tonk_state, tonk_branch, client, body).await?
+        transact_on_branch(&tonk_state, tonk_branch, body).await?
     };
     // Mark the repo dirty so the next sync drain pushes its new commits — but
     // ONLY if the commit actually moved the tree. The SW owns the sync
@@ -178,7 +177,7 @@ async fn send(
         path.repo,
         path.branch
     );
-    let document = {
+    let named = {
         let profile = super::names_profile(&state, &path.repo).await;
         let tonk_state = state.read().await.clone();
         if !profile {
@@ -189,12 +188,39 @@ async fn send(
             false => tonk_state.reactor.repository(&path.repo),
         };
         let env = &tonk_state.operator;
-        let session = repository.branch(&path.branch).acquire(env).await;
-        let session = session.map_err(reactor_to_error)?;
-        let concepts = tonk_document::names::concepts(session.state.stack(), env).await;
-        let concepts = concepts.map_err(|error| TonkWorkerError::Internal(error.to_string()))?;
-        tonk_document::invoke::document(&concepts, &invocation)
-            .map_err(|error| TonkWorkerError::Router(error.to_string()))?
+        // A branch nobody has made yet has no library that declares a command,
+        // nor anything a commit should make: `:tonk/load` reaches one of a tab
+        // that opens `/space/{branch}@{did}`, or a space not yet here.
+        let session = match repository.branch(&path.branch).acquire(env).await {
+            Ok(session) if session.handle().revision().is_some() => Some(session),
+            Ok(_) => None,
+            Err(error) if is_absence(&error) => None,
+            Err(error) => return Err(reactor_to_error(error)),
+        };
+        match session {
+            Some(session) => {
+                let concepts = tonk_document::names::concepts(session.state.stack(), env).await;
+                let concepts =
+                    concepts.map_err(|error| TonkWorkerError::Internal(error.to_string()))?;
+                let document = tonk_document::invoke::document(&concepts, &invocation);
+                Some(document.map_err(|error| TonkWorkerError::Router(error.to_string()))?)
+            }
+            None => None,
+        }
+    };
+    let Some(document) = named else {
+        let command = tonk_schema::command::sent(&invocation).map_err(TonkWorkerError::Router)?;
+        let origin = super::CommandOrigin {
+            repo: path.repo,
+            branch: path.branch,
+            client: client.map(|Extension(id)| id),
+        };
+        run_commands_detached(state, origin, Some(Pending::Relay(command)), lifetime).await;
+        return Ok(Json(TransactResponse {
+            revision_before: None,
+            revision_after: None,
+            commits: Commits::default(),
+        }));
     };
     let Json(sent) = super::evaluate::evaluate(
         State(state),
@@ -205,6 +231,7 @@ async fn send(
         axum::extract::Query(Default::default()),
         client,
         lifetime,
+        None,
         headers,
         document.into(),
     )
@@ -238,8 +265,7 @@ async fn transact_profile(
     let (response, commands) = {
         let tonk_state = state.read().await;
         let tonk_branch = tonk_state.reactor.profile_repository().branch(&path.branch);
-        let client = client.as_ref().map(|Extension(id)| id.clone());
-        transact_on_branch(&tonk_state, tonk_branch, client, body).await?
+        transact_on_branch(&tonk_state, tonk_branch, body).await?
     };
     announce_local_commit(
         &path.branch,
@@ -371,78 +397,19 @@ async fn run_pending(state: &AppState, origin: super::CommandOrigin, pending: Op
 async fn transact_on_branch<'a>(
     tonk_state: &'a crate::worker::TonkState,
     tonk_branch: BranchReference<'a>,
-    client: Option<super::ClientId>,
     body: Bytes,
 ) -> Result<(Json<TransactResponse>, Option<Pending>), TonkWorkerError> {
     let request: TransactRequest = serde_json::from_slice(&body)
         .map_err(|e| TonkWorkerError::Router(format!("invalid TransactRequest body: {e}")))?;
 
-    // A transact carrying ONLY commands writes nothing durable — the
-    // canonical case is `tonk:load`, the site stamp, whose effect lands in
-    // the session overlay (device-local, dies with the worker) and never
-    // touches the branch. Failing it because the repository has not been
-    // replicated yet is wrong twice over: there is no write to reject,
-    // and the page that needs the stamp is exactly the page sitting on a
-    // space it has just asked to join. Its claim was lost, so the site
-    // was never stamped and the view sat on a spinner even after the
-    // repo arrived.
-    //
-    // Durable claims still require the branch: a write to a repository
-    // this device does not hold is a genuine error, not an absence.
-    //
-    // A command on a branch this device does not hold has no session to
-    // land in `channel:`, so these two paths hand the command's facts to
-    // the providers directly (`transient_changes`) instead of reading them
-    // back from the layer. That is the one place a command reaches a
-    // provider without going through dialog.
-    let all_transient = request
-        .claims
-        .iter()
-        .all(|claim| claim.application().is_transient());
-
-    let session = match tonk_branch.acquire(&tonk_state.operator).await {
-        Ok(session) => session,
-        Err(error) if all_transient && !request.claims.is_empty() && is_absence(&error) => {
-            // Emit the commands WITHOUT a branch: they are the payload
-            // the providers need (this is how `tonk:load` reaches its
-            // handler), and none of them writes to storage. Returning an
-            // empty `Changes` here instead would answer 200 and still
-            // drop the command, which is the same silent loss with a
-            // friendlier status code.
-            let transients = transient_changes(request.claims)?;
-            return Ok((
-                Json(TransactResponse {
-                    revision_before: None,
-                    revision_after: None,
-                    commits: Commits::default(),
-                }),
-                (!transients.is_empty()).then_some(Pending::Relay(transients)),
-            ));
-        }
-        Err(error) => return Err(reactor_to_error(error)),
-    };
+    if let Some(claim) = (request.claims.iter()).find(|claim| claim.application().is_transient()) {
+        return Err(TonkWorkerError::Router(old_command(claim)));
+    }
+    let session = tonk_branch.acquire(&tonk_state.operator).await;
+    let session = session.map_err(reactor_to_error)?;
 
     let revision_before = session.handle().revision();
     let claim_count = request.claims.len();
-
-    // A branch with no head is one nobody has made yet: a tab opening
-    // `/space/{branch}@{did}` asserts its `tonk:load` here before the
-    // branch exists. Committing would publish an empty first revision and
-    // make the branch, which only `space/create-branch` may do. With only
-    // commands there is nothing durable to write, and no library on the
-    // branch whose rules could derive anything from them, so hand them to
-    // the providers as the absent-repository path above does.
-    if all_transient && revision_before.is_none() && !request.claims.is_empty() {
-        let transients = transient_changes(request.claims)?;
-        return Ok((
-            Json(TransactResponse {
-                revision_before: None,
-                revision_after: None,
-                commits: Commits::default(),
-            }),
-            (!transients.is_empty()).then_some(Pending::Relay(transients)),
-        ));
-    }
 
     // No claims: short-circuit to a no-op response so callers
     // can submit empty batches without paying for a commit.
@@ -457,18 +424,7 @@ async fn transact_on_branch<'a>(
         ));
     }
 
-    // The asking client rides on the tick, a row of `channel:` itself
-    // beside the commands, so their providers read it from the tick.
     let mut builder = tonk_branch.transaction();
-    if let Some(entity) = client
-        .as_ref()
-        .and_then(|client| crate::reactor::control::client_entity(&client.0))
-    {
-        builder = builder.stamp(
-            crate::reactor::control::client(),
-            dialog_corpus::Value::Entity(entity),
-        );
-    }
     for source in request.claims {
         // Validate and type-coerce the wire claim against its
         // predicate's declared types before it can emit any facts. A
@@ -632,35 +588,18 @@ mod profile_write_boundary {
     }
 }
 
-/// Bucket an all-transient claim list into a [`dialog_corpus::Changes`]
-/// without a branch.
-///
-/// Mirrors what `TransactionBuilder::apply` does for the transient case,
-/// minus the branch it has no need for: transients are dispatched to
-/// command handlers and swept, never written to storage. This is what
-/// lets a `tonk:load` site stamp reach its handler while the repository
-/// is still absent.
-fn transient_changes(
-    claims: Vec<tonk_schema::claim::SourceClaim>,
-) -> Result<dialog_corpus::Changes, TonkWorkerError> {
-    // `Statement` carries the `assert`/`retract` methods on the plan.
-    use dialog_corpus::Statement as _;
-    use tonk_schema::transact::application_plan_from_predicate;
-
-    let mut changes = dialog_corpus::Changes::new();
-    for source in claims {
-        let claim = Claim::try_from(source)
-            .map_err(|e| TonkWorkerError::Router(format!("invalid claim: {e}")))?;
-        match claim {
-            Claim::Assert(application) => {
-                application_plan_from_predicate(application).assert(&mut changes);
-            }
-            Claim::Retract(application) => {
-                application_plan_from_predicate(application).retract(&mut changes);
-            }
-        }
-    }
-    Ok(changes)
+/// What is said to a caller that sends a command as claims of its fields, the
+/// form it had before 0.6.
+fn old_command(claim: &tonk_schema::claim::SourceClaim) -> String {
+    let fields = claim.application().parameters.keys().cloned();
+    let fields = fields.filter(|field| field != "this").collect::<Vec<_>>();
+    format!(
+        "a command is no claim of its fields ({}) any more: send it by the name the library \
+         declares, `{{\"invoke\": {{\"command\": \":space/create\", \"record\": {{\"name\": \
+         \"Garden\"}}, \"this\": \"cmd:…\"}}}}`; a program that sends claims is from before 0.6 \
+         and needs its update",
+        fields.join(", ")
+    )
 }
 
 /// Whether this failure means "there is nothing here" rather than
@@ -695,263 +634,119 @@ fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
 /// dispatch's report names it, and the route performs the stack's
 /// providers over it after answering. Natively, against a real space,
 /// so the chain is dialog's and not a mirror of the request.
-#[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
-mod channel_layer {
-    use axum::body::Bytes;
-    use dialog_corpus::Value;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use serde_json::{Value as Json, json};
+    use tower::ServiceExt as _;
 
-    use super::{Pending, transact_on_branch};
-    use crate::router::ClientId;
-    use crate::router::command::tests::{Ping, drain_ping_log, drain_ping_tags, ping_turn};
-    use crate::router::command::{CommandOrigin, CommandProviders, Surface, run_commands};
-    use crate::router::repository::{
-        BranchConfiguration, RepositoryConfiguration, create_repository,
-    };
-    use tonk_schema::prelude::DidExt as _;
+    use crate::router::command::Surface;
+    use crate::router::command::tests::{heard, listening, native::test_state, turn};
+    use crate::router::evaluate::write_on;
+    use crate::router::{AppState, ClientId};
+    use tonk_schema::command::request;
 
-    /// A space with a `main` branch, on a state whose vocabulary is
-    /// `Ping` alone, a command of a space branch.
-    async fn space_with_ping() -> (crate::router::AppState, String) {
-        let state = crate::router::command::tests::native::test_state().await;
-        let repo = create_repository(
-            &*state.read().await,
-            "control-layer",
-            &RepositoryConfiguration::default().branch("main", BranchConfiguration::default()),
-        )
-        .await
-        .expect("the space is created")
-        .did()
-        .repo_key()
-        .to_owned();
-        {
-            let mut tonk = state.write().await;
-            tonk.shared_mut().commands = CommandProviders::new().command::<Ping>(Surface::Space);
-        }
-        (state, repo)
+    /// The profile's branch, which declares `:profile/rename`, and where that
+    /// command is heard.
+    async fn listening_profile() -> (AppState, String) {
+        let state = test_state().await;
+        state.write().await.shared_mut().commands = listening(Surface::Both);
+        let tonk = state.read().await;
+        let branch = tonk
+            .reactor
+            .profile_repository()
+            .branch(&tonk.active_branch);
+        let declared = "(concept :profile/rename :the xyz.tonk.profile/rename :as {:name text})";
+        write_on(&tonk, branch, declared.into()).await;
+        let at = format!("profile:tonk/branch/{}", tonk.active_branch);
+        drop(tonk);
+        (state, at)
     }
 
-    /// The wire form of one `Ping` command, carrying `tag`.
-    fn ping_request(tag: &str) -> Bytes {
-        Bytes::from(
-            serde_json::json!({
-                "claims": [{
-                    "op": "assert",
-                    "application": {
-                        "parameters": { "tag": tag },
-                        "predicate": { "kind": "transient", "concept": {
-                            "description": "A command whose provider records its tag.",
-                            "with": {
-                                "tag": { "the": "xyz.tonk.command/ping-tag", "as": "Text" }
-                            }
-                        } }
-                    }
-                }]
-            })
-            .to_string(),
+    /// What `/transact` answers the tab `tab-7`, which sends `body` to `at`.
+    async fn transact(state: &AppState, at: &str, body: Json) -> (StatusCode, String) {
+        let (app, _lsp) = crate::api_router_from_state(state.clone());
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(format!("/api/repository/{at}/transact"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let tab = ClientId("tab-7".to_owned());
+        request.extensions_mut().insert(tab);
+        let response = app.oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX);
+        (
+            status,
+            String::from_utf8(body.await.unwrap().to_vec()).unwrap(),
         )
     }
 
-    /// The wire form of one durable claim on a concept the branch has
-    /// no rule over.
-    fn durable_request(name: &str) -> Bytes {
-        Bytes::from(
-            serde_json::json!({
-                "claims": [{
-                    "op": "assert",
-                    "application": {
-                        "parameters": { "name": name },
-                        "predicate": { "kind": "durable", "concept": {
-                            "description": "A durable record.",
-                            "with": {
-                                "name": { "the": "xyz.tonk.test/control-name", "as": "Text" }
-                            }
-                        } }
-                    }
-                }]
-            })
-            .to_string(),
-        )
+    fn head(answer: &str) -> (Json, Json) {
+        let answer: Json = serde_json::from_str(answer).unwrap();
+        let tree = |at: &str| answer[at]["tree"].clone();
+        (tree("revision_before"), tree("revision_after"))
     }
 
-    /// The landed effect of what a request left pending, or none.
-    fn landed(pending: Option<Pending>) -> Option<dialog_repository::Effect> {
-        match pending {
-            Some(Pending::Landed(effect)) => Some(effect),
-            Some(Pending::Relay(_)) => panic!("a branch with a stack relays nothing"),
-            None => None,
-        }
+    fn claim(kind: &str, the: &str) -> Json {
+        json!({ "claims": [{ "op": "assert", "application": {
+            "parameters": { "name": "Ada" },
+            "predicate": { "kind": kind, "concept": {
+                "with": { "name": { "the": the, "as": "Text" } }
+            } }
+        } }] })
     }
 
-    /// The rows of `attribute` among what an effect holds, its tick's
-    /// rows included, each as `<entity> <value>`.
-    fn rows(effect: &dialog_repository::Effect, attribute: &str) -> Vec<String> {
-        effect
-            .commands()
-            .iter()
-            .flat_map(|(_, rows)| rows.iter())
-            .chain(effect.tick().iter())
-            .filter(|row| row.the.to_string() == attribute)
-            .map(|row| match &row.is {
-                Value::String(text) => text.clone(),
-                Value::Entity(entity) => format!("{} {entity}", row.of),
-                other => format!("{other:?}"),
-            })
-            .collect()
+    /// A command reaches its handler with the tab that sent it, and moves no
+    /// head: what the page sent is kept nowhere.
+    #[dialog_common::test]
+    async fn a_command_is_heard_and_kept_nowhere() {
+        let _turn = turn().await;
+        let (state, at) = listening_profile().await;
+        let sent = request(":profile/rename", json!({ "name": "Ada" }));
+        let (status, answer) = transact(&state, &at, sent).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let (before, after) = head(&answer);
+        assert_eq!(before, after);
+        assert_eq!(heard(), [("Ada".into(), Some("tab-7".into()))]);
+    }
+
+    /// A space not here yet declares nothing, and its commands still reach
+    /// the worker that brings it.
+    #[dialog_common::test]
+    async fn a_command_is_heard_where_no_branch_declares_it() {
+        let _turn = turn().await;
+        let (state, _) = listening_profile().await;
+        let sent = request(":profile/rename", json!({ "name": "Ada" }));
+        let (status, answer) = transact(&state, "did:key:zNotHere/branch/main", sent).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(heard(), [("Ada".into(), Some("tab-7".into()))]);
+    }
+
+    /// A command as an earlier release sent it is refused, and told how to be
+    /// sent now: nothing hears it.
+    #[dialog_common::test]
+    async fn a_command_of_an_earlier_release_is_refused_in_words() {
+        let _turn = turn().await;
+        let (state, at) = listening_profile().await;
+        let old = claim("transient", "xyz.tonk.command.profile-rename/name");
+        let (status, answer) = transact(&state, &at, old).await;
+        assert!(status.is_client_error(), "{status} {answer}");
+        assert!(answer.contains("invoke"), "{answer}");
+        assert_eq!(heard(), []);
     }
 
     #[dialog_common::test]
-    async fn a_command_lands_in_control_and_reaches_its_provider() {
-        let (state, repo) = space_with_ping().await;
-        let _turn = ping_turn().await;
-        let _ = drain_ping_log();
-
-        let (response, pending) = {
-            let tonk = state.read().await;
-            let branch = tonk.reactor.repository(&repo).branch("main");
-            transact_on_branch(&tonk, branch, None, ping_request("through control:"))
-                .await
-                .expect("the command transacts")
-        };
-
-        // A command alone writes nothing durable: the dispatch publishes
-        // nothing and answers the head it began at.
-        assert_eq!(
-            response.0.revision_before, response.0.revision_after,
-            "a command moves no head"
-        );
-        // What came back is what stood in `channel:` for this dispatch:
-        // the command's own facts, as the dispatch's report names them.
-        let effect = landed(pending).expect("the dispatch landed its command in control:");
-        assert_eq!(
-            rows(&effect, "xyz.tonk.command/ping-tag"),
-            vec!["through control:".to_owned()],
-            "the rows the report names are the command's facts"
-        );
-
-        // The route then performs the stack's providers on them.
-        run_commands(
-            &state,
-            CommandOrigin {
-                repo: repo.clone(),
-                branch: "main".to_owned(),
-                client: None,
-            },
-            Some(effect),
-        )
-        .await;
-        assert_eq!(
-            drain_ping_tags(),
-            vec!["through control:".to_owned()],
-            "the provider ran once with the decoded command"
-        );
-    }
-
-    /// The client a request came from rides on its commands' tick: the
-    /// route stamps it on the `channel:` entity beside them, and the
-    /// provider takes it from the tick — the way a navigation command
-    /// finds the tab to post back to.
-    #[dialog_common::test]
-    async fn a_command_reaches_its_provider_with_the_client_that_asked() {
-        let (state, repo) = space_with_ping().await;
-        let _turn = ping_turn().await;
-        let _ = drain_ping_log();
-
-        let (_, pending) = {
-            let tonk = state.read().await;
-            let branch = tonk.reactor.repository(&repo).branch("main");
-            transact_on_branch(
-                &tonk,
-                branch,
-                Some(ClientId("tab-7".to_owned())),
-                ping_request("navigate"),
-            )
-            .await
-            .expect("the command transacts")
-        };
-        let effect = landed(pending).expect("the dispatch landed its command");
-        assert_eq!(
-            rows(&effect, "tonk.session/client"),
-            vec!["channel: client:tab-7".to_owned()],
-            "the client is a row of the channel: entity in the command's tick"
-        );
-
-        run_commands(
-            &state,
-            CommandOrigin {
-                repo: repo.clone(),
-                branch: "main".to_owned(),
-                client: None,
-            },
-            Some(effect),
-        )
-        .await;
-        assert_eq!(
-            drain_ping_log(),
-            vec![("navigate".to_owned(), Some("tab-7".to_owned()))],
-            "the provider ran with the client the command was invoked with"
-        );
-    }
-
-    #[dialog_common::test]
-    async fn a_durable_claim_lands_no_command_and_moves_the_head() {
-        let (state, repo) = space_with_ping().await;
-
-        let (response, pending) = {
-            let tonk = state.read().await;
-            let branch = tonk.reactor.repository(&repo).branch("main");
-            transact_on_branch(&tonk, branch, None, durable_request("kept"))
-                .await
-                .expect("the claim transacts")
-        };
-
-        assert!(
-            landed(pending).is_none(),
-            "nothing stood in control: for a durable write"
-        );
-        assert_ne!(
-            response.0.revision_before.map(|revision| revision.tree),
-            response.0.revision_after.map(|revision| revision.tree),
-            "a durable claim moves the tree"
-        );
-    }
-
-    #[dialog_common::test]
-    async fn each_dispatch_reports_its_own_commands() {
-        let (state, repo) = space_with_ping().await;
-
-        let transact = |body: Bytes| {
-            let state = state.clone();
-            let repo = repo.clone();
-            async move {
-                let tonk = state.read().await;
-                let branch = tonk.reactor.repository(&repo).branch("main");
-                landed(
-                    transact_on_branch(&tonk, branch, None, body)
-                        .await
-                        .expect("the request transacts")
-                        .1,
-                )
-            }
-        };
-
-        let first = transact(ping_request("first")).await;
-        let second = transact(ping_request("second")).await;
-        let none = transact(durable_request("after")).await;
-
-        let tag = |effect: Option<dialog_repository::Effect>| -> Vec<String> {
-            effect
-                .map(|effect| rows(&effect, "xyz.tonk.command/ping-tag"))
-                .unwrap_or_default()
-        };
-        assert_eq!(tag(first), vec!["first".to_owned()]);
-        assert_eq!(
-            tag(second),
-            vec!["second".to_owned()],
-            "the second dispatch reports its own command and not the first's"
-        );
-        assert!(
-            none.is_none(),
-            "a dispatch with no command reports none left over"
-        );
+    async fn a_durable_claim_moves_the_head() {
+        let _turn = turn().await;
+        let (state, at) = listening_profile().await;
+        let kept = claim("durable", "xyz.tonk.test/control-name");
+        let (status, answer) = transact(&state, &at, kept).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let (before, after) = head(&answer);
+        assert_ne!(before, after);
+        assert_eq!(heard(), []);
     }
 }

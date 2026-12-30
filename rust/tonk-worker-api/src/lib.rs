@@ -44,7 +44,7 @@ pub use deployment::DeploymentConfig;
 mod invoke;
 pub use invoke::{Invocation, InvokeRequest};
 
-pub use evaluate::{Commits, EvaluateResponse, Match, Place, Range, Row, Said, Severity};
+pub use evaluate::{Commits, EvaluateResponse, Match, Place, Range, Row, Said, Sends, Severity};
 pub use identify::IdentifyResponse;
 pub use identity::{
     AccountCreation, AccountPurge, AgentAuthorization, AgentRevocation, AgentSpaceChoice,
@@ -65,53 +65,10 @@ pub use repository::{
     BranchConfiguration, MemberInfo, RemoteConfiguration, RepositoryConfiguration, RepositoryInfo,
     UpstreamConfiguration,
 };
-use serde_json::{Value, json};
 pub use sync::{
     Comparison, SyncDisposition, SyncResponse, SyncState, SyncStatusResponse, classify,
     compare_heads, head_context,
 };
-
-/// The `space/create` claim, in the shape the seeded descriptor decodes.
-///
-/// Defined here so every dispatcher builds the same transient: the Hub's
-/// form, the FAB's `new` row, and the browser tests that drive creation
-/// the way the app does.
-///
-/// `name` alone. No `remote`: where a space syncs is resolved worker-side
-/// from the account's own registration, and a page that supplied one made
-/// every create look like a deliberate choice of this server — which wired
-/// spaces created before anyone registered to a service that refuses to
-/// serve them. No `template` either: template seeding went with the
-/// template libraries, and a field the form does not carry fails to
-/// resolve and aborts the whole command.
-///
-/// The inline `with:` block must stay identical to the descriptor in
-/// `profile.yaml`, or the transient mints a different entity and no
-/// handler fires.
-///
-/// The attribute is the command's own (`xyz.tonk.command.create-space/name`),
-/// not the DOM read path that used to fill it. A branch seeded before that
-/// change still asserts the old path; the worker's handler accepts both and
-/// converts (`tonk_schema::command::legacy::CreateSpace`).
-pub fn create_space_claim_json(name: &str) -> Value {
-    json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": "A request to create a new space.",
-                        "with": {
-                            "name": { "the": "xyz.tonk.command.create-space/name", "as": "Text" }
-                        }
-                    }
-                },
-                "parameters": { "name": name }
-            }
-        }]
-    })
-}
 
 /// Callback URL construction, for handing a waiting device what the page
 /// authorized: the CLI's loopback listener, or a page on another

@@ -4362,22 +4362,23 @@ pub(crate) mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn stale_profile_library() -> String {
-        const CURRENT: &str = include_str!("../../../tonk-core/assets/library/profile.yaml");
-        let marker = "<hub-collection class=\"hub-rows\" with=\"main@profile:tonk\"\n          data-spaces-view aria-label=\"spaces\">";
-        let stale = format!("{marker}\n          <div class=\"sempty\">no spaces yet</div>");
-        let historical = CURRENT.replacen(marker, &stale, 1);
-        assert_ne!(historical, CURRENT, "the historical fixture must differ");
-        historical
+    /// The profile's library as an earlier release had it: with more in it.
+    async fn stale_profile_library() -> String {
+        let current = crate::router::library::document(crate::router::library::PROFILE);
+        let more = "(concept :demo/stale :the xyz.test/stale :as text)";
+        format!("{}\n{more}\n", current.await.unwrap())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[dialog_common::test]
     async fn profile_library_reconciles_during_initial_account_hydration() {
         let (state, service, _root, _remote) = linked_account_state(None, false).await;
-        crate::router::repository::reconcile_profile_library_from(&state, stale_profile_library())
-            .await
-            .expect("the historical profile installs");
+        crate::router::repository::reconcile_profile_library_from(
+            &state,
+            stale_profile_library().await,
+        )
+        .await
+        .expect("the historical profile installs");
 
         service
             .address
@@ -4416,7 +4417,7 @@ pub(crate) mod tests {
         };
 
         let (state, service, _root, _remote) = linked_account_state(None, false).await;
-        reconcile_profile_library_from(&state, stale_profile_library())
+        reconcile_profile_library_from(&state, stale_profile_library().await)
             .await
             .expect("the historical profile installs");
 
@@ -4566,9 +4567,12 @@ pub(crate) mod tests {
         );
         let ready = require_ready_account_state(&state).await.unwrap();
 
-        crate::router::repository::reconcile_profile_library_from(&state, stale_profile_library())
-            .await
-            .expect("the historical profile installs");
+        crate::router::repository::reconcile_profile_library_from(
+            &state,
+            stale_profile_library().await,
+        )
+        .await
+        .expect("the historical profile installs");
         push_account_main(&state)
             .await
             .expect("the stale account head publishes");

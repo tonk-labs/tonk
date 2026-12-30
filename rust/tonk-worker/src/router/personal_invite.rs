@@ -51,7 +51,7 @@ fn status(error: &anyhow::Error) -> u16 {
 }
 
 async fn run(env: &CommandEnv, command: &PersonalInvite) -> Result<Value> {
-    let root = email_invitation::account(env, &command.account.0.to_string()).await?;
+    let root = email_invitation::account(env, &command.account.to_string()).await?;
     let tonk = env.state().read().await.clone();
     let origin = email_invitation::origin(&tonk).await?;
     let endpoint = super::customer::ucan_endpoint(&origin)?;
@@ -68,7 +68,7 @@ async fn run(env: &CommandEnv, command: &PersonalInvite) -> Result<Value> {
         identity: Some(&root.delegation),
         service: &service,
     };
-    let operation: Operation = serde_json::from_str(&command.request.0)?;
+    let operation: Operation = serde_json::from_str(&command.request)?;
     let (slot, action) = match operation {
         Operation::Claim { fragment } => {
             let mut url = origin.join("join")?;

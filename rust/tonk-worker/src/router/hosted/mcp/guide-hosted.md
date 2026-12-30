@@ -47,8 +47,8 @@ the card tells you. Your own space cannot be left.
 
 To rename a space, call `tonk_rename_space` with its subject and the new name.
 To remove a member, call `tonk_remove_member` with the space's subject and the
-member account's DID, the `member` field of their row in the space's `member`
-concept. Each shows a card and changes nothing until the person confirms
+member account's DID, the `:member` of their record in the space's
+`:tonk/member` concept. Each shows a card and changes nothing until the person confirms
 there; do not claim it is done until the card tells you. Everyone in the
 space sees a new name. A removal succeeds only for a member who joined
 through access you gave out, such as your share link; any other is refused,
@@ -57,7 +57,7 @@ and the person can remove them in Tonk at {origin}.
 ## Reading and writing
 
 `tonk_query` reads space data. Use `tonk_evaluate` to add or update data in a
-writable space by submitting Tonk notation assertions. A successful write
+writable space by submitting a document in Tonk notation. A successful write
 returns after it has been saved. If the response is lost, query the affected
 records before retrying.
 
@@ -70,24 +70,35 @@ answer; do not write the same change again meanwhile.
 Use `tonk_rename_space` to rename a space, `tonk_remove_member` to remove a
 member, and `tonk_create_share_link` to make a share link.
 
-Read only what the task needs. Discover a space's schema by querying
-`concept:`; inspect a concept's `source` descriptors for exact attribute
-domains and field types. Schema presence does not prove records
-exist. Read existing records and views before editing. Concept heads return
-full concepts; domain heads select explicitly listed fields. Quote text
-literals. Entity filters and `this:` references must use exact saved URIs.
-Resolve a named person first, then query using that person's URI. Count unique
-entities only from complete results. Do not invent aggregate or OR syntax. If a
-read is too large, narrow it.
+Read only what the task needs. To discover a space's schema, ask for its stored
+concepts: each definition says the exact relation and the type of its value.
 
-An assertion uses `concept!:`. To update a record, use its exact `this:` URI and
-only the fields to change. YAML anchors reference values within one document;
-they do not create lasting identities. Read generated identities back before
-referring to them. Apply only the changes the person asked for and query the
-result afterwards.
+```clj
+(select (:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition}))
+```
 
-A space's own name is data too: query `tonk/repository:` with the space's
-subject as `this:`.
+A concept does not prove that records exist: select the relation you need. Read
+existing records and views before editing. Quote text and leave entity URIs
+unquoted. Use the exact saved URI of an entity. Resolve a named person first,
+then match that person's URI. Count unique entities only from complete results.
+Do not invent aggregate or OR syntax. If a read is too large, narrow it.
+
+A document writes with `assert`, `retract`, a definition or a command; `select`
+only reads. To update a record, assert only the facts to change on its exact
+URI. Read generated identities back before referring to them. Apply only the
+changes the person asked for and query the result afterwards.
+
+```clj
+(concept :task/title :the demo.task/title :as text)
+(assert (task:one :task/title "Buy milk"))
+(select (?task :task/title ?title))
+```
+
+A space's own name is data too, a fact of the space's subject:
+
+```clj
+(select (:memory claim-one {:the :xyz.tonk.repo/name :of ?space :is ?name}))
+```
 
 ## Views
 
@@ -103,9 +114,9 @@ the space in Tonk at {origin}.
 route that shows it alone. To show one part of a larger page, such as one list,
 outline the space and pass that node's `route` to `tonk_open_space` as `view`.
 Outline records show how many items a view rendered; a node with an `error`
-did not render. A list's node also has `items`: each record it rendered, with
-its fields and a `route` that shows that one record as it looks in the list,
-controls included. To show one record, such as one to-do, pass its item's
+did not render. A list's node also has `items`: each record it rendered, its
+facts as notation in `text`, and a `route` that shows that one record as it
+looks in the list, controls included. To show one record, such as one to-do, pass its item's
 `route` as `view`. A record that a nested view shows has that view's node as
 its route instead.
 

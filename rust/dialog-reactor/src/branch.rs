@@ -7,4 +7,5 @@ mod state;
 
 pub use reference::{BranchReference, ProfileUpgrade, Upgraded, migrate};
 pub use session::BranchSession;
+pub(crate) use state::is_own;
 pub use state::{BranchState, DeliveryHold};

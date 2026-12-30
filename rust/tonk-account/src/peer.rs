@@ -480,22 +480,18 @@ where
 {
     let location = kept_key(profile, name)?;
     let credentials = CredentialStore::<S>::new();
-    let loaded = OpenCredential::load(location.name.clone())
-        .at(location.directory.clone())
-        .perform(&credentials)
-        .await;
-    match loaded {
-        Ok(key) => return Ok(Some(key)),
-        Err(dialog_peer::IdentityError::NotFound) if !create => return Ok(None),
-        Err(dialog_peer::IdentityError::NotFound) => {}
-        Err(error) => return Err(CredentialError::Storage(error.to_string())),
+    let key = if create {
+        // Of two opens racing to make it, the slower one loads what the
+        // other made.
+        OpenCredential::open(location.name)
+    } else {
+        OpenCredential::load(location.name)
+    };
+    match key.at(location.directory).perform(&credentials).await {
+        Ok(key) => Ok(Some(key)),
+        Err(dialog_peer::IdentityError::NotFound) => Ok(None),
+        Err(error) => Err(CredentialError::Storage(error.to_string())),
     }
-    OpenCredential::create(location.name)
-        .at(location.directory)
-        .perform(&credentials)
-        .await
-        .map(Some)
-        .map_err(|error| CredentialError::Storage(error.to_string()))
 }
 
 /// Destroy the key `name` kept for the profile `profile`: a later
@@ -1507,6 +1503,44 @@ mod tests {
 
         hand_over(&peer, &grant).await?;
         assert_eq!(peer.authority().await?, account.did());
+        Ok(())
+    }
+
+    /// Of several openers that find no key, one makes it and all hold it. The
+    /// slower ones never read a key half written: the store writes it to a
+    /// file of its own and links that into place whole.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn it_gives_racing_openers_one_kept_key() -> anyhow::Result<()> {
+        use dialog_storage::provider::storage::NativeSpace;
+
+        let temp = tempfile::tempdir()?;
+        let directory = Directory::At(temp.path().to_string_lossy().into_owned());
+        let (credentials, system) = open_system::<NativeSpace>(directory.clone()).await?;
+        let peer = open_peer(
+            Location::new(directory.clone(), "racing"),
+            directory,
+            Storage::<NativeSpace>::default().owned_by(system.did()),
+            &credentials,
+            &system,
+            true,
+            &MigrateBranch,
+        )
+        .await?;
+        for round in 0..50 {
+            let opens = (0..4).map(|_| {
+                let (profile, name) = (peer.did(), format!("raced-{round}"));
+                tokio::spawn(async move {
+                    let key = open_kept_key::<NativeSpace>(&profile, &name, true).await?;
+                    Ok::<_, CredentialError>(key.expect("a key").did())
+                })
+            });
+            let mut held = std::collections::BTreeSet::new();
+            for open in opens.collect::<Vec<_>>() {
+                held.insert(open.await??.to_string());
+            }
+            assert_eq!(held.len(), 1, "one key of round {round}");
+        }
         Ok(())
     }
 }

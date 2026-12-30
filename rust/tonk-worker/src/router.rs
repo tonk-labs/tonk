@@ -192,7 +192,7 @@ pub use transact::{ProfileTransactPath, TransactPath, TransactResponse};
 mod view_tree;
 
 /// A view kept for a page that draws it.
-mod view;
+mod drawn_view;
 
 mod transfer;
 pub use transfer::ImportResponse;
@@ -226,6 +226,8 @@ pub use command::{
 
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
 mod intent;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod notebook;
 #[cfg(test)]
 mod route_table;
 #[cfg(test)]
@@ -546,11 +548,11 @@ pub fn api_router_from_state(state: AppState) -> (Router, Arc<LspHub>) {
         )
         .route(
             "/api/repository/{repo}/branch/{branch}/view",
-            post(view::view),
+            post(drawn_view::view),
         )
         .route(
             "/api/repository/{repo}/branch/{branch}/view/fired",
-            post(view::fired),
+            post(drawn_view::fired),
         )
         // Host/guest iframe bridge. The shell embeds an iframe
         // pointed at this URL; the handler records the iframe's
@@ -1574,35 +1576,9 @@ pub mod tests {
     /// overlay credential).
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     async fn mint_invite_for(app: &Router, repo: &str, subject: &str) -> MintedInvite {
-        // Assert the `tonk:invite` transient via /transact — the path that
-        // dispatches commands post-commit. The command carries only a
-        // timestamp; the worker mints the keypair and delegation.
-        let body = serde_json::json!({
-            "claims": [{
-                "op": "assert",
-                "application": {
-                    // Deliberately the DEPRECATED shape — the DOM read paths,
-                    // the marker that used to keep `tonk:invite` apart from
-                    // pause-sync, and `prevent-default` as a field. A branch
-                    // seeded before the migration still posts exactly this, so
-                    // this request is the backwards-compatibility test: it must
-                    // keep reaching the handler through
-                    // `tonk_schema::command::legacy::Invite`.
-                    "parameters": { "time": 1, "marker": "tonk:invite" },
-                    "predicate": { "kind": "transient", "concept": {
-                        "description": "Mint a repo invite — generates a membership keypair and delegation.",
-                        "with": {
-                            "time": { "as": "float:64", "cardinality": "one", "description": "",
-                                "the": "dom.event/time-stamp" },
-                            "marker": { "as": "Entity", "cardinality": "one", "description": "",
-                                "the": "dom.event.current-target.dataset/invite" },
-                            "prevent-default": { "cardinality": "one", "description": "",
-                                "the": "dom.event.do/prevent-default" }
-                        }
-                    } }
-                }
-            }]
-        });
+        // As a page sends it: the worker makes the keypair and the delegation.
+        let record = serde_json::json!({ "space": subject, "time": 1.0 });
+        let body = tonk_schema::command::request(":tonk/invite", record);
         let response = app
             .clone()
             .oneshot(
@@ -1716,34 +1692,16 @@ pub mod tests {
             "local-only space starts without a credential link",
         );
 
-        let command = serde_json::json!({
-            "claims": [{
-                "op": "assert",
-                "application": {
-                    "parameters": {
-                        "space": subject,
-                        "remote": "https://sync.example.test/ucan/",
-                        "revocation": "https://relay.example.test/revocations",
-                        "share": "tonk:share",
-                        "time": 1,
-                        "marker": "tonk:enable-sync"
-                    },
-                    // Also the DEPRECATED shape, for the same reason as the
-                    // invite request above.
-                    "predicate": { "kind": "transient", "concept": {
-                        "description": "Attach a remote and mint an invite.",
-                        "with": {
-                            "time": { "the": "dom.event/time-stamp", "as": "float:64" },
-                            "marker": { "the": "dom.event.current-target.dataset/enable-sync", "as": "Entity" },
-                            "space": { "the": "xyz.tonk.enable-sync/space", "as": "Entity" },
-                            "remote": { "the": "xyz.tonk.enable-sync/remote", "as": "Text" },
-                            "revocation": { "the": "xyz.tonk.enable-sync/revocation-url", "as": "Text" },
-                            "share": { "the": "xyz.tonk.enable-sync/share", "as": "Entity" }
-                        }
-                    } }
-                }
-            }]
-        });
+        let command = tonk_schema::command::request(
+            ":tonk/enable-sync",
+            serde_json::json!({
+                "space": subject,
+                "remote": "https://sync.example.test/ucan/",
+                "revocation": "https://relay.example.test/revocations",
+                "share": true,
+                "time": 1.0,
+            }),
+        );
         let response = app
             .clone()
             .oneshot(
@@ -4760,7 +4718,8 @@ mod approval_stall_diagnosis {
             );
             tokio::task::yield_now().await;
             let before: Vec<CeremonyStatus> = session
-                .handle()
+                .state
+                .stack()
                 .query()
                 .select(Query::<CeremonyStatus>::default())
                 .perform(&operator)
@@ -4775,7 +4734,8 @@ mod approval_stall_diagnosis {
             let row = tokio::time::timeout(Duration::from_secs(2), async {
                 loop {
                     let rows: Vec<CeremonyStatus> = session
-                        .handle()
+                        .state
+                        .stack()
                         .query()
                         .select(Query::<CeremonyStatus>::default())
                         .perform(&operator)

@@ -22,14 +22,9 @@
 (rule (deduce (?this :tonk/blank {:subject ?subject}))
   (?this :replica/subject ?subject :in :session))
 
-; A request to attach a sync remote to the current space.
-;   :name - The space's local repository name, stamped into the hidden `name` input
-;   :remote - The sync URL, read from the form's `remote` input on submit
-(concept :space/enable-sync :the xyz.tonk.space/enable-sync :as {:name text :remote text})
-
 ; Mint a repo invite — generates a membership keypair and delegation.
-;   :time - The activation's timestamp; makes each dispatch distinct so a repeat click reliably re-fires the handler and rotates the credential. It used to be accompanied by a marker field read from a `data-invite` attribute, whose whole job was to stop a `tonk:pause-sync` transient — an identical {this, time} otherwise — from also decoding as an invite. Each command now owns its attribute namespace, so the two are disjoint and the marker is gone.
-(concept :tonk/invite :the xyz.tonk/invite :as {:time float})
+;   :time - The activation's timestamp; makes each dispatch distinct so a repeat click reliably re-fires the handler and rotates the credential.
+(concept :tonk/invite :the xyz.tonk/invite :as {:space (option entity) :time float})
 
 ; Stamp the requesting tab's site for its current path on this branch.
 ;   :path - The route path the tab is at, matched against the route table.
@@ -67,7 +62,7 @@
   (?this :authorization/remote ?remote)
   (?this :credential/seed ?code :in :session))
 
-; Request an agent invitation scoped to the current browser account.
+; Request an agent invitation to this space, scoped to the current browser account.
 ;   :time - The time this handoff was requested.
 (concept :tonk/agent-handoff :the xyz.tonk/agent-handoff :as {:time float})
 
@@ -89,8 +84,7 @@
 
 ; Create a separate agent invitation when the user asks for one.
 ;   :time - The time a separate invitation was explicitly requested.
-;   :fresh - Explicit new-invitation marker; absent from automatic mounts.
-(concept :tonk/new-agent-invite :the xyz.tonk/new-agent-invite :as {:time float :fresh text})
+(concept :tonk/new-agent-invite :the xyz.tonk/new-agent-invite :as {:time float})
 
 ; Marker emitted only by the scoped invitation adapter.
 (concept :agent-handoff/mode :the xyz.tonk.agent-handoff/mode :as text)
@@ -254,12 +248,12 @@
   (?this :agent-session/reason ?reason))
 
 ; Rename the repository.
-;   :subject - The repository being renamed.
+;   :space - The repository being renamed, by its subject.
 ;   :name - The new name.
-(concept :tonk/rename-repository :the xyz.tonk/rename-repository :as {:subject entity :name text})
+(concept :tonk/rename-repository :the xyz.tonk/rename-repository :as {:space entity :name text})
 
 ; Renames the repository from a rename-repository command
-(induce {:when   #{(_ :tonk/rename-repository! {:subject ?this :name ?name})}
+(induce {:when   #{(_ :tonk/rename-repository! {:space ?this :name ?name})}
          :assert #{(?this :repo/name ?name)}})
 
 ; The self profile DID (feeds the sigil glyph).
@@ -271,8 +265,8 @@
 ; The signed-in member's own identity for this space.
 (concept :tonk/identity :the xyz.tonk/identity :as {:did entity :name text})
 (rule (deduce (?this :tonk/identity {:did ?did :name ?name}))
-  (?this :identity/did ?did)
-  (?this :identity/name ?name))
+  (?this :identity/did ?did :in :session)
+  (?this :identity/name ?name :in :session))
 
 ; Rename the signed-in member (set their display name).
 ;   :name - The new name, read from the editable's value on commit.
@@ -629,6 +623,28 @@
   (?this :site/repo ?repo :in :session)
   (?this :site/branch ?branch :in :session))
 
+; What the move from 0.5 could not say in 0.6, on the thing it is of: the facet
+; of a view, where it is one, and the reason. What it was stands as it was.
+(concept :migration/kept :the xyz.tonk.migration/kept :as text)
+
+; What a view was moved without: a style, a font, an attribute of an element.
+(concept :migration/without :the xyz.tonk.migration/without :as text)
+
+; The name a person gave such a thing.
+(concept :migration/name :the xyz.tonk.migration/name :as entity)
+(rule (deduce (?item :migration/name (min ?name)))
+  (?name :name/referent ?item))
+
+; How many things were kept so.
+(concept :migration/left :the xyz.tonk.migration/left :as natural)
+(rule (deduce (tonk:migration :migration/left (count ?item)))
+  (?item :migration/kept* _))
+
+; How many views were moved without a part of them.
+(concept :migration/reduced :the xyz.tonk.migration/reduced :as natural)
+(rule (deduce (tonk:migration :migration/reduced (count ?item)))
+  (?item :migration/without* _))
+
 ; Two-portal workspace shell — content portal plus FAB overlay.
 (concept :workspace/shell :the xyz.tonk.workspace/shell :as {:space text :branch text :replica entity :repo text})
 (rule (deduce (?this :workspace/shell {:space ?space :branch ?branch :replica ?replica :repo ?repo}))
@@ -713,6 +729,14 @@
 ; A word or phrase the command answers to.
 (concept :action/name :the tonk.dialog.intent.action/name :as text)
 
+; What the palette does with a member of a command's record, on the command
+; itself.
+;   :member - The member's name.
+;   :role - The part it plays in what is typed: "object", "goal", "source",
+;     "location", "instrument", "format", "modifier" or "alias". "now" is not
+;     typed: it is the moment the command is run.
+(concept :action/role :the tonk.dialog.intent.action/role :as {:member text :role text})
+
 ; Words that say a command. Asserted on the command itself.
 (concept :intent/action :the xyz.tonk.intent/action :as {:name text})
 (rule (deduce (?this :intent/action* {:name ?name}))
@@ -756,6 +780,14 @@
 (rule (deduce (?this :tonk/intent {:expression ?expression :command ?command}))
   (?this :intent/expression ?expression :in :session)
   (?this :intent/command ?command :in :session))
+
+; What a member of a command can be, where the palette was opened: rules derive
+; them onto the command's intent. An entity member takes no typed text, so only
+; what is derived here can be named.
+;   :member - The member's name.
+;   :is - The entity.
+;   :label - What a person calls it; its entity is shown where it has none.
+(concept :intent/value :the tonk.dialog.intent/value :as {:member text :is entity :label (option text)})
 
 ; Ask what a line typed in the command palette could mean.
 ;   :now - The caller's clock in milliseconds, for arguments that take the moment the command runs.
@@ -812,7 +844,7 @@
 ; The input extended by this reading, when it extends it.
 (concept :reading/completion :the tonk.dialog.intent.reading/completion :as text)
 
-; The transact request that runs it, as JSON, once nothing is missing.
+; The invocation that runs it, `{"command", "record"}` as JSON, once nothing is missing.
 (concept :reading/claim :the tonk.dialog.intent.reading/claim :as text)
 
 ; One reading of what was typed, as `intent/suggest` answered it. Session facts, best first by rank.
@@ -878,31 +910,20 @@
 
 (assert (:xyz.tonk.library/install :action/name* "install"))
 
-; Which component to install, `tonk:library/<name>`.
-(concept :install-component/component :the xyz.tonk.command.install-component/component :as entity)
-
-; What the palette does with a field, `role:` of the YAML. A command here is one
-; record and its fields are no attributes, so the role stands on the attribute
-; the intent carries the value on. GAP: nothing ties that attribute to the
-; command's field; the palette has to, by its name.
-(concept :attribute/role :the tonk.dialog.intent.attribute/role :as text)
-(assert (:xyz.tonk.command.install-component/component :attribute/role "object"))
-(assert (:xyz.tonk.command.install-component/time :attribute/role "now"))
+(assert (:xyz.tonk.library/install :action/role* {:member "component" :role "object"}))
+(assert (:xyz.tonk.library/install :action/role* {:member "time" :role "now"}))
 
 ; A library component is one an install from the palette can name.
-(rule (deduce (?intent :install-component/component* ?component))
+(rule (deduce (?intent :intent/value* {:member "component" :is ?component :label ?name}))
   (?intent :tonk/intent {:command :xyz.tonk.library/install})
-  (?component :library/component _))
+  (?component :library/component {:name ?name}))
 
-; The DID of the member to remove.
-(concept :expel-member/member :the xyz.tonk.command.expel-member/member :as entity)
-
-(assert (:xyz.tonk.command.expel-member/member :attribute/role "object"))
+(assert (:xyz.tonk.member/expel :action/role* {:member "member" :role "object"}))
 
 ; A member of this space is someone an expel from its palette can name.
-(rule (deduce (?intent :expel-member/member* ?member))
+(rule (deduce (?intent :intent/value* {:member "member" :is ?member :label ?name}))
   (?intent :tonk/intent {:command :xyz.tonk.member/expel})
-  (?member :member/account _))
+  (?member :member/account {:name ?name}))
 
 ; When the invoker ran it, in milliseconds since the epoch, by its own clock.
 (concept :command/invoked-at :the xyz.tonk.command/invoked-at :as float)

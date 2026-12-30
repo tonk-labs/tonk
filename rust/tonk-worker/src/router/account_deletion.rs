@@ -101,7 +101,7 @@ impl dialog_capability::Provider<tonk_schema::command::DeleteAccount>
         use tonk_schema::invocation::Failure;
         use tonk_schema::{ceremony, ceremony_state};
 
-        let email = command.email.0;
+        let email = command.email;
         log!(
             "delete-account: asked from client {:?}",
             self.client().map(|c| c.0.clone())
@@ -405,9 +405,7 @@ mod tests {
             &env,
             tonk_schema::command::DeleteAccount {
                 this: "cmd:delete-account".parse().expect("entity"),
-                email: tonk_schema::domain::command::delete_account::Email(
-                    "pending@example.test".into(),
-                ),
+                email: "pending@example.test".into(),
             },
         )
         .await;
@@ -425,7 +423,8 @@ mod tests {
             .await
             .unwrap();
         let rows: Vec<CeremonyStatus> = session
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<CeremonyStatus>::default())
             .perform(&tonk.operator)
@@ -456,9 +455,7 @@ mod tests {
         );
         let command = tonk_schema::command::DeleteAccount {
             this: "id:delete-account".parse().unwrap(),
-            email: tonk_schema::domain::command::delete_account::Email(
-                "someone@example.com".into(),
-            ),
+            email: "someone@example.com".into(),
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::DeleteAccount>::execute(
             &env, command,

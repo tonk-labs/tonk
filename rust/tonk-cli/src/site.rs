@@ -342,7 +342,10 @@ impl TonkSite {
             }
             error
         })?;
-        if branch.migration_pending(&self.operator).await? {
+        // Asked of dialog alone. Definitions the way 0.5 stored them say
+        // nothing: a space that was converted keeps them, and an import or a
+        // peer can bring some into any other, which has to stay open.
+        if session.handle().needs_migration(&self.operator).await? {
             return Err(ReactorError::Upgrade {
                 reason: EARLIER_RELEASE.to_owned(),
             });

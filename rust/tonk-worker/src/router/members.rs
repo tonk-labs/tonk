@@ -309,9 +309,9 @@ impl dialog_capability::Provider<tonk_schema::command::PromoteMember>
     async fn execute(&self, command: tonk_schema::command::PromoteMember) -> Outcome {
         use tonk_schema::prelude::DidExt as _;
         let decoded = (|| {
-            let space: Did = command.space.0.to_string().parse().ok()?;
-            let member: Did = command.member.0.to_string().parse().ok()?;
-            let bytes = bs58::decode(&command.chain.0).into_vec().ok()?;
+            let space: Did = command.space.to_string().parse().ok()?;
+            let member: Did = command.member.to_string().parse().ok()?;
+            let bytes = bs58::decode(&command.chain).into_vec().ok()?;
             let hop = DelegationChain::try_from(bytes.as_slice()).ok()?;
             Some((space.repo_key().to_owned(), member, hop))
         })();
@@ -346,7 +346,7 @@ impl dialog_capability::Provider<tonk_schema::command::PromoteMember>
 impl dialog_capability::Provider<tonk_schema::command::ExpelMember> for crate::router::CommandEnv {
     async fn execute(&self, command: tonk_schema::command::ExpelMember) -> Outcome {
         use tonk_schema::prelude::DidExt as _;
-        let Ok(member) = command.member.0.to_string().parse::<Did>() else {
+        let Ok(member) = command.member.to_string().parse::<Did>() else {
             log!("member/expel: no/unparseable member, skipping");
             return Err(Failure::new("The member to remove could not be read."));
         };
@@ -650,27 +650,12 @@ mod tests {
             "got {error:?}"
         );
     }
-
-    /// The command decodes the member from its distinct attribute, so a
-    /// promote and an expel never decode as each other.
-    #[dialog_common::test]
-    async fn it_decodes_each_member_command_by_its_own_attribute() {
-        use crate::reactor::Decode as _;
-        use tonk_schema::command::{ExpelMember, PromoteMember};
-        let promote = PromoteMember::trigger_attributes();
-        let expel = ExpelMember::trigger_attributes();
-        assert!(
-            promote.iter().all(|attribute| !expel.contains(attribute)),
-            "promote {promote:?} and expel {expel:?} share no trigger attribute"
-        );
-    }
 }
 
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
 mod outcome_tests {
     use crate::router::command::tests::native::test_state;
     use crate::router::{CommandEnv, CommandOrigin};
-    use tonk_schema::domain::command::{current::expel_member, promote};
 
     const MEMBER: &str = "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK";
 
@@ -681,9 +666,9 @@ mod outcome_tests {
         let env = CommandEnv::new(state.clone(), CommandOrigin::default());
         let command = tonk_schema::command::PromoteMember {
             this: "command:promote-test".parse().unwrap(),
-            member: promote::Member(MEMBER.parse().unwrap()),
-            space: promote::Space(MEMBER.parse().unwrap()),
-            chain: promote::Chain("not a delegation".to_owned()),
+            member: MEMBER.parse().unwrap(),
+            space: MEMBER.parse().unwrap(),
+            chain: "not a delegation".to_owned(),
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::PromoteMember>::execute(
             &env, command,
@@ -708,7 +693,7 @@ mod outcome_tests {
         let env = CommandEnv::new(state.clone(), origin);
         let command = tonk_schema::command::ExpelMember {
             this: "command:expel-test".parse().unwrap(),
-            member: expel_member::Member(MEMBER.parse().unwrap()),
+            member: MEMBER.parse().unwrap(),
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::ExpelMember>::execute(
             &env, command,

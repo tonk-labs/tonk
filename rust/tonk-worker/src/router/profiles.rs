@@ -373,7 +373,7 @@ impl dialog_capability::Provider<tonk_schema::command::SwitchProfile>
     for crate::router::CommandEnv
 {
     async fn execute(&self, command: tonk_schema::command::SwitchProfile) -> Outcome {
-        let handle = command.handle.0;
+        let handle = command.handle;
         if handle.is_empty() {
             log!("SwitchProfile: empty handle, skipping");
             return Err(Failure::new("No account was named to switch to."));
@@ -777,7 +777,7 @@ mod tests {
             &env,
             tonk_schema::command::AddProfile {
                 this: "cmd:add-one".parse().expect("entity"),
-                time: tonk_schema::domain::command::current::add_profile::Time(1.0),
+                time: 1.0,
             },
         )
         .await;
@@ -815,7 +815,7 @@ mod tests {
             &env,
             tonk_schema::command::SignOut {
                 this: "cmd:sign-out".parse().expect("entity"),
-                time: tonk_schema::domain::command::current::sign_out::Time(1.0),
+                time: 1.0,
             },
         )
         .await;
@@ -852,7 +852,7 @@ mod tests {
             &env,
             tonk_schema::command::SignOut {
                 this: "cmd:sign-out".parse().expect("entity"),
-                time: tonk_schema::domain::command::current::sign_out::Time(1.0),
+                time: 1.0,
             },
         )
         .await;
@@ -1479,8 +1479,6 @@ mod outcome_tests {
     use crate::router::command::tests::native::test_state;
     use crate::router::{CommandEnv, CommandOrigin};
 
-    use tonk_schema::domain::command::current::switch_profile::{Handle, Time};
-
     /// Run `SwitchProfile` naming `handle` against `state`.
     async fn switch(
         state: &crate::router::AppState,
@@ -1489,8 +1487,8 @@ mod outcome_tests {
         let env = CommandEnv::new(state.clone(), CommandOrigin::default());
         let command = tonk_schema::command::SwitchProfile {
             this: "command:switch-profile-test".parse().unwrap(),
-            time: Time(1.0),
-            handle: Handle(handle.to_owned()),
+            time: 1.0,
+            handle: handle.to_owned(),
         };
         dialog_capability::Provider::<tonk_schema::command::SwitchProfile>::execute(&env, command)
             .await

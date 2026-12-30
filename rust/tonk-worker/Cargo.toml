@@ -31,7 +31,7 @@ helpers = ["dep:tower"]
 # Keep every space in memory instead of IndexedDB/OPFS on wasm, so the
 # worker runs where those do not exist (a Cloudflare Worker). No effect on
 # native builds. Exposes `hosted`.
-volatile-storage = []
+volatile-storage = ["dep:tonk-render"]
 # A server-side writer has no browser asset directory and must publish all
 # command effects before releasing its write lock and answering the MCP call.
 hosted-writer = ["volatile-storage"]
@@ -48,10 +48,10 @@ bytes = { workspace = true }
 parking_lot = { workspace = true }
 tonk-handler-macros = { workspace = true }
 bs58 = { workspace = true }
-console_error_panic_hook = { workspace = true }
 dialog-capability = { workspace = true }
 dialog-common = { workspace = true }
 dialog-corpus = { workspace = true }
+dialog-notation = { workspace = true }
 dialog-reactor = { workspace = true }
 dialog-credentials = { workspace = true }
 dialog-csv = { workspace = true }
@@ -91,7 +91,7 @@ getrandom = { workspace = true }
 zeroize = { workspace = true }
 tonk-invite = { workspace = true }
 tonk-language-server = { workspace = true }
-tonk-render = { workspace = true }
+tonk-render = { workspace = true, optional = true }
 tonk-router = { workspace = true }
 tonk-schema = { workspace = true }
 tonk-document = { workspace = true }
@@ -156,15 +156,16 @@ getrandom_0_3 = { workspace = true }
 axum = { workspace = true, features = ["tokio", "http1"] }
 
 [dev-dependencies]
-tonk-template = { workspace = true }
 anyhow = { workspace = true }
 dialog-common = { workspace = true, features = ["helpers"] }
+dialog-notation = { workspace = true }
 dialog-peer = { workspace = true, features = ["helpers"] }
 dialog-repository = { workspace = true, features = ["helpers"] }
 rand = { workspace = true }
 tonk-access-service = { workspace = true, features = ["helpers"] }
 tonk-fab = { path = "../tonk-fab" }
 tonk-inspector = { workspace = true }
+tonk-render = { workspace = true }
 tower = { workspace = true }
 wasm-bindgen-test = { workspace = true }
 

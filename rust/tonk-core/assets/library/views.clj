@@ -52,13 +52,13 @@
                        :data-invite-action "account activation" :hidden true}
                "create an account or sign in"]
              [:button {:class "connection-invite-new" :data-invite-action "retry" :hidden true
-                       :onclick (:tonk/new-agent-invite! {:time .timeStamp :fresh "new"})}
+                       :onclick (:tonk/new-agent-invite! {:time .timeStamp})}
                "try again"]
              [:button {:class "connection-invite-new" :data-invite-action "new" :hidden true
-                       :onclick (:tonk/new-agent-invite! {:time .timeStamp :fresh "new"})}
+                       :onclick (:tonk/new-agent-invite! {:time .timeStamp})}
                "new invite"]
              [:button {:class "connection-invite-new" :data-invite-action "sync" :hidden true
-                       :onclick (:tonk/new-agent-invite! {:time .timeStamp :fresh "new"})}
+                       :onclick (:tonk/new-agent-invite! {:time .timeStamp})}
                "turn on sync"]]))
 
 ; How far an agent's invitation is, and the controls where there are some.
@@ -91,7 +91,7 @@
                    "this tool link is no longer supported. reload tonk, then create a new link and use "
                    [:code "tonk join"] "."]
                  [:button {:class "agent-prompt__new"
-                           :onclick (:tonk/new-agent-invite! {:time .timeStamp :fresh "new"})}
+                           :onclick (:tonk/new-agent-invite! {:time .timeStamp})}
                    "new link"]]
                [:div {:data-agent-mode "scoped" :hidden true}
                  [:p "copy the prompt and give it to your tool. then tell it what you want to build."]
@@ -154,7 +154,7 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
   (?view = [:inline-editable {:class "workspace__title-input"
                               :value ?name
                               :data-subject ?this
-                              :onchange (:tonk/rename-repository! {:subject ?this :name .currentTarget.value})
+                              :onchange (:tonk/rename-repository! {:space ?this :name .currentTarget.value})
                               :aria-label "Space name"}]))
 
 ; GAP: a label is words with no element around them. A view's markup is an
@@ -226,10 +226,42 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
 (view/html (?this :workspace-shell-view/ui ?view)
   (?this :workspace/shell {:replica ?replica :repo ?repo :branch ?branch})
   (id:tonk/space :name/referent ?home)
+  (tonk:migration :migration/left (option ?left))
+  (tonk:migration :migration/reduced (option ?reduced))
   (?view = [:div {:class "workspace-shell"
                   :style "display:flex; flex-direction:column; min-height:100dvh;"}
+             (option [:p {:class "migration-left"}
+                       "This space was brought to a new version of Tonk, and not everything could be: "
+                       [:a {:href "/xyz.tonk.migration/kept"} "what was left as it was (" ?left ")"]
+                       "."])
+             (option [:p {:class "migration-reduced"}
+                       "Some views were brought over without a part of them: "
+                       [:a {:href "/xyz.tonk.migration/without"} "what they go without (" ?reduced ")"]
+                       "."])
              [:div {:class "display-view-slot"}
                [:tonk-display {:entity ?replica :model ?home :with [?branch "@" ?repo]}]]]))
+
+; Everything the move from 0.5 left as it was, each with its reason.
+(concept :migration-kept-view/directory :the xyz.tonk.migration.kept.view/directory :as {:html any})
+
+(view/html (tonk:migration/kept :migration-kept-view/directory ?page)
+  (?item :migration/kept* ?why)
+  (?item :migration/name (option ?name))
+  (?page = [:section {:class "migration-kept"}
+             [:h1 "Left as it was"]
+             [:p "These could not be brought to the new version. Nothing of them is lost: each is kept as it was, and is not in use."]
+             ... (distinct [:p {:data-entity ?item} [:b (option ?name)] " " ?item " " ?why])]))
+
+; Every view that was moved but for a part of it, each with that part.
+(concept :migration-without-view/directory :the xyz.tonk.migration.without.view/directory :as {:html any})
+
+(view/html (tonk:migration/without :migration-without-view/directory ?page)
+  (?item :migration/without* ?what)
+  (?item :migration/name (option ?name))
+  (?page = [:section {:class "migration-without"}
+             [:h1 "Moved without"]
+             [:p "These are in use, without the part of them that is named here."]
+             ... (distinct [:p {:data-entity ?item} [:b (option ?name)] " " ?item " " ?what])]))
 
 (concept :directory-route-view/ui :the xyz.tonk.directory.route.view/ui :as {:html any})
 

@@ -27,9 +27,14 @@ pub(super) const PROFILE: &str = "/library/profile.clj";
 /// The library at `source`, a name under `/library/`, whole: each of its
 /// files with what it includes put in. A file that is missing is a fault of
 /// the deployment, not of a client.
+///
+/// The served library has each source whole in one file, written so by
+/// `rust/tonk-ui/scripts/whole-library.sh`: read as the sources stand, a
+/// profile's is some three hundred requests before a new person's first page.
 pub(super) async fn document(source: &str) -> Result<String, TonkWorkerError> {
     let name = source.strip_prefix("/library/").unwrap_or(source);
     let files = match source {
+        _ if SERVED => &[name],
         SPACE => tonk_library::SPACE,
         PROFILE => tonk_library::PROFILE,
         _ => &[name],
@@ -67,6 +72,15 @@ pub(super) fn unmet(missing: &[tonk_library::Missing]) -> String {
         .map(|missing| format!("line {}: {}", missing.span.start.line + 1, missing.message));
     said.collect::<Vec<_>>().join("; ")
 }
+
+/// Whether the library is read from the deployment that serves this worker,
+/// and not from the copy in the binary.
+const SERVED: bool = cfg!(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    not(test),
+    not(feature = "hosted-writer")
+));
 
 /// Reads the library's own files. Wherever they are read from, they are
 /// located at [`tonk_library::ROOT`].
@@ -189,7 +203,7 @@ impl dialog_capability::Provider<tonk_schema::command::InstallComponent>
         command: tonk_schema::command::InstallComponent,
     ) -> tonk_schema::invocation::Outcome {
         use tonk_schema::invocation::{Done, Failure};
-        let entity = command.component.0;
+        let entity = command.component;
         let component = entity.to_string();
         let Some(source) = component_url(&component) else {
             tonk_common::log!("library/install: '{component}' is not a library component");
@@ -290,10 +304,8 @@ mod tests {
         let env = crate::router::CommandEnv::new(state, crate::router::CommandOrigin::default());
         let command = tonk_schema::command::InstallComponent {
             this: "id:install".parse().unwrap(),
-            component: tonk_schema::domain::command::current::install_component::Component(
-                "tonk:library/core".parse().unwrap(),
-            ),
-            time: tonk_schema::domain::command::current::install_component::Time(0.0),
+            component: "tonk:library/core".parse().unwrap(),
+            time: 0.0,
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::InstallComponent>::execute(

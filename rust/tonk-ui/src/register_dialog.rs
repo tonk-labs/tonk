@@ -32,6 +32,7 @@ use web_sys::{Element, HtmlDialogElement, HtmlElement};
 use crate::user_error::{self, AccountAction};
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use tonk_host::consumer::{self, Subscription};
+use tonk_schema::command::request;
 
 thread_local! {
     /// The dialog is a singleton: a second refusal while it is up is
@@ -240,26 +241,10 @@ pub(crate) fn via_origin(typed: &str, here: &str) -> Result<String, &'static str
     Ok(origin)
 }
 
-/// The `account/sign-in-via` claim: sign in through the Tonk at `origin`.
+/// Sign in through the Tonk at `origin`.
 #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn sign_in_via_claim(origin: &str) -> serde_json::Value {
-    serde_json::json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": "Sign this browser in through another deployment that holds the account.",
-                        "with": {
-                            "via": { "the": "xyz.tonk.command.sign-in-via/via", "as": "Text" }
-                        }
-                    }
-                },
-                "parameters": { "via": origin }
-            }
-        }]
-    })
+    request(":tonk/sign-in-via", serde_json::json!({ "via": origin }))
 }
 
 /// Offer `continue` only for an address that names another Tonk, and take
@@ -1359,7 +1344,7 @@ const ANSWER_SUBJECT: &str = "state:email-status";
 /// to.
 ///
 /// Raw attribute URIs rather than a concept name, so a profile seeded
-/// from an older `profile.yaml` cannot break the read.
+/// from an older library cannot break the read.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub(crate) fn answer_query_body() -> String {
     serde_json::json!({
@@ -1658,53 +1643,10 @@ pub(crate) fn is_plausible(email: &str) -> bool {
     }
 }
 
-/// The `account/check-email` claim, in the shape the command decodes.
+/// Ask whether an address is registered.
 pub(crate) fn check_email_claim(email: &str) -> serde_json::Value {
-    claim(
-        "Ask whether an address is registered.",
-        "xyz.tonk.command.check-email/email",
-        email,
-    )
+    request(":tonk/check-email", serde_json::json!({ "email": email }))
 }
-/// The `account/register` claim.
-#[cfg(test)]
-pub(crate) fn register_claim(email: &str) -> serde_json::Value {
-    claim(
-        "Register an account for this address.",
-        "xyz.tonk.command.register-account/email",
-        email,
-    )
-}
-
-/// One field, but under the asking command's own attribute — which is
-/// what keeps a lookup and a registration apart.
-///
-/// They were once the same shape `{this, email}` reading one shared DOM
-/// path, and decode does not consider concept identity, so every
-/// keystroke's `check-email` also decoded as `account/register` and a
-/// passkey prompt appeared while the user was still typing. A marker
-/// attribute patched that. Separate namespaces make the shapes disjoint,
-/// so there is nothing left to patch.
-fn claim(description: &str, attribute: &str, email: &str) -> serde_json::Value {
-    serde_json::json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": description,
-                        "with": {
-                            "email": { "the": attribute, "as": "Text" }
-                        }
-                    }
-                },
-                "parameters": { "email": email }
-            }
-        }]
-    })
-}
-
 /// Start the ceremony for the typed address, then finish the share it
 /// interrupted.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -2246,15 +2188,10 @@ fn resend_verification() {
     }
     button.set_disabled(true);
     wasm_bindgen_futures::spawn_local(async move {
-        let result = crate::api::transact_profile(serde_json::json!({
-            "claims": [{ "op": "assert", "application": {
-                "predicate": { "kind": "transient", "concept": {
-                    "description": "Request another activation email.",
-                    "with": { "at": { "the": "xyz.tonk.resend-activation/at", "as": "natural:64" } }
-                } },
-                "parameters": { "at": js_sys::Date::now() as u64 }
-            } }]
-        }))
+        let result = crate::api::transact_profile(request(
+            ":account/resend-activation",
+            serde_json::json!({ "at": js_sys::Date::now() as u64 }),
+        ))
         .await;
         // Do not deliver a late result into a replacement ceremony.
         if !host.is_connected() || !host.has_attribute("data-awaiting-email") {
@@ -2903,40 +2840,14 @@ fn conclude(status: &str) {
     }
 }
 
-#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
-/// The `tonk:enable-sync` claim that finishes an interrupted share:
-/// attach where the account syncs, and mint.
+/// Finish an interrupted share: attach where the account syncs, and mint.
 ///
 /// No remote is named. The worker resolves it from the account's own
 /// recorded provider, which is the point of registering at all.
-///
-/// `time` is passed in rather than read here so the shape stays pure
-/// and testable off-browser; the caller supplies the click's moment,
-/// which is what makes each dispatch a distinct transient.
+#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn enable_sync_claim(space: &str, time: f64) -> serde_json::Value {
-    serde_json::json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": "Attach a sync remote to a space, and share it.",
-                        "with": {
-                            "time": { "the": "xyz.tonk.command.enable-sync/time", "as": "float:64" },
-                            "space": { "the": "xyz.tonk.enable-sync/space", "as": "Entity" },
-                            "share": { "the": "xyz.tonk.enable-sync/share", "as": "Entity" }
-                        }
-                    }
-                },
-                "parameters": {
-                    "time": time,
-                    "space": space,
-                    "share": "tonk:share"
-                }
-            }
-        }]
-    })
+    let record = serde_json::json!({ "space": space, "time": time, "share": true });
+    request(":tonk/enable-sync", record)
 }
 
 /// What is typed in the address field.
@@ -3904,47 +3815,6 @@ mod tests {
         }
     }
 
-    /// A lookup must not also decode as a registration.
-    ///
-    /// The two were both `{this, email}` reading one shared DOM path, and
-    /// decode does not consider concept identity — so every keystroke's
-    /// lookup ALSO fired the register handler, and a passkey prompt
-    /// appeared while the user was still typing. A marker attribute
-    /// patched that. What keeps them apart now is that each names its own
-    /// attribute, so the shapes are disjoint by construction and neither
-    /// claim carries a marker at all.
-    #[dialog_common::test]
-    fn a_lookup_cannot_be_mistaken_for_a_registration() {
-        let lookup = check_email_claim("someone@example.com");
-        let register = register_claim("someone@example.com");
-
-        let attribute = |claim: &serde_json::Value| {
-            claim["claims"][0]["application"]["predicate"]["concept"]["with"]["email"]["the"]
-                .as_str()
-                .expect("the claim declares its email attribute")
-                .to_string()
-        };
-        assert_eq!(attribute(&lookup), "xyz.tonk.command.check-email/email");
-        assert_eq!(
-            attribute(&register),
-            "xyz.tonk.command.register-account/email"
-        );
-        assert_ne!(
-            attribute(&lookup),
-            attribute(&register),
-            "one shared attribute is what made every keystroke a registration",
-        );
-
-        for claim in [&lookup, &register] {
-            assert!(
-                claim["claims"][0]["application"]["parameters"]
-                    .get("marker")
-                    .is_none(),
-                "the namespace does the separating; no marker is needed: {claim}",
-            );
-        }
-    }
-
     use super::*;
 
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -4066,46 +3936,17 @@ mod tests {
         assert!(request.space.is_empty(), "nothing to resume");
     }
 
-    /// The resume claim asks for the attach AND the mint, and names no
-    /// remote: the worker resolves that from the account that was just
-    /// created, which is why registering was worth doing.
     #[dialog_common::test]
-    fn it_resumes_the_share_by_asking_for_attach_and_mint() {
-        let claim = enable_sync_claim("did:key:z6Mk", 1234.0).to_string();
-        assert!(claim.contains("xyz.tonk.enable-sync/space"));
-        assert!(claim.contains("did:key:z6Mk"));
-        assert!(claim.contains("Attach a sync remote to a space, and share it."));
-        assert!(!claim.contains("spot"));
-        assert!(
-            claim.contains("xyz.tonk.enable-sync/share"),
-            "the mint is what produces the link the click wanted",
-        );
-        assert!(
-            !claim.contains("enable-sync/remote"),
-            "naming a remote here would re-derive what the account records",
-        );
-    }
-
-    /// Each claim names the attribute its own command decodes, and the
-    /// two are different attributes — which is what keeps a lookup from
-    /// also decoding as a registration.
-    #[dialog_common::test]
-    fn it_builds_claims_the_commands_decode() {
-        let check = check_email_claim("jsmith@example.com").to_string();
-        assert!(check.contains("xyz.tonk.command.check-email/email"));
-        assert!(check.contains("jsmith@example.com"));
-
-        let register = register_claim("jsmith@example.com").to_string();
-        assert!(register.contains("xyz.tonk.command.register-account/email"));
-        assert!(
-            !register.contains("xyz.tonk.command.check-email/email"),
-            "a registration must not carry the lookup's attribute",
-        );
-        assert_ne!(check, register, "the two commands are distinct transients",);
-
-        let via = sign_in_via_claim("https://tonk.network").to_string();
-        assert!(via.contains("xyz.tonk.command.sign-in-via/via"));
-        assert!(via.contains("https://tonk.network"));
+    fn it_sends_commands_as_the_worker_reads_them() {
+        let sends = [
+            check_email_claim("ada@example.com"),
+            sign_in_via_claim("https://tonk.network"),
+            enable_sync_claim("did:key:z6Mk", 1.0),
+        ];
+        for body in sends {
+            let sent: tonk_worker_api::InvokeRequest = serde_json::from_value(body).unwrap();
+            tonk_schema::command::sent(&sent.invoke).expect("the worker reads it");
+        }
     }
 
     /// What may be typed as the Tonk to sign in through: a bare host is

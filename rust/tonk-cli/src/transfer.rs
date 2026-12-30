@@ -32,6 +32,14 @@ pub enum TransferError {
     #[error("import failed: {0}")]
     Import(dialog_repository::CommitError),
 
+    /// The file defines concepts the way tonk 0.5 stored them, and nothing in
+    /// it says that they were converted. Imported, no one of them would work.
+    #[error(
+        "an earlier tonk exported this file, and this one cannot convert its concepts yet. \
+         Nothing was imported."
+    )]
+    EarlierRelease,
+
     /// Whatever read stdout closed it before the export finished, as
     /// `tonk export | head` does. Not a failure: the reader got what it
     /// asked for, but the export was not written out in full.
@@ -45,6 +53,7 @@ impl crate::Coded for TransferError {
         match self {
             TransferError::Io(_) => ExitCode::IoError,
             TransferError::ReaderClosed => ExitCode::Success,
+            TransferError::EarlierRelease => ExitCode::AnalyzeError,
             TransferError::Export(_) | TransferError::Import(_) => ExitCode::CommitError,
         }
     }
@@ -67,6 +76,9 @@ pub struct ImportPlan {
     pub skipped: usize,
 }
 
+/// The relation by which a space says that it was converted from 0.5.
+const CONVERTED: &str = "xyz.tonk.migration/ran";
+
 /// Read and validate a CSV import without opening or changing a branch.
 pub async fn plan_import(path: &PathBuf) -> Result<ImportPlan, TransferError> {
     let file = tokio::fs::File::open(path).await?;
@@ -75,13 +87,23 @@ pub async fn plan_import(path: &PathBuf) -> Result<ImportPlan, TransferError> {
         artifacts: 0,
         skipped: 0,
     };
+    let (mut defines, mut converted) = (false, false);
     while let Some(row) = importer.next().await {
         match row {
-            Ok(_) => plan.artifacts += 1,
+            Ok(fact) => {
+                let the = fact.the.as_str();
+                defines |= the.starts_with("db.attribute/") || the.starts_with("db.concept");
+                converted |= the == CONVERTED;
+                plan.artifacts += 1;
+            }
             Err(_) => plan.skipped += 1,
         }
     }
-    Ok(plan)
+    // A space that was converted keeps the definitions it had.
+    match defines && !converted {
+        true => Err(TransferError::EarlierRelease),
+        false => Ok(plan),
+    }
 }
 
 /// Export every artifact on the site's `main` branch as CSV to
@@ -168,6 +190,7 @@ pub async fn import_branch(
     branch: &str,
     path: &PathBuf,
 ) -> Result<ImportedFacts, TransferError> {
+    plan_import(path).await?;
     let file = tokio::fs::File::open(path).await?;
     let session = site
         .named_branch(branch)
@@ -184,6 +207,7 @@ pub async fn import_branch(
 /// Import artifacts from a CSV file onto the site's `main` branch,
 /// committing each row as an assertion in one transaction.
 pub async fn import(site: &TonkSite, path: &PathBuf) -> Result<ImportedFacts, TransferError> {
+    plan_import(path).await?;
     let file = tokio::fs::File::open(path).await?;
     let importer = CsvImporter::from(file);
     let session = site

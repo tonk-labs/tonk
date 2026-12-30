@@ -35,20 +35,25 @@
 //! extended by this reading, when it extends it), `listed` (whether it is
 //! one of the values listed for an argument nothing was typed for),
 //! `entities` (the entities its arguments are filled with, as JSON) and,
-//! once nothing is missing, `claim` (the transact request that runs it, as
-//! JSON). Every row names the ask it answers, so the tab that asked reads
+//! once nothing is missing, `claim` (the invocation that runs it, as JSON:
+//! `{"command": ":space/publish", "record": {…}}`). Every row names the ask it answers, so the tab that asked reads
 //! its own answer and no other's; the rows of one asker (its site, else
 //! its expression) are replaced by its next ask, so a session holds one
 //! answer per asker.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dialog_corpus::{Cardinality, Change, Changes, Entity, Fact, Relation, Update as _};
-use dialog_query::Value;
-use dialog_repository::{Branch, session_layer};
-use futures_util::TryStreamExt as _;
+use dialog_corpus::{Cardinality, Change, Changes, Entity, Relation, Update as _};
+use dialog_notation::phase::claim::Type;
+use dialog_notation::store::Read as _;
+use dialog_query::Term;
+use dialog_query::attribute::query::DynamicAttributeQuery;
+use dialog_query::{Output as _, Value};
+use dialog_repository::{Stack, session_layer};
 use serde_json::{Value as Json, json};
-use tonk_intent::{ConceptRows, Proposal, Request, Row, Source};
+use tonk_document::names::concepts;
+use tonk_intent::{Command, Derived, Member, Proposal, Request, Row, Source};
+use tonk_schema::command::Suggest;
 
 use crate::env::SelectProvider;
 use crate::{FormulaError, Query, project};
@@ -68,7 +73,7 @@ pub const READING: &str = "tonk.dialog.intent.reading";
 /// How many readings an ask gets when it does not say.
 const DEFAULT_MAX: usize = 5;
 
-/// One `intent/suggest`, as its rows carry it.
+/// One `:intent/suggest`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
     /// The command entity, which every row of its answer names.
@@ -90,39 +95,23 @@ pub struct Ask {
     pub memory: Option<String>,
 }
 
-impl Ask {
-    /// The ask the rows of command `this` make. A field the rows do not
-    /// carry is absent; `max` defaults.
-    pub fn from_rows(this: Entity, rows: &[Fact]) -> Self {
-        let field = |name: &str| {
-            let the = format!("{ASK}/{name}");
-            rows.iter()
-                .find(|row| row.of == this && row.the.to_string() == the)
-                .map(|row| &row.is)
-        };
-        let text = |name: &str| match field(name) {
-            Some(Value::String(text)) => Some(text.clone()),
-            Some(Value::Entity(entity)) => Some(entity.to_string()),
-            _ => None,
-        };
-        let number = |name: &str| match field(name) {
-            Some(Value::Float(number)) => Some(*number),
-            Some(Value::UnsignedInt(number)) => Some(*number as f64),
-            Some(Value::SignedInt(number)) => Some(*number as f64),
-            _ => None,
-        };
+impl From<Suggest> for Ask {
+    fn from(sent: Suggest) -> Self {
+        let named = |entity: Option<Entity>| entity.map(|entity| entity.to_string());
         Self {
-            input: text("input").unwrap_or_default(),
-            now: number("now"),
-            max: number("max").map_or(DEFAULT_MAX, |max| max.max(1.0) as usize),
-            subject: text("subject"),
-            site: text("site"),
-            expression: text("expression"),
-            memory: text("memory"),
-            this,
+            this: sent.this,
+            input: sent.input.unwrap_or_default(),
+            now: Some(sent.now),
+            max: sent.max.map_or(DEFAULT_MAX, |max| max.max(1) as usize),
+            subject: named(sent.subject),
+            site: named(sent.site),
+            expression: named(sent.expression),
+            memory: sent.memory,
         }
     }
+}
 
+impl Ask {
     /// Who asks: the tab's site, else the palette opening, else the
     /// entity shown. One answer is held per asker.
     pub fn asker(&self) -> &str {
@@ -153,8 +142,7 @@ pub struct Reading {
     pub input: Option<String>,
     /// The input extended by this reading, when it extends it.
     pub completion: Option<String>,
-    /// The transact request that runs it, as JSON, once nothing is
-    /// missing.
+    /// The invocation that runs it, as JSON, once nothing is missing.
     pub claim: Option<String>,
     /// Whether it is one of the values listed for an argument nothing was
     /// typed for.
@@ -163,16 +151,16 @@ pub struct Reading {
     pub entities: String,
 }
 
-/// The readings of `ask` on `branch`, best first.
+/// The readings of `ask` on the branch of `stack`, best first.
 pub async fn suggest<Env: SelectProvider>(
-    branch: &Branch,
+    stack: &Stack,
     env: &Env,
     ask: &Ask,
 ) -> Result<Vec<Reading>, FormulaError> {
     let this = ask.subject.clone();
     let now = ask.now;
     let max = ask.max;
-    let (mut source, mut memory, mut picks) = load(branch, env).await?;
+    let (mut source, mut memory, mut picks) = load(stack, env).await?;
     if let Some(remembered) = &ask.memory {
         let remembered: Remembered =
             serde_json::from_str(remembered).map_err(|e| FormulaError::BadInput {
@@ -189,25 +177,15 @@ pub async fn suggest<Env: SelectProvider>(
     // Without one, the ask supplies them.
     let (input, selection, commands, site) = match &ask.expression {
         Some(expression) => {
-            let recorded = expression_input(branch, env, expression).await?;
+            let recorded = expression_input(stack, env, expression).await?;
             let input = recorded.unwrap_or_else(|| ask.input.clone());
-            let selection = expression_selection(branch, env, expression).await?;
-            let intents = intents(branch, env, expression).await?;
-            source.fragments = fragments(branch, env, &source, &intents).await?;
-            // What labels the derived values: the concepts with a `label`
-            // facet. Read only when there is something to label.
-            if !source.fragments.is_empty() {
-                source.concepts = labelled(branch, env).await?;
-            }
+            let selection = expression_selection(stack, env, expression).await?;
+            let intents = intents(stack, env, expression).await?;
+            source.derived = derived(stack, env, &intents).await?;
             let commands: BTreeSet<String> =
                 intents.into_iter().map(|(_, command)| command).collect();
-            let site = first_entity(
-                branch,
-                env,
-                expression,
-                "tonk.dialog.intent.expression/site",
-            )
-            .await?;
+            let site =
+                first_entity(stack, env, expression, "tonk.dialog.intent.expression/site").await?;
             (input, selection, Some(commands), site)
         }
         None => {
@@ -216,7 +194,7 @@ pub async fn suggest<Env: SelectProvider>(
             // the parser tries in every reading, as Ubiquity did.
             let site = ask.site.clone();
             let selection = match &site {
-                Some(site) => site_selection(branch, env, site).await?,
+                Some(site) => site_selection(stack, env, site).await?,
                 None => None,
             };
             (input, selection, None, site)
@@ -227,7 +205,7 @@ pub async fn suggest<Env: SelectProvider>(
     // for it.
     let mut shown = Vec::new();
     if let Some(site) = &site
-        && let Some(entity) = first_entity(branch, env, site, "xyz.tonk.site/entity").await?
+        && let Some(entity) = first_entity(stack, env, site, "xyz.tonk.site/entity").await?
     {
         shown.push(entity);
     }
@@ -365,25 +343,24 @@ pub struct Interpretation {
 }
 
 /// Interpret `input`, typed in the tab whose site is `site`, against the
-/// commands `branch` declares.
+/// commands the branch of `stack` declares.
 pub async fn interpret<Env: SelectProvider>(
-    branch: &Branch,
+    stack: &Stack,
     env: &Env,
     input: &str,
     site: Option<&str>,
 ) -> Result<Interpretation, FormulaError> {
-    let (mut source, memory, picks) = load(branch, env).await?;
-    // Which commands, not what fills them: rules derive an entity field's
+    let (mut source, memory, picks) = load(stack, env).await?;
+    // Which commands, not what fills them: rules derive an entity member's
     // candidates onto the intent this records, so none exist yet. Read any
     // text there ("install notebook") as possibly naming one; `suggest`
-    // then fills the field from what was derived, or leaves it empty.
-    for attribute in &mut source.attributes {
-        if attribute.fields.get("type").and_then(Json::as_str) == Some("entity:") {
-            attribute.fields.insert("type".to_owned(), json!("text:"));
-        }
+    // then fills the member from what was derived, or leaves it empty.
+    let members = source.commands.iter_mut();
+    for member in members.flat_map(|command| &mut command.members) {
+        member.entity = false;
     }
     let selection = match site {
-        Some(site) => site_selection(branch, env, site).await?,
+        Some(site) => site_selection(stack, env, site).await?,
         None => None,
     };
     let mut commands: Vec<String> = Vec::new();
@@ -393,8 +370,8 @@ pub async fn interpret<Env: SelectProvider>(
         }
     };
     if input.trim().is_empty() {
-        for row in &source.verbs {
-            add(row.this.clone());
+        for command in &source.commands {
+            add(command.this.clone());
         }
     } else {
         let request = Request {
@@ -433,32 +410,137 @@ struct Remembered {
     picks: Vec<Row>,
 }
 
-/// Everything `branch` says about its commands, and the parser's memory:
+/// Everything a branch says about its commands, and the parser's memory:
 /// the commands run and the entities they were given.
 async fn load<Env: SelectProvider>(
-    branch: &Branch,
+    stack: &Stack,
     env: &Env,
 ) -> Result<(Source, Vec<Row>, Vec<Row>), FormulaError> {
-    let mut source = Source {
-        branch: String::new(),
+    let (commands, memory, picks) = futures_util::try_join!(
+        commands(stack, env),
+        rows(stack, env, choices()),
+        rows(stack, env, picks())
+    )?;
+    let source = Source {
+        commands,
         ..Source::default()
     };
-    source.verbs = rows(branch, env, named("tonk.dialog.intent.action/name", "many")).await?;
-    source.attributes = rows(branch, env, attributes()).await?;
-    source.arguments = arguments(branch, env).await?;
-    let memory = rows(branch, env, choices()).await?;
-    let picks = rows(branch, env, picks()).await?;
     Ok((source, memory, picks))
+}
+
+/// The commands that have words (`:action/name`), each by its declaration: a
+/// command is a concept of a record, whose members have the roles
+/// `:action/role` says.
+async fn commands<Env: SelectProvider>(
+    stack: &Stack,
+    env: &Env,
+) -> Result<Vec<Command>, FormulaError> {
+    let (words, roles, declared) = futures_util::join!(
+        facts(stack, env, "tonk.dialog.intent.action/name", None),
+        facts(stack, env, "tonk.dialog.intent.action/role", None),
+        concepts(stack, env),
+    );
+    let declared = declared.map_err(|error| FormulaError::Read(error.to_string()))?;
+    let mut said: BTreeMap<Entity, Vec<String>> = BTreeMap::new();
+    for (command, word) in words? {
+        if let Value::String(word) = word {
+            said.entry(command).or_default().push(word);
+        }
+    }
+    let mut played: BTreeMap<(Entity, String), String> = BTreeMap::new();
+    for (command, role) in roles? {
+        if let (Some(member), Some(role)) = (text_of(&role, "member"), text_of(&role, "role")) {
+            played.insert((command, member), role);
+        }
+    }
+    let mut commands = Vec::new();
+    for (name, concept) in declared
+        .iter()
+        .flat_map(|(name, concepts)| concepts.iter().map(move |concept| (name, concept)))
+    {
+        let Type::Record(members) = &concept.claim.value else {
+            continue;
+        };
+        let Ok(this) = format!("{}:", concept.claim.the).parse::<Entity>() else {
+            continue;
+        };
+        // One its library names twice is one command.
+        let Some(words) = said.remove(&this) else {
+            continue;
+        };
+        let members = members.iter().map(|(name, field)| Member {
+            role: played.get(&(this.clone(), name.clone())).cloned(),
+            entity: is_entity(&field.kind),
+            optional: field.optional,
+            name: name.clone(),
+        });
+        commands.push(Command {
+            members: members.collect(),
+            this: this.to_string(),
+            name: format!(":{name}"),
+            words,
+        });
+    }
+    Ok(commands)
+}
+
+/// Whether a member of the type `kind` is an entity, which typed text is not.
+fn is_entity(kind: &Type) -> bool {
+    match kind {
+        Type::Word(word) => word == "entity",
+        Type::Keyword | Type::Enum(_) => true,
+        _ => false,
+    }
+}
+
+/// The text `record` has as its member `name`.
+fn text_of(record: &Value, name: &str) -> Option<String> {
+    match member_of(record, name)? {
+        Value::String(text) => Some(text),
+        _ => None,
+    }
+}
+
+/// What `record` has as its member `name`.
+fn member_of(record: &Value, name: &str) -> Option<Value> {
+    match record {
+        Value::Composite(record) => record.first(&Value::String(name.to_owned())),
+        _ => None,
+    }
+}
+
+/// Every value of the relation `the`, of `of` where it is given, with its
+/// entity: those stored and those a rule derives, in every layer.
+async fn facts<Env: SelectProvider>(
+    stack: &Stack,
+    env: &Env,
+    the: &str,
+    of: Option<&Entity>,
+) -> Result<Vec<(Entity, Value)>, FormulaError> {
+    let bad = |error: String| FormulaError::Read(format!("`{the}`: {error}"));
+    let relation: dialog_query::Relation = the
+        .parse()
+        .map_err(|_| bad("it is no relation".to_owned()))?;
+    let query = DynamicAttributeQuery::new(
+        Term::from(relation),
+        of.map_or_else(|| Term::var("of"), |of| Term::from(of.clone())),
+        Term::var("is"),
+        Term::var("cause"),
+        Some(Cardinality::Many),
+    );
+    let read = stack.read(query, &[], env).await;
+    let read = read.map_err(|error| bad(error.to_string()))?;
+    Ok(read.rows.into_iter().map(|row| (row.of, row.is)).collect())
 }
 
 /// The input recorded for `expression`.
 async fn expression_input<Env: SelectProvider>(
-    branch: &Branch,
+    stack: &Stack,
     env: &Env,
     expression: &str,
 ) -> Result<Option<String>, FormulaError> {
     first_text(
-        branch,
+        stack,
         env,
         expression,
         "tonk.dialog.intent.expression/input",
@@ -468,12 +550,12 @@ async fn expression_input<Env: SelectProvider>(
 
 /// The selection recorded for `expression`, when there was one.
 async fn expression_selection<Env: SelectProvider>(
-    branch: &Branch,
+    stack: &Stack,
     env: &Env,
     expression: &str,
 ) -> Result<Option<String>, FormulaError> {
     Ok(first_text(
-        branch,
+        stack,
         env,
         expression,
         "tonk.dialog.intent.expression/selection",
@@ -482,55 +564,18 @@ async fn expression_selection<Env: SelectProvider>(
     .filter(|text| !text.is_empty()))
 }
 
-/// Every concept with a `label` facet, with its rows: what shows a value
-/// a rule derived for a command's field.
-async fn labelled<Env: SelectProvider>(
-    branch: &Branch,
-    env: &Env,
-) -> Result<BTreeMap<String, ConceptRows>, FormulaError> {
-    // A view's facets are a dictionary under `xyz.tonk.view`: the `label`
-    // facet is the `xyz.tonk.view/label` attribute on the concept.
-    let concepts: BTreeMap<String, String> = rows(
-        branch,
-        env,
-        json!({
-            "predicate": { "with": { "label": text("xyz.tonk.view/label", "one") } },
-            "terms": { "this": var("this"), "label": var("label") }
-        }),
-    )
-    .await?
-    .into_iter()
-    .filter_map(|row| {
-        let label = row.fields.get("label")?.as_str()?.to_owned();
-        Some((row.this, label))
-    })
-    .collect();
-    let mut labelled = BTreeMap::new();
-    for (concept, label) in concepts {
-        let rows = noun(branch, env, &concept).await?;
-        labelled.insert(
-            concept,
-            ConceptRows {
-                label: Some(label),
-                rows,
-            },
-        );
-    }
-    Ok(labelled)
-}
-
 /// The one entity value of `the` on `this`, if any.
 async fn first_entity<Env: SelectProvider>(
-    branch: &Branch,
+    stack: &Stack,
     env: &Env,
     this: &str,
     the: &str,
 ) -> Result<Option<String>, FormulaError> {
     Ok(rows(
-        branch,
+        stack,
         env,
         json!({
-            "predicate": { "with": { "value": entity(the, false) } },
+            "predicate": { "with": { "value": entity(the) } },
             "terms": { "this": this, "value": var("value") }
         }),
     )
@@ -541,13 +586,13 @@ async fn first_entity<Env: SelectProvider>(
 
 /// The one text value of `the` on `this`, if any.
 async fn first_text<Env: SelectProvider>(
-    branch: &Branch,
+    stack: &Stack,
     env: &Env,
     this: &str,
     the: &str,
 ) -> Result<Option<String>, FormulaError> {
     Ok(rows(
-        branch,
+        stack,
         env,
         json!({
             "predicate": { "with": { "value": text(the, "one") } },
@@ -561,17 +606,17 @@ async fn first_text<Env: SelectProvider>(
 
 /// `expression`'s intents, as (intent entity, command entity).
 async fn intents<Env: SelectProvider>(
-    branch: &Branch,
+    stack: &Stack,
     env: &Env,
     expression: &str,
 ) -> Result<Vec<(String, String)>, FormulaError> {
     Ok(rows(
-        branch,
+        stack,
         env,
         json!({
             "predicate": { "with": {
-                "expression": entity("tonk.dialog.intent/expression", false),
-                "command": entity("tonk.dialog.intent/command", false)
+                "expression": entity("tonk.dialog.intent/expression"),
+                "command": entity("tonk.dialog.intent/command")
             } },
             "terms": { "this": var("this"), "expression": expression, "command": var("command") }
         }),
@@ -585,75 +630,33 @@ async fn intents<Env: SelectProvider>(
     .collect())
 }
 
-/// What rules derived onto each intent for its command's entity fields,
-/// as `fragments` rows (`command`, `field`, `value`).
-///
-/// A field's values are the rows of a one-field concept on the field's own
-/// attribute, read on the intent, with the field named after the
-/// attribute. A concept's identity is its attributes (domain, name, type,
-/// cardinality), not its name or field names, so this is the same concept
-/// a library rule concludes for that field, and the rule answers it; the
-/// rule binds the field by name, which is why the name must match.
-async fn fragments<Env: SelectProvider>(
-    branch: &Branch,
+/// What rules derived onto each intent for its command's entity members
+/// (`:intent/value`).
+async fn derived<Env: SelectProvider>(
+    stack: &Stack,
     env: &Env,
-    source: &Source,
     intents: &[(String, String)],
-) -> Result<Vec<Row>, FormulaError> {
-    let mut found = Vec::new();
-    for (intent, command) in intents {
-        for argument in source
-            .arguments
-            .iter()
-            .filter(|row| row.fields.get("command").and_then(Json::as_str) == Some(command))
-        {
-            let Some(field) = argument.fields.get("field").and_then(Json::as_str) else {
-                continue;
+) -> Result<Vec<Derived>, FormulaError> {
+    let intents = intents
+        .iter()
+        .filter_map(|(intent, command)| Some((intent.parse::<Entity>().ok()?, command)));
+    let read = intents.map(|(intent, command)| async move {
+        let values = facts(stack, env, "tonk.dialog.intent/value", Some(&intent)).await?;
+        let values = values.into_iter().filter_map(|(_, value)| {
+            let Value::Entity(entity) = member_of(&value, "is")? else {
+                return None;
             };
-            let Some(attribute) = source.attributes.iter().find(|row| row.this == field) else {
-                continue;
-            };
-            let kind = attribute.fields.get("type").and_then(Json::as_str);
-            let (Some(selector), Some("entity:")) =
-                (attribute.fields.get("id").and_then(Json::as_str), kind)
-            else {
-                continue;
-            };
-            // A rule binds its conclusion's fields by name, so the field is
-            // read under the attribute's own name: a fragment concept names
-            // its one field after the attribute (`subject` for
-            // `…retitle/subject`). The field's candidates are a set, so
-            // the read selects `all`: under the attribute's own policy a
-            // read would elect one of them and the palette would offer
-            // one component to install, whichever the election picked.
-            let name = selector.rsplit('/').next().unwrap_or(selector);
-            let values = rows(
-                branch,
-                env,
-                json!({
-                    "predicate": { "with": { name: {
-                        "the": selector, "as": "Entity", "cardinality": "many"
-                    } } },
-                    "terms": { "this": intent, name: var(name) }
-                }),
-            )
-            .await?;
-            for value in values {
-                let Some(value) = value.fields.get(name).and_then(Json::as_str) else {
-                    continue;
-                };
-                let mut fragment = BTreeMap::new();
-                fragment.insert("command".to_owned(), json!(command));
-                fragment.insert("field".to_owned(), json!(field));
-                fragment.insert("value".to_owned(), json!(value));
-                found.push(Row {
-                    this: String::new(),
-                    fields: fragment,
-                });
-            }
-        }
-    }
-    Ok(found)
+            Some(Derived {
+                command: command.clone(),
+                member: text_of(&value, "member")?,
+                value: entity.to_string(),
+                label: text_of(&value, "label"),
+            })
+        });
+        Ok::<_, FormulaError>(values.collect::<Vec<_>>())
+    });
+    let read = futures_util::future::try_join_all(read).await?;
+    Ok(read.into_iter().flatten().collect())
 }
 
 /// One proposal as a reading.
@@ -690,7 +693,7 @@ fn json_text<T: serde::Serialize>(value: &T) -> String {
 /// Run one concept query, written as the page would write it, and read
 /// its rows back as the palette's.
 async fn rows<Env: SelectProvider>(
-    branch: &Branch,
+    stack: &Stack,
     env: &Env,
     body: Json,
 ) -> Result<Vec<Row>, FormulaError> {
@@ -703,11 +706,11 @@ async fn rows<Env: SelectProvider>(
         .into_concept_query()
         .map_err(|_| bad("not a concept query".into()))?;
     let terms = query.terms.clone();
-    let conclusions: Vec<_> = branch
+    let conclusions: Vec<_> = stack
         .query()
         .select(tonk_schema::concept::QueryPlan::from(query))
         .perform(env)
-        .try_collect()
+        .try_vec()
         .await
         .map_err(|e| FormulaError::Read(e.to_string()))?;
     conclusions
@@ -728,111 +731,18 @@ fn text(the: &str, cardinality: &str) -> Json {
     json!({ "the": the, "as": "Text", "cardinality": cardinality })
 }
 
-fn entity(the: &str, optional: bool) -> Json {
-    let mut field = json!({ "the": the, "as": "Entity", "cardinality": "one" });
-    if optional {
-        field["optional"] = json!(true);
-    }
-    field
-}
-
-/// `intent/action`: a command and the words that say it.
-fn named(the: &str, cardinality: &str) -> Json {
-    json!({
-        "predicate": { "with": { "name": text(the, cardinality) } },
-        "terms": { "this": var("this"), "name": var("name") }
-    })
-}
-
-/// Every attribute's selector and type, for the fields arguments name.
-fn attributes() -> Json {
-    json!({
-        "predicate": { "with": {
-            "id": text("db.attribute/id", "one"),
-            "type": entity("db.attribute/as", true)
-        } },
-        "terms": { "this": var("this"), "id": var("id"), "type": var("type") }
-    })
-}
-
-/// The arguments commands declare: every concept field whose attribute
-/// carries a role (`role:`, as `tonk.dialog.intent.attribute/role`), as a
-/// row of `command`, `field` (the attribute entity) and `role` by name.
-async fn arguments<Env: SelectProvider>(
-    branch: &Branch,
-    env: &Env,
-) -> Result<Vec<Row>, FormulaError> {
-    let roles: BTreeMap<String, String> = rows(
-        branch,
-        env,
-        json!({
-            "predicate": { "with": { "role": text("tonk.dialog.intent.attribute/role", "one") } },
-            "terms": { "this": var("this"), "role": var("role") }
-        }),
-    )
-    .await?
-    .into_iter()
-    .filter_map(|row| {
-        let role = row.fields.get("role")?.as_str()?.to_owned();
-        Some((row.this, role))
-    })
-    .collect();
-    if roles.is_empty() {
-        return Ok(Vec::new());
-    }
-    // A concept's fields, as `db.concept.with/<field>` → attribute entity.
-    // A keyed field arrives as one `{ <field>: <attribute> }` object per
-    // row.
-    let fields = rows(
-        branch,
-        env,
-        json!({
-            "predicate": { "with": { "field": {
-                "the": { "domain": "db.concept.with", "keyed": "dictionary" },
-                "as": "Entity", "cardinality": "one"
-            } } },
-            "terms": { "this": var("this"), "field": var("field") }
-        }),
-    )
-    .await?;
-    Ok(fields
-        .into_iter()
-        .flat_map(|row| {
-            let command = row.this;
-            let attributes: Vec<String> = match row.fields.get("field") {
-                Some(Json::Object(entries)) => entries
-                    .values()
-                    .filter_map(|value| value.as_str().map(str::to_owned))
-                    .collect(),
-                Some(Json::String(attribute)) => vec![attribute.clone()],
-                _ => Vec::new(),
-            };
-            attributes
-                .into_iter()
-                .filter_map(|field| {
-                    let role = roles.get(&field)?.clone();
-                    let mut argument = BTreeMap::new();
-                    argument.insert("command".to_owned(), json!(command));
-                    argument.insert("field".to_owned(), json!(field));
-                    argument.insert("role".to_owned(), json!(role));
-                    Some(Row {
-                        this: String::new(),
-                        fields: argument,
-                    })
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect())
+fn entity(the: &str) -> Json {
+    json!({ "the": the, "as": "Entity", "cardinality": "one" })
 }
 
 /// The selection recorded on `site`, if any.
 async fn site_selection<Env: SelectProvider>(
-    branch: &Branch,
+    stack: &Stack,
     env: &Env,
     site: &str,
 ) -> Result<Option<String>, FormulaError> {
     Ok(rows(
-        branch,
+        stack,
         env,
         json!({
             "predicate": { "with": { "selection": text("xyz.tonk.site/selection", "one") } },
@@ -849,7 +759,7 @@ async fn site_selection<Env: SelectProvider>(
 fn choices() -> Json {
     json!({
         "predicate": { "with": {
-            "command": entity("tonk.dialog.intent.choice/command", false),
+            "command": entity("tonk.dialog.intent.choice/command"),
             "input": text("tonk.dialog.intent.choice/input", "one"),
             "time": { "the": "tonk.dialog.intent.choice/time", "as": "Float", "cardinality": "one" }
         } },
@@ -865,8 +775,8 @@ fn choices() -> Json {
 fn picks() -> Json {
     json!({
         "predicate": { "with": {
-            "command": entity("tonk.dialog.intent.pick/command", false),
-            "value": entity("tonk.dialog.intent.pick/value", false),
+            "command": entity("tonk.dialog.intent.pick/command"),
+            "value": entity("tonk.dialog.intent.pick/value"),
             "time": { "the": "tonk.dialog.intent.pick/time", "as": "Float", "cardinality": "one" }
         } },
         "terms": {
@@ -874,47 +784,4 @@ fn picks() -> Json {
             "time": var("time")
         }
     })
-}
-
-/// A noun concept's rows, resolved the way `<tonk-display>` resolves a
-/// model: the descriptor from `db.meta/source`.
-async fn noun<Env: SelectProvider>(
-    branch: &Branch,
-    env: &Env,
-    concept: &str,
-) -> Result<Vec<Row>, FormulaError> {
-    let described = rows(
-        branch,
-        env,
-        json!({
-            "predicate": { "with": {
-                "concept": { "the": "db.meta/concept", "as": "Entity", "cardinality": "one" },
-                "name": text("db.meta/name", "one"),
-                "description": text("db.meta/description", "one"),
-                "source": text("db.meta/source", "one"),
-                "transient": { "the": "dialog.concept/transient", "as": "Boolean", "cardinality": "one" }
-            } },
-            "terms": { "this": concept, "name": var("name"), "source": var("source") }
-        }),
-    )
-    .await?;
-    let Some(descriptor) = described
-        .iter()
-        .find_map(|row| row.fields.get("source")?.as_str())
-        .and_then(|source| serde_json::from_str::<Json>(source).ok())
-    else {
-        return Ok(Vec::new());
-    };
-    let mut terms = json!({ "this": var("this") });
-    if let Some(fields) = descriptor["with"].as_object() {
-        for field in fields.keys() {
-            terms[field] = var(field);
-        }
-    }
-    rows(
-        branch,
-        env,
-        json!({ "predicate": descriptor, "terms": terms }),
-    )
-    .await
 }

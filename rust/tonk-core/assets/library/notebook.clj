@@ -318,23 +318,22 @@
   :as {:subject entity :title text})
 
 ; Said from the command palette on a notebook's page, "rename to Plans"
-; renames that notebook: the notebook the page shows is derived onto the
-; retitle's intent as its subject, a named attribute the palette reads to
-; fill the command.
-
-; The notebook entity a retitle's intent renames.
-(concept :retitle/subject :the xyz.tonk.notebook.retitle/subject :as entity)
-
-; The notebook a page shows is the one a retitle from its palette renames.
+; renames that notebook: the notebook the page shows is what a retitle's intent
+; can name.
+; Core declares these two; they are here because a fact whose entity is written
+; as a name has its relation looked up on no branch.
+(concept :action/name :the tonk.dialog.intent.action/name :as text)
+(concept :action/role :the tonk.dialog.intent.action/role :as {:member text :role text})
 (assert (:xyz.tonk.notebook/retitle :action/name* "rename"))
 (assert (:xyz.tonk.notebook/retitle :action/name* "retitle"))
-(assert (:xyz.tonk.notebook.retitle/subject :attribute/role "object"))
-(deduce {:when #{(?i :intent/command :xyz.tonk.notebook/retitle :in :session)
-  (?i :intent/expression ?e :in :session)
+(assert (:xyz.tonk.notebook/retitle :action/role* {:member "subject" :role "object"}))
+(assert (:xyz.tonk.notebook/retitle :action/role* {:member "title" :role "goal"}))
+(rule (deduce (?i :intent/value* {:member "subject" :is ?n :label (option ?title)}))
+  (?i :tonk/intent {:expression ?e :command :xyz.tonk.notebook/retitle})
   (?e :expression/site ?site :in :session)
   (?site :site/concept :xyz.tonk.notebook/route :in :session)
-  (?site :site/entity ?n :in :session)}
-         :assert #{(?i :retitle/subject ?n)}})
+  (?site :site/entity ?n :in :session)
+  (?n :notebook/title (option ?title)))
 
 ; A retitle someone follows (the command palette) gets the notebook it
 ; renamed as its output, so they are told it took. Its claim is in

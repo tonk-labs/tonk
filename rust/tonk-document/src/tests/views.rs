@@ -212,7 +212,7 @@ async fn it_sends_the_command_an_event_is_bound_to() {
     let document = Document::send(&stack, command.expect("a command"), &env).await;
     let document = document.expect("it is sound");
     let landed = document
-        .commit(&stack, Changes::new(), |_| false, &env)
+        .commit(&stack, Changes::new(), |_, _| false, &env)
         .await;
     landed.expect("it lands");
     let changed = ops(view.landed(&fired, &env).await.expect("it steps"));
@@ -228,7 +228,7 @@ async fn it_sends_the_command_an_event_is_bound_to() {
     let document = Document::send(&stack, command.expect("a command"), &env).await;
     let document = document.expect("it is sound");
     let landed = document
-        .commit(&stack, Changes::new(), |_| false, &env)
+        .commit(&stack, Changes::new(), |_, _| false, &env)
         .await;
     landed.expect("it lands");
     let again = ops(view.landed(&fired, &env).await.expect("it steps"));

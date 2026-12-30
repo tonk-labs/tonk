@@ -39,6 +39,7 @@ pub enum Decoration {
 impl Decoration {
     /// The CSS class name to apply to a `<span>` for this
     /// decoration, or `None` for plain text.
+    #[cfg(target_arch = "wasm32")]
     pub fn class(self) -> Option<&'static str> {
         Some(match self {
             Decoration::Plain => return None,

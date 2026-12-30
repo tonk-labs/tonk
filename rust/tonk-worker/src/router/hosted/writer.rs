@@ -38,6 +38,7 @@ use zeroize::Zeroizing;
 use super::HostedPeer;
 use super::telemetry::Steps;
 use crate::TonkWorkerError;
+use crate::router::command::SaidYes;
 
 mod caps;
 pub use caps::ReadCaps;
@@ -307,14 +308,15 @@ impl SpaceWriter {
     /// `lock` (waiting for the write before it), `reopen`, `pull`, `eval`,
     /// `push` and `landed`, each when it ran.
     ///
-    /// An `/evaluate` that runs a [key command](super::propose::KEY_COMMANDS)
+    /// An `/evaluate` that runs a [key command](super::propose::key_commands)
     /// is refused before it commits (`403` `KEY_COMMAND_NOT_CONFIRMED`):
     /// only [`Self::apply`] runs one, once the person confirmed it.
-    pub async fn write(&self, request: Request<Body>) -> Response<Body> {
-        self.write_any(refusing_key_commands(request)).await
+    pub async fn write(&self, mut request: Request<Body>) -> Response<Body> {
+        request.extensions_mut().remove::<SaidYes>();
+        self.write_any(request).await
     }
 
-    /// [`Self::write`], key commands included: for a confirmed one.
+    /// [`Self::write`], where `request` may carry the [`SaidYes`].
     async fn write_any(&self, request: Request<Body>) -> Response<Body> {
         let mut steps = Steps::start();
         let mut response = self
@@ -463,7 +465,7 @@ impl SpaceWriter {
     ///
     /// A document that runs a command is not held (its effects are not in
     /// the preview, and a revision-checked write refuses commands), unless
-    /// the command is a [key command](super::propose::KEY_COMMANDS) and
+    /// the command is a [key command](super::propose::key_commands) and
     /// the document does nothing else: the person confirms that command
     /// and its spelled-out inputs. Beside other changes, a key command is
     /// refused (`KEY_COMMAND_NOT_ALONE`).
@@ -494,17 +496,11 @@ impl SpaceWriter {
             return failure(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "NOTHING_TO_PROPOSE",
-                "this document writes nothing, so there is nothing to confirm: only a \
-                 `concept!:` head (with `!`) or a command writes",
+                "this document writes nothing, so there is nothing to confirm: only an \
+                 `assert`, `retract`, a definition or a command writes",
             );
         }
-        let runs_a_command = evaluation["matches_after"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|block| block["results"].as_array())
-            .flatten()
-            .any(|result| result["transient"].as_bool().unwrap_or(false));
+        let runs_a_command = !super::propose::sends(&evaluation).is_empty();
         if runs_a_command {
             let Some(key) = super::propose::key_command(&evaluation) else {
                 return failure(
@@ -514,26 +510,32 @@ impl SpaceWriter {
                      cannot be confirmed first: write it without confirm",
                 );
             };
-            // The command must be the document's one expression: no query
-            // beside it can bind its inputs to other values by the time
-            // the person answers, and no write beside it can come along.
-            let alone = matches!(
-                evaluation["matches_after"].as_array().map(Vec::as_slice),
-                Some([block]) if block["results"].as_array().is_some_and(|results| results.len() == 1)
-            );
+            let alone = super::propose::sends_alone(&evaluation);
             if !alone {
                 return failure(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "KEY_COMMAND_NOT_ALONE",
                     &format!(
                         "this document runs {}, which the person confirms on its own: send it \
-                         alone, and the other changes in a write of their own",
+                         alone and written out, and the other changes in a write of their own",
+                        key.name
+                    ),
+                );
+            }
+            // The card names this space alone.
+            let space = self.space().to_string();
+            if key.space().is_some_and(|named| named != space) {
+                return failure(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "KEY_COMMAND_ELSEWHERE",
+                    &format!(
+                        "this document runs {} for another space: send it to that space",
                         key.name
                     ),
                 );
             }
             // Notation and the named MCP tool use the same connection-bound share card.
-            if key.name == "tonk/invite" {
+            if key.invites() {
                 return json_answer(serde_json::json!({"request_passlink":true}));
             }
         }
@@ -609,6 +611,7 @@ impl SpaceWriter {
                 .method(Method::POST)
                 .uri("/evaluate?transact=true")
                 .header(header::CONTENT_TYPE, "text/plain")
+                .extension(SaidYes)
                 .body(Body::from(taken.document))
                 .expect("static request");
             return self.write_any(request).await;
@@ -1067,22 +1070,6 @@ fn json_answer(value: serde_json::Value) -> Response<Body> {
     response
 }
 
-/// `request` with `refuse_key_commands=true` when it is an `/evaluate`
-/// that may commit, so the worker refuses a key command it runs.
-fn refusing_key_commands(mut request: Request<Body>) -> Request<Body> {
-    if request.uri().path() != "/evaluate" {
-        return request;
-    }
-    let refusing = match request.uri().query() {
-        Some(query) => format!("/evaluate?{query}&refuse_key_commands=true"),
-        None => "/evaluate?refuse_key_commands=true".to_owned(),
-    };
-    if let Ok(uri) = refusing.parse() {
-        *request.uri_mut() = uri;
-    }
-    request
-}
-
 fn failure(status: StatusCode, code: &str, message: &str) -> Response<Body> {
     let body = serde_json::json!({ "error": message, "code": code }).to_string();
     let mut response = Response::new(Body::from(body));
@@ -1371,8 +1358,9 @@ impl SpaceWriter {
         let initialized = async {
             let state = peer.state.read().await;
             let own = repository::repository_name_claims(space, name, None)?;
-            let library = include_str!("../../../../tonk-core/assets/library/core.yaml");
-            repository::install_fresh_seed(&state, space.repo_key(), BRANCH, library, &own).await?;
+            let library = super::super::library::document(super::super::library::SPACE).await?;
+            repository::install_fresh_seed(&state, space.repo_key(), BRANCH, &library, &own)
+                .await?;
             drop(state);
             let request = Request::builder()
                 .method(Method::POST)

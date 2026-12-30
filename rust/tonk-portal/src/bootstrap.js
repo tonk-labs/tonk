@@ -486,14 +486,7 @@
       var text=String(document.getSelection()||"").trim().slice(0,4096);
       if(text===reportedSelection) return;
       reportedSelection=text;
-      tonk.transact({claims:[{op:"assert",application:{
-        predicate:{kind:"transient",concept:{
-          description:"Report what the page in a tab has selected.",
-          with:{
-            site:{the:"xyz.tonk.command.site-select/site",as:"Entity"},
-            text:{the:"xyz.tonk.command.site-select/text",as:"Text"},
-            time:{the:"xyz.tonk.command.site-select/time",as:"Float"}}}},
-        parameters:{site:site,text:text,time:Date.now()}}}]}).catch(function(){});
+      tonk.invoke(":tonk/site-select",{site:site,text:text,time:Date.now()}).catch(function(){});
     },250);
   });
 

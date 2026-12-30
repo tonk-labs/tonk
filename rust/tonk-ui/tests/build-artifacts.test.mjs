@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import {
   sourceFingerprint,
   SOURCE_FINGERPRINT_PREFIX,
@@ -23,6 +24,7 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const UI = join(HERE, "..");
 const STAMP = join(UI, "scripts", "stamp-service-worker.sh");
+const PACK = join(UI, "scripts", "pack-wasm.mjs");
 const TONK_CODE = join(UI, "..", "tonk-code");
 
 function fixtureDist() {
@@ -516,6 +518,25 @@ test("the publisher refuses an overlapping stamp without touching artifacts", ()
     assert.equal(readFileSync(join(dist, "service_worker.js"), "utf8"), worker);
     assert.equal(readFileSync(join(dist, "index.html"), "utf8"), document);
     assert.equal(existsSync(join(dist, "version.json")), false);
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+  }
+});
+
+test("a packed wasm is replaced by copies that hold its bytes", () => {
+  const dist = fixtureDist();
+  try {
+    const path = join(dist, "worker_bg.wasm");
+    const wasm = readFileSync(path);
+    const result = spawnSync(process.execPath, [PACK, path], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.deepEqual(brotliDecompressSync(readFileSync(`${path}.br`)), wasm);
+    assert.deepEqual(gunzipSync(readFileSync(`${path}.gz`)), wasm);
+    // The deployment refuses the file for its size.
+    assert.equal(existsSync(path), false);
+    assert.equal(existsSync(`${path}.tmp`), false);
   } finally {
     rmSync(dist, { recursive: true, force: true });
   }

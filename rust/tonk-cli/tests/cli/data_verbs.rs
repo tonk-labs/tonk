@@ -1137,3 +1137,120 @@ async fn json_schema_fields_keep_their_meaning_and_receipt_notation_conflicts() 
     assert!(error.to_string().contains("cannot be used with"), "{error}");
     Ok(())
 }
+
+/// A concept of an earlier release as it is converted: its fields have names
+/// that are not the record's, and it holds many of one of them.
+mod when_a_concept_has_the_names_of_an_earlier_release {
+    use super::*;
+    use tonk_cli::data_ops::{DataOpError, WriteOptions, assert_op, query, retract};
+    use tonk_cli::shape::ShapeError;
+
+    const BOARD: &str = r#"(concept :boards/column :the acme.board/column :as entity)
+(concept :board/name :the acme.board/name :as text)
+(concept :tonk/board :the xyz.tonk/board :as {:name text})
+(rule (deduce (?this :tonk/board {:name ?name}))
+  (?this :board/name ?name :in _)
+  (?this :boards/column _ :in _))
+"#;
+
+    fn argv(said: &[&str]) -> Vec<String> {
+        said.iter().map(|said| said.to_string()).collect()
+    }
+
+    #[dialog_common::test]
+    async fn it_names_the_field_that_is_missing() -> Result<()> {
+        let test = TestSite::new().await?;
+        test.eval_inline(BOARD).await?;
+        let argued = argv(&["--name", "Work"]);
+        let refused = assert_op(&test.site, "tonk/board", None, &argued).await;
+        let said = match refused {
+            Err(error @ DataOpError::MissingRequired(_)) => error.to_string(),
+            other => panic!("a board has a column: {other:?}"),
+        };
+        assert!(said.contains("--column"), "{said}");
+        let claims = select_claims(&test, "acme.board/name").await?;
+        assert!(claims.is_empty(), "nothing is written of it");
+        Ok(())
+    }
+
+    #[dialog_common::test]
+    async fn it_adds_edits_and_takes_back() -> Result<()> {
+        let test = TestSite::new().await?;
+        test.eval_inline(BOARD).await?;
+        let argued = argv(&["--name", "Work", "--column", "column:1"]);
+        let said = assert_op(&test.site, "tonk/board", None, &argued).await?;
+        assert!(said.contains("verified"), "{said}");
+        let claims = select_claims(&test, "acme.board/name").await?;
+        let [name] = &claims[..] else {
+            panic!("one name: {claims:?}");
+        };
+        let this = name.of.to_string();
+        let edit = argv(&["--name", "Home"]);
+        assert_op(&test.site, "tonk/board", Some(&this), &edit).await?;
+        let rows = query(&test.site, "tonk/board", false).await?;
+        assert!(rows.contains("Home") && !rows.contains("Work"), "{rows}");
+        assert!(rows.contains("column:1"), "{rows}");
+
+        let write = WriteOptions::default();
+        retract(&test.site, "tonk/board", &this, None, write).await?;
+        for the in ["acme.board/name", "acme.board/column"] {
+            assert!(select_claims(&test, the).await?.is_empty(), "{the}");
+        }
+        Ok(())
+    }
+
+    /// One of the library's, whose fields are of a domain of their own.
+    #[dialog_common::test]
+    async fn it_writes_an_issue_of_the_library() -> Result<()> {
+        let test = TestSite::new().await?;
+        let issue = tonk_library::document("issue.clj").expect("it is in the library");
+        test.eval_inline(issue).await?;
+        let said = [
+            ["--title", "Leak"],
+            ["--description", "It drips"],
+            ["--type", "type:bug"],
+            ["--priority", "priority:high"],
+            ["--status", "status:open"],
+        ];
+        let said = assert_op(&test.site, "issue/item", None, &argv(&said.concat())).await?;
+        assert!(said.contains("verified"), "{said}");
+        let rows = query(&test.site, "issue/item", false).await?;
+        assert!(rows.contains("Leak"), "{rows}");
+        Ok(())
+    }
+
+    /// A concept that only a rule's command reads is sent, and is no instance.
+    #[dialog_common::test]
+    async fn it_sends_a_command() -> Result<()> {
+        let test = TestSite::new().await?;
+        let declared = r#"(concept :task/title :the app.task/title :as text)
+(concept :app/finish :the app.demo/finish :as {:job entity :note text})
+(concept :app/archive :the app.demo/archive :as {:job entity})
+(rule (retract (?job :task/title _))
+  (_ :app/finish! {:job ?job :note _}))
+(assert (task:a :task/title "Sow"))
+(assert (task:b :task/title "Dig"))"#;
+        test.eval_inline(declared).await?;
+        let finish = argv(&["--job", "task:a", "--note", "done"]);
+        let missing = assert_op(&test.site, "finish", None, &argv(&["--job", "task:a"])).await;
+        assert!(matches!(missing, Err(DataOpError::MissingRequired(_))));
+        let said = assert_op(&test.site, "finish", None, &finish).await?;
+        assert!(said.contains("sent app/finish"), "{said}");
+        assert!(!said.contains("not-matched"), "{said}");
+        let left = test
+            .eval_inline("(select (?task :task/title ?title))")
+            .await?;
+        assert!(!left.stdout.contains("Sow"), "{}", left.stdout);
+        assert!(left.stdout.contains("Dig"), "{}", left.stdout);
+
+        // Nothing here acts on this one, and nothing concludes it.
+        let before = test.tree_root().await?;
+        let refused = assert_op(&test.site, "archive", None, &argv(&["--job", "task:b"])).await;
+        assert!(
+            matches!(&refused, Err(DataOpError::Shape(ShapeError::Unmade { concept })) if concept == "app/archive"),
+            "{refused:?}"
+        );
+        assert_eq!(test.tree_root().await?, before);
+        Ok(())
+    }
+}

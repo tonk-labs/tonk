@@ -3,6 +3,7 @@
 //! No DOM imports — compiles and tests on the native target.
 
 use serde_json::{Value, json};
+use tonk_schema::command::request;
 
 /// Build the repository endpoint with the repository DID as one path
 /// segment: the bar's presence probe, answered 404 for a space this device
@@ -139,7 +140,7 @@ pub fn geometry_box(intent: &FabIntent, vw: f64, vh: f64) -> FabBox {
 /// The resting position is expressed as two CSS classes on `<tonk-fab>` — a vertical
 /// one (`fab-dock-top` / `fab-dock-bottom`) and a horizontal one
 /// (`fab-dock-left` / `fab-dock-right`) — and the actual pixel placement + the
-/// submenu open-direction live in the view's stylesheet (profile.yaml). This
+/// submenu open-direction live in the view's stylesheet (profile.clj). This
 /// enum owns only the persisted fallback seat; the live page keeps the exact
 /// point selected by [`snap_to_nearest_edge`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -553,34 +554,15 @@ pub fn collapsed_claim_json(collapsed: bool) -> Value {
     })
 }
 
-/// Build a `TransactRequest` JSON body for `space/publish` (`publish`
-/// true) or `space/unpublish`. Routeless like `promote_claim_json`: the
-/// worker reads `space` off the command, and `time` makes each press a
-/// new transient.
+/// Send `:space/publish`, or `:space/unpublish` where not `publish`. `time` makes
+/// each press a command of its own.
 pub fn publication_claim_json(space: &str, publish: bool, time: f64) -> Value {
-    let (verb, description) = if publish {
-        ("publish", "Make a space readable by anyone.")
+    let command = if publish {
+        ":space/publish"
     } else {
-        ("unpublish", "Make a published space private again.")
+        ":space/unpublish"
     };
-    json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": description,
-                        "with": {
-                            "space": { "the": format!("xyz.tonk.{verb}/space"), "cardinality": "one", "as": "Entity" },
-                            "time": { "the": format!("xyz.tonk.{verb}/time"), "cardinality": "one", "as": "float:64" }
-                        }
-                    }
-                },
-                "parameters": { "space": space, "time": time }
-            }
-        }]
-    })
+    request(command, json!({ "space": space, "time": time }))
 }
 
 /// The subscribe body for whether a space is published: the invitations
@@ -595,73 +577,17 @@ pub fn publication_query_body() -> String {
     .to_string()
 }
 
-/// Build a `TransactRequest` JSON body for the `member/promote` command.
-///
-/// Asserted once the page has minted the admin hop under the passkey:
-/// `member` is the DID the membership is keyed on, `space` the space, and
-/// `chain` the base58 hop `promoter-account -> member`. Routeless like
-/// `pause_claim_json`: the worker reads `space` off the command.
+/// Send `:member/promote`, once the page has minted the admin hop under the
+/// passkey: `member` is the DID the membership is keyed on, and `chain` the
+/// base58 hop `promoter-account -> member`.
 pub fn promote_claim_json(space: &str, member: &str, chain: &str) -> Value {
-    json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": "Promote a member of a space to admin.",
-                        "with": {
-                            "member": { "the": "xyz.tonk.promote/member", "cardinality": "one", "as": "Entity" },
-                            "space": { "the": "xyz.tonk.promote/space", "cardinality": "one", "as": "Entity" },
-                            "chain": { "the": "xyz.tonk.promote/chain", "cardinality": "one", "as": "Text" }
-                        }
-                    }
-                },
-                "parameters": {
-                    "member": member,
-                    "space": space,
-                    "chain": chain
-                }
-            }
-        }]
-    })
+    let record = json!({ "member": member, "space": space, "chain": chain });
+    request(":member/promote", record)
 }
 
-/// Build a `TransactRequest` JSON body for the `tonk:pause-sync` command.
-///
-/// A transient command asserting the target `space` (the DID to pause) with a
-/// per-click `time` so each dispatch is a distinct transient. `this` is
-/// omitted so the worker mints it from `(descriptor, parameters)`.
-///
-/// It used to carry a third field, the command URI, whose only job was to
-/// keep this shape distinct from `tonk:invite`'s identical `{this, time}`.
-/// The two commands now have their own attribute namespaces, so the marker
-/// is gone. Dispatched
-/// routeless via `window.tonk.transact`, so it lands on the FAB portal's own
-/// `main@profile:tonk` context where the command lives; the worker's handler
-/// reads `space` to flip that replica — nothing space-side is required.
+/// Send `:tonk/pause-sync`. The bar is on no space's branch, so it names the space.
 pub fn pause_claim_json(space: &str, time: f64) -> Value {
-    json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": "Toggle auto-sync (pause ⇄ resume) for a space.",
-                        "with": {
-                            "time":  { "the": "xyz.tonk.command.pause-sync/time", "as": "float:64" },
-                            "space": { "the": "xyz.tonk.pause-sync/space", "as": "Entity" }
-                        }
-                    }
-                },
-                "parameters": {
-                    "time": time,
-                    "space": space
-                }
-            }
-        }]
-    })
+    request(":tonk/pause-sync", json!({ "space": space, "time": time }))
 }
 
 /// The inline `min-width` (px) to stamp on a bar segment when its dropdown
@@ -1241,34 +1167,6 @@ mod persist {
     }
 
     #[test]
-    fn pause_claim_carries_the_space_and_is_transient() {
-        let v = pause_claim_json("did:key:zSpace", 123.0);
-        let app = &v["claims"][0]["application"];
-        assert_eq!(v["claims"][0]["op"], "assert");
-        // A command is a one-timestep transient, not a durable fact.
-        assert_eq!(app["predicate"]["kind"], "transient");
-        // The target space rides the command so the handler needn't read it
-        // from the dispatch origin — this is what lets pause dispatch from the
-        // profile branch and depend on nothing seeded per-space.
-        assert_eq!(app["parameters"]["space"], "did:key:zSpace");
-        assert_eq!(app["parameters"]["time"], 123.0);
-        assert_eq!(
-            app["predicate"]["concept"]["with"]["space"]["the"],
-            "xyz.tonk.pause-sync/space"
-        );
-        // The timestamp is in the command's own namespace, which is what
-        // separates this from `tonk:invite`'s identical `{this, time}`. No
-        // marker field does that job any more.
-        assert_eq!(
-            app["predicate"]["concept"]["with"]["time"]["the"],
-            "xyz.tonk.command.pause-sync/time"
-        );
-        assert!(app["parameters"].get("marker").is_none());
-        // `this` is omitted so the worker mints it from (descriptor, params).
-        assert!(app["parameters"].get("this").is_none());
-    }
-
-    #[test]
     fn reads_the_dock_from_a_conclusion_row() {
         // The exact `Conclusion[]` shape `window.tonk.query` returns: the
         // projected `dock` lives under `fields`, not on the row. Reading it
@@ -1444,7 +1342,7 @@ pub fn space_with(space_did: &str) -> String {
 ///
 /// An INLINE predicate over the raw `xyz.tonk.repo/name` attribute — it names
 /// no concept, so nothing need be seeded on the space's branch and an old
-/// `core.yaml` cannot break it. Mirrors `<ui-sync-status>`'s
+/// `core.clj` cannot break it. Mirrors `<ui-sync-status>`'s
 /// `status_query_body`. `this` is bound to the repo subject by the caller.
 pub fn repo_name_query_body(subject: &str) -> Result<String, String> {
     if subject.is_empty() {
@@ -1462,19 +1360,6 @@ pub fn repo_name_query_body(subject: &str) -> Result<String, String> {
 #[cfg(test)]
 mod publication {
     use super::*;
-
-    /// The worker decodes `space/publish` and `space/unpublish` from their
-    /// own attribute namespaces; a claim in the other's would publish a
-    /// space someone meant to make private.
-    #[test]
-    fn it_names_each_verb_in_its_own_namespace() {
-        let publish = publication_claim_json("did:key:z6Mk", true, 1.0).to_string();
-        assert!(publish.contains("xyz.tonk.publish/space"));
-        assert!(!publish.contains("xyz.tonk.unpublish"));
-        let unpublish = publication_claim_json("did:key:z6Mk", false, 1.0).to_string();
-        assert!(unpublish.contains("xyz.tonk.unpublish/space"));
-        assert!(unpublish.contains("xyz.tonk.unpublish/time"));
-    }
 
     #[test]
     fn it_reads_publication_from_the_public_invitation_kind() {
@@ -1497,7 +1382,7 @@ mod space_name {
     fn it_queries_the_repo_name_by_raw_attribute() {
         let body = repo_name_query_body("did:key:z6Mk").expect("query body builds");
         // The raw attribute URI — NOT a concept name. Nothing seeded is needed,
-        // so an old core.yaml cannot break this read.
+        // so an old core.clj cannot break this read.
         assert!(body.contains("xyz.tonk.repo/name"));
         assert!(body.contains("did:key:z6Mk"));
         assert!(!body.contains("tonk:repository"));
@@ -1608,32 +1493,15 @@ pub fn agent_receipts_query_body() -> String {
     }).to_string()
 }
 
-/// Build the inline transient understood by the worker's agent handoff provider.
+/// Ask for an agent's invitation to a space: another where `fresh`, else the
+/// session's own where it has one.
 pub fn agent_handoff_claim_json(space: &str, time: f64, fresh: bool) -> serde_json::Value {
-    let mut with = json!({
-        "time": { "the": "xyz.tonk.agent-handoff/time", "as": "float:64" },
-        "space": { "the": "xyz.tonk.agent-handoff/space", "as": "Entity" }
-    });
-    let mut parameters = json!({ "time": time, "space": space });
-    if fresh {
-        with["fresh"] = json!({ "the": "xyz.tonk.agent-handoff/fresh", "as": "Text" });
-        parameters["fresh"] = json!("new");
-    }
-    json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": "Create an agent invitation for this space.",
-                        "with": with
-                    }
-                },
-                "parameters": parameters
-            }
-        }]
-    })
+    let command = if fresh {
+        ":tonk/new-agent-invite"
+    } else {
+        ":tonk/agent-handoff"
+    };
+    request(command, json!({ "space": space, "time": time }))
 }
 
 /// The complete bearer prompt copied from the agent panel.
@@ -1671,17 +1539,6 @@ mod agent_handoff {
         assert!(body.contains("xyz.tonk.agent-handoff/link"));
         assert!(!body.contains("tonk:agent-invite"));
         assert!(agent_handoff_query_body("").is_err());
-    }
-
-    #[test]
-    fn it_marks_only_explicit_retries_as_fresh() {
-        let initial = agent_handoff_claim_json("did:key:space", 1.0, false).to_string();
-        let retry = agent_handoff_claim_json("did:key:space", 2.0, true).to_string();
-        assert!(!initial.contains("agent-handoff/fresh"));
-        assert!(retry.contains("agent-handoff/fresh"));
-        assert!(retry.contains("\"new\""));
-        assert!(initial.contains("xyz.tonk.agent-handoff/space"));
-        assert!(initial.contains("did:key:space"));
     }
 
     #[test]
@@ -1764,25 +1621,6 @@ mod self_member_did {
         assert!(role_manages_members("tonk:admin"));
         assert!(!role_manages_members("tonk:member"));
         assert!(!role_manages_members(""));
-    }
-}
-
-#[cfg(test)]
-mod promote {
-    use super::*;
-
-    #[test]
-    fn it_names_the_space_member_and_chain_on_the_promote_command() {
-        let body = promote_claim_json("did:key:zSpace", "did:key:zMember", "3vQB7B6MrGQZaxCu");
-        let claim = &body["claims"][0];
-        assert_eq!(claim["op"], "assert");
-        assert_eq!(claim["application"]["predicate"]["kind"], "transient");
-        let parameters = &claim["application"]["parameters"];
-        assert_eq!(parameters["space"], "did:key:zSpace");
-        assert_eq!(parameters["member"], "did:key:zMember");
-        assert_eq!(parameters["chain"], "3vQB7B6MrGQZaxCu");
-        let with = &claim["application"]["predicate"]["concept"]["with"];
-        assert_eq!(with["chain"]["the"], "xyz.tonk.promote/chain");
     }
 }
 
@@ -1917,7 +1755,7 @@ mod profile_name {
     fn it_queries_the_profile_display_name_by_raw_attribute() {
         let body = profile_name_query_body();
         // The raw attribute URI — NOT the deleted `tonk:profile/name-view`.
-        // Nothing seeded is needed, so an old core.yaml cannot break this.
+        // Nothing seeded is needed, so an old core.clj cannot break this.
         assert!(body.contains("xyz.tonk.profile/display-name"));
         assert!(!body.contains("tonk:profile/name"));
         // Directory mode: `this` is unbound (see `member_roster_query_body`'s
@@ -1926,275 +1764,44 @@ mod profile_name {
     }
 }
 
-/// Build a `TransactRequest` body for `tonk/rename-repository`.
-///
-/// A transient carrying the target `space` and the new `name`. Dispatched
-/// routeless via `window.tonk.transact`, so it lands on the FAB's own
-/// `main@profile:tonk`; the worker's handler reads `space` to rename that
-/// repository — nothing space-side is required. `this` is omitted so the
-/// worker mints it from `(descriptor, parameters)`.
-///
-/// An empty `name` is omitted entirely: the extractor drops empty fields, so
-/// a blank would store no fact and the command would never fire.
+/// Send `:tonk/rename-repository`. The worker refuses one without a name, so a
+/// blank renames nothing.
 pub fn rename_repo_claim_json(space: &str, name: &str) -> Value {
-    let mut parameters = json!({ "space": space });
-    if !name.is_empty() {
-        parameters["name"] = json!(name);
-    }
-    json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": "Rename a space's repository from the FAB.",
-                        "with": {
-                            "name":  { "the": "xyz.tonk.command.rename-repository/name", "as": "Text" },
-                            "space": { "the": "xyz.tonk.rename-repository/space", "as": "Entity" }
-                        }
-                    }
-                },
-                "parameters": parameters
-            }
-        }]
-    })
+    let name = Some(name).filter(|name| !name.is_empty());
+    request(
+        ":tonk/rename-repository",
+        json!({ "space": space, "name": name }),
+    )
 }
 
-#[cfg(test)]
-mod rename_repo {
-    use super::*;
-
-    #[test]
-    fn it_inlines_the_rename_descriptor_and_names_its_target_space() {
-        let claim = rename_repo_claim_json("did:key:z6Mk", "Renamed");
-        let text = claim.to_string();
-        // The descriptor rides WITH the claim — nothing seeded is consulted.
-        assert!(text.contains("xyz.tonk.rename-repository/space"));
-        assert!(text.contains("xyz.tonk.command.rename-repository/name"));
-        assert!(text.contains("did:key:z6Mk"));
-        assert!(text.contains("Renamed"));
-    }
-
-    #[test]
-    fn it_omits_an_empty_name_rather_than_sending_a_blank() {
-        // The extractor drops empty fields; a blank would store no fact and the
-        // handler would never fire. The descriptor's `with.name` mapping is
-        // schema metadata and stays present regardless — what must be absent
-        // is the `name` PARAMETER, the thing that actually becomes a fact.
-        let claim = rename_repo_claim_json("did:key:z6Mk", "");
-        let parameters = &claim["claims"][0]["application"]["parameters"];
-        assert!(parameters.get("name").is_none());
-        assert_eq!(parameters["space"], "did:key:z6Mk");
-    }
-
-    #[test]
-    fn it_sets_the_new_name_under_the_field_the_descriptor_declares() {
-        // Regression: the parameters carried `value` plus a
-        // `rename-repository` marker while the inlined descriptor declared
-        // `name` and `space`. The worker rejects a parameter the concept
-        // does not declare — `invalid claim: field "rename-repository" is
-        // not declared by this concept` — so every rename from the FAB
-        // failed with a 400 and the chip silently reverted.
-        let claim = rename_repo_claim_json("did:key:z6Mk", "Renamed");
-        let parameters = &claim["claims"][0]["application"]["parameters"];
-        assert_eq!(parameters["name"], "Renamed");
-        assert!(parameters.get("value").is_none());
-        assert!(parameters.get("rename-repository").is_none());
-    }
+/// Send `:space/create`. Where the space syncs is the worker's to say, from the
+/// account.
+pub fn create_space_claim_json(name: &str) -> Value {
+    request(":space/create", json!({ "name": name }))
 }
 
-/// The `space/create` claim shape, defined in `tonk-worker-api` so every
-/// dispatcher builds the same transient — the FAB's wizard and the
-/// browser tests that drive creation the way the app does. Re-exported
-/// here because this module is where the FAB's other claim builders live.
-pub use tonk_worker_api::create_space_claim_json;
-
-#[cfg(test)]
-mod create_space {
-    use super::*;
-
-    #[test]
-    fn it_uses_the_declared_form_attribute_uris_for_create_space() {
-        let claim = create_space_claim_json("Untitled");
-        let text = claim.to_string();
-        // Verbatim as declared — the handler matches on this. The
-        // attribute is the command's own; the DOM read path that used to
-        // fill it is now only what a branch seeded before the migration
-        // still asserts, and the handler converts that separately.
-        assert!(text.contains("xyz.tonk.command.create-space/name"));
-        let params = &claim["claims"][0]["application"]["parameters"];
-        assert_eq!(params["name"], "Untitled");
-    }
-
-    /// The claim declares `name` and nothing else.
-    ///
-    /// Both dropped fields cost a whole create when they were declared
-    /// and unbacked: a field the form does not carry fails to resolve
-    /// against the event, and the command aborts before the handler runs
-    /// — which is how `template` broke creation outright after the Hub
-    /// lost its wizard.
-    ///
-    /// `remote` is gone for a second reason: the page supplying one made
-    /// every create look like a deliberate choice of this server, so a
-    /// space created before anyone registered was wired to a service that
-    /// refuses to serve it. The worker resolves it from the account.
-    #[test]
-    fn it_declares_only_the_field_the_form_carries() {
-        let claim = create_space_claim_json("Untitled");
-        let with = &claim["claims"][0]["application"]["predicate"]["concept"]["with"];
-        let declared: Vec<&String> = with.as_object().expect("a with block").keys().collect();
-        assert_eq!(declared, vec!["name"], "only `name` is backed by a control");
-
-        let params = &claim["claims"][0]["application"]["parameters"];
-        assert!(params.get("remote").is_none(), "the worker resolves it");
-        assert!(params.get("template").is_none(), "template seeding is gone");
-    }
-}
-
-/// Build a `TransactRequest` JSON body for the `profile/rename` command.
-///
-/// Inlines the descriptor `profile.yaml` declares for `command!:
-/// &profile/rename` — so renaming the signed-in member depends on nothing
-/// seeded on the profile branch. `this` is omitted so the worker mints it
-/// from `(descriptor, parameters)`.
-///
-/// An empty `name` is omitted entirely, mirroring [`rename_repo_claim_json`]:
-/// the extractor drops empty fields, and `ProfileRename`'s `name` field is
-/// required, so an absent fact means the command doesn't decode at all — the
-/// same "commit a blank, nothing changes" behaviour `ProfileRenameHandler`
-/// itself would otherwise have to special-case.
+/// Send `:profile/rename`: the signed-in member's display name. A blank is
+/// refused, as for a space.
 pub fn profile_rename_claim_json(name: &str) -> Value {
-    let mut parameters = json!({});
-    if !name.is_empty() {
-        parameters["name"] = json!(name);
-    }
-    json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": "Rename the signed-in member (set their display name).",
-                        "with": {
-                            "name": { "the": "xyz.tonk.command.profile-rename/name", "as": "Text" }
-                        }
-                    }
-                },
-                "parameters": parameters
-            }
-        }]
-    })
+    let name = Some(name).filter(|name| !name.is_empty());
+    request(":profile/rename", json!({ "name": name }))
 }
 
-#[cfg(test)]
-mod profile_rename {
-    use super::*;
-
-    #[test]
-    fn it_inlines_the_rename_descriptor_and_marks_the_profile() {
-        let claim = profile_rename_claim_json("Ada");
-        let with = &claim["claims"][0]["application"]["predicate"]["concept"]["with"];
-        // Assert the EXACT attribute, not a substring: `contains` on
-        // "…dataset/rename" also matches "…dataset/rename-repository", so a
-        // marker silently pointed at the repo-rename attribute would still
-        // pass. That collision is not hypothetical — both commands once
-        // derived `dataset/rename` and every space rename also renamed the
-        // profile, because decoding matches on which attributes are present
-        // and never on their values. `dialog-reactor`'s
-        // `it_does_not_decode_a_repo_rename_as_a_profile_rename` pins the
-        // invariant; this pins the claim this crate actually builds.
-        assert_eq!(with["name"]["the"], "xyz.tonk.command.profile-rename/name");
-        assert!(
-            with.get("marker").is_none(),
-            "the namespace separates the two renames; no marker is needed"
-        );
-        let params = &claim["claims"][0]["application"]["parameters"];
-        assert_eq!(params["name"], "Ada");
-        assert!(params.get("marker").is_none());
-    }
-
-    #[test]
-    fn it_omits_an_empty_name_rather_than_sending_a_blank() {
-        let claim = profile_rename_claim_json("");
-        assert!(
-            claim["claims"][0]["application"]["parameters"]
-                .get("name")
-                .is_none()
-        );
-    }
-}
-
-/// Build a `TransactRequest` JSON body for the `tonk:invite` command.
-///
-/// Inlines the descriptor (mirroring `core.yaml`'s `command!: &tonk/invite`)
-/// plus a `space` field — mirroring [`pause_claim_json`]'s `space` — so the
-/// handler mints for the named repository instead of reading the dispatch
-/// origin, which is empty when `<tonk-share>` dispatches routeless from the
-/// FAB's own profile-branch context. `this` is omitted so the worker mints
-/// it from `(descriptor, parameters)`; `time` makes each click a distinct
-/// transient so repeated Share clicks reliably re-fire the handler and
-/// rotate the credential.
-/// The claim that drops a space's invite row once its url has reached
-/// the clipboard.
+/// Drop a space's invite row once its url has reached the clipboard.
 ///
 /// The url carries the membership seed in its fragment, so the row is
 /// deliberately short-lived: it exists to carry one link from the mint to
 /// the clipboard, and has no reason to remain subscribable afterwards.
 pub fn forget_invite_claim_json(space: &str, time: f64) -> Value {
-    json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": "Drop a space's invite row once its link has been copied.",
-                        "with": {
-                            "time":  { "the": "xyz.tonk.command.forget-invite/time", "as": "float:64" },
-                            "space": { "the": "xyz.tonk.command.forget-invite/space", "as": "Entity" }
-                        }
-                    }
-                },
-                "parameters": {
-                    "time": time,
-                    "space": space
-                }
-            }
-        }]
-    })
+    request(
+        ":tonk/forget-invite",
+        json!({ "space": space, "time": time }),
+    )
 }
 
-/// Build the routeless FAB request for a fresh scoped tool invitation.
-///
-/// `space` is additive raw command data rather than a required field on the
-/// seeded command concept, so older spaces keep matching the same stable wire
-/// command while current app chrome can name its target explicitly.
+/// Ask for another invitation for a tool.
 pub fn tool_connection_claim_json(space: &str, time: f64) -> Value {
-    json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": "Create a separate scoped invitation for a tool.",
-                        "with": {
-                            "time":  { "the": "xyz.tonk.agent-handoff/time", "as": "float:64" },
-                            "fresh": { "the": "xyz.tonk.agent-handoff/fresh", "as": "Text" },
-                            "space": { "the": "xyz.tonk.agent-handoff/space", "as": "Entity" }
-                        }
-                    }
-                },
-                "parameters": {
-                    "time": time,
-                    "fresh": "new",
-                    "space": space
-                }
-            }
-        }]
-    })
+    agent_handoff_claim_json(space, time, true)
 }
 
 /// Read the worker's session-only scoped-invitation response directly.
@@ -2254,107 +1861,23 @@ pub fn tool_connection_prompt(link: &str, origin: &str) -> String {
     )
 }
 
+/// Send `:tonk/invite`, naming the space as the bar is on none's branch.
 pub fn invite_claim_json(space: &str, time: f64) -> Value {
-    json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": "Mint a repo invite — generates a membership keypair and delegation.",
-                        "with": {
-                            "time":  { "the": "xyz.tonk.command.invite/time", "as": "float:64" },
-                            "space": { "the": "xyz.tonk.invite/space", "as": "Entity" }
-                        }
-                    }
-                },
-                "parameters": {
-                    "time": time,
-                    "space": space
-                }
-            }
-        }]
-    })
+    request(":tonk/invite", json!({ "space": space, "time": time }))
 }
 
-/// The `tonk:enable-sync` claim the share control dispatches when a user
-/// accepts the offer to turn sync on.
-///
-/// `share` adds the marker asking the worker to mint an invite once the
-/// remote is attached. When false the marker is omitted from BOTH the
-/// declared concept and the parameters — a declared field with no value makes
-/// the assert incomplete, so the transient would commit and match nothing.
+/// Send `:tonk/enable-sync`, when the person takes the offer to turn sync on.
+/// With `share` the worker mints an invite once the remote is attached. A blank
+/// `remote` is wherever this account syncs.
 pub fn enable_sync_claim_json(space: &str, remote: &str, share: bool, time: f64) -> Value {
-    let mut with = json!({
-        "time":  { "the": "xyz.tonk.command.enable-sync/time", "as": "float:64" },
-        "space": { "the": "xyz.tonk.enable-sync/space", "as": "Entity" }
-    });
-    let mut parameters = json!({
-        "time": time,
-        "space": space
-    });
-    // An empty remote is omitted rather than sent as `""`: the handler
-    // then resolves where this account syncs from its own recorded
-    // provider. The page used to derive `origin + /ucan/` for itself,
-    // which a sealed guest cannot do until the portal bridge has told it
-    // its own origin — a share before that arrived silently did nothing.
-    if !remote.is_empty() {
-        with["remote"] = json!({ "the": "xyz.tonk.enable-sync/remote", "as": "Text" });
-        parameters["remote"] = json!(remote);
-    }
-    if share {
-        with["share"] = json!({ "the": "xyz.tonk.enable-sync/share", "as": "Entity" });
-        parameters["share"] = json!("tonk:share");
-    }
-    json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": {
-                    "kind": "transient",
-                    "concept": {
-                        "description": "Attach a sync remote to a space, and share it.",
-                        "with": with
-                    }
-                },
-                "parameters": parameters
-            }
-        }]
-    })
+    let remote = Some(remote).filter(|remote| !remote.is_empty());
+    let record = json!({ "space": space, "time": time, "remote": remote, "share": share });
+    request(":tonk/enable-sync", record)
 }
 
 #[cfg(test)]
 mod invite {
     use super::*;
-
-    #[test]
-    fn it_names_the_target_space_on_the_invite() {
-        let claim = invite_claim_json("did:key:z6Mk", 1.0);
-        assert!(claim.to_string().contains("xyz.tonk.invite/space"));
-        assert!(claim.to_string().contains("did:key:z6Mk"));
-        let app = &claim["claims"][0]["application"];
-        assert_eq!(app["parameters"]["space"], "did:key:z6Mk");
-        assert_eq!(app["parameters"]["time"], 1.0);
-        assert_eq!(
-            app["predicate"]["concept"]["with"]["time"]["the"],
-            "xyz.tonk.command.invite/time"
-        );
-        assert!(app["parameters"].get("marker").is_none());
-        assert!(app["parameters"].get("this").is_none());
-    }
-
-    #[test]
-    fn tool_connection_names_the_space_and_requests_a_fresh_identity() {
-        let claim = tool_connection_claim_json("did:key:z6Mk", 2.0);
-        let app = &claim["claims"][0]["application"];
-        assert_eq!(app["parameters"]["space"], "did:key:z6Mk");
-        assert_eq!(app["parameters"]["fresh"], "new");
-        assert_eq!(
-            app["predicate"]["concept"]["with"]["space"]["the"],
-            "xyz.tonk.agent-handoff/space"
-        );
-    }
 
     #[test]
     fn tool_connection_query_and_prompt_preserve_the_scoped_link() {
@@ -2383,7 +1906,7 @@ mod invite {
 ///
 /// An INLINE predicate over the raw `xyz.tonk.credential/link` attribute —
 /// not the rule-derived `tonk:agent-invite` view the seeded FAB used to
-/// read: rules, like views, are frozen at whatever `core.yaml` seeded a
+/// read: rules, like views, are frozen at whatever `core.clj` seeded a
 /// space with, so reading the raw attribute instead depends on nothing
 /// seeded. `this` is bound to the space's own subject DID (the same entity
 /// `InviteHandler` keys the credential by), mirroring
@@ -2424,7 +1947,7 @@ mod invite_link {
 ///
 /// An INLINE predicate over the raw `xyz.tonk.share/*` attributes, for the
 /// same reason [`invite_link_query_body`] is inline: rules and views are
-/// frozen at whatever `core.yaml` seeded a space with, so reading raw
+/// frozen at whatever `core.clj` seeded a space with, so reading raw
 /// attributes depends on nothing seeded and works on spaces that predate this
 /// feature. `this` binds to the space's subject DID, the entity the worker
 /// keys the refusal by.
@@ -2593,51 +2116,6 @@ pub fn share_blocked_query_body(subject: &str) -> Result<String, String> {
 pub const SHARE_TIMEOUT_MS: i32 = 15_000;
 
 #[cfg(test)]
-mod enable_sync_claim {
-    use super::*;
-
-    #[test]
-    fn it_names_the_space_remote_and_share_marker() {
-        let claim = enable_sync_claim_json("did:key:z6Mk", "https://tonk.network/ucan/", true, 7.0);
-        let app = &claim["claims"][0]["application"];
-        assert_eq!(app["parameters"]["space"], "did:key:z6Mk");
-        assert_eq!(app["parameters"]["remote"], "https://tonk.network/ucan/");
-        assert_eq!(app["parameters"]["share"], "tonk:share");
-        assert_eq!(app["parameters"]["time"], 7.0);
-        assert!(app["parameters"].get("marker").is_none());
-        assert_eq!(
-            app["predicate"]["concept"]["description"],
-            "Attach a sync remote to a space, and share it."
-        );
-
-        // The `with` declaration is what the worker actually matches on: a
-        // typo here compiles and passes every assertion on `parameters`
-        // above, then silently no-ops at runtime because the transient
-        // commits and matches no handler. Pin every declared attribute name.
-        let with = &app["predicate"]["concept"]["with"];
-        assert_eq!(with["time"]["the"], "xyz.tonk.command.enable-sync/time");
-        assert_eq!(with["space"]["the"], "xyz.tonk.enable-sync/space");
-        assert_eq!(with["remote"]["the"], "xyz.tonk.enable-sync/remote");
-        assert!(
-            with.get("marker").is_none(),
-            "the namespace keeps this shape distinct; no marker is needed"
-        );
-        assert_eq!(with["share"]["the"], "xyz.tonk.enable-sync/share");
-    }
-
-    #[test]
-    fn it_omits_the_share_marker_when_not_sharing() {
-        let claim = enable_sync_claim_json("did:key:z6Mk", "https://x.test/ucan/", false, 1.0);
-        let app = &claim["claims"][0]["application"];
-        assert!(app["parameters"].get("share").is_none());
-        assert!(
-            app["predicate"]["concept"]["with"].get("share").is_none(),
-            "an omitted parameter must not be declared, or the assert is incomplete"
-        );
-    }
-}
-
-#[cfg(test)]
 mod account_state_query {
     use super::*;
 
@@ -2669,7 +2147,7 @@ mod invite_state_query {
     fn it_reads_the_status_and_an_optional_url() {
         let body = invite_state_query_body("did:key:z6Mk").expect("query body builds");
         // Raw attribute URIs, not a concept name: nothing seeded is
-        // needed, so an old core.yaml cannot break the read.
+        // needed, so an old core.clj cannot break the read.
         assert!(body.contains("xyz.tonk.invite/status"));
         assert!(body.contains("xyz.tonk.invite/url"));
         assert!(body.contains("did:key:z6Mk"));
@@ -2801,11 +2279,6 @@ mod wire_types {
             space_list_query_body(),
             profile_name_query_body(),
             invite_link_query_body("did:key:zX").expect("invite link"),
-            rename_repo_claim_json("did:key:zX", "N").to_string(),
-            create_space_claim_json("N").to_string(),
-            profile_rename_claim_json("N").to_string(),
-            invite_claim_json("did:key:zX", 1.0).to_string(),
-            pause_claim_json("did:key:zX", 1.0).to_string(),
             dock_claim_json(crate::logic::Dock::BottomRight).to_string(),
         ];
 
@@ -2824,5 +2297,86 @@ mod wire_types {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod commands {
+    use super::*;
+    use tonk_schema::command::sent;
+    use tonk_worker_api::InvokeRequest;
+
+    /// What `body` sends, or the worker's refusal of it.
+    fn read(body: Value) -> Result<String, String> {
+        let request: InvokeRequest = serde_json::from_value(body).expect("a command");
+        sent(&request.invoke).map(|_| request.invoke.command)
+    }
+
+    #[test]
+    fn the_bar_sends_commands_as_the_worker_reads_them() {
+        const SPACE: &str = "did:key:zSpace";
+        let sends = [
+            (publication_claim_json(SPACE, true, 1.0), ":space/publish"),
+            (
+                publication_claim_json(SPACE, false, 1.0),
+                ":space/unpublish",
+            ),
+            (
+                promote_claim_json(SPACE, "did:key:zAda", "3vQB"),
+                ":member/promote",
+            ),
+            (pause_claim_json(SPACE, 1.0), ":tonk/pause-sync"),
+            (
+                agent_handoff_claim_json(SPACE, 1.0, false),
+                ":tonk/agent-handoff",
+            ),
+            (
+                agent_handoff_claim_json(SPACE, 1.0, true),
+                ":tonk/new-agent-invite",
+            ),
+            (
+                tool_connection_claim_json(SPACE, 1.0),
+                ":tonk/new-agent-invite",
+            ),
+            (
+                rename_repo_claim_json(SPACE, "Garden"),
+                ":tonk/rename-repository",
+            ),
+            (create_space_claim_json("Garden"), ":space/create"),
+            (profile_rename_claim_json("Ada"), ":profile/rename"),
+            (forget_invite_claim_json(SPACE, 1.0), ":tonk/forget-invite"),
+            (invite_claim_json(SPACE, 1.0), ":tonk/invite"),
+            (
+                enable_sync_claim_json(SPACE, "", true, 1.0),
+                ":tonk/enable-sync",
+            ),
+        ];
+        for (body, command) in sends {
+            assert_eq!(read(body), Ok(command.to_string()));
+        }
+    }
+
+    /// The worker refuses a claim that sets a field its concept has not.
+    #[test]
+    fn what_the_bar_saves_of_itself_declares_the_fields_it_sets() {
+        for claim in [dock_claim_json(Dock::TopLeft), collapsed_claim_json(true)] {
+            let application = &claim["claims"][0]["application"];
+            let declared = &application["predicate"]["concept"]["with"];
+            let set = application["parameters"].as_object().expect("it sets some");
+            for field in set.keys().filter(|field| *field != "this") {
+                assert!(declared[field].is_object(), "`{field}` is declared");
+            }
+        }
+    }
+
+    #[test]
+    fn a_blank_name_renames_nothing() {
+        let refused = "`:tonk/rename-repository` needs its `:name`, text";
+        assert_eq!(
+            read(rename_repo_claim_json("did:key:zSpace", "")),
+            Err(refused.into())
+        );
+        let refused = "`:profile/rename` needs its `:name`, text";
+        assert_eq!(read(profile_rename_claim_json("")), Err(refused.into()));
     }
 }

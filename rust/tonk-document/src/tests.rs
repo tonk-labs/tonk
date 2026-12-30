@@ -1,7 +1,10 @@
 //! Documents run on a branch, as a cell runs them.
 
-use dialog_corpus::Changes;
+use std::collections::{BTreeMap, BTreeSet};
+
+use dialog_corpus::{Changes, Entity};
 use dialog_notation::apply::{Did, Writer};
+use dialog_notation::phase::claim::Type;
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
 use dialog_repository::{Stack, StackEnv};
 
@@ -9,6 +12,7 @@ use dialog_html::wire::WireOp;
 use dialog_html::{Datum, Fired, HtmlNode};
 
 use crate::drawing::{Drawing, Event, Shown, State};
+use crate::names;
 use crate::{Committed, Document, Failed, Match, Said, Severity, Store, Stored};
 
 mod views;
@@ -38,7 +42,9 @@ async fn run(
     env: &(impl Writer + StackEnv),
 ) -> Result<Committed, Failed> {
     let document = Document::check(stack, text, env).await?;
-    document.commit(stack, Changes::new(), |_| false, env).await
+    document
+        .commit(stack, Changes::new(), |_, _| false, env)
+        .await
 }
 
 fn rows(blocks: &[Match]) -> Vec<(&str, Vec<&str>)> {
@@ -172,7 +178,7 @@ async fn it_sends_no_command_that_is_forbidden() {
     let head = stack.head();
     let text = "(assert (todo:1 :todo/title \"Milk\"))\n(:todo/add! {:title \"Eggs\"})";
     let document = Document::check(&stack, text, &env).await.unwrap();
-    let forbids = |sent: &str| sent == "app.todo/add";
+    let forbids = |_: &Entity, sent: &str| sent == "app.todo/add";
     let failed = document.commit(&stack, Changes::new(), forbids, &env).await;
     assert!(matches!(failed, Err(Failed::Command(sent)) if sent == "app.todo/add"));
     assert_eq!(stack.head(), head, "and nothing beside it is written");
@@ -274,6 +280,98 @@ async fn it_previews_what_a_document_would_leave_and_writes_nothing() {
     assert!(still.iter().all(|block| block.results.is_empty()));
 }
 
+/// What a write takes the place of, or takes, is said beside it: of a preview
+/// and of a commit alike.
+#[dialog_common::test]
+async fn it_says_what_a_write_takes_the_place_of() {
+    let (stack, env) = holding(&format!(
+        "{TODO}
+(concept :todo/tag :the app.todo/tag :as text)"
+    ))
+    .await;
+    let milk = r#"(todo:1 :todo/title "Milk")"#;
+    let tag = r#"(todo:1 :todo/tag* "cold")"#;
+    run(&stack, &format!("(assert {milk}) (assert {tag})"), &env)
+        .await
+        .unwrap();
+    // A relation the document declares holds nothing yet, and hides nothing
+    // of the others.
+    let text = r#"(concept :todo/done :the app.todo/done :as boolean)
+(assert (todo:1 :todo/title "Oat milk" :todo/done true))
+(assert (todo:1 :todo/tag* "dry"))
+(retract (todo:1 :todo/tag* "cold"))
+(assert (todo:2 :todo/title "Eggs"))"#;
+    let expected = [vec![], vec![milk], vec![], vec![tag], vec![]];
+    let before = |blocks: &[Match]| -> Vec<Vec<String>> {
+        let blocks = blocks.iter();
+        blocks
+            .map(|block| block.results.iter().map(|row| row.text.clone()).collect())
+            .collect()
+    };
+    let document = Document::check(&stack, text, &env).await.unwrap();
+    let would = document.preview(&stack, &env).await.unwrap();
+    assert_eq!(before(&would.before), expected);
+    let done = run(&stack, text, &env).await.unwrap();
+    assert_eq!(before(&done.before), expected);
+}
+
+/// A command is said as it reaches whoever runs it: a space gives a relation
+/// what name it likes, one that says something else too, and a syntax of its
+/// own that sends another record than the one it is called with.
+#[dialog_common::test]
+async fn it_says_what_a_command_sends() {
+    let text = r#"(concept :todo/rename :the app.todo/remove :as {:title text :size integer})
+(deduce {:when #{(?f :syntax-form `(app/tidy ?title))}
+         :assert #{(?f :syntax-expansion* `(:todo/rename! {:title "All" :size 1}))}})"#;
+    let (stack, env) = holding(text).await;
+    let document = Document::check(&stack, r#"(app/tidy "Milk")"#, &env)
+        .await
+        .unwrap();
+    let would = document.preview(&stack, &env).await.unwrap();
+    let row = &would.blocks[0].results[0];
+    assert!(row.transient);
+    let [sends] = &row.sends[..] else {
+        panic!("one is sent: {row:?}");
+    };
+    assert_eq!(sends.relation, "app.todo/remove");
+    let record = serde_json::json!({ "title": "All", "size": 1 });
+    assert_eq!(serde_json::Value::from(sends.record.clone()), record);
+
+    // Two are said as two, whichever form sends them.
+    let text = r#"(assert (todo:c :todo/rename! {:title "Milk" :size 2} :todo/drop! {:id 1}))"#;
+    let text = format!("(concept :todo/drop :the app.todo/drop :as {{:id integer}})\n{text}");
+    let document = Document::check(&stack, &text, &env).await.unwrap();
+    let would = document.preview(&stack, &env).await.unwrap();
+    let sends = would.blocks[1].results[0].sends.iter();
+    let sends: Vec<_> = sends.map(|sends| &*sends.relation).collect();
+    assert_eq!(sends, ["app.todo/remove", "app.todo/drop"]);
+}
+
+/// Whatever value a retraction finds is said, and what a syntax of the
+/// space's own writes as the facts it comes to.
+#[dialog_common::test]
+async fn it_says_each_fact_a_form_leaves_unsaid() {
+    let text = r#"(deduce {:when #{(?f :syntax-form `(app/name ?of ?title))}
+         :assert #{(?f :syntax-expansion* `(assert (?of :todo/title "Bread")))}})"#;
+    let (stack, env) = holding(&format!("{TODO}\n{text}")).await;
+    let text = r#"(assert (todo:1 :todo/title "Milk"))"#;
+    run(&stack, text, &env).await.unwrap();
+    let retract = "(retract (todo:1 :todo/title _))";
+    let milk = r#"(todo:1 :todo/title "Milk")"#;
+    let document = Document::check(&stack, retract, &env).await.unwrap();
+    let would = document.preview(&stack, &env).await.unwrap();
+    assert_eq!(rows(&would.before)[0].1, [milk]);
+    let took = run(&stack, retract, &env).await.unwrap();
+    assert_eq!(rows(&took.before)[0].1, [milk]);
+    assert_eq!(rows(&took.after)[0].1, [""; 0]);
+
+    let made = run(&stack, r#"(app/name todo:3 "Eggs")"#, &env).await;
+    assert_eq!(
+        rows(&made.unwrap().after)[0].1,
+        [r#"(todo:3 :app.todo/title "Bread")"#]
+    );
+}
+
 /// Another writer moved the branch between the check and the commit: what it
 /// declared holds, and nothing of either is lost.
 #[dialog_common::test]
@@ -285,7 +383,7 @@ async fn it_commits_over_what_another_writer_left() {
         .await
         .unwrap();
     let done = document
-        .commit(&stack, Changes::new(), |_| false, &env)
+        .commit(&stack, Changes::new(), |_, _| false, &env)
         .await;
     done.unwrap();
     let left = run(&stack, "(select (?t :todo/title ?title))", &env).await;
@@ -443,26 +541,79 @@ async fn library(files: &[&str]) -> String {
     included.await.unwrap().text
 }
 
+/// The documents a space can install beside the ones it starts from, and one
+/// of the languages.
+pub(crate) const COMPONENTS: [&str; 8] = [
+    "code-editor.clj",
+    "language/python.clj",
+    "meta.clj",
+    "notebook.clj",
+    "prose-editor.clj",
+    "table.clj",
+    "tree-inspector.clj",
+    "version-control.clj",
+];
+
 /// Each component a space can install reads after the space's own library,
 /// which is what it relies on.
 #[dialog_common::test]
 async fn it_reads_each_component_of_the_library() {
-    for component in [
-        "code-editor.clj",
-        "language/python.clj",
-        "meta.clj",
-        "notebook.clj",
-        "prose-editor.clj",
-        "table.clj",
-        "tree-inspector.clj",
-        "version-control.clj",
-    ] {
+    for component in COMPONENTS {
         let text = library(&[tonk_library::SPACE, &[component]].concat()).await;
         let (env, peer) = test_session_with_peer().await;
         let repo = test_repo(&env, &peer).await;
         let empty = repo.branch("empty").open().perform(&env).await.unwrap();
         let read = Document::check(&empty, &text, &env).await;
         assert!(read.is_ok(), "{component}: {:?}", read.err());
+    }
+}
+
+/// The palette can fill every command the library has words for: each member
+/// one needs has a role, and no role is of a member it does not have.
+#[dialog_common::test]
+async fn it_gives_each_member_a_spoken_command_needs_a_role() {
+    let notebook = [tonk_library::SPACE, &["notebook.clj"]].concat();
+    for files in [tonk_library::PROFILE, &notebook] {
+        let (stack, env) = holding(&library(files).await).await;
+        let ask = async |question: &str| {
+            let read = Document::check(&stack, question, &env).await.unwrap();
+            let blocks = read.ask(&stack, &env).await;
+            let rows = blocks.into_iter().flat_map(|block| block.results);
+            rows.map(|row| row.text).collect::<Vec<_>>()
+        };
+        let spoken = ask("(select (?c :action/name* ?word))").await;
+        let roles = ask("(select (?c :action/role* {:member ?m :role ?r}))").await;
+        let mut played = BTreeMap::<&str, BTreeSet<&str>>::new();
+        for role in &roles {
+            let (of, member) = role.split_once(" :action/role* {:member \"").unwrap();
+            let (member, _) = member.split_once('"').unwrap();
+            played.entry(of).or_default().insert(member);
+        }
+        let of = |fact: &str| fact.split(' ').next().unwrap().to_string();
+        let spoken: BTreeSet<_> = spoken.iter().map(|fact| of(fact)).collect();
+        assert!(!spoken.is_empty(), "{files:?}");
+
+        let declared = names::concepts(&stack, &env).await.unwrap();
+        for command in &spoken {
+            let relation = command.trim_start_matches("(:");
+            let mut concepts = declared.values().flatten();
+            let claim = &concepts
+                .find(|concept| concept.claim.the == *relation)
+                .unwrap_or_else(|| panic!("{relation} is declared"))
+                .claim;
+            let Type::Record(members) = &claim.value else {
+                panic!("{relation} has members");
+            };
+            let played = played.remove(command.as_str()).unwrap_or_default();
+            let needed = members.iter().filter(|(_, field)| !field.optional);
+            let needed: BTreeSet<_> = needed.map(|(name, _)| name.as_str()).collect();
+            let missing: Vec<_> = needed.difference(&played).collect();
+            assert!(missing.is_empty(), "{relation} gives {missing:?} no role");
+            let known: BTreeSet<_> = members.iter().map(|(name, _)| name.as_str()).collect();
+            let unknown: Vec<_> = played.difference(&known).collect();
+            assert!(unknown.is_empty(), "{relation} has no {unknown:?}");
+        }
+        assert!(played.is_empty(), "no words for {played:?}");
     }
 }
 
@@ -592,6 +743,18 @@ async fn it_draws_a_view_as_the_branch_changes() {
     assert!(matches!(anew.ops[0], WireOp::Begin { .. }), "{anew:?}");
     let said = serde_json::to_string(&anew).unwrap();
     assert!(!said.contains("button") && said.contains("Milk"), "{said}");
+}
+
+/// A record is told of as it was written, its fields in their order.
+#[dialog_common::test]
+async fn it_tells_a_record_as_it_was_written() {
+    let card = "(concept :app/card :the app.demo/card :as {:name text :age integer})";
+    let (stack, env) = holding(card).await;
+    let fact = r#"(id:a :app/card {:name "Ann" :age 1})"#;
+    let text = format!("(assert {fact})");
+    let document = Document::check(&stack, &text, &env).await.unwrap();
+    let preview = document.preview(&stack, &env).await.unwrap();
+    assert_eq!(preview.blocks[0].results[0].text, fact);
 }
 
 /// A name that is none asks nothing of the branch.
