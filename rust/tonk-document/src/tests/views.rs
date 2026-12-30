@@ -587,6 +587,30 @@ async fn it_draws_each_view_of_the_library() {
     assert!(undrawn.is_empty(), "{}", undrawn.join("\n"));
 }
 
+/// With no space there is nothing where the list of them stands, so that the
+/// page says there are none, and the first one brings the list.
+#[dialog_common::test]
+async fn it_draws_no_list_of_spaces_where_there_is_none() {
+    use tonk_library::{PROFILE, document};
+    let texts = PROFILE.iter().filter_map(|path| document(path));
+    let (stack, env) = holding(&texts.collect::<Vec<_>>().join("\n")).await;
+    let ask = Ask {
+        view: None,
+        ..of("xyz.tonk/space", None)
+    };
+    let mut view = View::new(stack.clone(), ask);
+    let drawn = ops(view.step(false, &env).await.expect("it steps"));
+    assert_eq!(drawn.ops.len(), 1, "nothing but the beginning: {drawn:?}");
+
+    let first = "(assert (space:1 :space/subject space:1))";
+    run(&stack, first, &env).await.expect("it lands");
+    let drawn = ops(view.step(false, &env).await.expect("it steps"));
+    let lists = drawn.ops.iter().filter(|op| {
+        matches!(op, WireOp::Create { node: HtmlNode::Element { tag, .. }, .. } if *tag == "hub-collection")
+    });
+    assert_eq!(lists.count(), 1);
+}
+
 /// A list that others write to is often ahead of the page. A click counts
 /// unless what it sends is what changed, and then nothing on the page needs
 /// to have changed for it to be refused.

@@ -6,7 +6,12 @@
   let tries = 0;
   const attempt = () => {
     const name = self.querySelector('[data-account-sheet] [data-settings-name]');
-    if (name) { name.focus(); return; }
+    if (name) {
+      // What is typed goes on where the name ends.
+      name.focus();
+      name.setSelectionRange(name.value.length, name.value.length);
+      return;
+    }
     if (++tries < 20 && self._sheetOpen) setTimeout(attempt, 100);
   };
   requestAnimationFrame(attempt);
