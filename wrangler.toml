@@ -34,10 +34,12 @@ binding = "ASSETS"
 run_worker_first = [
   "/.well-known/tonk",
   "/.well-known/did.json",
-  # Wasm over the size of an asset. `ASSETS` holds compressed copies of
-  # these only, and the worker sends one of them under the file's name.
+  # Large wasm. `ASSETS` holds compressed copies of these only, and the
+  # worker sends one of them under the file's name.
   "/worker_bg.wasm",
   "/view-peer/tonk_view_peer_bg.wasm",
+  "/ui-*_bg.wasm",
+  "/guest/guest_bg-*.wasm",
   "/@",
   "/@/*",
   "/customer/*",
