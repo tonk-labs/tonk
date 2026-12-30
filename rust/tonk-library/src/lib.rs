@@ -14,9 +14,6 @@
 
 mod include;
 
-use std::collections::HashSet;
-use std::sync::LazyLock;
-
 use url::Url;
 
 pub use include::{Included, Load, Missing, include};
@@ -41,6 +38,10 @@ pub const PROFILE: &[&str] = &["profile.clj", "profile-views.clj", "profile-elem
 /// Each document and script of the library, by its path relative to [`ROOT`].
 const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 
+/// Every relation a document of the library declares, sorted. It is made with
+/// [`FILES`], so that a program that asks for these alone holds no file.
+const RELATIONS: &[&str] = include!(concat!(env!("OUT_DIR"), "/relations.rs"));
+
 /// Every document and script of the library, by its path relative to [`ROOT`]
 /// and as written.
 pub fn files() -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -63,17 +64,7 @@ pub fn document(path: &str) -> Option<&'static str> {
 /// Whether a document tonk ships names `relation`: `xyz.tonk/table` is its
 /// own, and what a person declared in a space is not.
 pub fn declares(relation: &str) -> bool {
-    static RELATIONS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
-        let words = files().flat_map(|(_, text)| {
-            let mut words = text.split_ascii_whitespace();
-            std::iter::from_fn(move || {
-                words.find(|word| *word == ":the")?;
-                words.next()
-            })
-        });
-        words.map(|word| word.trim_end_matches(')')).collect()
-    });
-    RELATIONS.contains(relation)
+    RELATIONS.binary_search(&relation).is_ok()
 }
 
 /// Serves the library's own files, and nothing else: a reference that
@@ -113,6 +104,19 @@ mod tests {
             let uri = root.join(reference).unwrap();
             assert_eq!(Bundled.get(&uri), None, "{reference}");
         }
+    }
+
+    /// What the library declares is known by name, and what it only mentions
+    /// is not.
+    #[dialog_common::test]
+    fn it_knows_the_relations_it_declares() {
+        for relation in ["xyz.tonk/table", "xyz.tonk/issue", "xyz.tonk.hub/pinned"] {
+            assert!(declares(relation), "{relation}");
+        }
+        for relation in ["", ":the", "table", "my.garden/plant", "xyz.tonk/nothing"] {
+            assert!(!declares(relation), "{relation}");
+        }
+        assert!(RELATIONS.is_sorted());
     }
 
     /// Every document of the library finds every file it includes.
