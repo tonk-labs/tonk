@@ -31,6 +31,11 @@ pub mod fabb_task;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub mod custody_relay;
 
+/// The notice asking for an update of the app when a newer version of tonk
+/// moved what the page shows.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub mod update_notice;
+
 /// The registration dialog raised when sharing needs an account.
 pub mod register_dialog;
 

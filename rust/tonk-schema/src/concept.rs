@@ -469,7 +469,7 @@ async fn attribute_policy_facts<Env: QueryEnv>(
 
 /// Builder for looking up an attribute by its *selector id* — the
 /// `domain/name` string stored as its `db.attribute/id` claim.
-/// This is how a claim-domain head (`xyz.tonk!:`) discovers whether
+/// This is how a claim that names only a domain discovers whether
 /// the `<domain>/<field>` attribute a body field maps onto is
 /// declared on the branch, so the declared cardinality and value
 /// type govern instead of synthesized defaults.
@@ -612,8 +612,8 @@ pub fn field_of(descriptor: AttributeDescriptor, optional: bool) -> ConceptField
 /// The facts an attribute entity carries for `descriptor`, under its
 /// identity: `db.attribute/id`, `db.attribute/as` when it has a type,
 /// `db.attribute/pick`, `db.attribute/among` when its `as:` lists
-/// values, and `db.meta/description`. What an `attribute!:`
-/// declaration writes, and what [`AttributeByEntity`] reads back.
+/// values, and `db.meta/description`. What declaring an attribute
+/// writes, and what [`AttributeByEntity`] reads back.
 pub fn attribute_statements(
     descriptor: &AttributeDescriptor,
 ) -> Result<Vec<dialog_query::AttributeStatement>, String> {
@@ -885,7 +885,7 @@ impl Statement for TransientConcept {
     }
 }
 
-/// A **command** — the `command!:` notation's write-type.
+/// A **command** — what a sent command is written as.
 ///
 /// A command *is* a transient concept: facts of this concept exist
 /// for one commit cycle and are swept before the branch state is
@@ -2848,7 +2848,7 @@ mod tests {
         let branch = repo.branch("main").open().perform(&operator).await?;
 
         // Use the `concept:` scheme for targets — this matches
-        // the real-world case where `concept!: &page` derives a
+        // the real-world case where a declared concept derives a
         // content-hashed `concept:…` entity URI for each body.
         // Same supersession path, different value scheme; this
         // catches a bug where the cardinality-one filter was

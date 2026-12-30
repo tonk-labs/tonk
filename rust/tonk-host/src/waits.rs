@@ -54,6 +54,17 @@ pub const EARLIER_RELEASE: Waits = Waits {
     choices: &[("Convert this space", Some(Move::Convert))],
 };
 
+/// A later version of tonk moved what the space's server holds, so it can be
+/// neither caught up with nor moved here. The page asks for the update in a
+/// strip of its own.
+pub const OUTDATED: Waits = Waits {
+    icon: "arrows-rotate",
+    title: "This app needs an update",
+    message: "A newer version of tonk moved this space. Nothing is lost: everything in it is on \
+              this device, with the changes you have not sent yet. Update the app to open it.",
+    choices: &[],
+};
+
 /// Whether this page may choose a move: tonk's own, or the profile's in its
 /// frame. The portal refuses it to every other, whose views may be anybody's,
 /// so a button for it there could do nothing.
@@ -74,6 +85,7 @@ pub fn of(control: &str) -> Option<&'static Waits> {
         "waits-for-connection" => Some(&NO_SERVER),
         "waits-for-access" => Some(&NO_ACCESS),
         "earlier-release" => Some(&EARLIER_RELEASE),
+        "update-needed" => Some(&OUTDATED),
         _ => None,
     }
 }

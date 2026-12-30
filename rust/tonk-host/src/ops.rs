@@ -148,6 +148,10 @@ const REFUSED_CONTROL: &str = "waits-for-access";
 /// The same where the person has not asked for a move at all.
 const HELD_CONTROL: &str = "earlier-release";
 
+/// The same where a later version of tonk moved what the server holds: only
+/// an update of the app helps.
+const OUTDATED_CONTROL: &str = "update-needed";
+
 /// The control frame the worker sends when that move failed: the rows
 /// that follow are what the earlier release left. Delivered to the
 /// consumer's `error` method as an `upgrade` error, with the reason.
@@ -189,7 +193,8 @@ fn handle_control_frame(
         return true;
     }
     match control.name.as_str() {
-        name @ (UPGRADING_CONTROL | WAITING_CONTROL | REFUSED_CONTROL | HELD_CONTROL) => {
+        name @ (UPGRADING_CONTROL | WAITING_CONTROL | REFUSED_CONTROL | HELD_CONTROL
+        | OUTDATED_CONTROL) => {
             let payload = js_sys::Object::new();
             let _ = Reflect::set(&payload, &"control".into(), &name.into());
             invoke_method(consumer, "notice", &payload, None);
@@ -1228,7 +1233,7 @@ fn invoke_method_marked(
 
 /// `tonk-evaluate` handler.
 ///
-/// Resolves the route, POSTs the raw asserted-notation text
+/// Resolves the route, POSTs the raw notation text
 /// (`detail.document`) to the `/evaluate` endpoint (with
 /// `?transact=false` for a dry run), resolves the parsed response
 /// into `detail.result`.

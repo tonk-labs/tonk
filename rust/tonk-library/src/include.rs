@@ -27,6 +27,14 @@ pub struct Included {
 }
 
 impl Included {
+    /// `text` as it is, including nothing.
+    pub fn nothing(text: String) -> Included {
+        Included {
+            text,
+            moved: Vec::new(),
+        }
+    }
+
     /// The place in the document as written that `point` of [`Self::text`]
     /// comes from: the include itself for a place inside what it put in.
     pub fn written_at(&self, point: Point) -> Point {

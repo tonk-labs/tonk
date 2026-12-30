@@ -57,7 +57,7 @@ handled an event by calling `preventDefault()` (consumers read
 - `tonk-query`: one-shot read. Detail carries `query`; the host writes back a
   `result` promise.
 - `tonk-claim`: write a structured transact request. Detail carries `request`.
-- `tonk-evaluate`: write a raw asserted-notation document. Detail carries
+- `tonk-evaluate`: write a raw notation document. Detail carries
   `document` and a `transact` flag (`false` previews what the document would do
   without committing; `true` commits).
 - `tonk-subscribe`: open a live subscription. Detail carries `query` and an

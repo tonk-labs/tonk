@@ -10,6 +10,7 @@
 //! does, before and after: by its address, by its name `id:…`, or as text.
 //!
 //! With `DIALOG` set, Dialog's own migration has run before, by itself.
+#![cfg_attr(target_arch = "wasm32", no_main)]
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -36,11 +36,11 @@ async function call(method, path, body, headers = {}) {
 const asset = new Uint8Array(4 * 1024 * 1024).map((_, i) => (i * 13) & 255);
 let stored = null;
 const ops = {
-  "query-point": () => call("POST", `/${space}/api/query`, `spike-note:\n  this: urn:spike:note:4242\n  title: ?title\n`),
-  "query-rank-scan": () => call("POST", `/${space}/api/query`, `spike.note:\n  this: ?n\n  rank: ?rank\n`),
-  "query-tag": () => call("POST", `/${space}/api/query`, `spike.note:\n  this: ?n\n  tag: "tag-3"\n`),
-  "query-full-scan": () => call("POST", `/${space}/api/query`, `spike-note:\n  title: ?title\n`),
-  "evaluate-one": () => call("POST", `/${space}/api/evaluate`, `spike-note!:\n  this: urn:spike:note:fresh\n  title: "fresh ${Date.now()}"\n  body: "x"\n  rank: 1\n  tag: "fresh"\n`),
+  "query-point": () => call("POST", `/${space}/api/query`, `(select (urn:spike:note:4242 :note/title ?title))`),
+  "query-rank-scan": () => call("POST", `/${space}/api/query`, `(select (?note :note/rank ?rank))`),
+  "query-tag": () => call("POST", `/${space}/api/query`, `(select (?note :note/tag "tag-3"))`),
+  "query-full-scan": () => call("POST", `/${space}/api/query`, `(select (?note :note/title ?title))`),
+  "evaluate-one": () => call("POST", `/${space}/api/evaluate`, `(assert (urn:spike:note:fresh :note/title "fresh ${Date.now()}" :note/body "x" :note/rank 1 :note/tag "fresh"))`),
   "store-asset-4mib": async () => { asset[0] = Date.now() & 255; const r = await call("PUT", `/${space}/`, asset, { "content-type": "application/octet-stream" }); try { stored = JSON.parse(r.text).entity; } catch {} return r; },
   "read-asset-4mib": () => call("GET", `/${space}/asset/${encodeURIComponent(stored)}`),
 };

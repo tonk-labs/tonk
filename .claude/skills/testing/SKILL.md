@@ -91,9 +91,8 @@ mod tests {
     use super::*;
 
     #[dialog_common::test]
-    async fn parses_yaml() {
-        let parsed = parse("a: 1");
-        assert!(parsed.diagnostics.is_empty());
+    async fn it_reads_a_date() {
+        assert_eq!(date("2026-01-02"), Some((2026, 1, 2)));
     }
 }
 ```

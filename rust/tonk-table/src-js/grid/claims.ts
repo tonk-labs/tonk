@@ -4,10 +4,10 @@
 // and per non-empty cell — and the view materializes each claim as a
 // hidden row div inside the element's light DOM (the board pattern):
 //
-//   <div class="table-sheet-row" subject={this} data-table={table}
-//        data-name={name} data-order={order}></div>
-//   <div class="table-cell-row" subject={this} data-sheet={sheet}
-//        data-at={at} data-content={content} data-style={style}></div>
+//   [:div {:class "table-sheet-row" :subject ?this :data-table ?table
+//          :data-name ?name :data-order ?order}]
+//   [:div {:class "table-cell-row" :subject ?this :data-sheet ?sheet
+//          :data-at ?at :data-content ?content :data-style ?style}]
 //
 // The grid reads and observes those rows (claims IN) and emits one
 // typed CustomEvent per mutation (claims OUT), sent from the row of the

@@ -20,7 +20,7 @@ Friction focus:
 - `--help`, guide, schema, filesystem searches, dry-runs, or repeated commands
   before the first live read;
 - whether errors give a concrete corrected command;
-- whether the agent reaches for typed CRUD or learns asserted notation for this
+- whether the agent reaches for typed CRUD or learns the notation for this
   ordinary update.
 
 Stress variants use `BENCH_DISTRACTOR_TASKS=250` and

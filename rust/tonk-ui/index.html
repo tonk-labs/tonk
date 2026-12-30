@@ -613,7 +613,14 @@
                 document.documentElement.append(frame);
             };
             const holdForHandoff = (outcome) => {
-                serviceWorkerHandoff = outcome;
+                // Held requests wait for the end of the hold, not for the
+                // outcome: a successor that never takes over must not keep
+                // them for good.
+                let endHold;
+                const hold = new Promise((resolve) => {
+                    endHold = resolve;
+                });
+                serviceWorkerHandoff = hold;
                 let repeat;
                 const request = () => {
                     requestActivation();
@@ -622,7 +629,8 @@
                 const release = () => {
                     clearTimeout(repeat);
                     clearTimeout(deadline);
-                    if (serviceWorkerHandoff === outcome) serviceWorkerHandoff = null;
+                    if (serviceWorkerHandoff === hold) serviceWorkerHandoff = null;
+                    endHold();
                 };
                 const deadline = setTimeout(release, HANDOVER_HOLD_MS);
                 outcome.then(release);

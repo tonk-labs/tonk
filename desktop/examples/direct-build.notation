@@ -1,46 +1,33 @@
-concept!: &direct-build-task
-  description: Disposable local build-loop checklist
-  with:
-    title:
-      description: Checklist task label
-      the: tonk.direct-build/title
-      as: text
-      cardinality: one
-    status:
-      description: Local build verification status
-      the: tonk.direct-build/status
-      as: text
-      cardinality: one
+; A disposable checklist for the local build loop, and a home that shows it.
+(concept :direct-build/title :the tonk.direct-build/title :as text
+  @description "Checklist task label")
+(concept :direct-build/status :the tonk.direct-build/status :as text
+  @description "Local build verification status")
+(concept :direct-build/task :the tonk.direct-build/task :as {:title text :status text}
+  @description "Disposable local build-loop checklist")
+(rule (deduce (?this :direct-build/task {:title ?title :status ?status}))
+  (?this :direct-build/title ?title :direct-build/status ?status))
 
-direct-build-task!:
-  this: id:direct-build-task
-  title: Verify the local build loop
-  status: Waiting for direct apply
+(assert (id:direct-build-task
+  :direct-build/title "Verify the local build loop"
+  :direct-build/status "Waiting for direct apply"))
 
-view!:
-  this: direct-build-task
-  show:
-    directory: |
-      <main style="max-width:560px;margin:48px auto;font:18px system-ui">
-        <h1>Local build checklist</h1>
-        <ul><li><strong>{title}</strong>: <span>{status}</span></li></ul>
-      </main>
+(concept :direct-build-task-view/directory :the tonk.direct-build.task.view/directory :as {:html any})
+(view/html (tonk:direct-build :direct-build-task-view/directory ?view)
+  (?this :direct-build/task {:title ?title :status ?status})
+  (?view = [:main {:style "max-width:560px;margin:48px auto;font:18px system-ui"}
+             [:h1 "Local build checklist"]
+             [:ul ... (distinct [:li [:strong ?title] ": " [:span ?status]])]]))
 
-concept!: &direct-build-home
-  this: space:home
-  description: Local test home
-  with:
-    subject:
-      description: Repository identity for this space
-      the: dialog.replica/subject
-      as: entity
+(concept :direct-build/home :the tonk.direct-build/home :as {:subject entity}
+  @description "Local test home")
+(concept :replica/subject :the dialog.replica/subject :as entity)
+(rule (deduce (?this :direct-build/home {:subject ?subject}))
+  (?this :replica/subject ?subject :in :session))
+(concept :direct-build-home-view/ui :the tonk.direct-build.home.view/ui :as {:html any})
+(view/html (?this :direct-build-home-view/ui ?view)
+  (?this :direct-build/home _)
+  (?view = [:tonk-display {:model :tonk.direct-build/task}]))
 
-view!:
-  this: space:home
-  show:
-    ui: |
-      <tonk-display model=direct-build-task />
-
-name!:
-  this: id:tonk/space
-  entity: space:home
+(concept :name/referent :the db.name/referent :as entity)
+(assert (id:tonk/space :name/referent :tonk.direct-build/home))

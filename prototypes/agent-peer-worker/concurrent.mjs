@@ -18,7 +18,7 @@ const results = await Promise.all(
     fetch(`http://127.0.0.1:8788/${space}/api/evaluate`, {
       method: "POST",
       headers: { authorization: `Bearer ${tokens[i % tokens.length].token}` },
-      body: `spike-note!:\n  this: urn:spike:concurrent:${run}:${i}\n  title: "concurrent ${i}"\n  body: "x"\n  rank: ${i}\n  tag: "concurrent-${run}"\n`,
+      body: `(assert (urn:spike:concurrent:${run}:${i} :note/title "concurrent ${i}" :note/body "x" :note/rank ${i} :note/tag "concurrent-${run}"))`,
     }).then(async (r) => {
       const text = await r.text();
       let revision = null;
@@ -35,7 +35,7 @@ for (const r of results) {
 const read = await fetch(`http://127.0.0.1:8788/${space}/api/query`, {
   method: "POST",
   headers,
-  body: `spike.note:\n  this: ?n\n  tag: "concurrent-${run}"\n`,
+  body: `(select (?note :note/tag "concurrent-${run}"))`,
 });
 const body = await read.json();
 const found = JSON.stringify(body.matches_after ?? body).match(/urn:spike:concurrent:/g)?.length ?? 0;

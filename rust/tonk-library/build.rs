@@ -7,8 +7,11 @@
 //! they include. The media beside them are not.
 //!
 //! The output is `bundled.rs`: `(path, bytes)` pairs keyed by the path
-//! relative to the library directory, read by `src/lib.rs`.
+//! relative to the library directory, read by `src/lib.rs`; and
+//! `relations.rs`: the relations the documents declare, sorted. The worker in
+//! a browser asks for those alone, and then holds none of the files.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The library directory, relative to this crate.
@@ -25,7 +28,16 @@ fn main() {
     files.sort();
 
     let mut entries = String::new();
+    let mut relations = BTreeSet::new();
     for path in files {
+        let text = std::fs::read_to_string(&path).expect("a library file is text");
+        let mut words = text.split_ascii_whitespace();
+        while words.any(|word| word == ":the") {
+            if let Some(word) = words.next() {
+                relations.insert(word.trim_end_matches(')').to_owned());
+            }
+        }
+
         let relative = path.strip_prefix(&directory).expect("inside the library");
         let relative: Vec<_> = relative
             .components()
@@ -39,6 +51,9 @@ fn main() {
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo"));
     std::fs::write(out.join("bundled.rs"), format!("&[\n{entries}]\n"))
+        .expect("OUT_DIR is writable");
+    let relations: Vec<_> = relations.into_iter().collect();
+    std::fs::write(out.join("relations.rs"), format!("&{relations:?}\n"))
         .expect("OUT_DIR is writable");
 }
 

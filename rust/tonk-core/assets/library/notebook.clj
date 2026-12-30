@@ -342,7 +342,7 @@
 ; `session:`, where it stays for the session, never committed and never
 ; synced. YAML 851.
 
-; GAP: a concept pinned to an entity, `this: tonk:notebook/retitled`, as
+; GAP: a concept pinned to an entity, `tonk:notebook/retitled`, as
 ; `command/invoked` in core. YAML 862.
 
 ; The notebook a followed retitle renamed, as its invocation's output, kept

@@ -19,7 +19,7 @@ extension RuntimeModel {
       }}, terms: {this: subject, status: variable('status'), link: variable('link'), mode: variable('mode')}};
       await api(path + '/transact', {invoke: {
         command: ':tonk/new-agent-invite', record: {space: subject, time: Date.now()},
-        this: 'urn:uuid:' + crypto.randomUUID()
+        this: `urn:uuid:${crypto.randomUUID()}`
       }});
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 30000);
