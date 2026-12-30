@@ -281,6 +281,19 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
   (?this :adhoc/route {:entity ?entity :model ?model :view ?facet :repo ?repo :branch ?branch})
   (?view = [:tonk-display {:with [?branch "@" ?repo] :entity ?entity :model ?model :view ?facet}]))
 
+; The inspector of a space, and one placed as a tile. core.yaml 1355, 1365.
+(concept :inspector-page-view/ui :the xyz.tonk.inspector.page.view/ui :as {:html any})
+
+(view/html (?this :inspector-page-view/ui ?view)
+  (?this :inspector/page {:repo ?repo :branch ?branch})
+  (?view = [:tonk-inspector {:with [?branch "@" ?repo]}]))
+
+(concept :inspector-view/ui :the xyz.tonk.inspector.view/ui :as {:html any})
+
+(view/html (?this :inspector-view/ui ?view)
+  (?this :tonk/inspector {:source ?source})
+  (?view = [:tonk-inspector {:source ?source}]))
+
 ; An asset's bytes, fetched and shown by the element. YAML 2283, 2306.
 ; GAP: `with={dom.host/with}`, the branch the display stands on: a view has no
 ; host to read, so the element finds its branch itself.
