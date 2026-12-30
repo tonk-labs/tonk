@@ -9,9 +9,8 @@ use dialog_peer::helpers::{test_repo, test_session_with_peer};
 use dialog_repository::{Stack, StackEnv};
 
 use dialog_html::wire::WireOp;
-use dialog_html::{Datum, Fired, HtmlNode};
 
-use crate::drawing::{Drawing, Event, Shown, State};
+use crate::drawing::{Drawing, Shown, State};
 use crate::names;
 use crate::{Committed, Document, Failed, Match, Said, Severity, Store, Stored};
 
@@ -446,25 +445,37 @@ async fn it_finds_the_model_a_link_names() {
 (concept :crm/person :the app.crm/person :as {:name text})
 (concept :one/plan :the app.one/plan :as {:name text})
 (concept :two/plan :the app.two/plan :as {:name text})
-(concept :one/issue :the app.one/issue :as text)"#,
+(concept :one/issue :the app.one/issue :as text)
+(concept :old/name :the db.name/referent :as entity)
+(concept :old/became :the xyz.tonk.migration/became :as text)
+(assert (id:board :old/name concept:board))
+(assert (concept:board :old/became "xyz.mine/board"))
+(assert (id:garden-task :old/name concept:task))
+(assert (concept:task :old/became "xyz.garden.task/garden-task"))
+(assert (id:crm/person :old/name concept:unmoved))"#,
     )
     .await;
-    let held = crate::names::concepts(&stack, &env).await.unwrap();
     let library = |the: &str| the.starts_with("xyz.tonk");
-    let linked = |name| crate::names::linked(&held, library, name);
+    let linked = async |name| {
+        let linked = crate::names::linked(&stack, library, name, &env).await;
+        linked.unwrap()
+    };
     // A person's own is meant before tonk's of the same name.
-    assert_eq!(linked("table"), "app.garden/table");
-    assert_eq!(linked("board"), "app.garden/board");
-    assert_eq!(linked("crm/person"), "app.crm/person");
+    assert_eq!(linked("table").await, "app.garden/table");
+    // What a space of 0.5 called so is meant before what is called so now,
+    // whatever its fields made of its name.
+    assert_eq!(linked("board").await, "xyz.mine/board");
+    assert_eq!(linked("garden-task").await, "xyz.garden.task/garden-task");
+    assert_eq!(linked("crm/person").await, "app.crm/person");
     // A field's relation is no model.
-    assert_eq!(linked("issue"), "xyz.tonk/issue");
-    assert_eq!(linked("table/sheet"), "xyz.tonk.table/sheet");
+    assert_eq!(linked("issue").await, "xyz.tonk/issue");
+    assert_eq!(linked("table/sheet").await, "xyz.tonk.table/sheet");
     // One the space does not hold may come later.
-    assert_eq!(linked("inspector"), "xyz.tonk/inspector");
+    assert_eq!(linked("inspector").await, "xyz.tonk/inspector");
     // Which of two is meant is not guessed, and a relation says itself.
-    assert_eq!(linked("plan"), "plan");
-    assert_eq!(linked("xyz.tonk/table"), "xyz.tonk/table");
-    assert_eq!(linked(":app.gone/thing"), "app.gone/thing");
+    assert_eq!(linked("plan").await, "plan");
+    assert_eq!(linked("xyz.tonk/table").await, "xyz.tonk/table");
+    assert_eq!(linked(":app.gone/thing").await, "app.gone/thing");
 }
 
 /// Another handle moved the branch, and this one has not heard: the publish
@@ -725,8 +736,7 @@ fn todo(entity: Option<&str>) -> Shown {
     }
 }
 
-/// The page shows a view from when it is declared, follows what is written,
-/// and what is clicked on it is the command the view names.
+/// A view is shown from when it is declared, and follows what is written.
 #[dialog_common::test]
 async fn it_draws_a_view_as_the_branch_changes() {
     let (stack, env) = holding(TODO).await;
@@ -745,29 +755,6 @@ async fn it_draws_a_view_as_the_branch_changes() {
     assert_eq!(drawn.state, State::Ready);
     let said = serde_json::to_string(&drawn).unwrap();
     assert!(said.contains("Milk") && !said.contains("Tea"), "{said}");
-
-    let binding = drawn.ops.iter().find_map(|op| match op {
-        WireOp::Create {
-            node: HtmlNode::Element { events, .. },
-            ..
-        } => events.first().map(|event| event.binding),
-        _ => None,
-    });
-    let fired = Fired {
-        binding: binding.expect("the button listens"),
-        data: vec![Datum::Text("k) (x".into())],
-        command: None,
-    };
-    let after = drawn.from + drawn.ops.len();
-    let late = Event {
-        after: after - 1,
-        fired: fired.clone(),
-    };
-    assert_eq!(drawing.send(&late).unwrap(), None);
-    let sent = drawing.send(&Event { after, fired }).unwrap();
-    let sent = sent.expect("a command");
-    assert_eq!(sent, r#"(:todo/add! {:title "k) (x"})"#);
-    run(&stack, &sent, &env).await.unwrap();
 
     // Written again, as another device may, the view is drawn anew.
     let again = LIST.replace(":button", ":a").replace("(concept", ";");

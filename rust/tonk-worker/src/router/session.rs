@@ -571,8 +571,9 @@ async fn linked_model(
     name: &str,
 ) -> String {
     let stack = state.state.stack();
-    match tonk_document::names::concepts(stack, &tonk.operator).await {
-        Ok(concepts) => tonk_document::names::linked(&concepts, tonk_library::declares, name),
+    let library = tonk_library::declares;
+    match tonk_document::names::linked(stack, library, name, &tonk.operator).await {
+        Ok(relation) => relation,
         Err(error) => {
             tonk_common::log!("the model {name} is not looked up: {error}");
             name.to_owned()
