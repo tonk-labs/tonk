@@ -161,7 +161,11 @@ impl Drawn {
         let html = &self.html;
         let command = |binding: u32, reads: usize| {
             let data = vec![Datum::Absent; reads];
-            html.fired(&Fired { binding, data })
+            html.fired(&Fired {
+                binding,
+                data,
+                command: None,
+            })
         };
         let changes = |edit: &Edit| matches!(edit, Edit::Set { .. } | Edit::Remove { .. });
         if edits.iter().any(changes) {

@@ -18,8 +18,8 @@ let
   # that the same dependencies can be used across all derivations that
   # need them. Crane expects the full git URL as the key.
   cargoGitDependencies = {
-    "git+https://github.com/dialog-db/dialog-db.git?rev=71f096f30cfc3b5a7efe4816c15ada93d5fe0244#71f096f30cfc3b5a7efe4816c15ada93d5fe0244" =
-      "sha256-VEBamVLUN30pk+ZbsNdMuAynZiXO5D059VRD0ayAfLs=";
+    "git+https://github.com/dialog-db/dialog-db.git?rev=1a314714f504d4c5db21b49390a113ccddd59acc#1a314714f504d4c5db21b49390a113ccddd59acc" =
+      "sha256-WUkGiv4HOn/QfbOu+Fn+XdKmM0GNIM+alZAxWk58evM=";
   };
 
   # Filter source to only Rust-relevant files

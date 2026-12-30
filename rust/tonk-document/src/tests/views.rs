@@ -75,6 +75,7 @@ fn typed(binding: u32, text: &str) -> Fired {
     Fired {
         binding,
         data: vec![Datum::Text(text.into())],
+        command: None,
     }
 }
 
@@ -266,6 +267,7 @@ async fn it_refuses_a_command_that_is_not_what_its_concept_says() {
     let fired = Fired {
         binding,
         data: vec![Datum::Boolean(true)],
+        command: None,
     };
     let command = view.command(drawn.nonce, drawn.ops.len(), &fired);
     let head = stack.head();
@@ -342,6 +344,7 @@ async fn it_takes_a_late_event_unless_what_it_sends_changed() {
     let fired = Fired {
         binding,
         data: Vec::new(),
+        command: None,
     };
 
     run(&stack, "(assert (todo:1 :todo/size 2))", &env)

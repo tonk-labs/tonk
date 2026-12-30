@@ -756,6 +756,7 @@ async fn it_draws_a_view_as_the_branch_changes() {
     let fired = Fired {
         binding: binding.expect("the button listens"),
         data: vec![Datum::Text("k) (x".into())],
+        command: None,
     };
     let after = drawn.from + drawn.ops.len();
     let late = Event {

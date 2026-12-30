@@ -29,7 +29,7 @@ impl Tree {
         for op in ops {
             match op {
                 WireOp::Begin { .. } => tree = Tree::default(),
-                WireOp::Create { id, node } => {
+                WireOp::Create { id, node, .. } => {
                     let held = Held {
                         node,
                         placed: false,
