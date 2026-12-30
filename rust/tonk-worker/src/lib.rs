@@ -1,4 +1,6 @@
 #![warn(missing_docs)]
+// The futures of the pinned dialog nest deeper than the default limit.
+#![recursion_limit = "256"]
 // Tests commit with the one-step publish, which fails on a lost race:
 // a test's branch has no other writer to lose one to.
 #![cfg_attr(test, allow(deprecated))]

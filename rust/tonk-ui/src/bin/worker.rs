@@ -3,6 +3,8 @@
 //! This binary provides the activation handler for the Tonk service worker.
 //! It is compiled to Wasm by Trunk as configured in [`index.html`](../../../index.html)
 //! (see the `data-bin="worker"` link tag).
+// The futures of the pinned dialog nest deeper than the default limit.
+#![recursion_limit = "256"]
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod main {
