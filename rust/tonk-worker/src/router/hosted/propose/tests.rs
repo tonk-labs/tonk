@@ -25,29 +25,38 @@ fn context(home: bool) -> Context {
     }
 }
 
+/// The blocks of an answer whose forms have `rows`, each its text.
+fn blocks(label: &str, rows: &[&[&str]]) -> Value {
+    let rows = rows.iter().enumerate().map(|(form, rows)| {
+        let rows = rows.iter().map(|text| json!({ "text": text }));
+        json!({ "form": form, "label": label, "results": rows.collect::<Vec<_>>() })
+    });
+    rows.collect()
+}
+
+/// A worker's answer to a document whose forms left `before` and `after`.
+fn answer(label: &str, before: &[&[&str]], after: &[&[&str]]) -> Value {
+    json!({
+        "matches_before": blocks(label, before),
+        "matches_after": blocks(label, after),
+        "commits": { "claims": 3, "entities": [] },
+    })
+}
+
+const OLD: &str = r#"(note:old :note/title "Old")"#;
+const OLDER: &str = r#"(note:old :note/title "Older")"#;
+const NEW: &str = r#"(note:new :note/title "New")"#;
+
 /// A worker answer that adds one note and changes another.
 fn evaluation() -> Value {
-    json!({
-        "matches_before": [{
-            "label": "note",
-            "results": [{ "this": "urn:note:old", "fields": { "title": "Old" } }],
-        }],
-        "matches_after": [{
-            "label": "note",
-            "results": [
-                { "this": "urn:note:old", "fields": { "title": "Older" } },
-                { "this": "urn:note:new", "fields": { "title": "New" } },
-            ],
-        }],
-        "commits": { "claims": 3, "entities": {} },
-    })
+    answer("note/title", &[&[OLD], &[]], &[&[OLDER], &[NEW]])
 }
 
 #[dialog_common::test]
 fn it_answers_a_held_change_once() {
     let proposals = Proposals::default();
     let (id, expires) = proposals.hold(
-        "note!: {}".into(),
+        "(assert (note:1 :note/done true))".into(),
         json!(null),
         json!({}),
         Effect::Document,
@@ -57,7 +66,7 @@ fn it_answers_a_held_change_once() {
     assert_eq!(
         proposals.take(&id, 101),
         Ok(Taken {
-            document: "note!: {}".to_owned(),
+            document: "(assert (note:1 :note/done true))".to_owned(),
             revision: json!(null),
             seen: json!({}),
             effect: Effect::Document,
@@ -113,70 +122,117 @@ fn it_holds_at_most_a_few_dropping_the_oldest() {
 
 #[dialog_common::test]
 fn it_reads_what_a_dry_run_adds_changes_and_removes() {
-    let mut removed = evaluation();
-    removed["matches_after"][0]["results"] = json!([]);
     let changes = changed(&evaluation());
     let marks: Vec<(&str, &str)> = changes
         .iter()
         .map(|change| (change.mark, change.name.as_str()))
         .collect();
     assert_eq!(marks, [("~", "Older"), ("+", "New")]);
-    // A record's concept is not shown as its kind: it is an item.
+    // A fact's relation is not shown as its kind: it is an item.
     assert!(
         changes
             .iter()
             .all(|change| change.kind.as_deref() == Some("item"))
     );
-    assert_eq!(changed(&removed)[0].mark, "−");
+    let removed = changed(&answer("note/title", &[&[OLD]], &[&[]]));
+    assert_eq!((removed[0].mark, removed[0].name.as_str()), ("−", "Old"));
+}
+
+/// An entity is one line, however many forms write it, and is known by its
+/// name wherever that is said.
+#[dialog_common::test]
+fn it_lists_an_entity_once_with_all_that_is_said_of_it() {
+    let written: &[&[&str]] = &[
+        &[r#"(todo:1 :todo/done true :in :memory)"#],
+        &[r#"(todo:1 :todo/card {:size 2 :title "Milk"})"#],
+        &[r#"(todo:2 :todo/tag* "cold")"#],
+    ];
+    let before: &[&[&str]] = &[
+        &[],
+        &[r#"(todo:1 :todo/card {:size 1 :title "Milk"})"#],
+        &[],
+    ];
+    let changes = changed(&answer("todo/done", before, written));
+    let marks: Vec<(&str, &str, &str)> = changes
+        .iter()
+        .map(|change| (change.mark, change.name.as_str(), change.this.as_str()))
+        .collect();
+    assert_eq!(
+        marks,
+        [("~", "Milk", "todo:1"), ("+", "tag of 2", "todo:2")]
+    );
 }
 
 #[dialog_common::test]
-fn it_names_the_kind_of_a_schema_part_or_a_command() {
-    let parts = json!({
-        "matches_before": [{ "label": "view", "results": [] }, { "label": "library/install", "results": [] }],
-        "matches_after": [
-            { "label": "view", "results": [{ "this": "urn:v", "fields": { "name": "Decision log" } }] },
-            { "label": "library/install", "results": [{ "this": "urn:c", "fields": {}, "transient": true }] },
-        ],
-        "commits": { "claims": 2, "entities": {} },
-    });
-    let changes = changed(&parts);
-    assert_eq!(changes[0].kind.as_deref(), Some("view"));
-    assert_eq!(changes[1].kind.as_deref(), Some("command"));
-    assert!(changes[1].command);
+fn it_names_the_kind_of_a_definition_or_a_command() {
+    let made = |label: &str, text: &str| {
+        let changes = changed(&answer(label, &[&[]], &[&[text]]));
+        let [made] = &changes[..] else {
+            panic!("one is made: {changes:?}");
+        };
+        assert_eq!((made.mark, made.command), ("+", false));
+        (made.kind.clone().unwrap(), made.name.clone())
+    };
+    let named = |kind: &str, name: &str| (kind.to_owned(), name.to_owned());
+    assert_eq!(
+        made(
+            "decision-view/ui",
+            "(view/html (?this :decision-view/ui ?view) (?this :decision/title ?view))"
+        ),
+        named("view", "decision-view/ui")
+    );
+    assert_eq!(
+        made(
+            "todo/title",
+            "(concept :todo/title :the app.todo/title :as text)"
+        ),
+        named("concept", "todo/title")
+    );
+    assert_eq!(
+        made(
+            "",
+            "(deduce {:when #{(?a :a/b ?c)} :assert #{(?a :a/d ?c)}})"
+        ),
+        named("rule", "rule")
+    );
+
+    let install = running("xyz.tonk.library/install", json!({ "component": "c:1" }));
+    let changes = changed(&install);
+    assert_eq!(changes[0].kind.as_deref(), Some("command"));
+    assert_eq!(changes[0].name, "library/install");
+    assert!(changes[0].command);
+}
+
+/// A definition taken back is removed, and one written as it was already is
+/// no change.
+#[dialog_common::test]
+fn it_tells_a_definition_taken_back_from_one_that_stands() {
+    let concept = "(concept :todo/title :the app.todo/title :as text)";
+    let back = changed(&answer("todo/title", &[&[":todo/title"]], &[&[]]));
+    assert_eq!((back[0].mark, back[0].name.as_str()), ("−", "todo/title"));
+    let stands = answer("todo/title", &[&[concept]], &[&[concept]]);
+    assert_eq!(changed(&stands), []);
 }
 
 #[dialog_common::test]
 fn a_match_the_same_before_and_after_is_no_change() {
-    let mut read = evaluation();
-    // A second expression that only reads: the same answer twice.
-    let query = json!({
-        "label": "person",
-        "results": [{ "this": "urn:person:sam", "fields": { "name": "Sam" } }],
-    });
-    read["matches_before"]
-        .as_array_mut()
-        .unwrap()
-        .push(query.clone());
-    read["matches_after"].as_array_mut().unwrap().push(query);
+    let sam = r#"(person:sam :person/name "Sam")"#;
+    // A second form that only asks: the same answer twice.
+    let read = answer("note/title", &[&[OLD], &[sam]], &[&[OLDER], &[sam]]);
     let changes = changed(&read);
-    assert_eq!(changes.len(), 2, "{changes:?}");
-    assert!(changes.iter().all(|change| change.of == "note"));
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].this, "note:old");
 }
 
 /// A preview that adds `names`, as notes.
 fn adding(names: &[&str]) -> Value {
-    json!({
-        "matches_before": [{ "label": "note", "results": [] }],
-        "matches_after": [{
-            "label": "note",
-            "results": names
-                .iter()
-                .map(|name| json!({ "this": format!("urn:note:{name}"), "fields": { "title": name } }))
-                .collect::<Vec<_>>(),
-        }],
-        "commits": { "claims": names.len() * 2, "entities": {} },
-    })
+    let notes = names.iter().enumerate();
+    let notes: Vec<String> = notes
+        .map(|(at, name)| format!("(note:{at} :note/title \"{name}\")"))
+        .collect();
+    let forms: Vec<[&str; 1]> = notes.iter().map(|note| [note.as_str()]).collect();
+    let after: Vec<&[&str]> = forms.iter().map(|form| &form[..]).collect();
+    answer("note/title", &vec![&[][..]; names.len()], &after)
 }
 
 #[dialog_common::test]
@@ -277,17 +333,10 @@ fn a_refused_write_is_not_the_same_as_one_not_saved() {
 
 #[dialog_common::test]
 fn a_space_that_moved_shows_theirs_and_yours_then_offers_theirs_first() {
-    let again = json!({
-        "matches_before": [{
-            "label": "stay",
-            "results": [{ "this": "urn:stay:seeblick", "fields": { "name": "Seeblick Hotel", "nights": 4 } }],
-        }],
-        "matches_after": [{
-            "label": "stay",
-            "results": [{ "this": "urn:stay:seeblick", "fields": { "name": "Seeblick Hotel", "nights": 3 } }],
-        }],
-        "commits": { "claims": 1, "entities": {} },
-    });
+    let stay = |nights: u8| {
+        format!("(stay:seeblick :stay/card {{:name \"Seeblick Hotel\" :nights {nights}}})")
+    };
+    let again = answer("stay/card", &[&[&stay(4)]], &[&[&stay(3)]]);
     let card = moved(&context(false), Some(("id-2", &again)));
     assert_eq!(
         card.space.as_ref().unwrap().item.as_deref(),
@@ -334,51 +383,96 @@ fn a_space_out_of_reach_offers_to_grant_it_in_tonk() {
     assert_eq!(read.answers[0].label, "skip");
 }
 
-/// An evaluation that runs `name` once, with `fields`.
-fn running(name: &str, fields: Value) -> Value {
+/// An evaluation that sends `record` once on `relation`, under a name of the
+/// space's own.
+fn running(relation: &str, record: Value) -> Value {
     json!({
-        "matches_before": [{ "label": name, "results": [] }],
+        "matches_before": [{ "form": 0, "label": "app/tidy", "results": [] }],
         "matches_after": [{
-            "label": name,
-            "results": [{ "this": "did:key:zCommand", "fields": fields, "transient": true }],
+            "form": 0,
+            "label": "app/tidy",
+            "results": [{
+                "text": "(:app/tidy! {:name \"Milk\"})",
+                "transient": true,
+                "sends": [{ "relation": relation, "record": record }],
+            }],
         }],
-        "commits": { "claims": 2, "entities": {} },
+        "commits": { "claims": 2, "entities": [] },
     })
 }
 
 #[dialog_common::test]
 fn a_document_naming_a_key_command_is_asked_first() {
     assert!(names_key_command(
-        "tonk/rename-repository!:\n  subject: did:key:zLaunch\n  name: \"Launch 2\"\n"
+        "(:tonk/rename-repository! {:space did:key:zLaunch :name \"Launch 2\"})"
     ));
-    assert!(names_key_command(
-        "member/expel!:\n  member: did:key:zSam\n"
+    assert!(names_key_command("(:member/expel! {:member did:key:zSam})"));
+    assert!(names_key_command("(:tonk/invite! {:time 1.0})"));
+    assert!(!names_key_command(
+        "(assert (note:1 :note/title \"tonk/invite\"))"
     ));
-    assert!(names_key_command("tonk/invite!:\n  time: 1\n"));
-    assert!(!names_key_command("note!:\n  title: \"tonk/invite\"\n"));
-    assert!(!names_key_command("tonk/repository:\n  name: ?name\n"));
+    assert!(!names_key_command("(select (?space :repo/name ?name))"));
+    // A rule that reads one sends none.
+    assert!(!names_key_command(
+        "(induce {:when #{(_ :member/expel! {:member ?m})} :assert #{(?m :a/gone true)}})"
+    ));
 }
 
 #[dialog_common::test]
 fn the_named_tools_write_one_key_command_each() {
-    let rename = rename_document("did:key:zLaunch", "Launch \"2\"\n  name: other");
+    let name = "Launch \"2\"})\n(:member/expel! {:member did:key:zSam}) \\";
+    let rename = rename_document("did:key:zLaunch", name);
+    let forms = parse(&rename).unwrap();
+    let [Syntax::Application(command, said)] = &forms[..] else {
+        panic!("one form: {rename}");
+    };
+    assert_eq!(command.as_label(), Some("tonk/rename-repository!"));
+    assert_eq!(said.terms.len(), 2, "{rename}");
     assert_eq!(
-        rename,
-        "tonk/rename-repository!:\n  subject: did:key:zLaunch\n  name: \"Launch \\\"2\\\"\\n  name: other\"\n"
+        said.terms["name"],
+        Syntax::Constant(Held::String(name.into())),
+        "the name is one text, whatever it holds: {rename}"
     );
     assert!(names_key_command(&rename));
-    assert_eq!(rename.lines().count(), 3, "the name adds no line: {rename}");
 
     let remove = remove_member_document("did:key:zSam");
-    assert_eq!(remove, "member/expel!:\n  member: did:key:zSam\n");
+    assert_eq!(remove, "(:member/expel! {:member did:key:zSam})");
     assert!(names_key_command(&remove));
+}
+
+/// A command is confirmed alone only where the document writes it out and
+/// does nothing else.
+#[dialog_common::test]
+fn a_key_command_is_alone_when_nothing_is_beside_it() {
+    let expel =
+        json!({ "relation": "xyz.tonk.member/expel", "record": { "member": "did:key:zSam" } });
+    let sent = |text: &str, sends: Vec<&Value>| {
+        let row = json!({ "text": text, "transient": true, "sends": sends });
+        json!({ "matches_after": [{ "form": 0, "label": "member/expel", "results": [row] }] })
+    };
+    let one = "(:member/expel! {:member did:key:zSam})";
+    assert!(sends_alone(&sent(one, vec![&expel])));
+    let one = "(c:1 :member/expel! {:member did:key:zSam})";
+    assert!(sends_alone(&sent(one, vec![&expel])));
+
+    // Another fact in the form, another command, or a syntax of the space's.
+    let beside = "(c:1 :member/expel! {:member did:key:zSam} :note/title \"x\")";
+    assert!(!sends_alone(&sent(beside, vec![&expel])));
+    assert!(!sends_alone(&sent(one, vec![&expel, &expel])));
+    assert!(!sends_alone(&sent("(app/tidy \"Milk\")", vec![&expel])));
+
+    // Another form.
+    let mut two = sent(one, vec![&expel]);
+    let asks = json!({ "form": 1, "label": "note/title", "results": [] });
+    two["matches_after"].as_array_mut().unwrap().push(asks);
+    assert!(!sends_alone(&two));
 }
 
 #[dialog_common::test]
 fn a_key_command_is_asked_and_receipted_in_words() {
     let rename = running(
-        "tonk/rename-repository",
-        json!({ "subject": "did:key:zLaunch", "name": "Launch 2" }),
+        "xyz.tonk/rename-repository",
+        json!({ "space": "did:key:zLaunch", "name": "Launch 2" }),
     );
     let card = ask(&context(false), "id-1", &rename);
     assert_eq!(card.say, "rename Launch to Launch 2");
@@ -398,19 +492,19 @@ fn a_key_command_is_asked_and_receipted_in_words() {
     );
 
     let expel = running(
-        "member/expel",
+        "xyz.tonk.member/expel",
         json!({ "member": "did:key:z6MkSamSamSamSamSam" }),
     );
     let card = ask(&context(false), "id-2", &expel);
     assert_eq!(card.say, "remove z6MkSamSamSa… from Launch");
     assert_eq!(card.ledger[0].term, "they lose");
 
-    let invite = running("tonk/invite", json!({ "time": 1.0 }));
+    let invite = running("xyz.tonk/invite", json!({ "time": 1.0 }));
     assert_eq!(
         ask(&context(false), "id-3", &invite).say,
         "make an invite to Launch"
     );
-    assert_eq!(key_command(&invite).unwrap().name, "tonk/invite");
+    assert_eq!(key_command(&invite).unwrap().name, ":tonk/invite");
     assert!(
         key_command(&evaluation()).is_none(),
         "a plain write runs no key command"

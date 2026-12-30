@@ -1,11 +1,14 @@
 //! What a document is told of: a block for each form, and what there is to
 //! say of it, in the types `/evaluate` answers with.
 
-use dialog_corpus::Entity;
+use std::collections::BTreeMap;
+
+use dialog_corpus::{Entity, Value};
 use dialog_notation::apply::{Did, DocumentReport};
 use dialog_notation::live::LiveError;
-use dialog_notation::{Diagnostic, Point, Syntax, Written};
-use tonk_worker_api::{Commits, Match, Place, Range, Row, Said, Severity};
+use dialog_notation::{Diagnostic, Parameters, Point, Syntax, Written};
+use dialog_query::concept::descriptor::ConceptStatement;
+use tonk_worker_api::{Commits, Match, Place, Range, Row, Said, Sends, Severity};
 
 /// What `diagnostic` says of `text`, `written` of which says where each form is.
 pub(crate) fn said(text: &str, written: &Written, diagnostic: &Diagnostic) -> Said {
@@ -52,6 +55,7 @@ pub(crate) fn matched(
     let row = |row: Syntax| Row {
         text: row.to_string(),
         transient: false,
+        sends: Vec::new(),
     };
     Match {
         form: at,
@@ -75,32 +79,186 @@ fn label(form: &Syntax) -> Option<String> {
 /// The rows of `form`, which writes: those that were there before it was
 /// applied, and those there are after.
 pub(crate) fn rows(form: &Syntax, did: &[Did]) -> (Vec<Row>, Vec<Row>) {
-    let row = |text: &Syntax, transient| {
-        let text = text.to_string();
-        vec![Row { text, transient }]
+    let sends: Vec<Sends> = did.iter().filter_map(sends).flatten().collect();
+    let row = |text: &Syntax| Row {
+        text: text.to_string(),
+        transient: !sends.is_empty(),
+        sends: sends.clone(),
     };
     let Syntax::Application(head, said) = form else {
-        return (Vec::new(), row(form, false));
+        return (Vec::new(), vec![row(form)]);
     };
-    if head.as_label().is_some() {
-        return (Vec::new(), row(form, true));
-    }
-    let fact = said.items.first();
-    match (&**head, fact) {
-        (Syntax::Reference(word), Some(fact)) if word == "assert" => {
-            // A command may be sent as a fact of the entity it is known by.
-            let sent = did.iter().any(|did| matches!(did, Did::Issued(_)));
-            (Vec::new(), row(fact, sent))
+    let written = did.iter().filter_map(|did| match did {
+        Did::Asserted(facts) => Some(facts),
+        _ => None,
+    });
+    let taken = did.iter().filter_map(|did| match did {
+        Did::Retracted(facts) => Some(facts),
+        _ => None,
+    });
+    let word = match (&**head, said.items.first()) {
+        (Syntax::Reference(word), Some(fact)) => Some((word.as_str(), fact)),
+        _ => None,
+    };
+    match word {
+        Some(("assert", fact)) => {
+            match sends.is_empty() {
+                true => (Vec::new(), each(fact, written)),
+                // A command may be sent as a fact of the entity it is known by.
+                false => (Vec::new(), vec![row(fact)]),
+            }
         }
-        (Syntax::Reference(word), Some(fact)) if word == "retract" || word == "uninstall" => {
-            let took = |did: &Did| matches!(did, Did::Retracted(_) | Did::Uninstalled(_));
+        Some(("retract", fact)) => (each(fact, taken), Vec::new()),
+        Some(("uninstall", fact)) => {
+            let took = |did: &Did| matches!(did, Did::Uninstalled(_));
             match did.iter().any(took) {
-                true => (row(fact, false), Vec::new()),
+                true => (vec![row(fact)], Vec::new()),
                 false => Default::default(),
             }
         }
-        _ => (Vec::new(), row(form, false)),
+        // A form of a syntax the space made says nothing of what it writes.
+        _ if sends.is_empty() && (written.clone().chain(taken.clone())).next().is_some() => {
+            (each(form, taken), each(form, written))
+        }
+        _ => {
+            let made = |did: &Did| matches!(did, Did::Installed(..) | Did::Claimed(_));
+            let kept = |did: &Did| matches!(did, Did::Stored(..));
+            // Stored already as it is written here.
+            let was = !did.iter().any(made) && did.iter().any(kept);
+            let before = was.then(|| row(form)).into_iter().collect();
+            (before, vec![row(form)])
+        }
     }
+}
+
+/// The rows of `fact`, which was written or taken as `facts`: itself where it
+/// says them whole, and else a row for each entity they are of. A value a
+/// retraction leaves open is one it does not say, and so is all that a form
+/// of the space's own syntax comes to.
+fn each<'a>(fact: &Syntax, facts: impl Iterator<Item = &'a ConceptStatement>) -> Vec<Row> {
+    let row = |text: &Syntax| Row {
+        text: text.to_string(),
+        transient: false,
+        sends: Vec::new(),
+    };
+    let Syntax::Application(of, said) = fact else {
+        return vec![row(fact)];
+    };
+    let mut facts = facts.peekable();
+    if facts.peek().is_none() {
+        return Vec::new();
+    }
+    if said_whole(of) && said.items.iter().all(said_whole) {
+        return vec![row(fact)];
+    }
+    let named = said.items.as_chunks::<2>().0.iter();
+    let named = named.map(|pair| &pair[0]);
+    let named: Vec<_> = named
+        .filter(|name| name.as_label().is_some_and(|name| name != "in"))
+        .collect();
+    let mut found: BTreeMap<Entity, Vec<Syntax>> = BTreeMap::new();
+    for facts in facts {
+        let pairs = found.entry(facts.this.clone()).or_default();
+        for (at, written) in facts.with.iter().enumerate() {
+            let name = match named[..] {
+                [one] => one.clone(),
+                _ if named.len() == facts.with.len() => named[at].clone(),
+                _ => Syntax::Reference(format!(":{}", written.the)),
+            };
+            pairs.extend([name, Syntax::Constant(written.is.clone())]);
+        }
+    }
+    let found = found.into_iter().map(|(this, items)| {
+        let terms = Default::default();
+        let this = Syntax::Constant(Value::Entity(this));
+        Syntax::Application(Box::new(this), Parameters { items, terms })
+    });
+    found.map(|fact| row(&fact)).collect()
+}
+
+/// Whether `syntax` is a value as it is written, with nothing in it to find.
+fn said_whole(syntax: &Syntax) -> bool {
+    match syntax {
+        Syntax::Constant(_) => true,
+        Syntax::Tuple(items) => items.iter().all(said_whole),
+        Syntax::Map(members) => members
+            .iter()
+            .all(|(name, value)| said_whole(name) && said_whole(value)),
+        _ => false,
+    }
+}
+
+/// What `did` sent.
+fn sends(did: &Did) -> Option<Vec<Sends>> {
+    let Did::Issued(command) = did else {
+        return None;
+    };
+    let sent = command.with.iter().map(|fact| Sends {
+        relation: fact.the.to_string(),
+        record: match &fact.is {
+            Value::Composite(record) if !record.is_set() => record
+                .entries()
+                .map(|(name, value)| (word(name), json(value)))
+                .collect(),
+            value => [("of".to_string(), json(value.clone()))]
+                .into_iter()
+                .collect(),
+        },
+    });
+    Some(sent.collect())
+}
+
+fn word(name: Value) -> String {
+    match name {
+        Value::String(name) => name,
+        name => Syntax::Constant(name).to_string(),
+    }
+}
+
+fn json(value: Value) -> serde_json::Value {
+    match value {
+        Value::String(text) => text.into(),
+        Value::Entity(entity) => entity.to_string().into(),
+        Value::Boolean(value) => value.into(),
+        Value::Float(value) => value.into(),
+        value => {
+            let text = Syntax::Constant(value).to_string();
+            let number = text.parse::<i64>().map(Into::into);
+            number.unwrap_or_else(|_| text.into())
+        }
+    }
+}
+
+/// The questions whose answers are what `form` takes from a branch, or puts
+/// another value in place of.
+///
+/// A value added to many takes the place of none. Nor is anything asked where
+/// the entity is not written but found.
+pub(crate) fn displaces(form: &Syntax) -> Vec<String> {
+    let Syntax::Application(head, said) = form else {
+        return Vec::new();
+    };
+    let (Syntax::Reference(word), Some(fact)) = (&**head, said.items.first()) else {
+        return Vec::new();
+    };
+    if word == "retract" {
+        return vec![format!("(select {fact})")];
+    }
+    let Syntax::Application(of, facts) = fact else {
+        return Vec::new();
+    };
+    if word != "assert" || !matches!(**of, Syntax::Constant(_)) {
+        return Vec::new();
+    }
+    let pairs = facts.items.as_chunks::<2>().0.iter();
+    let pairs = pairs.map(|pair| (pair[0].to_string(), &pair[1]));
+    let (layer, pairs): (Vec<_>, Vec<_>) = pairs.partition(|(relation, _)| relation == ":in");
+    let layer = layer.first().map(|(_, layer)| format!(" :in {layer}"));
+    let layer = layer.unwrap_or_default();
+    let one = pairs.iter().map(|(relation, _)| relation);
+    let one = one.filter(|relation| !relation.ends_with(['*', '!']));
+    one.map(|relation| format!("(select ({of} {relation} ?held{layer}))"))
+        .collect()
 }
 
 /// The commands `report` says were sent, each by its entity and relation.
