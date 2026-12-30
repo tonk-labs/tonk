@@ -71,7 +71,7 @@ pub enum Refusal {
     /// The caller's invocation failed verification: signature, time bounds,
     /// or a revoked proof.
     Authority,
-    /// The invocation was addressed to another service.
+    /// The invocation's audience was not its subject.
     Audience,
     /// The invocation had no expiry or one outside the five-minute window.
     Expiry,
@@ -167,7 +167,7 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
         }
         let call = InvocationChain::<AnySignature>::try_from(body).map_err(|_| Invalid)?;
         self.verify(&call, Refusal::Authority).await?;
-        if call.invocation.audience() != &self.service.did() {
+        if !self.addressed(&call) {
             return Err(Forbidden(Refusal::Audience));
         }
         let expiry = call
@@ -438,6 +438,17 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
             .map_err(|_| InvitationError::Unavailable)
     }
 
+    /// Whether an invocation is addressed to its own subject, which an
+    /// omitted audience also means.
+    ///
+    /// Clients released before this rule name this service instead. Tabs
+    /// still running them are served until dialog's own verification refuses
+    /// that form, and then the second half of this check goes.
+    fn addressed(&self, call: &InvocationChain<AnySignature>) -> bool {
+        let audience = call.invocation.audience();
+        audience == call.subject() || audience == &self.service.did()
+    }
+
     async fn verify(
         &self,
         chain: &InvocationChain<AnySignature>,
@@ -460,10 +471,11 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
     // Prove that the delivery key can exercise the original space grant. Checking
     // signatures alone would permit a chain with widened scopes or revoked proofs.
     async fn verify_grant(&self, chain: &DelegationChain, id: &str) -> Result<(), InvitationError> {
+        let space = chain.subject().ok_or(InvitationError::Invalid)?;
         let invocation = InvocationBuilder::new()
             .issuer(Signer::from(self.key(id).await?))
-            .audience(&self.service.did())
-            .subject(chain.subject().ok_or(InvitationError::Invalid)?)
+            .audience(space)
+            .subject(space)
             .command(vec!["use".into()])
             .proofs(chain.proof_cids().to_vec())
             .expiration(Timestamp::five_minutes_from_now())
