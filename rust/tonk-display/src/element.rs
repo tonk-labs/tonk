@@ -608,7 +608,8 @@ fn on_error(host: &Element, state: &Shared, payload: JsValue, _opts: JsValue) {
 
 /// `notice({ control })`: something about the stream. `upgrading` says the
 /// worker moves the branch to this release's format before it answers.
-/// `waits-for-connection` says that it can't before it has reached the server.
+/// `waits-for-connection` says that it can't before it has reached the server,
+/// `waits-for-access` that this device has no proof for it yet.
 /// `pending` says the branch is not here yet: what is shown stays, and a
 /// display with nothing shows that there is no such concept, which is where
 /// an embedder says that the space is on its way.
@@ -616,14 +617,26 @@ fn on_notice(host: &Element, state: &Shared, payload: JsValue, _opts: JsValue) {
     let control = Reflect::get(&payload, &"control".into()).ok();
     match control.and_then(|control| control.as_string()).as_deref() {
         Some("upgrading") => state::set_upgrading(host),
-        Some("waits-for-connection") => {
-            let Some(button) = state::set_waiting(host) else {
+        Some(waits @ ("waits-for-connection" | "waits-for-access")) => {
+            let refused = waits == "waits-for-access";
+            let Some(callout) = state::set_waiting(host, refused) else {
                 return;
             };
             // Asked again, the worker tries the server at once.
-            let (host, state) = (host.clone(), state.clone());
-            let again = Closure::once_into_js(move || ask(&host, &state));
-            let _ = button.add_event_listener_with_callback("click", again.unchecked_ref());
+            let shown = (host.clone(), state.clone());
+            let again = Closure::once_into_js(move || ask(&shown.0, &shown.1));
+            state::add_button(&callout, state::WAITING_RETRY, again.unchecked_ref());
+            if refused {
+                let (host, state) = (host.clone(), state.clone());
+                let alone = Closure::once_into_js(move || {
+                    spawn_local(async move {
+                        if let Err(error) = host_consumer::move_alone(&host).await {
+                            fail(&host, &state, error);
+                        }
+                    });
+                });
+                state::add_button(&callout, state::WAITING_ALONE, alone.unchecked_ref());
+            }
         }
         Some("pending") if state.borrow().page.is_none() => {
             let model = host.get_attribute("model").unwrap_or_default();
@@ -1343,15 +1356,55 @@ mod tests {
         let waits = json!({ "control": "waits-for-connection" });
         call(&display, "notice", &js(&waits), &json!({}));
         assert_eq!(state_of(&display), "waiting");
-        let says = shown(&display);
+        let says = display.text_content().unwrap_or_default();
         assert!(says.contains(state::WAITING_TITLE), "{says}");
         assert!(says.contains(state::WAITING_MESSAGE), "{says}");
+        assert!(!says.contains(state::WAITING_ALONE), "{says}");
         assert!(host.asked(1).is_null());
 
         let button = display.query_selector("button").unwrap().unwrap();
         button.unchecked_into::<HtmlElement>().click();
         settle().await;
         assert_eq!(host.asked(1), host.asked(0));
+    }
+
+    /// Without a proof for the space it says that signing in may be needed,
+    /// and leaves it to the person to go on without the server.
+    #[dialog_common::test]
+    async fn it_lets_a_person_move_a_space_without_its_server() {
+        let host = Host::new();
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
+        let display = host.display(markup).await;
+        let chosen = Array::new();
+        let moves = {
+            let chosen = chosen.clone();
+            Closure::<dyn Fn(CustomEvent)>::new(move |event: CustomEvent| {
+                event.prevent_default();
+                chosen.push(&JsValue::TRUE);
+                let done = js_sys::Promise::resolve(&204.into());
+                Reflect::set(&event.detail(), &"result".into(), &done).unwrap();
+            })
+        };
+        let name = tonk_host::events::MOVE_ALONE;
+        let listener = moves.as_ref().unchecked_ref();
+        host.body
+            .add_event_listener_with_callback(name, listener)
+            .unwrap();
+
+        let waits = json!({ "control": "waits-for-access" });
+        call(&display, "notice", &js(&waits), &json!({}));
+        assert_eq!(state_of(&display), "waiting");
+        let says = display.text_content().unwrap_or_default();
+        assert!(says.contains(state::WAITING_ACCESS), "{says}");
+        assert_eq!(chosen.length(), 0);
+
+        let buttons = display.query_selector_all("button").unwrap();
+        assert_eq!(buttons.length(), 2);
+        let alone: HtmlElement = buttons.item(1).unwrap().unchecked_into();
+        assert_eq!(alone.text_content().as_deref(), Some(state::WAITING_ALONE));
+        alone.click();
+        settle().await;
+        assert_eq!(chosen.length(), 1);
     }
 
     #[dialog_common::test]

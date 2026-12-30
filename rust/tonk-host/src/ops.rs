@@ -42,7 +42,9 @@ use crate::host::HostState;
 use crate::http;
 use crate::registry::{Entry, EntryId};
 use crate::stream::Stream;
-use crate::url::{Carries, evaluate_url, fired_url, query_url, subscribe_url, transact_url};
+use crate::url::{
+    Carries, evaluate_url, fired_url, move_alone_url, query_url, subscribe_url, transact_url,
+};
 use std::rc::Weak;
 
 /// One installed listener — the closure is held so it stays
@@ -78,6 +80,9 @@ pub(crate) fn attach_all(
     }));
     listeners.push(install_listener(target, events::FIRE, {
         move |ev| handle_fire(&ev)
+    }));
+    listeners.push(install_listener(target, events::MOVE_ALONE, {
+        move |ev| handle_move_alone(&ev)
     }));
     listeners.push(install_listener(target, events::UNSUBSCRIBE, {
         move |ev| handle_unsubscribe(&ev, &state)
@@ -132,6 +137,9 @@ const UPGRADING_CONTROL: &str = "upgrading";
 /// answers. Delivered to the consumer's `notice` method.
 const WAITING_CONTROL: &str = "waits-for-connection";
 
+/// The same where this device has no proof yet that it may read the space.
+const REFUSED_CONTROL: &str = "waits-for-access";
+
 /// The control frame the worker sends when that move failed: the rows
 /// that follow are what the earlier release left. Delivered to the
 /// consumer's `error` method as an `upgrade` error, with the reason.
@@ -173,7 +181,7 @@ fn handle_control_frame(
         return true;
     }
     match control.name.as_str() {
-        name @ (UPGRADING_CONTROL | WAITING_CONTROL) => {
+        name @ (UPGRADING_CONTROL | WAITING_CONTROL | REFUSED_CONTROL) => {
             let payload = js_sys::Object::new();
             let _ = Reflect::set(&payload, &"control".into(), &name.into());
             invoke_method(consumer, "notice", &payload, None);
@@ -583,6 +591,27 @@ fn handle_fire(ev: &CustomEvent) {
         let _ = Reflect::set(&result, &"status".into(), &status.into());
         let _ = Reflect::set(&result, &"answer".into(), &answer);
         Ok(result.into())
+    });
+    let _ = Reflect::set(&detail, &"result".into(), &promise);
+}
+
+/// `tonk-move-alone` handler: the consumer's space is moved without its
+/// server. `detail.result` settles once it is.
+fn handle_move_alone(ev: &CustomEvent) {
+    claim_event(ev);
+    let Ok(detail) = ev.detail().dyn_into::<Object>() else {
+        return;
+    };
+    let (space, branch, profile) = match route_from(&detail, event_origin(ev).as_ref()) {
+        Ok(route) => route,
+        Err(error) => return install_rejected_promise(&detail, error),
+    };
+    let url = move_alone_url(space.as_deref(), branch.as_deref(), profile);
+    let promise = future_to_promise(async move {
+        let (status, _) = http::post_answered(&url, "")
+            .await
+            .map_err(|error| error_to_js(&error))?;
+        Ok(status.into())
     });
     let _ = Reflect::set(&detail, &"result".into(), &promise);
 }

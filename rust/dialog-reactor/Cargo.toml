@@ -56,10 +56,11 @@ wasm-bindgen-test = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 dialog-peer = { workspace = true, features = ["helpers"] }
-dialog-remote-ucan = { workspace = true }
+dialog-remote-ucan = { workspace = true, features = ["helpers"] }
 dialog-varsig = { workspace = true }
 ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "net"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [

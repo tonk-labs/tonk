@@ -1650,7 +1650,7 @@ async fn it_moves_a_space_of_an_earlier_release_when_it_is_opened() -> anyhow::R
     let head = moved.handle().revision();
     assert_eq!(test.site.branch().await?.handle().revision(), head);
     let rows = test
-        .eval_inline("(select ?name (id:x :repo/name ?name))")
+        .eval_inline("(select (?space :repo/name ?name))")
         .await?;
     assert!(rows.stdout.contains("Kept"), "{}", rows.stdout);
     Ok(())

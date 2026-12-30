@@ -175,6 +175,12 @@ const UPGRADING_FRAME: &[u8] = br#"{"control":"upgrading"}"#;
 /// rows follow then.
 const WAITING_FRAME: &[u8] = br#"{"control":"waits-for-connection"}"#;
 
+/// The same where the server was reached, or need not be asked, and there is
+/// no proof that this device may read the space: the person may have to sign
+/// in, or the proof has still to come. The page offers to move without it
+/// ([`move_alone`]).
+const REFUSED_FRAME: &[u8] = br#"{"control":"waits-for-access"}"#;
+
 /// How long after a try that did not reach the server the next one is made:
 /// the first time, and at most. Each doubles the one before.
 const RETRY_FIRST: web_time::Duration = web_time::Duration::from_secs(2);
@@ -233,7 +239,7 @@ async fn move_when_reached(
     target: &QueryTarget,
     page: &tokio::sync::mpsc::UnboundedSender<Bytes>,
 ) -> Result<(), ReactorError> {
-    let mut told = false;
+    let mut told: Option<&'static [u8]> = None;
     let mut pause = RETRY_FIRST;
     loop {
         let opened = {
@@ -246,8 +252,9 @@ async fn move_when_reached(
             Err(error) if is_absence(&error) => return Ok(()),
             Err(error) => return Err(error),
         };
-        if branch.migration_failed() && !told {
-            told = page.send(Bytes::from_static(WAITING_FRAME)).is_ok();
+        if branch.migration_failed() && told.is_none() {
+            told = Some(WAITING_FRAME);
+            let _ = page.send(Bytes::from_static(WAITING_FRAME));
         }
         branch.hurry();
         let _trying = branch.trying().await;
@@ -256,11 +263,17 @@ async fn move_when_reached(
             branch.retry_migration();
             migrate_while_opening(&tonk, target.branch(&tonk)).await
         };
-        let Err(ReactorError::Waits { .. }) = moved else {
+        let Err(ReactorError::Waits { refused, .. }) = moved else {
             return moved;
         };
-        if !told {
-            told = page.send(Bytes::from_static(WAITING_FRAME)).is_ok();
+        let says = if refused {
+            REFUSED_FRAME
+        } else {
+            WAITING_FRAME
+        };
+        if told != Some(says) {
+            told = Some(says);
+            let _ = page.send(Bytes::from_static(says));
         }
         tokio::select! {
             _ = crate::sleep(pause) => {}
@@ -269,6 +282,23 @@ async fn move_when_reached(
         }
         pause = (pause * 2).min(RETRY_LAST);
     }
+}
+
+/// `POST /api/repository/{repo}/branch/{branch}/move-alone`: a person chose
+/// to have the branch moved without its server, which has no proof for this
+/// device. The streams that wait for the move go on with it.
+#[wasm_compat]
+pub(crate) async fn move_alone(
+    State(state): State<AppState>,
+    Path((repo, branch)): Path<(String, String)>,
+) -> Result<StatusCode, TonkWorkerError> {
+    let tonk = state.read().await;
+    let branch = tonk.reactor.repository(&repo).branch(&branch);
+    let session = branch.acquire(&tonk.operator).await;
+    session.map_err(reactor_to_error)?.state.move_alone();
+    let moved = branch.migrate_once(&tonk.operator).await;
+    moved.map_err(reactor_to_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The stream a page gets when the branch it subscribes to cannot answer

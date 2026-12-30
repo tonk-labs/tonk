@@ -366,7 +366,13 @@ pub const UPGRADING_MESSAGE: &str =
 #[cfg(target_arch = "wasm32")]
 pub fn set_upgrading(host: &Element) {
     let icon = "arrows-rotate";
-    let _ = say(host, State::Upgrading, icon, UPGRADING_TITLE, UPGRADING_MESSAGE);
+    let _ = say(
+        host,
+        State::Upgrading,
+        icon,
+        UPGRADING_TITLE,
+        UPGRADING_MESSAGE,
+    );
 }
 
 /// What the built-in `waiting` notice says, when the embedder slots nothing
@@ -378,24 +384,44 @@ pub const WAITING_TITLE: &str = "This space has to connect once to finish an upd
 #[cfg(target_arch = "wasm32")]
 pub const WAITING_MESSAGE: &str = "Nothing is lost: everything in it is on this device, with the \
      changes you have not sent yet. It goes on by itself once you are connected.";
-/// What its button says.
+/// The same where this device has no proof yet that it may read the space.
+#[cfg(target_arch = "wasm32")]
+pub const WAITING_ACCESS: &str = "Nothing is lost: everything in it is on this device, with the \
+     changes you have not sent yet. This device has no access to the space's server yet. \
+     Signing in may be needed. You can also update without the server: what others changed \
+     meanwhile is added once there is access.";
+/// What the button says that tries the server again.
 #[cfg(target_arch = "wasm32")]
 pub const WAITING_RETRY: &str = "Try again";
+/// What the button says that goes on without the server.
+#[cfg(target_arch = "wasm32")]
+pub const WAITING_ALONE: &str = "Update without the server";
 
 /// Enter the quiet [`State::Waiting`]: the move needs the server first, and
-/// it can't be reached. Shows the embedder's `slot="waiting"` child when there
-/// is one, else a neutral callout whose button is returned.
+/// it can't be reached, or has no proof for this device where it `refused`.
+/// Shows the embedder's `slot="waiting"` child when there is one, else a
+/// neutral callout, which is returned.
 #[cfg(target_arch = "wasm32")]
-pub fn set_waiting(host: &Element) -> Option<Element> {
-    let callout = say(host, State::Waiting, "plug", WAITING_TITLE, WAITING_MESSAGE)?;
-    let document = window()?.document()?;
-    let button = document.create_element("button").ok()?;
-    let _ = button.set_attribute("type", "button");
-    button.set_text_content(Some(WAITING_RETRY));
-    let line = document.create_element("div").ok()?;
-    line.append_child(&button).ok()?;
-    callout.append_child(&line).ok()?;
-    Some(button)
+pub fn set_waiting(host: &Element, refused: bool) -> Option<Element> {
+    let (icon, message) = match refused {
+        true => ("lock", WAITING_ACCESS),
+        false => ("plug", WAITING_MESSAGE),
+    };
+    say(host, State::Waiting, icon, WAITING_TITLE, message)
+}
+
+/// Add a button to `callout` that says `label` and runs `pressed`.
+#[cfg(target_arch = "wasm32")]
+pub fn add_button(callout: &Element, label: &str, pressed: &js_sys::Function) {
+    let Some(document) = window().and_then(|window| window.document()) else {
+        return;
+    };
+    if let Ok(button) = document.create_element("button") {
+        let _ = button.set_attribute("type", "button");
+        button.set_text_content(Some(label));
+        let _ = button.add_event_listener_with_callback("click", pressed);
+        let _ = callout.append_child(&button);
+    }
 }
 
 /// Enter `state`, and say `title` and `message` in a neutral callout, which is

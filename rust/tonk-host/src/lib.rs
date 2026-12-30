@@ -54,6 +54,9 @@ pub mod events {
     pub const DRAW: &str = "tonk-draw";
     /// Send an event of a drawn view back to the worker that keeps it.
     pub const FIRE: &str = "tonk-fire";
+    /// Have the worker move the space without its server, which has no proof
+    /// for this device: a person's choice, never the page's.
+    pub const MOVE_ALONE: &str = "tonk-move-alone";
     /// An undefined custom element rendered and needs registering.
     ///
     /// Unlike the operations, this one is dispatched by the
@@ -65,7 +68,7 @@ pub mod events {
 
     /// Every operation's event name. Consumer crates install the
     /// depth annotator on this set.
-    pub const OPERATIONS: &[&str] = &[SUBSCRIBE, QUERY, CLAIM, EVALUATE, DRAW, FIRE];
+    pub const OPERATIONS: &[&str] = &[SUBSCRIBE, QUERY, CLAIM, EVALUATE, DRAW, FIRE, MOVE_ALONE];
 }
 
 // Wasm-only — the installed host, transport, and event-dispatch

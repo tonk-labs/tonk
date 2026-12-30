@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::pin::Pin;
 
 use async_trait::async_trait;
-use dialog_capability::access::{AuthorizeError, Recourse};
+use dialog_capability::access::AuthorizeError;
 use dialog_common::{ConditionalSend, ConditionalSync};
 use dialog_corpus::{Entity, Fact, Instruction, Relation, Selector, Value};
 use dialog_notation::Analyzer;
@@ -402,10 +402,11 @@ impl<'a> Shipped<'a> {
 /// nothing. A rule another device deleted, or an edit it made, is then here
 /// and not brought back or written over by a move made without it.
 ///
-/// A branch with no upstream has nobody to agree with. Nor has one whose
-/// server refuses this device for good: nothing it holds can reach another,
-/// and waiting would keep the space shut for ever. A server that doesn't
-/// answer is waited for ([`ReactorError::Waits`]).
+/// A branch with no upstream has nobody to agree with. Nor has one this
+/// device's access to was revoked: nothing it holds can reach another, and
+/// waiting would keep the space shut for ever. Everything else is waited for
+/// ([`ReactorError::Waits`]): a server that doesn't answer, and one that has
+/// no proof for this device, since the proof may still come.
 pub(crate) async fn catch_up<Env: MoveProvider>(
     branch: &Branch,
     download: Download,
@@ -426,27 +427,16 @@ pub(crate) async fn catch_up<Env: MoveProvider>(
 
 /// What a pull before a move that failed with `error` means for the move.
 pub(crate) fn waits(branch: &Branch, error: ReactorError) -> Result<(), ReactorError> {
-    if refused_for_good(&error) {
+    let refusal = crate::refusal::authorization_reason(&error);
+    if matches!(refusal, Some(AuthorizeError::Revoked { .. })) {
         dialog_common::log!(
-            "'{}' moves by itself: its server refuses this device ({error})",
+            "'{}' moves by itself: this device's access was revoked ({error})",
             branch.name()
         );
         return Ok(());
     }
     Err(ReactorError::Waits {
+        refused: refusal.is_some(),
         reason: error.to_string(),
     })
-}
-
-/// Whether the service said that this device has no access, and will have none
-/// by waiting.
-fn refused_for_good(error: &(dyn std::error::Error + 'static)) -> bool {
-    let Some(refusal) = crate::refusal::authorization_reason(error) else {
-        return false;
-    };
-    match refusal {
-        AuthorizeError::Revoked { .. } | AuthorizeError::UnprovenSubject { .. } => true,
-        AuthorizeError::Declined { recourse, .. } => matches!(recourse, Recourse::None),
-        _ => false,
-    }
 }

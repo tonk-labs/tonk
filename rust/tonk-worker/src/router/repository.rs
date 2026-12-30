@@ -4151,13 +4151,21 @@ async fn read_installed_seed_in(
     session: &crate::reactor::BranchSession,
     in_lineage: &str,
 ) -> Result<Option<InstalledSeed>, String> {
-    let mut seeds: Vec<InstalledSeed> = installed_seeds(tonk, session)
-        .await?
-        .into_iter()
-        .filter(|seed| lineage(&seed.source) == in_lineage)
-        .collect();
     // Legacy records come first in `installed_seeds`; keep the first.
+    let mut seeds = installs_in(tonk, session, in_lineage).await?;
     Ok((!seeds.is_empty()).then(|| seeds.remove(0)))
+}
+
+/// Every install in `in_lineage` that is recorded. There is more than one
+/// where two devices each made theirs before they synced.
+async fn installs_in(
+    tonk: &TonkState,
+    session: &crate::reactor::BranchSession,
+    in_lineage: &str,
+) -> Result<Vec<InstalledSeed>, String> {
+    let mut seeds = installed_seeds(tonk, session).await?;
+    seeds.retain(|seed| lineage(&seed.source) == in_lineage);
+    Ok(seeds)
 }
 
 /// The retractions that withdraw every install record standing on the
@@ -4764,10 +4772,23 @@ async fn install_seed(
     library: String,
 ) -> Result<bool, RepositoryError> {
     let shipped = library::version(&library);
-    if current.seed.to_string() == shipped {
+    let in_lineage = lineage(&current.source).to_owned();
+    let source = current.source;
+    // Every install the space runs, unless the shipped one is all there is.
+    // An offline device can have installed one beside another's, and what an
+    // upgrade withdraws the record of it has to take back too.
+    let behind = || async {
+        let installs = installs_in(tonk, session, &in_lineage).await;
+        let installs =
+            installs.map_err(|e| RepositoryError::Internal(format!("read seed record: {e}")))?;
+        let behind = installs.iter().find(|at| at.seed.to_string() != shipped);
+        let prior = behind.map(|at| at.seed.to_string());
+        Ok::<_, RepositoryError>(prior.map(|prior| (prior, installs)))
+    };
+    if behind().await?.is_none() {
         return Ok(false);
     }
-    let install = install_claims_for(tonk, &current.source, &library).await?;
+    let install = install_claims_for(tonk, &source, &library).await?;
     let subject = space_entity(key)?;
 
     // The writer lock the evaluate path takes, so another committer lines up
@@ -4778,22 +4799,13 @@ async fn install_seed(
     // Read the record again under the lock: an upgrade that held it first
     // may have moved the space already, and uninstalling from the record
     // read before would revert an install the space no longer runs.
-    let in_lineage = lineage(&current.source).to_owned();
-    let Some(mut current) = read_installed_seed_in(tonk, session, &in_lineage)
-        .await
-        .map_err(|e| RepositoryError::Internal(format!("read seed record: {e}")))?
-    else {
+    let Some((mut prior, mut installs)) = behind().await? else {
         return Ok(false);
     };
-    if current.seed.to_string() == shipped {
-        return Ok(false);
-    }
     let mut attempt = 0;
     loop {
-        let uninstall = uninstall_claims(tonk, session, &current, &subject).await?;
+        let uninstall = uninstall_claims(tonk, session, &installs, &in_lineage, &subject).await?;
         let beside = given_way(tonk, session, &install).await?;
-        let prior = current.seed.to_string();
-        let source = current.source.clone();
         let record = |installed: &dialog_corpus::history::Version| {
             installs::record(&shipped, &source, &prior, installed)
         };
@@ -4808,12 +4820,9 @@ async fn install_seed(
             }
             Err(error) => {
                 retry_after_race(tonk, key, session, &mut attempt, error).await?;
-                match read_installed_seed_in(tonk, session, &in_lineage)
-                    .await
-                    .map_err(|e| RepositoryError::Internal(format!("read seed record: {e}")))?
-                {
-                    Some(fresh) if fresh.seed.to_string() != shipped => current = fresh,
-                    _ => return Ok(false),
+                match behind().await? {
+                    Some(fresh) => (prior, installs) = fresh,
+                    None => return Ok(false),
                 }
             }
         }
@@ -5031,15 +5040,18 @@ fn with_library<Line: dialog_repository::Line>(
 async fn uninstall_claims(
     tonk: &TonkState,
     session: &crate::reactor::BranchSession,
-    current: &InstalledSeed,
+    installs: &[InstalledSeed],
+    in_lineage: &str,
     subject: &dialog_corpus::Entity,
 ) -> Result<Vec<super::claim::RawClaim>, RepositoryError> {
-    let versions = if current.complete {
-        vec![current.version.clone()]
-    } else {
-        recorded_install_versions(tonk, session, &current.source).await?
-    };
-    let in_lineage = lineage(&current.source).to_owned();
+    let mut versions = Vec::new();
+    for install in installs {
+        if install.complete {
+            versions.push(install.version.clone());
+        } else {
+            versions.extend(recorded_install_versions(tonk, session, &install.source).await?);
+        }
+    }
     // What the other installed libraries declare, which this one leaves.
     // Read from their documents, not their install histories: an install
     // commit records only what it changed, so a component installed after
@@ -5066,14 +5078,14 @@ async fn uninstall_claims(
             }
         }
     }
-    if !current.complete {
+    if installs.iter().any(|install| !install.complete) {
         for claim in live_claims(tonk, session, &LEGACY_ROUTES).await? {
             if seen.insert(claim_identity(&claim)) {
                 claims.push(claim);
             }
         }
     }
-    claims.extend(live_install_records_in(tonk, session, &in_lineage).await?);
+    claims.extend(live_install_records_in(tonk, session, in_lineage).await?);
     Ok(claims)
 }
 

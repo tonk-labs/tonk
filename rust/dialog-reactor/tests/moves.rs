@@ -12,17 +12,20 @@ use std::{fs, io};
 
 use anyhow::{Context as _, Result};
 use dialog_capability::Subject;
+use dialog_capability::access::AuthorizeError;
 use dialog_corpus::{Cardinality, Fact, Relation, Selector, Statement, Update, Value};
 use dialog_effects::storage::{Directory, Location};
 use dialog_peer::helpers::{test_grant, test_state, test_system};
 use dialog_peer::{OpenCredential, Peer, Session};
 use dialog_reactor::{Reactor, ReactorError, RepositoryState, installs};
 use dialog_remote_ucan::UcanAddress;
+use dialog_remote_ucan::helpers::UcanServer;
 use dialog_repository::{Branch, Repository, RepositoryExt as _, SiteAddress};
 use dialog_storage::provider::storage::{CredentialStore, NativeSpace, Storage};
 use dialog_varsig::Principal as _;
 use futures_util::TryStreamExt as _;
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tonk_library::Bundled;
 
 const GARDEN: &[u8] = include_bytes!("../../tonk-migration/tests/stores/garden.json.zst");
@@ -123,6 +126,27 @@ impl Garden {
             .write()
             .insert("garden".to_owned(), Arc::new(state));
         Ok(reactor)
+    }
+
+    /// A session that has no proof for any space, as before its person signs
+    /// in.
+    async fn unproven(&self) -> Result<Peer<NativeSpace, Session>> {
+        Ok(self
+            .peer
+            .session(b"unproven")
+            .space(self.peer.state())
+            .await?)
+    }
+
+    /// Have the branch `name` synced with `main` of a service at `endpoint`.
+    async fn serve(&self, name: &str, endpoint: &str) -> Result<Branch> {
+        let main = self.branch(name).await?;
+        let address = SiteAddress::Ucan(UcanAddress::new(endpoint));
+        let subject = self.peer.did();
+        let replica = tonk_account::peer::connect(address, subject, &self.session).await?;
+        let upstream = replica.branch("main").open().perform(&self.session).await?;
+        main.set_upstream(upstream).perform(&self.session).await?;
+        Ok(main)
     }
 
     async fn branch(&self, name: &str) -> Result<Branch> {
@@ -304,23 +328,14 @@ async fn it_pulls_before_it_moves() -> Result<()> {
 #[tokio::test]
 async fn it_writes_nothing_while_its_server_is_out_of_reach() -> Result<()> {
     let garden = Garden::open().await?;
-    let main = garden.branch("main").await?;
-    let address = SiteAddress::Ucan(UcanAddress::new("http://127.0.0.1:9"));
-    let subject = garden.peer.did();
-    let replica = tonk_account::peer::connect(address, subject, &garden.session).await?;
-    let upstream = replica
-        .branch("main")
-        .open()
-        .perform(&garden.session)
-        .await?;
-    main.set_upstream(upstream).perform(&garden.session).await?;
+    garden.serve("main", "http://127.0.0.1:9").await?;
     let stored = garden.stored()?;
 
     let reactor = garden.reactor().await?;
     let opened = || reactor.repository("garden").branch("main");
     let refused = opened().migrate_once(&garden.session).await;
     assert!(
-        matches!(refused, Err(ReactorError::Waits { .. })),
+        matches!(refused, Err(ReactorError::Waits { refused: false, .. })),
         "{refused:?}"
     );
     let saved = opened()
@@ -344,5 +359,102 @@ async fn it_writes_nothing_while_its_server_is_out_of_reach() -> Result<()> {
 
     let branch = garden.branch("main").await?;
     assert!(!garden.facts(&branch, "xyz.pets.pet/name").await?.is_empty());
+    Ok(())
+}
+
+/// Without a proof for its space a device does not move it, as signing in may
+/// bring one. Once there is one the space is pulled first: here another device
+/// has moved it by then, and what it had more is there.
+#[tokio::test]
+async fn it_waits_for_a_proof_and_pulls_before_it_moves() -> Result<()> {
+    let garden = Garden::open().await?;
+    let before = garden.branch(BEFORE).await?.revision().context("a head")?;
+    let device = garden.branch("device").await?;
+    device
+        .reset(before.clone())
+        .perform(&garden.session)
+        .await?;
+
+    let server = UcanServer::start(1 << 24).await?;
+    let reactor = garden.reactor().await?;
+    let other = reactor.repository("garden").branch("main");
+    assert!(other.migrate_once(&garden.session).await?.is_some());
+    let other = garden.serve("main", &server.endpoint).await?;
+    other.push().perform(&garden.session).await?;
+    let names = "xyz.pets.pet/name";
+    let late = garden.facts(&other, names).await?;
+    let device = garden.serve("device", &server.endpoint).await?;
+    assert_ne!(garden.facts(&device, names).await?, late);
+
+    let opened = || reactor.repository("garden").branch("device");
+    let unproven = garden.unproven().await?;
+    let refused = opened().migrate_once(&unproven).await;
+    assert!(
+        matches!(refused, Err(ReactorError::Waits { refused: true, .. })),
+        "{refused:?}"
+    );
+    assert_eq!(garden.branch("device").await?.revision(), Some(before));
+
+    let state = opened().acquire(&garden.session).await?.state;
+    state.retry_migration();
+    opened().migrate_once(&garden.session).await?;
+    let device = garden.branch("device").await?;
+    assert!(!device.needs_migration(&garden.session).await?);
+    assert_eq!(garden.facts(&device, names).await?, late);
+    Ok(())
+}
+
+/// A person may choose not to wait for a proof: the space moves with what is
+/// on the device, and only when they said so.
+#[tokio::test]
+async fn it_moves_without_its_server_when_a_person_says_so() -> Result<()> {
+    let garden = Garden::open().await?;
+    garden.serve("main", "http://127.0.0.1:9").await?;
+    let unproven = garden.unproven().await?;
+    let reactor = garden.reactor().await?;
+    let opened = || reactor.repository("garden").branch("main");
+    for _ in 0..2 {
+        opened().acquire(&unproven).await?.state.retry_migration();
+        let refused = opened().migrate_once(&unproven).await;
+        assert!(
+            matches!(refused, Err(ReactorError::Waits { refused: true, .. })),
+            "{refused:?}"
+        );
+    }
+    opened().acquire(&unproven).await?.state.move_alone();
+    assert!(opened().migrate_once(&unproven).await?.is_some());
+    Ok(())
+}
+
+/// A server that says this device's access was revoked has nothing to wait
+/// for: the space moves with what is on the device.
+#[tokio::test]
+async fn it_moves_by_itself_once_its_access_is_revoked() -> Result<()> {
+    let garden = Garden::open().await?;
+    let reason = AuthorizeError::Revoked {
+        subject: garden.peer.did(),
+        certificate: None,
+        revocation: None,
+    };
+    let body = serde_json::to_string(&reason)?;
+    let service = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", service.local_addr()?);
+    tokio::spawn(async move {
+        while let Ok((mut asked, _)) = service.accept().await {
+            let mut request = vec![0; 1 << 16];
+            let _ = asked.read(&mut request).await;
+            let length = body.len();
+            let answer = format!(
+                "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\n\
+                 content-length: {length}\r\nconnection: close\r\n\r\n{body}"
+            );
+            let _ = asked.write_all(answer.as_bytes()).await;
+        }
+    });
+    garden.serve("main", &endpoint).await?;
+
+    let reactor = garden.reactor().await?;
+    let opened = reactor.repository("garden").branch("main");
+    assert!(opened.migrate_once(&garden.session).await?.is_some());
     Ok(())
 }

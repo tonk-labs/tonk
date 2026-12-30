@@ -69,6 +69,11 @@ pub(crate) fn fired_url(space: Option<&str>, branch: Option<&str>, profile: bool
     endpoint(space, branch, profile, "view/fired")
 }
 
+/// Build the URL that has a branch moved without its server.
+pub(crate) fn move_alone_url(space: Option<&str>, branch: Option<&str>, profile: bool) -> String {
+    endpoint(space, branch, profile, "move-alone")
+}
+
 /// Build the `/transact` URL for `tonk-claim`.
 pub(crate) fn transact_url(space: Option<&str>, branch: Option<&str>, profile: bool) -> String {
     endpoint(space, branch, profile, "transact")

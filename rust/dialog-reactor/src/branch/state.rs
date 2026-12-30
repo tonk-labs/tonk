@@ -72,6 +72,8 @@ pub struct BranchState {
     /// when there is reason to think it can finish
     /// ([`Self::retry_migration`]).
     migration_failed: std::sync::atomic::AtomicBool,
+    /// Whether a person chose to have it moved without its server.
+    alone: std::sync::atomic::AtomicBool,
     /// Whether this branch was found to hold nothing of an earlier release
     /// beside its layout: asking reads every rule and definition, so the
     /// answer is kept until a pull brings something else.
@@ -118,6 +120,7 @@ impl BranchState {
             hurry: tokio::sync::Notify::new(),
             migration_claimed: std::sync::atomic::AtomicBool::new(false),
             migration_failed: std::sync::atomic::AtomicBool::new(false),
+            alone: std::sync::atomic::AtomicBool::new(false),
             current: std::sync::atomic::AtomicBool::new(false),
             migrating: std::sync::atomic::AtomicBool::new(false),
             holds: std::sync::atomic::AtomicUsize::new(0),
@@ -160,6 +163,21 @@ impl BranchState {
             self.migration_claimed
                 .store(false, std::sync::atomic::Ordering::Release);
         }
+    }
+
+    /// Have the next try move the branch without its server, as a person may
+    /// choose where that has no proof for this device
+    /// ([`ReactorError::Waits`](crate::ReactorError::Waits)). What the server
+    /// holds is joined after it, once there is access.
+    pub fn move_alone(&self) {
+        self.alone.store(true, std::sync::atomic::Ordering::Release);
+        self.retry_migration();
+        self.hurry();
+    }
+
+    /// Whether the branch is to move without its server.
+    pub(crate) fn moves_alone(&self) -> bool {
+        self.alone.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Whether the move failed the last time it was tried.

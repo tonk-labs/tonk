@@ -54,6 +54,9 @@ pub enum ReactorError {
     Waits {
         /// Why the server was not reached.
         reason: String,
+        /// Whether it is this device's access that is missing, for now: the
+        /// person may have to sign in, or the proof has still to come.
+        refused: bool,
     },
     /// Moving what an earlier release stored to this release's shape
     /// failed.

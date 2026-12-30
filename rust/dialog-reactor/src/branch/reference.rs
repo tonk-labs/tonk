@@ -245,7 +245,7 @@ impl<'a> BranchReference<'a> {
         Env: LoadProvider + BranchOpenProvider + MoveProvider + SettleProvider,
     {
         let branch = &state.branch;
-        if tonk_account::peer::upstream(branch).is_some() {
+        if tonk_account::peer::upstream(branch).is_some() && !state.moves_alone() {
             match self.pull(Download::QueriedRanges).perform(env).await {
                 Ok(_) => {}
                 Err(error) => moving::waits(branch, error)?,

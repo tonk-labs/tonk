@@ -183,6 +183,14 @@ pub async fn fire(consumer: &Element, event: &JsValue) -> Result<(u16, JsValue),
     Ok((status, field("answer")))
 }
 
+/// Have the space `consumer` shows moved without its server, as the person
+/// chose. The streams that wait for the move go on with it.
+pub async fn move_alone(consumer: &Element) -> Result<(), ErrorDetail> {
+    let promise = dispatch_one_shot(consumer, events::MOVE_ALONE, &Object::new())?;
+    let moved = JsFuture::from(promise).await;
+    moved.map(|_| ()).map_err(|e| js_to_error(&e))
+}
+
 /// Have `view`, `{model, view, entity, wire}`, drawn for `consumer`, retrying
 /// as [`subscribe_claimed`] does. Frames arrive via
 /// `consumer.draw(frame, { reconnect })`, and `error` and `notice` as for any
