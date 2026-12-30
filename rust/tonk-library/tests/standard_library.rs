@@ -1902,8 +1902,8 @@ fn it_draws_a_devices_request_as_the_connect_a_device_task() {
     assert!(pane.contains("<dt>your account</dt>"));
     // the account reads by its name (the mock's "Alex"), the email only
     // while no name row has arrived
-    assert!(pane.contains("<dd data-link-account-cell>{cell}</dd>"));
-    assert!(view(&PROFILE, ":hub-account/cell").contains("data-account-name"));
+    assert!(pane.contains("<dd data-link-account-cell>{named}{emailed}</dd>"));
+    assert!(view(&PROFILE, ":account-name-view/directory").contains("data-account-name"));
     // the connected step names the device it connected
     assert!(pane.contains(
         "<span data-link-connected-name>The device</span> can now use your account. You can close this page."
