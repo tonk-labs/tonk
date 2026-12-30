@@ -9,7 +9,7 @@
 
 use dialog_capability::Subject;
 use dialog_effects::Use;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use ::axum::{
     Json,
@@ -5289,6 +5289,12 @@ pub(super) async fn fetch_library_bytes(url: &str) -> Result<Vec<u8>, TonkWorker
             response.status()
         )));
     }
+    let kind = response.headers().get("content-type").ok().flatten();
+    if super::library::is_missing(url, kind.as_deref()) {
+        return Err(TonkWorkerError::NotFound(format!(
+            "the library has no {url}"
+        )));
+    }
     let buffer = JsFuture::from(
         response
             .array_buffer()
@@ -6533,31 +6539,81 @@ pub(crate) async fn retract_local_profile_library(
     Ok(retracted)
 }
 
-/// What installing `library`, the profile's, writes.
-/// The branch documents are read off. Nothing is ever published on it.
+/// The branch a document is read off that says all it needs itself. Nothing is
+/// ever published on it.
 const UNPUBLISHED: &str = "tonk-library-unpublished";
+
+/// The branch `name` of the profile's repository, which no other device sees.
+async fn scratch(
+    tonk: &TonkState,
+    name: &str,
+) -> Result<dialog_repository::Branch, RepositoryError> {
+    let failed = |error: &dyn std::fmt::Display| RepositoryError::Internal(error.to_string());
+    let profile = tonk.reactor.profile_repository();
+    let profile = profile.acquire(&tonk.operator).await;
+    let profile = profile.map_err(|error| failed(&error))?.repository();
+    let branch = profile.branch(name).open().perform(&tonk.operator).await;
+    branch.map_err(|error| failed(&error))
+}
 
 /// What `text` says on its own, whatever any branch holds: what is on a
 /// branch already is not written again, so an install read off that branch
 /// would lack it, and the upgrade that takes the install back would leave
 /// it behind.
 pub(super) async fn says(tonk: &TonkState, text: &str) -> Result<Says, RepositoryError> {
+    says_over(tonk, &scratch(tonk, UNPUBLISHED).await?, text).await
+}
+
+/// What `text` says beside what `branch` says already.
+async fn says_over(
+    tonk: &TonkState,
+    branch: &dialog_repository::Branch,
+    text: &str,
+) -> Result<Says, RepositoryError> {
     let failed = |error: &dyn std::fmt::Display| RepositoryError::Internal(error.to_string());
     let started = web_time::Instant::now();
-    let profile = tonk.reactor.profile_repository();
-    let profile = profile.acquire(&tonk.operator).await;
-    let profile = profile.map_err(|error| failed(&error))?.repository();
-    let empty = profile.branch(UNPUBLISHED).open().perform(&tonk.operator);
-    let empty = empty.await.map_err(|error| failed(&error))?;
-    let document = Document::check(&empty, text, &tonk.operator).await;
+    let document = Document::check(branch, text, &tonk.operator).await;
     let document = document.map_err(|error| failed(&error))?;
-    let says = document.says(&empty, &tonk.operator).await;
+    let says = document.says(branch, &tonk.operator).await;
     log!(
         "library: read {} bytes of notation in {}ms",
         text.len(),
         started.elapsed().as_millis()
     );
     says.map_err(|error| failed(&error))
+}
+
+/// A branch that holds the library every space starts from, as this worker
+/// ships it, and nothing else. It is written once for each version.
+async fn space_library(tonk: &TonkState) -> Result<dialog_repository::Branch, RepositoryError> {
+    let library = shipped(library::SPACE).await?;
+    let name = format!(
+        "tonk-library-{}",
+        library::version(&library).trim_start_matches("seed:")
+    );
+    let branch = scratch(tonk, &name).await?;
+    if branch.revision().is_some() {
+        return Ok(branch);
+    }
+    let says = says(tonk, &library).await?;
+    let written = branch
+        .transaction()
+        .assert(Stored(says.facts))
+        .commit()
+        .publish()
+        .perform(&tonk.operator)
+        .await;
+    match written {
+        Ok(_) => Ok(branch),
+        // Two components are installed at once, and the other wrote it.
+        Err(error) => {
+            let branch = scratch(tonk, &name).await?;
+            let there = branch.revision().is_some();
+            there
+                .then_some(branch)
+                .ok_or_else(|| RepositoryError::Internal(error.to_string()))
+        }
+    }
 }
 
 /// What installing `library`, fetched from `source`, writes. A component is
@@ -6571,19 +6627,7 @@ async fn install_claims_for(
     if !library::is_component_url(source) {
         return says(tonk, library).await;
     }
-    let space = shipped(library::SPACE).await?;
-    let held = says(tonk, &space).await?;
-    let mut both = says(tonk, &format!("{space}\n{library}")).await?;
-    let known: HashSet<_> = held
-        .facts
-        .into_iter()
-        .map(|fact| claim_identity(&claimed(fact)))
-        .collect();
-    both.facts
-        .retain(|fact| !known.contains(&claim_identity(&claimed(fact.clone()))));
-    both.commands
-        .retain(|command| !held.commands.contains(command));
-    Ok(both)
+    says_over(tonk, &space_library(tonk).await?, library).await
 }
 
 /// Read every complete installation whose provenance is the exact shipped

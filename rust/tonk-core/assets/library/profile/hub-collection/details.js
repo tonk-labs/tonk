@@ -14,5 +14,8 @@
     }
     const open = self._open === row.dataset.spaceSubject;
     if (open !== row.hasAttribute('data-open')) self.fold(row, open);
+    // A row drawn again, as after a rename, has its button as the view writes
+    // it, which is closed.
+    else self.say(row, open);
   }
 }

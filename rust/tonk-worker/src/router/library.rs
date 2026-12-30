@@ -121,6 +121,25 @@ async fn read(uri: &Url) -> Result<Vec<u8>, String> {
     tonk_library::Bundled.load(uri).await
 }
 
+/// Whether what was served as the library's file at `url`, of the type `kind`,
+/// is the app's page: a deployment answers so for a file it does not have,
+/// with a success.
+#[cfg(any(
+    test,
+    all(
+        target_arch = "wasm32",
+        target_os = "unknown",
+        not(feature = "hosted-writer")
+    )
+))]
+pub(super) fn is_missing(url: &str, kind: Option<&str>) -> bool {
+    let page = kind.is_some_and(|kind| {
+        let kind = kind.split(';').next().unwrap_or_default();
+        kind.trim().eq_ignore_ascii_case("text/html")
+    });
+    page && !url.ends_with(".html")
+}
+
 /// Whether `uri` is inside the directory `root`: same origin, a path
 /// under the root's, and no query. `Url` has already normalized `..`
 /// segments away, so a prefix test cannot be walked out of.
@@ -279,6 +298,18 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// A file the deployment does not have comes as the app's page.
+    #[dialog_common::test]
+    fn it_takes_no_page_for_a_library_file() {
+        let page = Some("text/html; charset=utf-8");
+        assert!(is_missing("/library/issue.clj", page));
+        assert!(is_missing("/library/tasks/render.js", Some("Text/HTML")));
+        assert!(!is_missing("/library/version-control/console.html", page));
+        for kind in [None, Some("application/octet-stream"), Some("text/plain")] {
+            assert!(!is_missing("/library/issue.clj", kind), "{kind:?}");
+        }
     }
 
     #[dialog_common::test]

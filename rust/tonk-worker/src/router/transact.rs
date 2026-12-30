@@ -209,10 +209,14 @@ async fn send(
         };
         match session {
             Some(session) => {
-                let concepts = tonk_document::names::concepts(session.state.stack(), env).await;
-                let concepts =
-                    concepts.map_err(|error| TonkWorkerError::Internal(error.to_string()))?;
-                let document = tonk_document::invoke::document(&concepts, &invocation);
+                // Only the one it names: a page sends several as it opens, and
+                // a space holds hundreds of concepts.
+                let name = tonk_document::invoke::name(&invocation)
+                    .map_err(|error| TonkWorkerError::Router(error.to_string()))?;
+                let declared = tonk_document::names::named(session.state.stack(), name, env).await;
+                let declared =
+                    declared.map_err(|error| TonkWorkerError::Internal(error.to_string()))?;
+                let document = tonk_document::invoke::document(&declared, &invocation);
                 Some(document.map_err(|error| TonkWorkerError::Router(error.to_string()))?)
             }
             None => None,

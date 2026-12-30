@@ -93,6 +93,21 @@ pub async fn concepts<S: Read<E>, E: Reader>(
     Ok(names)
 }
 
+/// The concepts `store` holds under the short name `name`, `todo/title`, as
+/// [`concepts`] has them, without reading any other.
+pub async fn named<S: Read<E>, E: Reader>(
+    store: &S,
+    name: &str,
+    env: &E,
+) -> Result<Vec<Claim>, EvaluationError> {
+    let Ok(of) = format!("{name}:").parse::<Entity>() else {
+        return Ok(Vec::new());
+    };
+    let held = facts(store, CONCEPT, of, env).await?;
+    let held = held.iter().filter_map(|value| read(&written(name, value)?));
+    Ok(held.collect())
+}
+
 /// Whether `store` holds a concept of `relation`, `app.todo/title`, whatever
 /// it is called there.
 pub async fn declares<S: Read<E>, E: Reader>(
@@ -110,8 +125,9 @@ pub async fn declares<S: Read<E>, E: Reader>(
 /// A link that a person kept says a short name, `table`, `crm/person`, and may
 /// be older than the relations: first what a space of 0.5 called so is meant
 /// ([`moved`]), then what the space itself calls so now, then what `library`
-/// says is tonk's own. A relation is answered as it is, and so is a name that
-/// is two things in the space.
+/// says is tonk's own. `tonk:table` is what 0.5 called tonk's own `table`, and
+/// never what the space calls so. A relation is answered as it is, and so is a
+/// name that is two things in the space.
 pub async fn linked<S: Read<E>, E: Reader>(
     store: &S,
     library: impl Fn(&str) -> bool,
@@ -124,6 +140,13 @@ pub async fn linked<S: Read<E>, E: Reader>(
     }
     if let Some(moved) = moved(store, name, env).await? {
         return Ok(moved);
+    }
+    if let Some(name) = name.strip_prefix("tonk:") {
+        // Said even where it is not there yet, as in `called`.
+        return Ok(match name.rsplit_once('/') {
+            Some((at, name)) => format!("xyz.tonk.{}/{name}", at.replace('/', ".")),
+            None => format!("xyz.tonk/{name}"),
+        });
     }
     Ok(called(&concepts(store, env).await?, library, name))
 }

@@ -48,12 +48,6 @@ impl Document {
         lines.collect::<Vec<_>>().join("\n")
     }
 
-    /// The first line about `field`.
-    pub fn line_of(&self, field: &str) -> Option<usize> {
-        let mut lines = self.lines.iter();
-        lines.position(|line| line.field.as_deref() == Some(field))
-    }
-
     /// Each line cut where its colour changes. A text may run over several.
     pub fn spans(&self) -> Vec<Vec<(Decoration, String)>> {
         let text = self.text();
@@ -419,8 +413,6 @@ mod tests {
                 (Some("title"), Some("app.card/title")),
             ]
         );
-        assert_eq!(document.line_of("title"), Some(2));
-        assert_eq!(document.line_of("size"), None);
     }
 
     #[dialog_common::test]

@@ -46,6 +46,7 @@ use crate::stream::Stream;
 use crate::url::{
     Carries, evaluate_url, fired_url, move_url, query_url, subscribe_url, transact_url,
 };
+use crate::will;
 use std::rc::Weak;
 
 /// One installed listener — the closure is held so it stays
@@ -84,6 +85,9 @@ pub(crate) fn attach_all(
     }));
     listeners.push(install_listener(target, events::MOVE, {
         move |ev| handle_move(&ev)
+    }));
+    listeners.push(install_listener(target, events::LEAVE, {
+        move |ev| handle_leave(&ev)
     }));
     listeners.push(install_listener(target, events::UNSUBSCRIBE, {
         move |ev| handle_unsubscribe(&ev, &state)
@@ -578,7 +582,6 @@ fn handle_fire(ev: &CustomEvent) {
     };
     let url = fired_url(space.as_deref(), branch.as_deref(), profile);
     let event = Reflect::get(&detail, &"event".into()).unwrap_or(JsValue::UNDEFINED);
-    let leaving = event.is_object() && get_bool(event.unchecked_ref(), "leaving");
     let event = Some(event)
         .filter(|event| event.is_object())
         .and_then(|event| js_sys::JSON::stringify(&event).ok())
@@ -588,7 +591,7 @@ fn handle_fire(ev: &CustomEvent) {
         return install_rejected_promise(&detail, error);
     };
     let promise = future_to_promise(async move {
-        let (status, text) = http::post_answered(&url, &event, leaving)
+        let (status, text) = http::post_answered(&url, &event)
             .await
             .map_err(|error| error_to_js(&error))?;
         let result = Object::new();
@@ -633,6 +636,30 @@ fn handle_move(ev: &CustomEvent) {
         Err(error_to_js(&error))
     });
     let _ = Reflect::set(&detail, &"result".into(), &promise);
+}
+
+/// `tonk-leave` handler: what `detail.events` would post is left with
+/// [`will`].
+fn handle_leave(ev: &CustomEvent) {
+    claim_event(ev);
+    let Ok(detail) = ev.detail().dyn_into::<Object>() else {
+        return;
+    };
+    let Ok((space, branch, profile)) = route_from(&detail, event_origin(ev).as_ref()) else {
+        return;
+    };
+    let Some(key) = get_string(&detail, "key") else {
+        return;
+    };
+    let url = fired_url(space.as_deref(), branch.as_deref(), profile);
+    let events = Reflect::get(&detail, &"events".into()).unwrap_or(JsValue::UNDEFINED);
+    let events = js_sys::Array::from(&events)
+        .into_iter()
+        .filter_map(|event| {
+            let event = js_sys::JSON::stringify(&event).ok()?.as_string()?;
+            Some(http::to_post(&url, event))
+        });
+    will::leave(&key, events.collect());
 }
 
 /// `tonk-subscribe` handler, and that of `tonk-draw`, which differs in

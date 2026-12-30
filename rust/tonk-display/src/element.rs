@@ -10,7 +10,7 @@
 //! element's attributes. That applier never writes the `<tonk-view>`, and this
 //! one nothing beside it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use custom_elements::CustomElement;
@@ -26,7 +26,7 @@ use web_sys::{CustomEvent, CustomEventInit, Element, HtmlElement, window};
 
 use crate::drawing::{self, Events, Page, Place};
 use crate::notation_format;
-use crate::state::{self, State};
+use crate::state::{self, Facts, State};
 
 /// Set on the element once a view was asked for and answered: its handlers
 /// are there. `<page-mount>` and the account's pages of the library wait for
@@ -64,40 +64,24 @@ struct Inner {
     /// What the view's handlers send.
     events: Option<Events>,
     depth_annotator: Option<tonk_host::DepthAnnotator>,
-    /// Hears that the page goes.
-    leaves: Option<Leaves>,
     /// The display keeps what it shows, inert, until its new entity answers.
     holding: bool,
+    /// Why the view draws nothing, where the worker said it.
+    undrawn: Option<Facts>,
+    /// Whether events that wait are left to be sent should the page go, and
+    /// what they are left by.
+    left: bool,
+    key: String,
 }
 
 type Shared = Rc<RefCell<Inner>>;
 
-/// Tells a display that its page goes, for as long as it is held.
-struct Leaves(Closure<dyn FnMut()>);
-
-impl Leaves {
-    fn new(host: &Element, state: &Shared) -> Leaves {
-        let (host, state) = (host.clone(), Rc::downgrade(state));
-        let leaves = Leaves(Closure::new(move || {
-            if let Some(state) = state.upgrade() {
-                leave(&host, &state, None);
-            }
-        }));
-        if let Some(window) = window() {
-            let heard = leaves.0.as_ref().unchecked_ref();
-            let _ = window.add_event_listener_with_callback("pagehide", heard);
-        }
-        leaves
+/// What a display leaves its events by, which no other of the page has.
+fn key() -> String {
+    thread_local! {
+        static DISPLAYS: Cell<u64> = const { Cell::new(0) };
     }
-}
-
-impl Drop for Leaves {
-    fn drop(&mut self) {
-        if let Some(window) = window() {
-            let heard = self.0.as_ref().unchecked_ref();
-            let _ = window.remove_event_listener_with_callback("pagehide", heard);
-        }
-    }
+    DISPLAYS.replace(DISPLAYS.get() + 1).to_string()
 }
 
 /// What the element asks for, by its attributes.
@@ -167,8 +151,11 @@ enum Frame {
         from: usize,
         ops: Array,
     },
-    /// The branch doesn't declare the concept, or the view, yet.
-    Absent(String),
+    /// The branch doesn't declare the concept, or the view, yet; with what the
+    /// concept says of the entity.
+    Absent(String, Option<Facts>),
+    /// Why the view of the entity draws nothing.
+    Undrawn(Facts),
     /// The view is there and can't be drawn, for these reasons.
     Refused(Vec<String>),
 }
@@ -187,7 +174,12 @@ impl Frame {
             });
         }
         if let Some(absent) = field("absent") {
-            return Some(Frame::Absent(absent.as_string()?));
+            let facts = field("facts").and_then(|facts| serde_wasm_bindgen::from_value(facts).ok());
+            return Some(Frame::Absent(absent.as_string()?, facts));
+        }
+        if let Some(undrawn) = field("undrawn") {
+            let facts = serde_wasm_bindgen::from_value(undrawn).ok()?;
+            return Some(Frame::Undrawn(facts));
         }
         let said: Array = field("refused")?.dyn_into().ok()?;
         let message = |said: JsValue| {
@@ -227,8 +219,10 @@ impl CustomElement for TonkDisplay {
             events: None,
             // Whatever a consumer inside this one asks is one level deeper.
             depth_annotator: Some(install_depth_annotator(&host)),
-            leaves: None,
             holding: false,
+            undrawn: None,
+            left: false,
+            key: key(),
         }));
         let acted = {
             let host = host.clone();
@@ -246,8 +240,6 @@ impl CustomElement for TonkDisplay {
             }
         });
         state.borrow_mut().events = Some(events);
-        let leaves = Leaves::new(&host, &state);
-        state.borrow_mut().leaves = Some(leaves);
         install_methods(&host, &state);
         *self.inner.borrow_mut() = Some(state.clone());
         ask(&host, &state);
@@ -263,7 +255,6 @@ impl CustomElement for TonkDisplay {
         let events = {
             let mut inner = state.borrow_mut();
             inner.disposed = true;
-            inner.leaves.take();
             inner.depth_annotator.take();
             // The element may come back, and draws anew then.
             if let Some(page) = inner.page.take() {
@@ -407,13 +398,19 @@ fn on_draw(host: &Element, state: &Shared, frame: JsValue, opts: JsValue) {
                 ask(host, state);
             }
         }
-        Frame::Absent(what) => {
+        Frame::Undrawn(facts) => {
+            state.borrow_mut().undrawn = Some(facts);
+            settled(host, state);
+        }
+        Frame::Absent(what, facts) => {
             clear(host, state, names::DISPLAY_REMOVED_VIEW_ABSENT);
             let _ = host.set_attribute(BOUND, "");
             let Ok(shown) = Shown::of(host) else { return };
             if what == "model" {
                 let missing = notation_format::missing_concept(&shown.model);
                 state::set_absence(host, State::NoModel, "Model not found", &missing);
+            } else if let Some(facts) = facts {
+                state::set_default_view(host, &facts);
             } else {
                 fall_back(host, state);
             }
@@ -562,10 +559,15 @@ fn settled(host: &Element, state: &Shared) {
     let entity = host
         .get_attribute("entity")
         .filter(|entity| !entity.is_empty());
-    match (empty, entity) {
-        (false, _) => state::set(host, State::Ready),
-        (true, None) => state::set(host, State::Empty),
-        (true, Some(entity)) => {
+    if !empty {
+        state.borrow_mut().undrawn = None;
+    }
+    let undrawn = state.borrow().undrawn.clone();
+    match (empty, entity, undrawn) {
+        (false, ..) => state::set(host, State::Ready),
+        (true, None, _) => state::set(host, State::Empty),
+        (true, Some(_), Some(facts)) => state::set_undrawn(host, &facts),
+        (true, Some(entity), None) => {
             let model = host.get_attribute("model").unwrap_or_default();
             let model = model.trim_start_matches(':');
             let none = Default::default();
@@ -578,8 +580,8 @@ fn settled(host: &Element, state: &Shared) {
     }
 }
 
-/// Send at once what still waits: the page goes, or the display does, which
-/// holds its `subscription` until each was answered.
+/// Send at once what still waits: the display goes, and holds its
+/// `subscription` until each was answered.
 fn leave(host: &Element, state: &Shared, subscription: Option<Subscription>) {
     let leaving = {
         let inner = state.borrow();
@@ -589,6 +591,10 @@ fn leave(host: &Element, state: &Shared, subscription: Option<Subscription>) {
         }
     };
     let subscription = Rc::new(subscription);
+    if std::mem::take(&mut state.borrow_mut().left) {
+        let key = state.borrow().key.clone();
+        host_consumer::leave(host, &key, &[]);
+    }
     for event in leaving {
         let (host, subscription) = (host.clone(), subscription.clone());
         spawn_local(async move {
@@ -606,8 +612,26 @@ fn refuse(host: &Element, what: &str) {
     let _ = host.set_attribute(REFUSED, what);
 }
 
-/// Send what the view's handlers read, one at a time.
+/// Send what the view's handlers read, one at a time. What waits after it is
+/// left to be sent should the page go.
 fn send_events(host: &Element, state: &Shared) {
+    send_event(host, state);
+    let (key, unsent) = {
+        let inner = state.borrow();
+        let (Some(page), Some(events)) = (&inner.page, &inner.events) else {
+            return;
+        };
+        let unsent = events.unsent(&page.place);
+        if unsent.is_empty() && !inner.left {
+            return;
+        }
+        (inner.key.clone(), unsent)
+    };
+    state.borrow_mut().left = !unsent.is_empty();
+    host_consumer::leave(host, &key, &unsent);
+}
+
+fn send_event(host: &Element, state: &Shared) {
     let (event, events) = {
         let inner = state.borrow();
         let (Some(page), Some(events)) = (&inner.page, inner.events.clone()) else {
@@ -733,9 +757,8 @@ fn wait(host: &Element, state: &Shared, waits: &state::Waits) {
     }
 }
 
-/// The concept is there and has no such view: the facts it is of, as a
-/// document would write them. A view that was asked for by name and is not
-/// there is a mistake, and says so.
+/// The concept is there and has no such view, and no entity was named whose
+/// facts could stand in its place.
 fn fall_back(host: &Element, state: &Shared) {
     let Ok(shown) = Shown::of(host) else { return };
     clear(host, state, names::DISPLAY_REMOVED_VIEW_ABSENT);
@@ -774,6 +797,7 @@ fn clear(host: &Element, state: &Shared, reason: &'static str) {
     let (page, events) = {
         let mut inner = state.borrow_mut();
         inner.holding = false;
+        inner.undrawn = None;
         (inner.page.take(), inner.events.clone())
     };
     end_hold(host);
@@ -974,6 +998,8 @@ mod tests {
         sent: Array,
         /// How many streams were let go.
         ended: Array,
+        /// `[key, events]` of each time what waits was left to be sent.
+        left: Array,
         listeners: Vec<(&'static str, Closure<dyn Fn(CustomEvent)>)>,
         body: Element,
     }
@@ -1012,7 +1038,18 @@ mod tests {
                     Reflect::set(&detail, &"result".into(), &result).unwrap();
                 })
             };
+            let left = Array::new();
+            let leave = {
+                let left = left.clone();
+                Closure::<dyn Fn(CustomEvent)>::new(move |event: CustomEvent| {
+                    event.prevent_default();
+                    let detail = event.detail();
+                    let get = |name: &str| Reflect::get(&detail, &name.into()).unwrap();
+                    left.push(&Array::of2(&get("key"), &get("events")));
+                })
+            };
             let listeners = vec![
+                (tonk_host::events::LEAVE, leave),
                 (tonk_host::events::DRAW, draw),
                 (tonk_host::events::FIRE, fire),
             ];
@@ -1028,6 +1065,7 @@ mod tests {
                 asked,
                 sent,
                 ended,
+                left,
                 listeners,
                 body,
             }
@@ -1041,6 +1079,12 @@ mod tests {
 
         fn asked(&self, at: u32) -> Json {
             plain(&Array::from(&self.asked.get(at)).get(1))
+        }
+
+        /// What waits as it was last left to be sent, and by which key.
+        fn left(&self) -> (Json, Json) {
+            let left = Array::from(&self.left.get(self.left.length() - 1));
+            (plain(&left.get(0)), plain(&left.get(1)))
         }
 
         fn sent(&self, at: u32) -> Json {
@@ -1212,6 +1256,64 @@ mod tests {
         draw(&display, said).await;
         assert_eq!(state_of(&display), "malformed");
         assert!(display.text_content().unwrap().contains("no such part"));
+    }
+
+    /// An entity that no view draws is shown as what is said of it: in place of
+    /// a view that isn't there, or with what keeps the view from drawing it.
+    #[dialog_common::test]
+    async fn it_shows_the_facts_of_what_is_not_drawn() {
+        let host = Host::new();
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
+        let display = host.display(markup).await;
+        let said = || {
+            let callout = display.query_selector("wa-callout").unwrap();
+            let callout = callout.map(|callout| callout.text_content().unwrap());
+            let notation = display.query_selector("tonk-notation").unwrap();
+            let line = notation.as_ref().map(|shown| {
+                let script = shown.query_selector("script").unwrap().unwrap();
+                (
+                    script.text_content().unwrap(),
+                    shown.get_attribute("data-error-1"),
+                )
+            });
+            (callout.unwrap_or_default(), line)
+        };
+        let milk = "(todo:1 :todo/title \"Milk\")\n(todo:1 :todo/size 3)";
+        let facts = json!({ "text": milk, "lacks": [] });
+        draw(&display, json!({ "absent": "view", "facts": facts })).await;
+        assert_eq!(state_of(&display), "default-view");
+        let notice = "No `ui` view for app.todo/item; showing the default.";
+        assert_eq!(said(), (notice.to_owned(), Some((milk.to_owned(), None))));
+
+        let undrawn = |text: &str, whys: &[(u32, &str)]| {
+            let lacks = whys
+                .iter()
+                .map(|(line, why)| json!({ "line": line, "why": why }));
+            let lacks: Vec<Json> = lacks.collect();
+            json!({ "undrawn": { "text": text, "lacks": lacks } })
+        };
+        draw(&display, begin("1", &[])).await;
+        assert_eq!(said().0, "Not found");
+        let why = "nothing says `:todo/size` of it";
+        let lacking = "(todo:1 :todo/title \"Milk\")\n(todo:1 :todo/size _)";
+        draw(&display, undrawn(lacking, &[(1, why)])).await;
+        assert_eq!(state_of(&display), "no-entity");
+        let missing = "Concept mismatch: a required fact is missing";
+        let shown = Some((lacking.to_owned(), Some(why.to_owned())));
+        assert_eq!(said(), (missing.to_owned(), shown));
+        // Operations that still draw nothing leave it.
+        draw(&display, json!({ "nonce": "1", "from": 1, "ops": [] })).await;
+        assert_eq!(said().0, missing);
+
+        draw(&display, undrawn(milk, &[(1, "`3` is no text")])).await;
+        assert_eq!(said().0, "Concept mismatch: a value is of another type");
+        draw(&display, undrawn(milk, &[])).await;
+        assert_eq!(said().0, "The view draws nothing for this");
+        draw(&display, undrawn("(todo:1 :todo/title _)", &[(0, why)])).await;
+        assert_eq!(said().0, "Not found");
+        draw(&display, says("2", "one")).await;
+        assert_eq!(state_of(&display), "ready");
+        assert_eq!(said(), (String::new(), None));
     }
 
     fn input(nonce: &str) -> Json {
@@ -1503,45 +1605,80 @@ mod tests {
         assert_eq!(host.sent(4)["fired"]["command"], json!("move up"));
     }
 
-    /// What still waits is sent at once as the page goes, and as the display
-    /// leaves it, for the branch it was of: the worker keeps the view until
-    /// then.
+    /// What still waits is sent at once as the display goes, for the branch
+    /// it was of: the worker keeps the view until then.
     #[dialog_common::test]
     async fn it_sends_what_waits_as_it_goes() {
         let markup = "<tonk-display model='app.todo/item' entity='todo:1' with='main@did:key:z6Mk'></tonk-display>";
-        for page_goes in [true, false] {
-            let host = Host::new();
-            let display = host.display(markup).await;
-            draw(&display, input("1")).await;
-            for text in ["one", "two", "three"] {
-                type_in(&display, text);
-            }
-            settle().await;
-            assert_eq!(host.sent.length(), 1);
-            if page_goes {
-                let goes = web_sys::Event::new("pagehide").unwrap();
-                window().unwrap().dispatch_event(&goes).unwrap();
-            } else {
-                display.remove();
-            }
-            settle().await;
-            let sent: Vec<_> = (0..host.sent.length()).map(|at| host.sent(at)).collect();
-            let texts: Vec<_> = sent
-                .iter()
-                .map(|sent| &sent["fired"]["data"][0]["Text"])
-                .collect();
-            assert_eq!(texts, ["one", "two", "three"], "{page_goes}");
-            assert_eq!(sent[0].get("leaving"), None);
-            assert!(sent[1..].iter().all(|sent| sent["leaving"] == true));
-            if !page_goes {
-                assert_eq!(host.ended.length(), 0, "kept until they are answered");
-                host.answer(1, 200, json!({ "nonce": "1", "upto": 4 }))
-                    .await;
-                host.answer(2, 200, json!({ "nonce": "1", "upto": 5 }))
-                    .await;
-                assert_eq!(host.ended.length(), 1);
-            }
+        let host = Host::new();
+        let display = host.display(markup).await;
+        draw(&display, input("1")).await;
+        for text in ["one", "two", "three"] {
+            type_in(&display, text);
         }
+        settle().await;
+        assert_eq!(host.sent.length(), 1);
+        assert_eq!(texts(&host.left().1), ["two", "three"]);
+        display.remove();
+        settle().await;
+        let sent: Vec<_> = (0..host.sent.length()).map(|at| host.sent(at)).collect();
+        assert_eq!(texts(&json!(sent)), ["one", "two", "three"]);
+        assert_eq!(sent[0].get("leaving"), None);
+        assert!(sent[1..].iter().all(|sent| sent["leaving"] == true));
+        assert_eq!(host.left().1, json!([]), "none is sent twice");
+        assert_eq!(host.ended.length(), 0, "kept until they are answered");
+        host.answer(1, 200, json!({ "nonce": "1", "upto": 4 }))
+            .await;
+        host.answer(2, 200, json!({ "nonce": "1", "upto": 5 }))
+            .await;
+        assert_eq!(host.ended.length(), 1);
+    }
+
+    /// A page that is closed sends nothing itself, so what waits is left with
+    /// whoever does, as of where the page is, and taken back as it is sent.
+    #[dialog_common::test]
+    async fn it_leaves_what_waits_to_be_sent_should_the_page_close() {
+        let host = Host::new();
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
+        let display = host.display(markup).await;
+        draw(&display, input("1")).await;
+        type_in(&display, "one");
+        settle().await;
+        assert_eq!(host.left.length(), 0, "nothing waits");
+        for text in ["two", "three"] {
+            type_in(&display, text);
+        }
+        settle().await;
+        let (key, left) = host.left();
+        assert_eq!(texts(&left), ["two", "three"]);
+        let left = left.as_array().unwrap();
+        assert!(left.iter().all(|left| left["leaving"] == true));
+        let place = |event: &Json| (event["nonce"].clone(), event["after"].clone());
+        let sent = place(&host.sent(0));
+        assert_eq!(place(&left[0]), sent);
+        host.answer(0, 200, json!({ "nonce": "1", "upto": sent.1 }))
+            .await;
+        assert_eq!(host.sent.length(), 2);
+        assert_eq!(
+            (host.left().0, texts(&host.left().1)),
+            (key, vec!["three".to_owned()])
+        );
+        host.answer(1, 200, json!({ "nonce": "1", "upto": sent.1 }))
+            .await;
+        assert_eq!(host.left().1, json!([]));
+        host.answer(2, 200, json!({ "nonce": "1", "upto": sent.1 }))
+            .await;
+        assert_eq!(host.left.length(), 4);
+    }
+
+    fn texts(events: &Json) -> Vec<String> {
+        let events = events.as_array().unwrap().iter();
+        let text = |event: &Json| {
+            event["fired"]["data"][0]["Text"]
+                .as_str()
+                .map(str::to_owned)
+        };
+        events.map(|event| text(event).unwrap()).collect()
     }
 
     #[dialog_common::test]
