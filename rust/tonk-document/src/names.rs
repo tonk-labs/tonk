@@ -1,10 +1,10 @@
 //! The concepts a branch holds, for whoever shows them, completes them, or
 //! writes by them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dialog_notation::live::Reader;
-use dialog_notation::phase::Claim;
+use dialog_notation::phase::{Claim, Type};
 use dialog_notation::store::Read;
 use dialog_notation::{StoredClaim, parse};
 use dialog_query::attribute::query::DynamicAttributeQuery;
@@ -86,6 +86,65 @@ pub async fn concepts<S: Read<E>, E: Reader>(
         names.entry(name.to_string()).or_default().push(known);
     }
     Ok(names)
+}
+
+/// Whether `store` holds a concept of `relation`, `app.todo/title`, whatever
+/// it is called there.
+pub async fn declares<S: Read<E>, E: Reader>(
+    store: &S,
+    relation: &str,
+    env: &E,
+) -> Result<bool, EvaluationError> {
+    let (Ok(value), Ok(memory), Ok(of)) = (
+        CONCEPT.parse::<Relation>(),
+        MEMORY.parse::<Entity>(),
+        format!("{relation}:").parse::<Entity>(),
+    ) else {
+        return Ok(false);
+    };
+    let held = AttributeQueryAll::new(
+        Term::from(value),
+        Term::from(of),
+        Term::var("is"),
+        Term::var("cause"),
+    )
+    .with_layer(Term::from(memory));
+    Ok(!store.read(held, &[], env).await?.rows.is_empty())
+}
+
+/// The relation of the model a link calls `name`. A link that a person kept
+/// says a short name, `table`, `crm/person`, and may be older than the
+/// relations: first what the space itself calls so is meant, then what
+/// `library` says is tonk's own. A relation is answered as it is, and so is a
+/// name that is two things in the space.
+pub fn linked(
+    concepts: &BTreeMap<String, Vec<Concept>>,
+    library: impl Fn(&str) -> bool,
+    name: &str,
+) -> String {
+    let name = name.strip_prefix(':').unwrap_or(name);
+    if name.split_once('/').is_some_and(|(at, _)| at.contains('.')) {
+        return name.to_string();
+    }
+    let called = |claim: &Claim| {
+        let record = matches!(claim.value, Type::Record(_));
+        claim.name == name || record && claim.name.rsplit('/').next() == Some(name)
+    };
+    let all = concepts.values().flatten().map(|one| &one.claim);
+    let all = all.filter(|claim| called(claim));
+    let (ours, own): (Vec<_>, Vec<_>) = all.partition(|claim| library(&claim.the));
+    let own: BTreeSet<&str> = own.iter().map(|claim| &*claim.the).collect();
+    match own.first() {
+        Some(one) if own.len() == 1 => return (*one).to_string(),
+        Some(_) => return name.to_string(),
+        None => {}
+    }
+    if name.contains('/') {
+        return ours.first().map_or(name, |one| &*one.the).to_string();
+    }
+    // Said even where it is not there yet: a component may be installed, or
+    // arrive, while the page is open.
+    format!("xyz.tonk/{name}")
 }
 
 /// The concept `text` writes.

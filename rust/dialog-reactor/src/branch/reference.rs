@@ -25,7 +25,7 @@ use crate::query::QueryEffect;
 use crate::subscribe::Subscribe;
 use crate::transaction::TransactionBuilder;
 use crate::trial;
-use crate::{BranchSession, BranchState, Report, RepositoryReference};
+use crate::{BranchSession, BranchState, Report, RepositoryReference, Waiting};
 
 /// Names a branch within a repository. Acquire the underlying
 /// handle with [`Self::acquire`] or chain to a leaf effect.
@@ -197,6 +197,11 @@ impl<'a> BranchReference<'a> {
     {
         let session = self.acquire(env).await?;
         let state = &session.state;
+        // Said to everyone who asks, not only to the first.
+        if state.migration_claimed() && state.waiting() == Some(Waiting::Person) {
+            trial::admitted(self.reactor().libraries(), state.branch.of())?;
+            state.retry_migration();
+        }
         // Without the lock first: a branch with nothing to move is the common
         // case, and a read that only asks must not wait for a writer.
         if state.migration_claimed() || !self.is_due(state, env).await? {

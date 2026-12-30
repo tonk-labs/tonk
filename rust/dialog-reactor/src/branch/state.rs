@@ -87,6 +87,10 @@ pub struct BranchState {
     trying: tokio::sync::Mutex<()>,
     /// See [`Self::hurry`].
     hurry: tokio::sync::Notify,
+    /// Counts each delivery, which every settle ends with. What keeps
+    /// something of the branch beside its subscriptions waits on it
+    /// ([`Self::delivered`]).
+    delivered: tokio::sync::watch::Sender<u64>,
     /// Whether [`BranchReference::migrate_once`] has run this branch's one
     /// migration since it was opened (to completion or to a failure). A
     /// call that found nothing to move does not set it.
@@ -145,6 +149,7 @@ impl BranchState {
             moving: tokio::sync::Mutex::new(()),
             trying: tokio::sync::Mutex::new(()),
             hurry: tokio::sync::Notify::new(),
+            delivered: tokio::sync::watch::channel(0).0,
             migration_claimed: std::sync::atomic::AtomicBool::new(false),
             migration_failed: std::sync::atomic::AtomicBool::new(false),
             waiting: Mutex::new(None),
@@ -493,6 +498,16 @@ impl BranchState {
         }
         let mut live = live.into_iter();
         listeners.retain(|_| live.next().unwrap_or(true));
+        drop(listeners);
+        self.delivered.send_modify(|count| *count += 1);
+    }
+
+    /// Told of each delivery: after a commit, a pull or a change of the
+    /// overlay has gone to the branch's connections, and not while a
+    /// [`DeliveryHold`] is alive. It says that something may have moved, not
+    /// what.
+    pub fn delivered(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.delivered.subscribe()
     }
 
     /// Settle the branch's stack, polling its subscriptions once if a

@@ -2145,9 +2145,14 @@ fn handle_host_fetch(state: &Rc<RefCell<PortalState>>, port: &MessagePort, data:
     let Some(path) = get_str(data, "path") else {
         return post_error(port, "fetch-error", &id, "missing path");
     };
-    if !path.starts_with('/') || path.starts_with("//") {
+    let Some(path) = relayed_path(&path) else {
         return post_error(port, "fetch-error", &id, "path must be host-relative");
     };
+    if chooses_a_move(&path) && !shows_the_profile(state) {
+        let refused = "only tonk's own page may convert a space";
+        tonk_common::log!("portal fetch {path}: {refused}");
+        return post_error(port, "fetch-error", &id, refused);
+    }
     if let Some(requested) = data_plane_location(&path, state) {
         let s = state.borrow();
         let permitted = s
@@ -2187,6 +2192,40 @@ fn handle_host_fetch(state: &Rc<RefCell<PortalState>>, port: &MessagePort, data:
             Err(e) => post_error(&port, "fetch-error", &id, &e),
         }
     });
+}
+
+/// `path` as the browser will ask for it, its dot segments resolved, or
+/// `None` where it leads to another origin. What is judged has to be what is
+/// fetched.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn relayed_path(path: &str) -> Option<String> {
+    if !path.starts_with('/') {
+        return None;
+    }
+    let host = "http://host.invalid";
+    let url = web_sys::Url::new_with_base(path, host).ok()?;
+    let path = url.pathname();
+    (url.origin() == host && !path.starts_with("//")).then(|| path + &url.search())
+}
+
+/// Whether `path`, one [`relayed_path`] gave, has the worker move a space to
+/// this release. That is a person's choice, on tonk's own page.
+fn chooses_a_move(path: &str) -> bool {
+    let path = path.split_once('?').map_or(path, |(path, _)| path);
+    let mut segments = path.split('/').skip(1);
+    segments.next() == Some("api")
+        && segments.next() == Some("repository")
+        && segments.nth(1) == Some("branch")
+        && segments.nth(1) == Some("move")
+}
+
+/// Whether the page in this portal is of the profile, whose views are tonk's:
+/// what a space's page holds may be anybody's.
+fn shows_the_profile(state: &Rc<RefCell<PortalState>>) -> bool {
+    use tonk_host::location::Repo;
+    let state = state.borrow();
+    let with = state.with.as_ref();
+    with.is_some_and(|own| matches!(own.repo, Repo::Profile(_)))
 }
 
 /// The repository reach a relayed path targets, if any:
@@ -3033,6 +3072,51 @@ mod tests {
             data_plane_location("/api/repository/profile:tonk", &profile),
             Some("main@profile:tonk".parse().unwrap()),
         );
+    }
+
+    /// A path that is judged by one name and fetched by another would reach
+    /// what the portal does not allow.
+    #[dialog_common::test]
+    fn it_judges_the_path_that_is_fetched() {
+        let own = routed_state(Some("main@did:key:zSpace"), "main@did:key:zSpace");
+        let other = Some("main@did:key:zOther".parse().unwrap());
+        for path in [
+            "/api/repository/did:key:zSpace/branch/main/../../../did:key:zOther/branch/main/query",
+            "/api/repository/did:key:zSpace/branch/main/%2e%2e/..\\../did:key:zOther/branch/main/query",
+            "/api/x/../reposi\ttory/did:key:zOther",
+        ] {
+            let path = relayed_path(path).expect("a path of the host");
+            assert_eq!(data_plane_location(&path, &own), other, "{path}");
+        }
+        for path in ["//else.where/", "/..//else.where/", "/\\else.where/", "api"] {
+            assert_eq!(relayed_path(path), None, "{path}");
+        }
+        let path = "/api/repository/did:key:zSpace/branch/main/query?level=1";
+        assert_eq!(relayed_path(path).as_deref(), Some(path));
+    }
+
+    /// Converting a space is its person's choice, so a page of the space may
+    /// not ask for it, however it writes the path.
+    #[dialog_common::test]
+    fn it_lets_no_page_of_a_space_have_it_converted() {
+        for path in [
+            "/api/repository/did:key:zSpace/branch/main/move/convert",
+            "/api/repository/did:key:zSpace/branch/main/query/../move/alone?x",
+            "/api/repository/did:key:zSpace/branch/main\\move\\convert",
+        ] {
+            assert!(chooses_a_move(&relayed_path(path).unwrap()), "{path}");
+        }
+        let query = "/api/repository/did:key:zSpace/branch/move/query";
+        assert!(!chooses_a_move(query));
+        assert!(!shows_the_profile(&routed_state(
+            Some("main@did:key:zSpace"),
+            "*"
+        )));
+        assert!(!shows_the_profile(&routed_state(None, "*")));
+        assert!(shows_the_profile(&routed_state(
+            Some("main@profile:tonk"),
+            "*"
+        )));
     }
 
     #[dialog_common::test]

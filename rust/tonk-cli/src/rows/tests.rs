@@ -5,8 +5,9 @@ use dialog_notation::{Syntax, parse};
 use serde_json::json;
 
 use super::*;
-use crate::output::{Commits, EvaluateResponse, Row, render};
+use crate::output::{Commits, EvaluateResponse, render};
 use crate::shape::{NewField, Shape, declare, find};
+use tonk_worker_api::Row;
 
 fn block(label: &str, rows: &[&str]) -> Match {
     let row = |row: &&str| Row {

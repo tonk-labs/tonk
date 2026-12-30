@@ -395,7 +395,7 @@ async fn evaluate_on_branch<'a>(
     tonk_branch
         .migrate_once(env)
         .await
-        .map_err(|e| TonkWorkerError::Internal(format!("migrating the branch failed: {e}")))?;
+        .map_err(super::transact::reactor_to_error)?;
     let session = tonk_branch
         .acquire(env)
         .await

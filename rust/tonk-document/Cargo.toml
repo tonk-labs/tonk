@@ -21,6 +21,7 @@ thiserror = { workspace = true }
 tonk-worker-api = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 tonk-library = { workspace = true }
 dialog-common = { workspace = true, features = ["helpers"] }
 dialog-peer = { workspace = true, features = ["helpers"] }

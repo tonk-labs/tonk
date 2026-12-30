@@ -14,6 +14,9 @@
 
 mod include;
 
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
 use url::Url;
 
 pub use include::{Included, Load, Missing, include};
@@ -55,6 +58,22 @@ pub fn root() -> Url {
 pub fn document(path: &str) -> Option<&'static str> {
     let (_, bytes) = FILES.iter().find(|(known, _)| *known == path)?;
     std::str::from_utf8(bytes).ok()
+}
+
+/// Whether a document tonk ships names `relation`: `xyz.tonk/table` is its
+/// own, and what a person declared in a space is not.
+pub fn declares(relation: &str) -> bool {
+    static RELATIONS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+        let words = files().flat_map(|(_, text)| {
+            let mut words = text.split_ascii_whitespace();
+            std::iter::from_fn(move || {
+                words.find(|word| *word == ":the")?;
+                words.next()
+            })
+        });
+        words.map(|word| word.trim_end_matches(')')).collect()
+    });
+    RELATIONS.contains(relation)
 }
 
 /// Serves the library's own files, and nothing else: a reference that

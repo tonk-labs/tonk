@@ -478,7 +478,10 @@ async fn stamp_site_on(
         // `/space/did%3Akey%3Az…` are equivalent per URL semantics, but the route
         // matcher captures the segment verbatim. Without this, an encoded link
         // stamps a `:`-less string that fails entity-URI validation downstream.
-        let value = percent_decode(value);
+        let mut value = percent_decode(value);
+        if name == "model" {
+            value = linked_model(tonk, &state, &value).await;
+        }
         match site_param_claim(&entity, name, &value) {
             Some(claim) => overlay = overlay.assert(claim),
             None => tonk_common::log!("register_site: bad site param attribute for {name}"),
@@ -556,6 +559,24 @@ async fn stamp_site_on(
         }
         tonk_common::log!("[stamp] {site} WROTE path={path}");
         Done::with(entity)
+    }
+}
+
+/// The relation of the model a path names on `state`'s branch. The one place a
+/// short name is looked up: links people kept say `table`, or a name of their
+/// own from before relations.
+async fn linked_model(
+    tonk: &crate::worker::TonkState,
+    state: &dialog_reactor::BranchSession,
+    name: &str,
+) -> String {
+    let stack = state.state.stack();
+    match tonk_document::names::concepts(stack, &tonk.operator).await {
+        Ok(concepts) => tonk_document::names::linked(&concepts, tonk_library::declares, name),
+        Err(error) => {
+            tonk_common::log!("the model {name} is not looked up: {error}");
+            name.to_owned()
+        }
     }
 }
 
@@ -1289,6 +1310,64 @@ mod tests {
             repo, key,
             "a named space stamps its bare repository key, unprefixed"
         );
+    }
+
+    #[dialog_common::test]
+    async fn it_stamps_the_model_a_short_link_names() {
+        let (app, state, _lsp) = api_router_with_state(test_state().await);
+        // A branchless `{}` create: the worker seeds nothing, so this test
+        // drives the seed itself and the repo exists to seed onto.
+        let created = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/repository/space")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let body = ::axum::body::to_bytes(created.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let info: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let key = info["name"]
+            .as_str()
+            .expect("the create returns a key")
+            .to_owned();
+        {
+            let tonk = state.read().await;
+            let branch = tonk.reactor.repository(&key).branch("main");
+            let own = "(concept :garden/board :the app.garden/board :as {:title text})";
+            let library = document(SPACE).await.unwrap();
+            write_on(&tonk, branch, format!("{library}\n{own}")).await;
+        }
+
+        let endpoint = format!("/api/repository/{key}/branch/main");
+        for (path, model) in [
+            ("/board", "app.garden/board"),
+            ("/table", "xyz.tonk/table"),
+            ("/id:oak@garden%2Fboard", "app.garden/board"),
+            ("/id:oak@xyz.tonk/table!ui", "xyz.tonk/table"),
+        ] {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri(format!("{endpoint}/site"))
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::json!({ "path": path }).to_string()))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ClientId("link-probe".to_owned()));
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let query = format!("{endpoint}/query");
+            let stamped = stamped_field(&app, "link-probe", "model", &query).await;
+            assert_eq!(stamped.as_deref(), Some(model), "{path}");
+        }
     }
 
     /// A notebook installed on a PROFILE resolves its route and hands its view

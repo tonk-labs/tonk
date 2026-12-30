@@ -11,6 +11,7 @@ dialog-corpus = { workspace = true }
 dialog-notation = { workspace = true, features = ["repository"] }
 dialog-query = { workspace = true }
 dialog-repository = { workspace = true }
+dialog-search-tree = { workspace = true }
 futures-util = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_ipld_dagcbor = { workspace = true }
@@ -26,6 +27,7 @@ dialog-credentials = { workspace = true }
 dialog-effects = { workspace = true }
 dialog-html = { workspace = true }
 dialog-peer = { workspace = true, features = ["helpers"] }
+dialog-repository = { workspace = true, features = ["helpers"] }
 dialog-storage = { workspace = true }
 dialog-varsig = { workspace = true }
 ruzstd = { version = "0.9", default-features = false, features = ["std"] }

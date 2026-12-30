@@ -692,6 +692,14 @@
 
 (assert (tonk:route/artifact :seed/route! {:path "/{*entity}@{*model}" :concept :xyz.tonk.artifact/route}))
 
+; The inspector of the space's own branch: a page to ask it in the notation.
+(concept :inspector/page :the xyz.tonk.inspector/page :as {:repo text :branch text})
+(rule (deduce (?this :inspector/page {:repo ?repo :branch ?branch}))
+  (?this :site/repo ?repo :in :session)
+  (?this :site/branch ?branch :in :session))
+
+(assert (tonk:route/inspector :seed/route! {:path "/inspector" :concept :xyz.tonk.inspector/page}))
+
 (assert (tonk:route/directory :seed/route! {:path "/{*model}" :concept :xyz.tonk.directory/route}))
 
 ; MIME type of the blob's content

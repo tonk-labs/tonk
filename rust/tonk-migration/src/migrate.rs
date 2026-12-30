@@ -9,14 +9,19 @@ use dialog_notation::{Analyzer, ApplyError, Checked, Declaration, check, stage};
 use dialog_repository::{
     Branch, CommitError, MigrateEnv, Migrated, Migration, StoredRule, Transaction, TransactionBatch,
 };
+use futures_util::future::try_join4;
 use sha2_0_10::{Digest as _, Sha256};
 
+use crate::asked;
 use crate::names::{HOME, hashed};
 use crate::route;
+use crate::seed;
 use crate::store::{
-    ReadError, defines, defining, deriving, facts, library_runs, naming, opens, space,
+    ReadError, defines, defining, deriving, facts, library_runs, naming, opens, space, valued,
 };
-use crate::{Converted, Kept, Note, Origin, Outcome, Space, cell, convert};
+use crate::{
+    Attribute, Converted, Kept, Note, Origin, Outcome, Space, cell, convert, declared, moved,
+};
 
 /// What the migration says of what it met, on the entity it met: see [`Mark`].
 pub(crate) const DOMAIN: &str = "xyz.tonk.migration";
@@ -90,6 +95,10 @@ pub struct Install<'a> {
     /// a thing stays, as a later run reads it to convert what comes late.
     /// Leave out what an install wrote by a command and the new library does
     /// not state: nothing here writes it again.
+    ///
+    /// It also tells what of the old library's data a person made their own.
+    /// Where a value stands that is none of these, or one of these is gone,
+    /// that stays so, whatever `libraries` state.
     pub withdraw: &'a [Fact],
     /// What to write of an install, by its [`Library::source`] and the version
     /// of its commit. It is written in the last commit, beside what is a
@@ -115,39 +124,85 @@ pub enum Standing {
 ///
 /// It is how the head is stored that tells, and not what lies in the space:
 /// anyone who writes to a space of 0.6 can bring a definition of 0.5 to it.
+///
+/// The first time on a device it reads every definition the space holds. That
+/// there was nothing to convert is kept on the device, and from then on only
+/// what has come since is looked at.
+///
+/// The cells of a notebook alone make no space [`Late`](Standing::Late): one
+/// that somebody is typing looks like one of 0.5. A run converts them.
 pub async fn standing<E: MigrateEnv + Reader>(
     branch: &Branch,
     env: &E,
 ) -> Result<Standing, MigrationError> {
     let read = MigrationError::Read;
     let earlier = branch.needs_migration(env).await?;
-    let marks = facts(branch, DOMAIN, env).await.map_err(read)?;
-    if earlier && !has_run(&marks) {
-        return Ok(Standing::Earlier);
+    let head = branch.revision();
+    if !earlier
+        && let Some(head) = &head
+        // What cannot be compared is read.
+        && Box::pin(asked::still(branch, head, env)).await.unwrap_or(false)
+    {
+        return Ok(Standing::Current);
     }
-    let late = earlier
-        || library_runs(branch, env).await.map_err(read)?
-        || (defines(branch, env).await.map_err(read)? && {
-            let held = Box::pin(space(branch, env)).await.map_err(read)?;
-            let marks = marks.into_iter().filter_map(Mark::read).collect();
-            let outcomes = convert(&held);
-            let mut all = outcomes.iter();
-            !all.all(|outcome| routed(&held, &outcome.of) || settled(outcome, &marks)) || {
-                let naming = Box::pin(naming(branch, &held, env)).await.map_err(read)?;
-                let kept = outcomes.iter().filter(|outcome| {
-                    outcome.result.is_err() || before(&outcome.of, &marks).is_none()
-                });
-                let kept = addressed(kept.map(|outcome| &outcome.of));
-                naming
-                    .iter()
-                    .any(|(was, now)| was != now && names_one(was, &kept).is_none())
-            }
+    if earlier {
+        let marks = facts(branch, DOMAIN, env).await.map_err(read)?;
+        return Ok(match has_run(&marks) {
+            true => Standing::Late,
+            false => Standing::Earlier,
         });
-    Ok(if late {
-        Standing::Late
-    } else {
-        Standing::Current
-    })
+    }
+    // Together: none waits for what another finds, and a device that holds
+    // little of the space fetches it.
+    let marks = facts(branch, DOMAIN, env);
+    let (marks, runs, defines, held) = Box::pin(try_join4(
+        marks,
+        library_runs(branch, env),
+        defines(branch, env),
+        space(branch, env),
+    ))
+    .await
+    .map_err(read)?;
+    if runs {
+        return Ok(Standing::Late);
+    }
+    let mut named = BTreeSet::new();
+    if defines {
+        let marks = marks.into_iter().filter_map(Mark::read).collect();
+        let outcomes = convert(&held);
+        let mut all = outcomes.iter();
+        if !all.all(|outcome| {
+            matches!(outcome.of, Origin::Cell(_))
+                || routed(&held, &outcome.of)
+                || settled(outcome, &marks)
+        }) {
+            return Ok(Standing::Late);
+        }
+        let naming = Box::pin(naming(branch, &held, env)).await.map_err(read)?;
+        let kept = outcomes
+            .iter()
+            .filter(|outcome| outcome.result.is_err() || before(&outcome.of, &marks).is_none());
+        let kept = addressed(kept.map(|outcome| &outcome.of));
+        if naming
+            .iter()
+            .any(|(was, now)| was != now && names_one(was, &kept).is_none())
+        {
+            return Ok(Standing::Late);
+        }
+        // What names one that is kept says what it did.
+        named = crate::moved(&held).into_keys().collect();
+        named.retain(|address| {
+            let address = address.parse::<Entity>();
+            address.is_ok_and(|address| !kept.contains_key(&address))
+        });
+    }
+    // Another writer may have moved the branch meanwhile.
+    if let Some(head) = head
+        && branch.revision().is_some_and(|now| now.tree == head.tree)
+    {
+        asked::keep(branch, &head, named, env).await;
+    }
+    Ok(Standing::Current)
 }
 
 /// Whether [`migrate`] has anything to do on `branch`.
@@ -188,8 +243,6 @@ fn settled(outcome: &Outcome, marks: &BTreeSet<Mark>) -> bool {
     match &outcome.result {
         // What a run made of it stands.
         _ if before(&outcome.of, marks).is_some() => true,
-        // Its text says it.
-        Ok(_) if matches!(outcome.of, Origin::Cell(_)) => true,
         Ok(_) => {
             // The check refused its text then, which is not asked again.
             let refused = Kept::Refused {
@@ -440,6 +493,8 @@ async fn attempt<E: MigrateEnv + Reader>(
     let mut entries = Vec::new();
     let mut said = BTreeSet::new();
     let mut versions = Vec::new();
+    // The cells of a notebook that the library writes anew.
+    let mut written = BTreeSet::new();
     for library in install.libraries {
         let checked = Box::pin(check(&analyzer, branch, library.text, env)).await?;
         if let Some(said) = refusal(&checked) {
@@ -452,10 +507,20 @@ async fn attempt<E: MigrateEnv + Reader>(
         }
         if !ran {
             let staged = stage(batch.transaction(), &analyzer, &checked, env);
-            let mut transaction = match Box::pin(staged).await {
-                Ok((transaction, _)) => transaction,
+            let (mut transaction, did) = match Box::pin(staged).await {
+                Ok(staged) => staged,
                 Err(error) => return Err(MigrationError::Library(error.to_string())),
             };
+            let states = seed::stated(&did);
+            let blocks = states.iter().filter(|stated| seed::is_block(&stated.fact));
+            written.extend(blocks.map(|stated| stated.fact.of.to_string()));
+            let theirs = seed::theirs(branch, states, install.withdraw, old, env);
+            for theirs in Box::pin(theirs).await.map_err(MigrationError::Read)? {
+                if seed::is_block(&theirs.stated.fact) {
+                    written.remove(theirs.stated.fact.of.as_str());
+                }
+                transaction = transaction.assert(theirs);
+            }
             // A route of the old library goes with the page it opens.
             let declares = |page: &str| {
                 let mut declared = checked.declarations().iter();
@@ -486,11 +551,16 @@ async fn attempt<E: MigrateEnv + Reader>(
         analyzer.applied(&checked);
     }
 
+    let became = moved(held);
     let mut transaction = batch.transaction();
     let mut unwritten = Vec::new();
     for (at, outcome) in outcomes.iter().enumerate() {
         let of = outcome.of.clone();
         if routed(held, &of) {
+            continue;
+        }
+        // The library has said this one in its new words.
+        if matches!(&of, Origin::Cell(cell) if written.contains(cell)) {
             continue;
         }
         let (text, converted) = match &outcome.result {
@@ -566,6 +636,12 @@ async fn attempt<E: MigrateEnv + Reader>(
         let again = held.is_some() || mark.as_ref().is_some_and(|mark| marks.contains(mark));
         let mark = held.or(mark);
         said.extend(mark);
+        if let Origin::Concept(address) | Origin::Command(address) = &of
+            && let Some(name) = became.get(address)
+        {
+            let name = name.trim_start_matches(':');
+            said.extend(Mark::on(&of, Says::Became, |_| name.to_string()));
+        }
         if let Origin::Cell(address) = &of {
             if let Some(cell) = Block::of(address, text) {
                 transaction = transaction.assert(cell);
@@ -632,6 +708,30 @@ async fn attempt<E: MigrateEnv + Reader>(
             transaction = transaction.assert(Naming(now.clone()));
         }
     }
+    // What the space holds values of and nothing declares: a part of tonk's
+    // library that came by no install, say, and that no install brings again.
+    let texts = install.libraries.iter().map(|library| library.text);
+    let own = outcomes.iter().filter_map(|of| of.result.as_ref().ok());
+    let declared = declared(texts.chain(own.map(|own| own.text.as_str())));
+    let told: BTreeSet<&Origin> = outcomes.iter().map(|outcome| &outcome.of).collect();
+    for (address, attribute) in &held.attributes {
+        let of = Origin::Attribute(address.clone());
+        let relation = attribute.relation();
+        if told.contains(&of)
+            || workings(relation)
+            || declared.contains(relation)
+            || !Box::pin(holds(branch, attribute, install.withdraw, env)).await?
+        {
+            continue;
+        }
+        let relation = relation.to_string();
+        let kept = Kept::Undeclared { relation };
+        said.extend(Mark::kept(&of, &kept));
+        entries.push(Entry {
+            of,
+            became: Err(kept),
+        });
+    }
     // What is left Dialog converts. It names the concept of each after.
     let moved: BTreeSet<String> = rules
         .iter()
@@ -689,6 +789,37 @@ async fn uninstalled<E: MigrateEnv + Reader>(
     }
 }
 
+/// Whether `relation` is one that tonk works by and no data of anybody's: its
+/// routes and elements, the words that say a command, the names of its parts.
+fn workings(relation: &str) -> bool {
+    const DOMAINS: [&str; 4] = [
+        "tonk.dialog",
+        "xyz.tonk.element",
+        "xyz.tonk.library",
+        "xyz.tonk.route",
+    ];
+    DOMAINS.into_iter().any(|domain| {
+        let rest = relation.strip_prefix(domain);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '/']))
+    })
+}
+
+/// Whether `branch` holds a value of `attribute` that is not among `withdrawn`.
+async fn holds<E: Reader>(
+    branch: &Branch,
+    attribute: &Attribute,
+    withdrawn: &[Fact],
+    env: &E,
+) -> Result<bool, MigrationError> {
+    let relation = attribute.relation();
+    let held = match relation == attribute.id {
+        true => valued(branch, relation, env).await,
+        false => facts(branch, relation, env).await,
+    };
+    let held = held.map_err(MigrationError::Read)?;
+    Ok(held.iter().any(|fact| !withdrawn.contains(fact)))
+}
+
 /// What `checked` is refused with first.
 fn refusal(checked: &Checked) -> Option<String> {
     checked.refusals().next().map(|said| said.message.clone())
@@ -718,15 +849,20 @@ enum Says {
     /// at the address it has now, where a rule left to it concludes the
     /// concept, and its fields stay under the one it had.
     Named,
+    /// The full name in 0.6 of a concept or a command, `xyz.garden/task`. What
+    /// 0.5 stored of its name, `db.name/referent` of `id:task`, leads to the
+    /// address this is on: so a link that says the old name finds the new one.
+    Became,
 }
 
 impl Says {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Kept,
         Self::Without,
         Self::Converted,
         Self::Changed,
         Self::Named,
+        Self::Became,
     ];
 
     fn name(self) -> &'static str {
@@ -736,6 +872,7 @@ impl Says {
             Self::Converted => "converted",
             Self::Changed => "changed",
             Self::Named => "named",
+            Self::Became => "became",
         }
     }
 }

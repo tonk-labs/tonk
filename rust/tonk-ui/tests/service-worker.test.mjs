@@ -148,6 +148,7 @@ async function loadWith({
   assetManifestHash = "dev",
   assetPaths = ["/", "/ui-abc.js"],
   activateSource = "async () => ({})",
+  initSource = "async () => {}",
   navigationNetworkMs = null,
   exports = [],
 }) {
@@ -171,7 +172,7 @@ async function loadWith({
     )
     .replace(
       /^import init, \{ activate \} from "\.\/worker\.js";$/m,
-      `const init = async () => {}; const activate = ${activateSource};`,
+      `const init = ${initSource}; const activate = ${activateSource};`,
     );
   const withExports =
     body +
@@ -179,6 +180,25 @@ async function loadWith({
   return import(
     "data:text/javascript;base64," + Buffer.from(withExports).toString("base64")
   );
+}
+
+/**
+ * An `init` for `loadWith` that stands in for the wasm glue: it starts from
+ * `sound` and nothing else, as compiling does, and records what it was given.
+ */
+function wasmGlue(sound) {
+  const given = [];
+  globalThis.__initWasm = async ({ module_or_path }) => {
+    const response = module_or_path instanceof Response;
+    const bytes = new Uint8Array(
+      response ? await module_or_path.arrayBuffer() : module_or_path,
+    );
+    given.push({ response, bytes });
+    if (Buffer.compare(bytes, sound) !== 0) {
+      throw new WebAssembly.CompileError("unexpected end of the wasm");
+    }
+  };
+  return { given, initSource: "(options) => globalThis.__initWasm(options)" };
 }
 
 async function sha256Hex(bytes) {
@@ -1084,6 +1104,7 @@ describe("immutable generation install", () => {
           : new Response(body, { status: 200 });
       },
     });
+    const glue = wasmGlue(wasm);
     let activationRequests = 0;
     self.skipWaiting = async () => {
       activationRequests += 1;
@@ -1102,8 +1123,9 @@ describe("immutable generation install", () => {
         "WORKER_CACHE",
         "WORKER_WASM_URL",
         "serveAsset",
-        "workerWasmModule",
+        "activateWorker",
       ],
+      initSource: glue.initSource,
     });
 
     let install;
@@ -1143,7 +1165,8 @@ describe("immutable generation install", () => {
     );
 
     globalThis.fetch = async () => { throw new TypeError("offline"); };
-    assert.deepEqual(new Uint8Array(await mod.workerWasmModule()), wasm);
+    await mod.activateWorker();
+    assert.deepEqual(glue.given, [{ response: true, bytes: wasm }]);
     const guest = await mod.serveAsset({
       request: { url: "https://tonk.test/guest/guest-a1b2c3.js" },
     });
@@ -1816,55 +1839,142 @@ describe("worker wasm verification", () => {
 });
 
 describe("booting from the precached wasm", () => {
-  test("boots from the verified first-install runtime without another fetch", async () => {
-    const bytes = new Uint8Array([6, 5, 4]);
-    let fetches = 0;
-    const { caches } = withGlobals({
-      fetchImpl: async () => {
-        fetches += 1;
-        return new Response("unexpected", { status: 500 });
+  const sound = new Uint8Array([6, 5, 4, 3]);
+  const short = sound.slice(0, 2);
+
+  /** A worker whose glue starts from `sound` alone, and what its storage holds. */
+  async function worker({ stored = {}, download = sound, glue = wasmGlue(sound) } = {}) {
+    const fetches = [];
+    const { caches, logs } = withGlobals({
+      fetchImpl: async (input, init) => {
+        fetches.push({ url: String(input), cache: init?.cache });
+        return download instanceof Uint8Array
+          ? new Response(download, { status: 200 })
+          : new Response("", { status: 503 });
       },
     });
     const mod = await loadWith({
-      exports: ["workerWasmModule", "RUNTIME_CACHE", "WORKER_WASM_URL"],
+      wasmHash: (await sha256Hex(sound)).slice(0, 16),
+      initSource: glue.initSource,
+      exports: [
+        "activateWorker",
+        "workerHealth",
+        "WORKER_CACHE",
+        "RUNTIME_CACHE",
+        "WORKER_WASM_URL",
+        "WORKER_WASM_HASH",
+      ],
     });
-    await (await caches.open(mod.RUNTIME_CACHE)).put(
-      mod.WORKER_WASM_URL,
-      new Response(bytes),
-    );
+    for (const [name, bytes] of Object.entries(stored)) {
+      const cache = await caches.open(mod[name]);
+      await cache.put(mod.WORKER_WASM_URL, new Response(bytes, {
+        headers: { "content-type": "application/wasm" },
+      }));
+      cache.resetMutations();
+    }
+    const held = async (name) => {
+      const response = await caches.match(mod.WORKER_WASM_URL, { cacheName: mod[name] });
+      return response ? new Uint8Array(await response.arrayBuffer()) : null;
+    };
+    return { mod, caches, logs, fetches, glue, held };
+  }
 
-    assert.deepEqual(new Uint8Array(await mod.workerWasmModule()), bytes);
-    assert.equal(fetches, 0);
+  test("starts from either stored copy as it is, without a fetch or a hash", async () => {
+    for (const name of ["RUNTIME_CACHE", "WORKER_CACHE"]) {
+      const { mod, fetches, glue } = await worker({ stored: { [name]: sound } });
+      const digest = mock.method(crypto.subtle, "digest");
+      try {
+        await mod.activateWorker();
+        assert.equal(digest.mock.callCount(), 0, name);
+      } finally {
+        digest.mock.restore();
+      }
+      assert.deepEqual(glue.given, [{ response: true, bytes: sound }], name);
+      assert.deepEqual(fetches, [], name);
+      assert.equal(mod.workerHealth.state, "ok");
+      assert.equal(mod.workerHealth.workerWasm, mod.WORKER_WASM_HASH);
+    }
+  });
+
+  test("throws a damaged copy away, downloads it once more and starts", async () => {
+    const wrong = new Uint8Array([1, 1, 1, 1]);
+    for (const name of ["WORKER_CACHE", "RUNTIME_CACHE"]) {
+      for (const bytes of [short, wrong, new Uint8Array()]) {
+        const { mod, caches, fetches, glue, held } = await worker({ stored: { [name]: bytes } });
+        await mod.activateWorker();
+        assert.equal(mod.workerHealth.state, "ok");
+        assert.equal(mod.workerHealth.attempts, 1, "within the same start");
+        assert.deepEqual(fetches, [{ url: mod.WORKER_WASM_URL, cache: "no-store" }]);
+        assert.deepEqual(glue.given.at(-1).bytes, sound);
+
+        assert.deepEqual(await held("RUNTIME_CACHE"), sound, "the next start has a copy");
+        if (name === "WORKER_CACHE") {
+          assert.equal(await held(name), null);
+          assert.deepEqual(
+            (await caches.open(mod.WORKER_CACHE)).mutations.map(({ type }) => type),
+            ["delete"],
+            "a retained generation is never written to",
+          );
+        }
+      }
+    }
+  });
+
+  test("starts from the other copy where one is damaged, without a fetch", async () => {
+    const { mod, fetches, glue } = await worker({
+      stored: { WORKER_CACHE: short, RUNTIME_CACHE: sound },
+    });
+    await mod.activateWorker();
+    assert.deepEqual(fetches, []);
+    assert.deepEqual(glue.given.map(({ bytes }) => bytes), [short, sound]);
+    assert.equal(mod.workerHealth.state, "ok");
+  });
+
+  test("keeps a sound copy that failed to start for another reason", async () => {
+    const glue = wasmGlue(sound);
+    globalThis.__initWasm = async () => { throw new RangeError("out of memory"); };
+    const { mod, caches, fetches, held } = await worker({ stored: { WORKER_CACHE: sound }, glue });
+    await assert.rejects(() => mod.activateWorker(), /out of memory/);
+    assert.equal(mod.workerHealth.state, "failed");
+    assert.equal(mod.workerHealth.workerWasm, null);
+    assert.deepEqual(fetches, []);
+    assert.deepEqual(await held("WORKER_CACHE"), sound);
+    assert.deepEqual((await caches.open(mod.WORKER_CACHE)).mutations, []);
+  });
+
+  test("changes nothing where a damaged copy cannot be downloaded again", async () => {
+    for (const download of [null, new Uint8Array([9, 9])]) {
+      const { mod, caches, held } = await worker({ stored: { WORKER_CACHE: short }, download });
+      await assert.rejects(() => mod.activateWorker(), /fetch failed|hash mismatch/);
+      assert.equal(mod.workerHealth.state, "failed");
+      assert.deepEqual(await held("WORKER_CACHE"), short);
+      assert.equal(caches.caches.has(mod.RUNTIME_CACHE), false);
+    }
+  });
+
+  test("starts from the download where storage refuses to keep it", async () => {
+    const { mod, caches, logs } = await worker({ stored: { WORKER_CACHE: short } });
+    const open = caches.open.bind(caches);
+    caches.open = async (name) => {
+      if (name === mod.RUNTIME_CACHE) throw new Error("quota exceeded");
+      return open(name);
+    };
+    await mod.activateWorker();
+    assert.equal(mod.workerHealth.state, "ok");
+    assert.ok(logs.some((line) => line.includes("quota exceeded")));
   });
 
   test("verifies an eviction recovery fetch without backfilling the retained cache", async () => {
     // Storage pressure can evict the entry. The old worker may use live bytes
     // only after proving they still match its stamped glue; it must not mutate
     // a retained generation while doing so.
-    const bytes = new Uint8Array([7, 7]);
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    const hex = Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("")
-      .slice(0, 16);
-    let fetches = 0;
-    const { caches } = withGlobals({
-      fetchImpl: async () => {
-        fetches += 1;
-        return new Response(bytes, { status: 200 });
-      },
-    });
-    const mod = await loadWith({
-      wasmHash: hex,
-      exports: ["workerWasmModule", "WORKER_CACHE"],
-    });
-    assert.equal(caches.caches.has(mod.WORKER_CACHE), false);
-    const buf = await mod.workerWasmModule();
-    assert.equal(buf.byteLength, 2);
-    assert.equal(fetches, 1, "an evicted entry is refetched exactly once");
+    const { mod, caches, fetches, glue } = await worker();
+    await mod.activateWorker();
+    assert.deepEqual(glue.given, [{ response: false, bytes: sound }]);
+    assert.equal(fetches.length, 1, "an evicted entry is refetched exactly once");
     assert.equal(
-      caches.caches.has(mod.WORKER_CACHE),
-      false,
+      caches.caches.size,
+      0,
       "runtime recovery must not recreate or backfill a retained TONK_WORKER cache",
     );
   });
@@ -1872,9 +1982,8 @@ describe("booting from the precached wasm", () => {
   test("fails loudly when the wasm cannot be recovered", async () => {
     // Better a visible failure with non-destructive retry/update guidance
     // than a worker that half-boots.
-    withGlobals({ fetchImpl: async () => new Response("", { status: 500 }) });
-    const mod = await loadWith({ exports: ["workerWasmModule"] });
-    await assert.rejects(() => mod.workerWasmModule());
+    const { mod } = await worker({ download: null });
+    await assert.rejects(() => mod.activateWorker(), /fetch failed/);
   });
 });
 

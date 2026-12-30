@@ -32,6 +32,17 @@ pub(crate) fn esc(s: &str) -> String {
     out
 }
 
+/// What a failed request says to a person: the worker's own sentence where it
+/// refused what was asked, else the failure as it stands.
+pub(crate) fn refusal(failure: &str) -> String {
+    let body = failure.find('{').map(|at| &failure[at..]);
+    let body = body.and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok());
+    let said = body
+        .as_ref()
+        .and_then(|body| body["error"]["message"].as_str());
+    said.unwrap_or(failure).to_string()
+}
+
 /// Render the failure callout (when the most recent submit errored) plus the
 /// result panel from the most recent successful response. Either may be empty.
 pub fn render_result(failure: Option<&str>, response: Option<&EvaluateResponse>) -> String {
@@ -40,7 +51,7 @@ pub fn render_result(failure: Option<&str>, response: Option<&EvaluateResponse>)
             "<wa-callout variant=\"danger\">\
                <wa-icon slot=\"icon\" name=\"circle-exclamation\"></wa-icon>{}\
              </wa-callout>",
-            esc(message)
+            esc(&refusal(message))
         ),
         None => String::new(),
     };

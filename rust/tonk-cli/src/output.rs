@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 use anyhow::{Context, Result};
 use dialog_corpus::Revision;
 use serde::Serialize;
-pub use tonk_worker_api::{Commits, EvaluateResponse, Match, Row};
+pub use tonk_worker_api::{Commits, EvaluateResponse};
 
 /// Output format selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

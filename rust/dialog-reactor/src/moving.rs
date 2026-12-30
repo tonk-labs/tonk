@@ -104,7 +104,7 @@ pub(crate) async fn is_late<Env: MoveProvider>(
     env: &Env,
 ) -> Result<bool, ReactorError> {
     let standing = standing(branch, env).await.map_err(failed)?;
-    Ok(standing == Standing::Late)
+    Ok(standing == Standing::Late && !branch.needs_migration(env).await?)
 }
 
 /// What moving that came to: a failure is only said, and tried again when the
@@ -155,11 +155,12 @@ async fn run<Env: MoveProvider>(
     env: &Env,
 ) -> Result<Option<Report>, ReactorError> {
     for attempt in 1.. {
-        match standing(branch, env).await.map_err(failed)? {
-            Standing::Current => return Ok(None),
-            // It is one of this release already, so nothing is left to ask.
-            Standing::Late => {}
-            Standing::Earlier => admitted(libraries, branch.of())?,
+        if !is_due(branch, env).await? {
+            return Ok(None);
+        }
+        // One that is of this release already has nothing left to ask.
+        if !is_late(branch, env).await? {
+            admitted(libraries, branch.of())?;
         }
         let install = Prepared::for_branch(branch, libraries, env).await?;
         let analyzer = Analyzer::new().map_err(failed)?;
@@ -196,18 +197,23 @@ const BLANK: &str = "tonk:blank";
 
 /// The components of the earlier release's library, each with an entity only
 /// it states. A person puts one in with `tonk eval table.yaml` as well, which
-/// records no install.
-const COMPONENTS: [(&str, &str); 9] = [
+/// records no install. Those a space's own library brings now are in
+/// [`BROUGHT`].
+const COMPONENTS: [(&str, &str); 7] = [
     ("code-editor", "tonk:code-editor/language/yaml"),
-    ("issue", "id:issue/blocks"),
     ("meta", "id:replica/active-branch"),
     ("notebook", "tonk:notebook/route"),
     ("prose-editor", "tonk:prose"),
     ("table", "tonk:table/sheet"),
-    ("tasks", "tonk:tasks/console"),
     ("tree-inspector", "tonk:tree-inspector/console"),
     ("version-control", "tonk:version-control/head"),
 ];
+
+/// The components of the earlier release that the library of every space
+/// brings now. One is recorded with that library, never as an install of its
+/// own: it would be taken for the space's main one, and the next upgrade
+/// would leave the space nothing else.
+const BROUGHT: [&str; 2] = ["/library/issue.clj", "/library/tasks.clj"];
 
 /// What goes in the place of what the earlier release installed.
 #[derive(Default)]
@@ -312,6 +318,9 @@ fn sources(installed: &[Installed], profile: bool) -> Vec<(String, String)> {
             true => installs::successor(&install.source),
             false => main.to_owned(),
         };
+        if BROUGHT.contains(&source.as_str()) {
+            continue;
+        }
         let prior = install.seed.to_string();
         match sources.iter_mut().find(|(known, _)| *known == source) {
             Some((_, follows)) if follows == installs::NONE => *follows = prior,
@@ -506,4 +515,41 @@ pub(crate) fn waits(branch: &Branch, error: ReactorError) -> Result<(), ReactorE
         refused: refusal.is_some(),
         reason: error.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a space's own library brings is recorded with it alone, also
+    /// where the earlier release recorded it as an install of its own.
+    #[test]
+    fn it_records_no_install_of_what_the_library_brings() {
+        let brought = tonk_library::SPACE.iter();
+        let brought: Vec<String> = brought.map(|part| format!("/library/{part}")).collect();
+        for (component, _) in COMPONENTS {
+            assert!(!brought.contains(&format!("/library/{component}.clj")));
+        }
+        for part in BROUGHT {
+            assert!(brought.contains(&part.to_owned()), "{part}");
+        }
+        let installed = |name: &str, seed: &str| Installed {
+            seed: seed.parse().unwrap(),
+            source: format!("/library/{name}.yaml"),
+            version: String::new(),
+            complete: true,
+        };
+        let all = [
+            installed("issue", "seed:1"),
+            installed("table", "seed:2"),
+            installed("tasks", "seed:3"),
+            installed("core", "seed:4"),
+        ];
+        let expected = [
+            (installs::SPACE, "seed:4"),
+            ("/library/table.clj", "seed:2"),
+        ];
+        let expected = expected.map(|(source, prior)| (source.to_owned(), prior.to_owned()));
+        assert_eq!(sources(&all, false), expected);
+    }
 }

@@ -12,14 +12,14 @@
 //! With `DIALOG` set, Dialog's own migration has run before, by itself.
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::{env, fs, io};
 
 use anyhow::{Context as _, Result, bail};
 use dialog_capability::Subject;
-use dialog_corpus::history::Version;
-use dialog_corpus::{Selector, Value};
+use dialog_corpus::history::{HistorySelector, Version};
+use dialog_corpus::{Cardinality, Selector, Statement, Update, Value};
 use dialog_effects::storage::{Directory, Location};
 use dialog_html::{Html, HtmlMount, StringHost};
 use dialog_notation::live::{Live, Reader};
@@ -33,7 +33,21 @@ use dialog_repository::{Branch, RepositoryExt as _};
 use dialog_storage::provider::storage::{CredentialStore, NativeSpace, Storage};
 use dialog_varsig::Principal as _;
 use futures_util::TryStreamExt as _;
-use tonk_migration::{Install, Library, migrate, space, standing};
+use tonk_migration::{Install, Library, convert, migrate, space, standing};
+
+/// A fact that defines nothing.
+struct Edit;
+
+impl Statement for Edit {
+    fn assert(self, update: &mut impl Update) {
+        let (the, of) = ("app.example/title", "id:an-edit");
+        let of = of.parse().expect("an entity");
+        let the = the.parse().expect("a relation");
+        update.associate(the, of, Value::String("Edit".into()), Cardinality::One);
+    }
+
+    fn retract(self, _: &mut impl Update) {}
+}
 
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
@@ -74,6 +88,58 @@ async fn naming<E: Reader>(
     }
     found.sort();
     Ok(found)
+}
+
+/// The relations of the facts of a person's that no text declares, with how
+/// many there are of each.
+async fn unread<E: Reader>(
+    branch: &Branch,
+    texts: &[String],
+    env: &E,
+) -> Result<BTreeMap<String, usize>> {
+    const DEFINING: [&str; 9] = [
+        "db",
+        "dialog",
+        "xyz.tonk.event",
+        "xyz.tonk.view",
+        "xyz.tonk.migration",
+        "xyz.tonk.seed",
+        "xyz.tonk.library",
+        "xyz.tonk.route",
+        "tonk.dialog",
+    ];
+    let mut declared = BTreeSet::new();
+    for text in texts {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        for at in words.windows(2).filter(|at| at[0] == ":the") {
+            declared.insert(at[1].trim_end_matches(')').to_string());
+        }
+    }
+    let history = branch.history(env);
+    let records = history.select(HistorySelector::All);
+    let records: Vec<_> = records.try_collect().await?;
+    let mut relations = BTreeSet::new();
+    for (_, record) in &records {
+        relations.insert(record.claim().the.clone());
+    }
+    let mut unread = BTreeMap::new();
+    for the in relations {
+        let domain = the.domain().to_string();
+        let defines = DEFINING.iter().any(|of| {
+            let rest = domain.strip_prefix(of);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        });
+        if defines || declared.contains(&the.to_string()) || declared.contains(&domain) {
+            continue;
+        }
+        let facts = Selector::new().the(the.clone());
+        let facts = branch.claims().select(facts).to_owned().perform(env);
+        let facts: Vec<_> = facts.await?.try_collect().await?;
+        if !facts.is_empty() {
+            unread.insert(the.to_string(), facts.len());
+        }
+    }
+    Ok(unread)
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -181,6 +247,15 @@ async fn main() -> Result<()> {
             Err(kept) => println!("  KEPT {}: {kept}", entry.of),
         }
     }
+    if listing {
+        let converted = convert(&held).into_iter();
+        let converted = converted.filter_map(|outcome| Some(outcome.result.ok()?.text));
+        let mut texts: Vec<String> = converted.collect();
+        texts.extend(documents.iter().cloned());
+        for (the, count) in unread(&branch, &texts, &session).await? {
+            println!("unread {count} {the}");
+        }
+    }
     println!("  rules {:?}", report.migrated.rules);
     println!("  set aside {:?}", report.migrated.set_aside);
     if listing {
@@ -188,10 +263,18 @@ async fn main() -> Result<()> {
             println!("names after {line}");
         }
     }
-    let head = branch.revision();
     let started = std::time::Instant::now();
     println!("standing {:?}", standing(&branch, &session).await?);
     println!("stood in {:?}", started.elapsed());
+    // What it costs from then on, after an edit that defines nothing.
+    let edit = branch.transaction().assert(Edit).commit();
+    let batch = edit.perform(&session).await?;
+    batch.publish().perform(&session).await?;
+    branch.refresh(&session).await?;
+    let head = branch.revision();
+    let started = std::time::Instant::now();
+    println!("after an edit {:?}", standing(&branch, &session).await?);
+    println!("stood then in {:?}", started.elapsed());
     let again = migrate(&branch, &install, &analyzer, &session).await?;
     println!(
         "again: {}, the head {}",

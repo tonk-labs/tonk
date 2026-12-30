@@ -1365,7 +1365,7 @@ mod tests {
         assert!(says.contains(state::NO_SERVER.title), "{says}");
         assert!(says.contains(state::NO_SERVER.message), "{says}");
         assert!(!says.contains(state::ALONE), "{says}");
-        assert!(host.asked(1).is_null());
+        assert_eq!(host.asked.length(), 1);
 
         let button = display.query_selector("button").unwrap().unwrap();
         button.unchecked_into::<HtmlElement>().click();

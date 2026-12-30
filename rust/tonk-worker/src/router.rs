@@ -191,6 +191,9 @@ pub use transact::{ProfileTransactPath, TransactPath, TransactResponse};
 #[cfg_attr(not(feature = "volatile-storage"), allow(dead_code))]
 mod view_tree;
 
+/// A view kept for a page that draws it.
+mod drawn_view;
+
 mod transfer;
 pub use transfer::ImportResponse;
 
@@ -546,6 +549,14 @@ pub fn api_router_from_state(state: AppState) -> (Router, Arc<LspHub>) {
         .route(
             "/api/repository/{repo}/branch/{branch}/move/{choice}",
             post(query::choose_move),
+        )
+        .route(
+            "/api/repository/{repo}/branch/{branch}/view",
+            post(drawn_view::view),
+        )
+        .route(
+            "/api/repository/{repo}/branch/{branch}/view/fired",
+            post(drawn_view::fired),
         )
         // Host/guest iframe bridge. The shell embeds an iframe
         // pointed at this URL; the handler records the iframe's

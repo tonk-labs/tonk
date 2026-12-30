@@ -73,6 +73,11 @@ const ROUTES: &[&str] = &[
     "/api/repository/{repo}/branch/{branch}/sync/push",
     "/api/repository/{repo}/branch/{branch}/sync/status",
     "/api/repository/{repo}/branch/{branch}/transact",
+    // A view the worker draws, told as it changes, and what its handlers
+    // send: the fired event is turned into the view's own command, which is
+    // committed as `transact` commits one, and the page counts its answer.
+    "/api/repository/{repo}/branch/{branch}/view",
+    "/api/repository/{repo}/branch/{branch}/view/fired",
     "/api/repository/{repo}/invite",
     "/api/repository/{repo}/invites",
     "/api/repository/{repo}/invites/{target_cid}/revoke",

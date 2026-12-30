@@ -8,10 +8,10 @@
 //! The `set` / `set_error` DOM functions live behind a `wasm32`
 //! cfg gate further down.
 
+#[cfg(target_arch = "wasm32")]
 use crate::notation_format;
 #[cfg(target_arch = "wasm32")]
 use tonk_host::Move;
-#[cfg(target_arch = "wasm32")]
 use tonk_host::error::ErrorKind;
 
 #[cfg(target_arch = "wasm32")]

@@ -45,7 +45,7 @@ const CARD_CAP: usize = 12;
 /// whatever its view mounts renders "no repository in context".
 pub fn render(failure: Option<&str>, response: Option<&EvaluateResponse>, with: &str) -> String {
     if let Some(message) = failure {
-        return notice("error", message);
+        return notice("error", &crate::render::refusal(message));
     }
     let Some(response) = response else {
         return String::new();
@@ -321,5 +321,15 @@ mod tests {
             html.contains("line 3: not in force: (uninstall rule:x)"),
             "{html}"
         );
+    }
+
+    #[dialog_common::test]
+    fn it_says_a_refusal_in_the_workers_own_words() {
+        let refused = r#"HTTP 400: {"error":{"kind":"analyze","message":"line 1: no such thing"}}"#;
+        let html = render(Some(refused), None, "main@did:key:z");
+        assert!(html.contains("line 1: no such thing"), "{html}");
+        assert!(!html.contains("HTTP"), "{html}");
+        let html = render(Some("fetch: offline {"), None, "main@did:key:z");
+        assert!(html.contains("fetch: offline {"), "{html}");
     }
 }

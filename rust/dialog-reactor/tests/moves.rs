@@ -38,7 +38,7 @@ const GARDEN: &[u8] = include_bytes!("../../tonk-migration/tests/stores/garden.j
 const EARLIER: &[u8] = include_bytes!("../../tonk-migration/tests/stores/earlier.json.zst");
 
 /// The space `stores/table.sh` makes: tonk's `table.yaml` put in by hand.
-const TABLE: &[u8] = include_bytes!("../../tonk-migration/tests/stores/table.json.zst");
+const TABLE: &[u8] = include_bytes!("stores/table.json.zst");
 
 /// The branch as it was before the last pet, by the name tonk gave it.
 const BEFORE: &str = "restore-5-ddd1fe30e478cb99";

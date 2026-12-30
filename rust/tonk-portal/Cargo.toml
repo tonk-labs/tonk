@@ -32,6 +32,7 @@ web-sys = { workspace = true, features = [
     "console",
     "CssStyleDeclaration",
     "CustomEvent",
+    "Url",
     "CustomEventInit",
     "CustomElementRegistry",
     "Document",
