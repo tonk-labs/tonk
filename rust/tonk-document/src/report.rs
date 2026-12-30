@@ -1,6 +1,7 @@
 //! What a document is told of: a block for each form, and what there is to
 //! say of it, in the types `/evaluate` answers with.
 
+use dialog_corpus::Entity;
 use dialog_notation::apply::{Did, DocumentReport};
 use dialog_notation::live::LiveError;
 use dialog_notation::{Diagnostic, Point, Syntax, Written};
@@ -102,14 +103,17 @@ pub(crate) fn rows(form: &Syntax, did: &[Did]) -> (Vec<Row>, Vec<Row>) {
     }
 }
 
-/// The relations of the commands `report` says were sent.
-pub(crate) fn sent(report: &DocumentReport) -> impl Iterator<Item = String> {
+/// The commands `report` says were sent, each by its entity and relation.
+pub(crate) fn sent(report: &DocumentReport) -> impl Iterator<Item = (&Entity, &str)> {
     let did = report.forms.iter().flat_map(|form| &form.did);
     let sent = did.filter_map(|did| match did {
-        Did::Issued(sent) => Some(&sent.with),
+        Did::Issued(sent) => Some(sent),
         _ => None,
     });
-    sent.flatten().map(|fact| fact.the.to_string())
+    sent.flat_map(|sent| {
+        let relations = sent.with.iter().map(|fact| fact.the.as_str());
+        relations.map(|relation| (&sent.this, relation))
+    })
 }
 
 /// What is said of facts a form retracts and nothing took.

@@ -85,12 +85,12 @@ async fn record(
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::SiteSelect> for CommandEnv {
     async fn execute(&self, command: tonk_schema::command::SiteSelect) -> Outcome {
-        let site = command.site.0;
+        let site = command.site;
         if !site.to_string().starts_with("site:") {
             log!("site/select: not a site: {site}");
             return Err(Failure::new(format!("{site} is not a site")));
         }
-        let text: String = command.text.0.trim().chars().take(LIMIT).collect();
+        let text: String = command.text.trim().chars().take(LIMIT).collect();
         let tonk = self.state().read().await;
         let origin = self.origin();
         if origin.repo.is_empty() {

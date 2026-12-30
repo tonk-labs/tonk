@@ -189,7 +189,7 @@ impl dialog_capability::Provider<tonk_schema::command::InstallComponent>
         command: tonk_schema::command::InstallComponent,
     ) -> tonk_schema::invocation::Outcome {
         use tonk_schema::invocation::{Done, Failure};
-        let entity = command.component.0;
+        let entity = command.component;
         let component = entity.to_string();
         let Some(source) = component_url(&component) else {
             tonk_common::log!("library/install: '{component}' is not a library component");

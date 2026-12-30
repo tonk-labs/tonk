@@ -101,7 +101,7 @@ impl dialog_capability::Provider<tonk_schema::command::DeleteAccount>
         use tonk_schema::invocation::Failure;
         use tonk_schema::{ceremony, ceremony_state};
 
-        let email = command.email.0;
+        let email = command.email;
         log!(
             "delete-account: asked from client {:?}",
             self.client().map(|c| c.0.clone())

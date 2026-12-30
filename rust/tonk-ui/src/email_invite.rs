@@ -484,13 +484,10 @@ async fn account() -> (Stage, Option<String>, bool) {
 
 /// Ask for another activation email, as the account ceremony does.
 async fn resend() -> bool {
-    crate::api::transact_profile(json!({"claims":[{"op":"assert","application":{
-        "predicate":{"kind":"transient","concept":{
-            "description":"Request another activation email.",
-            "with":{"at":{"the":"xyz.tonk.resend-activation/at","as":"natural:64"}}
-        }},
-        "parameters":{"at":js_sys::Date::now() as u64}
-    }}]}))
+    crate::api::transact_profile(tonk_schema::command::request(
+        ":account/resend-activation",
+        json!({ "at": js_sys::Date::now() as u64 }),
+    ))
     .await
     .is_ok()
 }
@@ -543,12 +540,11 @@ async fn claim_personal(
             js_sys::Date::now() as u64,
             (js_sys::Math::random() * u64::MAX as f64) as u64
         );
-        crate::api::transact_profile(json!({"claims":[{"op":"assert","application":{
-            "predicate":{"kind":"transient","concept":{"with":{
-              "request":{"the":"xyz.tonk.personal-invite/request","as":"Text","cardinality":"one"},
-              "account":{"the":"xyz.tonk.personal-invite/account","as":"Entity","cardinality":"one"}
-            }}},"parameters":{"this":request,"request":op.to_string(),"account":root_did}
-        }}]}))
+        crate::api::transact_profile(json!({ "invoke": {
+            "command": ":tonk/personal-invite",
+            "record": { "request": op.to_string(), "account": root_did },
+            "this": request,
+        } }))
         .await
         .map_err(|_| retry)?;
         let query = json!({"predicate":{"with":{"answer":{"the":"xyz.tonk.personal-invite/answer","as":"Text","cardinality":"one"}}},
@@ -638,12 +634,11 @@ async fn claim(host: &HtmlElement, id: &str) -> Result<(), String> {
     );
     let branch = crate::api::profile_branch();
     let field = |the: &str, kind: &str| json!({"the":the,"as":kind,"cardinality":"one"});
-    crate::api::transact_profile(json!({"claims":[{"op":"assert","application":{
-        "predicate":{"kind":"transient","concept":{"with":{
-            "id":field("xyz.tonk.claim-email-invitation/id","Text"),
-            "account":field("xyz.tonk.claim-email-invitation/account","Entity")
-        }}},"parameters":{"this":request,"id":id,"account":root_did}
-    }}]}))
+    crate::api::transact_profile(json!({ "invoke": {
+        "command": ":tonk/claim-email-invitation",
+        "record": { "id": id, "account": root_did },
+        "this": request,
+    } }))
     .await
     .map_err(|_| "Couldn’t start joining. Your invitation is safe to retry.")?;
     let query = json!({"predicate":{"with":{

@@ -71,35 +71,35 @@ async fn ask(env: &CommandEnv, request: &str, time: f64) -> Outcome {
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::AddAccount> for CommandEnv {
     async fn execute(&self, command: tonk_schema::command::AddAccount) -> Outcome {
-        ask(self, "account", command.time.0).await
+        ask(self, "account", command.time).await
     }
 }
 
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::ShareLink> for CommandEnv {
     async fn execute(&self, command: tonk_schema::command::ShareLink) -> Outcome {
-        ask(self, "share", command.time.0).await
+        ask(self, "share", command.time).await
     }
 }
 
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::ViewMembers> for CommandEnv {
     async fn execute(&self, command: tonk_schema::command::ViewMembers) -> Outcome {
-        ask(self, "members", command.time.0).await
+        ask(self, "members", command.time).await
     }
 }
 
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::ConnectAgent> for CommandEnv {
     async fn execute(&self, command: tonk_schema::command::ConnectAgent) -> Outcome {
-        ask(self, "agent", command.time.0).await
+        ask(self, "agent", command.time).await
     }
 }
 
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::ConnectSpace> for CommandEnv {
     async fn execute(&self, command: tonk_schema::command::ConnectSpace) -> Outcome {
-        ask(self, "connect", command.time.0).await
+        ask(self, "connect", command.time).await
     }
 }
 
@@ -109,7 +109,7 @@ impl dialog_capability::Provider<tonk_schema::command::ConnectSpace> for Command
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::Inspect> for CommandEnv {
     async fn execute(&self, command: tonk_schema::command::Inspect) -> Outcome {
-        ask(self, "inspect", command.time.0).await
+        ask(self, "inspect", command.time).await
     }
 }
 

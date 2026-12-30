@@ -248,7 +248,7 @@ impl dialog_capability::Provider<tonk_schema::command::ReplicateSpace>
         command: tonk_schema::command::ReplicateSpace,
     ) -> tonk_schema::invocation::Outcome {
         use tonk_schema::invocation::{Done, Failure};
-        let space = command.space.0;
+        let space = command.space;
         let key = space.to_string();
         // A space may only ask for ITSELF; the profile may ask for any.
         if !self.may_target_space(&key) {

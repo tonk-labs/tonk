@@ -751,7 +751,7 @@ impl dialog_capability::Provider<tonk_schema::command::Load> for crate::router::
         // `this` is the site entity to stamp, `path` the route-relative
         // path to match + record.
         let site = command.this.to_string();
-        let path = command.path.0;
+        let path = command.path;
         // An empty `origin.repo` means the commit landed on the profile
         // branch (the profile is outside the named-repo namespace).
         let repo = self.origin().repo.clone();

@@ -47,10 +47,10 @@ fn intent(expression: &Entity, command: &str) -> Option<Entity> {
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::Interpret> for CommandEnv {
     async fn execute(&self, command: tonk_schema::command::Interpret) -> Outcome {
-        let expression = command.expression.0;
-        let input = command.input.0;
-        let site = command.site.0;
-        let time = command.time.0;
+        let expression = command.expression;
+        let input = command.input;
+        let site = command.site;
+        let time = command.time;
         let tonk = self.state().read().await;
         let origin = self.origin().clone();
         let branch = || {

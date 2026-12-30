@@ -175,7 +175,7 @@ impl dialog_capability::Provider<tonk_schema::command::EnrollCustomer>
         &self,
         command: tonk_schema::command::EnrollCustomer,
     ) -> tonk_schema::invocation::Outcome {
-        let email = (!command.email.0.trim().is_empty()).then(|| command.email.0.trim().to_owned());
+        let email = (!command.email.trim().is_empty()).then(|| command.email.trim().to_owned());
         // Enrollment must present custody material, and minting it
         // needs a passkey the worker cannot prompt for. So the page
         // is asked to mediate: it runs one assertion and posts the
