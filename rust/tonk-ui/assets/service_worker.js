@@ -72,9 +72,9 @@ self.addEventListener("unhandledrejection", event => {
 // times initialization has been attempted.
 const workerHealth = {
     state: "idle", // idle | initializing | ok | failed
-    // Digest of the exact ArrayBuffer handed to wasm-bindgen init. This is
-    // runtime evidence that the active glue booted its own verified Wasm, not
-    // merely that the expected bytes existed in an install fixture.
+    // Hash prefix of the Wasm this glue booted, set once it has started. The
+    // bytes were checked against it when they were downloaded, before they were
+    // stored under this build's name, and not again at each start.
     workerWasm: null,
     error: null,
     attempts: 0,
@@ -132,7 +132,7 @@ function healthResponse() {
 const SHELL_CACHE = `TONK_SHELL_${BUILD_ID}`;
 
 // Where this worker's own wasm lives. Separate from the shell graph because it
-// is instantiated as bytes rather than returned as an ordinary response.
+// is started in here rather than returned to a page.
 const WORKER_CACHE = `TONK_WORKER_${BUILD_ID}`;
 // A first install verifies and pins only the worker's own executable runtime
 // before activation. The complete offline generation is assembled after the
@@ -216,7 +216,7 @@ const INIT_RETRY_HOLDOFF_MS = 5000;
 //
 // The fix is to make the worker self-contained. At install we fetch the
 // wasm, verify it against the hash stamped alongside THIS glue, and
-// store it in a per-build cache. `init()` instantiates from those cached bytes.
+// store it in a per-build cache. `init()` instantiates from that cached response.
 // If storage evicts them, recovery accepts a `no-store` fetch only after the
 // same digest check and never writes it back into the retained generation.
 
@@ -927,17 +927,75 @@ function extendOfflineGeneration(event) {
     event.waitUntil(offlineFillScheduled);
 }
 
-/// The wasm bytes this worker boots from: prefer the complete offline
-/// generation, then the first-install runtime pin. If storage pressure evicts
-/// both entries, recover only by fetching with `no-store` and re-verifying
-/// against this glue's stamp. The verified bytes may boot this instance but
-/// must not backfill the retained cache.
-async function workerWasmModule() {
-    const cached = await caches.match(WORKER_WASM_URL, { cacheName: WORKER_CACHE }) ??
-        await caches.match(WORKER_WASM_URL, { cacheName: RUNTIME_CACHE });
-    if (cached) return cached.arrayBuffer();
-    log("Worker wasm missing from cache — refetching");
-    return fetchVerifiedWorkerWasm();
+/// The stored copy of this worker's wasm in `cacheName`, as a response, or
+/// null where there is none.
+async function storedWorkerWasm(cacheName) {
+    return await caches.match(WORKER_WASM_URL, { cacheName }) ?? null;
+}
+
+/// Whether the stored copy is the file this glue was stamped with. A
+/// development build stamps no hash, so there is nothing to tell it by.
+async function storedWorkerWasmIsSound(cacheName) {
+    if (WORKER_WASM_HASH === "dev") return true;
+    return await verifiedGenerationResponse(
+        [cacheName],
+        WORKER_WASM_URL,
+        WORKER_WASM_HASH,
+    ) != null;
+}
+
+/// Put a verified copy in place of the damaged ones. It goes into the runtime
+/// cache, which a start asks second: a retained generation is never written to,
+/// it only loses the entry that is of no use to it. A start does not depend on
+/// this: where storage refuses, the next one downloads again.
+async function replaceDamagedWorkerWasm(damaged, bytes) {
+    try {
+        const runtime = await caches.open(RUNTIME_CACHE);
+        await runtime.put(WORKER_WASM_URL, new Response(bytes, {
+            headers: { "content-type": "application/wasm" },
+        }));
+        for (const cacheName of damaged) {
+            if (cacheName === RUNTIME_CACHE) continue;
+            await (await caches.open(cacheName)).delete(WORKER_WASM_URL);
+        }
+    } catch (error) {
+        log("Unable to replace the damaged worker wasm:", error);
+    }
+}
+
+/// Start the wasm this glue was built with: from the complete offline
+/// generation, then from the first-install runtime pin.
+///
+/// The browser gets the stored response as it is. It compiles while it reads,
+/// and may keep the compiled code beside the response for the next start. Every
+/// copy was verified before it was stored under this build's name, so its hash
+/// is not computed again for a start that works. It is for one that does not:
+/// a copy that is damaged is replaced by one verified download, and a sound one
+/// failed for another reason, which is the caller's to report.
+///
+/// If storage pressure evicts both entries, recover only by fetching with
+/// `no-store` and verifying against this glue's stamp. Those bytes may boot this
+/// instance but must not backfill the retained cache.
+async function startWorkerWasm() {
+    const damaged = [];
+    for (const cacheName of [WORKER_CACHE, RUNTIME_CACHE]) {
+        const module_or_path = await storedWorkerWasm(cacheName);
+        if (!module_or_path) continue;
+        try {
+            await init({ module_or_path });
+            workerHealth.workerWasm = WORKER_WASM_HASH;
+            return;
+        } catch (error) {
+            if (await storedWorkerWasmIsSound(cacheName)) throw error;
+            log(`Worker wasm in ${cacheName} is damaged — refetching:`, error);
+            damaged.push(cacheName);
+        }
+    }
+    if (damaged.length === 0) log("Worker wasm missing from cache — refetching");
+    const bytes = await fetchVerifiedWorkerWasm();
+    await init({ module_or_path: bytes });
+    workerHealth.workerWasm = WORKER_WASM_HASH;
+    if (damaged.length > 0) await replaceDamagedWorkerWasm(damaged, bytes);
 }
 
 async function activateWorker() {
@@ -952,21 +1010,7 @@ async function activateWorker() {
         workerHealth.state = "initializing";
         workerHealth.attempts += 1;
         workerHealth.lastAttemptAt = now;
-        tonkServiceWorkerResolves = workerWasmModule()
-            .then(async module_or_path => {
-                if (WORKER_WASM_HASH === "dev") {
-                    workerHealth.workerWasm = "dev";
-                    return init({ module_or_path });
-                }
-                const actual = await digestOf(module_or_path);
-                if (actual.slice(0, WORKER_WASM_HASH.length) !== WORKER_WASM_HASH) {
-                    throw new Error(
-                        `worker wasm hash mismatch: expected ${WORKER_WASM_HASH}, got ${actual}`,
-                    );
-                }
-                workerHealth.workerWasm = actual.slice(0, WORKER_WASM_HASH.length);
-                return init({ module_or_path });
-            })
+        tonkServiceWorkerResolves = startWorkerWasm()
             .then(() => activate(BUILD_ID, ASSET_PATHS))
             .then(worker => {
                 workerHealth.state = "ok";
