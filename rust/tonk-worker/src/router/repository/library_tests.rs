@@ -623,3 +623,109 @@ async fn a_check_says_whether_an_update_waits() {
         "{failed}"
     );
 }
+
+/// A document that a component brings is the space's from then on. What a
+/// person wrote over, what they took out of it and what they left alone stand
+/// through two updates, and what a library says no more goes and comes back
+/// with the one that says it again.
+#[dialog_common::test]
+async fn it_leaves_a_starting_text_to_the_space() {
+    const NOTEBOOK: &str = "/library/notebook.clj";
+    const SAID: &str = "Saves the notebook it wraps as a Markdown file on Cmd+S / Ctrl+S.";
+    let tonk = test_state().await;
+    let core = library::document(library::SPACE).await.unwrap();
+    let space = Branch::space(&tonk, &core).await;
+    let first = library::document(NOTEBOOK).await.unwrap();
+    let installed = install_component(&tonk, space.key(), CONTENT_BRANCH, NOTEBOOK).await;
+    assert!(installed.unwrap());
+    let known = first.split("(assert").next().unwrap();
+    for edit in [
+        r##"(assert (id:notebook/scratch :notebook/title "My notes"))"##,
+        r##"(assert (id:notebook/scratch/1 :block/source "# My list"))"##,
+        r##"(retract (id:notebook/scratch :notebook/at* {"N9" id:notebook/scratch/3}))"##,
+    ] {
+        space.write(&format!("{known}\n{edit}")).await;
+    }
+
+    let session = space.session().await;
+    let of = async |entity: &str| -> BTreeSet<String> {
+        let found = live_claims(&tonk, &session, &[entity]).await.unwrap();
+        let said = |claim: RawClaim| format!("{} {:?}", claim.the, claim.is);
+        found.into_iter().map(said).collect()
+    };
+    let notebook = async || {
+        let mut all = Vec::new();
+        for part in ["", "/1", "/2", "/3"] {
+            all.push(of(&format!("id:notebook/scratch{part}")).await);
+        }
+        all
+    };
+    let theirs = notebook().await;
+    let holds = |part: usize, text: &str| theirs[part].iter().any(|said| said.contains(text));
+    assert!(holds(0, "My notes") && holds(1, "# My list") && !holds(0, "N9"));
+    assert!(holds(2, "?notebook :notebook/title ?title"));
+    let described = async || {
+        let element = of("tonk:element/notebook-save").await;
+        element.iter().any(|said| said.contains(SAID))
+    };
+    assert!(described().await);
+
+    let next = first
+        .replace(SAID, "Another description.")
+        .replace("A `dialog` fence is a live cell", "A fence is live")
+        .replace("Query cells run on their own", "Cells run");
+    assert!(next.contains("A fence is live") && next.contains("Cells run"));
+    for (text, says) in [(next, false), (first, true)] {
+        let current = read_installed_seed_in(&tonk, &session, NOTEBOOK).await;
+        let current = current.unwrap().expect("the component is installed");
+        let updated = install_seed(&tonk, space.key(), &session, current, text).await;
+        assert!(updated.unwrap());
+        assert_eq!(notebook().await, theirs);
+        assert_eq!(described().await, says);
+    }
+}
+
+/// A view of the library that a person wrote anew is the one that draws, and
+/// stays the only one through an upgrade that ships its own again.
+#[dialog_common::test]
+async fn an_upgrade_leaves_a_view_a_person_changed() {
+    const NOTEBOOK: &str = "/library/notebook.clj";
+    const VIEW: &str = "(view/html (?n :notebook/ui ?ui) (?n :notebook/title ?title)
+                         (?ui = [:p \"Mine: \" ?title]))";
+    let tonk = test_state().await;
+    let shipped = library::document(library::SPACE).await.unwrap();
+    let space = Branch::space(&tonk, &shipped).await;
+    let installed = install_component(&tonk, space.key(), CONTENT_BRANCH, NOTEBOOK).await;
+    assert!(installed.unwrap());
+    let session = space.session().await;
+    let drawn = || async {
+        let derives = format!("on:{}", "xyz.tonk.notebook.view/ui");
+        let rules = dialog_corpus::Selector::new();
+        let rules = rules.the("dialog.rule/derives".parse().unwrap());
+        let rules = session.handle().claims().select(rules).to_owned();
+        let rules = rules.perform(&tonk.operator).await.unwrap();
+        let rules: Vec<Fact> = futures_util::TryStreamExt::try_collect(rules)
+            .await
+            .unwrap();
+        let rules = rules.into_iter();
+        let rules = rules.filter(|rule| format!("{:?}", rule.is).contains(&derives));
+        rules.map(|rule| rule.of).collect::<Vec<_>>()
+    };
+    let theirs = drawn().await;
+    space.write(VIEW).await;
+    let mine = drawn().await;
+    assert_eq!(mine.len(), 1, "{mine:?}");
+    assert_ne!(mine, theirs);
+
+    let notebook = read_installed_seed_in(&tonk, &session, NOTEBOOK).await;
+    let notebook = notebook.unwrap().unwrap();
+    let next = shipped_text(NOTEBOOK).await;
+    let updated = install_seed(&tonk, space.key(), &session, notebook, next).await;
+    assert!(updated.unwrap());
+    assert_eq!(drawn().await, mine);
+}
+
+async fn shipped_text(source: &str) -> String {
+    let text = library::document(source).await.unwrap();
+    format!("{text}\n; the next release\n")
+}

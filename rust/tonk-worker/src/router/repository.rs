@@ -4817,6 +4817,9 @@ async fn install_seed(
     let mut attempt = 0;
     loop {
         let uninstall = uninstall_claims(tonk, session, &installs, &in_lineage, &subject).await?;
+        // Asked of the space as it stands, before the last install is taken
+        // back: after that, what it wrote reads as taken away.
+        let install = without_theirs(tonk, session, &source, &install).await?;
         let beside = given_way(tonk, session, &install).await?;
         let record = |installed: &dialog_corpus::history::Version| {
             installs::record(&shipped, &source, &prior, installed)
@@ -4901,6 +4904,7 @@ pub(super) async fn install_fresh_from(
     let record = |installed: &dialog_corpus::history::Version| {
         installs::record(&seed, source, SEED_NONE, installed)
     };
+    let install = without_theirs(tonk, &session, source, &install).await?;
     let beside = given_way(tonk, &session, &install).await?;
     let mut attempt = 0;
     while let Err(error) =
@@ -4910,6 +4914,21 @@ pub(super) async fn install_fresh_from(
     }
     session.poll(&tonk.operator).await;
     Ok(())
+}
+
+/// `install`, of the library at `source`, without the data that the space has
+/// made its own ([`installs::yielding`]).
+async fn without_theirs(
+    tonk: &TonkState,
+    session: &crate::reactor::BranchSession,
+    source: &str,
+    install: &Says,
+) -> Result<Says, RepositoryError> {
+    let theirs = installs::yielding(session.handle(), source, &install.facts, &tonk.operator);
+    let theirs = theirs.await.map_err(RepositoryError::Internal)?;
+    let mut install = install.clone();
+    install.facts.retain(|fact| !theirs.contains(fact));
+    Ok(install)
 }
 
 /// Of what `install` stores, what gives way to the space's own views (see
@@ -5049,6 +5068,9 @@ fn with_library<Line: dialog_repository::Line>(
 /// declares what it uses of core again (the same concepts, the same
 /// attributes), and a fact has no owner: reverting one library's copy would
 /// take it from the library still relying on it.
+///
+/// So does a document an install brought, a notebook or a table: it is the
+/// space's own from then on ([`installs::is_document`]).
 async fn uninstall_claims(
     tonk: &TonkState,
     session: &crate::reactor::BranchSession,
@@ -5083,6 +5105,16 @@ async fn uninstall_claims(
     for version in &versions {
         for claim in assertions_at_version(tonk, session, version).await? {
             if &claim.of == subject || claim.the.as_str().starts_with(SEED_RECORD_PREFIX) {
+                continue;
+            }
+            // A document that a library brought is the space's from then on,
+            // and the next install writes none over it.
+            let fact = Fact {
+                the: claim.the.clone(),
+                of: claim.of.clone(),
+                is: claim.is.clone(),
+            };
+            if installs::is_document(&fact) {
                 continue;
             }
             if seen.insert(claim_identity(&claim)) {

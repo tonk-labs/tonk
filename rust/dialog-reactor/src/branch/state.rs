@@ -246,7 +246,7 @@ impl BranchState {
         self.current.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// Ask again: a pull may have brought what an earlier release wrote.
+    /// Ask again: a pull or an import may have brought what an earlier release wrote.
     pub(crate) fn reopen_migration(&self) {
         *self.waiting.lock() = None;
         self.current

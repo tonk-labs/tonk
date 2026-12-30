@@ -11,12 +11,16 @@ use std::fmt::Display;
 
 use base58::{FromBase58 as _, ToBase58 as _};
 use dialog_corpus::history::{HistorySelector, Version};
-use dialog_corpus::{Changes, Entity, Fact, Instruction, Selector, Statement as _, Value};
+use dialog_corpus::{
+    Changes, Entity, Fact, Instruction, Relation, Selector, Statement as _, Value,
+};
 use dialog_query::{Output as _, Query, Term};
 use dialog_repository::Branch;
 use futures_util::StreamExt as _;
 use tonk_schema::domain::seed;
 use tonk_schema::{SeedAvailable, SeedInstall, SeedInstalled};
+
+pub use tonk_migration::is_document;
 
 use crate::env::SelectProvider;
 
@@ -161,6 +165,68 @@ pub async fn versions<Env: SelectProvider>(
     let of = |seed: &String| sources.get(seed).is_some_and(|recorded| recorded == source);
     let versions = versions.into_iter().filter(|(seed, _)| of(seed));
     Ok(versions.map(|(_, version)| version).collect())
+}
+
+/// Of `library`, the facts a library from `source` being installed again on
+/// `branch` stores, the data that the space has made its own since: a text a
+/// person wrote over, or one they took away. The install leaves these out, and
+/// what they made stands.
+///
+/// What an install took back itself is no person's doing: a library may say
+/// again what the one before it no longer said.
+pub async fn yielding<Env: SelectProvider>(
+    branch: &Branch,
+    source: &str,
+    library: &[Fact],
+    env: &Env,
+) -> Result<Vec<Fact>, String> {
+    let source = successor(source);
+    let history = branch.history(env);
+    let records = history.select(HistorySelector::All);
+    tokio::pin!(records);
+    let mut sources = HashMap::new();
+    let mut installs = Vec::new();
+    // Who took each fact away last: the changelog is in the order of versions.
+    let mut taken = HashMap::new();
+    while let Some(record) = records.next().await {
+        let (version, record) = record.map_err(unread("library install history"))?;
+        let claim = record.claim();
+        if !record.is_assertion() {
+            taken.insert(said(&claim.the, &claim.of, &claim.is), version);
+            continue;
+        }
+        match (claim.the.as_str(), &claim.is) {
+            ("xyz.tonk.seed/source", Value::String(source)) => {
+                sources.insert(claim.of.to_string(), successor(source));
+            }
+            ("xyz.tonk.seed/version" | "xyz.tonk.seed/install-version", Value::String(version)) => {
+                installs.push((claim.of.to_string(), version.clone()))
+            }
+            _ => {}
+        }
+    }
+    installs.retain(|(seed, _)| sources.get(seed) == Some(&source));
+    let versions = installs.iter().map(|(_, version)| decode_version(version));
+    let versions: HashSet<Version> = versions.flatten().collect();
+    // An install is staged right after the commit that takes the last one back.
+    let by_install = |version: &Version| {
+        let next = Version::new(version.origin, version.edition.successor());
+        versions.contains(&next)
+    };
+    let mut before = Vec::new();
+    for (_, version) in &installs {
+        before.extend(written(branch, version, env).await?);
+    }
+    before.retain(|fact| {
+        let taken = taken.get(&said(&fact.the, &fact.of, &fact.is));
+        !taken.is_some_and(by_install)
+    });
+    let theirs = tonk_migration::yielding(branch, library, &before, env).await;
+    theirs.map_err(unread("what the space made its own"))
+}
+
+fn said(the: &Relation, of: &Entity, is: &Value) -> String {
+    format!("{the} {of} {is:?}")
 }
 
 /// Every fact the commit at `version` wrote on `branch`.
