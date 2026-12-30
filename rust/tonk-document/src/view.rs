@@ -22,6 +22,7 @@ use dialog_notation::view::mount::{Edit, Mount};
 use dialog_notation::view::places::Places;
 use dialog_notation::view::shape::{Subscription, is_view};
 use dialog_notation::{Analyzer, Checked, Step, Syntax, check_on};
+use dialog_query::DeductiveRule;
 use dialog_repository::Stack;
 use serde::Serialize;
 
@@ -262,7 +263,7 @@ impl View {
                     return Ok(Some(frame));
                 }
                 Ok(found) => match &self.state {
-                    State::Kept(held, _) if **held == found => {}
+                    State::Kept(held, _) if same(held, &found) => {}
                     _ => self.state = State::Kept(Box::new(found), None),
                 },
             }
@@ -357,6 +358,26 @@ impl View {
             (stepped, restored) => stepped.or(restored.map(Frame::Ops)),
         })
     }
+}
+
+/// Whether `found` draws what `held` does. Each time a view is read the
+/// variables of its rules are named anew, so the rules are compared by what
+/// they are stored as, and the rest as it is written.
+fn same(held: &Subscription, found: &Subscription) -> bool {
+    let rules = |view: &Subscription| {
+        let shaped = &view.shaped;
+        let rules = shaped.laid.iter().chain(&shaped.stored);
+        rules.map(DeductiveRule::this).collect::<Vec<_>>()
+    };
+    let (one, other) = (&held.shaped, &found.shaped);
+    held.subject == found.subject
+        && held.value == found.value
+        && one.name == other.name
+        && one.subject == other.subject
+        && one.value == other.value
+        && one.premises == other.premises
+        && one.source == other.source
+        && rules(held) == rules(found)
 }
 
 /// The view `ask` asks for, as `stack` holds it now; or what the page is told
