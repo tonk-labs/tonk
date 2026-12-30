@@ -413,10 +413,25 @@ pub fn set_upgrading(host: &Element) {
 /// (offline/unauthorized/malformed).
 #[cfg(target_arch = "wasm32")]
 pub fn set_absence(host: &Element, state: State, label: &str, notation: &str) {
+    let facts = Facts {
+        text: notation.to_owned(),
+        lacks: Vec::new(),
+    };
+    set_absence_of(host, state, label, || facts.draw());
+}
+
+#[cfg(target_arch = "wasm32")]
+fn set_absence_of(
+    host: &Element,
+    state: State,
+    label: &str,
+    notation: impl FnOnce() -> Option<Element>,
+) {
     let _ = host.set_attribute("data-state", state.as_str());
     // A prior loud error must not linger under an absence.
     remove_error_callout(host);
     remove_absence_callout(host);
+    remove_default_notice(host);
 
     // Show the matching slot child (if any) and hide the rest. A present
     // matching child is the embedder opting out of the built-in fallback.
@@ -462,25 +477,7 @@ pub fn set_absence(host: &Element, state: State, label: &str, notation: &str) {
     // `<tonk-notation>` (syntax-highlighted, monospace — the same renderer
     // the app uses for entity dumps), which reads its source from a
     // `<script type="text/tonk-notation">` child.
-    let notation_body: Option<Element> = match (
-        document.create_element("tonk-notation"),
-        document.create_element("script"),
-    ) {
-        (Ok(notation_el), Ok(script)) => {
-            let _ = script.set_attribute("type", "text/tonk-notation");
-            script.set_text_content(Some(notation));
-            let _ = notation_el.append_child(&script);
-            Some(notation_el)
-        }
-        _ => match document.create_element("code") {
-            Ok(code) => {
-                code.set_text_content(Some(notation));
-                Some(code)
-            }
-            Err(_) => None,
-        },
-    };
-    if let Some(body) = notation_body
+    if let Some(body) = notation()
         && let Ok(query) = document.create_element("div")
     {
         let _ = query.set_attribute("class", "tonk-display-query");
@@ -492,119 +489,78 @@ pub fn set_absence(host: &Element, state: State, label: &str, notation: &str) {
     }
 }
 
-/// Loud `no-entity` diagnostic: the entity is on the branch but does not
-/// match its model concept because one or more required attributes are
-/// absent. Renders the concept as an entity dump where every required
-/// attribute is a line — present ones carry their value, missing ones
-/// render as a squiggled `_` with a `<wa-tooltip>` naming the absent
-/// attribute URI — so the viewer sees *why* the match failed without
-/// hand-querying.
-///
-/// `present` is `(field, value)` for attributes the entity carries;
-/// `missing` is `(field, attribute_uri)` for the absent ones. The
-/// notation source stays clean (`:field _`); the tooltip text rides
-/// out-of-band as a `data-error-<field>` attribute on the
-/// `<tonk-notation>`, which its renderer turns into the squiggle +
-/// tooltip. An embedder may still own the state via a `slot="no-entity"`
-/// child.
+/// What the branch says of an entity that no view draws, as a document writes
+/// it, one fact a line.
 #[cfg(target_arch = "wasm32")]
-pub fn set_no_entity_diagnostic(
-    host: &Element,
-    model: &str,
-    entity: &str,
-    present: &[(String, String)],
-    missing: &[(String, String)],
-    mistyped: &[(String, String, String)],
-) {
-    let _ = host.set_attribute("data-state", State::NoEntity.as_str());
-    remove_error_callout(host);
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+pub struct Facts {
+    /// The facts. One that is not there has `_` for its value.
+    pub text: String,
+    /// What keeps the entity from being drawn.
+    pub lacks: Vec<Lack>,
+}
+
+/// A fact that is not there, or is not what the concept says.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct Lack {
+    /// The line it starts on, from 0.
+    pub line: usize,
+    /// What is wrong with it.
+    pub why: String,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Facts {
+    /// What is wrong, said in a few words: looking for a fact that is right
+    /// there, of another type, is looking for the wrong thing.
+    fn label(&self) -> &'static str {
+        let lines: Vec<&str> = self.text.lines().collect();
+        let missing = |lack: &&Lack| {
+            let line = lines.get(lack.line);
+            line.is_none_or(|line| line.ends_with(" _)"))
+        };
+        match self.lacks.iter().filter(missing).count() {
+            0 if self.lacks.is_empty() => "The view draws nothing for this",
+            0 => "Concept mismatch: a value is of another type",
+            some if some == lines.len() => "Not found",
+            _ => "Concept mismatch: a required fact is missing",
+        }
+    }
+
+    /// They, coloured, with each line that lacks something marked: a
+    /// `<tonk-notation>` reads its text from a script and the marks from
+    /// `data-error-<line>`.
+    fn draw(&self) -> Option<Element> {
+        let document = window()?.document()?;
+        let notation = document.create_element("tonk-notation").ok()?;
+        let script = document.create_element("script").ok()?;
+        let _ = script.set_attribute("type", "text/tonk-notation");
+        script.set_text_content(Some(&self.text));
+        let _ = notation.append_child(&script);
+        for Lack { line, why } in &self.lacks {
+            let _ = notation.set_attribute(&format!("data-error-{line}"), why);
+        }
+        Some(notation)
+    }
+}
+
+/// The view of the entity draws nothing: `facts` say why. An embedder may say
+/// it with a `slot="no-entity"` child.
+#[cfg(target_arch = "wasm32")]
+pub fn set_undrawn(host: &Element, facts: &Facts) {
+    set_absence_of(host, State::NoEntity, facts.label(), || facts.draw());
+}
+
+/// The model has no such view: `facts` are shown in its place, under a notice
+/// that says so.
+#[cfg(target_arch = "wasm32")]
+pub fn set_default_view(host: &Element, facts: &Facts) {
     remove_absence_callout(host);
-
-    // An embedder may skin `no-entity` itself; if it did, show that child
-    // and skip the built-in diagnostic.
-    if update_slot_children(host, Some(State::NoEntity)) {
-        return;
-    }
-
-    let Some(document) = window().and_then(|w| w.document()) else {
-        return;
-    };
-
-    // The loud callout strip — danger, like a missing model/view.
-    if let Ok(callout) = document.create_element("wa-callout") {
-        let _ = callout.set_attribute("variant", "danger");
-        let _ = callout.set_attribute(ABSENCE_CALLOUT_ATTR, "");
-        if let Ok(icon) = document.create_element("wa-icon") {
-            let _ = icon.set_attribute("slot", "icon");
-            let _ = icon.set_attribute("name", "circle-info");
-            let _ = callout.append_child(&icon);
-        }
-        // Say what is actually wrong: "missing" over a value that is
-        // right there (just differently typed) sends the author
-        // hunting the wrong problem.
-        let label = document.create_text_node(if missing.is_empty() && !mistyped.is_empty() {
-            "Concept mismatch: attribute value type differs"
-        } else {
-            "Concept mismatch: required attribute missing"
-        });
-        let _ = callout.append_child(&label);
-        let _ = host.append_child(&callout);
-    }
-
-    // The entity as notation: one line per required attribute,
-    // present values verbatim, missing ones as `_`. The renderer paints
-    // every blank as a variable; the `data-error-<line>` attributes below
-    // upgrade the missing ones to a squiggle + tooltip. Errors are keyed by
-    // **line index** (not field name) because notation renders arbitrary
-    // expressions where a field name is not unique — a line number points
-    // at exactly one row whatever the shape.
-    let mut members: Vec<(&str, String)> = present
-        .iter()
-        .map(|(field, value)| (field.as_str(), value.clone()))
-        .collect();
-    let mut errors: Vec<(&str, String)> = Vec::new();
-    // A field whose value EXISTS but under a different value type than
-    // the concept declares: show the value, squiggle it with the type
-    // story — "missing" would send the author hunting a fact that is
-    // right there.
-    for (field, value, message) in mistyped {
-        members.push((field, value.clone()));
-        errors.push((field, message.clone()));
-    }
-    for (field, uri) in missing {
-        members.push((field, "_".to_owned()));
-        errors.push((field, format!("Attribute {uri} is missing")));
-    }
-    let members = members.into_iter();
-    let source = notation_format::record(entity, Some(model), members, &Default::default());
-
-    let notation_el = match (
-        document.create_element("tonk-notation"),
-        document.create_element("script"),
-    ) {
-        (Ok(notation_el), Ok(script)) => {
-            let _ = script.set_attribute("type", "text/tonk-notation");
-            script.set_text_content(Some(&source.text()));
-            let _ = notation_el.append_child(&script);
-            // Name each missing attribute out-of-band, keyed by line index,
-            // so the renderer can decorate exactly that line.
-            for (field, message) in &errors {
-                if let Some(line) = source.line_of(field) {
-                    let _ = notation_el.set_attribute(&format!("data-error-{line}"), message);
-                }
-            }
-            Some(notation_el)
-        }
-        _ => None,
-    };
-
-    if let Some(body) = notation_el
-        && let Ok(query) = document.create_element("div")
-    {
-        let _ = query.set_attribute("class", "tonk-display-query");
-        let _ = query.set_attribute(ABSENCE_CALLOUT_ATTR, "");
-        let _ = query.append_child(&body);
-        let _ = host.append_child(&query);
+    set(host, State::DefaultView);
+    if let Some(notation) = facts.draw() {
+        let _ = notation.set_attribute(ABSENCE_CALLOUT_ATTR, "");
+        let _ = host.append_child(&notation);
     }
 }
 

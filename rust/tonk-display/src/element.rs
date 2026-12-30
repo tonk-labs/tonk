@@ -26,7 +26,7 @@ use web_sys::{CustomEvent, CustomEventInit, Element, HtmlElement, window};
 
 use crate::drawing::{self, Events, Page, Place};
 use crate::notation_format;
-use crate::state::{self, State};
+use crate::state::{self, Facts, State};
 
 /// Set on the element once a view was asked for and answered: its handlers
 /// are there. `<page-mount>` and the account's pages of the library wait for
@@ -68,6 +68,8 @@ struct Inner {
     leaves: Option<Leaves>,
     /// The display keeps what it shows, inert, until its new entity answers.
     holding: bool,
+    /// Why the view draws nothing, where the worker said it.
+    undrawn: Option<Facts>,
 }
 
 type Shared = Rc<RefCell<Inner>>;
@@ -167,8 +169,11 @@ enum Frame {
         from: usize,
         ops: Array,
     },
-    /// The branch doesn't declare the concept, or the view, yet.
-    Absent(String),
+    /// The branch doesn't declare the concept, or the view, yet; with what the
+    /// concept says of the entity.
+    Absent(String, Option<Facts>),
+    /// Why the view of the entity draws nothing.
+    Undrawn(Facts),
     /// The view is there and can't be drawn, for these reasons.
     Refused(Vec<String>),
 }
@@ -187,7 +192,12 @@ impl Frame {
             });
         }
         if let Some(absent) = field("absent") {
-            return Some(Frame::Absent(absent.as_string()?));
+            let facts = field("facts").and_then(|facts| serde_wasm_bindgen::from_value(facts).ok());
+            return Some(Frame::Absent(absent.as_string()?, facts));
+        }
+        if let Some(undrawn) = field("undrawn") {
+            let facts = serde_wasm_bindgen::from_value(undrawn).ok()?;
+            return Some(Frame::Undrawn(facts));
         }
         let said: Array = field("refused")?.dyn_into().ok()?;
         let message = |said: JsValue| {
@@ -229,6 +239,7 @@ impl CustomElement for TonkDisplay {
             depth_annotator: Some(install_depth_annotator(&host)),
             leaves: None,
             holding: false,
+            undrawn: None,
         }));
         let acted = {
             let host = host.clone();
@@ -407,13 +418,19 @@ fn on_draw(host: &Element, state: &Shared, frame: JsValue, opts: JsValue) {
                 ask(host, state);
             }
         }
-        Frame::Absent(what) => {
+        Frame::Undrawn(facts) => {
+            state.borrow_mut().undrawn = Some(facts);
+            settled(host, state);
+        }
+        Frame::Absent(what, facts) => {
             clear(host, state, names::DISPLAY_REMOVED_VIEW_ABSENT);
             let _ = host.set_attribute(BOUND, "");
             let Ok(shown) = Shown::of(host) else { return };
             if what == "model" {
                 let missing = notation_format::missing_concept(&shown.model);
                 state::set_absence(host, State::NoModel, "Model not found", &missing);
+            } else if let Some(facts) = facts {
+                state::set_default_view(host, &facts);
             } else {
                 fall_back(host, state);
             }
@@ -562,10 +579,15 @@ fn settled(host: &Element, state: &Shared) {
     let entity = host
         .get_attribute("entity")
         .filter(|entity| !entity.is_empty());
-    match (empty, entity) {
-        (false, _) => state::set(host, State::Ready),
-        (true, None) => state::set(host, State::Empty),
-        (true, Some(entity)) => {
+    if !empty {
+        state.borrow_mut().undrawn = None;
+    }
+    let undrawn = state.borrow().undrawn.clone();
+    match (empty, entity, undrawn) {
+        (false, ..) => state::set(host, State::Ready),
+        (true, None, _) => state::set(host, State::Empty),
+        (true, Some(_), Some(facts)) => state::set_undrawn(host, &facts),
+        (true, Some(entity), None) => {
             let model = host.get_attribute("model").unwrap_or_default();
             let model = model.trim_start_matches(':');
             let none = Default::default();
@@ -705,9 +727,8 @@ fn on_notice(host: &Element, state: &Shared, payload: JsValue, _opts: JsValue) {
     }
 }
 
-/// The concept is there and has no such view: the facts it is of, as a
-/// document would write them. A view that was asked for by name and is not
-/// there is a mistake, and says so.
+/// The concept is there and has no such view, and no entity was named whose
+/// facts could stand in its place.
 fn fall_back(host: &Element, state: &Shared) {
     let Ok(shown) = Shown::of(host) else { return };
     clear(host, state, names::DISPLAY_REMOVED_VIEW_ABSENT);
@@ -746,6 +767,7 @@ fn clear(host: &Element, state: &Shared, reason: &'static str) {
     let (page, events) = {
         let mut inner = state.borrow_mut();
         inner.holding = false;
+        inner.undrawn = None;
         (inner.page.take(), inner.events.clone())
     };
     end_hold(host);
@@ -1184,6 +1206,64 @@ mod tests {
         draw(&display, said).await;
         assert_eq!(state_of(&display), "malformed");
         assert!(display.text_content().unwrap().contains("no such part"));
+    }
+
+    /// An entity that no view draws is shown as what is said of it: in place of
+    /// a view that isn't there, or with what keeps the view from drawing it.
+    #[dialog_common::test]
+    async fn it_shows_the_facts_of_what_is_not_drawn() {
+        let host = Host::new();
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
+        let display = host.display(markup).await;
+        let said = || {
+            let callout = display.query_selector("wa-callout").unwrap();
+            let callout = callout.map(|callout| callout.text_content().unwrap());
+            let notation = display.query_selector("tonk-notation").unwrap();
+            let line = notation.as_ref().map(|shown| {
+                let script = shown.query_selector("script").unwrap().unwrap();
+                (
+                    script.text_content().unwrap(),
+                    shown.get_attribute("data-error-1"),
+                )
+            });
+            (callout.unwrap_or_default(), line)
+        };
+        let milk = "(todo:1 :todo/title \"Milk\")\n(todo:1 :todo/size 3)";
+        let facts = json!({ "text": milk, "lacks": [] });
+        draw(&display, json!({ "absent": "view", "facts": facts })).await;
+        assert_eq!(state_of(&display), "default-view");
+        let notice = "No `ui` view for app.todo/item; showing the default.";
+        assert_eq!(said(), (notice.to_owned(), Some((milk.to_owned(), None))));
+
+        let undrawn = |text: &str, whys: &[(u32, &str)]| {
+            let lacks = whys
+                .iter()
+                .map(|(line, why)| json!({ "line": line, "why": why }));
+            let lacks: Vec<Json> = lacks.collect();
+            json!({ "undrawn": { "text": text, "lacks": lacks } })
+        };
+        draw(&display, begin("1", &[])).await;
+        assert_eq!(said().0, "Not found");
+        let why = "nothing says `:todo/size` of it";
+        let lacking = "(todo:1 :todo/title \"Milk\")\n(todo:1 :todo/size _)";
+        draw(&display, undrawn(lacking, &[(1, why)])).await;
+        assert_eq!(state_of(&display), "no-entity");
+        let missing = "Concept mismatch: a required fact is missing";
+        let shown = Some((lacking.to_owned(), Some(why.to_owned())));
+        assert_eq!(said(), (missing.to_owned(), shown));
+        // Operations that still draw nothing leave it.
+        draw(&display, json!({ "nonce": "1", "from": 1, "ops": [] })).await;
+        assert_eq!(said().0, missing);
+
+        draw(&display, undrawn(milk, &[(1, "`3` is no text")])).await;
+        assert_eq!(said().0, "Concept mismatch: a value is of another type");
+        draw(&display, undrawn(milk, &[])).await;
+        assert_eq!(said().0, "The view draws nothing for this");
+        draw(&display, undrawn("(todo:1 :todo/title _)", &[(0, why)])).await;
+        assert_eq!(said().0, "Not found");
+        draw(&display, says("2", "one")).await;
+        assert_eq!(state_of(&display), "ready");
+        assert_eq!(said(), (String::new(), None));
     }
 
     fn input(nonce: &str) -> Json {
