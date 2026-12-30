@@ -267,11 +267,6 @@ async fn an_upgrade_takes_back_every_install_recorded() {
     assert!(!space.upgrade(&next).await);
 }
 
-async fn shipped_text(source: &str) -> String {
-    let text = library::document(source).await.unwrap();
-    format!("{text}\n; the next release\n")
-}
-
 /// B-09: a space keeps the home and the route it was given, whatever the
 /// library ships for them, before and after.
 #[dialog_common::test]

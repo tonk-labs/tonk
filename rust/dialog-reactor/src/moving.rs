@@ -14,7 +14,7 @@ use dialog_capability::access::AuthorizeError;
 use dialog_common::{ConditionalSend, ConditionalSync};
 use dialog_corpus::{Entity, Fact, Instruction, Relation, Selector, Value};
 use dialog_notation::Analyzer;
-use dialog_repository::{Branch, Download, PullError};
+use dialog_repository::{Branch, Download};
 use futures_util::StreamExt as _;
 use tonk_migration::{
     Install, Library, MigrationError, Report, Standing, migrate, needed, standing,
@@ -484,7 +484,7 @@ pub(crate) async fn catch_up<Env: MoveProvider>(
     }
     let pulled = async {
         let prepared = branch.pull(download).prepare(env).await?;
-        prepared.commit(env).await.map_err(PullError::from)
+        prepared.commit(env).await
     };
     match pulled.await {
         Ok(_) => Ok(()),
