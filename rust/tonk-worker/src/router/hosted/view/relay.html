@@ -266,6 +266,8 @@
         }] }).catch(() => {});
       }
       function committed(value) {
+        // An event of a drawn view says itself whether it changed anything.
+        if (value?.saved) return showChange(1);
         const tree = value?.revision_after?.tree;
         if (tree && JSON.stringify(tree) !== JSON.stringify(value.revision_before?.tree))
           showChange(value.commits?.claims);
@@ -1185,7 +1187,7 @@
         if (!response.ok) throw Error('Could not open this route (' + response.status + ').');
         const { site } = await response.json();
         route.site = site;
-        route.model = 'tonk:site';
+        route.model = 'xyz.tonk/site';
         showError('');
         const guestPage = await fetch(origin + '/worker-guest', { credentials: 'omit' });
         if (!guestPage.ok) throw Error('Could not load the Tonk view.');
@@ -1246,7 +1248,7 @@
           (message.type === 'evaluate' && message.transact !== false) ||
           (asked &&
             (message.method ?? 'GET').toUpperCase() !== 'GET' &&
-            /\/(transact|evaluate)(\/|$)/.test(asked.pathname) &&
+            /\/(transact|evaluate|view\/fired)(\/|$)/.test(asked.pathname) &&
             asked.searchParams.get('transact') !== 'false');
         if (writes && !route.edit) throw Error('This space is read-only for this connection.');
         if (writes) setTimeout(checkSync, 2000);

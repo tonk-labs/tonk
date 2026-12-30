@@ -78,6 +78,10 @@ struct FiredResponse {
     /// How many operations of it the page has seen what came of the event
     /// after.
     upto: usize,
+    /// Whether it changed what the branch holds. A chat that shows a view
+    /// says so to the person and to the agent.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    saved: bool,
 }
 
 /// A view kept for one stream. Whoever holds it sends what it says before
@@ -97,7 +101,7 @@ impl Kept {
     }
 
     /// What became of an event, as the page's stream now stands.
-    fn answer(&self, request: &Event, refused: Option<String>) -> Response {
+    fn answer(&self, request: &Event, refused: Option<String>, saved: bool) -> Response {
         let (nonce, upto) = self.view.stands().unwrap_or((request.nonce, request.after));
         let status = match refused {
             Some(_) => StatusCode::CONFLICT,
@@ -107,6 +111,7 @@ impl Kept {
             refused,
             nonce,
             upto,
+            saved,
         };
         (status, Json(answer)).into_response()
     }
@@ -119,7 +124,7 @@ impl Kept {
         if ours && let Some(ops) = self.view.put_back(&request.fired) {
             self.send(&Frame::Ops(ops));
         }
-        self.answer(request, Some(why))
+        self.answer(request, Some(why), false)
     }
 }
 
@@ -496,12 +501,13 @@ async fn post(
     }
     let after = Some(landed.revision);
     let trees = [&before, &after].map(|at| at.as_ref().map(|at| at.tree.clone()));
-    if let (QueryTarget::Space { repo, .. }, true) = (&found.target, trees[0] != trees[1]) {
+    let saved = trees[0] != trees[1];
+    if let (QueryTarget::Space { repo, .. }, true) = (&found.target, saved) {
         tonk.sync_queue.mark_dirty(repo, super::sync::now_millis());
     }
     let (QueryTarget::Space { branch, .. } | QueryTarget::Profile { branch }) = &found.target;
     super::transact::announce_local_commit(branch, &before, &after);
-    Ok((kept.answer(request, None), landed.effect))
+    Ok((kept.answer(request, None, saved), landed.effect))
 }
 
 fn failed(error: &dyn std::fmt::Display) -> TonkWorkerError {
@@ -705,6 +711,7 @@ mod tests {
         assert_eq!(answer.status(), StatusCode::OK);
         let answer = json(answer).await;
         assert_eq!(answer["nonce"], drawn["nonce"]);
+        assert_eq!(answer["saved"], true);
 
         let changed = page.drawn().await;
         assert_eq!(value(&changed), Some("Oats"));
