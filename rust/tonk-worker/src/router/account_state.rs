@@ -4578,17 +4578,15 @@ pub(crate) mod tests {
             .unwrap();
         // Dialog publishes no such head itself.
         let connection = upstream.repository().connection(&first.operator);
-        let cell = upstream.upstream();
-        let publish = cell
-            .publish(head.clone())
-            .expecting(cell.version(), &connection);
-        publish.await.unwrap();
+        let publish = upstream.upstream().publish(head);
+        publish.perform(&connection).await.unwrap();
         let stored = service.address.stored().await.unwrap();
 
-        // Signing out before anything has looked at the account.
+        // Signing out before anything has looked at the account: this device
+        // doesn't follow it yet.
         let left = device_on(&root, &remote, None).await;
         let refused = pull_and_push_account_main(&left).await.unwrap_err();
-        assert!(refused.contains("an earlier tonk wrote this"), "{refused}");
+        assert!(refused.contains("has no upstream"), "{refused}");
         assert_eq!(service.address.stored().await.unwrap(), stored);
 
         let second = device_on(&root, &remote, None).await;
