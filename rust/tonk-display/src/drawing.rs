@@ -5,9 +5,14 @@
 //! applier with the root it draws under and how far it is, and [`Events`]
 //! what the view's handlers send back, one at a time and each from where the
 //! answer to the one before left the page.
+//!
+//! An event is of the telling it was fired under, however long it waited. One
+//! that is sent in a later telling says so (`waited`), and the worker takes it
+//! by the command it posts and never by its number, so an edit made while a browser had stopped the worker is saved by
+//! the next. None is sent again that may have been done.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
 use dialog_html::wire::APPLIER;
@@ -90,6 +95,10 @@ pub struct Place {
     pub after: usize,
 }
 
+/// What the applier calls with an event it read, and whether that says
+/// anything the person entered, a text or a tick.
+type Fire = dyn FnMut(JsValue, bool) -> Promise;
+
 /// A view as it stands on this page.
 pub struct Page {
     /// What the view is drawn under.
@@ -99,7 +108,7 @@ pub struct Page {
     applier: Object,
     /// The telling an event is of: the one that stands as it fires.
     telling: Rc<RefCell<String>>,
-    _fire: Closure<dyn FnMut(JsValue) -> Promise>,
+    _fire: Closure<Fire>,
 }
 
 impl Page {
@@ -117,10 +126,9 @@ impl Page {
         let telling = Rc::new(RefCell::new(nonce.clone()));
         let fire = {
             let (events, telling) = (events.clone(), telling.clone());
-            Closure::wrap(
-                Box::new(move |fired| events.fired(&telling.borrow(), fired))
-                    as Box<dyn FnMut(JsValue) -> Promise>,
-            )
+            Closure::wrap(Box::new(move |fired, entered| {
+                events.fired(&telling.borrow(), fired, entered)
+            }) as Box<Fire>)
         };
         let routed: Array = ROUTED.iter().map(|tag| JsValue::from_str(tag)).collect();
         let context = context.map_or(JsValue::NULL, JsValue::from_str);
@@ -179,84 +187,163 @@ pub fn root(document: &Document) -> Result<Element, ErrorDetail> {
     document.create_element("tonk-view").map_err(thrown)
 }
 
-/// An event that was read off the page and not sent yet.
-struct Unsent {
+/// An event that was read off the page.
+#[derive(Clone)]
+struct Fired {
     nonce: String,
     fired: JsValue,
+    /// What it posts, where it says nothing the person entered, as `move up`
+    /// does: done twice, it is another thing.
+    again: Option<String>,
+    /// The worker said that it keeps no such view, and did nothing.
+    returned: bool,
     settle: Function,
+}
+
+impl Fired {
+    /// It, as the worker takes it, from a page at `place`.
+    fn told(&self, place: &Place, withheld: bool, leaving: bool) -> JsValue {
+        let event = Object::new();
+        let set = |name: &str, value: &JsValue| Reflect::set(&event, &name.into(), value);
+        let _ = set("nonce", &place.nonce.as_str().into());
+        let _ = set("after", &(place.after as f64).into());
+        if self.nonce != place.nonce {
+            let _ = set("waited", &JsValue::TRUE);
+        }
+        let fired = if withheld {
+            let fired = Object::assign(&Object::new(), self.fired.unchecked_ref());
+            let _ = Reflect::delete_property(&fired, &"command".into());
+            fired.into()
+        } else {
+            self.fired.clone()
+        };
+        let _ = set("fired", &fired);
+        if leaving {
+            let _ = set("leaving", &JsValue::TRUE);
+        }
+        event.into()
+    }
+
+    /// Its answer was applied, or, not `known`, it may not have been done:
+    /// the applier keeps what was typed then, and marks it.
+    fn settle(&self, known: bool) {
+        let known = if known {
+            JsValue::UNDEFINED
+        } else {
+            JsValue::FALSE
+        };
+        let _ = self.settle.call1(&JsValue::UNDEFINED, &known);
+    }
 }
 
 /// The event on its way, until it was answered and the page is where the
 /// answer says.
 struct Sent {
-    nonce: String,
+    event: Fired,
+    /// The telling the page showed as it was sent.
+    shown: String,
     until: Option<Place>,
-    settle: Function,
 }
 
 #[derive(Default)]
 struct Queue {
-    unsent: VecDeque<Unsent>,
+    unsent: VecDeque<Fired>,
     sent: Option<Sent>,
+    /// The telling the worker keeps no more: nothing is sent until another.
+    gone: Option<String>,
+    /// What was posted by events whose answer was lost, each with a telling
+    /// that doesn't show whether it was done.
+    lost: HashSet<(String, String)>,
+}
+
+/// One of the events a page that goes sends all at once.
+pub struct Leaving {
+    /// The event, as the worker takes it.
+    pub event: JsValue,
+    fired: Fired,
+}
+
+impl Leaving {
+    /// It was answered, or not.
+    pub fn answered(&self, known: bool) {
+        self.fired.settle(known);
+    }
 }
 
 /// What a drawn view's handlers send.
 #[derive(Clone)]
 pub struct Events {
     queue: Rc<RefCell<Queue>>,
+    /// Told that the person did something.
+    acted: Rc<dyn Fn()>,
     /// Sends the first in line: called whenever there may be one.
     send: Rc<dyn Fn()>,
 }
 
 impl Events {
-    /// Events that `send` is told of: it takes the next with
+    /// Events that `send` is told of, and `acted` as each fires: `send` takes the next with
     /// [`next`](Self::next), and says how it went with
-    /// [`answered`](Self::answered) or [`dropped`](Self::dropped).
-    pub fn new(send: impl Fn() + 'static) -> Events {
+    /// [`answered`](Self::answered), [`returned`](Self::returned),
+    /// [`failed`](Self::failed) or [`dropped`](Self::dropped).
+    pub fn new(acted: impl Fn() + 'static, send: impl Fn() + 'static) -> Events {
         Events {
             queue: Rc::default(),
+            acted: Rc::new(acted),
             send: Rc::new(send),
         }
     }
 
-    fn fired(&self, nonce: &str, fired: JsValue) -> Promise {
+    fn fired(&self, nonce: &str, fired: JsValue, entered: bool) -> Promise {
+        let command = Reflect::get(&fired, &"command".into());
+        let command = command.ok().and_then(|command| command.as_string());
         let promise = Promise::new(&mut |settle, _| {
-            self.queue.borrow_mut().unsent.push_back(Unsent {
+            self.queue.borrow_mut().unsent.push_back(Fired {
                 nonce: nonce.to_owned(),
                 fired: fired.clone(),
+                again: command.clone().filter(|_| !entered),
+                returned: false,
                 settle,
             });
         });
+        (self.acted)();
         (self.send)();
         promise
     }
 
     /// The next event to send from a page at `place`, as the worker takes it,
-    /// or none while one is on its way. One read off an earlier telling names
-    /// nothing in this one, and is let go.
+    /// or none while one is on its way. One read off an earlier telling
+    /// says that it waited.
+    ///
+    /// One that says nothing the person entered goes without what it posts
+    /// where the same was sent and its answer lost: whoever does it again
+    /// hasn't seen that it was done. A worker that draws another telling
+    /// refuses it then, and the page shows how things are.
     pub fn next(&self, place: &Place) -> Option<JsValue> {
         let mut queue = self.queue.borrow_mut();
-        if queue.sent.is_some() {
+        if queue.sent.is_some() || queue.gone.as_ref() == Some(&place.nonce) {
             return None;
         }
-        while let Some(unsent) = queue.unsent.pop_front() {
-            if unsent.nonce != place.nonce {
-                settle(&unsent.settle);
-                continue;
-            }
-            let event = Object::new();
-            let set = |name: &str, value: &JsValue| Reflect::set(&event, &name.into(), value);
-            let _ = set("nonce", &place.nonce.as_str().into());
-            let _ = set("after", &(place.after as f64).into());
-            let _ = set("fired", &unsent.fired);
-            queue.sent = Some(Sent {
-                nonce: unsent.nonce,
-                until: None,
-                settle: unsent.settle,
-            });
-            return Some(event.into());
-        }
-        None
+        let event = queue.unsent.pop_front()?;
+        let told = event.told(place, queue.withholds(&event), false);
+        queue.sent = Some(Sent {
+            event,
+            shown: place.nonce.clone(),
+            until: None,
+        });
+        Some(told)
+    }
+
+    /// Every event that still waits, for a page at `place` that goes and can't
+    /// wait for an answer: each is sent now. The page is behind by what it
+    /// sent before, so each says that it is leaving.
+    pub fn leaving(&self, place: &Place) -> Vec<Leaving> {
+        let mut queue = self.queue.borrow_mut();
+        let unsent = std::mem::take(&mut queue.unsent);
+        let leave = |fired: Fired| Leaving {
+            event: fired.told(place, queue.withholds(&fired), true),
+            fired,
+        };
+        unsent.into_iter().map(leave).collect()
     }
 
     /// The event on its way was answered: it is done once the page is at
@@ -268,6 +355,48 @@ impl Events {
         self.moved(at);
     }
 
+    /// The worker keeps no such view, so nothing was done: the event is first
+    /// in line again, for the telling that is asked for now. Whether it is:
+    /// one that came back before is let go.
+    pub fn returned(&self) -> bool {
+        let sent = {
+            let mut queue = self.queue.borrow_mut();
+            let Some(sent) = queue.sent.take() else {
+                return true;
+            };
+            queue.gone = Some(sent.shown.clone());
+            if !sent.event.returned {
+                queue.unsent.push_front(Fired {
+                    returned: true,
+                    ..sent.event
+                });
+                return true;
+            }
+            sent
+        };
+        sent.event.settle(false);
+        false
+    }
+
+    /// No answer came that says what became of the event on its way. It may
+    /// have been done, so it isn't sent again.
+    pub fn failed(&self) {
+        let sent = {
+            let mut queue = self.queue.borrow_mut();
+            let Some(sent) = queue.sent.take() else {
+                return;
+            };
+            if let Some(command) = &sent.event.again {
+                for telling in [&sent.event.nonce, &sent.shown] {
+                    queue.lost.insert((command.clone(), telling.clone()));
+                }
+            }
+            sent
+        };
+        sent.event.settle(false);
+        (self.send)();
+    }
+
     /// The event on its way comes to nothing.
     pub fn dropped(&self) {
         self.moved(None);
@@ -277,21 +406,35 @@ impl Events {
     pub fn moved(&self, at: Option<&Place>) {
         let done = |sent: &Sent| match (at, &sent.until) {
             (None, _) => true,
-            (Some(at), _) if at.nonce != sent.nonce => true,
             (Some(at), Some(until)) => at.nonce != until.nonce || at.after >= until.after,
+            // Its answer says whether it was taken, over a new telling too.
             (Some(_), None) => false,
         };
         let sent = {
             let mut queue = self.queue.borrow_mut();
+            if let Some(at) = at {
+                if queue.unsent.is_empty() {
+                    queue.lost.retain(|(_, telling)| *telling == at.nonce);
+                }
+                queue.gone.take_if(|gone| *gone != at.nonce);
+            }
             queue.sent.take_if(|sent| done(sent))
         };
         if let Some(sent) = sent {
-            settle(&sent.settle);
+            sent.event.settle(true);
+        }
+        if at.is_some() {
             (self.send)();
         }
     }
 }
 
-fn settle(settle: &Function) {
-    let _ = settle.call0(&JsValue::UNDEFINED);
+impl Queue {
+    fn withholds(&self, event: &Fired) -> bool {
+        let again = event.again.as_ref();
+        again.is_some_and(|command| {
+            let lost = (command.clone(), event.nonce.clone());
+            self.lost.contains(&lost)
+        })
+    }
 }

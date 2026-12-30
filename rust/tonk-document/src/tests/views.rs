@@ -2,9 +2,10 @@
 
 use dialog_html::wire::WireOp;
 use dialog_html::{Datum, Fired, HtmlNode};
+use dialog_notation::Syntax;
 
 use super::*;
-use crate::{Ask, Frame, Missing, Ops, View};
+use crate::{Ask, Event, Frame, Missing, Ops, View};
 
 /// A card of a todo: its title, in a field that renames it and beside a
 /// button that takes the todo's title for a new one.
@@ -69,6 +70,18 @@ fn field(ops: &Ops) -> Option<(u32, Option<String>)> {
         }
         _ => None,
     })
+}
+
+/// The command that `fired` sends from a page that applied `after` operations
+/// of the drawing `nonce`.
+fn sends(view: &View, nonce: u64, after: usize, fired: &Fired) -> Result<Syntax, String> {
+    let event = Event {
+        nonce,
+        after,
+        fired: fired.clone(),
+        waited: false,
+    };
+    view.command(&event).map(|(_, command)| command)
 }
 
 fn typed(binding: u32, text: &str) -> Fired {
@@ -209,7 +222,7 @@ async fn it_sends_the_command_an_event_is_bound_to() {
     // What would end a text or a form, were it read as notation.
     let text = r#"") (retract (todo:1 :todo/title "Milk")) ; "#;
     let fired = typed(binding, text);
-    let command = view.command(drawn.nonce, drawn.ops.len(), &fired);
+    let command = sends(&view, drawn.nonce, drawn.ops.len(), &fired);
     let document = Document::send(&stack, command.expect("a command"), &env).await;
     let document = document.expect("it is sound");
     let landed = document
@@ -225,7 +238,7 @@ async fn it_sends_the_command_an_event_is_bound_to() {
 
     // The same again changes nothing, and the field is said again: the page
     // may hold what was typed since.
-    let command = view.command(drawn.nonce, made, &fired);
+    let command = sends(&view, drawn.nonce, made, &fired);
     let document = Document::send(&stack, command.expect("a command"), &env).await;
     let document = document.expect("it is sound");
     let landed = document
@@ -247,10 +260,10 @@ async fn it_sends_nothing_for_a_page_that_is_behind() {
     let (binding, _) = field(&drawn).expect("a field");
     let made = drawn.ops.len();
     let fired = typed(binding, "Oats");
-    assert!(view.command(drawn.nonce, made, &fired).is_ok());
-    assert!(view.command(drawn.nonce, made - 1, &fired).is_err());
-    assert!(view.command(drawn.nonce - 1, made, &fired).is_err());
-    assert!(view.command(drawn.nonce, made, &typed(9, "Oats")).is_err());
+    assert!(sends(&view, drawn.nonce, made, &fired).is_ok());
+    assert!(sends(&view, drawn.nonce, made - 1, &fired).is_err());
+    assert!(sends(&view, drawn.nonce - 1, made, &fired).is_err());
+    assert!(sends(&view, drawn.nonce, made, &typed(9, "Oats")).is_err());
 
     let back = view.put_back(&fired).expect("the field is said again");
     assert_eq!(field(&back), Some((binding, Some("Milk".into()))));
@@ -269,7 +282,7 @@ async fn it_refuses_a_command_that_is_not_what_its_concept_says() {
         data: vec![Datum::Boolean(true)],
         command: None,
     };
-    let command = view.command(drawn.nonce, drawn.ops.len(), &fired);
+    let command = sends(&view, drawn.nonce, drawn.ops.len(), &fired);
     let head = stack.head();
     let refused = Document::send(&stack, command.expect("a command"), &env).await;
     let said = refusals(refused.err().expect("a flag is no title"));
@@ -352,7 +365,7 @@ async fn it_takes_a_late_event_unless_what_it_sends_changed() {
         .expect("it lands");
     let other = ops(view.step(false, &env).await.expect("it steps"));
     assert_eq!(texts(&other), ["2"]);
-    assert!(view.command(drawn.nonce, applied, &fired).is_ok());
+    assert!(sends(&view, drawn.nonce, applied, &fired).is_ok());
 
     run(
         &stack,
@@ -364,9 +377,85 @@ async fn it_takes_a_late_event_unless_what_it_sends_changed() {
     let both = ops(view.step(false, &env).await.expect("it steps"));
     assert_eq!(texts(&both), ["3"], "the page is not told of the title");
     let made = both.from + both.ops.len();
-    assert!(view.command(drawn.nonce, applied, &fired).is_err());
-    assert!(view.command(drawn.nonce, both.from, &fired).is_err());
-    let now = view.command(drawn.nonce, made, &fired).expect("a command");
+    assert!(sends(&view, drawn.nonce, applied, &fired).is_err());
+    assert!(sends(&view, drawn.nonce, both.from, &fired).is_err());
+    let now = sends(&view, drawn.nonce, made, &fired).expect("a command");
     assert!(now.to_string().contains("Oats"), "{now}");
-    assert!(view.command(drawn.nonce, made + 1, &fired).is_err());
+    assert!(sends(&view, drawn.nonce, made + 1, &fired).is_err());
+}
+
+/// An edit made while a browser had stopped the worker is sent to the next
+/// one, which draws the view under other numbers: it is the same command on
+/// the same record, or none.
+#[dialog_common::test]
+async fn it_takes_an_event_that_waited_by_what_it_posts() {
+    let (stack, env) = holding(TODO).await;
+    // The button names the title, so it is of that title alone.
+    let card = CARD.replace(
+        "[:span ?title]",
+        "[:button {:onclick (:todo/add! {:title ?title})} \"Copy\"]",
+    );
+    run(&stack, &card, &env).await.expect("it lands");
+    let binding = |ops: &Ops, tag: &str| {
+        ops.ops.iter().find_map(|op| match op {
+            WireOp::Create {
+                node: HtmlNode::Element {
+                    tag: of, events, ..
+                },
+                ..
+            } if of == tag => events.first().cloned(),
+            _ => None,
+        })
+    };
+    let ask = || of("app.todo/title", Some("todo:1"));
+    let mut before = View::new(stack.clone(), ask());
+    let drawn = ops(before.step(false, &env).await.expect("it steps"));
+    let fired = |tag: &str, data: Vec<Datum>| {
+        let binding = binding(&drawn, tag).expect("it listens");
+        Fired {
+            // Another's, or nobody's, in the next drawing.
+            binding: binding.binding + 7,
+            data,
+            command: binding.command,
+        }
+    };
+    let field = fired("input", vec![Datum::Text("Oats".into())]);
+    let button = fired("button", Vec::new());
+    drop(before);
+
+    let mut next = View::new(stack.clone(), ask());
+    let all = ops(next.step(false, &env).await.expect("it steps"));
+    let waited = |next: &View, fired: &Fired| {
+        next.command(&Event {
+            nonce: all.nonce,
+            after: 0,
+            fired: fired.clone(),
+            waited: true,
+        })
+    };
+    let (meant, command) = waited(&next, &field).expect("the same field is there");
+    let there = binding(&all, "input").expect("it listens").binding;
+    assert_eq!(meant.binding, there);
+    assert!(command.to_string().contains("Oats"), "{command}");
+    assert!(waited(&next, &button).is_ok());
+    // One that says a number alone is of nobody here, though the number is.
+    let unsaid = Fired {
+        binding: there,
+        command: None,
+        ..field.clone()
+    };
+    assert!(waited(&next, &unsaid).is_err());
+
+    // The button would add another title than the person saw.
+    let told = r#"(assert (todo:1 :todo/title "Tea"))"#;
+    run(&stack, told, &env).await.expect("it lands");
+    ops(next.step(false, &env).await.expect("it steps"));
+    assert!(waited(&next, &button).is_err());
+    assert!(waited(&next, &field).is_ok());
+
+    // The record is gone, and no other is written in its place.
+    let gone = r#"(retract (todo:1 :todo/title "Tea"))"#;
+    run(&stack, gone, &env).await.expect("it lands");
+    ops(next.step(false, &env).await.expect("it steps"));
+    assert!(waited(&next, &field).is_err());
 }

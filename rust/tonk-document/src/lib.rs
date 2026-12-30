@@ -34,7 +34,7 @@ use futures_util::StreamExt as _;
 
 pub use policy::policies;
 pub use tonk_worker_api::{Commits, Match, Place, Range, Row, Said, Sends, Severity};
-pub use view::{Ask, Frame, Missing, Ops, View};
+pub use view::{Ask, Event, Frame, Missing, Ops, View};
 
 /// How often a commit is made again when another writer moved the branch.
 const ATTEMPTS: usize = 5;
