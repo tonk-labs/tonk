@@ -13,3 +13,4 @@ Fresh browser profile, made-up spaces, not signed in. 30 December, 1280 × 900 a
 | [notebook-cell.png](notebook-cell.png) | A notebook with a query typed into a new cell, after a reload. |
 | [inspector.png](inspector.png) | The inspector of a space with a query and its answer. |
 | [inspector-refused.png](inspector-refused.png) | The same with a misspelled relation: the mark in the text, and the reason under it. |
+| [refused.png](refused.png) | A text that was typed while the same row changed: it is not saved, the field shows what is there, and a line says so. Made-up view without styles of its own. |
