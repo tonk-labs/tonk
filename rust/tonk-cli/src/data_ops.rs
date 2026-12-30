@@ -235,7 +235,7 @@ async fn run_read(
     doc: String,
     shape: &Shape,
 ) -> Result<Vec<Instance>, DataOpError> {
-    let outcome = eval::run_against_site(site, Source::Inline(doc), Options::default()).await?;
+    let outcome = eval::run_against_site(site, Source::Written(doc), Options::default()).await?;
     instances(shape, &outcome.response.matches_after)
         .map_err(|error| DataOpError::Read(error.to_string()))
 }
@@ -355,7 +355,7 @@ pub async fn assert_op(
         return Ok(doc);
     }
     let (outcome, sync) =
-        auto_sync::run_eval_with_report(site, Source::Inline(doc), write.eval(), write.sync())
+        auto_sync::run_eval_with_report(site, Source::Written(doc), write.eval(), write.sync())
             .await?;
     receipt::render(
         site,
@@ -388,7 +388,7 @@ async fn send(
         return Ok(doc);
     }
     let (outcome, sync) =
-        auto_sync::run_eval_with_report(site, Source::Inline(doc), write.eval(), write.sync())
+        auto_sync::run_eval_with_report(site, Source::Written(doc), write.eval(), write.sync())
             .await?;
     receipt::sent(&shape.name, write, json, outcome, sync)
 }
@@ -415,7 +415,7 @@ pub async fn retract(
         return Ok(doc);
     }
     let outcome =
-        auto_sync::run_eval(site, Source::Inline(doc), write.eval(), write.sync()).await?;
+        auto_sync::run_eval(site, Source::Written(doc), write.eval(), write.sync()).await?;
     let line = match field {
         Some(f) => write.summarize(format_args!("retracted {f} from {entity}")),
         None => write.summarize(format_args!("retracted {entity}")),
@@ -456,7 +456,7 @@ pub async fn concept_add(
         return Ok(doc);
     }
     let outcome =
-        auto_sync::run_eval(site, Source::Inline(doc), write.eval(), write.sync()).await?;
+        auto_sync::run_eval(site, Source::Written(doc), write.eval(), write.sync()).await?;
     Ok(format!(
         "{line}\nnext: tonk assert {name} --help\n{stdout}",
         line = write.summarize(format_args!(
@@ -528,7 +528,7 @@ pub async fn home(
         return Ok(doc);
     }
     let outcome =
-        auto_sync::run_eval(site, Source::Inline(doc), write.eval(), write.sync()).await?;
+        auto_sync::run_eval(site, Source::Written(doc), write.eval(), write.sync()).await?;
     let did = site.repository.did();
     Ok(format!(
         "{}\nlive at /space/{did}/\n{}",
@@ -572,7 +572,7 @@ pub async fn view_add(
         return Ok(doc);
     }
     let outcome =
-        auto_sync::run_eval(site, Source::Inline(doc), write.eval(), write.sync()).await?;
+        auto_sync::run_eval(site, Source::Written(doc), write.eval(), write.sync()).await?;
     let mut out = format!(
         "{}\n",
         write.summarize(format_args!(
@@ -613,7 +613,7 @@ pub async fn element_add(
         return Ok(doc);
     }
     let outcome =
-        auto_sync::run_eval(site, Source::Inline(doc), write.eval(), write.sync()).await?;
+        auto_sync::run_eval(site, Source::Written(doc), write.eval(), write.sync()).await?;
     let named: Vec<&str> = authored
         .methods
         .iter()

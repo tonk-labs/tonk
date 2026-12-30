@@ -200,6 +200,93 @@ pub(crate) fn notify_profile_changed(except: Option<&crate::router::ClientId>) {
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn notify_profile_changed(_except: Option<&crate::router::ClientId>) {}
 
+/// Tell every page that a space, or with `None` the account, was moved by a
+/// newer version of tonk, so the page can ask for the update: it owns the
+/// reload, and no guest frame can perform one. The message is
+/// `{ type: "update-needed", space }`; a page shows it for the space it is
+/// on, and for the account wherever it is. With `arrived` false none of the
+/// space's content is on this device, and the message says so
+/// (`arrived: false`): there is nothing here to go on reading.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn notify_outdated(space: Option<&str>, arrived: bool) {
+    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen_futures::{JsFuture, spawn_local};
+
+    let message = outdated_message(space, arrived);
+    let Ok(global) = js_sys::global().dyn_into::<web_sys::ServiceWorkerGlobalScope>() else {
+        return;
+    };
+    spawn_local(async move {
+        let options = web_sys::ClientQueryOptions::new();
+        options.set_type(web_sys::ClientType::Window);
+        let windows = match JsFuture::from(global.clients().match_all_with_options(&options)).await
+        {
+            Ok(windows) => windows,
+            Err(error) => {
+                log!("update needed: clients.matchAll failed: {error:?}");
+                return;
+            }
+        };
+        for value in js_sys::Array::from(&windows).iter() {
+            let Ok(client) = value.dyn_into::<web_sys::Client>() else {
+                continue;
+            };
+            if client.frame_type() == web_sys::FrameType::TopLevel
+                && let Err(error) = client.post_message(&message)
+            {
+                log!("update needed: message failed: {error:?}");
+            }
+        }
+    });
+
+    fn outdated_message(space: Option<&str>, arrived: bool) -> JsValue {
+        let message = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&message, &"type".into(), &"update-needed".into());
+        if let Some(space) = space {
+            let _ = js_sys::Reflect::set(&message, &"space".into(), &space.into());
+        }
+        if !arrived {
+            let _ = js_sys::Reflect::set(&message, &"arrived".into(), &JsValue::FALSE);
+        }
+        message.into()
+    }
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn notify_outdated(_space: Option<&str>, _arrived: bool) {}
+
+/// Tell the page a join ran on that the space it opens was moved by a newer
+/// version of tonk: `{ type: "update-needed", join: true }`.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn notify_join_outdated(client: Option<&crate::router::ClientId>) {
+    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen_futures::{JsFuture, spawn_local};
+
+    let Some(client) = client else { return };
+    let client_id = client.0.clone();
+    let Ok(global) = js_sys::global().dyn_into::<web_sys::ServiceWorkerGlobalScope>() else {
+        return;
+    };
+    spawn_local(async move {
+        let Ok(client) = JsFuture::from(global.clients().get(&client_id)).await else {
+            return;
+        };
+        let Ok(client) = client.dyn_into::<web_sys::Client>() else {
+            log!("update needed: the page that joined is gone");
+            return;
+        };
+        let message = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&message, &"type".into(), &"update-needed".into());
+        let _ = js_sys::Reflect::set(&message, &"join".into(), &JsValue::TRUE);
+        if let Err(error) = client.post_message(&message) {
+            log!("update needed: message to the joining page failed: {error:?}");
+        }
+    });
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn notify_join_outdated(_client: Option<&crate::router::ClientId>) {}
+
 /// Ask the ORIGINATING document to reload after the active branch changes
 /// under it. Its own requests are fenced from here on (a stale context
 /// generation answers 409), and a command cannot be awaited from the page

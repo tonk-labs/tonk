@@ -2,6 +2,7 @@
 //! that holds something.
 
 use async_trait::async_trait;
+use dialog_common::{ConditionalSend, ConditionalSync};
 use dialog_notation::apply::Writer;
 use dialog_notation::{Analyzer, apply, check_on};
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
@@ -52,7 +53,7 @@ impl<Op: Writer> Opened for Env<Op> {
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
-impl<Op: Writer + Send + Sync> EnvProvider for Env<Op> {
+impl<Op: Writer + ConditionalSend + ConditionalSync> EnvProvider for Env<Op> {
     type Opened = Env<Op>;
 
     async fn open(&self, _repo: &Repo, _branch: &str) -> Option<Self::Opened> {

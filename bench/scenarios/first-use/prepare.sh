@@ -12,13 +12,8 @@ TONK="${TONK:-$ROOT/target/release/tonk}"
   --description "A launch task"
 
 "$TONK" eval -c '
-task!: &launch-email
-  title: "Draft launch email"
-  done: false
-
-task!: &book-venue
-  title: "Book venue"
-  done: false
+(assert (id:launch-email :task/title "Draft launch email" :task/done false))
+(assert (id:book-venue :task/title "Book venue" :task/done false))
 '
 
 # Optional stress fixture: many unrelated tasks and an already-completed task
@@ -36,10 +31,10 @@ duplicate_title="${BENCH_DUPLICATE_TITLE:-0}"
 fixture="$RUN_DIR/extra-tasks.notation"
 {
   for ((i=0; i<extra_tasks; i++)); do
-    printf 'task!: &distractor-%s\n  title: "Unrelated task %s"\n  done: false\n\n' "$i" "$i"
+    printf '(assert (id:distractor-%s :task/title "Unrelated task %s" :task/done false))\n' "$i" "$i"
   done
   if [ "$duplicate_title" = 1 ]; then
-    printf 'task!: &completed-launch-email\n  title: "Draft launch email"\n  done: true\n'
+    printf '(assert (id:completed-launch-email :task/title "Draft launch email" :task/done true))\n'
   fi
 } > "$fixture"
 if [ -s "$fixture" ]; then
@@ -49,7 +44,7 @@ fi
 
 "$TONK" view add task \
   --home \
-  --template '<div class="task"><b>{title}</b><span>done: {done}</span></div>'
+  --template '[:div {:class "task"} [:b ?title] [:span "done: " ?done]]'
 
 if [ "${BENCH_SPACE_AGENTS:-0}" = 1 ]; then
   "$TONK" space agents set "$SCENARIO/space-AGENTS.md"

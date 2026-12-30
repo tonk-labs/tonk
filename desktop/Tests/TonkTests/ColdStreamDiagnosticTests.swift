@@ -104,7 +104,7 @@ final class ColdStreamDiagnosticTests: XCTestCase {
       """
       const subject = JSON.parse(sessionStorage.getItem('tonk-direct-build-smoke')).subject;
       const response = await fetch(`/api/repository/${encodeURIComponent(subject)}/branch/main/evaluate?transact=false`, {
-        method: 'POST', headers: {'Content-Type':'text/plain'}, body: 'direct-build-task:\\n'
+        method: 'POST', headers: {'Content-Type':'text/plain'}, body: '(select (:memory claim-one {:the :tonk.direct-build/status :of ?task :is ?status}))'
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return (await response.json()).revision_after;

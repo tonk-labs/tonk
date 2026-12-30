@@ -408,7 +408,7 @@ fn strip_sse_data_prefix(frame: &str) -> Option<&str> {
         .or_else(|| frame.strip_prefix("data:"))
 }
 
-/// POST raw `body` (asserted-notation text) to `url` with
+/// POST raw `body` (notation text) to `url` with
 /// `content-type: text/x-tonk-notation` (or similar; using
 /// `application/octet-stream` for now — the worker reads the
 /// body bytes, content-type is not consulted).

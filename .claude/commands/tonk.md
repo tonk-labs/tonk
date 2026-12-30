@@ -73,7 +73,7 @@ tonk query <concept> [<entity>] [--json]
 tonk retract <concept> <entity> [--field <f>]        # whole instance, or one field (all values if many)
 ```
 
-- `<entity>` is a bookmark name or exact `did:key:…` URI. Supersede requires
+- `<entity>` is written in full, `task:one` or `did:key:…`. Supersede requires
   the entity to already match the concept.
 - Asserting on a many-cardinality field appends a value.
 - The receipt separates `committed`, `verification.status` (`verified`,
@@ -90,13 +90,16 @@ tonk retract <concept> <entity> [--field <f>]        # whole instance, or one fi
 ```bash
 tonk concept                          # list concepts (bare `tonk view`, `tonk element` list too)
 tonk concept add <name> --field <field>:<type>:<one|many> [--field …] [--description <text>]
-tonk view add <concept> --template '<html>' | --template-file <path> \
+tonk view add <concept> --template '<markup>' | --template-file <path> \
     [--kind detail|directory|label|title] [--home]
 tonk space home <concept> [<concept> …]   # re-point the space home (replaces it)
 tonk render <route> [--out file.html]     # {model} | {entity}@{model} | {entity}@{model}!{view}
 ```
 
-- `concept add` anchors fields, so `tonk assert <name> --help` works right away.
+- `concept add` declares each field too, so `tonk assert <name> --help` works
+  right away.
+- The markup of a view is one form of notation, `[:article [:h3 ?title]]`, where
+  `?title` is the field of that name.
 - A first detail/directory view auto-surfaces on a blank home; `--home`
   replaces an existing home atomically. Check results with `tonk render`.
 - Shortest schema-to-visible path:
@@ -104,7 +107,8 @@ tonk render <route> [--out file.html]     # {model} | {entity}@{model} | {entity
   ```bash
   tonk concept add todo --field title:text:one
   tonk assert todo --title "Write the guide"
-  tonk view add todo --kind directory --template-file todo.html --home
+  tonk view add todo --kind directory --home \
+    --template '[:ul ... (distinct [:li ?title])]'
   tonk render todo
   ```
 
@@ -115,7 +119,7 @@ Rules, effects, commands, joins and multi-statement documents go through
 
 ```bash
 tonk eval -c '<notation>'                 # inline (-c is required; a bare positional is a FILE PATH)
-tonk eval schema.yaml views/*.yaml        # several files, in order, as ONE commit
+tonk eval schema.clj views/*.clj          # several files, in order, as ONE commit
 tonk eval - < doc.notation                # stdin
 tonk eval doc.notation --dry-run          # preview / read-only query (= tonk_query)
 tonk eval doc.notation --home todo        # install and replace the home in one transaction
@@ -126,13 +130,16 @@ Multi-file eval is idempotent over unchanged facts, so notation kept in git can
 be re-run on every change; a rejected file commits nothing.
 
 Notation reminders (details: `tonk help notation`, `views`, `events`):
-- Assertions use `concept!:`; queries use `concept:`. Discover schema with
-  `concept:` and its `source` descriptors.
-- Quote text literals. Entity filters and `this:` need exact saved URIs; read
-  generated identities back before referencing them. YAML anchors don't create
-  persistent identities.
-- To update, use the exact `this:` URI and only the changed fields.
-- Don't invent aggregate or OR syntax; narrow oversized queries.
+- `(select (?task :task/title ?title))` asks, `(assert (task:1 :task/title "Milk"))`
+  writes. Discover the schema with `tonk show --notation`.
+- A name such as `:task/title` has to be declared, in the document or already in
+  the space: `(concept :task/title :the demo.task/title :as text)`.
+- Quote text. An entity is written in full; read a generated one back before you
+  refer to it.
+- To update, assert only the changed relations of the same entity. A relation of
+  one value replaces it.
+- Write a record's own relations, `:task/title`, not the concept that is derived
+  from them, `:tonk/task {…}`: that is stored beside them, and hides later updates.
 
 ## Safety: sync, lost responses, verification
 

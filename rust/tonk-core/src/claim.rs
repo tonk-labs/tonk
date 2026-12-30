@@ -416,8 +416,7 @@ impl TransactRequest {
     /// `serde_ipld_dagjson` from this same type, so a decode
     /// failure is a build-time bug, not a user error.
     pub fn from_dagjson_bytes(bytes: &[u8]) -> Self {
-        serde_ipld_dagjson::from_slice(bytes)
-            .expect("claim!: compiled bootstrap is not valid DAG-JSON")
+        serde_ipld_dagjson::from_slice(bytes).expect("the compiled bootstrap is not valid DAG-JSON")
     }
 }
 

@@ -5197,20 +5197,16 @@ dependencies = [
  "dialog-corpus",
  "dialog-html",
  "dialog-notation",
- "indexmap",
  "ipld-core",
  "js-sys",
- "lsp-types",
  "serde",
  "serde-wasm-bindgen",
- "serde_ipld_dagjson",
  "serde_json",
  "tokio",
  "tonk-common",
  "tonk-host",
  "tonk-library",
  "tonk-schema",
- "tonk-template",
  "tonk-worker",
  "tower",
  "wasm-bindgen",
@@ -5635,23 +5631,6 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
  "web-sys",
-]
-
-[[package]]
-name = "tonk-template"
-version = "0.6.16-rc.1"
-dependencies = [
- "dialog-common",
- "dialog-corpus",
- "indexmap",
- "ipld-core",
- "serde",
- "serde_ipld_dagcbor",
- "serde_ipld_dagjson",
- "serde_json",
- "tokio",
- "tonk-schema",
- "wasm-bindgen-test",
 ]
 
 [[package]]

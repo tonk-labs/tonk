@@ -6605,24 +6605,17 @@ async fn space_library(tonk: &TonkState) -> Result<dialog_repository::Branch, Re
         return Ok(branch);
     }
     let says = space_says(tonk, &library).await?;
+    // Two components are installed at once: the later one finds it written.
     let written = branch
-        .transaction()
-        .assert(Stored(says.facts))
-        .commit()
-        .publish()
+        .transact(|transaction| {
+            std::future::ready(Ok::<_, dialog_repository::CommitError>(
+                transaction.assert(Stored(says.facts.clone())),
+            ))
+        })
         .perform(&tonk.operator)
         .await;
-    match written {
-        Ok(_) => Ok(branch),
-        // Two components are installed at once, and the other wrote it.
-        Err(error) => {
-            let branch = scratch(tonk, &name).await?;
-            let there = branch.revision().is_some();
-            there
-                .then_some(branch)
-                .ok_or_else(|| RepositoryError::Internal(error.to_string()))
-        }
-    }
+    written.map_err(|error| RepositoryError::Internal(error.to_string()))?;
+    Ok(branch)
 }
 
 /// What a space's `library` says, [read](says) once and kept while this worker
@@ -7150,6 +7143,28 @@ where
             log!("tonk/repository label query failed for '{}': {:?}", key, e);
             None
         }
+    }
+}
+
+/// Whether the content of the space `key` ever got to this device: it brings
+/// the space's own name. One that an earlier release wrote is not here for
+/// this one before it is moved: nothing of it is shown until then.
+pub(super) async fn has_arrived(tonk: &TonkState, key: &str) -> bool {
+    let content = tonk.reactor.repository(key).branch(CONTENT_BRANCH);
+    if let Ok(session) = content.acquire(&tonk.operator).await
+        && (session.state.waiting().is_some()
+            || content
+                .migration_pending(&tonk.operator)
+                .await
+                .unwrap_or(false))
+    {
+        return false;
+    }
+    match tonk.profile.space(key).load().perform(&tonk.operator).await {
+        Ok(repository) => repository_display_name(tonk, &repository, key)
+            .await
+            .is_some(),
+        Err(_) => false,
     }
 }
 

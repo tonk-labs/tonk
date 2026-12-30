@@ -1789,7 +1789,7 @@ impl Notebook {
     ///
     /// Results render INSIDE prose's shadow root, which document styles do
     /// not reach — so without this an output is unstyled text at full width,
-    /// which is what made a query look like a wall of YAML.
+    /// which is what made a query look like a wall of text.
     ///
     /// A small dedicated sheet rather than adopting the page's: the page's
     /// rules are written for a full-height inspector panel, and pulling all

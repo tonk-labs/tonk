@@ -149,7 +149,7 @@ pub async fn claim_with_route(
 }
 
 /// Dispatch `tonk-evaluate` on `consumer` with the given raw
-/// asserted-notation text, await `detail.result`.
+/// notation text, await `detail.result`.
 ///
 /// `transact` controls the worker's commit step (mirrors the
 /// `/evaluate?transact=` query). Pass `false` to project what the

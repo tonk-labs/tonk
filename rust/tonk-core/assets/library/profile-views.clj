@@ -183,18 +183,26 @@
                                "rename space"]]]]]]])]))
 
 ; YAML 359, `downloading`.
+; A space a newer version of tonk moved before its content got here does not
+; open by itself: only an update of the app brings it. The headless status puts
+; how its sync stands on the panel, whose words follow it.
 (concept :space-view/downloading :the xyz.tonk.space.view/downloading :as {:html any})
 
 (view/html (?this :space-view/downloading ?view)
-  (?this :tonk/space {:name (option ?name)})
+  (?this :tonk/space {:subject ?subject :name (option ?name)})
   (?view = [:div {:class "space-unknown"}
              [:tab-title {:text (option [?name " — Tonk"])}]
              [:a {:class "space-unknown-mast" :href "/" :aria-label "Tonk home"}
                [:img {:src "/images/tonk-wordmark.svg" :alt ""}]]
              [:div {:class "space-unknown-wall"}
-               [:h1 {:class "space-unknown-statement"} "downloading " (option ?name)]
+               [:ui-sync-status {:headless "" :hidden "" :with ["main@" ?subject]}]
+               [:h1 {:class "space-unknown-statement"}
+                 [:span {:data-arriving ""} "downloading " (option ?name)]
+                 [:span {:data-outdated ""} (option ?name) " needs an app update"]]
                [:p {:class "space-unknown-narrator"}
-                 "Syncing this space. It will open automatically."]]]))
+                 [:span {:data-arriving ""} "Syncing this space. It will open automatically."]
+                 [:span {:data-outdated ""}
+                   "A newer version of tonk moved this space. Update the app to open it."]]]]))
 
 ; YAML 1688, `directory`.
 (concept :join-status-view/directory :the xyz.tonk.join.status.view/directory :as {:html any})
@@ -223,6 +231,11 @@
                [:h1 {:class "fabb-task-title" :id "edge-closed-title" :tabindex "-1"} "join a space"]]
              [:tonk-message {:kind "error" :heading "this passlink expired" :data-link-expired ""}
                "Ask whoever shared it for a new one."]
+             [:tonk-message {:kind "error"
+                             :heading "this app needs an update"
+                             :data-link-outdated ""
+                             :tabindex "-1"}
+               "A newer version of tonk moved this space. Update the app, then open the link again."]
              [:tonk-message {:kind "error"
                              :heading "this passlink was turned off"
                              :data-link-closed ""

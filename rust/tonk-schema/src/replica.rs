@@ -732,6 +732,11 @@ impl Replica {
     /// The configured service is temporarily unavailable.
     pub const UNAVAILABLE: &'static str = "sync:unavailable";
 
+    /// A newer version of tonk moved the space to a format this one cannot
+    /// read: terminal until the app is updated. What is held here stays
+    /// readable, and local changes wait for the update to be sent.
+    pub const OUTDATED: &'static str = "sync:outdated";
+
     /// The live `status` value for a paused replica — the overlay twin of the
     /// durable [`PAUSED`](Self::PAUSED) `enabled` preference, so the chip shows
     /// `paused` immediately without waiting for a status sweep (which a paused
@@ -765,6 +770,11 @@ impl Replica {
     /// The `status` value for a temporarily unavailable service.
     pub fn unavailable_status() -> SyncStatusAttr {
         SyncStatusAttr(Self::UNAVAILABLE.parse().expect("sync:unavailable parses"))
+    }
+
+    /// The `status` value for a space only a newer version of tonk can sync.
+    pub fn outdated_status() -> SyncStatusAttr {
+        SyncStatusAttr(Self::OUTDATED.parse().expect("sync:outdated parses"))
     }
 
     /// The `status` value for a local-only space. Also published when

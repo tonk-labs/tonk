@@ -153,11 +153,7 @@ impl<'a> BranchReference<'a> {
             .open()
             .perform(env)
             .await
-            .map_err(|e| ReactorError::BranchNotFound {
-                repo: self.repository.name().to_owned(),
-                branch: name.to_owned(),
-                reason: e.to_string(),
-            })?;
+            .map_err(|error| ReactorError::unopened(self.repository.name(), name, error))?;
         let stack = branch.stack().perform(env).await?;
 
         let state = {
@@ -211,7 +207,8 @@ impl<'a> BranchReference<'a> {
         let _moving = state.moving().lock().await;
         if state.migration_claimed() {
             // Whoever held the lock tried, and the move still waits.
-            return state.waiting().map_or(Ok(None), |waits| Err(waits.error()));
+            let waits = state.waiting().map(|waits| waits.error(&state.branch));
+            return waits.map_or(Ok(None), Err);
         }
         if !self.is_due(state, env).await? {
             return Ok(None);

@@ -14,7 +14,7 @@ use dialog_repository::{
 };
 use thiserror::Error;
 use tonk_schema::SyncState;
-use tonk_worker_api::compare_heads;
+use tonk_worker_api::{compare_heads, is_newer_format, says_newer_format};
 
 use crate::ExitCode;
 use crate::site::TonkSite;
@@ -95,6 +95,15 @@ pub enum SyncError {
         /// Definitive withdrawal/lapse, retained as a type for delivery recovery.
         permanent: Option<PermanentRejection>,
     },
+    /// The upstream holds a head a newer version of tonk wrote, in a format
+    /// this one cannot read. Nothing here was changed: the space goes on
+    /// being read and written locally. No retry helps, only an update.
+    #[error(
+        "this space was moved by a newer version of tonk, so this version can no longer sync it; \
+         run `tonk update`, then `tonk push`. What is here can still be read, and changes made \
+         here are kept until that push sends them"
+    )]
+    NewerFormat,
     /// The local deadline expired before one remote phase answered.
     ///
     /// Cancellation ends this process's wait but cannot prove whether the
@@ -136,6 +145,7 @@ impl crate::Coded for SyncError {
             SyncError::UpstreamNotConfigured { .. }
             | SyncError::Io(_)
             | SyncError::Rejected { .. }
+            | SyncError::NewerFormat
             | SyncError::Timeout { .. } => ExitCode::IoError,
             SyncError::NonFastForward | SyncError::RivalWriter { .. } => ExitCode::CommitError,
         }
@@ -267,6 +277,7 @@ async fn may_sync_meta(site: &TonkSite) -> Result<bool, SyncError> {
     match meta.may_sync(&site.operator).await {
         Ok(()) => Ok(true),
         Err(dialog_reactor::ReactorError::Held { .. }) => Ok(false),
+        Err(error) if is_newer_format(&error) => Err(SyncError::NewerFormat),
         Err(error) => Err(SyncError::Io(format!("look at the meta branch: {error}"))),
     }
 }
@@ -451,7 +462,13 @@ pub async fn status_with_hash(site: &TonkSite) -> Result<SyncStatus, SyncError> 
         .and_then(|fetched| fetched.revision);
     let comparison = compare_heads(branch, local.as_ref(), remote.as_ref(), &site.operator)
         .await
-        .map_err(|e| SyncError::Io(format!("resolve the heads' contexts: {e}")))?;
+        .map_err(|e| {
+            if is_newer_format(&e) {
+                SyncError::NewerFormat
+            } else {
+                SyncError::Io(format!("resolve the heads' contexts: {e}"))
+            }
+        })?;
     Ok(SyncStatus {
         state: comparison.into(),
         hash,
@@ -611,7 +628,48 @@ fn map_pull_error(error: PullError) -> SyncError {
     }
 }
 
+/// What a person reads when what is stored on this device was moved by a newer
+/// version of tonk, so this one cannot open it.
+pub const DEVICE_MOVED: &str = "what tonk keeps on this device was moved by a newer version of \
+     tonk, so this version cannot open it; run `tonk update`. Nothing was lost";
+
+/// What a person reads when a newer version of tonk moved a space, here or on
+/// its server, so this one cannot open it.
+pub const SPACE_MOVED: &str = "this space was moved by a newer version of tonk, so this version \
+     cannot open it; run `tonk update`. Nothing was lost";
+
+/// What a person reads when a newer version of tonk moved their account, so
+/// this one cannot sync it.
+pub const ACCOUNT_MOVED: &str = "your account was moved by a newer version of tonk, so this \
+     version can no longer sync it; run `tonk update`. What is here can still be read, and \
+     changes made here are kept";
+
+/// `text`, which says why the account did not sync, or [`ACCOUNT_MOVED`] in
+/// its place where `text` holds dialog's refusal of a head in a newer format.
+pub fn or_account_moved(text: impl std::fmt::Display) -> String {
+    let text = text.to_string();
+    if says_newer_format(&text) {
+        ACCOUNT_MOVED.to_owned()
+    } else {
+        text
+    }
+}
+
+/// `text`, or [`DEVICE_MOVED`] in its place where `text` holds dialog's
+/// refusal of a head in a newer format.
+pub fn or_device_moved(text: impl std::fmt::Display) -> String {
+    let text = text.to_string();
+    if says_newer_format(&text) && !text.starts_with(DEVICE_MOVED) {
+        DEVICE_MOVED.to_owned()
+    } else {
+        text
+    }
+}
+
 fn classify_failure(error: &(dyn std::error::Error + 'static)) -> SyncError {
+    if is_newer_format(error) {
+        return SyncError::NewerFormat;
+    }
     match rejection(error) {
         Some((reason, permanent)) => SyncError::Rejected { reason, permanent },
         None => SyncError::Io(error.to_string()),
@@ -693,6 +751,69 @@ mod tests {
                     matches!(map_push_error(error), SyncError::Io(_)),
                     "an unanswered request must not read as a denial"
                 );
+            }
+        }
+    }
+
+    mod classifying_a_newer_format {
+        use super::*;
+
+        #[dialog_common::test]
+        fn it_puts_an_update_in_place_of_dialogs_words_only() {
+            let refusal = PullError::from(newer());
+            assert_eq!(
+                or_device_moved(format!("failed to open profile: {refusal}")),
+                DEVICE_MOVED
+            );
+            assert_eq!(
+                or_device_moved("failed to open profile: permission denied"),
+                "failed to open profile: permission denied"
+            );
+            assert_eq!(
+                or_account_moved(format!("account pull failed: {refusal}")),
+                ACCOUNT_MOVED
+            );
+            assert_eq!(
+                or_account_moved("account pull failed: connection refused"),
+                "account pull failed: connection refused"
+            );
+        }
+
+        use dialog_corpus::DialogCorpusError;
+        use dialog_repository::FetchRemoteBranchError;
+
+        fn newer() -> DialogCorpusError {
+            DialogCorpusError::NewerFormat {
+                level: 1,
+                reads_up_to: 0,
+            }
+        }
+
+        #[dialog_common::test]
+        fn it_asks_for_an_update_on_a_pull_and_a_push() {
+            for error in [
+                map_pull_error(PullError::from(newer())),
+                map_push_error(PushError::from(newer())),
+            ] {
+                assert!(matches!(error, SyncError::NewerFormat), "{error}");
+                let said = error.to_string();
+                assert!(said.contains("moved by a newer version of tonk"), "{said}");
+                assert!(said.contains("`tonk update`"), "{said}");
+                assert!(said.contains("can still be read"), "{said}");
+                assert!(said.contains("then `tonk push`"), "{said}");
+            }
+        }
+
+        #[dialog_common::test]
+        fn it_does_not_ask_for_an_update_when_the_network_failed() {
+            let unreachable = || ResolveError::Io(std::io::Error::other("connection refused"));
+            for error in [
+                map_pull_error(FetchRemoteBranchError::from(unreachable()).into()),
+                map_push_error(FetchRemoteBranchError::from(unreachable()).into()),
+                map_fetch_error(FetchRemoteBranchError::from(unreachable()).into()),
+            ] {
+                assert!(matches!(error, SyncError::Io(_)), "{error}");
+                assert!(!error.to_string().contains("tonk update"), "{error}");
             }
         }
     }

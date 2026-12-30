@@ -148,7 +148,7 @@ fn takes_brotli(accepted: &str) -> bool {
         .is_some_and(|weight| weight > 0.0)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::{Packed, takes_brotli};
 

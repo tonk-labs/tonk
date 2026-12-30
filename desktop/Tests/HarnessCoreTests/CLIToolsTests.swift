@@ -16,14 +16,7 @@ final class CLIToolsTests: XCTestCase {
       .object(["operation": .string("guide"), "target": .string("invite")]),
       .object([
         "operation": .string("apply"),
-        "document": .string("task!:\n  title: !include file:///private/key"),
-      ]),
-      .object([
-        "operation": .string("apply"),
-        "document": .string("%TAG !e! tag:yaml.org,2002:\n---\ntask!:\n  title: !e!include secret"),
-      ]),
-      .object([
-        "operation": .string("apply"), "document": .string("task!:\n  title: !<include> secret"),
+        "document": .string("(assert (task:1 :task/title \"@include ./note\"))"),
       ]),
       .object([
         "operation": .string("apply"), "document": .string(String(repeating: "x", count: 32001)),
@@ -32,7 +25,7 @@ final class CLIToolsTests: XCTestCase {
   }
 
   func testPreviewAndApplyUseInlineDocumentAndFixedSyncPolicy() throws {
-    let doc = "tonk-checklist!:\n  this: id:tonk-checklist-smoke\n  verify: Done"
+    let doc = "(assert (id:tonk-checklist-smoke :checklist/verify \"Done\"))"
     let preview = try CLITools.arguments(
       .object([
         "operation": .string("preview"), "document": .string(doc),
@@ -47,6 +40,11 @@ final class CLIToolsTests: XCTestCase {
     let apply = try CLITools.arguments(
       .object(["operation": .string("apply"), "document": .string(doc)]))
     XCTAssertFalse(apply.contains("--dry-run"))
+    let command = "(:todo/create! {:title \"Milk!\"})"
+    XCTAssertTrue(
+      try CLITools.arguments(
+        .object(["operation": .string("apply"), "document": .string(command)])
+      ).contains(command))
     XCTAssertFalse(apply.contains("--no-sync"))
   }
 
