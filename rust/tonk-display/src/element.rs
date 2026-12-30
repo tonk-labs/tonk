@@ -34,8 +34,7 @@ use crate::state::{self, Facts, State};
 const BOUND: &str = "data-bound";
 
 /// Says what became of something the person did, where it wasn't saved or may
-/// not have been, on the form it was done in or on the display: the styles
-/// show it. It goes once they do something more.
+/// not have been, on the form it was done in or on the display: the styles show it. It goes once they do something more.
 const REFUSED: &str = "data-refused";
 
 /// Marks a display keeping what it showed until its new entity answers.
@@ -1347,10 +1346,10 @@ mod tests {
         assert_eq!(host.sent(1)["after"], json!(4));
     }
 
-    /// A refused event leaves the control as the data says, at once, though
-    /// someone is still in it.
+    /// A refused event leaves the text the person typed, marked, whatever the
+    /// data says by then. The next goes from there, and takes its place.
     #[dialog_common::test]
-    async fn it_puts_back_what_a_refused_event_changed() {
+    async fn it_keeps_the_text_of_a_refused_event() {
         let host = Host::new();
         let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
         let display = host.display(markup).await;
@@ -1366,15 +1365,15 @@ mod tests {
         let node = ops[1]["Create"]["node"].clone();
         let back = json!({ "Set": { "id": 0, "node": node } });
         draw(&display, json!({ "nonce": "1", "from": 3, "ops": [back] })).await;
-        assert_eq!(typed.value(), "held", "the data says what it shows");
+        assert_eq!(typed.value(), "mine");
+        assert!(typed.has_attribute("data-unsaved"));
         let said = display.get_attribute(REFUSED);
         assert_eq!(said.as_deref(), Some("This was not saved: the row changed"));
         assert_eq!(state_of(&display), "ready");
         assert_eq!(host.asked.length(), 1, "nothing is drawn again");
-        // And the next goes from there.
         type_in(&display, "again");
         settle().await;
-        assert!(!display.has_attribute(REFUSED));
+        assert!(!typed.has_attribute("data-unsaved") && !display.has_attribute(REFUSED));
         assert_eq!(host.sent(1)["after"], json!(4));
     }
 
@@ -1434,6 +1433,7 @@ mod tests {
         assert_eq!(host.sent.length(), 1, "the second was the same");
         assert!(is_open());
         assert_eq!(title.value(), "mine");
+        assert!(title.has_attribute("data-unsaved"));
         let said = form.get_attribute(REFUSED);
         assert_eq!(said.as_deref(), Some("This was not saved: no"));
         assert!(!display.has_attribute(REFUSED));

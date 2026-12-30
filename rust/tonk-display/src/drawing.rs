@@ -19,7 +19,7 @@ use dialog_html::wire::APPLIER;
 use js_sys::{Array, Function, Object, Promise, Reflect};
 use tonk_host::error::{ErrorDetail, ErrorKind};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
-use web_sys::{Document, Element, window};
+use web_sys::{Document, Element};
 
 use crate::saving::Saving;
 
@@ -98,8 +98,8 @@ pub struct Place {
 }
 
 /// What the applier calls with an event it read, and whether that says
-/// anything the person entered, a text or a tick.
-type Fire = dyn FnMut(JsValue, bool) -> Promise;
+/// anything the person entered, a text or a tick; and the event itself.
+type Fire = dyn FnMut(JsValue, bool, JsValue) -> Promise;
 
 /// A view as it stands on this page.
 pub struct Page {
@@ -128,10 +128,7 @@ impl Page {
         let telling = Rc::new(RefCell::new(nonce.clone()));
         let fire = {
             let (events, telling) = (events.clone(), telling.clone());
-            Closure::wrap(Box::new(move |fired, entered| {
-                // The one that is dispatched. There is none inside a shadow
-                // root, where nothing closes with its save therefore.
-                let event = window().map_or(JsValue::UNDEFINED, |window| window.event());
+            Closure::wrap(Box::new(move |fired, entered, event| {
                 events.fired(&telling.borrow(), fired, entered, &event)
             }) as Box<Fire>)
         };
@@ -230,17 +227,16 @@ impl Fired {
         event.into()
     }
 
-    /// Its answer was applied, and it is `saved` or was refused; or, not
-    /// `known`, it may not have been done: the applier keeps what was typed
-    /// then, and marks it.
-    fn settle(&self, known: bool, saved: bool) {
-        let settled = if known {
+    /// Its answer was applied, or, not `done`, it was refused or may not have
+    /// been done: the applier keeps what was typed then, and marks it.
+    fn settle(&self, done: bool) {
+        let settled = if done {
             JsValue::UNDEFINED
         } else {
             JsValue::FALSE
         };
         let _ = self.settle.call1(&JsValue::UNDEFINED, &settled);
-        self.from.end(saved);
+        self.from.end(done);
     }
 }
 
@@ -275,7 +271,7 @@ pub struct Leaving {
 impl Leaving {
     /// It was answered that it is `done`, or not.
     pub fn answered(&self, done: bool) {
-        self.fired.settle(done, done);
+        self.fired.settle(done);
     }
 }
 
@@ -406,7 +402,7 @@ impl Events {
             }
             sent
         };
-        sent.event.settle(false, false);
+        sent.event.settle(false);
         false
     }
 
@@ -425,7 +421,7 @@ impl Events {
             }
             sent
         };
-        sent.event.settle(false, false);
+        sent.event.settle(false);
         (self.send)();
     }
 
@@ -453,7 +449,7 @@ impl Events {
             queue.sent.take_if(|sent| done(sent))
         };
         if let Some(sent) = sent {
-            sent.event.settle(true, !sent.refused);
+            sent.event.settle(!sent.refused);
         }
         if at.is_some() {
             (self.send)();
