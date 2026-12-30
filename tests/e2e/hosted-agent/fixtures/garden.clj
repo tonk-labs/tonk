@@ -1,15 +1,15 @@
 ; A small space with a home of its own, for the tests of a shown view.
 (concept :garden/task :the garden.task/title :as text
   @description "An outstanding garden job")
-(concept :garden/finish :the garden.finish/subject :as entity)
+(concept :garden/finish :the garden.task/finish :as {:task entity})
 
-(induce {:when #{(_ :garden/finish! ?task) (?task :garden/task ?title)}
+(induce {:when #{(_ :garden/finish! {:task ?task}) (?task :garden/task ?title)}
          :retract #{(?task :garden/task ?title)}})
 
 (concept :garden-task-view/ui :the garden.task.title.view/ui :as {:html any})
 (view/html (?this :garden-task-view/ui ?view)
   (?this :garden/task ?title)
-  (?view = [:p ?title " " [:button {:onclick (:garden/finish! ?this)} "Finish task"]]))
+  (?view = [:p ?title " " [:button {:onclick (:garden/finish! {:task ?this})} "Finish task"]]))
 
 (assert (id:test-seedlings :garden/task "Water seedlings"))
 (assert (id:test-compost :garden/task "Turn compost"))
