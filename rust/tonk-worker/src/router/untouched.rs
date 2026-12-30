@@ -130,17 +130,23 @@ async fn founder() -> (
 async fn garden(state: &AppState, remote: &str) -> String {
     let key = create_space_inner(state, "Garden", None).await.unwrap();
     enable_sync_inner(state, &key, remote).await.unwrap();
+    store_garden(state, &key).await;
+    key
+}
+
+/// Put [`GARDEN`] in the place of what the space `key` of `state` holds.
+pub(super) async fn store_garden(state: &AppState, key: &str) {
     let mut packed = ruzstd::decoding::StreamingDecoder::new(GARDEN).unwrap();
     let mut unpacked = Vec::new();
     std::io::copy(&mut packed, &mut unpacked).unwrap();
     let files: std::collections::BTreeMap<String, String> =
         serde_json::from_slice(&unpacked).unwrap();
 
-    let at = state.read().await.registry.space_location(&key).directory;
+    let at = state.read().await.registry.space_location(key).directory;
     let dialog_effects::storage::Directory::At(spaces) = at else {
         panic!("a native worker stores in a directory");
     };
-    let space = std::path::Path::new(&spaces).join(&key);
+    let space = std::path::Path::new(&spaces).join(key);
     assert!(space.join("memory/branch/main/revision").is_file());
     for (path, held) in files {
         let Some(path) = path.strip_prefix("moved/") else {
@@ -153,7 +159,6 @@ async fn garden(state: &AppState, remote: &str) -> String {
             std::fs::write(path, hex::decode(held).unwrap()).unwrap();
         }
     }
-    key
 }
 
 /// The same installation as `state`, as a worker that starts finds it.

@@ -1,3 +1,5 @@
+// The futures of the pinned dialog nest deeper than the default limit.
+#![recursion_limit = "256"]
 #![cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 
 // Storybook SYNC-02/SYNC-04: native worker/MCP publication boundaries.
@@ -122,7 +124,7 @@ async fn forward(
     if head_put
         && proxy
             .remaining
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok()
     {
         let (resume, wait) = tokio::sync::oneshot::channel();
