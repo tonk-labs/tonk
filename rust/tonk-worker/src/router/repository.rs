@@ -998,7 +998,8 @@ async fn agent_handoff_outcome(env: &crate::router::CommandEnv, repo: &str) -> O
         }
     };
     let rows: Vec<tonk_schema::command::AgentHandoffState> = match branch
-        .handle()
+        .state
+        .stack()
         .query()
         .select(Query::<tonk_schema::command::AgentHandoffState> {
             this: Term::from(subject.this()),
@@ -1349,7 +1350,8 @@ async fn run_connection_invite_for(
                 .map_err(|error| TonkWorkerError::Internal(error.to_string()))?;
             use tonk_schema::domain::agent_handoff::{Account, Status};
             let ready: Vec<tonk_schema::command::AgentHandoffState> = branch
-                .handle()
+                .state
+                .stack()
                 .query()
                 .select(Query::<tonk_schema::command::AgentHandoffState> {
                     this: Term::from(subject.this()),
@@ -1622,7 +1624,8 @@ mod connection_invite_disabled_tests {
             .await
             .unwrap();
         let rows: Vec<tonk_schema::command::AgentHandoffState> = branch
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::command::AgentHandoffState> {
                 this: Term::var("this"),
@@ -1713,7 +1716,8 @@ mod connection_invite_disabled_tests {
                 .await
                 .unwrap();
             let rows: Vec<tonk_schema::command::AgentHandoffState> = branch
-                .handle()
+                .state
+                .stack()
                 .query()
                 .select(Query::<tonk_schema::command::AgentHandoffState> {
                     this: Term::var("this"),
@@ -9118,7 +9122,8 @@ mod invite_chain_tests {
                 .await
                 .expect("content branch opens");
             let credentials: Vec<Credential> = branch
-                .handle()
+                .state
+                .stack()
                 .query()
                 .select(Query::<Credential> {
                     this: Term::var("this"),
@@ -11583,7 +11588,8 @@ mod connection_invite_overlay_tests {
             .await
             .unwrap();
         branch
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::command::AgentHandoffState> {
                 this: Term::var("this"),
@@ -11608,7 +11614,8 @@ mod connection_invite_overlay_tests {
             .await
             .unwrap();
         let rows: Vec<tonk_schema::command::AgentHandoffState> = branch
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::command::AgentHandoffState> {
                 this: Term::var("this"),

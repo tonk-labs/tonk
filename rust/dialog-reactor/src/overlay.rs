@@ -1,5 +1,6 @@
 //! [`OverlayBuilder`] and [`OverlayWrite`] — accumulate assert/retract
-//! pairs and apply them to a branch's **session overlay**.
+//! pairs and apply them to a branch's **session overlay**, the `session:` layer
+//! of its stack.
 //!
 //! The overlay counterpart to [`TransactionBuilder`](crate::TransactionBuilder):
 //! same `.assert(…)` / `.retract(…)` / `.perform(&env)` shape, but the changes
@@ -18,12 +19,15 @@
 //! [`Reactor::schedule_poll`]: crate::Reactor::schedule_poll
 //! [`Reactor::run_scheduled_polls`]: crate::Reactor::run_scheduled_polls
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use dialog_corpus::{Changes, Statement};
+use dialog_corpus::{Changes, Entity, Statement};
+use dialog_repository::Ephemeral;
 use serde::{Deserialize, Serialize};
 
 use super::BranchReference;
+use super::branch::is_own;
 use super::env::{BranchOpenProvider, LoadProvider};
 use super::error::ReactorError;
 
@@ -107,6 +111,27 @@ pub struct OverlaySnapshot {
     pub changes: Changes,
 }
 
+/// The domain of what is kept of a command someone follows
+/// (`xyz.tonk.invocation/…`).
+const INVOCATION: &str = "xyz.tonk.invocation/";
+
+/// What of a branch's session facts, `held`, a successor goes on from. Not
+/// what dialog says of this process's stack, nor how far a command is that
+/// this process performs: neither is so of another.
+fn carried(held: &Changes) -> Changes {
+    let followed: BTreeSet<&Entity> = held
+        .iter()
+        .filter(|(_, the, _)| the.as_str().starts_with(INVOCATION))
+        .map(|(of, _, _)| of)
+        .collect();
+    let line = Ephemeral::new();
+    if let Err(error) = line.apply(held.clone()) {
+        dialog_common::log!("overlay export refused: {error}");
+    }
+    line.retain_entities(|entity| !is_own(entity) && !followed.contains(entity));
+    line.export()
+}
+
 impl crate::Reactor {
     /// Snapshot the session overlay of every cached branch that has one.
     /// Only cached branches can hold overlay facts, since the overlay lives
@@ -133,7 +158,7 @@ impl crate::Reactor {
                     .map(|(branch, cached)| OverlaySnapshot {
                         repository: repository.clone(),
                         branch: branch.clone(),
-                        changes: cached.branch.overlay().export(),
+                        changes: carried(&cached.session().export()),
                     })
                     .filter(|snapshot| !snapshot.changes.is_empty())
                     .collect::<Vec<_>>()
