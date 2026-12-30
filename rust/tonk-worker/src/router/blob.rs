@@ -133,6 +133,10 @@ pub struct BlobUploadResponse {
 const MEDIA_TYPE: &str = "tonk.dialog.asset/media-type";
 /// The asset name attribute every writer records (`tonk:asset`).
 const NAME: &str = "tonk.dialog.asset/name";
+/// The asset's own address as a text: what `<tonk-upload>` says in its event
+/// as `.detail.blob`. A page reads no entity off an event, so a rule finds the
+/// asset that was uploaded by this (`:asset/address`).
+const ADDRESS: &str = "tonk.dialog.asset/address";
 /// The media type blobs were described with before `tonk:asset`, which
 /// older blobs and templates writing `tonk:blob` themselves still carry.
 const LEGACY_CONTENT_TYPE: &str = "xyz.tonk.blob/content-type";
@@ -190,8 +194,8 @@ async fn migrate_once(tonk: &TonkState, repo: &str, branch: &str) -> Result<(), 
 /// Handler for `POST /api/repository/{repo}/branch/{branch}/blob`.
 ///
 /// Buffers the request body, writes it into the branch's content-addressed
-/// blob store, and asserts the asset's `tonk.dialog.asset/media-type` and
-/// `tonk.dialog.asset/name` facts — the name fact is always asserted, defaulting
+/// blob store, and asserts the asset's `tonk.dialog.asset/address`,
+/// `tonk.dialog.asset/media-type` and `tonk.dialog.asset/name` facts — the name fact is always asserted, defaulting
 /// to an existing fact (on a headerless re-upload) or the entity string when
 /// the `X-Tonk-Blob-Name` header is absent — so the read route (`serve`, above) and
 /// `<tonk-display model=tonk:blob>` work immediately. Idempotent by content
@@ -274,6 +278,9 @@ pub async fn upload(
     let name_attr: Relation = NAME
         .parse()
         .map_err(|e| TonkWorkerError::Internal(format!("bad attribute: {e}")))?;
+    let address_attr: Relation = ADDRESS
+        .parse()
+        .map_err(|e| TonkWorkerError::Internal(format!("bad attribute: {e}")))?;
 
     // Effective name: an explicit header wins; otherwise an already-
     // asserted name fact is preserved, current or legacy (a raw re-upload
@@ -306,6 +313,12 @@ pub async fn upload(
             the: name_attr,
             of: entity.clone(),
             is: Value::String(name.clone()),
+            policy: dialog_corpus::Cardinality::One,
+        })
+        .assert(RawClaim {
+            the: address_attr,
+            of: entity.clone(),
+            is: Value::String(entity.to_string()),
             policy: dialog_corpus::Cardinality::One,
         });
     tx.commit()
@@ -432,6 +445,13 @@ mod tests {
                 .await
                 .as_deref(),
             Some("new.png")
+        );
+        assert_eq!(
+            fact(&app_state, &repo, super::ADDRESS, entity)
+                .await
+                .as_deref(),
+            Some(entity),
+            "a rule finds it by what the upload's event says"
         );
         assert_eq!(
             fact(&app_state, &repo, super::LEGACY_CONTENT_TYPE, entity).await,

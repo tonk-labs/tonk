@@ -78,6 +78,9 @@ pub(crate) struct PortalState {
     /// drained) on teardown so no response keeps streaming into a
     /// destroyed guest realm.
     relays: Vec<AbortController>,
+    /// What the keys start with under which this guest leaves requests to be
+    /// made should it go ([`tonk_host::will`]).
+    will: String,
     /// The one trusted-page task leased to this guest, if any.
     active_task: Option<crate::task::Request>,
     /// The port bound by the latest `hello` handshake, used to relay
@@ -121,7 +124,12 @@ struct BridgeSub {
 
 impl PortalState {
     pub(crate) fn new() -> Self {
+        thread_local! {
+            static PORTALS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        }
+        let portal = PORTALS.replace(PORTALS.get() + 1);
         Self {
+            will: format!("{portal}/"),
             iframe: None,
             disposed: false,
             next_tag: 0,
@@ -167,7 +175,10 @@ impl PortalState {
     /// torn-down guest must not leave live pipes into its destroyed
     /// realm: orphaned transferred streams are the prime suspect for the
     /// renderer crash on space→hub navigation.
+    ///
+    /// What the guest left to be sent is sent.
     pub(crate) fn clear_subs(&mut self) {
+        tonk_host::will::send_left_by(&self.will);
         self.subs.clear();
         for relay in self.relays.drain(..) {
             relay.abort();
@@ -1121,6 +1132,8 @@ pub(crate) fn unregister_portal(iframe: &HtmlIFrameElement) {
 /// Called from the `hello` listener (and directly from tests, which
 /// supply a `MessageChannel` port in place of a real iframe handshake).
 pub(crate) fn bind_port(host: &Element, state: &Rc<RefCell<PortalState>>, port: MessagePort) {
+    // A guest that loaded again says hello anew: the one before it is gone.
+    tonk_host::will::send_left_by(&state.borrow().will);
     let dispatcher = make_dispatcher(host.clone(), state.clone(), port.clone());
     // Setting onmessage auto-starts the port; no port.start() needed.
     port.set_onmessage(Some(dispatcher.as_ref().unchecked_ref()));
@@ -1198,6 +1211,7 @@ fn make_dispatcher(
             "register" => handle_register(&state, &port, &data),
             "task" => handle_task(&state, &port, &data),
             "fetch" => handle_host_fetch(&state, &port, &data),
+            "will" => handle_will(&state, &data),
             "delegate" => handle_delegate(&port, &data),
             "key" => handle_key(&host, &data),
             _ => {}
@@ -2153,18 +2167,9 @@ fn handle_host_fetch(state: &Rc<RefCell<PortalState>>, port: &MessagePort, data:
         tonk_common::log!("portal fetch {path}: {refused}");
         return post_error(port, "fetch-error", &id, refused);
     }
-    if let Some(requested) = data_plane_location(&path, state) {
-        let s = state.borrow();
-        let permitted = s
-            .with
-            .as_ref()
-            .is_some_and(|own| own.same_reach(&requested))
-            || s.allow.permits(&requested);
-        if !permitted {
-            let denied = Refused::Denied { requested };
-            tonk_common::log!("portal fetch {}", denied.message());
-            return post_error(port, "fetch-error", &id, &denied.message());
-        }
+    if let Err(denied) = reaches(&path, state) {
+        tonk_common::log!("portal fetch {}", denied.message());
+        return post_error(port, "fetch-error", &id, &denied.message());
     }
     // The guest forwards the full request so POST query/subscribe/transact work,
     // not just GET. Build the `RequestInit` (method, headers, body) and fetch the
@@ -2226,6 +2231,42 @@ fn shows_the_profile(state: &Rc<RefCell<PortalState>>) -> bool {
     let state = state.borrow();
     let with = state.with.as_ref();
     with.is_some_and(|own| matches!(own.repo, Repo::Profile(_)))
+}
+
+/// Whether the portal lets its guest at `path`: every path that is of no
+/// branch, and those of the branches its `with` and `allow` name.
+fn reaches(path: &str, state: &Rc<RefCell<PortalState>>) -> Result<(), Refused> {
+    let Some(requested) = data_plane_location(path, state) else {
+        return Ok(());
+    };
+    let s = state.borrow();
+    let own = s.with.as_ref();
+    if own.is_some_and(|own| own.same_reach(&requested)) || s.allow.permits(&requested) {
+        return Ok(());
+    }
+    Err(Refused::Denied { requested })
+}
+
+/// Keep what the guest leaves to be posted should it go: events of the views
+/// it draws, as far as it could post them itself.
+fn handle_will(state: &Rc<RefCell<PortalState>>, data: &JsValue) {
+    let Some(key) = get_str(data, "key") else {
+        return;
+    };
+    let requests = Reflect::get(data, &"requests".into()).unwrap_or(JsValue::UNDEFINED);
+    let requests = js_sys::Array::from(&requests)
+        .into_iter()
+        .filter_map(|request| {
+            let mut request = tonk_host::will::Request::read(&request)?;
+            request.path = relayed_path(&request.path)?;
+            let fires = request.path.starts_with("/api/repository/")
+                && request.path.ends_with("/view/fired")
+                && reaches(&request.path, state).is_ok();
+            fires.then_some(request)
+        });
+    let requests = requests.collect();
+    let key = format!("{}{key}", state.borrow().will);
+    tonk_host::will::leave(&key, requests);
 }
 
 /// The repository reach a relayed path targets, if any:
@@ -4480,6 +4521,67 @@ mod tests {
             url.ends_with("/.well-known/tonk"),
             "the rebuilt response must report the fetched URL, got {url:?}",
         );
+    }
+
+    /// What a guest left to be sent is sent once it goes, as far as it could
+    /// send it itself.
+    #[dialog_common::test]
+    async fn it_sends_what_a_guest_left_as_it_goes() {
+        let window = window().expect("window");
+        let before = Reflect::get(&window, &"fetch".into()).expect("fetch");
+        let asked = js_sys::Array::new();
+        let fetch = {
+            let asked = asked.clone();
+            Closure::<dyn FnMut(JsValue, JsValue) -> js_sys::Promise>::new(
+                move |path: JsValue, _init: JsValue| {
+                    asked.push(&path);
+                    js_sys::Promise::reject(&"nothing answers here".into())
+                },
+            )
+        };
+        let own: Location = "main@did:key:z6MkOwn".parse().expect("a location");
+        let state = Rc::new(RefCell::new(PortalState::new()));
+        state.borrow_mut().set_route(Some(own), Allow::none());
+        let fired = |space: &str| format!("/api/repository/{space}/branch/main/view/fired");
+        let theirs = [
+            fired("did:key:z6MkOwn"),
+            fired("did:key:z6MkOther"),
+            "/api/repository/did:key:z6MkOwn/branch/main/transact".to_owned(),
+            "/api/sync".to_owned(),
+        ];
+        let will = |paths: &[String]| {
+            let requests = paths.iter().map(|path| {
+                let request = Object::new();
+                let set = |name: &str, value: &JsValue| {
+                    Reflect::set(&request, &name.into(), value).expect("set")
+                };
+                set("path", &path.as_str().into());
+                set("headers", &js_sys::Array::new());
+                set("body", &"{}".into());
+                request
+            });
+            let data = Object::new();
+            let requests: js_sys::Array = requests.collect();
+            Reflect::set(&data, &"key".into(), &"0".into()).expect("set");
+            Reflect::set(&data, &"requests".into(), &requests).expect("set");
+            handle_will(&state, &data);
+        };
+
+        Reflect::set(&window, &"fetch".into(), fetch.as_ref()).expect("set");
+        will(&theirs);
+        let waiting = asked.length();
+        state.borrow_mut().clear_subs();
+        state.borrow_mut().clear_subs();
+        let sent: Vec<_> = asked.iter().filter_map(|path| path.as_string()).collect();
+        will(&theirs);
+        will(&[]);
+        state.borrow_mut().clear_subs();
+        let taken_back = asked.length();
+        Reflect::set(&window, &"fetch".into(), &before).expect("set");
+
+        assert_eq!(waiting, 0, "the guest is still there");
+        assert_eq!(sent, theirs[..1]);
+        assert_eq!(taken_back, 1, "it sent the others itself");
     }
 
     fn title_message(kind: &str, text: &str) -> JsValue {

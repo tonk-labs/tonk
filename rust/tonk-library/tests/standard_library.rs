@@ -1418,11 +1418,21 @@ fn it_renders_join_refusals_as_neutral_edge_walls() {
     let failure = view(&PROFILE, ":join-failure-view/ui");
     let route = view(&PROFILE, ":join-route-view/ui");
 
-    for rejected in ["<wa-callout", "variant=\"danger\"", "{reason}"] {
+    for rejected in ["<wa-callout", "variant=\"danger\""] {
         assert!(
             !failure.contains(rejected),
             "the closed-invitation wall must not expose `{rejected}`",
         );
+    }
+    // Any other failure says its own reason, one of the worker's fixed
+    // sentences, and not that somebody turned the link off.
+    let other = failure.split("data-link-failed").nth(1).unwrap_or_default();
+    assert!(other.contains("{reason}"), "{failure}");
+    for rule in [
+        ".join-closed:not([data-kind=\"revoked\"]) [data-link-closed]",
+        ".join-closed:is([data-kind=\"expired\"], [data-kind=\"revoked\"]) [data-link-failed]",
+    ] {
+        assert!(PROFILE.contains(rule), "{rule}");
     }
     // The mock's #link-off: a revoked link reads as turned off, not
     // expired. The worker can also report a confirmed expiry.

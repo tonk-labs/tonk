@@ -320,10 +320,6 @@
 ; Said from the command palette on a notebook's page, "rename to Plans"
 ; renames that notebook: the notebook the page shows is what a retitle's intent
 ; can name.
-; Core declares these two; they are here because a fact whose entity is written
-; as a name has its relation looked up on no branch.
-(concept :action/name :the tonk.dialog.intent.action/name :as text)
-(concept :action/role :the tonk.dialog.intent.action/role :as {:member text :role text})
 (assert (:xyz.tonk.notebook/retitle :action/name* "rename"))
 (assert (:xyz.tonk.notebook/retitle :action/name* "retitle"))
 (assert (:xyz.tonk.notebook/retitle :action/role* {:member "subject" :role "object"}))

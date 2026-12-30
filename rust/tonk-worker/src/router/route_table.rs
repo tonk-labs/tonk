@@ -78,6 +78,9 @@ const ROUTES: &[&str] = &[
     // committed as `transact` commits one, and the page counts its answer.
     "/api/repository/{repo}/branch/{branch}/view",
     "/api/repository/{repo}/branch/{branch}/view/fired",
+    // Which entity each part of a drawn view is of: asked while a person
+    // inspects a page, of the drawing the worker keeps, which no branch holds.
+    "/api/repository/{repo}/branch/{branch}/view/rows",
     "/api/repository/{repo}/invite",
     "/api/repository/{repo}/invites",
     "/api/repository/{repo}/invites/{target_cid}/revoke",

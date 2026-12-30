@@ -3436,6 +3436,12 @@ pub(crate) mod tests {
             .click()
             .await?;
         element(&driver, ".join-closed").await?;
+        // It says what went wrong, and not that somebody turned the link off.
+        wait_for_displayed(&driver, ".join-closed [data-link-failed]").await?;
+        for other in ["[data-link-closed]", "[data-link-expired]"] {
+            let other = element(&driver, &format!(".join-closed {other}")).await?;
+            assert!(!other.is_displayed().await?, "only one reason is given");
+        }
         element(&driver, "join-paste input[name=link]").await?;
 
         // The address bar is the top page's, outside the guest.

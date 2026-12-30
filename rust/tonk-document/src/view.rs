@@ -12,7 +12,7 @@
 //! that a browser stopped keeps no view, and the next one draws another: an
 //! event that waited meanwhile is taken where that posts exactly the same.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dialog_corpus::{Entity, Relation, Value};
@@ -28,6 +28,8 @@ use dialog_query::DeductiveRule;
 use dialog_repository::Stack;
 use serde::{Deserialize, Serialize};
 
+use crate::facts::{Asked, Facts, facts};
+use crate::rows::{Row, Rows};
 use crate::{Failed, Said, Severity, names, policies};
 
 /// The view drawn of an entity where none is named, and of no entity.
@@ -87,6 +89,15 @@ pub enum Frame {
     Absent {
         /// What is missing.
         absent: Missing,
+        /// What the model says of the entity, where it is there to say it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        facts: Option<Facts>,
+    },
+    /// Says why nothing is drawn: it follows operations that leave no node,
+    /// of an entity.
+    Undrawn {
+        /// What the view reads of the entity, and what of it is lacking.
+        undrawn: Facts,
     },
     /// Says why the view there is cannot be drawn.
     Refused {
@@ -134,6 +145,11 @@ struct Drawn {
     made: usize,
     /// What each event the page can send would send, by its binding.
     sends: HashMap<u32, Sends>,
+    rows: Rows,
+    /// The nodes that stand in the page's root.
+    roots: HashSet<u32>,
+    /// What the page was told of why there is none.
+    undrawn: Option<Facts>,
 }
 
 /// What an event of the page would send, but for what the page reads of it.
@@ -146,7 +162,7 @@ struct Sends {
 }
 
 impl Drawn {
-    fn new(stack: &Stack, subscription: &Subscription) -> Result<Drawn, String> {
+    fn new(stack: &Stack, subscription: &Subscription, model: &str) -> Result<Drawn, String> {
         let said = |error: &dyn std::fmt::Display| error.to_string();
         let places = Places::shaped(&subscription.shaped, &policies()).map_err(|e| said(&e))?;
         let leveled = Live::over(stack.clone()).watch(subscription);
@@ -160,6 +176,9 @@ impl Drawn {
             nonce: nonce(),
             made: 0,
             sends: HashMap::new(),
+            rows: Rows::new(&subscription.shaped, model),
+            roots: HashSet::new(),
+            undrawn: None,
         })
     }
 
@@ -167,8 +186,15 @@ impl Drawn {
     async fn step<E: Reader>(&mut self, env: &E) -> Result<Vec<WireOp>, String> {
         let frame = self.leveled.poll(env).await.map_err(|e| e.to_string())?;
         let edits = self.mount.apply(frame).map_err(|e| e.to_string())?;
-        self.html.apply(&edits).map_err(|e| e.to_string())?;
-        let ops = self.html.host_mut().take();
+        // What a drawing begins with, before any edit.
+        let mut ops = self.html.host_mut().take();
+        for edit in &edits {
+            let applied = self.html.apply(std::slice::from_ref(edit));
+            applied.map_err(|e| e.to_string())?;
+            let drawn = self.html.host_mut().take();
+            self.rows.follow(edit, &drawn);
+            ops.extend(drawn);
+        }
         self.sent(&edits, &ops);
         Ok(ops)
     }
@@ -198,6 +224,13 @@ impl Drawn {
             });
         }
         for op in ops {
+            match op {
+                WireOp::Place {
+                    id, parent: None, ..
+                } => drop(self.roots.insert(*id)),
+                WireOp::Remove { id, .. } => drop(self.roots.remove(id)),
+                _ => {}
+            }
             let (WireOp::Create { node, .. } | WireOp::Set { node, .. }) = op else {
                 continue;
             };
@@ -300,11 +333,42 @@ impl View {
             return Ok(drawn.made(ops).map(Frame::Ops));
         }
         *kept = None;
-        let mut drawn = Drawn::new(&self.stack, subscription).map_err(Failed::Branch)?;
+        let model = self.ask.model.trim_start_matches(':');
+        let mut drawn = Drawn::new(&self.stack, subscription, model).map_err(Failed::Branch)?;
         let ops = drawn.step(env).await.map_err(Failed::Branch)?;
         let ops = drawn.made(ops);
         *kept = Some(Box::new(drawn));
         Ok(ops.map(Frame::Ops))
+    }
+
+    /// Why the drawing that stands is empty, where the page was not told yet:
+    /// what a view of an entity reads of it, and what of that is lacking.
+    pub async fn undrawn<E: Reader>(&mut self, env: &E) -> Result<Option<Frame>, Failed> {
+        let (State::Kept(subscription, Some(drawn)), Some(entity)) =
+            (&mut self.state, &self.ask.entity)
+        else {
+            return Ok(None);
+        };
+        if !drawn.roots.is_empty() {
+            drawn.undrawn = None;
+            return Ok(None);
+        }
+        let asked = Asked::by(&subscription.shaped);
+        let undrawn = facts(&self.stack, entity, &asked, env).await?;
+        if undrawn == drawn.undrawn {
+            return Ok(None);
+        }
+        drawn.undrawn = undrawn.clone();
+        Ok(undrawn.map(|undrawn| Frame::Undrawn { undrawn }))
+    }
+
+    /// Which entity each row of the drawing that stands is of, by the nodes
+    /// the page has after the operations made of it.
+    pub fn rows(&self) -> Vec<Row> {
+        match &self.state {
+            State::Kept(_, Some(drawn)) => drawn.rows.all(),
+            _ => Vec::new(),
+        }
     }
 
     /// How many operations were made of the drawing that stands, and its
@@ -336,7 +400,7 @@ impl View {
             None
         };
         let fired = Fired {
-            binding: binding.ok_or("the page showed something else than what is there now")?,
+            binding: binding.ok_or("it changed in the meantime")?,
             ..fired.clone()
         };
         let command = drawn
@@ -426,9 +490,9 @@ async fn find<E: Reader>(
     ask: &Ask,
     env: &E,
 ) -> Result<Result<Subscription, Frame>, Failed> {
-    let absent = |absent| Ok(Err(Frame::Absent { absent }));
+    let absent = |absent, facts| Ok(Err(Frame::Absent { absent, facts }));
     let Some((model, view)) = ask.relations() else {
-        return absent(Missing::Model);
+        return absent(Missing::Model, None);
     };
     // The concept is said here, so that the branch need not call the view by
     // some name.
@@ -460,10 +524,14 @@ async fn find<E: Reader>(
         return Ok(Err(refused(said)));
     }
     let declared = names::declares(stack, &model, env).await;
-    absent(match declared.map_err(|e| Failed::Branch(e.to_string()))? {
-        true => Missing::View,
-        false => Missing::Model,
-    })
+    if !declared.map_err(|e| Failed::Branch(e.to_string()))? {
+        return absent(Missing::Model, None);
+    }
+    let said = match &ask.entity {
+        Some(entity) => facts(stack, entity, &[Asked::of(&model)], env).await?,
+        None => None,
+    };
+    absent(Missing::View, said)
 }
 
 /// A view that is there, and `said` is why it is not drawn.

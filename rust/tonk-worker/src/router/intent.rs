@@ -21,8 +21,6 @@ use super::repository::profile_library_tests::test_state;
 /// that say it, the roles of its members, and a rule offering the space as
 /// what is renamed.
 const RENAME: &str = r#"
-(concept :action/name :the tonk.dialog.intent.action/name :as text)
-(concept :action/role :the tonk.dialog.intent.action/role :as {:member text :role text})
 (assert (:xyz.tonk/rename-repository :action/name* "rename"))
 (assert (:xyz.tonk/rename-repository :action/role* {:member "space" :role "object"}))
 (assert (:xyz.tonk/rename-repository :action/role* {:member "name" :role "goal"}))
@@ -328,8 +326,6 @@ async fn it_suggests_from_a_seeded_space_and_runs_what_it_suggests() {
 /// all the palette needs, so typed text after "to" fills it.
 const RETITLE: &str = r#"
 (concept :test/retitle :the io.test/retitle :as {:title text})
-(concept :action/name :the tonk.dialog.intent.action/name :as text)
-(concept :action/role :the tonk.dialog.intent.action/role :as {:member text :role text})
 (assert (:io.test/retitle :action/name* "retitle"))
 (assert (:io.test/retitle :action/role* {:member "title" :role "goal"}))
 "#;

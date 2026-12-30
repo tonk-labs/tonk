@@ -67,14 +67,9 @@ pub async fn post_json(url: &str, body: &str) -> Result<String, ErrorDetail> {
 
 /// POST a JSON `body`, for an answer that says something whatever its
 /// status is: the status and the body's text. Only a request that got no
-/// answer is an error. What `outlives` the page is sent though the page goes:
-/// a browser takes 64 KB of such bodies at a time.
-pub(crate) async fn post_answered(
-    url: &str,
-    body: &str,
-    outlives: bool,
-) -> Result<(u16, String), ErrorDetail> {
-    let response = send("POST", url, Some(body), outlives).await?;
+/// answer is an error.
+pub(crate) async fn post_answered(url: &str, body: &str) -> Result<(u16, String), ErrorDetail> {
+    let response = send("POST", url, Some(body)).await?;
     Ok((response.status(), body_text(&response).await?))
 }
 
@@ -85,16 +80,27 @@ pub async fn delete_json(url: &str) -> Result<String, ErrorDetail> {
 }
 
 async fn send_json(method: &str, url: &str, body: Option<&str>) -> Result<String, ErrorDetail> {
-    let response = send(method, url, body, false).await?;
+    let response = send(method, url, body).await?;
     response_text(response.into()).await
 }
 
-async fn send(
-    method: &str,
-    url: &str,
-    body: Option<&str>,
-    outlives: bool,
-) -> Result<Response, ErrorDetail> {
+/// The request [`post_answered`] makes of `body`, to be made later.
+pub(crate) fn to_post(url: &str, body: String) -> crate::will::Request {
+    let json = || "application/json".to_owned();
+    let mut headers = vec![
+        ("content-type".to_owned(), json()),
+        ("accept".to_owned(), json()),
+    ];
+    let context = crate::bridge::context_headers().into_iter();
+    headers.extend(context.map(|(name, value)| (name.to_owned(), value)));
+    crate::will::Request {
+        path: url.to_owned(),
+        headers,
+        body,
+    }
+}
+
+async fn send(method: &str, url: &str, body: Option<&str>) -> Result<Response, ErrorDetail> {
     // Gate every `/api/*` request on service-worker activation.
     // Without this, an early call lands on the static-asset
     // server and comes back as 405. Idempotent — after the first
@@ -112,9 +118,6 @@ async fn send(
         .map_err(|e| ErrorDetail::new(ErrorKind::Network, format!("accept: {e:?}")))?;
     append_context_headers(&headers);
     init.set_headers(&headers);
-    if outlives {
-        let _ = js_sys::Reflect::set(&init, &"keepalive".into(), &JsValue::TRUE);
-    }
     if let Some(body) = body {
         init.set_body(&JsValue::from_str(body));
     }

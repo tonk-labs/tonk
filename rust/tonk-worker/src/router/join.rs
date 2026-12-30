@@ -257,7 +257,7 @@ impl From<JoinFailure> for TonkWorkerError {
                 code: Some("JOIN_UNAVAILABLE".to_string()),
                 message,
             },
-            JoinFailureKind::Refused => TonkWorkerError::Upstream {
+            JoinFailureKind::Refused | JoinFailureKind::Trial => TonkWorkerError::Upstream {
                 status: 403,
                 code: Some("JOIN_REFUSED".to_string()),
                 message,
@@ -280,7 +280,7 @@ mod failure_vocabulary {
     use super::{AuthorizeError, JoinFailure, JoinFailureKind};
     use crate::TonkWorkerError;
 
-    const KINDS: [JoinFailureKind; 8] = [
+    const KINDS: [JoinFailureKind; 9] = [
         JoinFailureKind::Malformed,
         JoinFailureKind::AudienceMismatch,
         JoinFailureKind::Revoked,
@@ -289,6 +289,7 @@ mod failure_vocabulary {
         JoinFailureKind::Refused,
         JoinFailureKind::ClaimFailed,
         JoinFailureKind::Private,
+        JoinFailureKind::Trial,
     ];
 
     #[dialog_common::test]
@@ -301,10 +302,11 @@ mod failure_vocabulary {
                 "This invite was issued to a different identity.",
                 "This invite has been revoked.",
                 "This passlink expired. Ask for a new one.",
-                "Tonk could not reach this space. Try again.",
+                "Tonk could not open this space. Try again.",
                 "This space's host declined the invite. Its owner needs to check the space's plan.",
                 "Tonk could not join this space.",
                 "This space is private. Ask someone in it for a passlink.",
+                "This is a trial of Tonk. It does not open spaces kept anywhere else, so that nothing real is changed by it.",
             ],
         );
     }
@@ -323,6 +325,7 @@ mod failure_vocabulary {
                 "refused",
                 "claim-failed",
                 "private",
+                "trial",
             ],
         );
     }
@@ -559,7 +562,7 @@ pub(crate) async fn join_invite(tonk: &TonkState, url: &str) -> Result<JoinOutco
     // that link: claimed from its own host, recorded in this profile.
     let carried = tonk_invite::join_address::carried(url);
     let url = carried.as_deref().unwrap_or(url);
-    super::trial::admit(url).map_err(JoinFailure::refused)?;
+    super::trial::admit(url).map_err(|error| JoinFailure::new(JoinFailureKind::Trial, error))?;
     // A space's bare address names no invite: it opens the space for
     // whoever can read it.
     if let Some(public) = Ticket::public_for_url(url)

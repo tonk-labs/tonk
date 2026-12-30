@@ -57,6 +57,9 @@ pub mod events {
     /// Have the worker move what an earlier release wrote: `detail.choice`
     /// says how. A person's choice, never the page's.
     pub const MOVE: &str = "tonk-move";
+    /// Leave events of a drawn view to be sent should the page go before it
+    /// sends them: `detail.events`, in place of what `detail.key` left before.
+    pub const LEAVE: &str = "tonk-leave";
     /// An undefined custom element rendered and needs registering.
     ///
     /// Unlike the operations, this one is dispatched by the
@@ -68,7 +71,7 @@ pub mod events {
 
     /// Every operation's event name. Consumer crates install the
     /// depth annotator on this set.
-    pub const OPERATIONS: &[&str] = &[SUBSCRIBE, QUERY, CLAIM, EVALUATE, DRAW, FIRE, MOVE];
+    pub const OPERATIONS: &[&str] = &[SUBSCRIBE, QUERY, CLAIM, EVALUATE, DRAW, FIRE, LEAVE, MOVE];
 }
 
 /// What a person chose for a space that waits to be moved to this release.
@@ -139,6 +142,8 @@ pub mod sse;
 mod stream;
 #[cfg(target_arch = "wasm32")]
 mod url;
+#[cfg(target_arch = "wasm32")]
+pub mod will;
 
 #[cfg(target_arch = "wasm32")]
 pub use depth::{DepthAnnotator, install_depth_annotator};
