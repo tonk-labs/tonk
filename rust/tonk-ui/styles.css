@@ -995,9 +995,10 @@ tonk-display > .site-pending:not([hidden]) {
 }
 
 /* What became of an edit, where the worker didn't save it or may not have:
-   the display says it (`data-refused`) until the person does something more,
+   the form or the display says it (`data-refused`) until the person does something more,
    and a field whose text may not be saved is marked until it is. */
-tonk-display[data-refused]::after {
+tonk-display[data-refused]::after,
+tonk-display form[data-refused]::after {
     content: attr(data-refused);
     display: block;
     padding: 0.5em 0.75em;

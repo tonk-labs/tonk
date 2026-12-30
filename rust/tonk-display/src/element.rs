@@ -34,7 +34,8 @@ use crate::state::{self, Facts, State};
 const BOUND: &str = "data-bound";
 
 /// Says what became of something the person did, where it wasn't saved or may
-/// not have been: the styles show it. It goes once they do something more.
+/// not have been, on the form it was done in or on the display: the styles
+/// show it. It goes once they do something more.
 const REFUSED: &str = "data-refused";
 
 /// Marks a display keeping what it showed until its new entity answers.
@@ -228,6 +229,10 @@ impl CustomElement for TonkDisplay {
             let host = host.clone();
             move || {
                 let _ = host.remove_attribute(REFUSED);
+                let forms = format!("form[{REFUSED}]");
+                while let Ok(Some(form)) = host.query_selector(&forms) {
+                    let _ = form.remove_attribute(REFUSED);
+                }
             }
         };
         let events = Events::new(acted, {
@@ -607,9 +612,9 @@ fn leave(host: &Element, state: &Shared, subscription: Option<Subscription>) {
 
 /// Say `what` became of something the person did. In the log alone nobody
 /// reads that it wasn't saved.
-fn refuse(host: &Element, what: &str) {
+fn refuse(on: &Element, what: &str) {
     tonk_common::log!("<tonk-display> {what}");
-    let _ = host.set_attribute(REFUSED, what);
+    let _ = on.set_attribute(REFUSED, what);
 }
 
 /// Send what the view's handlers read, one at a time. What waits after it is
@@ -645,17 +650,19 @@ fn send_event(host: &Element, state: &Shared) {
     let (host, state) = (host.clone(), state.clone());
     spawn_local(async move {
         let answer = host_consumer::fire(&host, &event).await;
+        let on = events.said_on(&host);
         let (status, answer) = match answer {
             Ok(answer) => answer,
             Err(error) => {
-                refuse(&host, "This may not have been saved.");
+                refuse(&on, "This may not have been saved.");
                 events.failed();
                 return dispatch_error(&host, &error);
             }
         };
         let field = |name: &str| Reflect::get(&answer, &name.into()).unwrap_or(JsValue::UNDEFINED);
-        if let Some(refused) = field("refused").as_string() {
-            refuse(&host, &format!("This was not saved: {refused}"));
+        let refused = field("refused").as_string();
+        if let Some(refused) = &refused {
+            refuse(&on, &format!("This was not saved: {refused}"));
         }
         match (field("nonce").as_string(), field("upto").as_f64()) {
             (Some(nonce), Some(upto)) => {
@@ -664,20 +671,20 @@ fn send_event(host: &Element, state: &Shared) {
                     after: upto as usize,
                 };
                 let at = state.borrow().page.as_ref().map(|page| page.place.clone());
-                events.answered(until, at.as_ref());
+                events.answered(until, refused.is_some(), at.as_ref());
             }
             // The worker keeps this view no more, and did nothing: it is asked
             // for again, and the event goes by what it is then.
             _ if status == 404 => {
                 if !events.returned() {
-                    refuse(&host, "This was not saved.");
+                    refuse(&on, "This was not saved.");
                 }
                 if !state.borrow().disposed {
                     ask(&host, &state);
                 }
             }
             _ => {
-                refuse(&host, "This may not have been saved.");
+                refuse(&on, "This may not have been saved.");
                 events.failed();
                 let said = answer.as_string().unwrap_or_default();
                 dispatch_error(&host, &ErrorDetail::http(status, said));
@@ -1360,12 +1367,91 @@ mod tests {
         let back = json!({ "Set": { "id": 0, "node": node } });
         draw(&display, json!({ "nonce": "1", "from": 3, "ops": [back] })).await;
         assert_eq!(typed.value(), "held", "the data says what it shows");
+        let said = display.get_attribute(REFUSED);
+        assert_eq!(said.as_deref(), Some("This was not saved: the row changed"));
         assert_eq!(state_of(&display), "ready");
         assert_eq!(host.asked.length(), 1, "nothing is drawn again");
         // And the next goes from there.
         type_in(&display, "again");
         settle().await;
+        assert!(!display.has_attribute(REFUSED));
         assert_eq!(host.sent(1)["after"], json!(4));
+    }
+
+    /// A form that closes on a save waits for it. Refused, it stays open with
+    /// its text, says so where it is seen, and is sent again; saved, it closes
+    /// and is emptied, unless more was typed since.
+    #[dialog_common::test]
+    async fn it_closes_a_form_once_it_is_saved() {
+        let host = Host::new();
+        let display = host
+            .display("<tonk-display model='app.todo/list'></tonk-display>")
+            .await;
+        let bound = json!([{
+            "binding": 3, "kind": "submit", "reads": [{ "Control": "title" }],
+            "posts": true, "prevent_default": true, "stop_propagation": false,
+        }]);
+        let radio = json!([["type", "radio"], ["name", "open"], ["id", "none"]]);
+        let form = json!([["data-close-radio", "none"], ["data-close-dialog", ""]]);
+        let ops = [
+            element(0, "input", radio, json!([])),
+            place(0, None),
+            element(1, "wa-dialog", json!([]), json!([])),
+            element(2, "form", form, bound),
+            element(3, "input", json!([["name", "title"]]), json!([])),
+            place(3, Some(2)),
+            place(2, Some(1)),
+            place(1, None),
+        ];
+        draw(&display, begin("1", &ops)).await;
+        let at = |selector: &str| display.query_selector(selector).unwrap().unwrap();
+        let (form, dialog) = (at("form"), at("wa-dialog"));
+        let title: HtmlInputElement = at("[name=title]").unchecked_into();
+        let radio: HtmlInputElement = at("#none").unchecked_into();
+        let open = |open: bool| {
+            Reflect::set(&dialog, &"open".into(), &open.into()).unwrap();
+            radio.set_checked(!open);
+        };
+        let is_open = || {
+            let open = Reflect::get(&dialog, &"open".into()).unwrap().is_truthy();
+            assert_eq!(open, !radio.checked());
+            open
+        };
+        let submit = || {
+            let init = web_sys::EventInit::new();
+            init.set_cancelable(true);
+            let event = web_sys::Event::new_with_event_init_dict("submit", &init).unwrap();
+            form.dispatch_event(&event).unwrap();
+        };
+        open(true);
+        title.set_value("mine");
+        submit();
+        submit();
+        settle().await;
+        assert!(is_open(), "nothing says yet that it is saved");
+        let refused = json!({ "refused": "no", "nonce": "1", "upto": 9 });
+        host.answer(0, 409, refused).await;
+        assert_eq!(host.sent.length(), 1, "the second was the same");
+        assert!(is_open());
+        assert_eq!(title.value(), "mine");
+        let said = form.get_attribute(REFUSED);
+        assert_eq!(said.as_deref(), Some("This was not saved: no"));
+        assert!(!display.has_attribute(REFUSED));
+
+        submit();
+        settle().await;
+        assert!(!form.has_attribute(REFUSED));
+        title.set_value("mine and more");
+        host.answer(1, 200, json!({ "nonce": "1", "upto": 9 }))
+            .await;
+        assert!(is_open(), "that isn't saved");
+
+        submit();
+        settle().await;
+        host.answer(2, 200, json!({ "nonce": "1", "upto": 9 }))
+            .await;
+        assert!(!is_open());
+        assert_eq!(title.value(), "");
     }
 
     /// An element that acts as it is put in, as `<page-mount>` does, sends

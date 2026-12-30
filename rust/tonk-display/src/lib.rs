@@ -20,6 +20,8 @@ mod blob_url;
 mod drawing;
 #[cfg(target_arch = "wasm32")]
 mod element;
+#[cfg(target_arch = "wasm32")]
+mod saving;
 // The generated-JS half of the author-element runtime. Pure
 // string assembly over folded facts, so its tests run natively;
 // the DOM half lives in `assets/element-runtime.js` and is
