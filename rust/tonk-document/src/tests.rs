@@ -1,7 +1,10 @@
 //! Documents run on a branch, as a cell runs them.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use dialog_corpus::{Changes, Entity};
 use dialog_notation::apply::{Did, Writer};
+use dialog_notation::phase::claim::Type;
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
 use dialog_repository::{Stack, StackEnv};
 
@@ -9,6 +12,7 @@ use dialog_html::wire::WireOp;
 use dialog_html::{Datum, Fired, HtmlNode};
 
 use crate::drawing::{Drawing, Event, Shown, State};
+use crate::names;
 use crate::{Committed, Document, Failed, Match, Said, Severity, Store, Stored};
 
 #[cfg(target_arch = "wasm32")]
@@ -36,7 +40,9 @@ async fn run(
     env: &(impl Writer + StackEnv),
 ) -> Result<Committed, Failed> {
     let document = Document::check(stack, text, env).await?;
-    document.commit(stack, Changes::new(), |_, _| false, env).await
+    document
+        .commit(stack, Changes::new(), |_, _| false, env)
+        .await
 }
 
 fn rows(blocks: &[Match]) -> Vec<(&str, Vec<&str>)> {
@@ -461,6 +467,55 @@ async fn it_reads_each_component_of_the_library() {
         let empty = repo.branch("empty").open().perform(&env).await.unwrap();
         let read = Document::check(&empty, &text, &env).await;
         assert!(read.is_ok(), "{component}: {:?}", read.err());
+    }
+}
+
+/// The palette can fill every command the library has words for: each member
+/// one needs has a role, and no role is of a member it does not have.
+#[dialog_common::test]
+async fn it_gives_each_member_a_spoken_command_needs_a_role() {
+    let notebook = [tonk_library::SPACE, &["notebook.clj"]].concat();
+    for files in [tonk_library::PROFILE, &notebook] {
+        let (stack, env) = holding(&library(files).await).await;
+        let ask = async |question: &str| {
+            let read = Document::check(&stack, question, &env).await.unwrap();
+            let blocks = read.ask(&stack, &env).await;
+            let rows = blocks.into_iter().flat_map(|block| block.results);
+            rows.map(|row| row.text).collect::<Vec<_>>()
+        };
+        let spoken = ask("(select (?c :action/name* ?word))").await;
+        let roles = ask("(select (?c :action/role* {:member ?m :role ?r}))").await;
+        let mut played = BTreeMap::<&str, BTreeSet<&str>>::new();
+        for role in &roles {
+            let (of, member) = role.split_once(" :action/role* {:member \"").unwrap();
+            let (member, _) = member.split_once('"').unwrap();
+            played.entry(of).or_default().insert(member);
+        }
+        let of = |fact: &str| fact.split(' ').next().unwrap().to_string();
+        let spoken: BTreeSet<_> = spoken.iter().map(|fact| of(fact)).collect();
+        assert!(!spoken.is_empty(), "{files:?}");
+
+        let declared = names::concepts(&stack, &env).await.unwrap();
+        for command in &spoken {
+            let relation = command.trim_start_matches("(:");
+            let mut concepts = declared.values().flatten();
+            let claim = &concepts
+                .find(|concept| concept.claim.the.to_string() == relation)
+                .unwrap_or_else(|| panic!("{relation} is declared"))
+                .claim;
+            let Type::Record(members) = &claim.value else {
+                panic!("{relation} has members");
+            };
+            let played = played.remove(command.as_str()).unwrap_or_default();
+            let needed = members.iter().filter(|(_, field)| !field.optional);
+            let needed: BTreeSet<_> = needed.map(|(name, _)| name.as_str()).collect();
+            let missing: Vec<_> = needed.difference(&played).collect();
+            assert!(missing.is_empty(), "{relation} gives {missing:?} no role");
+            let known: BTreeSet<_> = members.iter().map(|(name, _)| name.as_str()).collect();
+            let unknown: Vec<_> = played.difference(&known).collect();
+            assert!(unknown.is_empty(), "{relation} has no {unknown:?}");
+        }
+        assert!(played.is_empty(), "no words for {played:?}");
     }
 }
 

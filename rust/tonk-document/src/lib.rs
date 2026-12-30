@@ -294,7 +294,8 @@ impl Document {
             let before = self.ask(stack, env).await;
             let retractions = Retractions::new();
             let (mut transaction, mut report) = self.stage(stack.transaction(), env).await?;
-            if let Some((_, sent)) = report::sent(&report).find(|(this, sent)| forbids(this, sent)) {
+            if let Some((_, sent)) = report::sent(&report).find(|(this, sent)| forbids(this, sent))
+            {
                 return Err(Failed::Command(sent.to_string()));
             }
             if report::sent(&report).next().is_some() {

@@ -1,20 +1,17 @@
 //! The command palette's glue between tonk's data and `tonk-lingo`.
 //!
-//! What commands declare — their names (`action:`) and the role each
-//! field plays (`role:`), with the attributes those fields name — what
-//! rules derived for their entity fields, and the rows and `label` facet
-//! of the concepts that label those values come in as [`Source`]s; this
-//! crate joins them into a [`tonk_lingo::Registry`], parses the input,
-//! and answers with ranked proposals, each carrying the transient claim
-//! that runs it.
+//! What commands declare — the words that say them, their members, and the
+//! role a member plays — and the values rules derived for their entity
+//! members come in as [`Source`]s; this crate joins them into a
+//! [`tonk_lingo::Registry`], parses the input, and answers with ranked
+//! proposals, each carrying the invocation that runs it.
 //!
 //! Nothing here reads a store. `intent/suggest` (in `dialog-reactor`)
-//! reads the rows with ordinary concept queries and calls in here, so the
-//! page asks one query and gets readings back.
+//! reads the branch and calls in here, so the page asks one query and gets
+//! readings back.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use ipld_core::ipld::Ipld;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tonk_lingo::{
@@ -40,46 +37,61 @@ impl Row {
     }
 }
 
-/// A noun concept's rows and the `label` facet that renders them.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ConceptRows {
-    /// The concept's `label` view template, when it has one.
+/// A command a branch declares, and what the palette knows of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Command {
+    /// Its relation, as an entity: what a choice and an intent name.
+    pub this: String,
+    /// Its name, as an invocation says it: `:space/publish`.
+    pub name: String,
+    /// The words that say it.
+    pub words: Vec<String>,
+    /// The members of its record.
+    pub members: Vec<Member>,
+}
+
+/// A member of a command's record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Member {
+    /// Its name.
+    pub name: String,
+    /// The role it plays (`object`, `goal`, …, `now`). One with none is not
+    /// said in the palette.
+    pub role: Option<String>,
+    /// Whether it is an entity, which typed text is not.
+    pub entity: bool,
+    /// Whether the command can be sent without it.
+    pub optional: bool,
+}
+
+/// A value a rule derived for a command's member from where the palette was
+/// opened.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Derived {
+    /// The command, as [`Command::this`].
+    pub command: String,
+    /// The member's name.
+    pub member: String,
+    /// The entity.
+    pub value: String,
+    /// What a person calls it, where the rule says.
     #[serde(default)]
     pub label: Option<String>,
-    /// The concept's rows.
-    #[serde(default)]
-    pub rows: Vec<Row>,
 }
 
 /// Everything read from one branch.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Source {
-    /// The routing context the rows came from (`main@did:key:…`), echoed
-    /// on each proposal so its claim is transacted on the same branch.
+    /// The routing context the commands came from (`main@did:key:…`), echoed
+    /// on each proposal so its command is sent on the same branch.
     pub branch: String,
-    /// `intent/action` rows: `this` is the command, `name` a word for it.
+    /// The commands that have words.
     #[serde(default)]
-    pub verbs: Vec<Row>,
-    /// The fields commands declare a role for: `command`, `field` (the
-    /// field's attribute entity) and `role` (`object`, `goal`, …, `now`).
+    pub commands: Vec<Command>,
+    /// What rules derived for their members. A member with any becomes a
+    /// noun of its own, whose candidates are these.
     #[serde(default)]
-    pub arguments: Vec<Row>,
-    /// Attribute rows for argument fields: `id` (the selector) and
-    /// `type` (the value type).
-    #[serde(default)]
-    pub attributes: Vec<Row>,
-    /// Concepts with a `label` facet, by entity: what labels the values
-    /// rules derive.
-    #[serde(default)]
-    pub concepts: BTreeMap<String, ConceptRows>,
-    /// Values rules derived for a command's fields from where the palette
-    /// was opened: `command` (the command entity), `field` (the field's
-    /// attribute entity), `value` (the derived entity) and, when known,
-    /// `label`. A field with any becomes a noun of its own, whose
-    /// candidates are these (and its concept's rows, so another one can
-    /// still be named) and whose default is the first.
-    #[serde(default)]
-    pub fragments: Vec<Row>,
+    pub derived: Vec<Derived>,
 }
 
 /// One keystroke's worth of input.
@@ -144,17 +156,17 @@ fn default_max() -> usize {
 /// A ranked parse, ready to show and to run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Proposal {
-    /// The branch to transact the claim on.
+    /// The branch to send the command on.
     pub branch: String,
     /// The command entity.
     pub command: String,
     /// The parse.
     pub parse: Parse,
-    /// The transact request that runs it; `None` while an argument is
-    /// empty.
+    /// The invocation that runs it, `{"command": ":space/publish",
+    /// "record": {…}}`; `None` while a member it needs is empty.
     pub claim: Option<serde_json::Value>,
-    /// The kind of thing each role takes, by role, for arguments whose
-    /// noun is a concept: the concept's word ("space", "member"). Typed
+    /// The kind of thing each role takes, by role, for arguments that take
+    /// an entity: the member's word ("space", "member"). Typed
     /// text has none. What lets a view say which parts are nouns.
     #[serde(default)]
     pub nouns: BTreeMap<String, String>,
@@ -186,25 +198,11 @@ const HALF_LIFE: f64 = 7.0 * 24.0 * 60.0 * 60.0 * 1000.0;
 /// declared on two branches stays two verbs.
 const JOIN: char = '\u{1f}';
 
-/// A field's command-side facts: its selector and value type.
-#[derive(Debug, Clone)]
-struct Field {
-    selector: String,
-    kind: String,
-}
-
-/// What the parser does not see but the claim needs: the fields each verb
-/// fills without the text, and every argument field's selector and type.
-#[derive(Debug, Default)]
-struct Fields {
-    fields: BTreeMap<String, Field>,
-    now: BTreeMap<String, Vec<Field>>,
-}
-
 /// Parse `request.input` against the rows in `request` and return the
 /// best proposals, best first.
 pub fn propose(request: &Request) -> Vec<Proposal> {
-    let (mut registry, fields) = registry(&request.sources);
+    let mut registry = registry(&request.sources);
+    let commands = commands(&request.sources);
     defaults(&mut registry, &request.shown);
     let memory = memory(&request.memory, &registry);
     let context = labelled(&request.context, &registry);
@@ -223,7 +221,8 @@ pub fn propose(request: &Request) -> Vec<Proposal> {
             .split_once(JOIN)
             .map(|(branch, command)| (branch.to_owned(), command.to_owned()))
             .unwrap_or_default();
-        let claim = claim(&parse, &fields, request.now);
+        let claim =
+            (commands.get(&parse.verb)).and_then(|command| claim(&parse, command, request.now));
         let nouns = registry
             .verbs
             .iter()
@@ -364,7 +363,7 @@ fn picked(request: &Request, command: &str, entity: &str) -> f64 {
 /// descriptive), most chosen first and then by name. The palette's empty
 /// state, where a menu would be.
 pub fn menu(request: &Request) -> Vec<Proposal> {
-    let (mut registry, _) = registry(&request.sources);
+    let mut registry = registry(&request.sources);
     defaults(&mut registry, &request.shown);
     let memory = memory(&request.memory, &registry);
     let mut items: Vec<(u32, String, Proposal)> = Vec::new();
@@ -457,95 +456,43 @@ fn labelled(context: &Context, registry: &Registry) -> Context {
     }
 }
 
-/// Join every source's rows into one registry, and remember each
-/// argument field's selector and type for building claims.
-fn registry(sources: &[Source]) -> (Registry, Fields) {
-    let mut registry = Registry::default();
-    let mut fields = Fields::default();
-    // Candidates already taken, per concept: a row on two branches is
-    // offered once.
-    let mut seen: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    // Fields with derived values: their own noun, and the values.
-    let mut derivations: Vec<(String, Vec<Candidate>)> = Vec::new();
-    for source in sources {
-        let attributes: BTreeMap<&str, Field> = source
-            .attributes
-            .iter()
-            .filter_map(|row| {
-                Some((
-                    row.this.as_str(),
-                    Field {
-                        selector: row.text("id")?.to_owned(),
-                        kind: row.text("type").unwrap_or("Text").to_owned(),
-                    },
-                ))
-            })
-            .collect();
-        let mut names: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-        for row in &source.verbs {
-            if let Some(name) = row.text("name") {
-                let words = names.entry(row.this.as_str()).or_default();
-                if !words.iter().any(|word| word == name) {
-                    words.push(name.to_owned());
-                }
-            }
-        }
+/// The id of `command` as a verb of `source`.
+fn verb_id(source: &Source, command: &Command) -> String {
+    format!("{}{JOIN}{}", source.branch, command.this)
+}
 
-        for (command, mut words) in names {
-            words.sort();
-            let id = format!("{}{JOIN}{command}", source.branch);
+/// The commands of every source, by the id of their verb.
+fn commands(sources: &[Source]) -> BTreeMap<String, &Command> {
+    let commands = sources.iter().flat_map(|source| {
+        let commands = source.commands.iter();
+        commands.map(move |command| (verb_id(source, command), command))
+    });
+    commands.collect()
+}
+
+/// Every source's commands and what was derived for them, as the parser
+/// takes them.
+fn registry(sources: &[Source]) -> Registry {
+    let mut registry = Registry::default();
+    for source in sources {
+        for command in &source.commands {
+            let id = verb_id(source, command);
             let mut arguments = Vec::new();
-            let mut seen = BTreeSet::new();
-            for row in source
-                .arguments
-                .iter()
-                .filter(|row| row.text("command") == Some(command))
-            {
-                let (Some(field), Some(role)) = (
-                    row.text("field").and_then(|field| attributes.get(field)),
-                    row.text("role")
-                        .filter(|role| ROLES.contains(role) || *role == NOW),
-                ) else {
+            // Arguments are shown in the grammar's order, object first, and
+            // one per role, as in Ubiquity.
+            for role in ROLES {
+                let mut members = command.members.iter();
+                let Some(member) = members.find(|member| member.role.as_deref() == Some(role))
+                else {
                     continue;
                 };
-                if role == NOW {
-                    fields
-                        .now
-                        .entry(id.clone())
-                        .or_default()
-                        .push(field.clone());
-                    continue;
-                }
-                // One argument per role, as in Ubiquity.
-                if !seen.insert(role) {
-                    continue;
-                }
-                // An empty argument shows the field's own name.
-                let label = field_name(&field.selector).to_owned();
-                let attribute = row.text("field");
-                let derived: Vec<Candidate> = source
-                    .fragments
-                    .iter()
-                    .filter(|fragment| {
-                        fragment.text("command") == Some(command)
-                            && fragment.text("field") == attribute
-                    })
-                    .filter_map(|fragment| {
-                        let value = fragment.text("value")?;
-                        Some(Candidate {
-                            entity: value.to_owned(),
-                            label: fragment.text("label").unwrap_or_default().to_owned(),
-                        })
-                    })
-                    .collect();
-                // An entity field takes only what rules derive for it:
-                // typed text is no entity. Its candidates are its own noun.
-                let noun = if dialog_corpus::ValueDataType::named(&field.kind)
-                    == Some(dialog_corpus::ValueDataType::Entity)
-                {
-                    let key = format!("{id}{JOIN}{}", field.selector);
-                    if !derived.is_empty() {
-                        derivations.push((key.clone(), derived));
+                // An entity member takes only what rules derive for it: typed
+                // text is no entity. Its candidates are its own noun.
+                let noun = if member.entity {
+                    let key = format!("{id}{JOIN}{}", member.name);
+                    let candidates = candidates(source, command, member);
+                    if !candidates.is_empty() {
+                        registry.candidates.insert(key.clone(), candidates);
                     }
                     Noun::Concept(key)
                 } else {
@@ -553,66 +500,46 @@ fn registry(sources: &[Source]) -> (Registry, Fields) {
                 };
                 arguments.push(Argument {
                     role: role.to_owned(),
-                    field: field.selector.clone(),
+                    field: member.name.clone(),
                     noun,
-                    label,
+                    // An empty argument shows the member's own name.
+                    label: member.name.clone(),
                 });
-                fields.fields.insert(field.selector.clone(), field.clone());
             }
-            // Rows arrive in no particular order; show arguments in the
-            // grammar's order, object first.
-            arguments.sort_by_key(|argument| {
-                ROLES
-                    .iter()
-                    .position(|role| *role == argument.role)
-                    .unwrap_or(ROLES.len())
-            });
+            let mut names = command.words.clone();
+            names.sort();
+            names.dedup();
             registry.verbs.push(Verb {
                 id,
-                names: words,
+                names,
                 arguments,
             });
         }
-
-        for (concept, rows) in &source.concepts {
-            let seen = seen.entry(concept.clone()).or_default();
-            let candidates = registry.candidates.entry(concept.clone()).or_default();
-            for candidate in candidates_of(rows) {
-                if seen.insert(candidate.entity.clone()) {
-                    candidates.push(candidate);
-                }
-            }
-        }
     }
-    // Every labelled row, by entity: what shows a derived value.
-    let labels: BTreeMap<String, String> = registry
-        .candidates
-        .values()
-        .flatten()
-        .map(|row| (row.entity.clone(), row.label.clone()))
-        .collect();
-    for (key, derived) in derivations {
-        // A derived value is shown by the label of the row it is, when it
-        // is one; otherwise by what was derived with it, or the entity.
-        let mut seen = BTreeSet::new();
-        let derived: Vec<Candidate> = derived
-            .into_iter()
-            .filter(|candidate| seen.insert(candidate.entity.clone()))
-            .map(|mut candidate| {
-                if let Some(label) = labels.get(&candidate.entity) {
-                    candidate.label = label.clone();
-                } else if candidate.label.is_empty() {
-                    candidate.label = candidate.entity.clone();
-                }
-                candidate
-            })
-            .collect();
-        registry.candidates.insert(key, derived);
-    }
-    (registry, fields)
+    registry
 }
 
-/// Each entity field's default: the first thing the page shows that rules
+/// What rules derived for `member` of `command`, each once, by the label it
+/// was derived with, else by its entity.
+fn candidates(source: &Source, command: &Command, member: &Member) -> Vec<Candidate> {
+    let derived = source
+        .derived
+        .iter()
+        .filter(|derived| derived.command == command.this && derived.member == member.name);
+    let mut candidates: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    for derived in derived {
+        let label = derived.label.as_deref().map(str::trim);
+        let held = candidates.entry(&derived.value).or_default();
+        *held = held.or(label.filter(|label| !label.is_empty()));
+    }
+    let candidate = |(value, label): (&str, Option<&str>)| Candidate {
+        entity: value.to_owned(),
+        label: label.unwrap_or(value).to_owned(),
+    };
+    candidates.into_iter().map(candidate).collect()
+}
+
+/// Each entity member's default: the first thing the page shows that rules
 /// derived for it. Nothing else fills a field unasked: of several values,
 /// and even of one (a space's only member, for "expel"), which is meant is
 /// for the user to say.
@@ -620,8 +547,6 @@ fn defaults(registry: &mut Registry, shown: &[String]) {
     let picked: Vec<(String, Candidate)> = registry
         .candidates
         .iter()
-        // A field's own noun; a concept's rows are only what labels values.
-        .filter(|(key, _)| key.contains(JOIN))
         .filter_map(|(key, candidates)| {
             shown.iter().find_map(|entity| {
                 candidates
@@ -632,91 +557,6 @@ fn defaults(registry: &mut Registry, shown: &[String]) {
         })
         .collect();
     registry.defaults.extend(picked);
-}
-
-/// The name half of a `domain/name` selector.
-fn field_name(selector: &str) -> &str {
-    selector.rsplit('/').next().unwrap_or(selector)
-}
-
-/// A concept's rows as candidates, each labelled by rendering the
-/// concept's `label` facet with the row — the template `<tonk-display
-/// view=label>` would render — and reading its text.
-fn candidates_of(concept: &ConceptRows) -> Vec<Candidate> {
-    let segments = concept.label.as_deref().map(tonk_template::parse_segments);
-    let mut seen = BTreeSet::new();
-    concept
-        .rows
-        .iter()
-        .filter(|row| seen.insert(row.this.clone()))
-        .filter_map(|row| {
-            let label = match &segments {
-                Some(segments) => {
-                    let fields: BTreeMap<String, Ipld> = row
-                        .fields
-                        .iter()
-                        .map(|(name, value)| (name.clone(), ipld(value)))
-                        .collect();
-                    text(&tonk_template::render_segments(
-                        segments, &row.this, &fields,
-                    ))
-                }
-                None => row
-                    .fields
-                    .values()
-                    .find_map(serde_json::Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-            };
-            (!label.is_empty()).then(|| Candidate {
-                entity: row.this.clone(),
-                label,
-            })
-        })
-        .collect()
-}
-
-fn ipld(value: &serde_json::Value) -> Ipld {
-    match value {
-        serde_json::Value::Null => Ipld::Null,
-        serde_json::Value::Bool(value) => Ipld::Bool(*value),
-        serde_json::Value::Number(number) => number
-            .as_i64()
-            .map(|n| Ipld::Integer(i128::from(n)))
-            .unwrap_or_else(|| Ipld::Float(number.as_f64().unwrap_or_default())),
-        serde_json::Value::String(value) => Ipld::String(value.clone()),
-        serde_json::Value::Array(values) => Ipld::List(values.iter().map(ipld).collect()),
-        serde_json::Value::Object(map) => Ipld::Map(
-            map.iter()
-                .map(|(key, value)| (key.clone(), ipld(value)))
-                .collect(),
-        ),
-    }
-}
-
-/// Rendered template → the text a person reads: tags dropped, entities
-/// decoded, whitespace collapsed.
-fn text(html: &str) -> String {
-    let mut out = String::new();
-    let mut in_tag = false;
-    for ch in html.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' if in_tag => {
-                in_tag = false;
-                out.push(' ');
-            }
-            _ if !in_tag => out.push(ch),
-            _ => {}
-        }
-    }
-    let out = out
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'");
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Count the choices: each one reinforces its command's verbs, on every
@@ -739,42 +579,27 @@ fn memory(rows: &[Row], registry: &Registry) -> Memory {
     memory
 }
 
-/// The transact request that asserts the parse's command, with its
-/// fields' own selectors, as the FAB's inline claims do. Only for a
-/// complete parse: a command missing a field matches nothing.
-fn claim(parse: &Parse, fields: &Fields, now: Option<f64>) -> Option<serde_json::Value> {
-    let mut with = serde_json::Map::new();
-    let mut parameters = serde_json::Map::new();
+/// The invocation of `command` that `parse` says, by its name and its record.
+/// Only for a complete one: a command without a member it needs is not sent.
+fn claim(parse: &Parse, command: &Command, now: Option<f64>) -> Option<serde_json::Value> {
+    let mut record = serde_json::Map::new();
     for filled in &parse.arguments {
-        let field = fields.fields.get(&filled.field)?;
-        let key = field_name(&field.selector).to_owned();
         let value = match filled.value.as_ref()? {
-            Value::Entity(entity) => entity.clone(),
-            Value::Text(text) => text.clone(),
+            Value::Entity(entity) => entity,
+            Value::Text(text) => text,
         };
-        with.insert(
-            key.clone(),
-            json!({ "the": field.selector, "as": field.kind }),
-        );
-        parameters.insert(key, json!(value));
+        record.insert(filled.field.clone(), json!(value));
     }
-    for field in fields.now.get(&parse.verb).into_iter().flatten() {
-        let key = field_name(&field.selector).to_owned();
-        with.insert(
-            key.clone(),
-            json!({ "the": field.selector, "as": field.kind }),
-        );
-        parameters.insert(key, json!(now?));
+    for member in &command.members {
+        if member.role.as_deref() == Some(NOW) {
+            record.insert(member.name.clone(), json!(now?));
+        }
     }
-    Some(json!({
-        "claims": [{
-            "op": "assert",
-            "application": {
-                "predicate": { "kind": "transient", "concept": { "with": with } },
-                "parameters": parameters
-            }
-        }]
-    }))
+    let missing = |member: &Member| !member.optional && !record.contains_key(&member.name);
+    if command.members.iter().any(missing) {
+        return None;
+    }
+    Some(json!({ "command": command.name, "record": record }))
 }
 
 #[cfg(test)]

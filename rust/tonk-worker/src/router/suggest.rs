@@ -47,7 +47,7 @@ pub(crate) async fn respond(env: CommandEnv, command: Suggest) -> Result<Changes
         .acquire(&tonk.operator)
         .await
         .map_err(|error| Failure::new(format!("branch unavailable: {error}")))?;
-    let readings = suggest(session.handle(), &tonk.operator, &ask).await?;
+    let readings = suggest(session.state.stack(), &tonk.operator, &ask).await?;
     // The asker's previous answer, to replace: the rows the stack's own
     // layer holds now.
     let held = match session.state.stack().layer(&session_layer()) {

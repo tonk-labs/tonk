@@ -1310,11 +1310,14 @@ mod tests {
     fn it_reads_the_command_it_sent() {
         let mut changes = Changes::new();
         create().send(&mut changes);
-        let rows: Vec<Fact> = changes
-            .into_iter()
-            .map(|instruction| match instruction {
-                dialog_corpus::Instruction::Assert(fact, _) => fact,
-                _ => panic!("it is asserted"),
+        let relation: dialog_corpus::Relation = CreateSpace::RELATION.parse().unwrap();
+        let sent = changes.cell(Some(&channel_layer()), &relation, create().this());
+        let rows: Vec<Fact> = sent
+            .iter()
+            .map(|change| Fact {
+                the: relation.clone(),
+                of: create().this,
+                is: change.asserted().expect("it is asserted").clone(),
             })
             .collect();
         assert_eq!(rows.len(), 1, "one record");
