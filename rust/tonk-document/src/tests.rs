@@ -441,6 +441,29 @@ async fn library(files: &[&str]) -> String {
     included.await.unwrap().text
 }
 
+/// Each component a space can install reads after the space's own library,
+/// which is what it relies on.
+#[dialog_common::test]
+async fn it_reads_each_component_of_the_library() {
+    for component in [
+        "code-editor.clj",
+        "language/python.clj",
+        "meta.clj",
+        "notebook.clj",
+        "prose-editor.clj",
+        "table.clj",
+        "tree-inspector.clj",
+        "version-control.clj",
+    ] {
+        let text = library(&[tonk_library::SPACE, &[component]].concat()).await;
+        let (env, peer) = test_session_with_peer().await;
+        let repo = test_repo(&env, &peer).await;
+        let empty = repo.branch("empty").open().perform(&env).await.unwrap();
+        let read = Document::check(&empty, &text, &env).await;
+        assert!(read.is_ok(), "{component}: {:?}", read.err());
+    }
+}
+
 /// What a document says, written on another branch, is all the document
 /// would define there, and is taken back whole. The branch it is read off
 /// holds nothing after.
