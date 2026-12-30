@@ -254,7 +254,8 @@
 
 (view/html (?this :site-view/ui ?view)
   (?this :tonk/site {:concept ?concept})
-  (?view = [:tonk-display {:entity ?this :model ?concept}]))
+  (?this :site/drawn ?drawn :in :session)
+  (?view = [:tonk-display {:entity ?this :model ?concept :relation ?drawn}]))
 
 ; YAML 2136, `directory`.
 (concept :profile-row-view/directory :the xyz.tonk.profile.row.view/directory :as {:html any})

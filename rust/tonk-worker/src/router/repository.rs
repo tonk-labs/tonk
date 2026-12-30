@@ -8407,14 +8407,22 @@ mod space_creation_feedback_tests {
             &app,
             &format!("/api/repository/{key}/branch/main/query"),
             serde_json::json!({
-                "predicate": { "with": { "path": { "the": "xyz.tonk.route/path", "as": "Text" } } },
-                "terms": { "this": { "?": { "name": "this" } }, "path": "/" }
+                "predicate": { "with": { "path": { "the": "router.dialog/path", "cardinality": "many" } } },
+                "terms": { "this": { "?": { "name": "this" } }, "path": { "?": { "name": "path" } } }
             }),
         )
         .await;
+        let mut pages = routes.as_array().unwrap().iter();
         assert!(
-            !routes.as_array().unwrap().is_empty(),
-            "the space home route must be seeded before completion"
+            pages.any(|page| page["this"] == "workspace/shell:"),
+            "the space's home page must be seeded before completion: {routes}"
+        );
+        // What a page reads of a variable with a type, `[(text ?model)]`.
+        let typed = serde_json::json!([["/text", "/?model"]]);
+        let mut pages = routes.as_array().unwrap().iter();
+        assert!(
+            pages.any(|page| page["fields"]["path"] == typed),
+            "{routes}"
         );
     }
 }

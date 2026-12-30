@@ -8,7 +8,7 @@ async (self) => {
     const query = (fields) => self.api(`${base}/branch/main/query`, { predicate: { with: fields },
     terms: Object.fromEntries(['this', ...Object.keys(fields)].map(name => [name, { '?': { name } }])) });
   const [role, views] = await Promise.all([self.api(`${base}/invite`).catch(() => undefined),
-    Promise.all([query({ path: field('xyz.tonk.route/path', 'Text'), concept: field('xyz.tonk.route/concept', 'Entity') }),
+    Promise.all([query({ path: { the: 'router.dialog/path', cardinality: 'many' } }),
       query({ derives: { the: 'dialog.rule/derives', as: 'Entity', cardinality: 'many' } })]).then(([routes, rules]) => self.views(routes, rules)).catch(() => null)]);
   self._shareRole = role;
   self._views = views;

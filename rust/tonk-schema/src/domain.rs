@@ -531,24 +531,6 @@ pub mod site {
     pub struct Concept(pub Entity);
 }
 
-/// Attributes for the durable `tonk:route` table the SW reads to build its
-/// matchit router: a path pattern → the route model to mount.
-pub mod route {
-    use super::{Attribute, Entity};
-
-    /// The axum/matchit path pattern, fed to `matchit::insert`.
-    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
-    #[domain("xyz.tonk.route")]
-    #[pick(last)]
-    pub struct Path(pub String);
-
-    /// The route model to mount when this path matches.
-    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
-    #[domain("xyz.tonk.route")]
-    #[pick(last)]
-    pub struct Concept(pub Entity);
-}
-
 /// Attributes describing a seed update this device has looked for —
 /// overlay-only, so they die with the worker rather than replicating a
 /// device-local observation.

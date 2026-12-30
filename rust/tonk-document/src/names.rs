@@ -13,7 +13,7 @@ use dialog_query::{Cardinality, Entity, EvaluationError, Relation, Term, Value};
 use dialog_repository::MEMORY;
 
 /// The relation of the fact that says what a concept is.
-const CONCEPT: &str = "dialog.concept/value";
+pub(crate) const CONCEPT: &str = "dialog.concept/value";
 /// The relation of the fact that says what one is for.
 const DESCRIPTION: &str = "dialog.meta/description";
 /// The relation of the fact that said, in 0.5, what a name is of.
@@ -281,7 +281,7 @@ fn written(name: &str, value: &Value) -> Option<String> {
 }
 
 /// The member `name` of the record `value`.
-fn field(value: &Value, name: &str) -> Option<Value> {
+pub(crate) fn field(value: &Value, name: &str) -> Option<Value> {
     let Value::Composite(value) = value else {
         return None;
     };

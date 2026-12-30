@@ -11,6 +11,7 @@ pub mod drawing;
 mod facts;
 pub mod invoke;
 pub mod names;
+pub mod paths;
 mod policy;
 mod preview;
 mod report;

@@ -467,6 +467,15 @@
 ; The active branch name on this site (defaults to "main").
 (concept :site/branch :the xyz.tonk.site/branch :as text)
 
+; The repository location token, picked off the site entity.
+(concept :site/repo :the xyz.tonk.site/repo :as text)
+
+; The space and branch the page open in a tab shows.
+(concept :route/context :the xyz.tonk.page/context :as {:repository text :branch text})
+(rule (deduce (?tab :route/context {:repository ?repository :branch ?branch}))
+  (?tab :site/repo ?repository :in :session)
+  (?tab :site/branch ?branch :in :session))
+
 ; The same branch as an entity, so a view can walk from where the tab is to what that branch follows: `branch-entity` -> `tonk.dialog.branch/upstream` -> that branch's replica -> its subject. The name beside it is a location token; this is the graph node.
 (concept :site/branch-entity :the xyz.tonk.site/branch-entity :as entity)
 
@@ -481,6 +490,11 @@
 
 ; Matched route's concept (the model the shell mounts).
 (concept :site/concept :the xyz.tonk.site/concept :as entity)
+
+; The relation the matched page's view is held under, by its whole name: a page
+; written as one form is its own view, and a concept declared apart has a view
+; of its own, `xyz.tonk.hub.view/ui`.
+(concept :site/drawn :the xyz.tonk.site/drawn :as text)
 
 ; The text selected in the tab's page, as the page reports it through `site/select`. Absent when nothing is selected. A session fact like the rest of the site: it goes with the tab.
 (concept :site/selection :the xyz.tonk.site/selection :as text)
@@ -517,18 +531,6 @@
   (?this :site/request ?request :in :session)
   (?this :site/request-time ?time :in :session))
 
-; The axum/matchit path pattern.
-(concept :route/path :the xyz.tonk.route/path :as text)
-
-; The route model to render when this path matches.
-(concept :route/concept :the xyz.tonk.route/concept :as entity)
-
-; A route — maps a path pattern to the model the SW mounts.
-(concept :tonk/route :the xyz.tonk/route :as {:path text :concept entity})
-(rule (deduce (?this :tonk/route {:path ?path :concept ?concept}))
-  (?this :route/path ?path)
-  (?this :route/concept ?concept))
-
 ; The seed this one replaced, or `seed:none` on a first install — present on every seed rather than absent on the first, so the chain reads uniformly.
 (concept :seed/prior :the xyz.tonk.seed/prior :as entity)
 
@@ -542,9 +544,9 @@
   (?this :seed/prior ?prior)
   (?this :seed/version ?version))
 
-(assert (id:tonk:route/home :route/path "/" :route/concept :xyz.tonk/hub))
+(assert (:tonk/hub :page/path* '[]))
 
-(assert (id:tonk:route/account :route/path "/account" :route/concept :xyz.tonk/hub))
+(assert (:tonk/hub :page/path* '[:account]))
 
 ; The branch's name — what a switch activates.
 (concept :roster/name :the xyz.tonk.roster/name :as text)
@@ -761,15 +763,13 @@
   (?this :site/path ?path :in :session)
   (?this :site/profile-branch (option ?profile-branch) :in :session))
 
-(assert (id:tonk:route/settings :route/path "/settings" :route/concept :xyz.tonk/hub))
+(assert (:tonk/hub :page/path* '[:settings]))
 
-(assert (id:tonk:route/settings/link :route/path "/settings/link" :route/concept :xyz.tonk/hub))
+(assert (:tonk/hub :page/path* '[:settings :link]))
 
-(assert (id:tonk:route/settings/agent :route/path "/settings/agent" :route/concept :xyz.tonk/hub))
+(assert (:tonk/hub :page/path* '[:settings :agent]))
 
-(assert (id:tonk:route/join :route/path "/join" :route/concept :xyz.tonk.join/route))
-
-(assert (id:tonk:route/join-link :route/path "/join/{*url}" :route/concept :xyz.tonk.join/route))
+(assert (:join/route :page/path* '[:join (option (text ?url))]))
 
 ; The /join page — redeem an invite on the profile meta branch.
 (concept :join/route :the xyz.tonk.join/route :as {:path text :profile-branch (option text)})
@@ -777,10 +777,7 @@
   (?this :site/path ?path :in :session)
   (?this :site/profile-branch (option ?profile-branch) :in :session))
 
-(assert (id:tonk:route/inspector :route/path "/inspector" :route/concept :xyz.tonk.inspector/route))
-
-; The repository location token, picked off the site entity.
-(concept :site/repo :the xyz.tonk.site/repo :as text)
+(assert (:inspector/route :page/path* '[:inspector]))
 
 ; The target entity from the path, picked off the site entity. A notebook
 ; that a person installs on a profile reads it.
@@ -794,7 +791,7 @@
   (?this :site/branch ?branch :in :session)
   (?this :site/profile-branch (option ?profile-branch) :in :session))
 
-(assert (id:tonk:route/seed :route/path "/seed/{*url}" :route/concept :xyz.tonk.seed/route))
+(assert (:seed/route :page/path* '[:seed (text ?url)]))
 
 ; The URL of the definitions, captured from the path.
 (concept :site/url :the xyz.tonk.site/url :as text)
@@ -805,9 +802,7 @@
   (?this :site/url ?url :in :session)
   (?this :site/profile-branch (option ?profile-branch) :in :session))
 
-(assert (id:tonk:route/space-root :route/path "/space/{id}" :route/concept :xyz.tonk.space/chrome))
-
-(assert (id:tonk:route/space-sub :route/path "/space/{id}/{*rest}" :route/concept :xyz.tonk.space/chrome))
+(assert (:space/chrome :page/path* '[:space ?id (option (text ?rest))]))
 
 ; The repository's display name.
 (concept :repo/name :the xyz.tonk.repo/name :as text)
@@ -856,7 +851,7 @@
   (?this :site/profile-branch ?profile-branch :in :session)
   (?this :site/rest (option ?rest) :in :session))
 
-(assert (id:tonk:route/not-found :route/path "/{*rest}" :route/concept :xyz.tonk/not-found))
+(assert (:tonk/not-found :page/path* '[(text ?rest)]))
 
 ; The 404 page — a path the profile has no route for.
 (concept :tonk/not-found :the xyz.tonk/not-found :as {:path text :profile-branch (option text)})

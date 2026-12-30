@@ -519,6 +519,15 @@
 ; The active branch name on this site (defaults to "main").
 (concept :site/branch :the xyz.tonk.site/branch :as text)
 
+; The space repository, picked off the site entity.
+(concept :site/repo :the xyz.tonk.site/repo :as text)
+
+; The space and branch the page open in a tab shows.
+(concept :route/context :the xyz.tonk.page/context :as {:repository text :branch text})
+(rule (deduce (?tab :route/context {:repository ?repository :branch ?branch}))
+  (?tab :site/repo ?repository :in :session)
+  (?tab :site/branch ?branch :in :session))
+
 ; Currently active replica on this site.
 (concept :site/replica :the xyz.tonk.site/replica :as entity)
 
@@ -533,6 +542,11 @@
 
 ; Matched route's concept (the model the shell mounts).
 (concept :site/concept :the xyz.tonk.site/concept :as entity)
+
+; The relation the matched page's view is held under, by its whole name: a page
+; written as one form is its own view, and a concept declared apart has a view
+; of its own, `xyz.tonk.hub.view/ui`.
+(concept :site/drawn :the xyz.tonk.site/drawn :as text)
 
 ; The text selected in the tab's page, as the page reports it through `site/select`. Absent when nothing is selected. A session fact like the rest of the site: it goes with the tab.
 (concept :site/selection :the xyz.tonk.site/selection :as text)
@@ -556,28 +570,6 @@
 ;   :text - The selected text; empty when the selection was cleared.
 ;   :time - When it changed, so reporting the same selection again re-fires.
 (concept :tonk/site-select :the xyz.tonk/site-select :as {:site entity :text text :time float})
-
-; The axum/matchit path pattern.
-(concept :route/path :the xyz.tonk.route/path :as text)
-
-; The route model to render when this path matches.
-(concept :route/concept :the xyz.tonk.route/concept :as entity)
-
-; A route — maps a path pattern to the model the SW mounts.
-(concept :tonk/route :the xyz.tonk/route :as {:path text :concept entity})
-(rule (deduce (?this :tonk/route {:path ?path :concept ?concept}))
-  (?this :route/path ?path)
-  (?this :route/concept ?concept))
-
-; A route this library ships, unless a route already claims its path.
-;   :path - The axum/matchit path pattern.
-;   :concept - The route model to render at the path.
-(concept :seed/route :the xyz.tonk.seed/route :as {:path text :concept entity})
-
-; A route the library ships applies where no route claims its path.
-(induce {:when   #{(?this :seed/route! {:path ?path :concept ?concept})
-                   (unless (_ :route/path ?path))}
-         :assert #{(?this :route/path ?path :route/concept ?concept)}})
 
 ; Where these bytes were fetched from. The entity is the content hash alone, so the source rides alongside because a custom seed is a different URL at the same shape.
 (concept :seed/source :the xyz.tonk.seed/source :as text)
@@ -612,9 +604,6 @@
 (rule (deduce (?this :seed/installed {:prior ?prior :version ?version}))
   (?this :seed/prior ?prior)
   (?this :seed/version ?version))
-
-; The space repository, picked off the site entity.
-(concept :site/repo :the xyz.tonk.site/repo :as text)
 
 ; The space's default page.
 (concept :space/route :the xyz.tonk.space/route :as {:replica entity :repo text :branch text})
@@ -686,11 +675,11 @@
   (?this :site/repo ?repo :in :session)
   (?this :site/branch ?branch :in :session))
 
-(assert (tonk:route/shell :seed/route! {:path "/" :concept :xyz.tonk.workspace/shell}))
+(assert (:workspace/shell :page/path* '[]))
 
-(assert (tonk:route/adhoc :seed/route! {:path "/{*entity}@{*model}!{*view}" :concept :xyz.tonk.adhoc/route}))
+(assert (:adhoc/route :page/path* '[(entity ?entity) "@" (text ?model) "!" (text ?view)]))
 
-(assert (tonk:route/artifact :seed/route! {:path "/{*entity}@{*model}" :concept :xyz.tonk.artifact/route}))
+(assert (:artifact/route :page/path* '[(entity ?entity) "@" (text ?model)]))
 
 ; The inspector of the space's own branch: a page to ask it in the notation.
 (concept :inspector/page :the xyz.tonk.inspector/page :as {:repo text :branch text})
@@ -698,9 +687,9 @@
   (?this :site/repo ?repo :in :session)
   (?this :site/branch ?branch :in :session))
 
-(assert (tonk:route/inspector :seed/route! {:path "/inspector" :concept :xyz.tonk.inspector/page}))
+(assert (:inspector/page :page/path* '[:inspector]))
 
-(assert (tonk:route/directory :seed/route! {:path "/{*model}" :concept :xyz.tonk.directory/route}))
+(assert (:directory/route :page/path* '[(text ?model)]))
 
 ; MIME type of the blob's content
 (concept :blob/content-type :the xyz.tonk.blob/content-type :as text)

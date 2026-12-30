@@ -98,6 +98,8 @@ struct Shown {
     model: String,
     view: Option<String>,
     entity: Option<String>,
+    /// The relation the view is held under, where the model does not say it.
+    relation: Option<String>,
     /// Whether it says why nothing is drawn of the entity. What the embedder
     /// put in its place is shown instead.
     why: bool,
@@ -127,6 +129,7 @@ impl Shown {
             view: named("view"),
             why: entity.is_some() && !state::has_slot(host, State::NoEntity),
             entity,
+            relation: named("relation"),
         })
     }
 
@@ -150,6 +153,9 @@ impl Shown {
         set("view", &self.view().into());
         if let Some(entity) = &self.entity {
             set("entity", &entity.as_str().into());
+        }
+        if let Some(relation) = &self.relation {
+            set("relation", &relation.as_str().into());
         }
         if self.why {
             set("why", &JsValue::TRUE);
@@ -221,7 +227,7 @@ impl CustomElement for TonkDisplay {
     }
 
     fn observed_attributes() -> &'static [&'static str] {
-        &["entity", "model", "view"]
+        &["entity", "model", "view", "relation"]
     }
 
     fn inject_children(&mut self, _this: &HtmlElement) {}
@@ -372,6 +378,11 @@ fn ask(host: &Element, state: &Shared) {
     }
     let (host, state) = (host.clone(), state.clone());
     spawn_local(async move {
+        // Attributes set one after another, as a tab's model and relation are,
+        // are asked for once, by the last.
+        if state.borrow().asked != asked {
+            return;
+        }
         let answer = host_consumer::draw_claimed(&host, &shown.asked()).await;
         let current = {
             let inner = state.borrow();
@@ -1281,6 +1292,26 @@ mod tests {
         assert_eq!(shown(&display), "<p>two</p>");
         display.remove();
         assert_eq!(host.ended.length(), 1);
+    }
+
+    /// A tab that goes to another page names its model and its relation one
+    /// after another.
+    #[dialog_common::test]
+    async fn it_asks_once_for_what_changes_together() {
+        let host = Host::new();
+        let markup = "<tonk-display model='app/hub' relation='app.hub.view/ui' entity='tab:1'></tonk-display>";
+        let display = host.display(markup).await;
+        display.set_attribute("model", "app/board").unwrap();
+        display
+            .set_attribute("relation", "app.board.view/ui")
+            .unwrap();
+        settle().await;
+        assert_eq!(host.asked.length(), 2, "first the hub, then the board");
+        let asked = host.asked(1);
+        assert_eq!(asked["model"], json!("app/board"));
+        assert_eq!(asked["relation"], json!("app.board.view/ui"));
+        draw(&display, says("1", "board")).await;
+        assert_eq!(shown(&display), "<p>board</p>");
     }
 
     /// A concept without a directory of its own is listed all the same, under

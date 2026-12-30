@@ -209,7 +209,8 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
 
 (view/html (?this :site-view/ui ?view)
   (?this :tonk/site {:concept ?concept})
-  (?view = [:tonk-display {:entity ?this :model ?concept}]))
+  (?this :site/drawn ?drawn :in :session)
+  (?view = [:tonk-display {:entity ?this :model ?concept :relation ?drawn}]))
 
 ; The pages the routes name. YAML 2027, 2074, 2111, 2140, 2174.
 ; A space's home is what the name `tonk/space` points to: the blank canvas, until

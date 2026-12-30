@@ -33,7 +33,7 @@ async fn main() {
     // chrome, the FAB, the repo content — renders inside `<tonk-site>`'s
     // sealed guests (the `tonk-guest` bundle), which `<tonk-site>` brings up
     // per route. No framework, no per-route components: the profile's
-    // `route!` table decides what to render.
+    // page paths decide what to render.
     tonk_portal::register_site();
 
     // Install the host IO surface before awaiting readiness; it registers

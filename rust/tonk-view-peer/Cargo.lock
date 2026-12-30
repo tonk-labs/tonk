@@ -1290,6 +1290,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dialog-router"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=54529e146b94df9498ee2840986e920c5eb244e7#54529e146b94df9498ee2840986e920c5eb244e7"
+dependencies = [
+ "dialog-corpus",
+ "dialog-notation",
+ "dialog-repository",
+ "futures-util",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "dialog-search-tree"
 version = "0.5.0"
 source = "git+https://github.com/dialog-db/dialog-db.git?rev=54529e146b94df9498ee2840986e920c5eb244e7#54529e146b94df9498ee2840986e920c5eb244e7"
@@ -3646,6 +3658,7 @@ dependencies = [
 name = "tonk-document"
 version = "0.6.16-rc.1"
 dependencies = [
+ "base58",
  "dialog-capability",
  "dialog-common",
  "dialog-corpus",
@@ -3653,6 +3666,7 @@ dependencies = [
  "dialog-notation",
  "dialog-query",
  "dialog-repository",
+ "dialog-router",
  "futures-util",
  "serde",
  "serde_json",
@@ -3802,19 +3816,12 @@ dependencies = [
  "dialog-effects",
  "dialog-html",
  "dialog-notation",
- "dialog-query",
  "dialog-repository",
  "serde",
  "thiserror 2.0.18",
  "tonk-document",
- "tonk-router",
  "tonk-schema",
- "urlencoding",
 ]
-
-[[package]]
-name = "tonk-router"
-version = "0.6.16-rc.1"
 
 [[package]]
 name = "tonk-schema"
@@ -3931,7 +3938,6 @@ dependencies = [
  "tonk-language-server",
  "tonk-library",
  "tonk-render",
- "tonk-router",
  "tonk-schema",
  "tonk-worker-api",
  "tower-service",

@@ -92,7 +92,6 @@ zeroize = { workspace = true }
 tonk-invite = { workspace = true }
 tonk-language-server = { workspace = true }
 tonk-render = { workspace = true, optional = true }
-tonk-router = { workspace = true }
 tonk-schema = { workspace = true }
 tonk-document = { workspace = true }
 tonk-library = { workspace = true }

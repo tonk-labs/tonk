@@ -155,12 +155,7 @@
                [:div ... (distinct ?sessions)]
                [:div ... (distinct ?members)]]]))
 
-(assert (tonk:version-control/route/history
-          :route/path "/console/history"
-          :route/concept :xyz.tonk.version-control/console))
-(assert (tonk:version-control/route/revision
-          :route/path "/console/history/{*entity}"
-          :route/concept :xyz.tonk.version-control/console))
+(assert (:version-control/console :page/path* '[:console :history (option (entity ?entity))]))
 
 ; Draws the revision graph from the hidden rows, with a pane for the revision
 ; selected and its comments.

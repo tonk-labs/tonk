@@ -1155,9 +1155,15 @@ pub(crate) mod tests {
                 }
                 Syntax::Application(head, to) => {
                     self.walk(head, path, premised);
-                    to.items
-                        .iter()
-                        .for_each(|item| self.walk(item, path, premised));
+                    // Of a `rule` every part is a premise but what it
+                    // concludes and writes.
+                    let of_rule = head.to_string() == "rule";
+                    for item in &to.items {
+                        let says = matches!(item, Syntax::Application(head, _)
+                            if ["deduce", "assert", "retract"]
+                                .contains(&head.to_string().as_str()));
+                        self.walk(item, path, premised || of_rule && !says);
+                    }
                     for (name, term) in &to.terms {
                         self.walk(term, path, premised || name == "when");
                     }

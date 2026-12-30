@@ -240,7 +240,7 @@
 ; the entry's key, and the block rows carrying each block's source. Wrapped
 ; in <notebook-save> so Cmd/Ctrl+S saves it.
 
-; Every notebook: the directory view, what core's `/{*model}` route renders
+; Every notebook: the directory view, what core's `:directory/route` renders
 ; at `/space/{repo}/notebook`, one link per notebook. These rows are also the
 ; heading switcher's candidates, so an index whose script never loads is
 ; still a working set of links.
@@ -253,8 +253,8 @@
 
 ; The index, `/space/{repo}/notebook`, with no entity: its own route and its
 ; own concept, not the entity route with an optional field. A literal path
-; wins over `/{*model}` under the router's specificity rules.
-(assert (tonk:notebook/route/index :route/path "/notebook" :route/concept :xyz.tonk.notebook/index-route))
+; wins over `[(text ?model)]` under the router's specificity rules.
+(assert (:notebook/index-route :page/path* '[:notebook]))
 
 ; Both notebook route models are pinned, as every route model should be. A
 ; concept's identity comes from its fields alone, and a route model's fields
@@ -277,7 +277,7 @@
 ; matches against.
 
 ; One notebook, `/space/{repo}/notebook/{entity}`.
-(assert (tonk:notebook/route/notebook :route/path "/notebook/{*entity}" :route/concept :xyz.tonk.notebook/route))
+(assert (:notebook/route :page/path* '[:notebook (entity ?entity)]))
 
 (concept :notebook/route :the xyz.tonk.notebook/route :as {:entity entity :repo text :branch text})
 ; A single notebook page (`/space/{repo}/notebook/{entity}`): the notebook

@@ -24,11 +24,15 @@ the label in the parent. To collect several labels use a spread as in
 
 ```clj
 (concept :site/concept :the xyz.tonk.site/concept :as entity)
-(view/html (?site :site-view/ui [:tonk-display {:entity ?site :model ?model}])
-  (?site :site/concept ?model :in :session))
+(concept :site/drawn :the xyz.tonk.site/drawn :as text)
+(view/html (?site :site-view/ui [:tonk-display {:entity ?site :model ?model :relation ?drawn}])
+  (?site :site/concept ?model :in :session)
+  (?site :site/drawn ?drawn :in :session))
 ```
 
 The site is the subject. The model names what to render on that subject.
+The relation names the view to draw, which for a page is the page itself.
+Leave it out to draw the model's own view.
 The host must know the model and have an implementation of the element.
 
 ## Carry a branch context

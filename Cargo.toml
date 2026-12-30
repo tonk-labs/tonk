@@ -29,7 +29,6 @@ members = [
   "rust/tonk-portal",
   "rust/tonk-prose",
   "rust/tonk-render",
-  "rust/tonk-router",
   "rust/tonk-schema",
   "rust/tonk-table",
   "rust/tonk-ui",
@@ -70,7 +69,6 @@ tonk-lingo = { path = "./rust/tonk-lingo" }
 tonk-portal = { path = "./rust/tonk-portal" }
 tonk-prose = { path = "./rust/tonk-prose" }
 tonk-render = { path = "./rust/tonk-render" }
-tonk-router = { path = "./rust/tonk-router" }
 tonk-schema = { path = "./rust/tonk-schema" }
 tonk-table = { path = "./rust/tonk-table" }
 tonk-ui = { path = "./rust/tonk-ui" }
@@ -120,7 +118,6 @@ keyring = "3.6"
 libc = "0.2"
 rmcp = { version = "3.5", default-features = false, features = ["server", "transport-io"] }
 lsp-types = "0.97"
-matchit = "0.8"
 multibase = "0.9"
 os_info = { version = "3.15", default-features = false }
 parking_lot = "0.12"
@@ -227,6 +224,7 @@ dialog-storage = { git = "https://github.com/dialog-db/dialog-db.git", rev = "54
 dialog-ucan = { git = "https://github.com/dialog-db/dialog-db.git", rev = "54529e146b94df9498ee2840986e920c5eb244e7", version = "0.5.0" }
 dialog-ucan-core = { git = "https://github.com/dialog-db/dialog-db.git", rev = "54529e146b94df9498ee2840986e920c5eb244e7", version = "0.5.0" }
 dialog-varsig = { git = "https://github.com/dialog-db/dialog-db.git", rev = "54529e146b94df9498ee2840986e920c5eb244e7", version = "0.5.0" }
+dialog-router = { git = "https://github.com/dialog-db/dialog-db.git", rev = "54529e146b94df9498ee2840986e920c5eb244e7", version = "0.5.0" }
 
 [profile.dev]
 opt-level = 1

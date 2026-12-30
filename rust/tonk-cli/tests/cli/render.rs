@@ -149,7 +149,7 @@ async fn it_renders_and_outlines_the_same_path() -> Result<()> {
 (view/html (?site :card-view/ui ?view)
   (?site :site/entity ?person :in :session)
   (?view = [:tonk-display {:model :app.people/person :entity ?person}]))
-(assert (id:card :route/path "/people/{entity}" :route/concept :app.people/card))
+(assert (:app/card :page/path* '[:people (entity ?entity)]))
 "#,
     )
     .await?;

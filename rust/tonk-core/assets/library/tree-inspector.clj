@@ -334,10 +334,7 @@
   (?site :site/entity ?exploration :in :session)
   (?exploration :tree-inspector/names* ?node))
 
-(assert (tonk:tree-inspector/route :route/path "/console/tree" :route/concept :xyz.tonk.tree-inspector/console))
-(assert (tonk:tree-inspector/route/exploration
-          :route/path "/console/tree/{*entity}"
-          :route/concept :xyz.tonk.tree-inspector/console))
+(assert (:tree-inspector/console :page/path* '[:console :tree (option (entity ?entity))]))
 
 (assert (id:tree-inspector :name/referent tonk:element/tree-inspector))
 (assert (tonk:element/tree-inspector :element/description

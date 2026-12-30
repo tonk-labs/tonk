@@ -130,6 +130,7 @@
 (assert (tonk:element/space-line :element/method {"released" "@include ./profile/space-line/released.js"}))
 (assert (tonk:element/space-line :element/method {"disconnected" "@include ./profile/space-line/disconnected.js"}))
 (assert (tonk:element/space-line :element/method {"attribute-changed" "@include ./profile/space-line/attribute-changed.js"}))
+(assert (tonk:element/space-line :element/method {"address-of" "@include ./profile/address-of.js"}))
 
 ; YAML 6388.
 (assert (id:tab-title :name/referent tonk:element/tab-title))
@@ -260,6 +261,7 @@
 (assert (tonk:element/space-links :element/method {"copy" "@include ./profile/space-links/copy.js"}))
 (assert (tonk:element/space-links :element/method {"opened" "@include ./profile/space-links/opened.js"}))
 (assert (tonk:element/space-links :element/method {"connected" "@include ./profile/space-links/connected.js"}))
+(assert (tonk:element/space-links :element/method {"address-of" "@include ./profile/address-of.js"}))
 
 ; YAML 8048.
 (assert (id:space-remove :name/referent tonk:element/space-remove))

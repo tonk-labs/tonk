@@ -1614,6 +1614,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dialog-router"
+version = "0.5.0"
+source = "git+https://github.com/dialog-db/dialog-db.git?rev=54529e146b94df9498ee2840986e920c5eb244e7#54529e146b94df9498ee2840986e920c5eb244e7"
+dependencies = [
+ "dialog-corpus",
+ "dialog-notation",
+ "dialog-repository",
+ "futures-util",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "dialog-search-tree"
 version = "0.5.0"
 source = "git+https://github.com/dialog-db/dialog-db.git?rev=54529e146b94df9498ee2840986e920c5eb244e7#54529e146b94df9498ee2840986e920c5eb244e7"
@@ -5220,6 +5232,7 @@ dependencies = [
 name = "tonk-document"
 version = "0.6.16-rc.1"
 dependencies = [
+ "base58",
  "dialog-capability",
  "dialog-common",
  "dialog-corpus",
@@ -5228,6 +5241,7 @@ dependencies = [
  "dialog-peer",
  "dialog-query",
  "dialog-repository",
+ "dialog-router",
  "futures-util",
  "serde",
  "serde_json",
@@ -5454,7 +5468,6 @@ dependencies = [
  "dialog-corpus",
  "dialog-notation",
  "tokio",
- "tonk-router",
  "url",
  "wasm-bindgen-test",
  "web-time",
@@ -5562,25 +5575,13 @@ dependencies = [
  "dialog-html",
  "dialog-notation",
  "dialog-peer",
- "dialog-query",
  "dialog-repository",
  "serde",
  "thiserror 2.0.18",
  "tokio",
  "tonk-document",
  "tonk-library",
- "tonk-router",
  "tonk-schema",
- "urlencoding",
- "wasm-bindgen-test",
-]
-
-[[package]]
-name = "tonk-router"
-version = "0.6.16-rc.1"
-dependencies = [
- "dialog-common",
- "tokio",
  "wasm-bindgen-test",
 ]
 
@@ -5752,7 +5753,6 @@ dependencies = [
  "tonk-language-server",
  "tonk-library",
  "tonk-render",
- "tonk-router",
  "tonk-schema",
  "tonk-worker-api",
  "tower",

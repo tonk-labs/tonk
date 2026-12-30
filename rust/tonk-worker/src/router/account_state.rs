@@ -4663,8 +4663,6 @@ pub(crate) mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[dialog_common::test]
     async fn a_first_contact_never_sends_profile_main_without_its_library() {
-        use dialog_query::ConceptQuery;
-
         // The first device publishes the account, its library included.
         let (first, service, root, remote) = ready_account_state(None).await;
         let (status, swept) = ensure_account_state_swept(&first).await;
@@ -4673,14 +4671,24 @@ pub(crate) mod tests {
 
         // The second has its own library and has never seen the account.
         let second = device_on(&root, &remote, None).await;
+        let paths = serde_json::json!({
+            "predicate": { "with": {
+                "path": { "the": "router.dialog/path", "cardinality": "many" }
+            } },
+            "terms": {
+                "this": { "?": { "name": "this" } },
+                "path": { "?": { "name": "path" } }
+            }
+        });
+        let paths: tonk_schema::query::Query = serde_json::from_value(paths).unwrap();
         let mut routes = second
             .reactor
             .profile_repository()
             .branch(&second.active_branch)
-            .subscribe(ConceptQuery::from(Query::<tonk_schema::Route>::default()))
+            .subscribe(paths.into_concept_query().unwrap())
             .perform(&second.operator)
             .await
-            .expect("a page reads the route table");
+            .expect("a page reads the paths");
         second.reactor.run_scheduled_polls(&second.operator).await;
 
         let mut held: Vec<serde_json::Value> = Vec::new();
@@ -4701,11 +4709,11 @@ pub(crate) mod tests {
                 other => panic!("an unexpected frame {other:?}: {frame}"),
             }
             frames += 1;
-            let home = held.iter().any(|row| row["fields"]["path"] == "/");
+            let home = held.iter().any(|row| row["this"] == "tonk/hub:");
             assert!(
                 home,
-                "frame {frames} left profile main without its home route \
-                 ({} routes): {frame}",
+                "frame {frames} left profile main without its home page \
+                 ({} paths): {frame}",
                 held.len()
             );
         };

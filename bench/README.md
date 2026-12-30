@@ -252,21 +252,22 @@ greps prior runs for a definition, and the copied definition may not register
 correctly. Fix: seed `tonk:view` on fresh branches, or document its canonical
 definition in `tonk guide views` so the guide's examples work out of the box.
 
-**Route shapes**: routing is data, not Leptos code — the service worker builds
-a matchit router from the branch's seeded `route!` table
-(`rust/tonk-core/assets/library/core.clj`), which has four patterns:
+**Route shapes**: routing is data, not Leptos code. A page's address is a fact,
+`(assert (:directory/route :page/path* '[(text ?model)]))`, and the service
+worker opens the page whose path fits (`rust/tonk-core/assets/library/core.clj`).
+Four of them show a model:
 
 ```
 /
-/{*entity}@{*model}!{*view}
-/{*entity}@{*model}
-/{*model}
+/ENTITY@MODEL!VIEW
+/ENTITY@MODEL
+/MODEL
 ```
 
-Checkpoint lines therefore use the directory form (`/{*model}`), which
+Checkpoint lines therefore use the directory form (`/MODEL`), which
 `shots.sh` builds by resolving `display:<view-name>` to the view's model
 concept. `!` only means something after an `@entity` segment, so the old bang
-form (`note!tonk:view`) falls through to `/{*model}` with the whole literal
+form (`note!tonk:view`) falls through to `/MODEL` with the whole literal
 string as the model name and matches no concept — it renders a red "Model not
 found" box. It was removed from every scenario's `checkpoints` file.
 

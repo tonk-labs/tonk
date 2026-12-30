@@ -6,7 +6,7 @@ use dialog_corpus::{Changes, Entity};
 use dialog_notation::apply::{Did, Writer};
 use dialog_notation::phase::claim::Type;
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
-use dialog_repository::{Stack, StackEnv};
+use dialog_repository::{Branch, PullEnv, Stack, StackEnv};
 
 use dialog_html::wire::WireOp;
 
@@ -25,17 +25,28 @@ const TODO: &str = r#"(concept :todo/title :the app.todo/title :as text)
 (rule (?c :todo/add! {:title ?title}) (assert (todo:new :todo/title ?title)))"#;
 
 /// A new branch, through its stack, holding what `text` says.
-async fn holding(text: &str) -> (Stack, impl Writer + StackEnv) {
-    let (env, peer) = test_session_with_peer().await;
-    let repo = test_repo(&env, &peer).await;
-    let branch = repo.branch("main").open().perform(&env).await;
-    let stack = branch.expect("the branch opens").stack();
-    let stack = stack.perform(&env).await.expect("the stack opens");
-    run(&stack, text, &env).await.expect("the document lands");
+pub(crate) async fn holding(text: &str) -> (Stack, impl Writer + StackEnv) {
+    let (stack, _, env) = holding_with_copy(text).await;
     (stack, env)
 }
 
-async fn run(
+/// [`holding`], and the stack of another branch, which holds nothing until it
+/// pulls from the first.
+pub(crate) async fn holding_with_copy(text: &str) -> (Stack, Branch, impl Writer + PullEnv) {
+    let (env, peer) = test_session_with_peer().await;
+    let repo = test_repo(&env, &peer).await;
+    let branch = repo.branch("main").open().perform(&env).await;
+    let branch = branch.expect("the branch opens");
+    let copy = repo.branch("copy").open().perform(&env).await;
+    let copy = copy.expect("the copy opens");
+    let upstream = copy.set_upstream(&branch).perform(&env).await;
+    upstream.expect("the copy follows the branch");
+    let stack = branch.stack().perform(&env).await.expect("the stack opens");
+    run(&stack, text, &env).await.expect("the document lands");
+    (stack, copy, env)
+}
+
+pub(crate) async fn run(
     stack: &Stack,
     text: &str,
     env: &(impl Writer + StackEnv),
@@ -664,7 +675,7 @@ async fn it_sends_no_command_that_does_not_fit() {
 }
 
 /// The document made of the library's `files`, what they include put in.
-async fn library(files: &[&str]) -> String {
+pub(crate) async fn library(files: &[&str]) -> String {
     let files = files
         .iter()
         .map(|file| tonk_library::document(file).unwrap());
@@ -849,13 +860,13 @@ async fn it_reads_a_library_with_one_check_as_with_two() {
             "{more:?}"
         );
         if text.contains("the library ships") {
-            let route = "A route the library ships applies where no route claims its path.";
-            assert!(more.iter().any(|fact| fact.contains(route)), "{more:?}");
+            let name = "A name the library ships applies until the space points the name itself.";
+            assert!(more.iter().any(|fact| fact.contains(name)), "{more:?}");
         }
         sent.push((crate::apart(&text).1.len(), once.commands.len()));
     }
     assert_eq!(sent[2..], [(1, 1), (1, 1)]);
-    assert!(sent[0].0 > 1 && sent[0].0 == sent[0].1, "{sent:?}");
+    assert!(sent[0].0 > 0 && sent[0].0 == sent[0].1, "{sent:?}");
 
     for wrong in [
         todo.replace(":todo/add! {:title \"Müsli\"}", ":todo/add! {:title 1}"),
@@ -878,6 +889,7 @@ fn todo(entity: Option<&str>) -> Shown {
         model: "app/todo".into(),
         view: "ui".into(),
         entity: entity.map(Into::into),
+        relation: None,
     }
 }
 
@@ -936,6 +948,7 @@ async fn it_draws_no_view_a_page_misnames() {
             model: model.into(),
             view: view.into(),
             entity: entity.map(Into::into),
+            relation: None,
         };
         let refused = Drawing::new(stack.clone(), &shown);
         assert!(matches!(refused, Err(Failed::Branch(_))), "{shown:?}");
@@ -955,6 +968,7 @@ async fn it_draws_the_librarys_members() {
         model: "xyz.tonk/member".into(),
         view: "directory".into(),
         entity: None,
+        relation: None,
     };
     let mut drawing = Drawing::new(stack, &shown).unwrap();
     let drawn = drawing.step(&env).await.unwrap().expect("a frame");

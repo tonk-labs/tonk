@@ -258,8 +258,7 @@ async fn it_keeps_a_display_that_is_not_drawn_in_the_outline() {
 #[dialog_common::test]
 async fn it_visits_a_path_without_changing_the_branch_or_the_next_visit() {
     let text = r#"
-(concept :route/path :the xyz.tonk.route/path :as text)
-(concept :route/concept :the xyz.tonk.route/concept :as entity)
+(concept :page/path :the router.dialog/path :as any)
 (concept :site/entity :the xyz.tonk.site/entity :as entity)
 (concept :site/path :the xyz.tonk.site/path :as text)
 (concept :site/anchor :the xyz.tonk.site/anchor :as text)
@@ -272,9 +271,10 @@ async fn it_visits_a_path_without_changing_the_branch_or_the_next_visit() {
   (?site :site/anchor ?anchor :in :session)
   (?note :note/title ?title))
 (assert (site:render :site/entity id:note/one :in :session))
-(assert (id:index :route/path "/index" :route/concept :demo.page/note))
-(assert (id:fallback :route/path "/notes/{*rest}" :route/concept :demo.page/missing))
-(assert (id:notes :route/path "/notes/{entity}" :route/concept :demo.page/note))
+(concept :page/missing :the demo.page/missing :as text)
+(assert (:page/note :page/path* '[:index]))
+(assert (:page/missing :page/path* '[:notes (text ?rest)]))
+(assert (:page/note :page/path* '[:notes (entity ?entity)]))
 (assert (id:note/one :note/title "One"))
 (assert (id:note/two :note/title "Two"))
 "#;
@@ -307,8 +307,7 @@ async fn it_visits_a_path_without_changing_the_branch_or_the_next_visit() {
 #[dialog_common::test]
 async fn it_reads_the_visit_in_a_display_that_names_its_branch() {
     let text = r#"
-(concept :route/path :the xyz.tonk.route/path :as text)
-(concept :route/concept :the xyz.tonk.route/concept :as entity)
+(concept :page/path :the router.dialog/path :as any)
 (concept :site/rest :the xyz.tonk.site/rest :as text)
 (concept :site/repo :the xyz.tonk.site/repo :as text)
 (concept :site/branch :the xyz.tonk.site/branch :as text)
@@ -322,7 +321,7 @@ async fn it_reads_the_visit_in_a_display_that_names_its_branch() {
 (concept :inner-view/ui :the demo.page.inner.view/ui :as {:html any})
 (view/html (?site :inner-view/ui [:p ?rest])
   (?site :site/rest ?rest :in :session))
-(assert (id:files :route/path "/files/{*rest}" :route/concept :demo.page/outer))
+(assert (:page/outer :page/path* '[:files (text ?rest)]))
 "#;
     let host = holding(&[(None, text)]).await;
     for (path, shown) in [

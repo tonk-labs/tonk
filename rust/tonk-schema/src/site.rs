@@ -18,7 +18,6 @@
 use dialog_corpus::Entity;
 use dialog_query::Concept;
 
-use crate::domain::route::{Concept as RoutePathConcept, Path as RouteTablePath};
 use crate::domain::site::{
     Anchor, Branch, BranchEntity, Concept as SiteConcept, Path, ProfileBranch, Replica,
     Route as SiteRoute, Space,
@@ -185,20 +184,6 @@ mod tests {
             "the branch name has to reach the entity, not just sit beside it",
         );
     }
-}
-
-/// A durable route — one row of the table the SW reads to build its matchit
-/// router: a path pattern → the route model to mount. `route!` instances in the
-/// library populate it; the SW queries them on a branch and feeds
-/// `path` → `concept` to `matchit`.
-#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Route {
-    /// The route's entity.
-    pub this: Entity,
-    /// The axum/matchit path pattern.
-    pub path: RouteTablePath,
-    /// The route model mounted when this path matches.
-    pub concept: RoutePathConcept,
 }
 
 /// A seed-update check IN FLIGHT on this device, keyed on the replica.

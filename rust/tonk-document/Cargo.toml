@@ -7,6 +7,7 @@ license.workspace = true
 edition.workspace = true
 
 [dependencies]
+base58 = { workspace = true }
 dialog-capability = { workspace = true }
 dialog-common = { workspace = true }
 dialog-corpus = { workspace = true }
@@ -14,6 +15,7 @@ dialog-html = { workspace = true, features = ["wire"] }
 dialog-notation = { workspace = true, features = ["repository"] }
 dialog-query = { workspace = true }
 dialog-repository = { workspace = true }
+dialog-router = { workspace = true }
 futures-util = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

@@ -11,20 +11,15 @@ use crate::reactor::BranchReference;
 use crate::router::claim::RawClaim;
 use crate::router::evaluate::{read_on, write_on};
 
-/// How core ships a name and a route: as commands, whose rules write them
-/// where nothing is written yet.
+/// How core ships a name: as a command, whose rule writes it where nothing is
+/// written yet. A page's path is a fact, which gives way to the space's own.
 const DEFAULTS: &str = r#"
 (concept :name/referent :the db.name/referent :as entity)
 (concept :seed/name :the xyz.tonk.seed/name :as {:entity entity})
 (induce {:when   #{(?this :seed/name! {:entity ?entity})
                    (unless (?this :name/referent _))}
          :assert #{(?this :name/referent ?entity)}})
-(concept :route/path :the xyz.tonk.route/path :as text)
-(concept :route/concept :the xyz.tonk.route/concept :as entity)
-(concept :seed/route :the xyz.tonk.seed/route :as {:path text :concept entity})
-(induce {:when   #{(?this :seed/route! {:path ?path :concept ?concept})
-                   (unless (_ :route/path ?path))}
-         :assert #{(?this :route/path ?path :route/concept ?concept)}})
+(concept :page/path :the router.dialog/path :as any)
 "#;
 
 /// A library whose home and `/probe` are `home`, with a label for each of
@@ -39,12 +34,21 @@ fn library(home: &str, labels: &[&str]) -> String {
     format!(
         "{DEFAULTS}\n\
          (assert (id:tonk/space :seed/name! {{:entity probe:{home}}}))\n\
-         (assert (id:probe/route :seed/route! {{:path \"/probe\" :concept probe:{home}}}))\n{}",
+         {}\n{}",
+        page(home),
         labels.collect::<String>()
     )
 }
 
-const ROUTES: &str = "(select (?route :route/path \"/probe\" :route/concept ?concept))";
+/// The page `name` at `/probe`.
+fn page(name: &str) -> String {
+    format!(
+        "(view/html (?space :{name}/page [:p {name:?}]) (?space :name/referent _))\n\
+         (assert (:{name}/page :page/path '[:probe]))"
+    )
+}
+
+const ROUTES: &str = "(select (?page :page/path* '[:probe]))";
 const HOME: &str = "(select (id:tonk/space :name/referent ?entity))";
 
 fn label(name: &str) -> String {
@@ -180,9 +184,11 @@ async fn a_space_has_its_library_whole_and_a_name_of_its_own() {
     }
     let space_id = space_entity(space.key()).unwrap().to_string();
     assert!(!installed.iter().any(|fact| fact.contains(&space_id)));
-    let shell = "(select (?route :route/path \"/\" :route/concept ?concept))";
-    let shell = space.read(shell).await.unwrap();
-    assert!(shell[0].contains(":xyz.tonk.workspace/shell"), "{shell:?}");
+    let shell = space
+        .read("(select (?page :page/path* '[]))")
+        .await
+        .unwrap();
+    assert!(shell[0].contains(":workspace/shell"), "{shell:?}");
     let home = space.read(HOME).await.unwrap();
     assert!(home[0].contains(":xyz.tonk/blank"), "{home:?}");
     // The blank canvas is of the space itself, which dialog says and no library.
@@ -190,9 +196,8 @@ async fn a_space_has_its_library_whole_and_a_name_of_its_own() {
     assert_eq!(blank.await.unwrap().len(), 1);
     let refused = space.read("(select (?blank :tonk/share-blocked {:detail ?detail}))");
     assert_eq!(refused.await.unwrap(), [] as [&str; 0]);
-    for command in ["xyz.tonk.seed/route:", "xyz.tonk.seed/name:"] {
-        assert!(!installed.iter().any(|fact| fact.starts_with(command)));
-    }
+    let command = "xyz.tonk.seed/name:";
+    assert!(!installed.iter().any(|fact| fact.starts_with(command)));
 
     assert!(!space.upgrade(&shipped).await);
     assert!(space.upgrade(&library("home", &[])).await);
@@ -265,7 +270,7 @@ async fn an_upgrade_leaves_what_a_first_install_would() {
     assert_eq!(home, ["(id:tonk/space :name/referent probe:moved)"]);
     let routes = space.read(ROUTES).await.unwrap();
     assert!(
-        routes.len() == 1 && routes[0].contains("probe:moved"),
+        routes.len() == 1 && routes[0].contains(":moved/page"),
         "{routes:?}"
     );
     assert_eq!(space.installs().await, 1);
@@ -307,10 +312,7 @@ async fn an_upgrade_keeps_the_home_and_the_route_a_space_wrote() {
     space
         .write("(assert (id:tonk/space :name/referent app:home))")
         .await;
-    space
-        .write("(assert (id:app/route :route/path \"/probe\" :route/concept app:home))")
-        .await;
-    assert_eq!(space.read(ROUTES).await.unwrap().len(), 2);
+    space.write(&page("own")).await;
     for next in ["home", "moved"] {
         assert!(
             space
@@ -319,15 +321,12 @@ async fn an_upgrade_keeps_the_home_and_the_route_a_space_wrote() {
         );
         let home = space.read(HOME).await.unwrap();
         assert_eq!(home, ["(id:tonk/space :name/referent app:home)"]);
-        let routes = space.read(ROUTES).await.unwrap();
-        assert!(
-            routes.len() == 1 && routes[0].contains("app:home"),
-            "{routes:?}"
-        );
+        let paths = space.read(ROUTES).await.unwrap();
+        assert_eq!(paths.len(), 2, "the space's and the library's: {paths:?}");
+        let session = space.session().await;
+        let opened = crate::router::session::matched_route(&tonk, &session, "/probe").await;
+        assert_eq!(opened.unwrap().to_string(), "own/page:");
     }
-    let session = space.session().await;
-    let route = crate::router::session::matched_route(&tonk, &session, "/probe").await;
-    assert_eq!(route.unwrap().to_string(), "id:app/route");
 }
 
 /// A component is an install of its own beside the space's. Its update takes
@@ -364,11 +363,11 @@ async fn a_component_and_a_library_are_replaced_each_on_its_own() {
 
     let notebook = read_installed_seed_in(&tonk, &session, NOTEBOOK).await;
     let notebook = notebook.unwrap().unwrap();
-    let next = "(concept :route/path :the xyz.tonk.route/path :as text)";
+    let next = "(concept :page/path :the router.dialog/path :as any)";
     let updated = install_seed(&tonk, space.key(), &session, notebook, next.into()).await;
     assert!(updated.unwrap());
     assert_eq!(space.read(titles).await, None);
-    let shell = "(select (?route :route/path \"/\" :route/concept ?concept))";
+    let shell = "(select (?page :page/path* '[]))";
     assert_eq!(space.read(shell).await.unwrap().len(), 1, "core's stays");
 }
 
@@ -408,7 +407,7 @@ async fn the_profiles_library_replaces_the_last_and_keeps_the_rest() {
         .write(
             "(concept :person/name :the xyz.example.person/name :as text)\n\
              (assert (id:ada :person/name \"Ada\"))\n\
-             (assert (id:own/route :route/path \"/own\" :route/concept own:page))",
+             (assert (:own/page :page/path '[:own]))",
         )
         .await;
 
@@ -434,7 +433,7 @@ async fn the_profiles_library_replaces_the_last_and_keeps_the_rest() {
     assert_eq!(profile.installs().await, 1);
     for (written, rows) in [
         ("(select (?person :person/name ?name))", 1),
-        ("(select (?route :route/path \"/own\"))", 1),
+        ("(select (?page :page/path '[:own]))", 1),
         (ROUTES, 1),
     ] {
         assert_eq!(

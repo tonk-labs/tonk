@@ -18,7 +18,7 @@
 //!    nested router; the top page's mount keeps it synced to the location).
 //! 2. Assert the transient `tonk:load` claim routed at `with` → the SW
 //!    stamps the tab's `tonk:site` on that branch (matching the path
-//!    against its `route!` table).
+//!    against its page paths).
 //! 3. Set the iframe `content` to the `tonk:site` display and bring up the
 //!    sealed iframe via [`connect_portal`], passing `with`/`allow` so the
 //!    bridge pins un-routed guest operations and enforces the reach. The

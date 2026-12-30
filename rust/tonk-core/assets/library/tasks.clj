@@ -24,9 +24,7 @@
   (?site :site/repo ?repo :in :session)
   (?site :site/branch ?branch :in :session))
 
-(assert (tonk:tasks/route/console
-          :route/path "/console/tasks"
-          :route/concept :xyz.tonk.tasks/console))
+(assert (:tasks/console :page/path* '[:console :tasks]))
 
 ; Lists the space's invocations, newest first, with where each got to and why a failed one failed.
 (assert (id:task-console :name/referent tonk:element/task-console))

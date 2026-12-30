@@ -25,6 +25,7 @@ pub const ROOT: &str = "tonk-library:///";
 /// The documents a space starts from, in the order they are read. They are
 /// one text: the views draw what the documents before them declare.
 pub const SPACE: &[&str] = &[
+    "router.clj",
     "core.clj",
     "core-elements.clj",
     "issue.clj",
@@ -33,7 +34,12 @@ pub const SPACE: &[&str] = &[
 ];
 
 /// The documents a profile starts from, in the order they are read.
-pub const PROFILE: &[&str] = &["profile.clj", "profile-views.clj", "profile-elements.clj"];
+pub const PROFILE: &[&str] = &[
+    "router.clj",
+    "profile.clj",
+    "profile-views.clj",
+    "profile-elements.clj",
+];
 
 /// Each document and script of the library, by its path relative to [`ROOT`].
 const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));

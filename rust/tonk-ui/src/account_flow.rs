@@ -4349,7 +4349,7 @@ pub(crate) mod tests {
   (?this :e2e/seeded {:path _})
   (?view = [:p {:class "seeded-mark"} "@include ./seeded.txt"]))
 
-(assert (id:tonk:e2e/route/seeded :seed/route! {:path "/seeded" :concept :test.e2e/seeded}))
+(assert (:e2e/seeded :page/path* '[:seeded]))
 "#;
         let base = serve_cross_origin(vec![
             ("/lib/seed.clj", seed.to_owned()),
