@@ -280,7 +280,7 @@ pub(crate) mod tests {
 
         let mut probes = BTreeMap::new();
         let profile_library = assets
-            .get("/library/profile.yaml")
+            .get("/library/profile.clj")
             .and_then(Value::as_str)
             .ok_or_else(|| anyhow!("asset manifest has no profile library digest"))?
             .to_owned();
@@ -688,15 +688,15 @@ pub(crate) mod tests {
     ) -> Result<(GenerationContract, GenerationContract)> {
         let (_, generation_b) = prepare_second_generation(env)?;
         let generation_a_root = env.deployment_root.join("generation-a");
-        let profile_library = generation_a_root.join("library/profile.yaml");
+        let profile_library = generation_a_root.join("library/profile.clj");
         let current = std::fs::read_to_string(&profile_library)
             .with_context(|| format!("read {}", profile_library.display()))?;
-        let marker = "data-spaces-view aria-label=\"spaces\">";
-        // The sentence is reduced from profile.yaml at eff85b2ab^, the last
+        let marker = "[:hub-discover {:data-spaces-view \"\" :collection \"spaces\"}";
+        // The sentence is that of the library at eff85b2ab^, the last
         // revision before that historical empty-state row was removed.
         let historical = current.replacen(
             marker,
-            &format!("{marker}\n          <div class=\"sempty\">no spaces yet</div>"),
+            &format!("{marker}\n[:div {{:class \"sempty\"}} \"no spaces yet\"]"),
             1,
         );
         ensure!(
@@ -1000,7 +1000,7 @@ pub(crate) mod tests {
                     const cache = await caches.open(cacheName);
                     const keys = await cache.keys();
                     const request = keys.find(key =>
-                        new URL(key.url).pathname === "/library/profile.yaml"
+                        new URL(key.url).pathname === "/library/profile.clj"
                     );
                     const response = request ? await cache.match(request) : null;
                     if (!response) {

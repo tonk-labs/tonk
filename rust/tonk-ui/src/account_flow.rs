@@ -4505,33 +4505,22 @@ pub(crate) mod tests {
     /// the dialog and create nothing.
     #[dialog_common::test]
     async fn it_creates_a_space_from_a_seed_link(env: TestEnvironment) -> Result<()> {
-        let seed = concat!(
-            "route!: &route/seeded\n",
-            "  this: id:tonk:e2e/route/seeded\n",
-            "  path: \"/seeded\"\n",
-            "  concept: tonk:e2e/seeded\n",
-            "\n",
-            "concept!: &e2e/seeded\n",
-            "  this: tonk:e2e/seeded\n",
-            "  description: A page defined by a seed.\n",
-            "  with:\n",
-            "    path:\n",
-            "      description: The active path, picked off the site.\n",
-            "      the: xyz.tonk.site/path\n",
-            "      cardinality: :one\n",
-            "      as: text\n",
-            "\n",
-            "view!:\n",
-            "  this: tonk:e2e/seeded\n",
-            "  show:\n",
-            "    ui: !include/text ./seeded.html\n",
-        );
+        let seed = r#"
+; A page defined by a seed.
+(concept :e2e/seeded :the test.e2e/seeded :as {:path text})
+(rule (deduce (?this :e2e/seeded {:path ?path}))
+  (?this :site/path ?path :in :session))
+
+(concept :e2e-seeded-view/ui :the test.e2e.seeded.view/ui :as {:html any})
+(view/html (?this :e2e-seeded-view/ui ?view)
+  (?this :e2e/seeded {:path _})
+  (?view = [:p {:class "seeded-mark"} "@include ./seeded.txt"]))
+
+(assert (id:tonk:e2e/route/seeded :seed/route! {:path "/seeded" :concept :test.e2e/seeded}))
+"#;
         let base = serve_cross_origin(vec![
-            ("/lib/seed.yaml", seed.to_owned()),
-            (
-                "/lib/seeded.html",
-                "<p class=\"seeded-mark\">seeded from another site</p>\n".to_owned(),
-            ),
+            ("/lib/seed.clj", seed.to_owned()),
+            ("/lib/seeded.txt", "seeded from another site".to_owned()),
         ])?;
 
         let driver = driver_with_prf(&env).await?;
@@ -4539,7 +4528,7 @@ pub(crate) mod tests {
         let before = space_keys(&driver).await?;
 
         // A seed that is not there: the dialog says so, nothing is created.
-        let missing = format!("{base}/lib/missing.yaml");
+        let missing = format!("{base}/lib/missing.clj");
         driver
             .goto(env.tonk_web.join(&format!("seed/{missing}"))?.as_str())
             .await?;
@@ -4569,7 +4558,7 @@ pub(crate) mod tests {
         );
 
         // The real seed: the page names where it comes from, and asks.
-        let source = format!("{base}/lib/seed.yaml");
+        let source = format!("{base}/lib/seed.clj");
         driver
             .goto(env.tonk_web.join(&format!("seed/{source}"))?.as_str())
             .await?;
@@ -6542,14 +6531,18 @@ pub(crate) mod tests {
     /// The JSON routes cannot make a replica write real content, and a
     /// replica with nothing to write never presigns — which is what made
     /// every status-code assertion in this file vacuous.
-    async fn post_yaml(driver: &WebDriver, path: &str, body: &str) -> Result<serde_json::Value> {
+    async fn post_notation(
+        driver: &WebDriver,
+        path: &str,
+        body: &str,
+    ) -> Result<serde_json::Value> {
         let result = driver
             .execute_async(
                 r#"
                 const done = arguments[arguments.length - 1];
                 fetch(arguments[0], {
                     method: "POST",
-                    headers: { "content-type": "application/yaml" },
+                    headers: { "content-type": "text/plain" },
                     body: arguments[1],
                 }).then(async response => done({
                     status: response.status,
@@ -6679,86 +6672,28 @@ pub(crate) mod tests {
         Ok(result.json().clone())
     }
 
-    /// Whether `driver`'s replica of `key` can see a bookmark named
-    /// `bookmark` on the content branch.
+    /// Whether `driver`'s replica of `key` holds `text` as the relation `the`
+    /// of anything, on the content branch.
     ///
     /// This is the only honest oracle for revocation. A status code from
     /// the guest's own worker reports what the worker did locally, which
-    /// is decoupled from whether the access service served the upload —
-    /// so only the OTHER party's view distinguishes a revoked invite from
-    /// a working one.
-    async fn owner_sees(driver: &WebDriver, key: &str, bookmark: &str) -> Result<bool> {
-        // The `Name` concept's wire shape, inlined: `tonk_worker::helpers`
-        // is feature-gated off in this build. `this` is the name entity,
-        // derived by prefixing `id:` — the row carries that, never the
-        // bare name string, so the match is on `id:<bookmark>`.
-        let query = serde_json::json!({
-            "terms": {
-                "this": { "?": { "name": "this", "type": { "primitive": { "bits": 64 } } } },
-                "entity": { "?": { "name": "entity", "type": { "primitive": { "bits": 64 } } } }
-            },
-            "predicate": {
-                "with": {
-                    "entity": {
-                        "the": "db.name/referent",
-                        "cardinality": "one",
-                        "as": "Entity"
-                    }
-                }
-            }
-        });
-        let response = post_json(
-            driver,
-            &format!("/api/repository/{key}/branch/main/query"),
-            query,
-        )
-        .await?;
-        let wanted = format!("id:{bookmark}");
-        let rows = response["body"].as_array().cloned().unwrap_or_default();
-        Ok(rows.iter().any(|row| {
-            row["fields"]["this"].as_str() == Some(wanted.as_str())
-                || row["this"].as_str() == Some(wanted.as_str())
-        }))
-    }
-
-    /// Whether the owner's branch holds `description` on the attribute
-    /// declared over the relation `the`.
-    async fn owner_sees_description(
-        driver: &WebDriver,
-        key: &str,
-        the: &str,
-        description: &str,
-    ) -> Result<bool> {
+    /// is decoupled from whether the access service served the upload, so
+    /// only the OTHER party's view distinguishes a revoked invite from a
+    /// working one.
+    async fn owner_reads(driver: &WebDriver, key: &str, the: &str, text: &str) -> Result<bool> {
         let query = serde_json::json!({
             "terms": {
                 "this": { "?": { "name": "this" } },
-                "id": { "?": { "name": "id" } },
-                "description": { "?": { "name": "description" } }
+                "text": { "?": { "name": "text" } }
             },
             "predicate": {
-                "with": {
-                    "id": { "the": "db.attribute/id", "as": "text:" },
-                    "description": { "the": "db.meta/description", "as": "text:" }
-                }
+                "with": { "text": { "the": the, "as": "Text", "cardinality": "one" } }
             }
         });
-        let response = post_json(
-            driver,
-            &format!("/api/repository/{key}/branch/main/query"),
-            query,
-        )
-        .await?;
+        let path = format!("/api/repository/{key}/branch/main/query");
+        let response = post_json(driver, &path, query).await?;
         let rows = response["body"].as_array().cloned().unwrap_or_default();
-        let field = |row: &serde_json::Value, name: &str| {
-            row["fields"][name]
-                .as_str()
-                .or_else(|| row[name].as_str())
-                .map(str::to_owned)
-        };
-        Ok(rows.iter().any(|row| {
-            field(row, "id").as_deref() == Some(the)
-                && field(row, "description").as_deref() == Some(description)
-        }))
+        Ok(rows.iter().any(|row| row["fields"]["text"] == text))
     }
 
     fn successful_body<'a>(
@@ -8066,7 +8001,7 @@ pub(crate) mod tests {
                 .get("account")
                 .is_none_or(serde_json::Value::is_null)
         );
-        let document = "attribute!: &agent-built\n  description: Built after browser shutdown\n  the: test.agent/built\n  as: text\n  cardinality: :one\n";
+        let document = "(concept :agent/built :the test.agent/built :as text)\n(assert (id:agent-built :agent/built \"Built after browser shutdown\"))\n";
         let built = run_cli(
             &env,
             &profile,
@@ -8163,15 +8098,15 @@ pub(crate) mod tests {
         // reference holds only the leaves its own reads and writes
         // touched; a write into any other leaf needs the remote, which
         // has just refused this bearer. So the retained work rewrites the
-        // declaration this replica made while it was still connected: the
-        // leaf holding `&agent-built` is one this replica minted, and a
+        // note this replica made while it was still connected: the
+        // leaf holding `id:agent-built` is one this replica minted, and a
         // `last` write there supersedes the earlier description without
         // leaving the local archive. A declaration of a fresh attribute
         // would land wherever its hash falls, and whether that leaf is
         // held is a matter of the space's size, not of the bearer.
         let retained = run_cli(&env, &profile, &[
             "--space".into(), "ordinary-agent".into(), "eval".into(), "-c".into(),
-            "attribute!: &agent-built\n  description: Retained offline work\n  the: test.agent/built\n  as: text\n  cardinality: :one\n".into(),
+            "(concept :agent/built :the test.agent/built :as text)\n(assert (id:agent-built :agent/built \"Retained offline work\"))\n".into(),
             "--no-sync".into(),
         ]).await?;
         assert!(retained.status.success(), "{}", retained.stderr);
@@ -8347,10 +8282,19 @@ pub(crate) mod tests {
                 .get("account")
                 .is_none_or(serde_json::Value::is_null)
         );
-        let schema = "attribute!: &agent-title\n  description: Agent note title\n  the: test.agent/title\n  as: text\n  cardinality: :one\nconcept!: &agent-note\n  description: Agent authored note\n  with:\n    title: agent-title\nattribute!: &agent-html\n  description: Agent page body\n  the: \"text/html\"\n  as: text\n  cardinality: :many\nconcept!: &agent-page\n  description: Agent authored page\n  with:\n    body: agent-html\n";
+        let schema = r#"
+(concept :agent-note/title :the test.agent/title :as text)
+(concept :agent/note :the test.agent/note :as {:title text})
+(rule (deduce (?this :agent/note {:title ?title}))
+  (?this :agent-note/title ?title))
+(concept :agent-note-view/ui :the test.agent.note.view/ui :as {:html any})
+(view/html (?this :agent-note-view/ui ?view)
+  (?this :agent/note {:title ?title})
+  (?view = [:h1 ?title]))
+"#;
         for document in [
             schema,
-            "agent-note!: &agent-note-one\n  title: Built with scoped authority\nagent-page!: &agent-page-one\n  body: '<h1>Scoped browser build</h1>'\n",
+            "(assert (id:agent-note-one :agent-note/title \"Built with scoped authority\"))\n",
         ] {
             let built = run_cli(
                 &env,
@@ -8874,11 +8818,9 @@ pub(crate) mod tests {
             .context("space new omitted its DID")?
             .to_owned();
         let key = subject.clone();
-        let marker = r#"attribute!: &local-space-link-proof
-  the:         xyz.tonk.e2e/local-space-link-proof
-  as:          text
-  cardinality: :one
-  description: local space link e2e marker
+        let marker = r#"
+(concept :e2e/proof :the test.e2e/proof :as text)
+(assert (id:local-space-link-proof :e2e/proof "linked from the terminal"))
 "#;
         let wrote = run_cli(
             &env,
@@ -9173,7 +9115,7 @@ pub(crate) mod tests {
         .await?;
         successful_body("pull linked local space", &pulled);
         anyhow::ensure!(
-            owner_sees(&driver, &key, "local-space-link-proof").await?,
+            owner_reads(&driver, &key, "test.e2e/proof", "linked from the terminal").await?,
             "the browser account did not receive the original local fact"
         );
 
@@ -10398,22 +10340,20 @@ pub(crate) mod tests {
         // invite was revoked. The guest in those versions never wrote
         // anything at all, so the write path this test exists to check was
         // never exercised.
-        let marker = "xyz.tonk.e2e/revocation";
-        let after_description = "written after revocation";
-        let declare = |description: &str| {
+        let marker = "test.e2e/revocation";
+        let before = "written before revocation";
+        let after = "written after revocation";
+        let written = |text: &str| {
             format!(
-                r#"attribute!: &before-revocation
-  the:         {marker}
-  as:          text
-  description: {description}
-"#
+                "(concept :e2e/revocation :the {marker} :as text)\n\
+                 (assert (id:before-revocation :e2e/revocation \"{text}\"))\n"
             )
         };
 
-        let wrote = post_yaml(
+        let wrote = post_notation(
             &guest,
             &format!("/api/repository/{key}/branch/main/evaluate"),
-            &declare("revocation e2e marker"),
+            &written(before),
         )
         .await?;
         assert_eq!(
@@ -10439,8 +10379,7 @@ pub(crate) mod tests {
             )
             .await?,
         );
-        let owner_sees_before = owner_sees(&owner, &key, "before-revocation").await?
-            && owner_sees_description(&owner, &key, marker, "revocation e2e marker").await?;
+        let owner_sees_before = owner_reads(&owner, &key, marker, before).await?;
         assert!(
             owner_sees_before,
             "the guest's pre-revocation write must reach the owner, or the \
@@ -10482,18 +10421,17 @@ pub(crate) mod tests {
         // only the owner's view distinguishes a revoked invite from a
         // working one.
         //
-        // The write rewrites the declaration the guest made while
+        // The write replaces the text the guest wrote while
         // connected. A replica that pulled by reference holds only the
         // leaves its own reads and writes touched, and a commit reads the
-        // leaf its write lands in: a fresh declaration lands wherever its
-        // hash falls, and when that leaf is not held the commit needs the
-        // remote that has just refused this bearer. The description is
-        // not part of the attribute's identity, so the rewrite stays in
-        // the leaf this replica minted.
-        let wrote_after = post_yaml(
+        // leaf its write lands in: a fresh fact lands wherever its hash
+        // falls, and when that leaf is not held the commit needs the
+        // remote that has just refused this bearer. The same thing's same
+        // relation stays in the leaf this replica minted.
+        let wrote_after = post_notation(
             &guest,
             &format!("/api/repository/{key}/branch/main/evaluate"),
-            &declare(after_description),
+            &written(after),
         )
         .await?;
         assert_eq!(
@@ -10520,7 +10458,7 @@ pub(crate) mod tests {
             )
             .await?;
             assert!(
-                !owner_sees_description(&owner, &key, marker, after_description).await?,
+                !owner_reads(&owner, &key, marker, after).await?,
                 "a revoked invite still reached storage: the owner can see \
                  the guest's post-revocation write"
             );
