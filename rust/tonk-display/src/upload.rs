@@ -6,7 +6,9 @@
 //! reflected `data-state` attribute. Bytes are ingested through the worker
 //! `POST …/blob` route (relayed by the guest's `window.fetch`), and a
 //! successful upload dispatches a bubbling `tonk-upload` CustomEvent carrying
-//! the resulting `blob:<hash>`.
+//! the address of what it stored as the text `.detail.blob`. A page reads no entity
+//! off an event, so its command takes that text, and a rule finds the asset
+//! by its `:asset/address`.
 
 use std::cell::RefCell;
 use std::rc::Rc;

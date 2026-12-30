@@ -720,6 +720,9 @@
 ; Human-readable file name
 (concept :asset/name :the tonk.dialog.asset/name :as text)
 
+; The asset's own address as text. An upload's event says it as `.detail.blob`: a rule finds by it the asset that was uploaded, since a page reads no entity off an event.
+(concept :asset/address :the tonk.dialog.asset/address :as text)
+
 ; A content-addressed asset (image, file, media) with its media type and name
 (concept :tonk/asset :the xyz.tonk/asset :as {:media-type text :name text})
 (rule (deduce (?this :tonk/asset {:media-type ?media-type :name ?name}))
