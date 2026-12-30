@@ -11,4 +11,5 @@ Fresh browser profile, made-up spaces, not signed in. 30 December, 1280 × 900 a
 | [note.png](note.png) | A note typed in from two tabs, after a reload. |
 | [notebooks.png](notebooks.png) | The list of notebooks. |
 | [notebook-cell.png](notebook-cell.png) | A notebook with a query typed into a new cell, after a reload. |
-| [inspector.png](inspector.png) | Broken: the inspector of a space says "Model not found". |
+| [inspector.png](inspector.png) | The inspector of a space with a query and its answer. |
+| [inspector-refused.png](inspector-refused.png) | The same with a misspelled relation: the mark in the text, and the reason under it. |
