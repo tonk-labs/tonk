@@ -573,7 +573,7 @@ async fn shift_space_and_a_500ms_hold_dispatch_pause_without_toggling_collapse()
 
     assert_eq!(calls.borrow().len(), 2);
     assert!(calls.borrow().iter().all(|request| {
-        request.contains("xyz.tonk.pause-sync/space") && request.contains("did:key:zPauseSpace")
+        request.contains(":tonk/pause-sync") && request.contains("did:key:zPauseSpace")
     }));
     assert!(!wrapper.class_list().contains("collapsed"));
 

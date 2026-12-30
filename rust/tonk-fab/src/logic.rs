@@ -2356,6 +2356,19 @@ mod commands {
         }
     }
 
+    /// The worker refuses a claim that sets a field its concept has not.
+    #[test]
+    fn what_the_bar_saves_of_itself_declares_the_fields_it_sets() {
+        for claim in [dock_claim_json(Dock::TopLeft), collapsed_claim_json(true)] {
+            let application = &claim["claims"][0]["application"];
+            let declared = &application["predicate"]["concept"]["with"];
+            let set = application["parameters"].as_object().expect("it sets some");
+            for field in set.keys().filter(|field| *field != "this") {
+                assert!(declared[field].is_object(), "`{field}` is declared");
+            }
+        }
+    }
+
     #[test]
     fn a_blank_name_renames_nothing() {
         let refused = "`:tonk/rename-repository` needs its `:name`, text";

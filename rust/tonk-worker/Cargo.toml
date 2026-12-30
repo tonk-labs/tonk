@@ -154,7 +154,6 @@ getrandom_0_3 = { workspace = true }
 axum = { workspace = true, features = ["tokio", "http1"] }
 
 [dev-dependencies]
-tonk-template = { workspace = true }
 anyhow = { workspace = true }
 dialog-common = { workspace = true, features = ["helpers"] }
 dialog-notation = { workspace = true }

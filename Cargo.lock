@@ -5445,6 +5445,7 @@ dependencies = [
  "dialog-corpus",
  "dialog-notation",
  "tokio",
+ "tonk-router",
  "url",
  "wasm-bindgen-test",
  "web-time",

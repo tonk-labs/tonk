@@ -1,34 +1,168 @@
-//! The standard library lowers cleanly.
+//! The library says to a person what it has always said to one.
 //!
-//! The service worker seeds `tonk-core/assets/library/core.yaml` into
-//! every new repository by fetching the served asset and running it
-//! through the evaluate pipeline (`parse → analyze → commit`). This
-//! test runs the same `parse → analyze_local → lower` front half
-//! against the source document, so a document that would fail the
-//! seed at runtime — a parse error, an unresolved `&anchor`, a bad
-//! concept declaration, a rule that won't lift — fails here instead.
-//!
-//! Native-only (there is no filesystem on wasm, and it needs no
-//! running system). The document is embedded with `include_str!`
-//! rather than read with `std::fs` at runtime: CI runs the suite from
-//! a `cargo nextest archive`, which bundles the compiled test binaries
-//! but not arbitrary runtime data files, so a runtime read of a
-//! sibling crate's asset fails in the sandbox. Embedding makes the
-//! library a build input of this *native* test binary only (it travels
-//! inside the archive) — the `#[cfg(not(wasm32))]` gate keeps it out
-//! of the wasm bundle, so editing the library still never forces a
-//! wasm rebuild.
+//! What each document reads as is tested where a document is run
+//! (`tonk-document`). Here the views are read as the markup they draw, beside
+//! the style sheets and the methods of the elements they stand on, and each
+//! test names what of it a page is held to.
 
-#![cfg(not(target_arch = "wasm32"))]
+use std::fmt::Write as _;
+use std::sync::LazyLock;
 
-/// The served standard library, embedded at compile time. Path is
-/// relative to this source file.
-const STANDARD_LIBRARY: &str = include_str!("../../tonk-core/assets/library/core.yaml");
+use dialog_corpus::Value;
+use dialog_notation::{Syntax, parse_document};
 
-/// The lean profile library — seeded onto the profile meta branch,
-/// backs the Hub (the `space` directory view + the `space/create`
-/// command and its form).
-const PROFILE_LIBRARY: &str = include_str!("../../tonk-core/assets/library/profile.yaml");
+/// What a space starts from, as [`shown`] writes it.
+static SPACE: LazyLock<String> = LazyLock::new(|| {
+    let mut out = shown(tonk_library::SPACE, &["core/", "tasks/"]);
+    out.push_str(include_str!("../../tonk-core/assets/library/views.css"));
+    out
+});
+
+/// What a profile starts from, as [`shown`] writes it: the hub.
+static PROFILE: LazyLock<String> = LazyLock::new(|| {
+    let mut out = shown(tonk_library::PROFILE, &["profile/"]);
+    out.push_str(include_str!(
+        "../../tonk-core/assets/library/profile-views.css"
+    ));
+    out
+});
+
+/// The library's file at `path`.
+fn file(path: &str) -> &'static str {
+    let mut files = tonk_library::files();
+    let found = files.find(|(known, _)| *known == path);
+    found.unwrap_or_else(|| panic!("the library has {path}")).1
+}
+
+/// `documents` as written, then each view they have under `view <relation>`
+/// as the markup it draws, then every file under `scripts` under
+/// `file <path>`.
+fn shown(documents: &[&str], scripts: &[&str]) -> String {
+    let mut out = String::new();
+    for path in documents {
+        let text = file(path);
+        out.push_str(text);
+        for form in parse_document(text).trees {
+            let Syntax::Application(operator, operand) = &form else {
+                continue;
+            };
+            if !matches!(&**operator, Syntax::Reference(name) if name == "view/html") {
+                continue;
+            }
+            let head = operand.items.first().map(ToString::to_string);
+            let _ = write!(out, "\nview {}\n", head.unwrap_or_default());
+            for premise in &operand.items[1..] {
+                if let Some(body) = drawn_by(premise) {
+                    markup(body, &mut out);
+                }
+            }
+            out.push_str("\nend view\n");
+        }
+    }
+    let files = tonk_library::files();
+    for (path, text) in files.filter(|(path, _)| scripts.iter().any(|at| path.starts_with(at))) {
+        let _ = write!(out, "\nfile {path}\n{text}");
+    }
+    out
+}
+
+/// The markup of `(?view = [:div …])`.
+fn drawn_by(premise: &Syntax) -> Option<&Syntax> {
+    let Syntax::Application(_, operand) = premise else {
+        return None;
+    };
+    let mut items = operand.items.iter();
+    items.find(|item| matches!(item, Syntax::Tuple(_)))
+}
+
+/// `node` as HTML, a variable `?name` as `{name}`. An attribute that is a
+/// variable alone is not quoted, one that is empty or `true` is its name.
+fn markup(node: &Syntax, out: &mut String) {
+    match node {
+        Syntax::Constant(Value::String(text)) => out.push_str(text),
+        Syntax::Variable(name) => {
+            let _ = write!(out, "{{{name}}}");
+        }
+        Syntax::Tuple(items) => {
+            let Some((tag, rest)) = items.split_first() else {
+                return;
+            };
+            let Some(tag) = tag.as_label() else {
+                return items.iter().for_each(|item| markup(item, out));
+            };
+            let _ = write!(out, "<{tag}");
+            let rest = match rest.split_first() {
+                Some((Syntax::Map(attributes), rest)) => {
+                    for (name, value) in attributes {
+                        attribute(name, value, out);
+                    }
+                    rest
+                }
+                _ => rest,
+            };
+            out.push('>');
+            rest.iter().for_each(|child| markup(child, out));
+            if !["br", "hr", "img", "input", "link", "meta"].contains(&tag) {
+                let _ = write!(out, "</{tag}>");
+            }
+        }
+        Syntax::Application(operator, operand) if matches!(&**operator, Syntax::Reference(name) if ["option", "distinct", "..."].contains(&&**name)) =>
+        {
+            operand.items.iter().for_each(|item| markup(item, out));
+        }
+        other => {
+            let _ = write!(out, "{other}");
+        }
+    }
+}
+
+fn attribute(name: &Syntax, value: &Syntax, out: &mut String) {
+    let _ = match name.as_label() {
+        Some(name) => write!(out, " {name}"),
+        None => write!(out, " {name}"),
+    };
+    let mut said = String::new();
+    markup(value, &mut said);
+    let _ = match value {
+        Syntax::Constant(Value::Boolean(true)) => return,
+        _ if said.is_empty() => return,
+        _ if said.starts_with(['{', '('])
+            && said.matches('{').count() == 1
+            && said.ends_with(['}', ')']) =>
+        {
+            write!(out, "={said}")
+        }
+        _ => write!(out, "=\"{said}\""),
+    };
+}
+
+/// What `text` has between `from` and `to`.
+fn between<'a>(text: &'a str, from: &str, to: &str) -> &'a str {
+    let rest = text.split_once(from);
+    let (_, rest) = rest.unwrap_or_else(|| panic!("the library has `{from}`"));
+    rest.split(to).next().unwrap_or(rest)
+}
+
+/// The view that answers `relation`, as markup.
+fn view<'a>(library: &'a str, relation: &str) -> &'a str {
+    let head = library.lines().find(|line| {
+        line.starts_with("view ") && line.split([' ', ')']).any(|part| part == relation)
+    });
+    let head = head.unwrap_or_else(|| panic!("a view answers `{relation}`"));
+    between(library, head, "\nend view")
+}
+
+/// Every method of the element `tag`, one after another.
+fn element(library: &str, tag: &str) -> String {
+    let at = format!("/{tag}/");
+    let files = library.split("\nfile ").skip(1);
+    files
+        .filter(|text| text.lines().next().unwrap_or("").contains(&at))
+        .collect()
+}
+
+/// The page the views are drawn in.
+const PAGE: &str = include_str!("../../tonk-ui/index.html");
 const GOOEY_LOOK: &str = include_str!("../../tonk-core/assets/library/gooey/tonk-look.css");
 const GOOEY_HUB: &str = include_str!("../../tonk-core/assets/library/gooey/in-browser/hub.css");
 /// gooey's line under a space, vendored beside the hub, and in-agent's line
@@ -43,105 +177,12 @@ const TASK_PAGES_CSS: &str =
 const TASK_FORMS_CSS: &str =
     include_str!("../../tonk-core/assets/library/gooey/in-browser/fabb-forms.css");
 
-/// The component libraries. Each is seeded the same way and lowers the
-/// same way, so each belongs in the lowering gate — until now only
-/// `core.yaml` and `profile.yaml` were covered, which meant a broken
-/// `table.yaml` reached the seed before anything complained.
-const TABLE_LIBRARY: &str = include_str!("../../tonk-core/assets/library/table.yaml");
-const NOTEBOOK_LIBRARY: &str = include_str!("../../tonk-core/assets/library/notebook.yaml");
-const PROSE_LIBRARY: &str = include_str!("../../tonk-core/assets/library/prose-editor.yaml");
-const CODE_EDITOR_LIBRARY: &str = include_str!("../../tonk-core/assets/library/code-editor.yaml");
-const ISSUE_LIBRARY: &str = include_str!("../../tonk-core/assets/library/issue.yaml");
-const META_LIBRARY: &str = include_str!("../../tonk-core/assets/library/meta.yaml");
-const TREE_INSPECTOR_LIBRARY: &str =
-    include_str!("../../tonk-core/assets/library/tree-inspector.yaml");
-const VERSION_CONTROL_LIBRARY: &str =
-    include_str!("../../tonk-core/assets/library/version-control.yaml");
-const TASKS_LIBRARY: &str = include_str!("../../tonk-core/assets/library/tasks.yaml");
-
-/// Lower a library document the same way the seed does, asserting it
-/// parses, analyzes with no running system, and lowers to claims. Like
-/// the seed, it is parsed where the library lives and what it
-/// `!include`s is inlined from the bundled copies first.
-async fn assert_library_lowers(label: &str, file: &str, document: &str) {
-    let parsed = tonk_notation::parse_at(tonk_library::location(file), document);
-    let mut syntax = parsed
-        .syntax
-        .unwrap_or_else(|| panic!("{label} must parse with no diagnostics"));
-    let unexpanded = tonk_notation::expand(&mut syntax, &tonk_library::Bundled).await;
-    assert!(
-        unexpanded.is_empty(),
-        "{label} must include only files beside it: {unexpanded:#?}"
-    );
-    let tree = tonk_analyzer::analyzer::analyze_local(&syntax)
-        .unwrap_or_else(|e| panic!("{label} must analyze with no running system: {e:#?}"));
-
-    // Both halves of the seed must lower without error: the concept
-    // claims and the `rule!:` installs. A failure in either is a
-    // document that would break the seed.
-    let request = tree
-        .analysis
-        .lower_to_claims()
-        .unwrap_or_else(|e| panic!("{label} must lower to claims: {e:#?}"));
-    let _rules = tree.analysis.rule_installs();
-
-    assert!(
-        !request.claims.is_empty(),
-        "{label} should lower to at least one claim",
-    );
-}
-
-/// The policy a field's declaration reads under: its `select`, or the
-/// one its `cardinality` implies in the older spelling (`many` is
-/// `all`, `one` and an unsaid cardinality are `last`). A built-in
-/// serializes only a `select` that says more than the default, so a
-/// query written in either spelling compares by policy.
-fn policy_of(spec: &serde_json::Value) -> &str {
-    if let Some(select) = spec.get("select").and_then(serde_json::Value::as_str) {
-        return select;
-    }
-    match spec.get("cardinality").and_then(serde_json::Value::as_str) {
-        Some("many") => "all",
-        _ => "last",
-    }
-}
-
 fn css_rule<'a>(document: &'a str, selector: &str) -> &'a str {
     document
         .split(selector)
         .nth(1)
         .and_then(|css| css.split('}').next())
         .unwrap_or_else(|| panic!("profile library must contain the `{selector}` rule"))
-}
-
-#[dialog_common::test]
-async fn it_lowers_the_standard_library() {
-    assert_library_lowers(
-        "standard library (core.yaml)",
-        "core.yaml",
-        STANDARD_LIBRARY,
-    )
-    .await;
-}
-
-/// The meta library describes a real shape, not an aspirational one.
-///
-/// It is documentation that has to stay true: every attribute it names
-/// is one the worker actually writes to a `meta` branch, so lowering it
-/// is what keeps the description from drifting from the rows.
-#[dialog_common::test]
-async fn it_lowers_the_meta_library() {
-    assert_library_lowers("meta library (meta.yaml)", "meta.yaml", META_LIBRARY).await;
-}
-
-#[dialog_common::test]
-async fn it_lowers_the_profile_library() {
-    assert_library_lowers(
-        "profile library (profile.yaml)",
-        "profile.yaml",
-        PROFILE_LIBRARY,
-    )
-    .await;
 }
 
 /// The switcher row binds the handle a command can actually act on.
@@ -153,7 +194,7 @@ async fn it_lowers_the_profile_library() {
 /// which field the button carries, not merely that it carries one.
 #[dialog_common::test]
 fn it_switches_profiles_by_handle_not_by_label() {
-    let row = PROFILE_LIBRARY
+    let row = PROFILE
         .split("data-handle=")
         .nth(1)
         .expect("the switcher row must bind a handle");
@@ -163,7 +204,7 @@ fn it_switches_profiles_by_handle_not_by_label() {
         "the handle must come from the durable roster name, not the overlay label",
     );
     assert!(
-        PROFILE_LIBRARY.contains("on:switch-profile=tonk:switch-profile"),
+        PROFILE.contains(":tonk/switch-profile!"),
         "the row must dispatch the switch command",
     );
 }
@@ -185,10 +226,10 @@ fn it_offers_to_link_an_account_when_none_is() {
     // pane renders the same fact through the `editable` facet, which is
     // a field to type in rather than a cell to click, and offering to
     // link an account there would be a second, worse door.
-    let mounts: Vec<&str> = PROFILE_LIBRARY
+    let mounts: Vec<&str> = PROFILE
         .match_indices("<span data-account-label>")
         .map(|(at, _)| {
-            let rest = &PROFILE_LIBRARY[at..];
+            let rest = &PROFILE[at..];
             rest.split("</tonk-display>").next().unwrap_or(rest)
         })
         .collect();
@@ -232,9 +273,9 @@ fn it_keeps_the_handles_the_suite_drives_the_hub_by() {
         let attribute = format!("{handle} ");
         let attribute_last = format!("{handle}>");
         assert!(
-            PROFILE_LIBRARY.contains(&attribute)
-                || PROFILE_LIBRARY.contains(&attribute_last)
-                || PROFILE_LIBRARY.contains(&format!("{handle}\n")),
+            PROFILE.contains(&attribute)
+                || PROFILE.contains(&attribute_last)
+                || PROFILE.contains(&format!("{handle}\n")),
             "`{handle}` is how the suite finds this control; without it the \
              test times out rather than saying what moved",
         );
@@ -248,13 +289,9 @@ fn it_keeps_the_handles_the_suite_drives_the_hub_by() {
 /// panel would strand a new browser with nothing to click.
 #[dialog_common::test]
 fn it_raises_the_signup_from_an_unlinked_account_cell() {
-    let panel = PROFILE_LIBRARY
-        .split("element!: &account-settings")
-        .nth(1)
-        .and_then(|rest| rest.split("\nview!:").next())
-        .expect("the account-settings definition");
+    let panel = element(&PROFILE, "account-settings");
     assert!(
-        panel.contains("    unlinked: |"),
+        panel.contains("unlinked.js\n"),
         "the panel must be able to tell whether an account is linked",
     );
     assert!(
@@ -262,16 +299,14 @@ fn it_raises_the_signup_from_an_unlinked_account_cell() {
         "and raise the ceremony in place when none is",
     );
     assert!(
-        PROFILE_LIBRARY.contains(
-            "    directory: |\n      <span data-account-name data-of={this}>{name}</span>"
-        ),
+        PROFILE.contains("<span data-account-name data-of={this}>{name}</span>"),
         "the account name needs a directory facet, or the bar's label is the display's default notation",
     );
     // What the marker renders, and that it renders nothing for a profile
     // with no link row, is answered by rendering it (`tonk_display::view`);
     // here only the model the bar reads is pinned down.
     assert!(
-        PROFILE_LIBRARY.contains("concept!: &account/link\n  this: state:account-link"),
+        PROFILE.contains("(concept :account/link :the xyz.tonk.account/link"),
         "linked is device state the worker publishes, not a fact read off the branch",
     );
 }
@@ -280,26 +315,26 @@ fn it_raises_the_signup_from_an_unlinked_account_cell() {
 ///
 /// Roving focus, Escape and focus restoration are DOM work with no fact
 /// behind them, which is why they stayed in the element while the bar's
-/// contents became views. An `element!:` is where that kind of
+/// contents became views. An element's methods are where that kind of
 /// behaviour goes instead.
 ///
 /// The concept is repeated in this library on purpose: the hub is
 /// sealed to the profile meta branch and resolves a definition by
-/// querying THIS branch, so one that lives only in core.yaml cannot be
+/// querying THIS branch, so one that lives only in core.clj cannot be
 /// reached. This asserts the copy is here, because without it the tag
 /// renders inert and the menu silently stops responding to keys.
 #[dialog_common::test]
 fn it_carries_the_row_task_element_on_the_branch_that_renders_it() {
     assert!(
-        PROFILE_LIBRARY.contains("concept!: &element"),
-        "the element concept must be seeded on the profile branch, not only in core.yaml",
+        PROFILE.contains("(concept :element/method "),
+        "the element concept must be seeded on the profile branch, not only in core.clj",
     );
     assert!(
-        PROFILE_LIBRARY.contains("element!: &hub-row-task"),
+        PROFILE.contains(":name/referent tonk:element/hub-row-task"),
         "the row task's behaviour must be defined as branch data",
     );
     assert!(
-        PROFILE_LIBRARY.contains("<hub-row-task"),
+        PROFILE.contains("<hub-row-task"),
         "the space row must render the task",
     );
 }
@@ -311,20 +346,15 @@ fn it_carries_the_row_task_element_on_the_branch_that_renders_it() {
 /// next.
 #[dialog_common::test]
 fn it_names_the_menu_methods_open_and_close() {
-    let menu = PROFILE_LIBRARY
-        .split("element!: &hub-menu")
-        .nth(1)
-        .map(|rest| rest.split("\nelement!:").next().unwrap_or(rest))
-        .and_then(|rest| rest.split("\nview!:").next())
-        .expect("the hub-menu definition");
-    assert!(menu.contains("    open: |"), "the menu opens with `open`");
-    assert!(menu.contains("    close: |"), "and closes with `close`");
+    let menu = element(&PROFILE, "hub-menu");
+    assert!(menu.contains("/open.js\n"), "the menu opens with `open`");
+    assert!(menu.contains("/close.js\n"), "and closes with `close`");
     assert!(
         menu.contains("event.target?.closest?.('tonk-dialog')?.open"),
         "an open nested modal must own Escape before its menu ancestor",
     );
     assert!(
-        !menu.contains("    show: |") && !menu.contains("    hide: |"),
+        !menu.contains("/show.js\n") && !menu.contains("/hide.js\n"),
         "`show` belongs to views; the menu must not borrow it",
     );
 }
@@ -339,11 +369,11 @@ fn it_names_the_menu_methods_open_and_close() {
 #[dialog_common::test]
 fn it_renders_the_account_bar_from_facts() {
     assert!(
-        PROFILE_LIBRARY.contains(r#"model="tonk:account/name""#),
+        PROFILE.contains(r#"model=":xyz.tonk.account/name""#),
         "the account bar must render `tonk:account/name` as a display, not paint it",
     );
     assert!(
-        PROFILE_LIBRARY.contains("xyz.tonk.ceremony/state"),
+        PROFILE.contains("xyz.tonk.ceremony/state"),
         "ceremony progress must be a fact the bar can read, not element state",
     );
 }
@@ -352,9 +382,11 @@ fn it_renders_the_account_bar_from_facts() {
 /// switching or profile creation in settings.
 #[dialog_common::test]
 fn it_retains_the_profile_command_without_a_settings_switcher() {
-    assert!(PROFILE_LIBRARY.contains("xyz.tonk.command.add-profile/time"));
-    assert!(!PROFILE_LIBRARY.contains("on:add-profile=tonk:add-profile"));
-    assert!(!PROFILE_LIBRARY.contains("class=\"settings-panel switch-panel\""));
+    assert!(
+        PROFILE.contains("(concept :tonk/add-profile :the xyz.tonk/add-profile :as {:time float})")
+    );
+    assert!(!PROFILE.contains(":onclick {:assert (:account/add!"));
+    assert!(!PROFILE.contains("class=\"settings-panel switch-panel\""));
 }
 
 /// The overlay fields the switcher renders are declared as its concept's
@@ -368,7 +400,7 @@ fn it_declares_every_field_the_switcher_renders() {
         "xyz.tonk.roster/active",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(attribute),
+            PROFILE.contains(attribute),
             "the switcher concept must declare `{attribute}`",
         );
     }
@@ -376,11 +408,7 @@ fn it_declares_every_field_the_switcher_renders() {
 
 #[dialog_common::test]
 fn it_titles_a_downloading_space_from_the_directory_name() {
-    let downloading = PROFILE_LIBRARY
-        .split("    downloading: |\n")
-        .nth(1)
-        .and_then(|tail| tail.split("\n\n# ===").next())
-        .expect("profile library downloading view");
+    let downloading = view(&PROFILE, ":space-view/downloading");
 
     assert!(
         downloading.contains(r#"<tab-title text="{name} — Tonk"></tab-title>"#),
@@ -416,22 +444,19 @@ const FORM_CONTROL_PREFIX: &str = "dom.event.current-target.elements.";
 /// "open this space" over a repository that loaded.
 #[dialog_common::test]
 fn it_declares_the_repository_concept_the_space_chrome_resolves() {
-    let chrome = "<tonk-display with=\"{space-branch}@{space-repo}\" entity={space-repo} model=tonk:repository view=title>";
+    let chrome = "<tonk-display with=\"{space-branch}@{space-repo}\" entity={space-repo} model=\":xyz.tonk/repository\" view=\"title\">";
     assert!(
-        PROFILE_LIBRARY.contains(chrome),
+        PROFILE.contains(chrome),
         "the space chrome decides a space is here by resolving `tonk:repository`"
     );
-    let declared = PROFILE_LIBRARY.split("\nconcept!:").any(|concept| {
-        let head = concept.split("\nview!:").next().unwrap_or_default();
-        head.contains("\n  this: tonk:repository\n") && head.contains("the: xyz.tonk.repo/name")
-    });
+    let declared = PROFILE.contains("(concept :repo/name :the xyz.tonk.repo/name");
     assert!(
         declared,
         "the profile library must declare `tonk:repository` over `xyz.tonk.repo/name`, \
          or its own repository reads as a space that has not arrived"
     );
     assert!(
-        PROFILE_LIBRARY.contains("view!:\n  this: tonk:repository\n  show:\n    title: |"),
+        !view(&PROFILE, ":repository-view/title").is_empty(),
         "the chrome asks for the `title` view; without it the display reports `no-view`"
     );
 }
@@ -476,18 +501,18 @@ fn kebab_to_camel(segment: &str) -> String {
 
 #[dialog_common::test]
 fn it_reads_form_controls_at_properties_they_have() {
-    assert_form_reads_resolve("standard library (core.yaml)", STANDARD_LIBRARY);
-    assert_form_reads_resolve("profile library (profile.yaml)", PROFILE_LIBRARY);
+    assert_form_reads_resolve("the space's library", &SPACE);
+    assert_form_reads_resolve("the profile's library", &PROFILE);
 }
 
 #[dialog_common::test]
 fn it_leaves_network_bearing_space_bindings_unquoted() {
     assert!(
-        PROFILE_LIBRARY.contains("space={space-repo}"),
+        PROFILE.contains("space={space-repo}"),
         "the FAB space binding must be resolved by the renderer"
     );
     assert!(
-        !PROFILE_LIBRARY.contains("space=\"{space-repo}\""),
+        !PROFILE.contains("space=\"{space-repo}\""),
         "a quoted binding can reach membership fetches unresolved"
     );
 }
@@ -495,18 +520,14 @@ fn it_leaves_network_bearing_space_bindings_unquoted() {
 #[dialog_common::test]
 fn it_defaults_the_space_alias_to_blank_in_core() {
     assert!(
-        STANDARD_LIBRARY.contains("entity: tonk:blank"),
-        "core.yaml must seed the default tonk/space -> tonk:blank alias",
+        SPACE.contains("(assert (id:tonk/space :seed/name! {:entity :xyz.tonk/blank}))"),
+        "a space's home is the blank page until it is given another",
     );
 }
 
 #[dialog_common::test]
 fn a_blank_space_waits_for_explicit_agent_invitation_intent() {
-    let blank = STANDARD_LIBRARY
-        .split("concept!: &blank")
-        .nth(1)
-        .and_then(|tail| tail.split("# The Enable-sync command").next())
-        .expect("blank-space declaration");
+    let blank = view(&SPACE, ":blank-view/ui");
     assert!(blank.contains("class=\"blank-canvas\""));
     assert!(!blank.contains("tonk:agent-handoff"));
     assert!(!blank.contains("page-mount"));
@@ -515,10 +536,7 @@ fn a_blank_space_waits_for_explicit_agent_invitation_intent() {
 
 #[dialog_common::test]
 fn it_distinguishes_leaving_from_deleting_a_space() {
-    let rendered_words = PROFILE_LIBRARY
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let rendered_words = PROFILE.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         rendered_words
             .contains("Leave {name}? This removes the space and its local data from this device."),
@@ -546,10 +564,10 @@ fn it_uses_the_inline_question_for_hub_space_removal() {
         "data-space-remove-open",
         "class=\"hub-ask\" data-space-remove-dialog",
         "data-row-cancel",
-        "type=\"submit\" html:form=\"remove-{subject}\"",
+        "type=\"submit\" form=\"remove-{subject}\"",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "Hub removal must preserve the shared dialog contract `{contract}`"
         );
     }
@@ -561,7 +579,7 @@ fn it_uses_the_inline_question_for_hub_space_removal() {
         "for=\"rm-",
     ] {
         assert!(
-            !PROFILE_LIBRARY.contains(rejected),
+            !PROFILE.contains(rejected),
             "Hub removal must not retain `{rejected}`"
         );
     }
@@ -570,8 +588,7 @@ fn it_uses_the_inline_question_for_hub_space_removal() {
 #[dialog_common::test]
 fn it_keeps_keyboard_focus_visible_on_inverted_hub_controls() {
     assert!(
-        PROFILE_LIBRARY
-            .contains("box-shadow:inset 0 0 0 2px var(--on-ink), inset 0 0 0 4px var(--ink);"),
+        PROFILE.contains("box-shadow:inset 0 0 0 2px var(--on-ink), inset 0 0 0 4px var(--ink);"),
         "Hub focus rings need both palette poles so selected and ordinary controls stay visible",
     );
 }
@@ -606,8 +623,8 @@ fn display_body<'a>(source: &'a str, opening: &str) -> Option<&'a str> {
 #[dialog_common::test]
 fn it_hides_space_absence_slots_before_display_initialization() {
     let chrome = display_body(
-        PROFILE_LIBRARY,
-        "<tonk-display with=\"{space-branch}@{space-repo}\" entity={space-repo} model=tonk:repository view=title>",
+        &PROFILE,
+        "<tonk-display with=\"{space-branch}@{space-repo}\" entity={space-repo} model=\":xyz.tonk/repository\" view=\"title\">",
     )
     .expect("space chrome must contain its repository title display");
     for slot in ["no-model", "no-entity", "no-view"] {
@@ -627,8 +644,8 @@ fn it_hides_space_absence_slots_before_display_initialization() {
 #[dialog_common::test]
 fn it_recovers_from_every_absent_space_directory_state() {
     let directory_probe = display_body(
-        PROFILE_LIBRARY,
-        "<tonk-display with=\"{profile-branch}@profile:tonk\" entity={space-repo} model=space view=downloading>",
+        &PROFILE,
+        "<tonk-display with=\"{profile-branch}@profile:tonk\" entity={space-repo} model=\":xyz.tonk/space\" view=\"downloading\">",
     )
     .expect("absent-space chrome must consult the profile directory");
 
@@ -665,7 +682,7 @@ fn it_recovers_from_every_absent_space_directory_state() {
 
 #[dialog_common::test]
 fn it_styles_the_absent_space_as_tonk_edge_chrome() {
-    let absent = PROFILE_LIBRARY
+    let absent = PROFILE
         .split("/* The absent-space state")
         .nth(1)
         .and_then(|source| source.split("/* Keyed off the display's own state").next())
@@ -714,7 +731,7 @@ fn it_styles_the_absent_space_as_tonk_edge_chrome() {
         "<space-login data-signed-out-only><button type=\"button\"",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "the absent-space markup must preserve `{contract}`"
         );
     }
@@ -722,23 +739,21 @@ fn it_styles_the_absent_space_as_tonk_edge_chrome() {
     // sign-in and invite guidance. A space that is merely still arriving
     // must never be sent through either recovery path.
     assert_eq!(
-        PROFILE_LIBRARY
-            .matches("class=\"space-unknown-narrator\"")
-            .count(),
+        PROFILE.matches("class=\"space-unknown-narrator\"").count(),
         1,
         "the absent-space panel must explain downloading"
     );
     // The two absence walls are task pages (gooey in-browser/PAGES.md):
     // a sheet, the login and invite recovery, and a way on.
     assert_eq!(
-        PROFILE_LIBRARY
+        PROFILE
             .matches("<div class=\"fabb-page space-private\">")
             .count(),
         2,
         "both absence states must be task-page walls"
     );
     assert_eq!(
-        PROFILE_LIBRARY
+        PROFILE
             .matches("<div class=\"fabb-actions\"><a href=\"/\">your spaces</a><space-login data-signed-out-only><button type=\"button\">sign in</button></space-login></div>")
             .count(),
         2,
@@ -747,50 +762,50 @@ fn it_styles_the_absent_space_as_tonk_edge_chrome() {
     // Signed in, a wall does not ask to sign in: each reads the hub's
     // own account-link marker, and the sign-in sentence and button go.
     assert_eq!(
-        PROFILE_LIBRARY
-            .matches("<tonk-display with=\"{profile-branch}@profile:tonk\" model=\"state:account-link\" view=\"label\" hidden>")
+        PROFILE
+            .matches("<tonk-display with=\"{profile-branch}@profile:tonk\" model=\":xyz.tonk.account/link\" view=\"label\" hidden>")
             .count(),
         2,
         "both absence walls must know whether this device holds the account"
     );
     assert_eq!(
-        PROFILE_LIBRARY
+        PROFILE
             .matches("<p data-signed-out-only>Already use this space? Sign in with your account.")
             .count(),
         2
     );
-    assert!(PROFILE_LIBRARY.contains(
+    assert!(PROFILE.contains(
         ".space-unknown .space-private:has([data-account-linked]) [data-signed-out-only] { display:none; }"
     ));
     // A ticket link's join runs on a task page too: its failure wall sits
     // under the logotype on the page's ground, not bare in the panel.
-    let join_page = PROFILE_LIBRARY
+    let join_page = PROFILE
         .split("<div class=\"fabb-page space-join\">")
         .nth(1)
         .and_then(|tail| tail.split("</div>").next())
         .expect("the space route's join sits in a task page");
     assert!(join_page.contains("<header class=\"fabb-top\"><svg class=\"fabb-logo\""));
     assert!(
-        join_page.contains("<tonk-display class=\"join-status-slot\" model=\"tonk:join/status\">")
+        join_page
+            .contains("<tonk-display class=\"join-status-slot\" model=\":xyz.tonk.join/status\">")
     );
     for contract in [
         ".space-unknown .space-join:not(:has(.join-status)) { display:none; }",
         ".space-unknown:has(.space-join .join-status) { padding:0; }",
         ".space-unknown .space-join :is(tonk-display, tonk-view, .join-card-wrap, .join-status) { display:contents; }",
     ] {
-        assert!(PROFILE_LIBRARY.contains(contract), "missing `{contract}`");
+        assert!(PROFILE.contains(contract), "missing `{contract}`");
     }
     assert!(
-        PROFILE_LIBRARY.contains("model=space view=downloading"),
+        PROFILE.contains("model=\":xyz.tonk/space\" view=\"downloading\""),
         "the absent-space panel must consult the directory row before accusing the link"
     );
     assert!(
-        !PROFILE_LIBRARY.contains("you don't have this spot")
-            && !PROFILE_LIBRARY.contains("join a spot"),
+        !PROFILE.contains("you don't have this spot") && !PROFILE.contains("join a spot"),
         "the absent-space panel must use current user-facing terminology"
     );
     assert!(
-        STANDARD_LIBRARY.contains("aria-label=\"Space name\""),
+        SPACE.contains("aria-label=\"Space name\""),
         "the repository-name control must expose the current noun"
     );
 }
@@ -893,21 +908,20 @@ fn it_vendors_the_line_under_a_space_scoped_to_its_own_classes() {
 fn it_keeps_the_hub_on_the_shared_theme_tokens() {
     // The hub page is `.tonk-hub`: its colours, type and sizes are Tonk's
     // look, the `--tonk-*` names `gooey/tonk-look.css` sets, which the
-    // vendored `gooey/in-browser/hub.css` reads. Both travel with the view
-    // as its own styles, included from the library directory.
+    // vendored `gooey/in-browser/hub.css` reads. The page links both.
     for contract in [
-        "look: !include/text ./gooey/tonk-look.css",
-        "hub: !include/text ./gooey/in-browser/hub.css",
         // Hidden until its stylesheets load, so it never flashes unstyled.
         "<div class=\"hub-page tonk-hub\" style=\"visibility:hidden\" data-styling>",
         ".hub-page[data-styling] { animation:hub-styled 0s linear 2s forwards; }",
-        "<link rel=\"stylesheet\" with:src=\"look@space\">",
-        "<link rel=\"stylesheet\" with:src=\"hub@space\">",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "the Hub must draw from Tonk's look: missing `{contract}`",
         );
+    }
+    for sheet in ["tonk-look.css", "in-browser/hub.css"] {
+        let link = format!("<link rel=\"stylesheet\" href=\"/library/gooey/{sheet}\"");
+        assert!(PAGE.contains(&link), "the page links {sheet}");
     }
     for (file, text) in [
         ("tonk-look.css", GOOEY_LOOK),
@@ -933,7 +947,7 @@ fn it_keeps_the_hub_on_the_shared_theme_tokens() {
     // injects into every guest.
     for consumed in ["color:var(--ink)", "var(--frost-solid)", "var(--wash-p)"] {
         assert!(
-            PROFILE_LIBRARY.contains(consumed),
+            PROFILE.contains(consumed),
             "the Hub must consume the shared theme token `{consumed}`",
         );
     }
@@ -947,7 +961,7 @@ fn it_keeps_the_hub_on_the_shared_theme_tokens() {
         "--frost:rgba(",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(declared),
+            PROFILE.contains(declared),
             "the Hub's token block must declare `{declared}` — the palette \
              travels with the view, not with an injected stylesheet",
         );
@@ -969,19 +983,15 @@ fn it_builds_a_responsive_hub_collection_with_a_settings_route() {
         "<hub-collection class=\"hub-rows\"",
         "<div class=\"hub-row space-card\"",
         "<button type=\"button\" class=\"hub-btn hub-toggle\" aria-label=\"Manage {name}\" aria-expanded=\"false\" aria-controls=\"body-{subject}\" disabled>",
-        "<span class=\"hub-name\" title=\"{name}\">{name}</span>",
+        "<span class=\"hub-name\" title={name}>{name}</span>",
         "with=\"main@profile:tonk\"",
         "<nav class=\"mobile-nav\"",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "the responsive Hub collection must contain `{contract}`",
         );
     }
-    assert!(
-        PROFILE_LIBRARY.contains("create new space"),
-        "the responsive Hub collection must contain `create new space`",
-    );
     // A row is a line in the sheet now, not a card with a picture.
     for rejected in [
         "class=\"space-preview\"",
@@ -989,13 +999,13 @@ fn it_builds_a_responsive_hub_collection_with_a_settings_route() {
         "<hub-collection class=\"stack",
     ] {
         assert!(
-            !PROFILE_LIBRARY.contains(rejected),
+            !PROFILE.contains(rejected),
             "the Hub's rows must reject `{rejected}`",
         );
     }
     let rejected = "class=\"shead";
     assert!(
-        !PROFILE_LIBRARY.contains(rejected),
+        !PROFILE.contains(rejected),
         "the responsive Hub collection must reject `{rejected}`",
     );
     // An empty list says so inside the sheet in one short, quiet line, so
@@ -1003,25 +1013,15 @@ fn it_builds_a_responsive_hub_collection_with_a_settings_route() {
     // after sign-in shows it for a moment). It is the display's `empty`
     // slot, so it shows only once the list has answered.
     assert!(
-        PROFILE_LIBRARY
-            .contains("<div slot=\"empty\" class=\"hub-empty\"><p>No spaces yet.</p></div>"),
+        PROFILE.contains("<div slot=\"empty\" class=\"hub-empty\"><p>No spaces yet.</p></div>"),
         "the empty Hub must say it has no spaces, in the sheet",
     );
     // The one place that may say so is the wall on a settings task page
     // (an app or a terminal asking for the account), where it is true.
-    let wall_start = PROFILE_LIBRARY
-        .find("<div class=\"fabb-page signed-out-wall\"")
-        .expect("the settings task pages' wall");
-    let wall_end = wall_start
-        + PROFILE_LIBRARY[wall_start..]
-            .find("</section>")
-            .expect("the wall's end");
-    let hub = format!(
-        "{}{}",
-        &PROFILE_LIBRARY[..wall_start],
-        &PROFILE_LIBRARY[wall_end..]
-    )
-    .to_lowercase();
+    let drawn = view(&PROFILE, ":hub-view/ui");
+    let wall = "<div class=\"fabb-page signed-out-wall\"";
+    let hub = drawn.replace(between(drawn, wall, "</section>"), "");
+    let hub = hub.to_lowercase();
     for rejected in ["signed out", "no spaces available"] {
         assert!(
             !hub.contains(rejected),
@@ -1037,28 +1037,20 @@ fn it_builds_a_responsive_hub_collection_with_a_settings_route() {
         "href=\"/space/{subject}\"",
         "<space-create",
         "data-space-create-open",
-        "description: \".currentTarget.elements.description.value\"",
-        "the: xyz.tonk.command.create-space/description",
+        "description: form.elements.description?.value",
+        ":description (option text)",
         "form=\"create-space-mobile\"",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "provider-free Hub access must preserve `{contract}`",
         );
     }
-    assert!(
-        !PROFILE_LIBRARY.contains("html:form=\"create-space"),
-        "fixed create-form IDs must use the native form-owner attribute",
-    );
 }
 
 #[dialog_common::test]
 fn it_deals_stable_weighted_frames_from_space_identity() {
-    let collection = PROFILE_LIBRARY
-        .split("element!: &hub-collection")
-        .nth(1)
-        .and_then(|rest| rest.split("\n\n# The hub bar").next())
-        .expect("the hub collection element");
+    let collection = element(&PROFILE, "hub-collection");
     for contract in [
         "self.hash(subject)",
         "data-space-subject",
@@ -1081,8 +1073,8 @@ fn it_deals_stable_weighted_frames_from_space_identity() {
 
 #[dialog_common::test]
 fn it_separates_space_management_from_opening_and_sharing() {
-    assert!(!PROFILE_LIBRARY.contains("data-space-copy-link"));
-    assert!(!PROFILE_LIBRARY.contains("People already in the space stay in."));
+    assert!(!PROFILE.contains("data-space-copy-link"));
+    assert!(!PROFILE.contains("People already in the space stay in."));
     for control in [
         "data-space-search",
         r#"data-section="members""#,
@@ -1092,7 +1084,7 @@ fn it_separates_space_management_from_opening_and_sharing() {
         "data-email-invite",
         "data-agent-search",
     ] {
-        assert!(PROFILE_LIBRARY.contains(control), "missing {control}");
+        assert!(PROFILE.contains(control), "missing {control}");
     }
 }
 
@@ -1101,14 +1093,14 @@ fn it_answers_a_resend_activation_request_in_place() {
     for contract in [
         "<resend-activation><button type=\"button\" data-resend-activation>",
         "data-resend-status role=\"status\"",
-        "element!: &resend-activation",
-        "the: 'xyz.tonk.resend-activation/at', as: 'natural:64'",
+        ":name/referent tonk:element/resend-activation",
+        "invoke(':account/resend-activation', { at: Date.now() }",
         "the: 'xyz.tonk.resend-activation/status'",
         "result?.status === 'requested'",
         "result?.status === 'failed'",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "the activation notice must show what came of a resend: `{contract}`"
         );
     }
@@ -1118,18 +1110,15 @@ fn it_answers_a_resend_activation_request_in_place() {
 fn it_renames_a_space_from_the_hub_row() {
     for contract in [
         "data-space={subject}",
-        "the: xyz.tonk.command.rename-repository/name",
-        "the: xyz.tonk.rename-repository/space",
         "data-space-rename-open",
         // The submit dispatches under its own receipt and closes the
         // dialog only on the worker's answer for that receipt.
-        "the: 'xyz.tonk.command.rename-repository/name'",
-        "the: 'xyz.tonk.rename-repository/space'",
+        "invoke(':tonk/rename-repository', { name, space: form.dataset.space }",
         "the: 'xyz.tonk.repository-rename/status'",
         "result?.status === 'renamed'",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "the Hub rename path must preserve `{contract}`"
         );
     }
@@ -1139,33 +1128,33 @@ fn it_renames_a_space_from_the_hub_row() {
 fn it_aligns_the_hub_space_actions_in_one_flex_context() {
     assert!(
         css_rule(
-            PROFILE_LIBRARY,
+            &PROFILE,
             "space-actions > :is(space-create, space-remove) {"
         )
         .contains("display:contents"),
         "authority-aware removal must remain in the row footer"
     );
     assert!(
-        PROFILE_LIBRARY.contains("<space-actions class=\"hub-own\" hidden>"),
+        PROFILE.contains("<space-actions class=\"hub-own\" hidden>"),
         "the space controls must share the row footer"
     );
 }
 
 #[dialog_common::test]
 fn it_separates_the_account_roster_into_independent_blocks() {
-    let menu = css_rule(PROFILE_LIBRARY, ".account-menu {");
+    let menu = css_rule(&PROFILE, ".account-menu {");
     for contract in ["display:flex", "flex-direction:column", "gap:7px"] {
         assert!(
             menu.contains(contract),
             "the account roster must contain `{contract}`",
         );
     }
-    let profiles = css_rule(PROFILE_LIBRARY, ".account-menu__profiles {");
+    let profiles = css_rule(&PROFILE, ".account-menu__profiles {");
     assert!(
         profiles.contains("gap:7px"),
         "profiles must keep the same 7px rhythm as Hub space rows",
     );
-    let row = css_rule(PROFILE_LIBRARY, ".account-menu__row {");
+    let row = css_rule(&PROFILE, ".account-menu__row {");
     assert!(
         row.contains("box-shadow:0 0 0 1px var(--ring)"),
         "each account row must carry its own ring",
@@ -1176,50 +1165,28 @@ fn it_separates_the_account_roster_into_independent_blocks() {
     );
 }
 
-/// `element!:` dictionary keys are hyphenated, never camelCase.
+/// The names an element's methods and attributes are given are hyphenated,
+/// never camelCase.
 ///
-/// The runtime camelCases a hyphenated key onto the prototype
-/// (`link-request` becomes `self.linkRequest`), while a camelCase key
-/// is lowered by the notation and never becomes callable. The settings
-/// panel shipped with `linkRequest:` once and every act on it failed
-/// with "is not a function", so the spelling is pinned here.
+/// The runtime makes the camelCase name of a hyphenated one
+/// (`link-request` becomes `self.linkRequest`). The settings panel shipped
+/// with `linkRequest` once and every act on it failed with "is not a
+/// function", so the spelling is pinned here.
 #[dialog_common::test]
 fn it_hyphenates_every_element_dictionary_key() {
-    for (label, library) in [
-        ("profile.yaml", PROFILE_LIBRARY),
-        ("core.yaml", STANDARD_LIBRARY),
-    ] {
-        for definition in library.split("\nelement!: &").skip(1) {
-            let tag = definition.lines().next().unwrap_or("").trim();
-            let body = definition.split("\n\n").next().unwrap_or("");
-            let mut in_dictionary = false;
-            for line in body.lines() {
-                if let Some(section) = line.strip_prefix("  ")
-                    && !section.starts_with(' ')
-                {
-                    in_dictionary = matches!(
-                        section.trim_end_matches(':'),
-                        "method" | "attribute" | "getter" | "setter"
-                    );
-                    continue;
-                }
-                if !in_dictionary {
-                    continue;
-                }
-                let Some(entry) = line.strip_prefix("    ") else {
-                    continue;
-                };
-                if entry.starts_with(' ') || entry.starts_with('#') {
-                    continue;
-                }
-                let key = entry.split(':').next().unwrap_or("").trim();
-                assert!(
-                    !key.chars().any(|c| c.is_ascii_uppercase()),
-                    "{label}: <{tag}> key `{key}` must be hyphenated, not camelCase",
-                );
+    let mut named = 0;
+    for library in [&*PROFILE, &*SPACE] {
+        for dictionary in ["method", "attribute", "getter", "setter"] {
+            let at = format!(":element/{dictionary} {{\"");
+            for said in library.split(&at).skip(1) {
+                let key = said.split('"').next().unwrap_or_default();
+                let camel = key.contains(|c: char| c.is_ascii_uppercase());
+                assert!(!camel, "the {dictionary} `{key}` is hyphenated");
+                named += 1;
             }
         }
     }
+    assert!(named > 0, "the elements have methods");
 }
 
 #[dialog_common::test]
@@ -1231,29 +1198,26 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
     // re-renders in place rather than a page swap. The bar carries the
     // path and picks the section that shows.
     for route in ["/settings", "/settings/link"] {
-        let definition = PROFILE_LIBRARY
-            .split(&format!("path: \"{route}\"\n"))
-            .nth(1)
-            .expect("the route is declared");
+        let definition = between(&PROFILE, &format!(":route/path \"{route}\""), ")");
         assert!(
-            definition.starts_with("  concept: tonk:hub"),
+            definition == " :route/concept :xyz.tonk/hub",
             "{route} resolves to the hub, not a page of its own",
         );
     }
-    assert!(PROFILE_LIBRARY.contains("<hub-bar class=\"hub-top\">"));
-    assert!(!PROFILE_LIBRARY.contains("tab=\"account\">"));
-    assert!(!PROFILE_LIBRARY.contains(".hub-settings"));
-    assert!(PROFILE_LIBRARY.contains("href=\"/settings\""));
+    assert!(PROFILE.contains("<hub-bar class=\"hub-top\">"));
+    assert!(!PROFILE.contains("tab=\"account\">"));
+    assert!(!PROFILE.contains(".hub-settings"));
+    assert!(PROFILE.contains("href=\"/settings\""));
 
     // The panel is markup on the branch under an `element!:` that does
     // only what a view cannot; the Rust element is gone.
-    let panel = PROFILE_LIBRARY
-        .split("<account-settings>\n")
+    let panel = PROFILE
+        .split("<account-settings>")
         .nth(1)
         .and_then(|rest| rest.split("</account-settings>").next())
         .expect("the settings panel markup");
-    assert!(PROFILE_LIBRARY.contains("element!: &account-settings"));
-    assert!(!PROFILE_LIBRARY.contains("<ui-account-settings"));
+    assert!(PROFILE.contains(":name/referent tonk:element/account-settings"));
+    assert!(!PROFILE.contains("<ui-account-settings"));
     // Two panes, the account and a terminal's request; device revocation
     // is no longer a pane.
     assert!(panel.contains("data-pane=\"account\""));
@@ -1261,9 +1225,9 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
     assert!(panel.contains("data-pane=\"link\""));
     // The acts are commands the click asserts, not fetches an element
     // makes: nothing here names an `/api/` path.
-    assert!(panel.contains("on:sign-out=tonk:sign-out"));
-    assert!(PROFILE_LIBRARY.contains("on:add-passkey=tonk:add-passkey"));
-    assert!(panel.contains("on:authorize-device=tonk:authorize-device"));
+    assert!(panel.contains(":tonk/sign-out!"));
+    assert!(PROFILE.contains(":tonk/add-passkey!"));
+    assert!(panel.contains(":tonk/authorize-device!"));
     assert!(!panel.contains("/api/"));
     // The account is a sheet: Tonk's line with `close`, then its sections,
     // each with its action on the heading line. What can't be undone asks
@@ -1280,12 +1244,12 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
         r#"data-account-tab="agents" aria-pressed="false">Connected agents</button>"#,
         "<h3 id=\"sec-device\">this device</h3><button class=\"hub-btn\" type=\"button\" data-sign-out-open>sign out on this device</button>",
         "<p>Sign out on this device? Your spaces stay in your account.</p>",
-        "<button class=\"hub-btn\" type=\"button\" data-ask-keep>stay signed in</button><button class=\"hub-btn hub-btn--ring\" type=\"button\" data-sign-out-submit on:sign-out=tonk:sign-out>sign out</button>",
+        "<button class=\"hub-btn\" type=\"button\" data-ask-keep>stay signed in</button><button class=\"hub-btn hub-btn--ring\" type=\"button\" data-sign-out-submit onclick=\"{:assert (:tonk/sign-out! ",
         "data-agent-connections hidden",
         // Connections load on opening; there is no refresh button, and
         // with none the note says how one connects.
         "data-connections-note",
-        r#"<tonk-display model="tonk:account/registered" view="deletion">"#,
+        r#"<tonk-display model=":xyz.tonk.account/registered" view="deletion">"#,
     ] {
         assert!(
             panel.contains(contract),
@@ -1296,7 +1260,7 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
     assert!(!panel.contains("data-connections-refresh"));
     assert!(!panel.contains("remove this device"));
     assert!(!panel.contains("confirm device removal"));
-    assert!(PROFILE_LIBRARY.contains("data-add-passkey"));
+    assert!(PROFILE.contains("data-add-passkey"));
     assert!(!panel.contains("switch-panel"));
     assert!(!panel.contains("data-add-profile"));
     assert_eq!(panel.matches("href=\"/settings\"").count(), 0);
@@ -1304,39 +1268,35 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
     // view that renders them rather than carrying their markup; the
     // ceremony's progress is a row it words.
     assert!(
-        panel.contains(r#"<tonk-display model="tonk:account/registered" view="settings">"#),
+        panel.contains(r#"<tonk-display model=":xyz.tonk.account/registered" view="settings">"#),
         "the account pane must render the registration facts, not paint them",
     );
     assert!(panel.contains(
-        r#"<tonk-display model="state:ceremony" entity="state:ceremony" view="settings">"#
+        r#"<tonk-display model=":xyz.tonk.ceremony/status" entity="state:ceremony" view="settings">"#
     ));
 
     // Deleting stands apart, on the registration view, because the
     // command carries the verified address and that view has it. It asks
     // first in place; the answer is `delete with passkey`.
-    let deletion = PROFILE_LIBRARY
-        .split("    deletion: |\n      <section class=\"hub-sec hub-apart\"")
-        .nth(1)
-        .and_then(|rest| rest.split("\n\n").next())
-        .expect("the registration deletion facet");
+    let deletion = view(&PROFILE, ":account-registered-view/deletion");
     assert!(deletion.contains("data-delete-account-submit data-email={email}"));
-    assert!(deletion.contains("on:delete-account=tonk:delete-account>"));
+    assert!(deletion.contains(":tonk/delete-account! "));
     assert!(deletion.contains("<p>Delete your account? This can’t be undone.</p>"));
     assert!(deletion.contains("data-ask-keep>keep account</button>"));
     assert!(deletion.contains("<span data-delete-submit-label>delete with passkey</span>"));
     assert!(
-        deletion.contains(r#"<tonk-display model="tonk:space/owned" view="deletion">"#),
+        deletion.contains(r#"<tonk-display model=":xyz.tonk.space/owned" view="deletion">"#),
         "what the deletion deletes is counted from the owned-space facts",
     );
     assert!(!deletion.contains("data-delete-confirm"));
     // The name saves when you leave the field: no save button.
-    let name_form = PROFILE_LIBRARY
+    let name_form = PROFILE
         .split("<form class=\"hub-kv\" data-profile-rename-form")
         .nth(1)
         .and_then(|rest| rest.split("</form>").next())
         .expect("the display-name form");
     assert!(
-        !name_form.contains("on:profile-rename-submit"),
+        !name_form.contains("onsubmit"),
         "the receipt-aware submit handler must own dispatch",
     );
     for contract in [
@@ -1349,19 +1309,16 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
         );
     }
     assert!(!name_form.contains("save changes"));
+    assert!(PROFILE.contains("if (error) error.textContent = 'Your name can’t be empty.';"));
+    assert!(PROFILE.contains("self.receipt(['changed your name to', name]);"));
     assert!(
-        PROFILE_LIBRARY.contains("if (error) error.textContent = 'Your name can’t be empty.';")
-    );
-    assert!(PROFILE_LIBRARY.contains("self.receipt(['changed your name to', name]);"));
-    assert!(
-        PROFILE_LIBRARY
-            .contains("'This is your only passkey. Add another for a second way to sign in.'")
+        PROFILE.contains("'This is your only passkey. Add another for a second way to sign in.'")
     );
 }
 
 #[dialog_common::test]
 fn it_keeps_machine_instructions_in_the_production_copy_prompt() {
-    let library = STANDARD_LIBRARY;
+    let library = &*SPACE;
     let copied = library
         .split("copy-label=\"copy prompt\"")
         .nth(1)
@@ -1382,9 +1339,7 @@ fn it_keeps_machine_instructions_in_the_production_copy_prompt() {
         "machine instructions must not be visible before the copy button",
     );
     assert!(
-        copied.contains(
-            "Only report connected after it prints &quot;Agent connection confirmed&quot;"
-        ),
+        copied.contains("Only report connected after it prints \"Agent connection confirmed\""),
         "the clipboard prompt must define the success boundary",
     );
     assert!(
@@ -1411,11 +1366,11 @@ fn it_keeps_machine_instructions_in_the_production_copy_prompt() {
 
 #[test]
 fn it_keeps_ready_agent_invites_to_one_primary_action() {
-    let library = STANDARD_LIBRARY;
+    let library = &*SPACE;
     let ready = library
         .split("<div data-agent-mode=\"scoped\" hidden>")
         .nth(1)
-        .and_then(|tail| tail.split("</tonk-agent-prompt>").next())
+        .and_then(|tail| tail.split("</agent-prompt>").next())
         .expect("the ready agent prompt");
     assert!(ready.contains("class=\"agent-prompt__copy\""));
     assert!(
@@ -1431,7 +1386,7 @@ fn it_keeps_ready_agent_invites_to_one_primary_action() {
 
 #[dialog_common::test]
 fn agent_consent_uses_the_task_sheet_for_both_steps() {
-    let sheet = PROFILE_LIBRARY
+    let sheet = PROFILE
         .split_once("data-pane=\"agent\" hidden data-agent-approval")
         .expect("agent approval pane")
         .1
@@ -1459,16 +1414,8 @@ fn agent_consent_uses_the_task_sheet_for_both_steps() {
 
 #[dialog_common::test]
 fn it_renders_join_refusals_as_neutral_edge_walls() {
-    let failure = PROFILE_LIBRARY
-        .split("view!:\n  this: tonk:join/failure")
-        .nth(1)
-        .and_then(|tail| tail.split("# ROUTING (profile branch)").next())
-        .expect("join failure view");
-    let route = PROFILE_LIBRARY
-        .split("view!:\n  this: tonk:join/route")
-        .nth(1)
-        .and_then(|tail| tail.split("# The /inspector route").next())
-        .expect("join route view");
+    let failure = view(&PROFILE, ":join-failure-view/ui");
+    let route = view(&PROFILE, ":join-route-view/ui");
 
     for rejected in ["<wa-callout", "variant=\"danger\"", "{reason}"] {
         assert!(
@@ -1500,22 +1447,19 @@ fn it_renders_join_refusals_as_neutral_edge_walls() {
         .and_then(|tail| tail.split("</join-paste>").next())
         .expect("the paste form lives in <join-paste>");
     assert!(paste.contains("<form") && paste.contains("<input"));
-    assert!(route.contains("<join-paste class=\"join-paste\" on:join=tonk:join>"));
+    assert!(route.contains("<join-paste class=\"join-paste\" onmount=(:tonk/join! "));
     assert!(
-        route.contains(".join-view:not([data-path=\"/join\"]) .join-paste-task { display:none; }")
+        PROFILE
+            .contains(".join-view:not([data-path=\"/join\"]) .join-paste-task { display:none; }")
     );
     assert!(!route.contains("tonk-invite-link"));
-    assert!(route.contains("<page-mount on:join=tonk:join>"));
+    assert!(route.contains("<page-mount onmount=(:tonk/join! "));
     assert_eq!(failure.matches("class=\"fabb-actions\"").count(), 1);
 }
 
 #[dialog_common::test]
 fn it_keeps_join_failure_chrome_and_actions_visually_consistent() {
-    let route = PROFILE_LIBRARY
-        .split("view!:\n  this: tonk:join/route")
-        .nth(1)
-        .and_then(|tail| tail.split("# The /inspector route").next())
-        .expect("join route view");
+    let route = view(&PROFILE, ":join-route-view/ui");
 
     // A task page (gooey in-browser/PAGES.md): the vendored parts draw
     // it, so the view sets no colour, size or font of its own.
@@ -1526,15 +1470,15 @@ fn it_keeps_join_failure_chrome_and_actions_visually_consistent() {
     // (PAGES.md), so the mark is not a link home.
     assert!(route.contains("<header class=\"fabb-top\"><svg class=\"fabb-logo\""));
     assert!(
-        !PROFILE_LIBRARY.contains("<header class=\"fabb-top\"><a"),
+        !PROFILE.contains("<header class=\"fabb-top\"><a"),
         "no task page's logotype is a link",
     );
     assert!(
-        route.contains(".join-status:has(.join-closed) .join-opening { display:none; }"),
+        PROFILE.contains(".join-status:has(.join-closed) .join-opening { display:none; }"),
         "retained failure content must suppress the opening row even while its display reconnects",
     );
 
-    let opening = css_rule(route, ".join-opening {");
+    let opening = css_rule(&PROFILE, ".join-opening {");
     for contract in [
         "position:fixed",
         "inset:0",
@@ -1547,9 +1491,9 @@ fn it_keeps_join_failure_chrome_and_actions_visually_consistent() {
             "the pending join must match the centred boot pulse with `{contract}`",
         );
     }
-    assert!(PROFILE_LIBRARY.contains("class=\"join-opening-status\""));
-    assert!(PROFILE_LIBRARY.contains("class=\"tonk-pulse\""));
-    assert!(route.contains(
+    assert!(PROFILE.contains("class=\"join-opening-status\""));
+    assert!(PROFILE.contains("class=\"tonk-pulse\""));
+    assert!(PROFILE.contains(
         ".join-view:not([data-path=\"/join\"]):has(.join-status-slot[data-state=\"ready\"]):not(:has(.join-closed))"
     ));
 
@@ -1559,11 +1503,7 @@ fn it_keeps_join_failure_chrome_and_actions_visually_consistent() {
 
 #[dialog_common::test]
 fn it_sizes_the_join_route_to_the_dynamic_mobile_viewport() {
-    let route = PROFILE_LIBRARY
-        .split("view!:\n  this: tonk:join/route")
-        .nth(1)
-        .and_then(|tail| tail.split("# The /inspector route").next())
-        .expect("join route view");
+    let route = view(&PROFILE, ":join-route-view/ui");
     // The join route is a task page: gooey's sheet sizes it, the legacy
     // viewport first and the dynamic one after it.
     assert!(route.contains("class=\"join-view fabb-page\""));
@@ -1588,7 +1528,7 @@ fn it_declares_mobile_target_and_input_floors_for_hub_and_join() {
         ".account-menu__row { min-height:44px; }",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "mobile Hub CSS must contain `{contract}`"
         );
     }
@@ -1600,566 +1540,9 @@ fn it_declares_mobile_target_and_input_floors_for_hub_and_join() {
     );
 }
 
-/// Lower a component library the way the seed reaches it: on top of
-/// the standard library, whose `view` / `event` / `command` concepts it
-/// references. `analyze_local` resolves names within one document, so
-/// the concatenation is what stands in for "core is already seeded".
-async fn assert_component_library_lowers(label: &str, file: &str, document: &str) {
-    assert_library_lowers(label, file, &format!("{STANDARD_LIBRARY}\n{document}")).await;
-}
-
-#[dialog_common::test]
-async fn it_lowers_the_table_library() {
-    assert_component_library_lowers("table library (table.yaml)", "table.yaml", TABLE_LIBRARY)
-        .await;
-}
-
-#[dialog_common::test]
-async fn it_lowers_the_notebook_library() {
-    assert_component_library_lowers(
-        "notebook library (notebook.yaml)",
-        "notebook.yaml",
-        NOTEBOOK_LIBRARY,
-    )
-    .await;
-}
-
-#[dialog_common::test]
-async fn it_lowers_the_code_editor_library() {
-    assert_component_library_lowers(
-        "code-editor library (code-editor.yaml)",
-        "code-editor.yaml",
-        CODE_EDITOR_LIBRARY,
-    )
-    .await;
-}
-
-/// A language is a component of its own, installable without the editor,
-/// so it lowers on the standard library alone. One of each shape the
-/// build generates: a Lezer grammar, a legacy stream mode, a SQL dialect.
-#[dialog_common::test]
-async fn it_lowers_language_components() {
-    for (file, document) in [
-        (
-            "language/python.yaml",
-            include_str!("../../tonk-core/assets/library/language/python.yaml"),
-        ),
-        (
-            "language/clojure.yaml",
-            include_str!("../../tonk-core/assets/library/language/clojure.yaml"),
-        ),
-        (
-            "language/postgresql.yaml",
-            include_str!("../../tonk-core/assets/library/language/postgresql.yaml"),
-        ),
-    ] {
-        // Parsed at the library directory, as seeding parses every library
-        // document, so its include (`./language/<id>.js`) resolves there.
-        assert_component_library_lowers(file, "language.yaml", document).await;
-    }
-}
-
-#[dialog_common::test]
-async fn it_lowers_the_prose_editor_library() {
-    assert_component_library_lowers(
-        "prose-editor library (prose-editor.yaml)",
-        "prose-editor.yaml",
-        PROSE_LIBRARY,
-    )
-    .await;
-}
-
-#[dialog_common::test]
-async fn it_lowers_the_issue_library() {
-    assert_component_library_lowers("issue library (issue.yaml)", "issue.yaml", ISSUE_LIBRARY)
-        .await;
-}
-
-#[dialog_common::test]
-async fn it_lowers_the_tasks_library() {
-    assert_component_library_lowers("tasks library (tasks.yaml)", "tasks.yaml", TASKS_LIBRARY)
-        .await;
-}
-
-#[dialog_common::test]
-async fn it_lowers_the_tree_inspector_library() {
-    assert_component_library_lowers(
-        "tree-inspector library (tree-inspector.yaml)",
-        "tree-inspector.yaml",
-        TREE_INSPECTOR_LIBRARY,
-    )
-    .await;
-}
-
-#[dialog_common::test]
-async fn it_lowers_the_version_control_library() {
-    assert_component_library_lowers(
-        "version-control library (version-control.yaml)",
-        "version-control.yaml",
-        VERSION_CONTROL_LIBRARY,
-    )
-    .await;
-}
-
-// The `on:` binding gates that used to live here — a dangling
-// `on:<name>`, a binding that cannot fill its command — scanned the
-// YAML with a second, indentation-sensitive parser that shipped two
-// truncation bugs of its own. The analyzer now enforces both
-// invariants at lowering (`E_UNKNOWN_EVENT_DECLARATION`,
-// `E_EVENT_COMMAND_MISMATCH`), the `it_lowers_the_*` tests above run
-// that path over every shipped library, and
-// `the_binding_and_interpolation_checks_reach_the_shipped_libraries`
-// in `tonk-analyzer` pins that those checks actually fire on this
-// corpus.
-
-/// An `event!:` declaration lowers with no library seeded at all.
-///
-/// This is what makes `event` a built-in rather than a library concept:
-/// like `command!:` and `rule!:`, a declaration is schema an author
-/// writes, so it has to resolve on a bare branch. Declared in the
-/// standard library instead, it would work only where that library had
-/// been seeded — and a lean repo, the profile meta-branch, or a `tonk
-/// eval` fixture would all fail to parse one.
-#[dialog_common::test]
-async fn an_event_declaration_lowers_without_the_library() {
-    let document = r#"event!: &on/tap
-  type: "click"
-  prevent-default: true
-  where:
-    subject: "{this}"
-    time: ".timeStamp"
-
-command!: &bump
-  with:
-    subject:
-      description: The thing being bumped
-      the: io.gozala.bump/subject
-      as: entity
-      cardinality: :one
-  maybe:
-    time:
-      description: A per-event nonce
-      the: io.gozala.bump/time
-      as: float
-      cardinality: :one
-"#;
-    assert_library_lowers("a bare `event!:` document", "event.yaml", document).await;
-}
-
-/// The optional side-effect flags really are optional: a declaration
-/// that suppresses neither must lower. Every declaration in the
-/// library omits them, so a regression here would break all of them at
-/// once.
-#[dialog_common::test]
-async fn an_event_declaration_may_omit_the_side_effect_flags() {
-    let document = r#"event!: &on/plain
-  type: "click"
-  where:
-    subject: "{this}"
-"#;
-    assert_library_lowers("an `event!:` with no flags", "event.yaml", document).await;
-}
-
-/// The wire predicate `tonk-template` builds matches the built-in.
-///
-/// Two hand-maintained copies of one shape: the built-in descriptor is
-/// the source of truth and the query builder mirrors it, because that
-/// crate emits JSON rather than descriptor types. Drift would show up
-/// as an event declaration that resolves but reads back empty, which is
-/// the silent class of failure again — so it is asserted rather than
-/// trusted to a comment.
-#[dialog_common::test]
-fn the_event_query_predicate_matches_the_builtin() {
-    let builtin = tonk_schema::builtin::lookup_concept("event").expect("`event` is a built-in");
-    // `.concept()` unwraps the durability tag; the wire predicate has
-    // no such wrapper.
-    let serialized =
-        serde_json::to_value(builtin.descriptor.concept()).expect("descriptor serializes");
-    let builtin_with = serialized
-        .get("with")
-        .and_then(serde_json::Value::as_object)
-        .expect("the built-in has a `with` map");
-
-    let predicate = tonk_template::resolve::event_predicate();
-    let query_with = predicate
-        .get("with")
-        .and_then(serde_json::Value::as_object)
-        .expect("the predicate has a `with` map");
-
-    // The query pins only the required fields — the optional flags are
-    // read separately, since pinning them would make a declaration that
-    // omits them match nothing.
-    for field in query_with.keys() {
-        let ours = &query_with[field];
-        let theirs = builtin_with
-            .get(field)
-            .unwrap_or_else(|| panic!("the built-in has no `{field}` field"));
-        assert_eq!(
-            ours.get("the"),
-            theirs.get("the"),
-            "`{field}`: the query and the built-in disagree on `the`",
-        );
-        assert_eq!(
-            policy_of(ours),
-            policy_of(theirs),
-            "`{field}`: the query and the built-in disagree on the select policy",
-        );
-    }
-    assert!(
-        query_with.contains_key("type") && query_with.contains_key("where"),
-        "the query must pin both required fields",
-    );
-}
-
-/// The wire query the display builds for a view must describe the same
-/// concept the analyzer lowers against.
-///
-/// `view` is a built-in now, so the two can drift the way `event`'s
-/// pair could: the display's predicate is hand-mirrored JSON, and a
-/// `the` or a cardinality that disagrees resolves nothing at render
-/// time with no error anywhere. The `bindings` field is checked
-/// through its own query for the same reason the event flags are —
-/// it is optional, so pinning it in the view query would make a view
-/// that carries none match nothing.
-#[dialog_common::test]
-/// The element-method predicate is a hand-mirrored copy of what the
-/// LIBRARY declares, the same way the view predicate mirrors a built-in.
-/// Nothing makes them agree, and a disagreement does not error: a query
-/// whose `the:` or shape has drifted simply returns no rows, which reads
-/// as "this element has no methods" everywhere it surfaces.
-fn the_element_method_query_matches_the_library() {
-    // Pull the declaration straight out of the seeded document rather
-    // than restating it here — restating is how the copies drift.
-    let after = STANDARD_LIBRARY
-        .split("concept!: &element\n")
-        .nth(1)
-        .expect("the library declares `element`");
-    // The declaration ends at the next head: the first line at column
-    // zero that is not a comment.
-    let declared: String = after
-        .lines()
-        .take_while(|line| line.is_empty() || line.starts_with(' ') || line.starts_with('#'))
-        .collect::<Vec<_>>()
-        .join("\n");
-    // Built from the constant, not written out again: a literal here
-    // would match the library whatever the constant said, and the test
-    // would pass through exactly the drift it exists to catch.
-    let domain = tonk_template::resolve::ELEMENT_METHOD_DOMAIN;
-    assert!(
-        declared.contains(&format!("the: \"{domain}\"")),
-        "the wire predicate's domain ({domain}) is not what the library \
-         declares for `element.method`",
-    );
-    assert!(
-        declared.contains("as: {[symbol]: text}"),
-        "the library declares `method` as something other than a keyed \
-         dictionary of text",
-    );
-    // The predicate reads `method` under the default pick, `last`, which
-    // the library spells by declaring no pick at all (the older
-    // `cardinality: one` said the same). A `pick: :all` or a
-    // `cardinality: many` on the element would be a set the predicate
-    // does not mirror.
-    assert!(
-        !declared.contains("pick:") && !declared.contains("cardinality:"),
-        "the library declares `element` with a pick the predicate does not \
-         mirror: {declared}",
-    );
-
-    let predicate = tonk_template::resolve::element_method_predicate();
-    let method = predicate
-        .get("with")
-        .and_then(|with| with.get("method"))
-        .expect("the predicate declares `method`");
-    assert_eq!(
-        method.get("the").and_then(|the| the.get("domain")),
-        Some(&serde_json::json!(domain)),
-    );
-    assert_eq!(
-        method.get("the").and_then(|the| the.get("keyed")),
-        Some(&serde_json::json!("dictionary")),
-        "a keyed collection's `the:` names a domain and a key kind",
-    );
-    assert_eq!(method.get("as"), Some(&serde_json::json!("Text")));
-    assert_eq!(method.get("cardinality"), Some(&serde_json::json!("one")));
-
-    // The built query binds the key operand as well as the field. An
-    // entry is a `(key, value)` pair; requesting only the field leaves
-    // every entry keyless once folded.
-    let query = tonk_template::resolve::element_method_query("did:key:zDemo")
-        .expect("the method query builds");
-    let query = serde_json::to_value(&query).expect("the method query serializes");
-    let terms = query
-        .get("terms")
-        .and_then(serde_json::Value::as_object)
-        .expect("the query has terms");
-    assert!(
-        terms.contains_key("method") && terms.contains_key("method/key"),
-        "a keyed collection binds both the field and its key operand: {terms:?}",
-    );
-    assert_eq!(terms.get("this"), Some(&serde_json::json!("did:key:zDemo")));
-}
-
-#[dialog_common::test]
-fn the_view_queries_match_the_builtin() {
-    let builtin = tonk_schema::builtin::lookup_concept("view").expect("`view` is a built-in");
-    let serialized =
-        serde_json::to_value(builtin.descriptor.concept()).expect("descriptor serializes");
-    let builtin_with = serialized
-        .get("with")
-        .and_then(serde_json::Value::as_object)
-        .expect("the built-in has a `with` map");
-
-    let predicate = tonk_template::resolve::view_predicate();
-    let query_with = predicate
-        .get("with")
-        .and_then(serde_json::Value::as_object)
-        .expect("the predicate has a `with` map");
-    assert!(
-        query_with.contains_key("show")
-            && !query_with.contains_key("bindings")
-            && !query_with.contains_key("embeds"),
-        "the view query pins `show` only; `bindings` and `embeds` are optional \
-         and read separately",
-    );
-
-    // The embeds query carries its own copy of the field too, and it
-    // is the one that decides which entity a `with:src` reads from —
-    // so a drift here is a query asking the wrong subject, which is
-    // exactly the failure the compiled `embeds` field exists to make
-    // impossible.
-    let embeds_query =
-        tonk_template::resolve::view_embeds_query("tonk:demo").expect("the embeds query builds");
-    let embeds_query = serde_json::to_value(&embeds_query).expect("the embeds query serializes");
-    let embeds_with = embeds_query
-        .get("predicate")
-        .and_then(|predicate| predicate.get("with"))
-        .and_then(serde_json::Value::as_object)
-        .expect("the embeds query has a `with` map");
-
-    // The bindings query carries its own copy of the field, so check
-    // it against the built-in too.
-    let bindings_query = tonk_template::resolve::view_bindings_query("tonk:demo")
-        .expect("the bindings query builds");
-    let bindings_query =
-        serde_json::to_value(&bindings_query).expect("the bindings query serializes");
-    let bindings_with = bindings_query
-        .get("predicate")
-        .and_then(|predicate| predicate.get("with"))
-        .and_then(serde_json::Value::as_object)
-        .expect("the bindings query has a `with` map");
-
-    for (field, ours) in query_with
-        .iter()
-        .chain(bindings_with.iter())
-        .chain(embeds_with.iter())
-    {
-        let theirs = builtin_with
-            .get(field)
-            .unwrap_or_else(|| panic!("the built-in has no `{field}` field"));
-        assert_eq!(
-            ours.get("the"),
-            theirs.get("the"),
-            "`{field}`: the query and the built-in disagree on `the`",
-        );
-        assert_eq!(
-            policy_of(ours),
-            policy_of(theirs),
-            "`{field}`: the query and the built-in disagree on the select policy",
-        );
-    }
-    assert!(
-        bindings_with.contains_key("bindings"),
-        "the bindings query must pin the field it exists to read",
-    );
-    assert!(
-        embeds_with.contains_key("embeds"),
-        "the embeds query must pin the field it exists to read",
-    );
-}
-
-/// A command with a Rust handler must match on attributes its notation
-/// declaration actually carries.
-///
-/// The two halves are written in different files and nothing but this
-/// connects them: the YAML `command!:` declares what a transient carries,
-/// and the Rust concept declares what the handler decodes. When they
-/// drift the transient still commits, the handler never runs, and the UI
-/// looks like it worked. `notebook.yaml` says it in its own words — "a
-/// field the struct requires but the command does not declare is simply
-/// absent from the descriptor, so the decode fails and the binding falls
-/// through in silence".
-///
-/// That is not hypothetical: moving `notebook/create` into its own
-/// namespace in the YAML without moving `CreateNotebook` with it silently
-/// broke notebook creation on any freshly seeded branch, and nothing
-/// failed.
-///
-/// The invariant is containment, not equality. A concept may deliberately
-/// match on FEWER attributes than the command declares — `CreateSpace` is
-/// matched name-only so a frozen older descriptor still decodes it, and
-/// reads the optional remote from the raw facts. What is never sound is
-/// the other direction: an attribute the handler requires that no
-/// declaration produces.
-#[dialog_common::test]
-fn every_handled_command_matches_attributes_its_declaration_carries() {
-    use dialog_reactor::Decode as _;
-
-    let mut declared = std::collections::BTreeMap::new();
-    for document in [
-        STANDARD_LIBRARY,
-        PROFILE_LIBRARY,
-        TABLE_LIBRARY,
-        NOTEBOOK_LIBRARY,
-        PROSE_LIBRARY,
-        ISSUE_LIBRARY,
-    ] {
-        for (name, attributes) in parse_command_attributes(document) {
-            declared
-                .entry(name)
-                .or_insert_with(std::collections::BTreeSet::new)
-                .extend(attributes);
-        }
-    }
-
-    // Every notation command the worker decodes in typed Rust. A command
-    // consumed by a `rule!:` has no Rust concept and is not listed.
-    //
-    // `tonk/rename-repository` is deliberately absent, and the reason is
-    // worth stating: the name belongs to TWO different commands. The one
-    // `core.yaml` declares carries `{subject, name}` and is consumed by a
-    // space-side `rule!:`. `tonk_schema::command::RenameRepository`
-    // carries `{space, name}` and is dispatched from the profile branch by
-    // the FAB, which inlines its own descriptor because the space-side
-    // rule cannot consume a claim made on the profile branch. They share a
-    // notation name and nothing else, so pairing them here would compare
-    // two unrelated things. The FAB's claim is pinned against the struct
-    // in `fab_drift.rs` instead, which is where that pairing lives.
-    let handled: Vec<(&str, Vec<String>)> = vec![
-        (
-            "space/create",
-            tonk_schema::command::CreateSpace::trigger_attributes(),
-        ),
-        (
-            "space/enable-sync",
-            tonk_schema::command::CreateSpace::trigger_attributes(),
-        ),
-        (
-            "space/remove",
-            tonk_schema::command::RemoveSpace::trigger_attributes(),
-        ),
-        (
-            "tonk/invite",
-            tonk_schema::command::Invite::trigger_attributes(),
-        ),
-        (
-            "tonk/pause-sync",
-            tonk_schema::command::PauseSync::trigger_attributes(),
-        ),
-        (
-            "profile/rename",
-            tonk_schema::command::ProfileRename::trigger_attributes(),
-        ),
-        (
-            "member/expel",
-            tonk_schema::command::ExpelMember::trigger_attributes(),
-        ),
-        (
-            "tonk/join",
-            tonk_schema::command::Join::trigger_attributes(),
-        ),
-        (
-            "tonk/load",
-            tonk_schema::command::Load::trigger_attributes(),
-        ),
-    ];
-
-    for (name, required) in handled {
-        let carries = declared
-            .get(name)
-            .unwrap_or_else(|| panic!("no `command!: &{name}` in any shipped library"));
-        let missing: Vec<&String> = required
-            .iter()
-            .filter(|attribute| !carries.contains(*attribute))
-            .collect();
-        assert!(
-            missing.is_empty(),
-            "`{name}`: the handler matches on {missing:?}, which its notation \
-             declaration does not carry — the transient would commit and the \
-             handler would never run. Declared: {carries:?}",
-        );
-    }
-}
-
-/// Every `the:` a `command!:` declaration names, keyed by command name.
-fn parse_command_attributes(
-    document: &str,
-) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
-    // Named attributes (`attribute!: &name` … `  the: x`), so a field
-    // that references one by name (`    member: expel-member/member`)
-    // counts as carrying it, exactly as the analyzer resolves it.
-    let mut named = std::collections::BTreeMap::new();
-    let mut pending: Option<String> = None;
-    for line in document.lines() {
-        if let Some(name) = line.strip_prefix("attribute!: &") {
-            pending = name.split_whitespace().next().map(str::to_owned);
-        } else if let (Some(name), Some(the)) = (&pending, line.strip_prefix("  the: ")) {
-            named.insert(name.clone(), the.trim().to_string());
-            pending = None;
-        } else if !line.starts_with(' ') && !line.trim().is_empty() {
-            pending = None;
-        }
-    }
-
-    let mut out = std::collections::BTreeMap::new();
-    let mut lines = document.lines().peekable();
-    while let Some(line) = lines.next() {
-        let Some(name) = line.trim_start().strip_prefix("command!: &") else {
-            continue;
-        };
-        let name = name
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_string();
-        let mut attributes = std::collections::BTreeSet::new();
-        // Peek, and skip blanks rather than consuming terminators.
-        while let Some(body) = lines.peek().copied() {
-            // A blank line does not end the declaration: `description: |`
-            // block scalars contain them, and treating one as the end
-            // silently truncated the scan — which is how this gate first
-            // reported that `tonk/invite` declared no attributes at all.
-            if body.trim().is_empty() {
-                lines.next();
-                continue;
-            }
-            if !body.starts_with("  ") {
-                break;
-            }
-            lines.next();
-            // Exactly a field's own `the:`, six spaces in. Prose inside a
-            // block scalar is indented deeper and must not be read as a
-            // declaration however it happens to begin.
-            if let Some(attribute) = body.strip_prefix("      the: ") {
-                attributes.insert(attribute.trim().to_string());
-            }
-            // A field four spaces in whose value is a named attribute.
-            if let Some(field) = body.strip_prefix("    ")
-                && !field.starts_with(' ')
-                && let Some((_, value)) = field.split_once(": ")
-                && let Some(the) = named.get(value.trim())
-            {
-                attributes.insert(the.clone());
-            }
-        }
-        out.insert(name, attributes);
-    }
-    out
-}
-
 #[test]
 fn it_offers_only_scoped_agent_prompts_without_account_approval() {
-    let library = STANDARD_LIBRARY;
+    let library = &*SPACE;
     assert!(library.contains("/^#tonk-agent-v[12]=/.test(hash)"));
     assert!(!library.contains("data-agent-mode=\"legacy\""));
     assert!(!library.contains("--switch-account"));
@@ -2173,9 +1556,8 @@ fn it_offers_only_scoped_agent_prompts_without_account_approval() {
     assert!(!unsupported.contains("wa-copy-button"));
     assert!(unsupported.contains("tonk join"));
     assert!(!unsupported.contains("tonk link"));
-    assert!(library.contains("on:new-agent-invite=tonk:new-agent-invite"));
-    assert!(library.contains("event!: &on/new-agent-invite"));
-    assert!(library.contains("the: xyz.tonk.agent-handoff/fresh"));
+    assert!(library.contains(":tonk/new-agent-invite!"));
+    assert!(library.contains("(concept :tonk/new-agent-invite "));
 
     let scoped = library
         .split("<div data-agent-mode=\"scoped\" hidden>")
@@ -2188,9 +1570,7 @@ fn it_offers_only_scoped_agent_prompts_without_account_approval() {
     );
     assert!(scoped.contains("npx --yes @tonk/cli --space NAME join"));
     assert!(
-        scoped.contains(
-            "Only report connected after it prints &quot;Agent connection confirmed&quot;"
-        )
+        scoped.contains("Only report connected after it prints \"Agent connection confirmed\"")
     );
     assert!(scoped.contains("acknowledged receipt push"));
     assert!(scoped.contains("Multiple holders of this link share the same invitation authority"));
@@ -2202,36 +1582,21 @@ fn it_offers_only_scoped_agent_prompts_without_account_approval() {
 
 #[test]
 fn it_renders_all_grant_set_receipts_without_claiming_agent_presence() {
-    let receipt = STANDARD_LIBRARY
-        .split("view!:\n  this: tonk:agent-connection\n")
-        .nth(1)
-        .unwrap()
-        .split("# A space member")
-        .next()
-        .unwrap();
-    assert!(receipt.contains("directory: |"));
-    assert!(receipt.contains("entity={this} model=tonk:agent-connection"));
+    let receipt = view(&SPACE, ":agent-connection-view/ui");
+    let listed = view(&SPACE, ":agent-connection-view/directory");
+    assert!(listed.contains("{receipt}"));
     assert!(receipt.contains("agent setup confirmed"));
     assert!(receipt.contains("not whether the agent is online"));
     assert!(receipt.contains("data-this={this}"));
     assert!(!receipt.contains("position: fixed"));
     assert!(!receipt.contains("role=\"status\""));
-    let shell = STANDARD_LIBRARY
-        .split("view!:\n  this: tonk:workspace/shell\n")
-        .nth(1)
-        .unwrap()
-        .split("# The directory page")
-        .next()
-        .unwrap();
+    let shell = view(&SPACE, ":workspace-shell-view/ui");
     assert!(
         !shell.contains("tonk:agent-connection"),
         "opening a space must not render shared receipts as notifications"
     );
     assert!(!receipt.contains("Your agent connected"));
-    assert!(
-        !STANDARD_LIBRARY
-            .contains("entity=\"id:tonk:agent-connection\" model=tonk:agent-connection")
-    );
+    assert!(!SPACE.contains("entity=\"id:tonk:agent-connection\" model=tonk:agent-connection"));
 }
 
 /// `/seed/<url>` offers the New-space dialog with the URL carried as the
@@ -2240,15 +1605,12 @@ fn it_renders_all_grant_set_receipts_without_claiming_agent_presence() {
 #[dialog_common::test]
 fn it_offers_to_create_a_space_from_the_url_in_a_seed_link() {
     assert!(
-        PROFILE_LIBRARY.contains(r#"path: "/seed/{*url}""#),
+        PROFILE.contains(r#":route/path "/seed/{*url}""#),
         "the profile must route /seed/<url>"
     );
-    let view = PROFILE_LIBRARY
-        .split("this: tonk:seed/route\n  show:")
-        .nth(1)
-        .expect("the seed route must have a view");
+    let view = view(&PROFILE, ":seed-route-view/ui");
     assert!(
-        view.contains(r#"<input type="hidden" name="seed" value="{url}">"#),
+        view.contains(r#"<input type="hidden" name="seed" value={url}>"#),
         "the dialog's form must carry the captured URL as its seed"
     );
     assert!(
@@ -2260,8 +1622,7 @@ fn it_offers_to_create_a_space_from_the_url_in_a_seed_link() {
         "the dialog must warn that the definitions come from elsewhere"
     );
     assert!(
-        PROFILE_LIBRARY.contains("parameters.seed = seed;")
-            && PROFILE_LIBRARY.contains("the: 'xyz.tonk.command.create-space/seed'"),
+        PROFILE.contains("record.seed = seed;") && PROFILE.contains(":seed (option text)"),
         "<space-create> must forward a form's seed to space/create"
     );
 }
@@ -2271,25 +1632,19 @@ fn it_offers_to_create_a_space_from_the_url_in_a_seed_link() {
 #[dialog_common::test]
 fn it_routes_a_seed_link_to_the_seed_page_with_the_url_intact() {
     let mut router = tonk_router::Router::new();
-    for line in PROFILE_LIBRARY.lines() {
-        let Some(path) = line
-            .trim()
-            .strip_prefix("path: \"")
-            .and_then(|path| path.strip_suffix('"'))
-        else {
-            continue;
-        };
+    for path in PROFILE.split(":route/path \"").skip(1) {
+        let path = path.split('"').next().unwrap_or_default();
         if let Ok(route) = tonk_router::Route::parse_pattern(path) {
             router.insert(route, path.to_owned());
         }
     }
     let matched = router
-        .recognize("/seed/https://tonk.network/library/notebook.yaml")
+        .recognize("/seed/https://tonk.network/library/notebook.clj")
         .expect("a seed link matches a route");
     assert_eq!(matched.value, "/seed/{*url}");
     assert_eq!(
         matched.params.get("url"),
-        Some("https://tonk.network/library/notebook.yaml")
+        Some("https://tonk.network/library/notebook.clj")
     );
 }
 
@@ -2300,37 +1655,43 @@ fn it_routes_a_seed_link_to_the_seed_page_with_the_url_intact() {
 #[dialog_common::test]
 fn it_derives_each_hub_rows_sync_disc_and_no_unrecorded_role() {
     for contract in [
-        "concept!: &space/sync",
-        "concept!: &replica/sync-enabled",
-        "the: xyz.tonk.space/sync",
-        "the: xyz.tonk.sync/enabled",
-        "description: A synced space whose replica is paused on this device is paused",
+        "(concept :space/sync ",
+        "(concept :replica/sync-enabled ",
+        ":the xyz.tonk.space/sync",
+        ":the xyz.tonk.sync/enabled",
         "<span class=\"hub-disc\" role=\"img\" data-sync-case={sync}></span>",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "the hub row must carry `{contract}`",
         );
     }
     for absent in [
-        "concept!: &space/role",
+        "(concept :space/role ",
         "data-role-case",
         "class=\"hub-role\"",
     ] {
         assert!(
-            !PROFILE_LIBRARY.contains(absent),
+            !PROFILE.contains(absent),
             "the hub row must not infer `{absent}`",
         );
     }
     // The cases rank: a paused space that has an upstream reads as paused,
     // and one nothing better speaks for reads as local.
-    let sync = PROFILE_LIBRARY
-        .split("concept!: &space/sync\n")
-        .nth(1)
-        .expect("the space/sync concept");
-    let paused = sync.find("- case:paused").expect("paused case");
-    let synced = sync.find("- case:synced").expect("synced case");
-    let local = sync.find("- case:local").expect("local case");
+    let rank = |case: &str| {
+        let ranked = between(
+            &PROFILE,
+            "(deduce (?this :space/sync-case*",
+            &format!(":case case:{case}"),
+        );
+        ranked
+            .rsplit(":rank ")
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .parse::<u8>()
+    };
+    let [paused, synced, local] = ["paused", "synced", "local"].map(|case| rank(case).unwrap());
     assert!(
         paused < synced && synced < local,
         "paused, then synced, then local"
@@ -2348,17 +1709,13 @@ fn it_unfolds_a_hub_row_and_opens_its_space_separately() {
         "<div class=\"hub-body\" id=\"body-{subject}\" inert>",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "the hub row must carry `{contract}`",
         );
     }
     // The panel has a named open link, without repeating the raw address.
-    assert!(!PROFILE_LIBRARY.contains("data-space-address"));
-    let collection = PROFILE_LIBRARY
-        .split("element!: &hub-collection")
-        .nth(1)
-        .and_then(|rest| rest.split("\nelement!:").next())
-        .expect("the hub collection element");
+    assert!(!PROFILE.contains("data-space-address"));
+    let collection = element(&PROFILE, "hub-collection");
     for contract in [
         // one row open at a time
         "if (other !== row) self.fold(other, false);",
@@ -2392,12 +1749,12 @@ fn it_shows_loading_rows_and_a_didnt_load_sheet_for_the_spaces_list() {
         "if (event.target?.closest?.('[data-spaces-retry]')) { self.listRetry(); return; }",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "the spaces sheet must carry `{contract}`",
         );
     }
     assert_eq!(
-        PROFILE_LIBRARY
+        PROFILE
             .matches("<li class=\"hub-wait-row\"><div class=\"hub-skel\">")
             .count(),
         5,
@@ -2422,7 +1779,7 @@ fn it_gives_a_receipt_in_the_spaces_line_after_a_change() {
         "[action === 'leave' ? 'left' : 'deleted', name]",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "the spaces line must carry `{contract}`",
         );
     }
@@ -2433,7 +1790,7 @@ fn it_gives_a_receipt_in_the_spaces_line_after_a_change() {
 #[dialog_common::test]
 fn it_lists_a_spaces_links_in_its_open_hub_row() {
     for contract in [
-        "element!: &space-links",
+        ":name/referent tonk:element/space-links",
         "<space-links data-space={subject} data-name={name} hidden></space-links>",
         "self.api(`${base}/invites`)",
         "member: field('xyz.tonk.membership/member', 'Entity'),",
@@ -2446,7 +1803,7 @@ fn it_lists_a_spaces_links_in_its_open_hub_row() {
         "new ClipboardItem({ 'text/plain': pending.then(",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "the hub row's links must carry `{contract}`",
         );
     }
@@ -2475,7 +1832,7 @@ fn it_makes_a_new_space_from_an_inline_row_under_the_line() {
         "row.querySelector('.hub-toggle')?.focus({ preventScroll: true });",
     ] {
         assert!(
-            PROFILE_LIBRARY.contains(contract),
+            PROFILE.contains(contract),
             "the inline new space row must carry `{contract}`",
         );
     }
@@ -2483,11 +1840,7 @@ fn it_makes_a_new_space_from_an_inline_row_under_the_line() {
 
 #[dialog_common::test]
 fn it_draws_a_missing_page_as_a_wall() {
-    let view = PROFILE_LIBRARY
-        .split("view!:\n  this: tonk:not-found")
-        .nth(1)
-        .and_then(|tail| tail.split("# ════").next())
-        .expect("not-found view");
+    let view = view(&PROFILE, ":not-found-view/ui");
     // gooey in-browser/task-page.html#notfound: a whole-page status on a
     // task sheet, no disc, and `your spaces`. No Web Awesome, no tokens.
     assert!(view.contains("<main class=\"fabb-page nf\""));
@@ -2506,23 +1859,20 @@ fn it_shows_a_signed_out_wall_on_settings_task_pages() {
     // gooey in-browser/task-page.html#signed-out, on /settings/* only: a
     // wall whose sign in raises the account ceremony, in place of raising
     // it unasked. The account page and ?via keep raising theirs.
-    assert!(PROFILE_LIBRARY.contains(
-        "const signedOut = path.startsWith('/settings/') && self.unlinked()\n          && !self.viaRequest() && !self.viaAsk();"
+    assert!(PROFILE.contains(
+        "const signedOut = path.startsWith('/settings/') && self.unlinked()\n    && !self.viaRequest() && !self.viaAsk();"
     ));
     assert!(
-        PROFILE_LIBRARY
-            .contains("if (account && self.unlinked() && !self.viaRequest() && !signedOut) {")
+        PROFILE.contains("if (account && self.unlinked() && !self.viaRequest() && !signedOut) {")
     );
+    assert!(PROFILE.contains("<div class=\"fabb-page signed-out-wall\" data-signed-out-wall>"));
+    assert!(PROFILE.contains(">you’re signed out</h1>"));
     assert!(
-        PROFILE_LIBRARY.contains("<div class=\"fabb-page signed-out-wall\" data-signed-out-wall>")
-    );
-    assert!(PROFILE_LIBRARY.contains(">you’re signed out</h1>"));
-    assert!(
-        PROFILE_LIBRARY
+        PROFILE
             .contains("<tonk-message kind=\"status\">Sign in to see your spaces.</tonk-message>")
     );
-    assert!(PROFILE_LIBRARY.contains(
-        "} else if (hit('[data-signed-out-sign-in]')) {\n            self.link('needs-account');"
+    assert!(PROFILE.contains(
+        "} else if (hit('[data-signed-out-sign-in]')) {\n      self.link('needs-account');"
     ));
 }
 
@@ -2530,7 +1880,7 @@ fn it_shows_a_signed_out_wall_on_settings_task_pages() {
 fn it_draws_a_devices_request_as_the_connect_a_device_task() {
     // gooey in-browser/task-page.html #device, #device-connected,
     // #device-denied, #device-expired, #device-cancelled, #device-failed.
-    let pane = PROFILE_LIBRARY
+    let pane = PROFILE
         .split("<div class=\"pane fabb-page\" data-pane=\"link\" hidden data-link-approval>")
         .nth(1)
         .and_then(|tail| {
@@ -2544,9 +1894,9 @@ fn it_draws_a_devices_request_as_the_connect_a_device_task() {
     // the account reads by its name (the mock's "Alex"), the email only
     // while no name row has arrived
     assert!(pane.contains(
-        "<dd data-link-account-cell>\n                          <tonk-display model=\"state:account-link\" view=\"label\">"
+        "<dd data-link-account-cell><tonk-display model=\":xyz.tonk.account/link\" view=\"label\">"
     ));
-    assert!(PROFILE_LIBRARY.contains(
+    assert!(PROFILE.contains(
         "account-settings :is([data-link-account-cell], [data-agent-account-cell]):has([data-account-name]) [data-link-account-email] { display:none; }"
     ));
     // the connected step names the device it connected
@@ -2554,16 +1904,11 @@ fn it_draws_a_devices_request_as_the_connect_a_device_task() {
         "<span data-link-connected-name>The device</span> can now use your account. You can close this page."
     ));
     assert!(
-        PROFILE_LIBRARY
-            .contains("self.text('[data-link-connected-name]', request.name || 'The device');")
-    );
-    assert!(
-        pane.contains("BUG-246"),
-        "a slot for the code the device shows"
+        PROFILE.contains("self.text('[data-link-connected-name]', request.name || 'The device');")
     );
     // the safe answer first, the main one last, naming how much it grants
     assert!(pane.contains(
-        "<button type=\"button\" data-link-decline>don’t allow</button>\n                      <button type=\"button\" data-link-approve"
+        "<button type=\"button\" data-link-decline>don’t allow</button><button type=\"button\" data-link-approve"
     ));
     assert!(pane.contains("data-wait=\"connecting\">allow whole account</button>"));
     for step in ["ask", "connected", "denied", "expired"] {
@@ -2573,23 +1918,23 @@ fn it_draws_a_devices_request_as_the_connect_a_device_task() {
         );
     }
     // the terminal's answer comes back as ?link=ok|denied|invalid
-    assert!(PROFILE_LIBRARY.contains(
+    assert!(PROFILE.contains(
         "return { ok: 'connected', denied: 'denied', invalid: 'denied' }[outcome] ?? null;"
     ));
     // a cancelled or failed passkey is the same step, the reason in the form
-    assert!(PROFILE_LIBRARY.contains(
+    assert!(PROFILE.contains(
         "if (state === 'refused') self.linkError('The passkey prompt was cancelled. Try again when you’re ready.');"
     ));
     // a failure says what stayed, in the mock's words, without the
     // worker's detail
-    assert!(PROFILE_LIBRARY.contains(
+    assert!(PROFILE.contains(
         "self.linkError('Tonk couldn’t reach the device, so nothing was connected. Check that it’s still waiting, then try again.');"
     ));
     // except a handoff for another account, whose detail names both
-    assert!(PROFILE_LIBRARY.contains(
+    assert!(PROFILE.contains(
         "else if (state === 'failed' && /requires account/.test(detail)) self.linkError(`Tonk couldn’t finish, so nothing was connected."
     ));
     // the other two panes keep their copy on the same parts
-    assert!(PROFILE_LIBRARY.contains(">attach a local space to this account</h1>"));
-    assert!(PROFILE_LIBRARY.contains(">sign in through another tonk</h1>"));
+    assert!(PROFILE.contains(">attach a local space to this account</h1>"));
+    assert!(PROFILE.contains(">sign in through another tonk</h1>"));
 }
