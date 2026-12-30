@@ -54,7 +54,7 @@ pub(super) const GUEST_BOOT_LIMIT_MS: i32 = 15_000;
 pub(super) const DID_NOT_START: &str = "This page did not start.";
 
 /// Words for a space that a person had moved, and that could not be.
-const NOT_MOVED: &str = "This space could not be converted. Nothing was changed.";
+const NOT_MOVED: &str = "This space could not be converted";
 
 /// Words for a `tonk:load` claim that failed.
 pub(super) const DID_NOT_LOAD: &str = "This page could not be loaded.";
@@ -157,7 +157,7 @@ pub(super) fn wait(
                 if let Err(error) = consumer::move_space(&host, choice).await {
                     tonk_common::log!("tonk-site: the space was not moved: {error:?}");
                     if host.is_connected() {
-                        fail(&host, &cell, NOT_MOVED);
+                        fail(&host, &cell, &format!("{NOT_MOVED}: {}", error.message));
                     }
                 }
             });

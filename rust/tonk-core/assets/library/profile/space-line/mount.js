@@ -18,7 +18,8 @@
   // The name arrives and changes live; it is painted in place.
   self._name = new MutationObserver(() => {
     const name = self.spaceName();
-    if (self._role === undefined && self._retries) self.load();
+    // Read while the space was still being joined, there was no grant yet.
+    if (self._role === null || (self._role === undefined && self._retries)) self.load();
     const at = bar.querySelector('.tonk-path-name');
     if (!at) return;
     at.title = name;

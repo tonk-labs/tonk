@@ -423,6 +423,15 @@ async fn stamp_site_on(
         return Done::nothing();
     }
 
+    // What an earlier release wrote routes to that release's models, which are
+    // gone once it is moved. The move restamps this site.
+    let moved = super::query::migrate_while_opening(tonk, branch).await;
+    if !profile && (moved.is_err() || state.state.waiting().is_some()) {
+        tonk_common::log!("[stamp] {site} WAITING: {repo} has to be moved first");
+        wait_for_space(tonk, &client, profile, waiting).await;
+        return Done::nothing();
+    }
+
     let Some(replica) = origin_entity(tonk, &state).await else {
         tonk_common::log!(
             "[stamp] {site} WAITING: no origin_entity (repo={repo} branch={branch_name} rest={rest})"
@@ -1474,6 +1483,56 @@ mod tests {
 
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
 mod load_outcome_tests {
+    /// A page on a space of 0.5 gets no route of 0.5, whose model is gone
+    /// after the move: it waits, and is routed once the space is moved.
+    #[dialog_common::test]
+    async fn it_routes_a_page_once_its_space_is_converted() {
+        use crate::router::query::{QueryTarget, move_when_reached};
+        use tonk_schema::prelude::DidExt as _;
+
+        let state = crate::router::command::tests::native::test_state().await;
+        let space = crate::router::transact::tests::space_of_an_earlier_release(&state).await;
+        let repo = space.repo_key().to_owned();
+        let tab = super::ClientId("tab".to_owned());
+        let site = "site:tab";
+        let stamped = async || {
+            let tonk = state.read().await;
+            let clients = tonk.clients.read().await;
+            let tab = clients.get(&tab).expect("the tab is known");
+            let waits = tab.waiting.iter().any(|site| site.waits_on(&repo, "main"));
+            (waits, tab.sites.contains(site))
+        };
+        {
+            let tonk = state.read().await;
+            let page = String::new();
+            let load = super::stamp_site_on(
+                &tonk,
+                site,
+                tab.clone(),
+                &repo,
+                "main",
+                false,
+                "/",
+                "/",
+                page,
+            );
+            load.await.expect("it waits, which is no failure");
+        }
+        assert_eq!(stamped().await, (true, false));
+
+        crate::router::library::convert(&space);
+        let branch = "main".to_owned();
+        let target = QueryTarget::Space {
+            repo: repo.clone(),
+            branch,
+        };
+        let (page, _frames) = tokio::sync::mpsc::unbounded_channel();
+        move_when_reached(&state, &target, &page)
+            .await
+            .expect("it is moved");
+        assert_eq!(stamped().await, (false, true));
+    }
+
     use crate::router::command::tests::native::test_state;
     use crate::router::{ClientId, CommandEnv, CommandOrigin};
 

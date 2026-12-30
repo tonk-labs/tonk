@@ -1032,7 +1032,12 @@ mod tests {
             let detail: Object = event.detail().dyn_into().unwrap();
             let choice = Reflect::get(&detail, &"choice".into()).unwrap();
             chose.borrow_mut().push(choice.as_string().unwrap());
-            let made = Promise::resolve(&JsValue::from_f64(204.0));
+            // The second one asked for fails.
+            let made = if chose.borrow().len() == 1 {
+                Promise::resolve(&JsValue::from_f64(204.0))
+            } else {
+                Promise::reject(&js_sys::Error::new("a rule does not read"))
+            };
             Reflect::set(&detail, &"result".into(), &made).unwrap();
         });
         let moved = moved.into_js_value();
@@ -1061,7 +1066,13 @@ mod tests {
         button("Try again").click();
         flush().await;
         assert!(!first.is_connected() && probe().is_connected());
-        button(waits::ALONE);
+        // The new stream says anew what is waited for.
+        waits_for("waits-for-access");
+        button(waits::ALONE).click();
+        flush().await;
+        assert_eq!(chosen.borrow().last().unwrap(), "alone");
+        let said = notice().unwrap().text_content().unwrap();
+        assert!(said.contains("a rule does not read"), "{said}");
         fake.container.remove();
     }
 

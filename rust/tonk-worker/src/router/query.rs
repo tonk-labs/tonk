@@ -283,6 +283,10 @@ pub(super) async fn move_when_reached(
             Ok(()) => None,
         };
         let Some(waits) = waits else {
+            if let (Ok(()), Some(_), QueryTarget::Space { repo, .. }) = (&moved, told, target) {
+                let tonk = state.read().await;
+                super::session::stamp_waiting_sites(&tonk, repo).await;
+            }
             return moved;
         };
         if told != Some(waits) {

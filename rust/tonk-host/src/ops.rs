@@ -632,7 +632,7 @@ fn handle_move(ev: &CustomEvent) {
         if status < 400 || status == 503 {
             return Ok(status.into());
         }
-        let error = ErrorDetail::new(ErrorKind::Upgrade, answer);
+        let error = ErrorDetail::new(ErrorKind::Upgrade, refusal(&answer));
         Err(error_to_js(&error))
     });
     let _ = Reflect::set(&detail, &"result".into(), &promise);
@@ -1277,6 +1277,16 @@ fn handle_evaluate(ev: &CustomEvent) {
     let _ = Reflect::set(&detail, &JsValue::from_str("result"), &promise);
 }
 
+/// What a person reads of `answer`, the body of a refusal: its message, or
+/// all of it where it is not the worker's.
+fn refusal(answer: &str) -> String {
+    let said = js_sys::JSON::parse(answer).ok();
+    let error = said.and_then(|said| Reflect::get(&said, &"error".into()).ok());
+    let message = error.and_then(|error| Reflect::get(&error, &"message".into()).ok());
+    let message = message.and_then(|message| message.as_string());
+    message.unwrap_or_else(|| answer.to_owned())
+}
+
 #[cfg(all(test, target_arch = "wasm32", target_os = "unknown"))]
 mod tests {
     use super::*;
@@ -1465,6 +1475,14 @@ mod tests {
             wait_ms(1).await;
         }
         assert!(done(), "controlled callback did not arrive");
+    }
+
+    /// A refused move is said in the worker's words, not in its JSON.
+    #[dialog_common::test]
+    fn it_reads_the_reason_of_a_refusal() {
+        let answer = r#"{"error":{"kind":"internal","message":"a rule does not read"}}"#;
+        assert_eq!(refusal(answer), "a rule does not read");
+        assert_eq!(refusal("no such page"), "no such page");
     }
 
     #[dialog_common::test]
