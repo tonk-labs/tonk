@@ -243,7 +243,7 @@ pub async fn push(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
         .perform(&site.operator)
         .await
         .map_err(|error| SyncError::Io(format!("open meta branch: {error}")))?;
-    if tonk_account::peer::upstream(&meta).is_some() {
+    if tonk_account::peer::upstream(&meta).is_some() && may_sync_meta(site).await? {
         run_remote(
             "push metadata",
             upstream_target(&meta),
@@ -257,6 +257,18 @@ pub async fn push(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
         after: before,
         advanced: upstream_after.is_some(),
     })
+}
+
+/// Whether `meta` may be synced ([`dialog_reactor::BranchReference::may_sync`]):
+/// one that still waits to be moved is left as it is, here and on the remote.
+async fn may_sync_meta(site: &TonkSite) -> Result<bool, SyncError> {
+    let space = site.reactor.repository(crate::site::REPO_NAME);
+    let meta = space.branch(crate::remote::META_BRANCH);
+    match meta.may_sync(&site.operator).await {
+        Ok(()) => Ok(true),
+        Err(dialog_reactor::ReactorError::Held { .. }) => Ok(false),
+        Err(error) => Err(SyncError::Io(format!("look at the meta branch: {error}"))),
+    }
 }
 
 /// Re-read the active branch's head into the handle every command on this
@@ -347,7 +359,7 @@ pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
         .perform(&site.operator)
         .await
         .map_err(|error| SyncError::Io(format!("open meta branch: {error}")))?;
-    if tonk_account::peer::upstream(&meta).is_some() {
+    if tonk_account::peer::upstream(&meta).is_some() && may_sync_meta(site).await? {
         let mut attempt = 0;
         loop {
             attempt += 1;

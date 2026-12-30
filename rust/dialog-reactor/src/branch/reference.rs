@@ -259,6 +259,34 @@ impl<'a> BranchReference<'a> {
         Ok(due)
     }
 
+    /// Refuse to sync the branch while it waits for its person: it was not
+    /// moved, and they have not asked for it.
+    ///
+    /// Where two such heads have to be merged, the merge is in this release's
+    /// format, which the earlier one refuses. Pushed, it would shut out every
+    /// device still on that release, though nobody asked for the move. Every
+    /// pull and push through the reactor asks this first; who syncs the branch
+    /// by its handle asks it itself.
+    ///
+    /// # Errors
+    ///
+    /// [`ReactorError::Held`], with how to ask for the move.
+    pub async fn may_sync<Env>(&self, env: &Env) -> Result<(), ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
+    {
+        let session = self.acquire(env).await?;
+        let branch = &session.state.branch;
+        let refused = trial::admitted(self.reactor().libraries(), branch.of());
+        if refused.is_err()
+            && self.is_due(&session.state, env).await?
+            && !moving::is_late(branch, env).await?
+        {
+            return refused;
+        }
+        Ok(())
+    }
+
     async fn catch_up_and_move<Env>(
         &self,
         state: &Arc<BranchState>,

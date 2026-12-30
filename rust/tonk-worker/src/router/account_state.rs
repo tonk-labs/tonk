@@ -635,6 +635,7 @@ async fn migrate_adopted_profile_head(tonk: &TonkState) {
 }
 
 async fn hydrate_untrusted(tonk: &TonkState) -> Result<(), TonkWorkerError> {
+    account_may_sync(tonk).await?;
     // Held from before the library is withdrawn until the pulled head
     // has been moved to this release's layout: every state between is
     // one no page should draw.
@@ -800,6 +801,9 @@ async fn try_push_account_main(tonk: &TonkState) -> Result<(), PushRefused> {
         .acquire(&tonk.operator)
         .await
         .map_err(|error| PushRefused::Other(format!("account branch unavailable: {error}")))?;
+    if let Err(error) = account_may_sync(tonk).await {
+        return Err(PushRefused::Other(error.to_string()));
+    }
     let pushed = session.handle().push().perform(&tonk.operator).await;
     // Whether this push was served is the registration state, said by
     // the only party that knows. Nothing polls for it: an unactivated
@@ -1058,6 +1062,17 @@ pub(crate) async fn push_after_answer(app: crate::router::AppState) {
     }
 }
 
+/// Refuse to sync the account's branch by its handle where the reactor would
+/// ([`dialog_reactor::BranchReference::may_sync`]).
+async fn account_may_sync(tonk: &TonkState) -> Result<(), TonkWorkerError> {
+    let account = tonk
+        .reactor
+        .profile_repository()
+        .branch(&tonk.active_branch);
+    let may = account.may_sync(&tonk.operator).await;
+    may.map_err(super::transact::reactor_to_error)
+}
+
 async fn sync_ready(tonk: &TonkState, _key: &str, publish: Publish) -> Result<(), String> {
     let session = tonk
         .reactor
@@ -1066,6 +1081,9 @@ async fn sync_ready(tonk: &TonkState, _key: &str, publish: Publish) -> Result<()
         .acquire(&tonk.operator)
         .await
         .map_err(|error| format!("account branch unavailable: {error}"))?;
+    account_may_sync(tonk)
+        .await
+        .map_err(|error| error.to_string())?;
     // Adopt the upstream head and materialize the OPERATIONAL regions.
     //
     // `Download::Everything` walked every block the revision references,
@@ -1473,6 +1491,10 @@ pub(crate) async fn passkey_facts(tonk: &TonkState) -> Option<tonk_worker_api::P
 /// cannot reach the account keeps whatever authority it already holds.
 /// Returns whether it adopted, and logs every reason it did not.
 pub(crate) async fn adopt_account_access(tonk: &TonkState) -> bool {
+    if let Err(error) = account_may_sync(tonk).await {
+        log!("the account is not adopted: {error}");
+        return false;
+    }
     let Ok(root) = super::identity::local_root(tonk).await else {
         return false;
     };

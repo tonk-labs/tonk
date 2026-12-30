@@ -649,7 +649,7 @@ async fn open_space(tonk: &TonkState, ticket: Ticket) -> Result<JoinOutcome, Joi
         .map_err(|error| {
             JoinFailure::claim_failed(format!("failed to open the content branch: {error}"))
         })?;
-    pull_upstream(&branch, &tonk.operator).await?;
+    pull_upstream(tonk, &branch).await?;
     validate_content(&branch, &tonk.operator, &subject).await?;
 
     tonk.reactor
@@ -1032,7 +1032,7 @@ async fn perform_join(
 
     if prepared.needs_remote_authorization() {
         let authorized = async {
-            pull_upstream(&branch, &tonk.operator).await?;
+            pull_upstream(tonk, &branch).await?;
             validate_content(&branch, &tonk.operator, &prepared.subject).await
         }
         .await;
@@ -1491,13 +1491,15 @@ async fn save_authority(
 /// The typed service response survives the pull's error chain, so a
 /// revoked credential is separated from an unreachable service without
 /// reading either one's body.
-async fn pull_upstream<Env: BranchEnv + dialog_repository::PullEnv>(
-    branch: &Branch,
-    env: &Env,
-) -> Result<(), JoinFailure> {
+async fn pull_upstream(tonk: &TonkState, branch: &Branch) -> Result<(), JoinFailure> {
+    // One that is here already may wait for its person to have it converted.
+    let subject = branch.of();
+    let joined = tonk.reactor.repository(subject.repo_key());
+    let may_sync = joined.branch(DEFAULT_BRANCH).may_sync(&tonk.operator).await;
+    may_sync.map_err(|error| JoinFailure::claim_failed(error.to_string()))?;
     match branch
         .pull(dialog_repository::Download::MinimalRanges)
-        .perform(env)
+        .perform(&tonk.operator)
         .await
     {
         Ok(_) => Ok(()),
