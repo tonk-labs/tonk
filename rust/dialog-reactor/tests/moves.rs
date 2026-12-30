@@ -514,6 +514,8 @@ async fn it_moves_nothing_it_was_not_asked_to() -> Result<()> {
         matches!(refused, Err(ReactorError::Held { .. })),
         "{refused:?}"
     );
+    // Whoever opens it next is told of it too.
+    assert!(opened().migration_pending(&garden.session).await?);
     let branch = garden.branch("main").await?;
     let written = dialog_reactor::migrate(&branch, &Bundled, &garden.session).await;
     assert!(

@@ -280,9 +280,11 @@ impl<'a> BranchReference<'a> {
     }
 
     /// Whether [`migrate_once`](Self::migrate_once) would move anything, or is
-    /// moving it now, and has not failed to since the branch was opened. A
-    /// page reads this to show that an upgrade is taking place before it waits
-    /// for its rows.
+    /// moving it now, and has not failed to since the branch was opened. One
+    /// that waits for its server or its person
+    /// ([`BranchState::waiting`]) has not failed: whoever opens the branch
+    /// after the first is told of it as well. A page reads this to show that
+    /// an upgrade is taking place before it waits for its rows.
     pub async fn migration_pending<Env>(&self, env: &Env) -> Result<bool, ReactorError>
     where
         Env: LoadProvider + BranchOpenProvider + MoveProvider,
@@ -292,7 +294,7 @@ impl<'a> BranchReference<'a> {
             return Ok(true);
         }
         if session.state.migration_claimed() {
-            return Ok(false);
+            return Ok(session.state.waiting().is_some());
         }
         self.is_due(&session.state, env).await
     }

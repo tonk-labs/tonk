@@ -405,12 +405,19 @@ fn resolve_and_render(this: &HtmlElement, cell: StateCell, trigger: Trigger) {
         }
         if let Err(error) = tonk_host::consumer::claim(&target, &request).await {
             tonk_common::log!("tonk-site: load claim failed again for {path}: {error:?}");
-            if host.is_connected() {
+            // A branch that is moved first, or waits for its person to ask for
+            // that, takes no claim. The guest says so, with what to press, and
+            // the claim is made again when the branch answers.
+            if host.is_connected() && !host.has_attribute(MOVING_ATTR) {
                 boot::fail(&host, &cell, boot::DID_NOT_LOAD);
             }
         }
     });
 }
+
+/// Marks a site whose branch an earlier release wrote, until it is moved to
+/// this one's format: the self-heal's stream says so.
+const MOVING_ATTR: &str = "data-site-moving";
 
 /// How long a failed `tonk:load` claim waits before its one retry.
 const CLAIM_RETRY_MS: i32 = 1_000;
@@ -483,12 +490,28 @@ fn install_self_heal(this: &HtmlElement, slot: Rc<RefCell<Option<Subscription>>>
         let host_for_frame = host.clone();
         let reset: Closure<dyn FnMut(JsValue, JsValue)> =
             Closure::wrap(Box::new(move |payload: JsValue, _opts: JsValue| {
+                let _ = host_for_frame.remove_attribute(MOVING_ATTR);
                 if js_sys::Array::from(&payload).length() == 0 {
                     heal_claim(&host_for_frame);
                 }
             }));
         let _ = js_sys::Reflect::set(&probe, &"reset".into(), reset.as_ref());
         reset.forget();
+
+        let host_for_notice = host.clone();
+        let notice: Closure<dyn FnMut(JsValue, JsValue)> =
+            Closure::wrap(Box::new(move |payload: JsValue, _opts: JsValue| {
+                let control = js_sys::Reflect::get(&payload, &"control".into()).ok();
+                match control.and_then(|control| control.as_string()).as_deref() {
+                    // Not here yet, which is no stamp either.
+                    Some("pending") => heal_claim(&host_for_notice),
+                    _ => {
+                        let _ = host_for_notice.set_attribute(MOVING_ATTR, "");
+                    }
+                }
+            }));
+        let _ = js_sys::Reflect::set(&probe, &"notice".into(), notice.as_ref());
+        notice.forget();
 
         let body = match heal_query(&site) {
             Some(body) => body,
@@ -931,6 +954,42 @@ mod tests {
         assert!(host.get_attribute("aria-busy").is_none());
 
         host.remove();
+        fake.container.remove();
+    }
+
+    /// A space of an earlier release takes no claim until it is moved. Its
+    /// stream says so, the guest shows that and offers to move it, and no
+    /// failure is put in the guest's place.
+    #[dialog_common::test]
+    async fn it_leaves_the_guest_to_say_that_its_space_waits_to_be_moved() {
+        register();
+        let fake = FakeHost::install();
+        fake.refuse_claims.set(true);
+        let host = site("main@did:key:zEarlier");
+        fake.container.append_child(&host).expect("attach site");
+        flush().await;
+        let probe = host.query_selector(":scope > [data-site-heal]").unwrap();
+        let probe: JsValue = probe.expect("the site watches its stamp").into();
+        let hears = |method: &str, payload: &JsValue| {
+            let method: Function = Reflect::get(&probe, &method.into()).unwrap().into();
+            method.call2(&probe, payload, &JsValue::NULL).unwrap();
+        };
+        let held = js_sys::JSON::parse(r#"{"control":"earlier-release"}"#).unwrap();
+        hears("notice", &held);
+        boot::sleep(CLAIM_RETRY_MS + 500).await;
+        let failure = || host.query_selector(":scope > [role=alert]").unwrap();
+        assert!(failure().is_none(), "the guest's own words stay to be read");
+
+        // Once it is moved the stream opens with no stamp, and the site claims.
+        fake.refuse_claims.set(false);
+        fake.claim_body.borrow_mut().take();
+        hears("reset", &js_sys::Array::new().into());
+        flush().await;
+        assert!(
+            fake.claim_body.borrow().is_some(),
+            "the page is loaded then"
+        );
+        assert!(!host.has_attribute(MOVING_ATTR) && failure().is_none());
         fake.container.remove();
     }
 

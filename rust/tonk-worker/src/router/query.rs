@@ -855,7 +855,11 @@ mod tests {
             "a branch the earlier release laid out needs migrating"
         );
 
-        let _ = migrate_while_opening(&tonk, branch).await;
+        // Asked for, as a trial build moves nothing by itself.
+        crate::router::library::convert(handle.of());
+        migrate_while_opening(&tonk, branch)
+            .await
+            .expect("the first read moves it");
         assert!(
             !branch
                 .migration_pending(&tonk.operator)
