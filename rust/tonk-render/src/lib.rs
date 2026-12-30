@@ -105,11 +105,7 @@ fn read(error: impl std::fmt::Display) -> RenderError {
 }
 
 /// [`Host::draw`] of a branch's stack.
-pub async fn first<E: Reader>(
-    stack: &Stack,
-    shown: &Shown,
-    env: &E,
-) -> Result<Drawn, RenderError> {
+pub async fn first<E: Reader>(stack: &Stack, shown: &Shown, env: &E) -> Result<Drawn, RenderError> {
     let mut drawing = Drawing::new(stack.clone(), shown).map_err(read)?;
     let (state, ops) = match drawing.step(env).await.map_err(read)? {
         Some(drawn) => (drawn.state, drawn.ops),

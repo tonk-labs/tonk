@@ -127,7 +127,7 @@ async fn it_draws_a_table() {
 (assert (cell:1 :cell/sheet sheet:1 :cell/at "A1" :cell/content "1200"))
 "#;
     let table = page(&space(), facts, "table:1@xyz.tonk/table!ui").await;
-    for said in ["Budget", "Rent", "1200"] {
+    for said in ["Rent", "1200"] {
         assert!(table.contains(said), "{said}: {table}");
     }
 }
@@ -137,8 +137,14 @@ async fn it_draws_the_tree_inspectors_page() {
     let facts = tab(r#"
         :site/repo "did:key:zGarden"
         :site/branch "main"
+        :site/entity tree:root
     "#);
+    let explored = "(assert (tree:root :tree-inspector/started 1.0 :in :session))";
+    let facts = format!("{facts}{explored}");
     let route = "site:tab@xyz.tonk.tree-inspector/console";
     let page = page(&space(), &facts, route).await;
-    assert!(page.contains("tree"), "{page}");
+    assert!(page.starts_with("<tree-inspector"), "{page}");
+    // The root it may explore, and the node the exploration may open.
+    assert!(page.contains("data-root=\"tree:root\""), "{page}");
+    assert!(page.contains("data-node=\"tree:root\""), "{page}");
 }

@@ -12,21 +12,21 @@ use tonk_render::{Host, RenderError, RenderRoute, outline, render};
 /// A trip, whose view shows the list of what to do for it.
 const TRIP: &str = r##"
 (concept :trip/title :the app.trip/title :as text)
-(concept :app/trip :the app/trip :as {:title text} @description "A trip being planned")
+(concept :app/trip :the app.notes/trip :as {:title text} @description "A trip being planned")
 (rule (deduce (?this :app/trip {:title ?title})) (?this :trip/title ?title))
-(concept :trip-view/ui :the app.trip.view/ui :as {:html any})
+(concept :trip-view/ui :the app.notes.trip.view/ui :as {:html any})
 (view/html (?this :trip-view/ui ?view)
   (?this :trip/title ?title)
-  (?view = [:section [:h1 ?title] [:tonk-display {:model :app/todo}]]))
+  (?view = [:section [:h1 ?title] [:tonk-display {:model :app.notes/todo}]]))
 
 (concept :todo/task :the app.todo/task :as text)
-(concept :app/todo :the app/todo :as {:task text})
+(concept :app/todo :the app.notes/todo :as {:task text})
 (rule (deduce (?this :app/todo {:task ?task})) (?this :todo/task ?task))
-(concept :todo-view/ui :the app.todo.view/ui :as {:html any})
+(concept :todo-view/ui :the app.notes.todo.view/ui :as {:html any})
 (view/html (?this :todo-view/ui ?view)
   (?this :todo/task ?task)
   (?view = [:label [:input {:type "checkbox"}] ?task]))
-(concept :todo-view/directory :the app.todo.view/directory :as {:html any})
+(concept :todo-view/directory :the app.notes.todo.view/directory :as {:html any})
 (view/html (app:todos :todo-view/directory ?view)
   (?todo :todo/task ?task)
   (?view = [:ul ... (distinct [:li ?task])]))
@@ -47,7 +47,7 @@ async fn it_draws_one_entity_with_the_displays_in_it() {
     assert_eq!(
         page,
         "<section><h1>Lisbon &amp; &lt;Porto&gt;</h1>\
-         <tonk-display model=\":app/todo\">\
+         <tonk-display model=\"app.notes/todo\">\
          <ul><li>Book flights</li><li>Pack</li></ul></tonk-display></section>"
     );
 }
@@ -57,7 +57,7 @@ async fn it_draws_one_entity_with_the_displays_in_it() {
 #[dialog_common::test]
 async fn it_finds_a_concept_by_each_of_its_names() {
     let host = holding(&[(None, TRIP)]).await;
-    for name in ["app/todo", ":app/todo", "todo"] {
+    for name in ["app.notes/todo", ":app.notes/todo", "app/todo", "todo"] {
         let list = drawn(&host, name).await.unwrap();
         assert_eq!(list, "<ul><li>Book flights</li><li>Pack</li></ul>");
     }
@@ -82,7 +82,7 @@ async fn it_names_what_is_missing() {
     let missing = drawn(&host, "trip:lisbon@trip!card").await.unwrap_err();
     assert!(
         matches!(&missing, RenderError::NoView { model, view, .. }
-            if model == "app/trip" && view == "card"),
+            if model == "app.notes/trip" && view == "card"),
         "{missing}"
     );
 
@@ -95,7 +95,7 @@ async fn it_names_what_is_missing() {
 
 #[dialog_common::test]
 async fn it_asks_which_of_two_concepts_a_name_says() {
-    let other = "(concept :work/todo :the work/todo :as {:task text})";
+    let other = "(concept :work/todo :the app.work/todo :as {:task text})";
     let host = holding(&[(None, &format!("{TRIP}\n{other}"))]).await;
     let error = drawn(&host, "todo").await.unwrap_err();
     assert!(
@@ -109,12 +109,11 @@ async fn it_asks_which_of_two_concepts_a_name_says() {
 #[dialog_common::test]
 async fn it_draws_a_display_of_another_branch() {
     let page = r#"
-(concept :shown/view :the app.shown/view :as {:html any})
-(concept :app/shown :the app/shown :as text)
-(concept :shown-view/ui :the app.shown.view/ui :as {:html any})
+(concept :app/shown :the app.notes/shown :as text)
+(concept :shown-view/ui :the app.notes.shown.view/ui :as {:html any})
 (view/html (?this :shown-view/ui ?view)
   (?this :app/shown ?branch)
-  (?view = [:tonk-display {:with ?branch :model :app/trip :entity trip:lisbon}]))
+  (?view = [:tonk-display {:with ?branch :model :app.notes/trip :entity trip:lisbon}]))
 (assert (page:1 :app/shown "main"))
 (assert (page:2 :app/shown "gone"))
 "#;
@@ -131,9 +130,9 @@ async fn it_draws_a_display_of_another_branch() {
 #[dialog_common::test]
 async fn it_leaves_what_stands_in_for_an_empty_view() {
     let text = TRIP.replace(
-        "[:tonk-display {:model :app/todo}]",
-        r#"[:tonk-display {:model :app/todo :entity todo:gone} [:p "none yet"]]
-           [:tonk-display {:model :app/todo :entity todo:pack} [:p "not this"]]"#,
+        "[:tonk-display {:model :app.notes/todo}]",
+        r#"[:tonk-display {:model :app.notes/todo :entity todo:gone} [:p "none yet"]]
+           [:tonk-display {:model :app.notes/todo :entity todo:pack} [:p "not this"]]"#,
     );
     let host = holding(&[(None, &text)]).await;
     let page = drawn(&host, "trip:lisbon@trip").await.unwrap();
@@ -145,11 +144,11 @@ async fn it_leaves_what_stands_in_for_an_empty_view() {
 #[dialog_common::test]
 async fn it_does_not_follow_a_view_that_shows_itself() {
     let looped = r#"
-(concept :app/loop :the app/loop :as text)
-(concept :loop-view/ui :the app.loop.view/ui :as {:html any})
+(concept :app/loop :the app.notes/loop :as text)
+(concept :loop-view/ui :the app.notes.loop.view/ui :as {:html any})
 (view/html (?this :loop-view/ui ?view)
   (?this :app/loop ?name)
-  (?view = [:tonk-display {:model :app/loop :entity ?this}]))
+  (?view = [:tonk-display {:model :app.notes/loop :entity ?this}]))
 (assert (loop:1 :app/loop "round"))
 "#;
     let host = holding(&[(None, looped)]).await;
@@ -163,12 +162,12 @@ async fn it_draws_displays_to_a_depth() {
     let mut chain = String::from(
         r#"
 (concept :link/next :the app.link/next :as entity)
-(concept :link-view/ui :the app.link.view/ui :as {:html any})
-(concept :app/link :the app/link :as {:next entity})
+(concept :link-view/ui :the app.notes.link.view/ui :as {:html any})
+(concept :app/link :the app.notes/link :as {:next entity})
 (rule (deduce (?this :app/link {:next ?next})) (?this :link/next ?next))
 (view/html (?this :link-view/ui ?view)
   (?this :link/next ?next)
-  (?view = [:b [:tonk-display {:model :app/link :entity ?next}]]))
+  (?view = [:b [:tonk-display {:model :app.notes/link :entity ?next}]]))
 "#,
     );
     for at in 0..20 {
@@ -188,15 +187,15 @@ async fn it_lists_the_displays_of_a_page_and_the_records_of_each() {
     let route = RenderRoute::parse("trip:lisbon@trip").unwrap();
     let page = outline(&host, &route).await.unwrap();
     assert_eq!(page.model, "trip");
-    assert_eq!(page.route, "trip:lisbon@app/trip");
-    assert_eq!(page.concept.as_deref(), Some("app/trip"));
+    assert_eq!(page.route, "trip:lisbon@app.notes/trip");
+    assert_eq!(page.concept.as_deref(), Some("app.notes/trip"));
     assert_eq!(page.description.as_deref(), Some("A trip being planned"));
     assert_eq!(page.records, 1);
 
     let [todo] = &page.children[..] else {
         panic!("{page:#?}");
     };
-    assert_eq!((&*todo.route, todo.records), ("app/todo", 2));
+    assert_eq!((&*todo.route, todo.records), ("app.notes/todo", 2));
     let items: Vec<(&str, &str)> = todo
         .items
         .iter()
@@ -206,11 +205,11 @@ async fn it_lists_the_displays_of_a_page_and_the_records_of_each() {
         items,
         [
             (
-                "todo:flights@app/todo",
+                "todo:flights@app.notes/todo",
                 r#"(todo:flights :app/todo {:task "Book flights"})"#
             ),
             (
-                "todo:pack@app/todo",
+                "todo:pack@app.notes/todo",
                 r#"(todo:pack :app/todo {:task "Pack"})"#
             ),
         ]
@@ -225,7 +224,7 @@ async fn it_lists_the_displays_of_a_page_and_the_records_of_each() {
 async fn it_lists_no_record_a_display_in_it_shows() {
     let text = TRIP.replace(
         "(distinct [:li ?task])",
-        "(distinct [:li ?task [:tonk-display {:model :app/todo :entity ?todo}]])",
+        "(distinct [:li ?task [:tonk-display {:model :app.notes/todo :entity ?todo}]])",
     );
     let host = holding(&[(None, &text)]).await;
     let list = outline(&host, &RenderRoute::parse("todo").unwrap()).await;
@@ -239,15 +238,15 @@ async fn it_lists_no_record_a_display_in_it_shows() {
 #[dialog_common::test]
 async fn it_keeps_a_display_that_is_not_drawn_in_the_outline() {
     let text = TRIP.replace(
-        "[:tonk-display {:model :app/todo}]",
-        "[:tonk-display {:model :app/missing}] [:tonk-display {:model :app/todo}]",
+        "[:tonk-display {:model :app.notes/todo}]",
+        "[:tonk-display {:model :app.notes/missing}] [:tonk-display {:model :app.notes/todo}]",
     );
     let host = holding(&[(None, &text)]).await;
     let route = RenderRoute::parse("trip:lisbon@trip").unwrap();
     let page = outline(&host, &route).await.unwrap();
     assert_eq!(page.children.len(), 2, "{page:#?}");
     let missing = page.children[0].error.as_deref();
-    assert_eq!(missing, Some("no concept matched `app/missing`"));
+    assert_eq!(missing, Some("no concept matched `app.notes/missing`"));
     assert_eq!(page.children[1].error, None);
     let error = render(&host, &route).await.unwrap_err();
     assert!(matches!(&error, RenderError::NoConcept(_)), "{error}");

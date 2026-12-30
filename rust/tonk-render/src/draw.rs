@@ -307,12 +307,12 @@ fn question(claim: &Claim) -> String {
 
 /// The entity the row `text` is of.
 fn subject(text: &str) -> Option<String> {
-    let row = parse(text).ok()?.into_iter().next()?;
-    let Syntax::Tuple(items) = row else {
+    let rows = parse(text).ok()?;
+    let [Syntax::Application(of, _)] = &rows[..] else {
         return None;
     };
-    match items.first()? {
-        Syntax::Constant(Value::Entity(entity)) => Some(entity.as_str().into()),
+    match &**of {
+        Syntax::Constant(Value::Entity(entity)) => Some(entity.to_string()),
         _ => None,
     }
 }

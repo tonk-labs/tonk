@@ -23,8 +23,8 @@ pub async fn holding(places: &[(Option<&str>, &str)]) -> Held<impl Reader + Stac
     let (env, peer) = test_session_with_peer().await;
     let repo = test_repo(&env, &peer).await;
     let mut held = BTreeMap::new();
-    for (place, text) in places {
-        let branch = repo.branch(place.unwrap_or("page")).open();
+    for (at, (place, text)) in places.iter().enumerate() {
+        let branch = repo.branch(format!("place-{at}")).open();
         let branch = branch.perform(&env).await.expect("the branch opens");
         let stack = branch.stack().perform(&env).await;
         let stack = stack.expect("the stack opens");

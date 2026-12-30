@@ -10,13 +10,13 @@ use crate::common::TestSite;
 /// People, with a card for one and a list of them all.
 const PERSON: &str = r#"
 (concept :person/name :the app.person/name :as text)
-(concept :app/person :the app/person :as {:name text} @description "A person")
+(concept :app/person :the app.people/person :as {:name text} @description "A person")
 (rule (deduce (?this :app/person {:name ?name})) (?this :person/name ?name))
-(concept :person-view/ui :the app.person.view/ui :as {:html any})
+(concept :person-view/ui :the app.people.person.view/ui :as {:html any})
 (view/html (?this :person-view/ui ?view)
   (?this :person/name ?name)
   (?view = [:article [:h2 ?name]]))
-(concept :person-view/directory :the app.person.view/directory :as {:html any})
+(concept :person-view/directory :the app.people.person.view/directory :as {:html any})
 (view/html (app:people :person-view/directory ?view)
   (?person :person/name ?name)
   (?view = [:ul ... (distinct [:li ?name])]))
@@ -65,7 +65,10 @@ async fn it_names_a_concept_and_a_view_that_are_not_there() -> Result<()> {
         "{error}"
     );
     let error = drawn(&test, "person:ann@person!badge").await.unwrap_err();
-    assert_eq!(error.to_string(), "no view `badge` found for `app/person`");
+    assert_eq!(
+        error.to_string(),
+        "no view `badge` found for `app.people/person`"
+    );
     Ok(())
 }
 
@@ -75,8 +78,8 @@ async fn it_names_a_concept_and_a_view_that_are_not_there() -> Result<()> {
 async fn it_draws_what_the_session_holds() -> Result<()> {
     let test = people().await?;
     test.eval_inline(
-        r#"(concept :badge-view/ui :the app.badge.view/ui :as {:html any})
-           (concept :app/badge :the app/badge :as text)
+        r#"(concept :badge-view/ui :the app.people.badge.view/ui :as {:html any})
+           (concept :app/badge :the app.people/badge :as text)
            (view/html (?this :badge-view/ui ?view)
              (?this :app/badge ?text :in :session)
              (?view = [:b ?text]))"#,
@@ -95,11 +98,11 @@ async fn it_draws_what_the_session_holds() -> Result<()> {
 async fn it_draws_a_display_of_this_space_and_refuses_another() -> Result<()> {
     let test = people().await?;
     test.eval_inline(
-        r#"(concept :app/window :the app/window :as text)
-           (concept :window-view/ui :the app.window.view/ui :as {:html any})
+        r#"(concept :app/window :the app.people/window :as text)
+           (concept :window-view/ui :the app.people.window.view/ui :as {:html any})
            (view/html (?this :window-view/ui ?view)
              (?this :app/window ?place)
-             (?view = [:tonk-display {:with ?place :model :app/person :entity person:bo}]))"#,
+             (?view = [:tonk-display {:with ?place :model :app.people/person :entity person:bo}]))"#,
     )
     .await?;
     let own = test.site.repository.did();
