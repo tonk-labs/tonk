@@ -1,26 +1,18 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { form, methods, methodSource, read, views } from './library.mjs';
 
-// Every `element!:` method in the profile library is a JavaScript function
+// Every element's method in the profile library is a JavaScript function
 // the guest compiles when it defines the element. One that does not parse
 // leaves the whole element undefined, and everything inside it inert, with
 // nothing said; so each must at least compile.
-const library = readFileSync(new URL('../../tonk-core/assets/library/profile.yaml', import.meta.url), 'utf8');
 
 test('every element method in the profile library compiles', () => {
-  const names = [...library.matchAll(/^element!: &([a-z-]+)$/gm)].map((match) => match[1]);
-  assert.ok(names.length > 0, 'the profile library defines elements');
+  assert.ok(methods.length > 0, 'the profile library defines elements');
   const broken = [];
-  let methods = 0;
-  for (const name of names) {
-    const section = library.split(`element!: &${name}\n`)[1].split(/\n(?=[a-z][a-z/-]*!:)/)[0];
-    for (const [, method, source] of section.matchAll(/^    ([a-z-]+): \|\n((?:      .*\n|[ \t]*\n)+)/gm)) {
-      methods++;
-      try { Function(`return (${source})`); } catch (error) { broken.push(`${name}.${method}: ${error.message}`); }
-    }
+  for (const { element, name, source } of methods) {
+    try { Function(`return (${source})`); } catch (error) { broken.push(`${element}.${name}: ${error.message}`); }
   }
-  assert.ok(methods > 0, 'the elements have methods');
   assert.deepEqual(broken, []);
 });
 
@@ -37,30 +29,18 @@ const DOM_MEMBERS = new Set([
 
 test('no element method in the profile library shadows a DOM member', () => {
   const camel = (key) => key.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-  const shadowing = [];
-  for (const [, name, body] of library.matchAll(/^element!: &([a-z-]+)\n([\s\S]*?)(?=\n[a-z][a-z/-]*!:|$(?![\s\S]))/gm)) {
-    const methods = body.split(/\n  method:\n/)[1]?.split(/\n  [a-z]/)[0] ?? '';
-    for (const [, key] of methods.matchAll(/\n    ([a-z-]+): /g)) {
-      if (DOM_MEMBERS.has(camel(key))) shadowing.push(`${name}.${key}`);
-    }
-  }
+  const shadowing = methods
+    .filter(({ name }) => DOM_MEMBERS.has(camel(name)))
+    .map(({ element, name }) => `${element}.${name}`);
   assert.deepEqual(shadowing, []);
 });
 
-// The source of one element's method, as the guest compiles it.
-const methodSource = (element, method) => {
-  const section = library.split(`element!: &${element}\n`)[1].split(/\n(?=[a-z][a-z/-]*!:)/)[0];
-  const match = section.match(new RegExp(`\\n    ${method}: \\|\\n((?:      .*\\n|[ \\t]*\\n)+)`));
-  assert.ok(match, `${element} has a ${method} method`);
-  return match[1];
-};
-
 test('space settings omit the address action and sharing keeps personal and legacy links separate', () => {
-  const row = library.split('id="body-{subject}" inert>')[1].split('</space-actions>')[0];
-  assert.doesNotMatch(row, /data-space-address|data-copy-link/);
-  assert.match(row, /data-section="sharing"/);
-  assert.match(row, /<personal-link hidden>/);
-  assert.match(row, /<space-links [^>]*hidden>/);
+  const row = form('[:div {:class "hub-body"');
+  assert.doesNotMatch(row, /:data-space-address|:data-copy-link/);
+  assert.match(row, /:data-section "sharing"/);
+  assert.match(row, /\[:personal-link \{:hidden true\}\]/);
+  assert.match(row, /\[:space-links \{[^}]*:hidden true\}\]/);
 });
 
 test("only the designated passlink is the default, including after removal or reload", () => {
@@ -218,30 +198,29 @@ test('a passkey date shows its year only when it is not this year', () => {
 });
 
 test("every hub dialog's heading is lower case, as the hub's sheets are", () => {
-  const headings = [...library.matchAll(/<tonk-dialog appearance="hub"[^>]*\bheading="([^"]+)"/g)].map((match) => match[1]);
+  const headings = [...views.matchAll(/\[:tonk-dialog \{:appearance "hub"[^}]*:heading "([^"]+)"/g)].map((match) => match[1]);
   assert.ok(headings.length > 0, 'the library has hub dialogs');
   assert.deepEqual(headings.filter((heading) => heading !== heading.toLowerCase()), []);
 });
 
 test('the seed page is a hub page, so its dialog wears the hub look', () => {
-  const view = library.split('this: tonk:seed/route\n  show:')[1].split('\nroute!:')[0];
-  assert.match(view, /class="hub-page tonk-hub seed-page"/);
-  assert.match(view, /with:src="look@space"/);
-  assert.match(view, /with:src="hub@space"/);
-  assert.match(view, /class="hub-sheet"/);
+  const view = form('(view/html (?this :seed-route-view/ui');
+  assert.match(view, /:class "hub-page tonk-hub seed-page"/);
+  assert.match(view, /:class "hub-sheet"/);
 });
 
 test('space actions and confirmations live inside the expanded row', () => {
-  const body = library.split('id="body-{subject}" inert>')[1].split('</space-actions>')[0];
-  assert.match(body, /<space-actions class="hub-own" hidden>/);
+  const body = form('[:div {:class "hub-body"');
+  assert.match(body, /\[:space-actions \{:class "hub-own" :hidden true\}/);
   for (const action of ['rename', 'create', 'remove']) {
-    assert.match(body, new RegExp('<hub-row-task hidden[^>]*data-space-' + action + '-dialog'));
+    assert.match(body, new RegExp(`\\[:hub-row-task \\{:hidden true[^}]*:data-space-${action}-dialog`));
   }
 });
 
 test("the mobile nav's button rules stop at its own controls, not its dialog's", () => {
-  assert.doesNotMatch(library, /\.mobile-nav button\b/);
-  assert.match(library, /\.mobile-nav > a, \.mobile-nav \.mobile-create \{ display:flex; width:100%;/);
+  const styles = read('profile-views.css');
+  assert.doesNotMatch(styles, /\.mobile-nav button\b/);
+  assert.match(styles, /\.mobile-nav > a, \.mobile-nav \.mobile-create \{ display:flex; width:100%;/);
 });
 
 test('the delete-account note names no spaces when the account owns none', () => {
@@ -276,16 +255,19 @@ test('a row question focuses its safe answer and restores the opener on close', 
 });
 
 test("a space's links take no list margin, so they and their note share one edge", () => {
-  assert.match(library, /space-links \.hub-link \{ margin:0; \}/);
+  assert.match(read('profile-views.css'), /space-links \.hub-link \{ margin:0; \}/);
 });
 
 test('New link lists concrete space routes and directory views without placeholder URLs', () => {
   const views = method('space-links', 'views');
   const routes = ['/', '/Board notes', '/notebook/{*entity}', '/../other', '//elsewhere', '/%2e%2e', '/{*model}']
-    .map(path => ({ fields: { path, concept: 'tonk:directory/route' } }));
-  assert.deepEqual(views({}, routes, [{ this: 'tonk:board' }, { this: 'tonk:_' }]), [
+    .map(path => ({ fields: { path, concept: 'xyz.tonk.directory/route' } }));
+  const rules = ['on:xyz.tonk.table.view/directory', 'on:com.example.garden.bed.view/directory', 'on:xyz.tonk.table.view/ui']
+    .map(derives => ({ fields: { derives } }));
+  assert.deepEqual(views({}, routes, rules), [
     { name: 'Home', path: '/' }, { name: 'Board notes', path: '/Board%20notes' },
-    { name: 'board', path: '/tonk%3Aboard' },
+    { name: 'table', path: '/xyz.tonk/table' },
+    { name: 'com.example.garden/bed', path: '/com.example.garden/bed' },
   ]);
 });
 
@@ -382,8 +364,8 @@ test('preview setup and troubleshooting show the OAuth server on the current dep
 });
 
 test('the palette only mounts beside the space line and respects handled shortcuts', () => {
-  assert.equal(library.match(/<command-palette /g)?.length, 1);
-  assert.match(library, /<command-palette space=\{space-repo\} branch=\{space-branch\} profile="\{profile-branch\}@profile:tonk"/);
+  assert.equal(views.match(/\[:command-palette /g)?.length, 1);
+  assert.match(form('[:command-palette '), /:space \?space-repo\s+:branch \?space-branch\s+:data-profile \[\?profile-branch "@profile:tonk"\]/);
   let listener, opened = 0;
   const document = { addEventListener: (_, fn) => { listener = fn; }, removeEventListener: (_, fn) => {
     assert.equal(fn, listener); listener = null;
@@ -401,7 +383,7 @@ test('the palette only mounts beside the space line and respects handled shortcu
 
 test('access questions are inert until confirmed, and publication waits for the space', async () => {
   const calls = [];
-  const window = { tonk: { transact: async claim => calls.push(claim) } };
+  const window = { tonk: { invoke: async (command, record) => calls.push({ command, record }) } };
   const session = { subject: 'did:key:chosen', admin: true, ready: true, links: {load() {}},
     published: async () => true };
   const self = { _session: session, gate: () => '', draw() {}, setAttribute() {}, removeAttribute() {},
@@ -414,9 +396,8 @@ test('access questions are inert until confirmed, and publication waits for the 
   await act(self, 'public');
   await act(self, 'publish');
   assert.equal(session.public, true);
-  const {predicate, parameters} = calls[0].claims[0].application;
-  assert.equal(predicate.concept.with.space.the, 'xyz.tonk.publish/space');
-  assert.equal(parameters.space, session.subject);
+  assert.equal(calls[0].command, ':space/publish');
+  assert.equal(calls[0].record.space, session.subject);
   session.admin = false;
   await act(self, 'unpublish');
   assert.equal(calls.length, 1);
@@ -485,7 +466,7 @@ test('the account receipt only names visible transfers and dismissal survives re
 
 test('a write member may ask for a tool, but a contained validation failure exposes neither copy', async () => {
   let issued = false;
-  const window = {tonk: {transact: async () => { issued = true; }}};
+  const window = {tonk: {invoke: async () => { issued = true; }}};
   const session = {subject:'did:key:writer', admin:false, canInvite:true, ready:true,
     invitation: async () => issued ? {status:'ready',link:'unexpected'} : undefined};
   const self = { _session:session, gate: () => '', draw() {}, setAttribute() {}, removeAttribute() {},
@@ -531,7 +512,7 @@ test('only a live receipt for this copied invitation announces a connection', as
 test('an identical tool refusal is tied to the new command on retry', async () => {
   let run;
   const window = {tonk:{
-    transact: async claim => { run = claim.claims[0].application.parameters.this; },
+    invoke: async (_command, _record, options) => { run = options.this; },
     query: async query => {
       assert.ok(run && query.terms.this === run);
       return [{fields:{failed:'check your permissions'}}];
