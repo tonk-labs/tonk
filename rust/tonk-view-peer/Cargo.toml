@@ -15,11 +15,11 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-dialog-credentials = { git = "https://github.com/dialog-db/dialog-db.git", rev = "1a314714f504d4c5db21b49390a113ccddd59acc", version = "0.5.0" }
-dialog-effects = { git = "https://github.com/dialog-db/dialog-db.git", rev = "1a314714f504d4c5db21b49390a113ccddd59acc", version = "0.5.0" }
-dialog-repository = { git = "https://github.com/dialog-db/dialog-db.git", rev = "1a314714f504d4c5db21b49390a113ccddd59acc", version = "0.5.0" }
-dialog-ucan-core = { git = "https://github.com/dialog-db/dialog-db.git", rev = "1a314714f504d4c5db21b49390a113ccddd59acc", version = "0.5.0" }
-dialog-varsig = { git = "https://github.com/dialog-db/dialog-db.git", rev = "1a314714f504d4c5db21b49390a113ccddd59acc", version = "0.5.0" }
+dialog-credentials = { git = "https://github.com/dialog-db/dialog-db.git", rev = "0fd58e98ce0ae9b6a7e31f31dae9f14b1d029f0d", version = "0.5.0" }
+dialog-effects = { git = "https://github.com/dialog-db/dialog-db.git", rev = "0fd58e98ce0ae9b6a7e31f31dae9f14b1d029f0d", version = "0.5.0" }
+dialog-repository = { git = "https://github.com/dialog-db/dialog-db.git", rev = "0fd58e98ce0ae9b6a7e31f31dae9f14b1d029f0d", version = "0.5.0" }
+dialog-ucan-core = { git = "https://github.com/dialog-db/dialog-db.git", rev = "0fd58e98ce0ae9b6a7e31f31dae9f14b1d029f0d", version = "0.5.0" }
+dialog-varsig = { git = "https://github.com/dialog-db/dialog-db.git", rev = "0fd58e98ce0ae9b6a7e31f31dae9f14b1d029f0d", version = "0.5.0" }
 js-sys = "0.3"
 tonk-worker = { path = "../tonk-worker", features = ["volatile-storage"] }
 url = "2"
