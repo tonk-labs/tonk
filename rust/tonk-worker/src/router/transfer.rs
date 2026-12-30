@@ -62,7 +62,7 @@ fn strip_governance_rows(csv: &str) -> String {
 /// `GET /api/repository/{repo}/branch/{branch}/export`
 ///
 /// Streams every artifact on the branch as a CSV document
-/// (`the,of,as,is,cause` columns). Read-only.
+/// (`the,of,as,is` columns). Read-only.
 #[wasm_compat]
 pub async fn export(
     State(state): State<AppState>,
@@ -263,7 +263,7 @@ pub struct ImportResponse {
 
 /// `POST /api/repository/{repo}/branch/{branch}/import`
 ///
-/// Reads a `text/csv` body (`the,of,as,is,cause` columns) and
+/// Reads a `text/csv` body (`the,of,as,is` columns; any other is ignored) and
 /// commits what a branch takes of it in one transaction. Returns the
 /// revision, broadcast so subscribers refresh, and what stayed out.
 #[wasm_compat]
@@ -524,7 +524,7 @@ mod tests {
             "content-type was {content_type:?}",
         );
         assert!(
-            csv.starts_with("the,of,as,is,cause"),
+            csv.starts_with("the,of,as,is\n"),
             "export missing CSV header: {csv}",
         );
         assert!(

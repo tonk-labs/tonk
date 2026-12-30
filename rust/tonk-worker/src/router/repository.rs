@@ -10080,7 +10080,8 @@ mod tests {
             .unwrap();
         let entity: dialog_corpus::Entity = tonk_schema::Replica::SELF_STATE_HERE.parse().unwrap();
         let rows: Vec<tonk_schema::ProfileIdentity> = session
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::ProfileIdentity> {
                 this: Term::from(entity),
@@ -10685,7 +10686,8 @@ mod tests {
 
         let entity: dialog_corpus::Entity = tonk_schema::Replica::SELF_STATE_HERE.parse().unwrap();
         let rows: Vec<tonk_schema::ProfileIdentity> = session
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::ProfileIdentity> {
                 this: Term::from(entity),
@@ -10974,7 +10976,8 @@ mod tests {
             .await
             .expect("profile main opens");
         let rows: Vec<ShareBlocked> = main
-            .handle()
+            .state
+            .stack()
             .query()
             .select(dialog_query::Query::<ShareBlocked> {
                 this: Term::var("this"),
@@ -11006,7 +11009,8 @@ mod tests {
             .await
             .expect("content branch opens");
         let rows: Vec<ShareBlocked> = branch
-            .handle()
+            .state
+            .stack()
             .query()
             .select(dialog_query::Query::<ShareBlocked> {
                 this: Term::var("this"),

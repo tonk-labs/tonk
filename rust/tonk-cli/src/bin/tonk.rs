@@ -546,7 +546,7 @@ enum Command {
     /// and the bulk path in.
     #[command(hide = true, after_help = "Examples:\n  tonk import data.csv")]
     Import {
-        /// The CSV file to read (`the,of,as,is,cause` columns).
+        /// The CSV file to read (`the,of,as,is` columns).
         #[arg(value_name = "PATH", value_parser = client_path)]
         file: PathBuf,
         /// Branch to import onto (defaults to the active branch).

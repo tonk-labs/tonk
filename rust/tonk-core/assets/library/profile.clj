@@ -782,6 +782,10 @@
 ; The repository location token, picked off the site entity.
 (concept :site/repo :the xyz.tonk.site/repo :as text)
 
+; The target entity from the path, picked off the site entity. A notebook
+; that a person installs on a profile reads it.
+(concept :site/entity :the xyz.tonk.site/entity :as entity)
+
 ; The /inspector page — a query inspector over the profile DB.
 (concept :inspector/route :the xyz.tonk.inspector/route :as {:path text :repo text :branch text :profile-branch (option text)})
 (rule (deduce (?this :inspector/route {:path ?path :repo ?repo :branch ?branch :profile-branch (option ?profile-branch)}))

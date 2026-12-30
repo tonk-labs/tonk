@@ -760,7 +760,8 @@ mod tests {
             .await
             .expect("profile main acquires");
         let in_flight: Vec<tonk_schema::SpaceReplicating> = main
-            .handle()
+            .state
+            .stack()
             .query()
             .select(Query::<tonk_schema::SpaceReplicating> {
                 this: Term::var("this"),
