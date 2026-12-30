@@ -26,6 +26,20 @@ pub const SPACE: &str = "/library/core.clj";
 /// What a profile starts from, by the name its install is recorded under.
 pub const PROFILE: &str = "/library/profile.clj";
 
+/// The library's components, each with an entity that only it states: its
+/// documents that a space installs one by one, but for the languages. A
+/// person puts one in with `tonk eval table.clj` as well, which records no
+/// install.
+pub const COMPONENTS: [(&str, &str); 7] = [
+    ("code-editor", "tonk:code-editor/language/yaml"),
+    ("meta", "id:replica/active-branch"),
+    ("notebook", "tonk:notebook/route"),
+    ("prose-editor", "tonk:prose"),
+    ("table", "tonk:table/sheet"),
+    ("tree-inspector", "tonk:tree-inspector/console"),
+    ("version-control", "tonk:version-control/head"),
+];
+
 /// The relations of an install's record, which say something of the install
 /// and nothing of the library.
 pub const RECORD: &str = "xyz.tonk.seed/";
@@ -277,6 +291,15 @@ pub async fn given_way<Env: SelectProvider>(
 /// address of a person's own.
 pub fn is_shipped(source: &str) -> bool {
     source.starts_with("/library/")
+}
+
+/// Whether the library of every space or profile brings the document at
+/// `source`. It is recorded with that library, never as an install of its
+/// own: that one would be taken for the space's main one.
+pub fn is_brought(source: &str) -> bool {
+    let file = source.strip_prefix("/library/");
+    let parts = || tonk_library::SPACE.iter().chain(tonk_library::PROFILE);
+    file.is_some_and(|file| parts().any(|part| *part == file))
 }
 
 /// What the library an earlier release installed from `source` is called now:

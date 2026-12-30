@@ -195,26 +195,6 @@ const HOME: &str = "id:tonk/space";
 /// The page a space of the earlier release opens on until it is given another.
 const BLANK: &str = "tonk:blank";
 
-/// The components of the earlier release's library, each with an entity only
-/// it states. A person puts one in with `tonk eval table.yaml` as well, which
-/// records no install. Those a space's own library brings now are in
-/// [`BROUGHT`].
-const COMPONENTS: [(&str, &str); 7] = [
-    ("code-editor", "tonk:code-editor/language/yaml"),
-    ("meta", "id:replica/active-branch"),
-    ("notebook", "tonk:notebook/route"),
-    ("prose-editor", "tonk:prose"),
-    ("table", "tonk:table/sheet"),
-    ("tree-inspector", "tonk:tree-inspector/console"),
-    ("version-control", "tonk:version-control/head"),
-];
-
-/// The components of the earlier release that the library of every space
-/// brings now. One is recorded with that library, never as an install of its
-/// own: it would be taken for the space's main one, and the next upgrade
-/// would leave the space nothing else.
-const BROUGHT: [&str; 2] = ["/library/issue.clj", "/library/tasks.clj"];
-
 /// What goes in the place of what the earlier release installed.
 #[derive(Default)]
 struct Prepared {
@@ -256,7 +236,7 @@ impl Prepared {
         }));
         let unrecorded = installs::unrecorded(branch, env).await.map_err(failed)?;
         let mut sources = sources(&installed, is_profile(branch, &installed, env).await?);
-        for (component, only) in COMPONENTS {
+        for (component, only) in installs::COMPONENTS {
             let source = format!("/library/{component}.clj");
             let known = sources.iter().any(|(known, _)| *known == source);
             let stands = installs::standing(branch, &[only], env).await;
@@ -318,7 +298,7 @@ fn sources(installed: &[Installed], profile: bool) -> Vec<(String, String)> {
             true => installs::successor(&install.source),
             false => main.to_owned(),
         };
-        if BROUGHT.contains(&source.as_str()) {
+        if source != main && installs::is_brought(&source) {
             continue;
         }
         let prior = install.seed.to_string();
@@ -525,13 +505,9 @@ mod tests {
     /// where the earlier release recorded it as an install of its own.
     #[test]
     fn it_records_no_install_of_what_the_library_brings() {
-        let brought = tonk_library::SPACE.iter();
-        let brought: Vec<String> = brought.map(|part| format!("/library/{part}")).collect();
-        for (component, _) in COMPONENTS {
-            assert!(!brought.contains(&format!("/library/{component}.clj")));
-        }
-        for part in BROUGHT {
-            assert!(brought.contains(&part.to_owned()), "{part}");
+        for (component, _) in installs::COMPONENTS {
+            let source = format!("/library/{component}.clj");
+            assert!(!installs::is_brought(&source), "{source}");
         }
         let installed = |name: &str, seed: &str| Installed {
             seed: seed.parse().unwrap(),

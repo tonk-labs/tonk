@@ -4169,6 +4169,10 @@ async fn installs_in(
 ) -> Result<Vec<InstalledSeed>, String> {
     let mut seeds = installed_seeds(tonk, session).await?;
     seeds.retain(|seed| lineage(&seed.source) == in_lineage);
+    // Tonk's own before any other a space has recorded as its main one. They
+    // come in the order of their hashes, which says nothing of which it runs.
+    let own = [installs::SPACE, installs::PROFILE];
+    seeds.sort_by_key(|seed| !own.contains(&seed.source.as_str()));
     Ok(seeds)
 }
 

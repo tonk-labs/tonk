@@ -199,6 +199,37 @@ async fn a_space_has_its_library_whole_and_a_name_of_its_own() {
     assert!(space.is_named("Garden").await);
 }
 
+/// A space keeps to the library it runs beside a record of a part of it,
+/// whichever of the two hashes comes first.
+#[dialog_common::test]
+async fn a_space_keeps_its_library_beside_a_record_of_a_part() {
+    let tonk = test_state().await;
+    let part = library("part", &["part"]);
+    let mut orders = BTreeSet::new();
+    for release in 0.. {
+        let first = format!("{}; release {release}\n", library("home", &["x"]));
+        if !orders.insert(library::version(&first) < library::version(&part)) {
+            continue;
+        }
+        let space = Branch::space(&tonk, &first).await;
+        let source = "/library/issue.clj";
+        let recorded = install_fresh_from(&tonk, space.key(), CONTENT_BRANCH, source, &part, &[]);
+        recorded.await.unwrap();
+        assert_eq!(space.installs().await, 2);
+        assert!(space.upgrade(&library("home", &["x", "y"])).await);
+        assert_eq!(space.installs().await, 1);
+        for name in ["x", "y"] {
+            assert_eq!(space.read(&label(name)).await.unwrap().len(), 1, "{name}");
+        }
+        let session = space.session().await;
+        let runs = read_installed_seed(&tonk, &session).await.unwrap().unwrap();
+        assert_eq!(runs.source, library::SPACE);
+        if orders.len() == 2 {
+            break;
+        }
+    }
+}
+
 /// What a library carried through a release and then dropped goes with the
 /// next, what it shares with the last stays, and an earlier library installed
 /// again is an upgrade like any other.
