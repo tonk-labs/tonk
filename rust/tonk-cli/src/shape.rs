@@ -267,7 +267,7 @@ impl Shape {
         }
 
         // What every rule a new one may hold by asks for, and no member shows.
-        let mut free: Vec<&Concluded> = by.iter().copied().collect();
+        let mut free = by.clone();
         if !shape.conditional {
             free.retain(|rule| !rule.conditions);
         }
