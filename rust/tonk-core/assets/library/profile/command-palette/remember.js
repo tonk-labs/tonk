@@ -1,5 +1,5 @@
 (self, proposal) => {
-  const profile = self.getAttribute('profile');
+  const profile = self.getAttribute('data-profile');
   if (!profile) return;
   const field = (domain, name, as) => ({ the: `tonk.dialog.intent.${domain}/${name}`, as });
   const time = Date.now();

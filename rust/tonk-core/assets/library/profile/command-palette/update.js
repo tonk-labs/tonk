@@ -10,7 +10,7 @@ async (self) => {
   // The branch of the space the page shows: `main` unless the page
   // is on another one.
   const on = space && `${self.getAttribute('branch') || 'main'}@${space}`;
-  const branches = [on, self.getAttribute('profile')].filter(Boolean);
+  const branches = [on, self.getAttribute('data-profile')].filter(Boolean);
   if (!branches.length) return;
   // The site of the page being looked at: the space's, nested in the
   // bar's frame, else this frame's own. Its route and its selection
@@ -54,7 +54,7 @@ async (self) => {
   // What was run from the palette is kept on the profile; the space
   // ranks its own commands and their values by it too. Read once per
   // opening.
-  const profile = self.getAttribute('profile');
+  const profile = self.getAttribute('data-profile');
   if (space && profile && !self.__memory) {
     const field = (name, as) => ({ the: name, as, cardinality: 'one' });
     const recall = async (domain, extra) => {

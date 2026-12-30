@@ -5,6 +5,7 @@
 //! the style sheets and the methods of the elements they stand on, and each
 //! test names what of it a page is held to.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
@@ -1937,4 +1938,161 @@ fn it_draws_a_devices_request_as_the_connect_a_device_task() {
     // the other two panes keep their copy on the same parts
     assert!(PROFILE.contains(">attach a local space to this account</h1>"));
     assert!(PROFILE.contains(">sign in through another tonk</h1>"));
+}
+
+/// What an element's script asks for that no view of the library writes: an
+/// option for another page to use, or what something outside the library
+/// says on it.
+const OFFERED: &[(&str, &[&str])] = &[
+    // Written by the sync status it holds (`tonk-fab`, `sync_status.rs`).
+    ("space-line", &["data-sync-status", "state"]),
+    // For whoever draws one: no view of the library sets these.
+    (
+        "code-editor",
+        &[
+            "active-line",
+            "auto-focus",
+            "line-numbers",
+            "placeholder",
+            "readonly",
+        ],
+    ),
+    ("hub-menu", &["id"]),
+    (
+        "prose-editor",
+        &["caret", "content", "readonly", "switcher", "value"],
+    ),
+];
+
+/// The attributes `node` writes on each element of its markup, by tag.
+fn written(node: &Syntax, into: &mut BTreeMap<String, BTreeSet<String>>) {
+    match node {
+        Syntax::Application(operator, operand) => {
+            written(operator, into);
+            let parts = operand.items.iter().chain(operand.terms.values());
+            parts.for_each(|part| written(part, into));
+        }
+        Syntax::Tuple(items) => {
+            if let [tag, Syntax::Map(attributes), ..] = &items[..]
+                && let Some(tag) = tag.as_label()
+            {
+                let names = attributes.iter().map(|(name, _)| name.to_string());
+                let names = names.map(|name| name.trim_start_matches(':').to_owned());
+                into.entry(tag.to_owned()).or_default().extend(names);
+            }
+            items.iter().for_each(|item| written(item, into));
+        }
+        Syntax::Map(members) => members.iter().for_each(|(_, value)| written(value, into)),
+        _ => {}
+    }
+}
+
+/// The names `script` gives to `call`, `self.getAttribute(`, as texts.
+fn named(script: &str, call: &str) -> impl Iterator<Item = String> {
+    script.split(call).skip(1).filter_map(|rest| {
+        let quote = rest.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+        rest[1..].split(quote).next().map(str::to_owned)
+    })
+}
+
+/// The attributes `script` reaches as members of `data`, `self.dataset.`.
+fn data<'a>(script: &'a str, data: &str) -> impl Iterator<Item = (String, &'a str)> {
+    script.split(data).skip(1).map(|rest| {
+        let end = rest.find(|c: char| !c.is_alphanumeric());
+        let (member, rest) = rest.split_at(end.unwrap_or(rest.len()));
+        let mut name = "data-".to_owned();
+        for letter in member.chars() {
+            if letter.is_uppercase() {
+                name.push('-');
+            }
+            name.extend(letter.to_lowercase());
+        }
+        (name, rest)
+    })
+}
+
+/// A script that asks its element for an attribute the views write under
+/// another name finds nothing and says nothing: the palette lost every
+/// command of the profile that way.
+#[dialog_common::test]
+fn it_writes_each_attribute_an_element_reads() {
+    let documents: Vec<_> = tonk_library::files()
+        .filter(|(path, _)| path.ends_with(".clj"))
+        .flat_map(|(_, text)| parse_document(text).trees)
+        .collect();
+    let mut known = BTreeMap::new();
+    for form in &documents {
+        written(form, &mut known);
+    }
+    // What a script writes, on whatever element.
+    let mut set = BTreeSet::new();
+    for (_, script) in tonk_library::files().filter(|(path, _)| path.ends_with(".js")) {
+        set.extend(named(script, ".setAttribute("));
+        set.extend(named(script, ".toggleAttribute("));
+        let assigned = data(script, ".dataset.");
+        let assigned = assigned.filter(|(_, rest)| {
+            let rest = rest.trim_start();
+            rest.starts_with('=') && !rest.starts_with("==")
+        });
+        set.extend(assigned.map(|(name, _)| name));
+    }
+    let mut scripts = Vec::new();
+    for form in &documents {
+        let Syntax::Application(_, asserted) = form else {
+            continue;
+        };
+        let Some(Syntax::Application(of, facts)) = asserted.items.first() else {
+            continue;
+        };
+        let of = of.to_string();
+        let Some(tag) = of.strip_prefix("tonk:element/") else {
+            continue;
+        };
+        for pair in facts.items.as_chunks::<2>().0 {
+            let Syntax::Map(members) = &pair[1] else {
+                continue;
+            };
+            for (name, value) in members {
+                let texts = (name, value);
+                let (Syntax::Constant(Value::String(name)), Syntax::Constant(Value::String(text))) =
+                    texts
+                else {
+                    continue;
+                };
+                match pair[0].as_label() {
+                    // What it starts with, where a view writes none.
+                    Some("element/attribute") => {
+                        let known: &mut BTreeSet<String> = known.entry(tag.to_owned()).or_default();
+                        known.insert(name.clone());
+                    }
+                    Some("element/method") => scripts.push((tag.to_owned(), text.as_str())),
+                    _ => {}
+                }
+            }
+        }
+    }
+    let mut unwritten = Vec::new();
+    let mut asked = 0;
+    for (tag, method) in &scripts {
+        let script = match method.strip_prefix("@include ./") {
+            Some(path) => file(path),
+            None => method,
+        };
+        let names = named(script, "self.getAttribute(")
+            .chain(named(script, "self.hasAttribute("))
+            .chain(data(script, "self.dataset.").map(|(name, _)| name));
+        let offered = OFFERED.iter().filter(|(of, _)| of == tag);
+        let offered: Vec<&str> = offered
+            .flat_map(|(_, names)| names.iter().copied())
+            .collect();
+        for name in names {
+            asked += 1;
+            let there = known.get(tag).is_some_and(|known| known.contains(&name));
+            if !there && !set.contains(&name) && !offered.contains(&&*name) {
+                unwritten.push(format!("<{tag}> reads {name}: {method}"));
+            }
+        }
+    }
+    assert!(asked > 40, "{asked} reads found");
+    assert!(unwritten.is_empty(), "{}", unwritten.join("\n"));
 }
