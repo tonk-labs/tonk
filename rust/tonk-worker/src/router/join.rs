@@ -63,7 +63,7 @@ use dialog_effects::archive::Get;
 use dialog_query::{Output as _, Query, Term};
 use dialog_remote_ucan::UcanAddress;
 use dialog_repository::{
-    Branch, PullError, RemoteSite, Repository, RepositoryExt as _, ResolveEnv, SiteAddress,
+    Branch, RemoteSite, Repository, RepositoryExt as _, ResolveEnv, SiteAddress,
 };
 use dialog_ucan::{Ucan, UcanDelegation};
 use dialog_ucan_core::DelegationChain;
