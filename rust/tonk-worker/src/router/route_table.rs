@@ -63,6 +63,9 @@ const ROUTES: &[&str] = &[
     "/api/repository/{repo}/branch/{branch}/export",
     "/api/repository/{repo}/branch/{branch}/host/{host}/{entity}",
     "/api/repository/{repo}/branch/{branch}/import",
+    // No command: a branch an earlier release wrote takes none before it is
+    // moved, and what this chooses is not to be stored.
+    "/api/repository/{repo}/branch/{branch}/move/{choice}",
     "/api/repository/{repo}/branch/{branch}/query",
     "/api/repository/{repo}/branch/{branch}/site",
     "/api/repository/{repo}/branch/{branch}/sync",

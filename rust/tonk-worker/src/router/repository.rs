@@ -11958,6 +11958,17 @@ mod meta_migration_tests {
                 dialog_remote_ucan::UcanAddress::new("https://sync.example.test/ucan/"),
             )),
         );
+        // Not before a person asked for it.
+        ensure_remote_config(&tonk, &repository, &key, &configuration)
+            .await
+            .expect_err("nothing is written into what the earlier release laid out");
+        assert!(
+            meta.migration_pending(&tonk.operator)
+                .await
+                .expect("the layout is read"),
+            "and it is left as it was"
+        );
+        super::super::library::convert(&subject);
         ensure_remote_config(&tonk, &repository, &key, &configuration)
             .await
             .expect("the write moves the meta branch to this release's format first");

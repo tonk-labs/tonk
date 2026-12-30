@@ -33,10 +33,9 @@ pub trait Libraries: ConditionalSend + ConditionalSync {
     async fn text(&self, source: &str) -> Result<String, String>;
 
     /// Whether the person asked for what an earlier release wrote in the
-    /// space `subject` to be moved (see [`crate::trial`]).
-    fn converts(&self, _subject: &Did) -> bool {
-        false
-    }
+    /// space `subject` to be moved (see [`crate::trial`]). Whoever carries
+    /// the libraries has to answer it.
+    fn converts(&self, subject: &Did) -> bool;
 }
 
 /// The library in this binary: what a program without an origin to read it
@@ -62,6 +61,10 @@ impl Libraries for tonk_library::Bundled {
             format!("{source} is not whole: {}", first.unwrap_or_default())
         })
     }
+
+    fn converts(&self, _: &Did) -> bool {
+        false
+    }
 }
 
 /// No library: what a reactor has until it is given one. A branch that holds
@@ -73,6 +76,10 @@ pub(crate) struct NoLibraries;
 impl Libraries for NoLibraries {
     async fn text(&self, source: &str) -> Result<String, String> {
         Err(format!("nothing here ships {source}"))
+    }
+
+    fn converts(&self, _: &Did) -> bool {
+        false
     }
 }
 

@@ -247,7 +247,7 @@ impl TonkSite {
     /// --site <path>` adopts pre-existing storage.
     pub async fn init_at_with(root: &Path, config: SiteConfig) -> Result<Self> {
         crate::connections::reject_generic_open(root)?;
-        crate::trial::admit(&site_location(root, REPO_NAME)?).await?;
+        admit(root).await?;
         std::fs::create_dir_all(root)
             .with_context(|| format!("failed to create {}", root.display()))?;
         // Record the format beside the data, so the next incompatible change
@@ -1303,6 +1303,12 @@ pub(crate) fn reactor_for(profile: &Peer<NativeSpace>, repository: &Repository) 
         )))),
     );
     reactor
+}
+
+/// Refuse the site at `root` where the trial leaves it as it is
+/// ([`crate::trial`]). It writes nothing.
+pub(crate) async fn admit(root: &Path) -> Result<()> {
+    crate::trial::admit(&site_location(root, REPO_NAME)?).await
 }
 
 /// Where the space `name` of the site at `root` is stored: the directory
