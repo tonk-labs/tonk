@@ -5726,7 +5726,6 @@ dependencies = [
  "tonk-render",
  "tonk-router",
  "tonk-schema",
- "tonk-template",
  "tonk-worker-api",
  "tower",
  "tower-service",
