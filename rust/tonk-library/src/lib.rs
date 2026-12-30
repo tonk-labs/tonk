@@ -38,6 +38,13 @@ pub const PROFILE: &[&str] = &["profile.clj", "profile-views.clj", "profile-elem
 /// Each document and script of the library, by its path relative to [`ROOT`].
 const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 
+/// Every document and script of the library, by its path relative to [`ROOT`]
+/// and as written.
+pub fn files() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let texts = FILES.iter();
+    texts.filter_map(|(path, bytes)| Some((*path, std::str::from_utf8(bytes).ok()?)))
+}
+
 /// The library's directory as a location.
 pub fn root() -> Url {
     Url::parse(ROOT).expect("ROOT is a directory URL")

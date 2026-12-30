@@ -133,20 +133,17 @@ async fn publish(env: &CommandEnv, this: &dialog_corpus::Entity, state: &str, me
 }
 
 async fn send(env: &CommandEnv, command: &SendEmailInvitation) -> Result<(), TonkWorkerError> {
-    let id = &command.id.0;
+    let id = &command.id;
     if !tonk_invite::delivery::valid_id(id) {
         return Err(unavailable());
     }
-    let root = account(env, &command.account.0.to_string()).await?;
+    let root = account(env, &command.account.to_string()).await?;
     let tonk = env.state().read().await.clone();
     let origin = origin(&tonk).await?;
     let mut args = BTreeMap::from([
         ("invitation".into(), Promised::String(id.clone())),
-        ("email".into(), Promised::String(command.email.0.clone())),
-        (
-            "space".into(),
-            Promised::String(command.space.0.to_string()),
-        ),
+        ("email".into(), Promised::String(command.email.clone())),
+        ("space".into(), Promised::String(command.space.to_string())),
     ]);
     let prepared = call(&tonk, &root, &origin, "prepare", args.clone()).await?;
     drop(tonk);
@@ -168,7 +165,7 @@ async fn send(env: &CommandEnv, command: &SendEmailInvitation) -> Result<(), Ton
             crate::axum::RequestOrigin::parse(origin.as_str()).map_err(|_| unavailable())?;
         let axum::Json(minted) = super::create_invite::mint_invite(
             env.state().clone(),
-            command.space.0.to_string(),
+            command.space.to_string(),
             request_origin,
             request,
             Some(&root),
@@ -208,7 +205,7 @@ impl Provider<SendEmailInvitation> for CommandEnv {
                     "Invitation sent. They can sign in or create an account to join this space.",
                 )
                 .await;
-                Done::with(command.space.0.clone())
+                Done::with(command.space.clone())
             }
             Err(error) => {
                 publish(self, &command.this, "failed", &error.to_string()).await;
@@ -226,10 +223,10 @@ impl Provider<ClaimEmailInvitation> for CommandEnv {
         }
         publish(self, &command.this, "pending", "Checking your invitation…").await;
         let result = async {
-            if !tonk_invite::delivery::valid_id(&command.id.0) {
+            if !tonk_invite::delivery::valid_id(&command.id) {
                 return Err(unavailable());
             }
-            let root = account(self, &command.account.0.to_string()).await?;
+            let root = account(self, &command.account.to_string()).await?;
             let tonk = self.state().read().await;
             let origin = origin(&tonk).await?;
             let answer = call(
@@ -237,13 +234,13 @@ impl Provider<ClaimEmailInvitation> for CommandEnv {
                 &root,
                 &origin,
                 "claim",
-                BTreeMap::from([("invitation".into(), Promised::String(command.id.0.clone()))]),
+                BTreeMap::from([("invitation".into(), Promised::String(command.id.clone()))]),
             )
             .await?;
             let envelope: tonk_invite::delivery::DeliveryEnvelope =
                 serde_json::from_value(answer).map_err(|_| unavailable())?;
             let invite = envelope
-                .into_invite(&root.root_did, &command.id.0)
+                .into_invite(&root.root_did, &command.id)
                 .await
                 .map_err(|_| unavailable())?;
             let url = invite
@@ -278,14 +275,10 @@ mod tests {
     fn command(id: &str) -> SendEmailInvitation {
         SendEmailInvitation {
             this: "id:send-email-invitation".parse().unwrap(),
-            id: tonk_schema::domain::send_email_invitation::Id(id.into()),
-            email: tonk_schema::domain::send_email_invitation::Email("friend@example.com".into()),
-            space: tonk_schema::domain::send_email_invitation::Space(
-                "did:key:zSpace".parse().unwrap(),
-            ),
-            account: tonk_schema::domain::send_email_invitation::Account(
-                "did:key:zAccount".parse().unwrap(),
-            ),
+            id: id.into(),
+            email: "friend@example.com".into(),
+            space: "did:key:zSpace".parse().unwrap(),
+            account: "did:key:zAccount".parse().unwrap(),
         }
     }
 

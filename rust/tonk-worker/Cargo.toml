@@ -158,6 +158,7 @@ axum = { workspace = true, features = ["tokio", "http1"] }
 tonk-template = { workspace = true }
 anyhow = { workspace = true }
 dialog-common = { workspace = true, features = ["helpers"] }
+dialog-notation = { workspace = true }
 dialog-peer = { workspace = true, features = ["helpers"] }
 dialog-repository = { workspace = true, features = ["helpers"] }
 rand = { workspace = true }

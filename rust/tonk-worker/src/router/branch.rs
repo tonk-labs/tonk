@@ -288,10 +288,10 @@ impl dialog_capability::Provider<tonk_schema::command::CreateBranch> for crate::
                 "A branch can only be made from the profile.",
             ));
         }
-        let repo = command.space.0.to_string();
-        let name = command.name.0.trim().to_owned();
-        let base = command.base.0.trim().to_owned();
-        let site = command.site.0;
+        let repo = command.space.to_string();
+        let name = command.name.trim().to_owned();
+        let base = command.base.trim().to_owned();
+        let site = command.site;
         log!("command CreateBranch space={repo} name={name} base={base}");
 
         match create_branch(self.state(), &repo, &name, &base).await {
@@ -327,8 +327,6 @@ mod tests {
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     wasm_bindgen_test_configure!(run_in_service_worker);
 
-    const CORE_LIBRARY: &str = include_str!("../../../tonk-core/assets/library/core.yaml");
-
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     use crate::router::repository::profile_library_tests::test_state;
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -356,15 +354,9 @@ mod tests {
         let info: crate::router::RepositoryInfo = serde_json::from_slice(&body).unwrap();
         {
             let tonk = state.read().await;
-            crate::router::repository::install_fresh_seed(
-                &tonk,
-                &info.name,
-                "main",
-                CORE_LIBRARY,
-                &[],
-            )
-            .await
-            .expect("main seeds");
+            crate::router::repository::seed_empty_branch(&tonk, &info.name, "main")
+                .await
+                .expect("main seeds");
         }
         (app, state, info.name)
     }
@@ -441,7 +433,7 @@ mod tests {
     #[dialog_common::test]
     async fn it_makes_no_branch_when_a_tab_opens_one() {
         let (app, state, repo) = space("opened-branch").await;
-        let load = r#"{"claims":[{"op":"assert","application":{"predicate":{"kind":"transient","concept":{"with":{"path":{"the":"xyz.tonk.site/path","as":"Text","cardinality":"one"}}}},"parameters":{"this":"site:opened-branch","path":"/"}}}]}"#;
+        let load = r#"{"invoke":{"command":":tonk/load","record":{"path":"/"},"this":"site:opened-branch"}}"#;
 
         for _ in 0..2 {
             let mut request = Request::builder()
@@ -554,8 +546,6 @@ mod tests {
         repo: &str,
         origin_repo: &str,
     ) -> tonk_schema::invocation::Outcome {
-        use tonk_schema::domain::command::current::create_branch as field;
-
         <CommandEnv as dialog_capability::Provider<tonk_schema::command::CreateBranch>>::execute(
             &CommandEnv::new(
                 state.clone(),
@@ -567,10 +557,10 @@ mod tests {
             ),
             tonk_schema::command::CreateBranch {
                 this: "id:create-branch".parse().unwrap(),
-                space: field::Space(repo.parse().unwrap()),
-                name: field::Name("test".to_owned()),
-                base: field::Base("main".to_owned()),
-                site: field::Site("site:create-branch".parse().unwrap()),
+                space: repo.parse().unwrap(),
+                name: "test".to_owned(),
+                base: "main".to_owned(),
+                site: "site:create-branch".parse().unwrap(),
             },
         )
         .await
@@ -602,8 +592,6 @@ mod tests {
             "the profile branch makes it"
         );
     }
-
-    const PROFILE_LIBRARY: &str = include_str!("../../../tonk-core/assets/library/profile.yaml");
 
     /// The `xyz.tonk.site/{field}` text the profile branch holds for `site`.
     async fn profile_site_field(
@@ -644,19 +632,15 @@ mod tests {
     /// that.
     #[dialog_common::test]
     async fn it_tells_a_profile_tab_its_branch_is_missing_until_it_is_made() {
-        use tonk_schema::domain::command::current::create_branch as field;
-
         let (app, state, repo) = space("profile-tab-branch").await;
         let profile_branch = {
             let tonk = state.read().await;
-            crate::router::evaluate::evaluate_profile_body_recording(
-                &tonk,
-                &tonk.active_branch,
-                PROFILE_LIBRARY.to_owned(),
-                &|_| Vec::new(),
-            )
-            .await
-            .expect("the profile library seeds");
+            let library = crate::router::library::document(crate::router::library::PROFILE);
+            let branch = tonk
+                .reactor
+                .profile_repository()
+                .branch(&tonk.active_branch);
+            crate::router::evaluate::write_on(&tonk, branch, library.await.unwrap()).await;
             tonk.active_branch.clone()
         };
         let site = "site:profile-tab";
@@ -672,7 +656,7 @@ mod tests {
             &profile,
             tonk_schema::command::Load {
                 this: site.parse().unwrap(),
-                path: tonk_schema::domain::command::load::Path(format!("/space/test@{repo}")),
+                path: format!("/space/test@{repo}"),
             },
         )
         .await
@@ -687,10 +671,10 @@ mod tests {
             &profile,
             tonk_schema::command::CreateBranch {
                 this: "id:profile-tab-create".parse().unwrap(),
-                space: field::Space(repo.parse().unwrap()),
-                name: field::Name("test".to_owned()),
-                base: field::Base("main".to_owned()),
-                site: field::Site(site.parse().unwrap()),
+                space: repo.parse().unwrap(),
+                name: "test".to_owned(),
+                base: "main".to_owned(),
+                site: site.parse().unwrap(),
             },
         )
         .await

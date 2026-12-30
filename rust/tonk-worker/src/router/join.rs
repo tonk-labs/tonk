@@ -106,16 +106,9 @@ const SPACE_MODEL_NAME: &str = "tonk/space";
 /// Attribute binding a bookmark name to the entity it refers to.
 const NAME_REFERENT: &str = "db.name/referent";
 
-/// Marker claim every concept declared on a branch carries. Its presence is
+/// What a declaration writes on the relation it declares: that it's there is
 /// what separates "the name resolves" from "the model behind it exists".
-///
-/// Deliberately the marker and not `db.meta/source`: `source` is the
-/// descriptor materialised as JSON by the concept-of-concept query, which
-/// reconstructs it from the branch's facts. Nothing ever asserts it, so a raw
-/// claims read for `source` answers "no" for every concept that has ever
-/// existed (see `tonk_schema::concept::concept_of_concept_descriptor`). The
-/// marker is the fact the query itself enumerates concepts by.
-const CONCEPT_MARKER: &str = "db.meta/concept";
+const CONCEPT_MARKER: &str = "dialog.concept/value";
 
 /// The provider surface a branch read, commit, or remote fallback needs.
 ///
@@ -1998,7 +1991,7 @@ impl dialog_capability::Provider<tonk_schema::command::Join> for crate::router::
         // A link from another host arrives carried, as `/join/{link}`
         // (see `tonk_invite::join_address`): it is the link that joins,
         // while the page it runs on is still this host's `/join`.
-        let page = command.url.0;
+        let page = command.url;
         let carried = tonk_invite::join_address::carried(&page);
         let mut link = carried.clone().unwrap_or_else(|| page.clone());
         if tonk_invite::shortcut::is_shortcut(&link) {
@@ -2775,8 +2768,6 @@ mod invite_name_tests {
     /// never the wire.
     #[dialog_common::test]
     async fn it_resolves_a_pasted_short_link_before_joining() {
-        use dialog_corpus::Statement as _;
-        use dialog_query::the;
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
         let state = crate::router::command::tests::native::test_state().await;
@@ -2812,11 +2803,8 @@ mod invite_name_tests {
         // The same transient the Hub paste form commits, through the
         // full dispatch path (profile origin selects the vocabulary
         // that carries Join).
-        let mut changes = dialog_corpus::Changes::new();
-        the!("xyz.tonk.command.join/url")
-            .of("cmd:join".parse::<dialog_corpus::Entity>().unwrap())
-            .is(short)
-            .assert(&mut changes);
+        let record = serde_json::json!({ "url": short });
+        let changes = crate::router::command::tests::sends(":tonk/join", record);
         crate::router::command::invoke_commands(
             &state,
             crate::router::command::CommandOrigin::default(),
@@ -2838,9 +2826,6 @@ mod invite_name_tests {
     /// `/join` visit.
     #[dialog_common::test]
     async fn it_joins_a_link_carried_to_join() {
-        use dialog_corpus::Statement as _;
-        use dialog_query::the;
-
         let state = crate::router::command::tests::native::test_state().await;
         let (link, key) = named_invite_url(0xD1, 0xD2, "Carried Space").await;
         let page = tonk_invite::join_address::carrying(
@@ -2849,11 +2834,8 @@ mod invite_name_tests {
         )
         .unwrap();
 
-        let mut changes = dialog_corpus::Changes::new();
-        the!("xyz.tonk.command.join/url")
-            .of("cmd:join".parse::<dialog_corpus::Entity>().unwrap())
-            .is(page)
-            .assert(&mut changes);
+        let record = serde_json::json!({ "url": page });
+        let changes = crate::router::command::tests::sends(":tonk/join", record);
         crate::router::command::invoke_commands(
             &state,
             crate::router::command::CommandOrigin::default(),
@@ -4213,32 +4195,17 @@ pub(crate) mod tests {
                 .expect("the repository name commits");
         }
 
-        // The shape `core.yaml` seeds for a lean space: a pinned concept for
-        // the canvas, and the cardinality-one `tonk/space` alias pointing at
-        // it. The space route mounts whatever that alias resolves to.
-        const SPACE_MODEL: &str = r#"concept!: &blank
-  this: tonk:blank
-  description: A lean repo's starting canvas.
-  with:
-    subject:
-      the: xyz.tonk.replica/subject
-      as: entity
-      cardinality: :one
-      description: The space this canvas belongs to
-
-name!:
-  this: id:tonk/space
-  entity: tonk:blank
+        // What core ships for a space without a home of its own: the canvas,
+        // and the name the space route mounts.
+        const SPACE_MODEL: &str = r#"
+(concept :tonk/blank :the xyz.tonk/blank :as {:subject entity})
+(concept :name/referent :the db.name/referent :as entity)
+(assert (id:tonk/space :name/referent :xyz.tonk/blank))
 "#;
         {
             let guard = state.read().await;
-            crate::router::evaluate::seed_on_branch(
-                &guard,
-                guard.reactor.repository(&repo).branch("main"),
-                SPACE_MODEL.to_owned(),
-            )
-            .await
-            .expect("the space model commits");
+            let branch = guard.reactor.repository(&repo).branch("main");
+            crate::router::evaluate::write_on(&guard, branch, SPACE_MODEL.to_owned()).await;
         }
 
         let tonk = state.read().await;
@@ -4510,7 +4477,7 @@ mod outcome_tests {
         let url = "https://tonk.test/join?access=not-a-delegation#secret-seed";
         let command = tonk_schema::command::Join {
             this: "command:join-test".parse().unwrap(),
-            url: tonk_schema::domain::command::current::join::Url(url.to_owned()),
+            url: url.to_owned(),
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::Join>::execute(&env, command).await;
@@ -4527,9 +4494,7 @@ mod outcome_tests {
         let env = CommandEnv::new(state.clone(), CommandOrigin::default());
         let command = tonk_schema::command::Join {
             this: "command:join-test".parse().unwrap(),
-            url: tonk_schema::domain::command::current::join::Url(
-                "https://tonk.test/join".to_owned(),
-            ),
+            url: "https://tonk.test/join".to_owned(),
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::Join>::execute(&env, command).await;

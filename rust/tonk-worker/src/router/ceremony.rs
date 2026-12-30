@@ -8,7 +8,9 @@
 //! as a [`CeremonyStatus`] row the page subscribes to. Approvals use a
 //! request-specific entity so another handoff cannot supply their status.
 
+use dialog_varsig::Did;
 use tonk_common::log;
+use tonk_schema::command::AuthorizeDevice;
 use tonk_schema::invocation::{Done, Failure, Outcome};
 use tonk_schema::{CeremonyStatus, ceremony, ceremony_state};
 
@@ -319,52 +321,21 @@ impl dialog_capability::Provider<tonk_schema::command::AddRecoveryPhrase>
     }
 }
 
-/// Decode optional account constraints without accepting malformed constraints.
-pub(crate) struct AuthorizeDeviceRequest(tonk_worker_api::DeviceAuthorization);
-impl crate::reactor::Decode for AuthorizeDeviceRequest {
-    fn concepts() -> Vec<&'static dialog_query::ConceptDescriptor> {
-        <tonk_schema::command::AuthorizeDevice as crate::reactor::Decode>::concepts()
-    }
-    fn decode(_entity: dialog_corpus::Entity, facts: &[dialog_corpus::Fact]) -> Option<Self> {
-        decode_authorization(facts).map(Self)
-    }
-}
-impl dialog_capability::Command for AuthorizeDeviceRequest {
-    type Input = Self;
-    type Output = tonk_schema::invocation::Outcome;
-}
-
-fn decode_authorization(
-    facts: &[dialog_corpus::Fact],
-) -> Option<tonk_worker_api::DeviceAuthorization> {
-    use crate::reactor::Decode as _;
-    let entity = facts.first()?.of.clone();
-    // An absent optional field is unbound in the transient decoder. Decode
-    // the original login shape only when no constraint was supplied; an
-    // invalid supplied constraint must never fall back to unrestricted login.
-    let command = if facts
-        .iter()
-        .any(|artifact| artifact.the.to_string() == "xyz.tonk.authorize-device/expected-account")
-    {
-        tonk_schema::command::AuthorizeDevice::decode(entity, facts)?
-    } else {
-        let legacy = tonk_schema::command::legacy::AuthorizeDevice::decode(entity, facts)?;
-        tonk_schema::command::AuthorizeDevice {
-            this: legacy.this,
-            audience: legacy.audience,
-            callback: legacy.callback,
-            name: legacy.name,
-            expected_account: None,
-        }
+/// The authorization `command` asks for, or `None` where it names no device, its
+/// callback is not base58 of a text, or the account it is held to is none: that
+/// one is never taken for a command held to no account.
+fn authorization(command: AuthorizeDevice) -> Option<tonk_worker_api::DeviceAuthorization> {
+    command.audience.parse::<Did>().ok()?;
+    let expected_account = match command.expected_account.trim() {
+        "" => None,
+        account => Some(account.parse::<Did>().ok()?.to_string()),
     };
-    let callback = bs58::decode(&command.callback.0).into_vec().ok()?;
+    let callback = bs58::decode(&command.callback).into_vec().ok()?;
     Some(tonk_worker_api::DeviceAuthorization {
-        audience: command.audience.0.to_string(),
+        audience: command.audience,
         callback: String::from_utf8(callback).ok()?,
-        name: command.name.0,
-        expected_account: command
-            .expected_account
-            .map(|account| account.0.to_string()),
+        name: command.name,
+        expected_account,
     })
 }
 
@@ -372,9 +343,13 @@ fn decode_authorization(
 /// process. Unparseable audience/callback/name skip with a log; an
 /// undeliverable callback is refused before anyone touches a passkey.
 #[dialog_capability::provider]
-impl dialog_capability::Provider<AuthorizeDeviceRequest> for crate::router::CommandEnv {
-    async fn execute(&self, command: AuthorizeDeviceRequest) -> Outcome {
-        let authorization = command.0;
+impl dialog_capability::Provider<AuthorizeDevice> for crate::router::CommandEnv {
+    async fn execute(&self, command: AuthorizeDevice) -> Outcome {
+        let Some(authorization) = authorization(command) else {
+            return Err(Failure::new(
+                "the waiting process gave no usable name, address or account",
+            ));
+        };
         // Refuse a callback the grant could never be delivered to
         // before asking anyone to touch a passkey.
         if let Err(error) = tonk_worker_api::callback::delivery_url(&authorization.callback, &[]) {
@@ -571,9 +546,6 @@ mod connected_return_tests {
 
 #[cfg(test)]
 mod authorization_tests {
-    use super::decode_authorization;
-    use dialog_corpus::{Fact, Value};
-
     // WEB-10: progress from the custody message path must reach the page
     // without a later HTTP request, sync heartbeat, or visibility event.
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -674,15 +646,15 @@ mod authorization_tests {
                 ..Default::default()
             },
         );
-        let command = super::AuthorizeDeviceRequest(tonk_worker_api::DeviceAuthorization {
-            audience: "did:key:test".into(),
-            callback: "http://example.test/".into(),
+        let command = super::AuthorizeDevice {
+            this: "cmd:1".parse().unwrap(),
+            audience: "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK".into(),
+            callback: bs58::encode("http://example.test/").into_string(),
             name: "test connection".into(),
-            expected_account: None,
-        });
+            expected_account: String::new(),
+        };
         let outcome =
-            dialog_capability::Provider::<super::AuthorizeDeviceRequest>::execute(&env, command)
-                .await;
+            dialog_capability::Provider::<super::AuthorizeDevice>::execute(&env, command).await;
         assert!(
             matches!(&outcome, Err(failure) if failure.0.contains("neither a Tonk loopback")),
             "{outcome:?}"
@@ -704,9 +676,7 @@ mod authorization_tests {
         );
         let command = tonk_schema::command::AddPasskey {
             this: "id:add-passkey".parse().unwrap(),
-            account: tonk_schema::domain::command::current::add_passkey::Account(
-                "did:key:test".parse().unwrap(),
-            ),
+            account: "did:key:test".parse().unwrap(),
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::AddPasskey>::execute(&env, command)
@@ -739,45 +709,21 @@ mod authorization_tests {
         assert_ne!(entity, super::authorization_entity(&request));
     }
 
+    /// An account the command is held to is never dropped, malformed or not.
     #[dialog_common::test]
-    fn agent_handoff_authorization_preserves_optional_constraint() {
+    fn an_authorization_keeps_to_the_account_it_names() {
         let did = "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK";
-        let mut facts = vec![
-            ("audience", Value::Entity(did.parse().unwrap())),
-            (
-                "callback",
-                Value::String(bs58::encode("http://127.0.0.1:1234").into_string()),
-            ),
-            ("name", Value::String("terminal".into())),
-        ]
-        .into_iter()
-        .map(|(field, value)| Fact {
-            the: format!("xyz.tonk.authorize-device/{field}")
-                .parse()
-                .unwrap(),
-            of: "urn:test:approval".parse().unwrap(),
-            is: value,
-        })
-        .collect::<Vec<_>>();
-        assert_eq!(decode_authorization(&facts).unwrap().expected_account, None);
-        facts.push(Fact {
-            the: "xyz.tonk.authorize-device/expected-account"
-                .parse()
-                .unwrap(),
-            of: "urn:test:approval".parse().unwrap(),
-            is: Value::Entity(did.parse().unwrap()),
-        });
-        assert_eq!(
-            decode_authorization(&facts)
-                .unwrap()
-                .expected_account
-                .as_deref(),
-            Some(did)
-        );
-        facts.last_mut().unwrap().is = Value::String("invalid account".into());
-        assert!(
-            decode_authorization(&facts).is_none(),
-            "a malformed constraint must not fall back to ordinary login"
-        );
+        let held_to = |account: &str| {
+            super::authorization(super::AuthorizeDevice {
+                this: "cmd:1".parse().unwrap(),
+                audience: did.into(),
+                callback: bs58::encode("http://127.0.0.1:1234").into_string(),
+                name: "terminal".into(),
+                expected_account: account.into(),
+            })
+        };
+        assert_eq!(held_to("").unwrap().expected_account, None);
+        assert_eq!(held_to(did).unwrap().expected_account.as_deref(), Some(did));
+        assert!(held_to("invalid account").is_none());
     }
 }

@@ -19,15 +19,15 @@
       ],
       "files": [
         {
-          "url": "/model.yaml",
-          "sha256": "b04dbb6df4064afaf1c108eb1733146946162452fa0a199cb775b19fd0e60fbd"
+          "url": "/model.clj",
+          "sha256": "1b27f95218cbe58dc40d4ee625ce1b295ca9e90a1a4f4418cfc20fdc89eba5e5"
         },
         {
-          "url": "/view.yaml",
-          "sha256": "5580bc94de626187b1d166f83620974764f3248c2aaeefd133946354e44f6450"
+          "url": "/view.clj",
+          "sha256": "5c650ee845fe4c3469b38d0570936aae7ceb35167c0b2992d646d1afa8d3132d"
         },
         {
-          "url": "/optional-missing.yaml",
+          "url": "/optional-missing.clj",
           "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
           "optional": true
         }
