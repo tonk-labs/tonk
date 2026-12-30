@@ -1854,12 +1854,16 @@ async fn space_op(command: Option<SpaceCommand>, json: bool, flag: Option<&str>)
                 Err(error) => return print_failure(error),
             };
             for diagnostic in &report.diagnostics {
-                eprintln!("warning: {diagnostic}");
+                eprintln!("warning: {}", sync::or_device_moved(diagnostic));
             }
             if json {
                 return print_json(&Rows::new("tonk.space-list.v1", report.rows));
             }
-            println!("{}", tonk_cli::inventory::render(&report.rows));
+            if report.rows.is_empty() && !report.diagnostics.is_empty() {
+                println!("(none of the spaces registered here could be opened)");
+            } else {
+                println!("{}", tonk_cli::inventory::render(&report.rows));
+            }
             let registry = match store.load() {
                 Ok(registry) => registry,
                 Err(error) => return print_failure(error),
@@ -2619,6 +2623,11 @@ async fn status_op(json: bool, space: Option<&str>) -> ExitCode {
     let mut access_rejected = None;
     let sync = match sync::status_with_hash(&site).await {
         Ok(status) => sync_context(status),
+        // The upstream answered: this version cannot read what it holds.
+        Err(sync::SyncError::NewerFormat) => match sync::status_offline(&site).await {
+            Ok(sync) => context::SyncContext::newer_format(sync.hash),
+            Err(error) => return print_coded(error),
+        },
         Err(error) => {
             if let sync::SyncError::Rejected { reason, .. } = &error {
                 access_rejected = Some(reason.clone());
@@ -4243,7 +4252,7 @@ async fn update(disable_check: bool, enable_check: bool) -> ExitCode {
 }
 
 fn print_error(message: impl Into<String>) -> ExitCode {
-    eprintln!("error: {}", message.into());
+    eprintln!("error: {}", sync::or_device_moved(message.into()));
     ExitCode::IoError
 }
 
@@ -4251,7 +4260,34 @@ fn print_error(message: impl Into<String>) -> ExitCode {
 /// context alone by default, the whole chain (`{:#}`) under `--verbose`.
 /// The difference between "failed to load the local root" and the
 /// "no mount for did:key:…" that actually explains it.
+///
+/// A space moved by a newer version of tonk is said whatever wraps it: the
+/// outer context names the step that stopped, and only an update helps.
 fn failure_text(error: &anyhow::Error) -> String {
+    if let Some(newer @ sync::SyncError::NewerFormat) = error.downcast_ref() {
+        return newer.to_string();
+    }
+    // A space's pulls and pushes answer the error above, so one of dialog's
+    // own is the account's. Any other step met it in what this device
+    // stores: the outer context would name a missing or corrupt credential.
+    if error
+        .chain()
+        .any(|cause| tonk_worker_api::says_newer_format(&cause.to_string()))
+    {
+        let upstream = error.chain().any(|cause| {
+            cause.is::<dialog_repository::PullError>() || cause.is::<dialog_repository::PushError>()
+        });
+        let moved = if upstream {
+            sync::ACCOUNT_MOVED
+        } else {
+            sync::DEVICE_MOVED
+        };
+        return if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
+            format!("{moved} ({error:#})")
+        } else {
+            moved.to_owned()
+        };
+    }
     if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
         format!("{error:#}")
     } else {
@@ -4376,6 +4412,46 @@ async fn open_selected(
         Err(err) => Err(print_error(format!(
             "could not open the active space: {err:#}"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod failure_text_tests {
+    use super::*;
+
+    /// The step that stopped calls the credential missing or corrupt, which
+    /// would send someone to replace a good one.
+    #[test]
+    fn it_asks_for_an_update_when_a_newer_version_moved_this_device() {
+        let newer = anyhow::anyhow!(
+            "State error: This head needs format level 1, and this release reads up to level 0; \
+             upgrade dialog to read it"
+        );
+        let wrapped = newer
+            .context("failed to open profile 'invitation'")
+            .context("connection credential is missing or corrupt");
+        assert_eq!(failure_text(&wrapped), sync::DEVICE_MOVED);
+
+        // Met on the way to the account's service, nothing on this device
+        // was moved.
+        let refused = || dialog_corpus::DialogCorpusError::NewerFormat {
+            level: 1,
+            reads_up_to: 0,
+        };
+        for upstream in [
+            anyhow::Error::new(dialog_repository::PullError::from(refused())),
+            anyhow::Error::new(dialog_repository::PushError::from(refused())),
+        ] {
+            let wrapped = upstream.context("failed to push the account directory");
+            assert_eq!(failure_text(&wrapped), sync::ACCOUNT_MOVED);
+        }
+
+        let corrupt = anyhow::anyhow!("the key does not decode")
+            .context("connection credential is missing or corrupt");
+        assert_eq!(
+            failure_text(&corrupt),
+            "connection credential is missing or corrupt"
+        );
     }
 }
 

@@ -8,12 +8,13 @@
 //! `tonk-schema` re-exports them for the native CLI and the worker.
 
 use dialog_capability::Provider;
+use dialog_capability::history::HistoryError;
 use dialog_common::{ConditionalSync, Holds};
 use dialog_corpus::history::{Context, context_in};
 use dialog_corpus::{DialogCorpusError, Revision};
 use dialog_effects::archive::Load as ArchiveLoad;
 use dialog_effects::blob::Load as BlobLoad;
-use dialog_repository::{Branch, Index};
+use dialog_repository::{Branch, Index, ResolveError};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -141,6 +142,46 @@ pub fn classify(
     }
 }
 
+/// Whether `error` says a head was written by a newer release, in a format
+/// this one would misread: it is at a format level past what this release
+/// reads, or carries a critical format field this release does not know.
+///
+/// Dialog refuses such a head and leaves what is stored here as it was, so
+/// the space goes on being read and written locally. Only an update of the
+/// app syncs it again: trying again with this release cannot succeed.
+///
+/// Some layers keep only an error's words (dialog's `PeerError::State`,
+/// tonk's own "acquire branch: …"), so an error that is not one of the types
+/// is judged by [`says_newer_format`].
+pub fn is_newer_format(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut current = Some(error);
+    while let Some(node) = current {
+        if matches!(
+            node.downcast_ref(),
+            Some(DialogCorpusError::NewerFormat { .. } | DialogCorpusError::UnknownField { .. })
+        ) || matches!(
+            node.downcast_ref(),
+            Some(ResolveError::NewerFormat { .. } | ResolveError::UnknownField { .. })
+        ) || matches!(
+            node.downcast_ref(),
+            Some(HistoryError::NewerFormat { .. } | HistoryError::UnknownField { .. })
+        ) || says_newer_format(&node.to_string())
+        {
+            return true;
+        }
+        current = node.source();
+    }
+    false
+}
+
+/// Whether `text` holds dialog's refusal of a head in a newer format.
+///
+/// For an error whose type was lost on the way. All of dialog's refusals of
+/// such a head end in the same words, which a test holds to them.
+pub fn says_newer_format(text: &str) -> bool {
+    text.contains("upgrade dialog to read it")
+}
+
 /// [`classify`] over `local` and `remote` with their contexts resolved
 /// through `branch` ([`head_context`]). Two heads over one tree, or a
 /// side with no head, need no context and read nothing.
@@ -159,6 +200,11 @@ where
         + Holds
         + ConditionalSync,
 {
+    // A fetch answers a head as the remote holds it. One this release cannot
+    // read is not ahead, behind or diverged: nothing here can order it.
+    if let Some(theirs) = remote {
+        theirs.readable()?;
+    }
     let (Some(ours), Some(theirs)) = (local, remote) else {
         return Ok(classify(local, None, remote, None));
     };
@@ -402,6 +448,36 @@ mod tests {
     }
 
     #[dialog_common::test]
+    fn it_tells_a_newer_format_from_every_other_failure() {
+        use dialog_repository::{FetchRemoteBranchError, LoadBranchError, PullError, PushError};
+
+        let newer = || DialogCorpusError::NewerFormat {
+            level: 1,
+            reads_up_to: 0,
+        };
+        assert!(is_newer_format(&PullError::from(newer())));
+        assert!(is_newer_format(&PushError::from(newer())));
+        assert!(is_newer_format(&PullError::from(
+            DialogCorpusError::UnknownField { code: 7 }
+        )));
+        assert!(is_newer_format(&LoadBranchError::from(
+            ResolveError::NewerFormat {
+                level: 1,
+                reads_up_to: 0,
+            }
+        )));
+
+        assert!(!is_newer_format(&PullError::from(
+            FetchRemoteBranchError::Resolve(ResolveError::Io(std::io::Error::other(
+                "connection refused"
+            )))
+        )));
+        assert!(!is_newer_format(&PullError::from(
+            DialogCorpusError::InvalidSignature("mismatch".to_owned())
+        )));
+    }
+
+    #[dialog_common::test]
     fn it_widens_each_comparison_into_the_matching_sync_state() {
         assert_eq!(SyncState::from(Comparison::Synced), SyncState::Synced);
         assert_eq!(SyncState::from(Comparison::Ahead), SyncState::Ahead);
@@ -437,5 +513,27 @@ mod tests {
         for (state, expected) in cases {
             assert_eq!(serde_json::to_string(&state).unwrap(), expected);
         }
+    }
+
+    /// Every one of dialog's refusals is known by its words, for the layers
+    /// that keep only those. A release that words one differently fails here.
+    #[dialog_common::test]
+    fn it_knows_a_newer_format_by_its_words() {
+        let (level, reads_up_to, code) = (1, 0, 7);
+        for refusal in [
+            HistoryError::NewerFormat { level, reads_up_to }.to_string(),
+            HistoryError::UnknownField { code }.to_string(),
+            DialogCorpusError::NewerFormat { level, reads_up_to }.to_string(),
+            DialogCorpusError::UnknownField { code }.to_string(),
+            ResolveError::NewerFormat { level, reads_up_to }.to_string(),
+            ResolveError::UnknownField { code }.to_string(),
+        ] {
+            assert!(says_newer_format(&refusal), "{refusal}");
+            let kept = std::io::Error::other(format!("State error: {refusal}"));
+            assert!(is_newer_format(&kept), "{kept}");
+        }
+        assert!(!says_newer_format(
+            "State error: the storage is unavailable"
+        ));
     }
 }

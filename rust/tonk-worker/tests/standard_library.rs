@@ -728,6 +728,17 @@ fn it_styles_the_absent_space_as_tonk_edge_chrome() {
         1,
         "the absent-space panel must explain downloading"
     );
+    // A space only an update can bring does not open by itself.
+    for contract in [
+        "<ui-sync-status headless hidden with=\"main@{subject}\">",
+        ".space-unknown-wall[data-sync-status=\"sync:outdated\"] [data-arriving]",
+        "<span data-outdated>{name} needs an app update</span>",
+    ] {
+        assert!(
+            PROFILE_LIBRARY.contains(contract),
+            "the downloading panel must say when only an update helps: `{contract}`"
+        );
+    }
     // The two absence walls are task pages (gooey in-browser/PAGES.md):
     // a sheet, the login and invite recovery, and a way on.
     assert_eq!(

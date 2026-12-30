@@ -532,6 +532,64 @@ mod integration {
         assert!(writes(&bob, &subject).await, "the invitee writes");
     }
 
+    /// The first query of a space this device never held mounts it. When a
+    /// newer version of tonk moved it, that query asks for the update: an
+    /// answer of no rows would say the space is empty.
+    #[dialog_common::test]
+    async fn the_first_query_of_a_moved_space_asks_for_an_update() {
+        use tower::ServiceExt as _;
+
+        let (first, _service, root, remote) = ready_account_state(None).await;
+        let first: AppState = Arc::new(crate::StateLock::new(first));
+        let (key, subject) = synced_space(&first, "Moved garden", &remote).await;
+        {
+            let tonk = first.read().await;
+            let (_, swept) = crate::router::account_state::ensure_account_state_swept(&tonk).await;
+            swept.expect("the account lists the space");
+            let session = tonk
+                .reactor
+                .repository(&key)
+                .branch(repository::CONTENT_BRANCH)
+                .acquire(&tonk.operator)
+                .await
+                .unwrap();
+            crate::router::account_state::tests::move_upstream(&tonk, session.handle()).await;
+        }
+
+        let second = device_on(&root, &remote, None).await;
+        let (_, swept) = crate::router::account_state::ensure_account_state_swept(&second).await;
+        swept.expect("the second device reads the account");
+        let (app, second, _lsp) = crate::router::api_router_with_state(second);
+        let query = dialog_query::ConceptQuery::from(Query::<tonk_schema::RepositoryName> {
+            this: Term::var("this"),
+            name: Term::var("name"),
+        });
+        let query = tonk_schema::query::Query::from(&query);
+        let response = app
+            .oneshot(
+                axum::http::Request::post(format!("/api/repository/{subject}/branch/main/query"))
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(serde_json::to_vec(&query).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(status.as_u16(), 426, "{body}");
+        assert!(body.contains(crate::router::sync::NEWER_FORMAT), "{body}");
+        assert!(
+            second
+                .read()
+                .await
+                .sync_queue
+                .is_held(subject.as_ref(), repository::CONTENT_BRANCH)
+        );
+    }
+
     /// An address nobody registered is refused as not found, and nothing
     /// is minted for it.
     #[dialog_common::test]

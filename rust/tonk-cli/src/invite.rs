@@ -738,7 +738,9 @@ async fn claim_prepared_inner(
             Ok(_) => synced = true,
             Err(error) => {
                 pull_failure = Some(error.to_string());
-                if print_recovery_warnings {
+                if print_recovery_warnings && matches!(error, sync::SyncError::NewerFormat) {
+                    eprintln!("warning: joined, but nothing was pulled: {error}");
+                } else if print_recovery_warnings {
                     eprintln!(
                         "warning: joined, but the initial pull from '{DEFAULT_REMOTE}' failed: {error}\n\
                          run `tonk pull` before making changes so you don't diverge from upstream"

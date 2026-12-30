@@ -21,8 +21,8 @@ use tonk_common::log;
 use tonk_handler_macros::wasm_compat;
 use tonk_schema::SyncState;
 use tonk_worker_api::SyncDisposition;
-use tonk_worker_api::compare_heads;
 pub use tonk_worker_api::{SyncResponse, SyncStatusResponse};
+use tonk_worker_api::{compare_heads, is_newer_format};
 
 use super::{AppState, BranchConfiguration};
 use crate::TonkWorkerError;
@@ -277,6 +277,9 @@ async fn publish_settled_status(
                     Some(TonkWorkerError::Upstream {
                         code: Some(code), ..
                     }) if code == "NOT_PROVISIONED" => tonk_schema::Replica::local_status(),
+                    Some(error) if is_newer_format_failure(&error) => {
+                        tonk_schema::Replica::outdated_status()
+                    }
                     _ => tonk_schema::Replica::offline_status(),
                 };
                 publish_sync_status_attr(tonk, repo, branch, status).await;
@@ -285,7 +288,13 @@ async fn publish_settled_status(
         },
     };
 
-    let state = SyncState::from(compare(handle, local.as_ref(), remote.as_ref(), tonk).await);
+    let state = match compare(handle, local.as_ref(), remote.as_ref(), tonk).await {
+        Ok(comparison) => SyncState::from(comparison),
+        Err(error) => {
+            publish_failure_status(tonk, repo, branch, &error).await;
+            return;
+        }
+    };
     // Re-check pause: it could have landed during the (awaiting) fetch.
     if is_sync_enabled(tonk, repo, branch).await {
         publish_sync_status(tonk, repo, branch, state).await;
@@ -450,9 +459,63 @@ macro_rules! chain_reason {
 chain_reason!(authorization_reason, AuthorizeError, Authorization);
 chain_reason!(rejection_reason, Rejection, Rejected);
 
+/// The code of a sync or a join refused because a newer version of tonk
+/// moved the space: only an update of the app helps.
+pub(crate) const NEWER_FORMAT: &str = "NEWER_FORMAT";
+
+fn newer_format_failure() -> TonkWorkerError {
+    TonkWorkerError::Upstream {
+        status: 426,
+        code: Some(NEWER_FORMAT.to_string()),
+        message: "this space was moved by a newer version of tonk; update the app to sync it"
+            .to_string(),
+    }
+}
+
+/// The space `repo` is on this device in the newer format, so nothing of it
+/// can be read: its pages are asked for the update.
+pub(crate) fn newer_format_here(repo: &str) -> TonkWorkerError {
+    super::navigate::notify_outdated(Some(repo), false);
+    newer_format_failure()
+}
+
+fn is_newer_format_failure(error: &TonkWorkerError) -> bool {
+    matches!(error, TonkWorkerError::Upstream { code: Some(code), .. } if code == NEWER_FORMAT)
+}
+
+/// Remember what a pull, push or sync of `branch` said of this version of
+/// tonk: one it is too old for is not tried again in the background, and one
+/// that went through is.
+async fn note_version<T>(
+    state: &AppState,
+    params: &SyncPath,
+    result: &Result<T, TonkWorkerError>,
+    completed: impl FnOnce(&T) -> bool,
+) {
+    let tonk = state.read().await.clone();
+    match result {
+        Err(error) if is_newer_format_failure(error) => {
+            tonk.sync_queue.hold(&params.repo, &params.branch);
+            let arrived = super::repository::has_arrived(&tonk, &params.repo).await;
+            super::navigate::notify_outdated(Some(&params.repo), arrived);
+        }
+        Ok(answer) if completed(answer) => {
+            tonk.sync_queue.release(&params.repo, &params.branch);
+        }
+        _ => {}
+    }
+}
+
+fn completed(response: &Json<SyncResponse>) -> bool {
+    matches!(response.0.disposition, SyncDisposition::Completed)
+}
+
 fn classified_service_failure(
     error: &(dyn std::error::Error + 'static),
 ) -> Option<TonkWorkerError> {
+    if is_newer_format(error) {
+        return Some(newer_format_failure());
+    }
     if let Some(authorization) = authorization_reason(error) {
         return Some(match authorization {
             AuthorizeError::Revoked { .. } => TonkWorkerError::Upstream {
@@ -519,18 +582,20 @@ fn classified_service_failure(
 /// [`compare_heads`] for a status: a head whose context cannot be read
 /// (its tree unreachable, its ancestry not local) is reported as
 /// `Diverged`, the classifier's own answer for a head it cannot order,
-/// rather than failing the status.
+/// rather than failing the status. A head a newer version of tonk wrote is
+/// the exception: it is not diverged but unreadable here, and is an error.
 async fn compare(
     branch: &dialog_repository::Branch,
     local: Option<&Revision>,
     remote: Option<&Revision>,
     tonk: &crate::worker::TonkState,
-) -> tonk_worker_api::Comparison {
+) -> Result<tonk_worker_api::Comparison, TonkWorkerError> {
     match compare_heads(branch, local, remote, &tonk.operator).await {
-        Ok(comparison) => comparison,
+        Ok(comparison) => Ok(comparison),
+        Err(e) if is_newer_format(&e) => Err(newer_format_failure()),
         Err(e) => {
             log!("sync status: cannot resolve a head's context, reporting diverged: {e}");
-            tonk_worker_api::Comparison::Diverged
+            Ok(tonk_worker_api::Comparison::Diverged)
         }
     }
 }
@@ -584,6 +649,9 @@ async fn publish_failure_status(
     error: &TonkWorkerError,
 ) {
     let status = match error {
+        TonkWorkerError::Upstream {
+            code: Some(code), ..
+        } if code == NEWER_FORMAT => tonk_schema::Replica::outdated_status(),
         TonkWorkerError::Upstream {
             code: Some(code), ..
         } if code == "CREDENTIAL_REVOKED" => tonk_schema::Replica::revoked_status(),
@@ -755,6 +823,13 @@ pub async fn sync_repository(state: &AppState, repo: &str) -> Result<(), String>
 
     let mut failed = false;
     for branch in branches_to_sync(&info.branch) {
+        // This version of tonk cannot read what the remote holds, and no
+        // later try will. The branch is not failed either: a failure is
+        // retried. Say it again instead, to a page opened since, and to one
+        // whose status said offline meanwhile.
+        if hold_stands(state, repo, &branch).await {
+            continue;
+        }
         let params = SyncPath {
             repo: repo.to_string(),
             branch: branch.clone(),
@@ -777,6 +852,24 @@ pub async fn sync_repository(state: &AppState, repo: &str) -> Result<(), String>
     } else {
         Ok(())
     }
+}
+
+/// Whether the background sync leaves `branch` alone because only an updated
+/// tonk can sync it, restating so to the pages that show it. Offline there is
+/// nothing to restate: the sync is let through to report that.
+async fn hold_stands(state: &AppState, repo: &str, branch: &str) -> bool {
+    let tonk = state.read().await.clone();
+    if !tonk.sync_queue.is_held(repo, branch) {
+        return false;
+    }
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    if crate::worker::offline() {
+        return false;
+    }
+    publish_sync_status_attr(&tonk, repo, branch, tonk_schema::Replica::outdated_status()).await;
+    let arrived = super::repository::has_arrived(&tonk, repo).await;
+    super::navigate::notify_outdated(Some(repo), arrived);
+    true
 }
 
 /// Announces a profile swap to work that holds the state across remote IO.
@@ -874,9 +967,11 @@ pub async fn pull(
     Path(params): Path<SyncPath>,
 ) -> Result<Json<SyncResponse>, TonkWorkerError> {
     let work = pull_now(state.clone(), params.clone());
-    unless_swapped(&state, work)
+    let pulled = unless_swapped(&state, work)
         .await
-        .unwrap_or_else(|| Err(gave_way("pull", &params)))
+        .unwrap_or_else(|| Err(gave_way("pull", &params)));
+    note_version(&state, &params, &pulled, completed).await;
+    pulled
 }
 
 async fn pull_now(
@@ -1018,9 +1113,13 @@ pub async fn push(
     Path(params): Path<SyncPath>,
 ) -> Result<Json<SyncResponse>, TonkWorkerError> {
     let work = push_now(state.clone(), params.clone());
-    unless_swapped(&state, work)
+    let pushed = unless_swapped(&state, work)
         .await
-        .unwrap_or_else(|| Err(gave_way("push", &params)))
+        .unwrap_or_else(|| Err(gave_way("push", &params)));
+    // A push with nothing new to send succeeds without asking the remote, so
+    // it says nothing about the format there.
+    note_version(&state, &params, &pushed, |_| false).await;
+    pushed
 }
 
 async fn push_now(
@@ -1173,6 +1272,15 @@ pub async fn sync_status(
     State(state): State<AppState>,
     Path(params): Path<SyncPath>,
 ) -> Result<Json<SyncStatusResponse>, TonkWorkerError> {
+    let status = sync_status_now(state.clone(), params.clone()).await;
+    note_version(&state, &params, &status, |_| false).await;
+    status
+}
+
+async fn sync_status_now(
+    state: AppState,
+    params: SyncPath,
+) -> Result<Json<SyncStatusResponse>, TonkWorkerError> {
     // Renewal first: it takes the write lock, so it cannot run under the
     // read lock this route then holds for its duration. The fetch below
     // presigns, so a lapsed or restarted-worker credential has to be
@@ -1257,8 +1365,14 @@ pub async fn sync_status(
         }
     };
 
-    let sync_state =
-        SyncState::from(compare(handle, local.as_ref(), remote.as_ref(), &tonk_state).await);
+    let sync_state = match compare(handle, local.as_ref(), remote.as_ref(), &tonk_state).await {
+        Ok(comparison) => SyncState::from(comparison),
+        Err(error) => {
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            publish_failure_status(&tonk_state, &params.repo, &params.branch, &error).await;
+            return Err(error);
+        }
+    };
     // Publish the live status to the replica's `tonk/sync` overlay so the
     // chip's subscription reflects it — the same path the HTTP response
     // carries, now also a fact the UI can subscribe to.
@@ -1288,9 +1402,11 @@ pub async fn sync(
     Path(params): Path<SyncPath>,
 ) -> Result<Json<SyncResponse>, TonkWorkerError> {
     let work = sync_now(state.clone(), params.clone());
-    unless_swapped(&state, work)
+    let synced = unless_swapped(&state, work)
         .await
-        .unwrap_or_else(|| Err(gave_way("sync", &params)))
+        .unwrap_or_else(|| Err(gave_way("sync", &params)));
+    note_version(&state, &params, &synced, completed).await;
+    synced
 }
 
 async fn sync_now(
@@ -1708,6 +1824,13 @@ pub struct SyncQueue {
     /// guard over the state across its round trips, so this is what keeps
     /// one from writing into a space while the space is being deleted.
     gates: std::sync::Mutex<HashMap<String, std::sync::Arc<tokio::sync::RwLock<()>>>>,
+    /// Repo and branch whose upstream a newer version of tonk moved to a
+    /// format this one cannot read. The background sync leaves them alone
+    /// for the life of this worker: the update replaces it, and the new
+    /// one starts with none held and sends what was kept here.
+    held: std::sync::Mutex<std::collections::HashSet<(String, String)>>,
+    /// The same of the account.
+    account_held: std::sync::atomic::AtomicBool,
 }
 
 impl SyncQueue {
@@ -1720,6 +1843,40 @@ impl SyncQueue {
             .lock()
             .map(|mut gates| gates.entry(key).or_default().clone())
             .unwrap_or_default()
+    }
+
+    /// Leave `branch` of `repo` out of the background sync.
+    pub(crate) fn hold(&self, repo: &str, branch: &str) {
+        if let Ok(mut held) = self.held.lock() {
+            held.insert((repo.to_owned(), branch.to_owned()));
+        }
+    }
+
+    /// A sync of `branch` went through: take it up again.
+    fn release(&self, repo: &str, branch: &str) {
+        if let Ok(mut held) = self.held.lock() {
+            held.remove(&(repo.to_owned(), branch.to_owned()));
+        }
+    }
+
+    pub(crate) fn is_held(&self, repo: &str, branch: &str) -> bool {
+        self.held
+            .lock()
+            .is_ok_and(|held| held.contains(&(repo.to_owned(), branch.to_owned())))
+    }
+
+    /// Leave the account out of the background sync when `error` says a
+    /// newer version of tonk moved it.
+    pub(crate) fn hold_account_on(&self, error: &(dyn std::error::Error + 'static)) {
+        if is_newer_format(error) {
+            self.account_held
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            super::navigate::notify_outdated(None, true);
+        }
+    }
+
+    pub(crate) fn is_account_held(&self) -> bool {
+        self.account_held.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether `repo` is waiting to sync.
@@ -1944,6 +2101,9 @@ impl SyncQueue {
         }
         if let Ok(mut moved) = self.moved.lock() {
             moved.remove(repo);
+        }
+        if let Ok(mut held) = self.held.lock() {
+            held.retain(|(held, _)| held != repo);
         }
         // Its loop, woken, finds it is no longer the repo's and ends.
         let running = self
@@ -2238,7 +2398,8 @@ pub(crate) async fn watch_open_repos(state: &AppState) {
     for (repo, branch) in open {
         let operator = {
             let tonk = state.read().await;
-            if !is_sync_enabled(&tonk, &repo, "main").await
+            if tonk.sync_queue.is_held(&repo, "main")
+                || !is_sync_enabled(&tonk, &repo, "main").await
                 || !tonk.sync_queue.begin_watching(&repo)
             {
                 continue;
@@ -2271,6 +2432,9 @@ pub(crate) async fn watch_open_repos(state: &AppState) {
 async fn watch_account(state: &AppState) {
     let (key, branch, operator) = {
         let tonk = state.read().await;
+        if tonk.sync_queue.is_account_held() {
+            return;
+        }
         let Ok(ready) = super::account_state::require_ready_account_state(&tonk).await else {
             return;
         };
@@ -2375,6 +2539,17 @@ async fn watch_repo(
                 state.read().await.sync_queue.moved(repo, current_millis());
             }
             Ok(Observation::Stale) => {}
+            Err(error) if is_newer_format(&error) => {
+                log!("{repo} is no longer watched: a newer version of tonk moved it");
+                let tonk = state.read().await.clone();
+                if super::account_state::is_account_key(&tonk, repo).await {
+                    tonk.sync_queue.hold_account_on(&error);
+                } else {
+                    tonk.sync_queue.hold(repo, "main");
+                    hold_stands(state, repo, "main").await;
+                }
+                return;
+            }
             Err(error) => log!("{repo}: a watched head was not recorded: {error}"),
         }
     }
@@ -2570,6 +2745,55 @@ mod tests {
                 ..
             } if code == "ACCESS_DENIED"
         ));
+    }
+
+    /// A space a newer version of tonk moved is neither unavailable nor in
+    /// conflict, on a pull or a push: waiting and pulling again help neither.
+    #[dialog_common::test]
+    fn it_asks_for_an_update_when_the_upstream_is_in_a_newer_format() {
+        use dialog_corpus::DialogCorpusError;
+
+        let newer = || DialogCorpusError::NewerFormat {
+            level: 1,
+            reads_up_to: 0,
+        };
+        for error in [
+            crate::reactor::ReactorError::from(PullError::from(newer())),
+            crate::reactor::ReactorError::from(dialog_repository::PushError::from(newer())),
+        ] {
+            let failure = super::sync_failure(&error);
+            assert!(super::is_newer_format_failure(&failure), "{failure:?}");
+            assert!(failure.to_string().contains("update the app"), "{failure}");
+        }
+    }
+
+    #[dialog_common::test]
+    fn it_does_not_ask_for_an_update_when_the_network_failed() {
+        use dialog_repository::{FetchRemoteBranchError, ResolveError};
+
+        let error = crate::reactor::ReactorError::from(PullError::FetchRemoteBranch(
+            FetchRemoteBranchError::Resolve(ResolveError::Io(std::io::Error::other(
+                "connection refused",
+            ))),
+        ));
+        let TonkWorkerError::Upstream { code, .. } = super::sync_failure(&error) else {
+            panic!("a sync failure is an upstream one");
+        };
+        assert_eq!(code.as_deref(), Some("SYNC_UNAVAILABLE"));
+    }
+
+    #[dialog_common::test]
+    fn it_holds_a_branch_until_it_syncs_or_its_space_is_forgotten() {
+        let queue = super::SyncQueue::default();
+        queue.hold("space", "main");
+        assert!(queue.is_held("space", "main"));
+        assert!(!queue.is_held("space", "draft"));
+        assert!(!queue.is_held("other", "main"));
+        queue.release("space", "main");
+        assert!(!queue.is_held("space", "main"));
+        queue.hold("space", "main");
+        queue.forget("space");
+        assert!(!queue.is_held("space", "main"));
     }
 
     #[dialog_common::test]

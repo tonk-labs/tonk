@@ -2592,7 +2592,7 @@ pub mod tests {
         let state = test_state().await;
         let (app, app_state, _lsp) = super::api_router_with_state(state);
 
-        let (repo, _subject) = put_repo_info(&app, "sync-repo-unreachable").await;
+        let (repo, subject) = put_repo_info(&app, "sync-repo-unreachable").await;
 
         // A real remote address on loopback with nothing listening: the
         // connection is refused immediately (no external network, no
@@ -2634,6 +2634,64 @@ pub mod tests {
             message.contains(&repo),
             "the error should name the repo that failed to reconcile: {message}"
         );
+
+        // Being unreachable is no reason to ask for an update.
+        assert!(!app_state.read().await.sync_queue.is_held(&repo, "main"));
+        // A space only an updated tonk can sync is left alone: this same
+        // unreachable upstream is not asked, so the sweep has no failure to
+        // retry, and its page says why.
+        app_state.read().await.sync_queue.hold(&repo, "main");
+        super::sync_repository(&app_state, &repo)
+            .await
+            .expect("a held branch is not synced");
+        let tonk = app_state.read().await.clone();
+        let session = tonk
+            .reactor
+            .repository(&repo)
+            .branch("main")
+            .acquire(&tonk.operator)
+            .await
+            .unwrap();
+        let shown: Vec<tonk_schema::ReplicaSyncStatus> = {
+            use dialog_query::{Output as _, Query, Term};
+            session
+                .handle()
+                .query()
+                .select(Query::<tonk_schema::ReplicaSyncStatus> {
+                    this: Term::from(
+                        tonk_schema::Replica::SYNC_STATE_HERE
+                            .parse::<dialog_corpus::Entity>()
+                            .unwrap(),
+                    ),
+                    status: Term::var("status"),
+                })
+                .perform(&tonk.operator)
+                .try_vec()
+                .await
+                .unwrap()
+        };
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].status, tonk_schema::Replica::outdated_status());
+
+        // A space's content brings its name (a browser installs it after the
+        // answer to the create, so the test writes its own). What is here can
+        // still be read, so a query that matches nothing says just that.
+        tonk.reactor
+            .repository(&repo)
+            .branch("main")
+            .transaction()
+            .assert(tonk_schema::RepositoryName {
+                this: subject.parse().unwrap(),
+                name: tonk_schema::domain::repo::Name("Here".to_owned()),
+            })
+            .commit()
+            .perform(&tonk.operator)
+            .await
+            .unwrap();
+        assert!(super::repository::has_arrived(&tonk, &repo).await);
+        // Of a space whose content never got here, "nothing matched" would
+        // read as an empty one.
+        assert!(!super::repository::has_arrived(&tonk, "did:key:z6MkNeverHere").await);
     }
 
     #[dialog_common::test]

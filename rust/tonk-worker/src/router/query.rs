@@ -426,6 +426,15 @@ async fn query_on_branch(
             Err(error) if is_absence(&error) => Vec::new(),
             Err(error) => return Err(reactor_to_error(error)),
         };
+        // A space a newer version of tonk moved before its content got here:
+        // "nothing matched" would read as an empty space.
+        if wire.is_empty()
+            && let QueryTarget::Space { repo, branch } = &target
+            && tonk.sync_queue.is_held(repo, branch)
+            && !super::repository::has_arrived(tonk, repo).await
+        {
+            return Err(super::sync::newer_format_here(repo));
+        }
         Ok(Json(wire).into_response())
     }
 }
@@ -457,6 +466,7 @@ fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
         ReactorError::RepositoryNotFound { .. } | ReactorError::BranchNotFound { .. } => {
             TonkWorkerError::NotFound(err.to_string())
         }
+        ReactorError::NewerFormat { repo, .. } => super::sync::newer_format_here(&repo),
         ReactorError::QueryFailed(_)
         | ReactorError::Commit(_)
         | ReactorError::Pull(_)
@@ -554,6 +564,9 @@ mod tests {
                 ReactorError::RepositoryNotFound { .. } | ReactorError::BranchNotFound { .. } => {
                     true
                 }
+                // It is here and has rows: "nothing matched" would say they
+                // are gone.
+                ReactorError::NewerFormat { .. } => false,
                 ReactorError::QueryFailed(_)
                 | ReactorError::Commit(_)
                 | ReactorError::Pull(_)
@@ -570,6 +583,21 @@ mod tests {
             reason: "not replicated here".into(),
         };
         assert_eq!(is_absence(&missing_repo), absent(&missing_repo));
+
+        let newer = ReactorError::NewerFormat {
+            repo: "did:key:zMoved".into(),
+            branch: "main".into(),
+            source: dialog_repository::ResolveError::NewerFormat {
+                level: 1,
+                reads_up_to: 0,
+            },
+        };
+        assert_eq!(is_absence(&newer), absent(&newer));
+        assert!(matches!(
+            reactor_to_error(newer),
+            TonkWorkerError::Upstream { code: Some(code), .. }
+                if code == super::super::sync::NEWER_FORMAT
+        ));
     }
 
     /// A stream on profile main opened while the profile takes over an

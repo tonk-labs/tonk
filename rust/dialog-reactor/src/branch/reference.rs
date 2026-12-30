@@ -200,11 +200,7 @@ impl<'a> BranchReference<'a> {
             .open()
             .perform(env)
             .await
-            .map_err(|e| ReactorError::BranchNotFound {
-                repo: self.repository.name().to_owned(),
-                branch: name.to_owned(),
-                reason: e.to_string(),
-            })?;
+            .map_err(|error| ReactorError::unopened(self.repository.name(), name, error))?;
         let stack = branch.stack().perform(env).await?;
 
         let state = {

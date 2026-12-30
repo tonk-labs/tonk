@@ -238,6 +238,18 @@
       "source_paths": ["rust/tonk-core/assets/library/profile.yaml", "rust/tonk-fab/src/markup.rs", "rust/tonk-worker/src/router/command.rs"]
     },
     {
+      "id": "WEB-20",
+      "surface": "browser",
+      "area": "Spaces",
+      "name": "A space that needs the update",
+      "summary": "A newer version of Tonk moved this space. It can still be read and edited here, and a strip under the page asks for the update.",
+      "artifact": "app/screens/web-20-update-needed.png",
+      "capture": "running product",
+      "status": "captured",
+      "journey_ids": ["UI-07"],
+      "source_paths": ["rust/tonk-ui/src/update_notice.rs", "rust/tonk-ui/styles.css", "rust/tonk-worker/src/router/sync.rs"]
+    },
+    {
       "id": "CLI-01",
       "surface": "cli",
       "area": "Discovery",

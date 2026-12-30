@@ -1117,7 +1117,10 @@ pub(crate) fn update(this: &HtmlElement) {
             "signed out".to_string()
         } else {
             this.get_attribute("data-sync-status")
-                .map(|status| status.trim_start_matches("sync:").to_string())
+                .map(|status| match status.as_str() {
+                    "sync:outdated" => "needs an app update".to_string(),
+                    status => status.trim_start_matches("sync:").to_string(),
+                })
                 .unwrap_or_else(|| state.clone())
         };
         let collapsed =

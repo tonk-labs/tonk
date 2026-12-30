@@ -96,6 +96,9 @@ pub enum ContextSyncState {
     Behind,
     /// Both sides have unique commits.
     Diverged,
+    /// A newer version of tonk wrote the upstream head: this one cannot
+    /// read it, so it cannot say more than that it has to be updated.
+    NewerFormat,
     /// An upstream exists but this report deliberately stayed offline.
     NotFetched,
 }
@@ -342,6 +345,11 @@ pub fn sync_state_gloss(state: ContextSyncState) -> &'static str {
         ContextSyncState::Ahead => "ahead (local has unpushed commits; run `tonk push`)",
         ContextSyncState::Behind => "behind (upstream has new commits; run `tonk pull`)",
         ContextSyncState::Diverged => "diverged (run `tonk pull` to merge, then `tonk push`)",
+        ContextSyncState::NewerFormat => {
+            "newer-format (moved by a newer version of tonk; run `tonk update`, then `tonk push`. \
+             What is here can still be read; changes made here are kept until that push sends \
+             them)"
+        }
         // An offline caller does not fetch. It
         // can see that an upstream is configured but not where the branch
         // stands against it, and says which.
@@ -382,6 +390,15 @@ impl SyncContext {
     pub fn fetched(state: tonk_schema::SyncState, hash: Option<String>) -> Self {
         Self {
             state: state.into(),
+            hash,
+            fetched: true,
+        }
+    }
+
+    /// The upstream answered with a head only a newer version of tonk reads.
+    pub fn newer_format(hash: Option<String>) -> Self {
+        Self {
+            state: ContextSyncState::NewerFormat,
             hash,
             fetched: true,
         }
