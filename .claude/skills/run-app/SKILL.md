@@ -18,7 +18,7 @@ gitignored `rust/tonk-ui/.Trunk.dev.toml` / `.index.dev.html` with the
 proxies `dev:web` adds (`/@`, `/.well-known/tonk`, `/.well-known/did.json`,
 `/customer/`, `/ucan/`), and runs `trunk serve` on `:8080`. Logs are in
 `/tmp/tonk-run/`. Trunk watches the workspace, so edits rebuild; a library
-change (`rust/tonk-core/assets/library/*.yaml`) is served at once.
+change (`rust/tonk-core/assets/library/*.clj`) is served at once.
 
 Stop: `lsof -ti:8080 -sTCP:LISTEN | xargs -r kill` and kill
 `tonk-access-local` by its PID (`pgrep -f tonk-access-local`) — avoid broad
@@ -47,6 +47,6 @@ and lands in the onboarding "Welcome" space (`/space/did:key:…`).
 - **Keys.** `page.keyboard` goes to the focused frame. To hit a document
   listener in a guest, dispatch there:
   `frame.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', {key:'k', ctrlKey:true})))`.
-- **Author elements** (`element!:`) must not be named `tonk-*` or `wa-*`: the
+- **Author elements** (a space's own custom elements) must not be named `tonk-*` or `wa-*`: the
   element runtime never announces those tags, so they stay inert.
 - **Settle time.** First load runs onboarding; wait ~30s before driving.

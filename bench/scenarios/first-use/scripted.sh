@@ -5,4 +5,4 @@ set -euo pipefail
 "${TONK:?}" space agents get
 "$TONK" show
 "$TONK" query task --where 'title=Draft launch email' --where done=false --json
-"$TONK" assert task launch-email --done true --json
+"$TONK" assert task id:launch-email --done true --json

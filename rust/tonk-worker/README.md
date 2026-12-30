@@ -22,8 +22,8 @@ submodule per route family in [`router/`](src/router):
 - **Query** (`query.rs`): `POST .../branch/{branch}/query` takes a serialized
   `ConceptQuery` and returns conclusions. With `Accept: text/event-stream` the
   response is an SSE subscription that re-broadcasts on every branch change.
-- **Evaluate** (`evaluate.rs`): `POST .../branch/{branch}/evaluate` accepts an
-  asserted-notation document (any mix of queries and mutations), runs the
+- **Evaluate** (`evaluate.rs`): `POST .../branch/{branch}/evaluate` accepts a
+  notation document (any mix of queries and mutations), runs the
   analyze to query to plan to commit pipeline (via `tonk-evaluator`), and
   returns matches plus a commit summary.
 - **Transact** (`transact.rs`): `POST .../branch/{branch}/transact` takes a

@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 /// than a crash — the guard below skips it.
 const ENTRY: &str = "defineTonkElement";
 
-/// Everything one `element!:` declares, as the registry read it back.
+/// Everything an element declares, as the registry read it back.
 ///
 /// A struct rather than four parameters: they are all
 /// `BTreeMap<String, String>`, so positional arguments would let a

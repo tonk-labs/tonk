@@ -88,7 +88,7 @@ final class DesktopSyncState: ObservableObject {
         """
         await api('/api/profile/branch/' + encodeURIComponent(branch) + '/transact', {invoke: {
           command: ':tonk/pause-sync', record: {space: subject, time: Date.now()},
-          this: 'urn:uuid:' + crypto.randomUUID()
+          this: `urn:uuid:${crypto.randomUUID()}`
         }});
         return {submitted: true};
         """, arguments: ["subject": space.subject, "branch": branch])

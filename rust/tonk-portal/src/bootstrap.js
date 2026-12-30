@@ -133,7 +133,7 @@
         return invocation.this;
       });
     },
-    // Evaluate an asserted-notation document against the branch. `detail` carries
+    // Evaluate a notation document against the branch. `detail` carries
     // {document, transact}; the parent relays it to the installed host's
     // consumer path, which performs the typed evaluate and returns its parsed result.
     evaluate:function(detail){return call("evaluate",{document:(detail&&detail.document)||"",transact:!(detail&&detail.transact===false)});},

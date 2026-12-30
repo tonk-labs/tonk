@@ -68,7 +68,7 @@ final class LocalRuntimeBridgeTests: XCTestCase {
 
   func testGeneralEvaluationUsesTheWriteCapabilityGate() async throws {
     let arguments: JSONValue = .object([
-      "document": .string("library/install!:\n  component: tonk:library/notebook\n  time: 1.0\n")
+      "document": .string("(:library/install! {:component tonk:library/notebook :time 1.0})")
     ])
     var calls = 0
     for enabled in [false, true] {

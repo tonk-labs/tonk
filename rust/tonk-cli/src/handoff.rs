@@ -152,7 +152,7 @@ impl HandoffMetadata {
 pub async fn record_connection(site: &TonkSite) -> Result<eval::Outcome, eval::EvalError> {
     eval::run_against_site(
         site,
-        eval::Source::Inline(
+        eval::Source::Written(
             "(assert (id:tonk:agent-connection :agent-connection/status \"Agent connection confirmed\"))"
                 .into(),
         ),
@@ -165,9 +165,12 @@ pub async fn record_connection(site: &TonkSite) -> Result<eval::Outcome, eval::E
 /// Safe to repeat after a caller timeout: the receipt has a stable entity and value.
 pub async fn confirm_connection(site: &TonkSite) -> anyhow::Result<()> {
     use anyhow::Context as _;
-    crate::sync::pull(site)
-        .await
-        .context("space joined, but connection not confirmed: pull failed")?;
+    crate::sync::pull(site).await.map_err(|error| {
+        join_pull_failure(
+            error,
+            "space joined, but connection not confirmed: pull failed",
+        )
+    })?;
     record_connection(site).await?;
     crate::sync::push(site)
         .await
@@ -291,14 +294,29 @@ pub async fn record_scoped_connection(site: &TonkSite, connection_id: &str) -> a
     Ok(())
 }
 
+/// Why a join's first pull failed. A space a newer version of tonk moved has
+/// nothing here to read yet, so it says less than a later pull does.
+fn join_pull_failure(error: crate::sync::SyncError, step: &'static str) -> anyhow::Error {
+    if matches!(error, crate::sync::SyncError::NewerFormat) {
+        return anyhow::anyhow!(
+            "this space was moved by a newer version of tonk, so this version cannot open it; \
+             run `tonk update`, then resume the join"
+        );
+    }
+    anyhow::Error::new(error).context(step)
+}
+
 /// Pull the scoped main branch and receive an acknowledged receipt push.
 /// Callers must not report success when either remote operation fails.
 pub async fn confirm_scoped_connection(site: &TonkSite, connection_id: &str) -> anyhow::Result<()> {
     use anyhow::Context as _;
     scoped_connection_entity(connection_id)?;
-    crate::sync::pull(site)
-        .await
-        .context("connection retained; pull failed before confirmation")?;
+    crate::sync::pull(site).await.map_err(|error| {
+        join_pull_failure(
+            error,
+            "connection retained; pull failed before confirmation",
+        )
+    })?;
     record_scoped_connection(site, connection_id).await?;
     crate::sync::push(site)
         .await
@@ -496,6 +514,21 @@ pub async fn matching_invitation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[dialog_common::test]
+    fn it_asks_for_an_update_when_a_join_meets_a_newer_format() {
+        use crate::sync::SyncError;
+
+        let failure = join_pull_failure(SyncError::NewerFormat, "pull failed").to_string();
+        assert!(failure.contains("`tonk update`"), "{failure}");
+
+        let failure = join_pull_failure(SyncError::Io("connection refused".into()), "pull failed");
+        assert!(
+            !format!("{failure:#}").contains("tonk update"),
+            "{failure:#}"
+        );
+        assert_eq!(failure.to_string(), "pull failed");
+    }
 
     #[test]
     fn connect_mismatch_requires_explicit_target() {

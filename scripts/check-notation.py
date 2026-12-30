@@ -21,6 +21,7 @@ DOCS = ("rust/tonk-cli/src/guide*.md", "rust/tonk-cli/README.md", "rust/tonk-sch
         ".claude/skills/tonk-bug/**/*.md", "mcp/README.md", "mcp/hosted/**/*.md")
 
 
+SWIFT = re.compile(r'"""\n(?P<block>.*?)\n *"""|"(?P<line>(?:\\.|[^"\\\n])*)"', re.S)
 INLINE = re.compile(r"tonk eval -c '([^']*)'")
 FORM = re.compile(r"\((?:select|assert|retract|rule|induce|concept|view/html)\s")
 OLD = re.compile(r"(?:\b(?:concept|attribute|command|view|rule|event|route)!:|`this:|`concept:)")
@@ -57,6 +58,24 @@ def markdown(path):
     yield from inline(path, prose, 1)
 
 
+def swift(path):
+    """Each string of the macOS app that is a document. `names + "…"` is one
+    with the block bound to `names` before it."""
+    text = path.read_text()
+    names = ""
+    for doc in SWIFT.finditer(text):
+        before = text[:doc.start()]
+        body = doc["block"] if doc["block"] is not None else doc["line"].replace('\\"', '"')
+        if not re.match(r"\s*\((?:concept|select|assert|retract|rule|:)", body):
+            continue
+        body = re.sub(r"\\\([\w.]+\)", "did:key:zExample", body)
+        if before.endswith("let names = "):
+            names = body
+        elif before.endswith("names + "):
+            body = names + "\n" + body
+        yield path, before.count("\n") + 1, "", body
+
+
 def examples():
     for path in sorted({p for glob in DOCS for p in ROOT.glob(glob)}):
         yield from markdown(path)
@@ -68,6 +87,10 @@ def examples():
     for path in sorted(ROOT.glob("mcp/fixtures/authoring/*")):
         if path.is_file():
             yield path, 1, "", path.read_text()
+    for path in sorted(ROOT.glob("desktop/examples/*.notation")):
+        yield path, 1, "", path.read_text()
+    for path in sorted(ROOT.glob("desktop/Sources/Tonk/*.swift")):
+        yield from swift(path)
     for path in sorted(ROOT.glob("mcp/hosted/**/*.mjs")):
         text = path.read_text()
         for doc in re.finditer(r"""\bdocument:\s*(['"`])((?:\\.|(?!\1).)*)\1""", text, re.S):

@@ -14,18 +14,14 @@ dialog-corpus = { workspace = true }
 dialog-html = { workspace = true, features = ["wire"] }
 dialog-notation = { workspace = true }
 custom-elements = { workspace = true }
-indexmap = { workspace = true }
 ipld-core = { workspace = true }
 js-sys = { workspace = true }
-lsp-types = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde-wasm-bindgen = { workspace = true }
 serde_json = { workspace = true }
-serde_ipld_dagjson = { workspace = true }
 tonk-common = { workspace = true }
 tonk-host = { workspace = true }
 tonk-schema = { workspace = true }
-tonk-template = { workspace = true }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = [

@@ -37,12 +37,8 @@
 // cell. The view materializes each claim as a hidden data-row div in
 // the element's light DOM (the board pattern):
 //
-//   <tonk-table subject={this} oneditcell=table/edit-cell …>
-//     <div hidden>
-//       <tonk-display model=tonk:table/sheet></tonk-display>
-//       <tonk-display model=tonk:table/cell></tonk-display>
-//     </div>
-//   </tonk-table>
+//   [:tonk-table {:subject ?this :oneditcell (:table/edit-cell! …)}
+//     [:div {:hidden true} … its sheets and cells …]]
 //
 // The element observes the rows (claims IN, applied to the engine as
 // per-cell writes — never a model reload) and emits one typed

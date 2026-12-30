@@ -1,6 +1,6 @@
 #![warn(missing_docs)]
 //! Tonk — a local-only CLI for reading and writing tonk facts
-//! via the asserted-notation DSL.
+//! via the notation DSL.
 //!
 //! The crate's public surface is small on purpose: it exists so
 //! integration tests (which exercise commands without spawning
@@ -27,7 +27,7 @@
 //! - [`schema`] — branch introspection: dump every named
 //!   attribute and concept as a re-submittable notation document.
 //! - [`migrate`] — copy a `.carry/` directory to `.tonk/`.
-//! - [`guide`] — the asserted-notation reference, baked in.
+//! - [`guide`] — the notation reference, baked in.
 //! - [`telemetry`] — anonymous usage telemetry (PostHog), opt-out.
 //! - [`update`] — self-update: `tonk update` plus the release check.
 

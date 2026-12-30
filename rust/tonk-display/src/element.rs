@@ -743,8 +743,9 @@ fn on_error(host: &Element, state: &Shared, payload: JsValue, _opts: JsValue) {
 /// `notice({ control })`: something about the stream. `upgrading` says the
 /// worker moves the branch to this release's format before it answers.
 /// `waits-for-connection` says that it can't before it has reached the server,
-/// `waits-for-access` that this device has no proof for it yet, and
-/// `earlier-release` that nobody asked for it.
+/// `waits-for-access` that this device has no proof for it yet,
+/// `earlier-release` that nobody asked for it, and `update-needed` that a
+/// later version of tonk moved it on its server.
 /// `pending` says the branch is not here yet: what is shown stays, and a
 /// display with nothing shows that there is no such concept, which is where
 /// an embedder says that the space is on its way.
@@ -1977,6 +1978,13 @@ mod tests {
         alone.click();
         settle().await;
         assert_eq!(chosen.get(0), "alone");
+
+        // One that takes an update of the app offers no move.
+        let outdated = json!({ "control": "update-needed" });
+        call(&display, "notice", &js(&outdated), &json!({}));
+        let says = display.text_content().unwrap_or_default();
+        assert!(says.contains(waits::OUTDATED.message), "{says}");
+        assert!(display.query_selector("button").unwrap().is_none());
 
         // One nobody asked to have converted says so, and is by its button.
         let held = json!({ "control": "earlier-release" });

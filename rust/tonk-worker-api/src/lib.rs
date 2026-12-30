@@ -67,7 +67,7 @@ pub use repository::{
 };
 pub use sync::{
     Comparison, SyncDisposition, SyncResponse, SyncState, SyncStatusResponse, classify,
-    compare_heads, head_context,
+    compare_heads, head_context, is_newer_format, says_newer_format,
 };
 
 /// Callback URL construction, for handing a waiting device what the page

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the run's npm registry, mint a real invite from the origin
-# site, and render the live core.yaml agent prompt around it. Also
+# site, and render the live agent prompt of views.clj around it. Also
 # stand up the episode's blank HOME and a minimal bin dir carrying
 # node/npm/npx: EPISODE_HOME denies the episode the user's shell rc
 # (which is what normally puts node/homebrew on PATH), and

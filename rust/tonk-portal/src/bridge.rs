@@ -2192,6 +2192,13 @@ fn handle_host_fetch(state: &Rc<RefCell<PortalState>>, port: &MessagePort, data:
     }
     let port = port.clone();
     spawn_local(async move {
+        // While an installed worker waits to take over, a request that lands
+        // as the outgoing one stops restarts it. The page holds its own
+        // requests for that; a sealed guest has no such hook, so its
+        // requests are held here.
+        if path.starts_with("/api/") {
+            tonk_host::ready::wait().await;
+        }
         match fetch_path(&path, &init).await {
             Ok(resp) => post_fetch_response(&port, &id, &resp).await,
             Err(e) => post_error(&port, "fetch-error", &id, &e),
@@ -4582,6 +4589,56 @@ mod tests {
         assert_eq!(waiting, 0, "the guest is still there");
         assert_eq!(sent, theirs[..1]);
         assert_eq!(taken_back, 1, "it sent the others itself");
+    }
+
+    /// While an installed service worker waits to take over, the page's
+    /// readiness gate is closed. A guest has no gate of its own, so the
+    /// relay holds its data requests, and sends them once the gate opens.
+    #[dialog_common::test]
+    async fn it_holds_a_guest_request_while_a_successor_worker_waits() {
+        let window = window().expect("window");
+        let key = JsValue::from_str("serviceWorkerActivates");
+        let previous = Reflect::get(&window, &key).expect("read hook");
+        let gate_key = JsValue::from_str("__portalGateTestPromise");
+        let mut open = None;
+        let gate = js_sys::Promise::new(&mut |resolve, _| open = Some(resolve));
+        Reflect::set(&window, &gate_key, &gate).expect("set gate");
+        let hook = js_sys::Function::new_no_args("return globalThis.__portalGateTestPromise;");
+        Reflect::set(&window, &key, &hook).expect("set hook");
+
+        let host = FakeHost::install();
+        let asset = WindowProbe::install("asset");
+        let data = WindowProbe::install("data");
+        let content = "<script>\
+            function ask(tag,path){fetch(path)\
+              .then(function(r){parent.postMessage({__test:tag,status:r.status},'*');})\
+              .catch(function(err){parent.postMessage({__test:tag,error:String(err)},'*');});}\
+            ask('data','/api/health');ask('asset','/favicon.ico');\
+            </script>";
+        mount_portal(&host, content, None, None, None);
+
+        // The asset, asked second, shows that the guest runs and the relay
+        // answers; the data request is still held.
+        let asset_reply = asset.wait().await;
+        sleep(200).await;
+        let held = data.message.borrow().is_none();
+        open.expect("resolver")
+            .call0(&JsValue::UNDEFINED)
+            .expect("open the gate");
+        let data_reply = data.wait().await;
+
+        Reflect::set(&window, &key, &previous).expect("restore hook");
+        Reflect::delete_property(&window, &gate_key).expect("drop gate");
+
+        assert!(!asset_reply.is_undefined(), "the relay answers an asset");
+        assert!(held, "a data request reached the outgoing worker");
+        assert!(
+            Reflect::get(&data_reply, &"status".into())
+                .ok()
+                .and_then(|status| status.as_f64())
+                .is_some(),
+            "the held request goes through once the gate opens",
+        );
     }
 
     fn title_message(kind: &str, text: &str) -> JsValue {

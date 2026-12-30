@@ -593,8 +593,8 @@ pub mod check {
 /// kind, on the seed version's own entity.
 ///
 /// The kinds are split rather than folded into one `component` attribute
-/// because retraction differs by kind — a `view!:` retracts from a pin, a
-/// `concept!:` needs the concept already on the branch, a `rule!:` wants
+/// because retraction differs by kind — a view retracts from a pin, a
+/// concept has to be on the branch already, a rule wants
 /// its effect URI — and the order matters (a concept retracted before the
 /// views naming it would dangle). Separate attributes carry the kind in
 /// the data, so an upgrade never has to re-derive it.

@@ -58,7 +58,6 @@ watch = [
     "../tonk-document",
     "../tonk-schema",
     "../tonk-render",
-    "../tonk-template",
     "../tonk-display",
     "../tonk-host",
     "../tonk-portal",

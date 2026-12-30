@@ -7,10 +7,10 @@ use anyhow::{Context, Result, anyhow};
 use dialog_corpus::Value;
 use dialog_notation::{Syntax, parse};
 use serde_json::{Map, Value as Json};
+use tonk_worker_api::Match;
 
 use crate::output::Format;
 use crate::shape::Shape;
-use tonk_worker_api::Match;
 
 /// One entity a question found.
 #[derive(Clone, Debug, PartialEq)]

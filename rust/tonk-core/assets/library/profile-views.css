@@ -718,7 +718,8 @@ account-settings:not([data-linked="true"]) [data-when-linked] { display:none; }
 /* Only a link that was taken back is said to be turned off. */
 .join-closed:not([data-kind="expired"]) [data-link-expired],
 .join-closed:not([data-kind="revoked"]) [data-link-closed],
-.join-closed:is([data-kind="expired"], [data-kind="revoked"]) [data-link-failed] { display:none; }
+.join-closed:not([data-kind="outdated"]) [data-link-outdated],
+.join-closed:is([data-kind="expired"], [data-kind="revoked"], [data-kind="outdated"]) [data-link-failed] { display:none; }
 
 /* :hub-view/ui, profile.yaml 3913 */
     account-settings .pane.fabb-page:not([hidden]) {
@@ -807,6 +808,10 @@ font-weight:600; line-height:1.55; text-wrap:balance; }
 .space-unknown-narrator, .branch-missing-narrator { padding:10px 14px; color:var(--edge-soft);
 font-family:'IBM Plex Sans',system-ui,sans-serif; font-size:13px;
 font-weight:400; line-height:1.55; text-wrap:pretty; }
+/* On the wall, not on `.space-unknown`: this panel sits in another
+   one, which has no status, and each would hide one of the two. */
+.space-unknown-wall[data-sync-status="sync:outdated"] [data-arriving],
+.space-unknown-wall:not([data-sync-status="sync:outdated"]) [data-outdated] { display:none; }
 .space-unknown-run { display:flex; }
 .space-unknown-run space-login { display:block; width:100%; }
 .space-unknown-back { align-self:flex-start; min-height:44px;

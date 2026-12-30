@@ -1,9 +1,9 @@
 # cold-onboard scenario notes (harness-side; not shown to the episode)
 
 - The episode prompt is generated per-run by prepare.sh from
-  core.yaml's `id:agent-invite/prompt` view — the real product copy.
+  views.clj's `:agent-invite-view/ui` — the real product copy.
   There is deliberately no task.md. To improve this scenario's scores,
-  change the product (core.yaml copy, CLI behavior), not the scenario.
+  change the product (views.clj copy, CLI behavior), not the scenario.
 - The baseline copy assumes `tonk` is installed; episodes are expected
   to flail here at first. That flailing IS the baseline signal that
   justifies the npx copy change (see the spec).

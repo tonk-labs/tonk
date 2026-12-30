@@ -32,6 +32,8 @@ pub mod element_source;
 // announcing half (`assets/element-runtime.js`) on purpose — neither
 // knows how the other works.
 #[cfg(target_arch = "wasm32")]
+mod element_query;
+#[cfg(target_arch = "wasm32")]
 mod fallback;
 /// The `<tonk-introspect>` overlay: run `inspect` from the command
 /// palette, pick a `<tonk-display>`, and see the slots its template

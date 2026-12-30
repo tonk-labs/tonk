@@ -187,7 +187,10 @@ pub async fn list(profile: &Peer<NativeSpace>, store: &SpaceStore) -> Result<Vec
         .perform(&operator)
         .await
     {
-        eprintln!("warning: account sync failed; listing the local copy: {error:#}");
+        eprintln!(
+            "warning: account sync failed; listing the local copy: {}",
+            crate::sync::or_account_moved(format!("{error:#}"))
+        );
     }
     let local = local_subjects(profile, store).await?;
     let rows = tonk_schema::directory::spaces(&branch, &operator)
@@ -226,7 +229,10 @@ pub async fn pull(
         .perform(&operator)
         .await
     {
-        eprintln!("warning: account sync failed; pulling from the local copy: {error:#}");
+        eprintln!(
+            "warning: account sync failed; pulling from the local copy: {}",
+            crate::sync::or_account_moved(format!("{error:#}"))
+        );
     }
     // Bring retained certificates into the profile's provable reach so
     // the space→root chain can be assembled below. Best-effort, like
@@ -583,7 +589,10 @@ async fn record_site_for_profile(
         if require_push {
             return Err(error).context("failed to push the account directory");
         }
-        eprintln!("warning: account directory updated locally; push failed: {error:#}");
+        eprintln!(
+            "warning: account directory updated locally; push failed: {}",
+            crate::sync::or_account_moved(format!("{error:#}"))
+        );
     }
     Ok(RecordOutcome::Recorded)
 }
