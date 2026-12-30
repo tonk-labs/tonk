@@ -60,6 +60,10 @@ where
     if !moving::is_due(branch, env).await? {
         return Ok(None);
     }
+    if moving::is_late(branch, env).await? {
+        let moved = moving::relocate(branch, libraries, env).await;
+        return Ok(moving::late(branch, moved));
+    }
     trial::admitted(libraries, branch.of())?;
     moving::catch_up(branch, Download::Operational, env).await?;
     moving::relocate(branch, libraries, env).await
@@ -202,8 +206,17 @@ impl<'a> BranchReference<'a> {
         if state.migration_claimed() || !self.is_due(state, env).await? {
             return Ok(None);
         }
+        // A space of this release is open while what came to it late waits:
+        // neither a server out of reach nor a failure keeps a write from it.
+        let late = moving::is_late(&state.branch, env).await?;
         state.set_migrating(true);
-        let outcome = self.catch_up_and_move(state, env).await;
+        let outcome = match late {
+            true => {
+                let _transacting = state.transactor().lock().await;
+                moving::relocate(&state.branch, self.reactor().libraries(), env).await
+            }
+            false => self.catch_up_and_move(state, env).await,
+        };
         state.set_migrating(false);
         match outcome {
             Ok(report) => {
@@ -215,6 +228,9 @@ impl<'a> BranchReference<'a> {
                 // Claimed, so that no read tries it again by itself.
                 state.claim_migration();
                 state.fail_migration(&error);
+                if late {
+                    return Ok(moving::late(&state.branch, Err(error)));
+                }
                 Err(error)
             }
         }

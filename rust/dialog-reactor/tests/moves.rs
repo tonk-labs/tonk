@@ -21,7 +21,7 @@ use dialog_reactor::trial::Converting;
 use dialog_reactor::{Reactor, ReactorError, RepositoryState, installs};
 use dialog_remote_ucan::UcanAddress;
 use dialog_remote_ucan::helpers::UcanServer;
-use dialog_repository::{Branch, Repository, RepositoryExt as _, SiteAddress};
+use dialog_repository::{Branch, Download, Repository, RepositoryExt as _, SiteAddress};
 use dialog_storage::provider::storage::{CredentialStore, NativeSpace, Storage};
 use dialog_varsig::Principal as _;
 use futures_util::TryStreamExt as _;
@@ -29,6 +29,7 @@ use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tonk_document::Stored;
 use tonk_library::Bundled;
+use tonk_migration::Kept;
 
 const GARDEN: &[u8] = include_bytes!("../../tonk-migration/tests/stores/garden.json.zst");
 
@@ -523,5 +524,95 @@ async fn it_moves_nothing_it_was_not_asked_to() -> Result<()> {
         saved.err()
     );
     assert!(garden.stored()? == stored);
+    Ok(())
+}
+
+/// A field as 0.5 stored it, as a device or an import writes it: past what
+/// checks a document.
+async fn bring_a_field(garden: &Garden, branch: &Branch) -> Result<()> {
+    let of = "the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy";
+    let mut brought = branch.transaction();
+    brought = brought.assert(text("db.attribute/id", of, "xyz.late.plant/name")?);
+    for (the, is) in [("db.attribute/as", "text:"), ("db.attribute/pick", "last:")] {
+        brought = brought.assert(Raw(Fact {
+            the: the.parse()?,
+            of: of.parse()?,
+            is: Value::Entity(is.parse()?),
+        }));
+    }
+    let brought = brought.commit().perform(&garden.session).await?;
+    brought.publish().perform(&garden.session).await?;
+    Ok(())
+}
+
+/// A definition of 0.5 that a peer brings to a space of this release does not
+/// shut it: it is set aside with why, once, and the space reads and saves.
+#[tokio::test]
+async fn it_stays_open_with_what_a_peer_brings_late() -> Result<()> {
+    let garden = Garden::open().await?;
+    let env = &garden.session;
+    let reactor = garden.reactor().await?;
+    let main = || reactor.repository("garden").branch("main");
+    main().migrate_once(env).await?.context("a move")?;
+    assert!(!main().migration_pending(env).await?);
+    let kept = "xyz.tonk.migration/kept";
+    let branch = garden.branch("main").await?;
+    let before = garden.facts(&branch, kept).await?;
+
+    let far = garden.branch("far").await?;
+    let head = branch.revision().context("a head")?;
+    far.reset(head).perform(env).await?;
+    bring_a_field(&garden, &far).await?;
+    let session = main().acquire(env).await?;
+    let far = garden.branch("far").await?;
+    session.handle().set_upstream(&far).perform(env).await?;
+    let pulled = main().pull(Download::MinimalRanges).perform(env).await?;
+    assert!(pulled.is_some());
+
+    let report = main().migrate_once(env).await?.context("a report")?;
+    let refused = report.entries.iter();
+    let refused = refused.filter(|entry| entry.became == Err(Kept::Unused));
+    assert_eq!(refused.count(), 1);
+    assert!(!main().migration_pending(env).await?);
+    let branch = garden.branch("main").await?;
+    let after = garden.facts(&branch, kept).await?;
+    assert_eq!(after.difference(&before).count(), 1, "{after:?}");
+    // The library was not put in again.
+    let installed = installs::installed(&branch, env).await;
+    assert_eq!(installed.map_err(anyhow::Error::msg)?.len(), 1);
+
+    let save = main().transaction();
+    let save = save.assert(text("xyz.pets.pet/name", "pet:late", "Rex")?);
+    save.commit().perform(env).await?;
+    Ok(())
+}
+
+/// Nor does it where it cannot be looked at: with the server out of reach and
+/// no library to read, what came late waits, and the space saves.
+#[tokio::test]
+async fn it_saves_while_what_came_late_waits() -> Result<()> {
+    let garden = Garden::open().await?;
+    let env = &garden.session;
+    let moving = garden.reactor().await?;
+    let moving = moving.repository("garden").branch("main");
+    moving.migrate_once(env).await?.context("a move")?;
+    bring_a_field(&garden, &garden.branch("main").await?).await?;
+    garden.serve("main", "http://127.0.0.1:9").await?;
+
+    let reactor = Reactor::new(garden.peer.credential().clone());
+    let state = RepositoryState::new(Arc::new(garden.space().await?));
+    reactor
+        .repos()
+        .write()
+        .insert("garden".to_owned(), Arc::new(state));
+    let main = || reactor.repository("garden").branch("main");
+    assert!(main().migration_pending(env).await?);
+    assert!(main().migrate_once(env).await?.is_none());
+    let save = main().transaction();
+    let save = save.assert(text("xyz.pets.pet/name", "pet:late", "Rex")?);
+    save.commit().perform(env).await?;
+    let names = garden.branch("main").await?;
+    let names = garden.facts(&names, "xyz.pets.pet/name").await?;
+    assert!(names.contains(&("pet:late".to_owned(), "Rex".to_owned())));
     Ok(())
 }

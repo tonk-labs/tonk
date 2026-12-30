@@ -16,7 +16,9 @@ use dialog_corpus::{Entity, Fact, Instruction, Relation, Selector, Value};
 use dialog_notation::Analyzer;
 use dialog_repository::{Branch, Download, PullError};
 use futures_util::StreamExt as _;
-use tonk_migration::{Install, Library, MigrationError, Report, migrate, needed};
+use tonk_migration::{
+    Install, Library, MigrationError, Report, Standing, migrate, needed, standing,
+};
 
 use crate::env::{CommitProvider, PullProvider, SelectProvider};
 use crate::error::ReactorError;
@@ -87,6 +89,29 @@ pub(crate) async fn is_due<Env: MoveProvider>(
     needed(branch, env).await.map_err(failed)
 }
 
+/// Whether `branch` is one of this release that something of an earlier one
+/// came to late, by an import or from another device. It works without that
+/// being moved.
+pub(crate) async fn is_late<Env: MoveProvider>(
+    branch: &Branch,
+    env: &Env,
+) -> Result<bool, ReactorError> {
+    let standing = standing(branch, env).await.map_err(failed)?;
+    Ok(standing == Standing::Late)
+}
+
+/// What moving that came to: a failure is only said, and tried again when the
+/// branch is opened next.
+pub(crate) fn late(branch: &Branch, moved: Result<Option<Report>, ReactorError>) -> Option<Report> {
+    moved.unwrap_or_else(|error| {
+        dialog_common::log!(
+            "what came late to branch '{}' from an earlier release is not moved: {error}",
+            branch.name()
+        );
+        None
+    })
+}
+
 fn failed(error: impl std::fmt::Display) -> ReactorError {
     ReactorError::Upgrade {
         reason: error.to_string(),
@@ -123,10 +148,12 @@ async fn run<Env: MoveProvider>(
     env: &Env,
 ) -> Result<Option<Report>, ReactorError> {
     for attempt in 1.. {
-        if !is_due(branch, env).await? {
-            return Ok(None);
+        match standing(branch, env).await.map_err(failed)? {
+            Standing::Current => return Ok(None),
+            // It is one of this release already, so nothing is left to ask.
+            Standing::Late => {}
+            Standing::Earlier => admitted(libraries, branch.of())?,
         }
-        admitted(libraries, branch.of())?;
         let install = Prepared::for_branch(branch, libraries, env).await?;
         let analyzer = Analyzer::new().map_err(failed)?;
         let analyzer = analyzer.with_policies(tonk_document::policies());
@@ -159,6 +186,21 @@ const HOME: &str = "id:tonk/space";
 
 /// The page a space of the earlier release opens on until it is given another.
 const BLANK: &str = "tonk:blank";
+
+/// The components of the earlier release's library, each with an entity only
+/// it states. A person puts one in with `tonk eval table.yaml` as well, which
+/// records no install.
+const COMPONENTS: [(&str, &str); 9] = [
+    ("code-editor", "tonk:code-editor/language/yaml"),
+    ("issue", "id:issue/blocks"),
+    ("meta", "id:replica/active-branch"),
+    ("notebook", "tonk:notebook/route"),
+    ("prose-editor", "tonk:prose"),
+    ("table", "tonk:table/sheet"),
+    ("tasks", "tonk:tasks/console"),
+    ("tree-inspector", "tonk:tree-inspector/console"),
+    ("version-control", "tonk:version-control/head"),
+];
 
 /// What goes in the place of what the earlier release installed.
 #[derive(Default)]
@@ -200,8 +242,17 @@ impl Prepared {
                 && matches!(&fact.is, Value::Entity(page) if page.as_str() == BLANK)
         }));
         let unrecorded = installs::unrecorded(branch, env).await.map_err(failed)?;
+        let mut sources = sources(&installed, is_profile(branch, &installed, env).await?);
+        for (component, only) in COMPONENTS {
+            let source = format!("/library/{component}.clj");
+            let known = sources.iter().any(|(known, _)| *known == source);
+            let stands = installs::standing(branch, &[only], env).await;
+            if !known && !stands.map_err(failed)?.is_empty() {
+                sources.push((source, installs::NONE.to_owned()));
+            }
+        }
         let mut prepared = Vec::new();
-        for (source, prior) in sources(&installed, is_profile(branch, &installed, env).await?) {
+        for (source, prior) in sources {
             let text = libraries.text(&source).await.map_err(failed)?;
             prepared.push(Prepare {
                 seed: installs::seed(&text),
