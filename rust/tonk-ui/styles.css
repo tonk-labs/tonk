@@ -994,6 +994,21 @@ tonk-display > .site-pending:not([hidden]) {
     }
 }
 
+/* What became of an edit, where the worker didn't save it or may not have:
+   the display says it (`data-refused`) until the person does something more,
+   and a field whose text may not be saved is marked until it is. */
+tonk-display[data-refused]::after {
+    content: attr(data-refused);
+    display: block;
+    padding: 0.5em 0.75em;
+    color: var(--ink);
+    background: var(--wash-2);
+}
+tonk-display [data-unsaved] {
+    outline: 2px dashed var(--ink);
+    outline-offset: 2px;
+}
+
 /* ------------------------------------------------------------------ */
 /* Ghost loading skins.
 

@@ -10,7 +10,7 @@
 //! `POST .../view/rows` says which entity each row of a drawing is of, for a
 //! page that is being inspected ([`RowsRequest`]).
 //!
-//! `POST .../view/fired` sends an event back ([`FiredRequest`]). What it
+//! `POST .../view/fired` sends an event back ([`Event`]). What it
 //! changed goes on the stream alone, so that the page applies everything in
 //! one order; the answer says how far the page has to be to have seen it.
 
@@ -23,7 +23,6 @@ use ::axum::extract::{Extension, Path, State};
 use ::axum::http::StatusCode;
 use ::axum::response::{IntoResponse, Response};
 use dialog_corpus::Changes;
-use dialog_html::Fired;
 use dialog_html::wire::VERSION;
 use dialog_query::{
     AttributeDescriptor, Cardinality, ConceptDescriptor, ConceptQuery, Parameters, Relation, Term,
@@ -36,8 +35,9 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use tokio::sync::oneshot;
 use tokio_stream::wrappers::UnboundedReceiverStream;
-use tonk_document::{Ask, Document, DrawnRow, Frame, View};
+use tonk_document::{Ask, Document, DrawnRow, Event, Frame, View};
 use tonk_handler_macros::wasm_compat;
+use web_time::Duration;
 
 use super::query::{
     PENDING_FRAME, QueryPath, QueryTarget, UPGRADING_FRAME, is_absence, migrate_while_opening,
@@ -46,7 +46,7 @@ use super::query::{
 use super::transact::{Pending, run_commands_detached};
 use super::{AppState, ClientId, update_pending};
 use crate::TonkWorkerError;
-use crate::worker::{FetchLifetime, TonkState};
+use crate::worker::{DefaultOperator, FetchLifetime, TonkState};
 
 /// A view a page asks for.
 #[derive(Debug, Deserialize)]
@@ -61,18 +61,6 @@ pub struct ViewRequest {
     pub entity: Option<String>,
     /// The operations the page can apply (`dialog_html::wire::VERSION`).
     pub wire: u32,
-}
-
-/// An event a page sends back.
-#[derive(Debug, Deserialize)]
-pub struct FiredRequest {
-    /// The drawing the page holds.
-    #[serde(with = "dialog_html::wire::nonce")]
-    pub nonce: u64,
-    /// How many operations of it the page applied.
-    pub after: usize,
-    /// What the page read off the event.
-    pub fired: Fired,
 }
 
 /// What became of an event.
@@ -106,7 +94,7 @@ impl Kept {
     }
 
     /// What became of an event, as the page's stream now stands.
-    fn answer(&self, request: &FiredRequest, refused: Option<String>) -> Response {
+    fn answer(&self, request: &Event, refused: Option<String>) -> Response {
         let (nonce, upto) = self.view.stands().unwrap_or((request.nonce, request.after));
         let status = match refused {
             Some(_) => StatusCode::CONFLICT,
@@ -121,8 +109,10 @@ impl Kept {
     }
 
     /// Nothing was written: the control goes back to what the data draws.
-    fn refuse(&mut self, request: &FiredRequest, why: String) -> Response {
+    /// The binding of an event that waited is another's in this drawing.
+    fn refuse(&mut self, request: &Event, why: String) -> Response {
         let ours = self.view.stands().map(|(nonce, _)| nonce) == Some(request.nonce);
+        let ours = ours && !request.waited;
         if ours && let Some(ops) = self.view.put_back(&request.fired) {
             self.send(&Frame::Ops(ops));
         }
@@ -166,9 +156,36 @@ impl Found {
         }
         kept.send(frame);
     }
+
+    /// Send the page what changed; `false` where it was not read, and the next
+    /// step tries again.
+    async fn step(&self, redefined: bool, env: &DefaultOperator) -> bool {
+        let mut kept = self.kept.lock().await;
+        match kept.view.step(redefined, env).await {
+            Ok(frame) => {
+                if let Some(frame) = frame {
+                    self.send(&kept, &frame);
+                }
+                match kept.view.undrawn(env).await {
+                    Ok(Some(why)) => kept.send(&why),
+                    Ok(None) => {}
+                    Err(error) => tonk_common::log!("why is not said: {error}"),
+                }
+                true
+            }
+            Err(error) => {
+                tonk_common::log!("a view is not drawn: {error}");
+                false
+            }
+        }
+    }
 }
 
-/// A view's stream. Once it ends, no event of it is taken.
+/// How long a view is kept after its stream ended. A page that closes sends
+/// what was typed in it last, and that arrives after the stream is gone.
+const KEPT: Duration = Duration::from_secs(5);
+
+/// A view that is kept. Once it is not, no event of it is taken.
 struct Streamed(Found);
 
 impl Drop for Streamed {
@@ -320,23 +337,8 @@ async fn keep(
     loop {
         // Before the step: what lands during it wakes the loop again.
         delivered.borrow_and_update();
-        {
-            let mut kept = found.kept.lock().await;
-            match kept.view.step(redefined, env).await {
-                Ok(frame) => {
-                    redefined = false;
-                    if let Some(frame) = frame {
-                        found.send(&kept, &frame);
-                    }
-                    match kept.view.undrawn(env).await {
-                        Ok(Some(why)) => kept.send(&why),
-                        Ok(None) => {}
-                        Err(error) => tonk_common::log!("why is not said: {error}"),
-                    }
-                }
-                // The next delivery tries again.
-                Err(error) => tonk_common::log!("a view is not drawn: {error}"),
-            }
+        if found.step(redefined, env).await {
+            redefined = false;
         }
         let gone = std::pin::pin!(frames.closed());
         let told = std::pin::pin!(defined.recv());
@@ -345,6 +347,23 @@ async fn keep(
             Either::Right((Either::Left((Some(_), _)), _)) => redefined = true,
             Either::Right((Either::Right((Ok(()), _)), _)) => {}
             _ => break,
+        }
+    }
+    // The stream ends here for a page that still reads it.
+    found.kept.lock().await.frames = unbounded_channel().0;
+    drop(frames);
+    if !state.read().await.is_retiring() {
+        // It follows the branch still: an event is refused where what it sends
+        // changed.
+        let mut over = std::pin::pin!(crate::sleep(KEPT));
+        loop {
+            delivered.borrow_and_update();
+            found.step(false, env).await;
+            let moved = std::pin::pin!(delivered.changed());
+            match select(over.as_mut(), moved).await {
+                Either::Right((Ok(()), _)) => {}
+                _ => break,
+            }
         }
     }
     drop(streamed);
@@ -358,7 +377,7 @@ pub async fn fired(
     Path(path): Path<QueryPath>,
     client: Option<Extension<ClientId>>,
     lifetime: Option<Extension<FetchLifetime>>,
-    Json(request): Json<FiredRequest>,
+    Json(request): Json<Event>,
 ) -> Result<Response, TonkWorkerError> {
     let target = QueryTarget::of(&state, path).await;
     let client = client.map(|Extension(client)| client);
@@ -435,15 +454,12 @@ async fn post(
     tonk: &TonkState,
     found: &Found,
     kept: &mut Kept,
-    request: &FiredRequest,
+    request: &Event,
     client: Option<&ClientId>,
 ) -> Result<(Response, Option<Effect>), TonkWorkerError> {
     let env = &tonk.operator;
-    let command = kept
-        .view
-        .command(request.nonce, request.after, &request.fired);
-    let command = match command {
-        Ok(command) => command,
+    let (fired, command) = match kept.view.command(request) {
+        Ok(sent) => sent,
         Err(why) => return Ok((kept.refuse(request, why), None)),
     };
     let session = found.target.branch(tonk).acquire(env).await;
@@ -469,7 +485,7 @@ async fn post(
     };
     session.poll(env).await;
     // The command is written: nothing after it is a refusal.
-    match kept.view.landed(&request.fired, env).await {
+    match kept.view.landed(&fired, env).await {
         Ok(Some(frame)) => found.send(kept, &frame),
         Ok(None) => {}
         Err(error) => tonk_common::log!("a view is not drawn after its event: {error}"),
@@ -492,8 +508,6 @@ fn failed(error: &dyn std::fmt::Display) -> TonkWorkerError {
 // and what a view says is tested on both in `tonk-document`.
 #[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
 mod tests {
-    use std::time::Duration;
-
     use ::axum::Router;
     use ::axum::body::Body;
     use ::axum::http::Request;
@@ -713,6 +727,47 @@ mod tests {
         assert_eq!(asked, [r#"(todo:1 :todo/title "Milk")"#]);
     }
 
+    /// The worker was stopped with an edit waiting: the next one, which draws
+    /// the view again, writes it as what it posts. One of a record that is
+    /// gone is refused, and no field that is there is set for it.
+    #[dialog_common::test]
+    async fn it_writes_an_edit_that_waited_while_it_was_away() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let mut page = host.view("todo:1").await;
+        let before = page.drawn().await;
+        let event = &elements(&before).next().expect("a field")["events"][0];
+        let fired = json!({ "binding": event["binding"], "data": [{ "Text": "Oats" }],
+                            "command": event["command"] });
+        drop(page);
+
+        let send = async |drawn: &Value| {
+            let event = json!({ "nonce": drawn["nonce"], "after": count(drawn),
+                                "fired": fired, "waited": true });
+            host.post(&format!("{}/view/fired", host.at), event.to_string(), None)
+                .await
+        };
+        host.write(r#"(assert (todo:2 :todo/title "Tea"))"#).await;
+        let mut other = host.view("todo:2").await;
+        let drawn = other.drawn().await;
+        let answer = send(&drawn).await;
+        assert_eq!(answer.status(), StatusCode::CONFLICT);
+        assert_eq!(json(answer).await["upto"], count(&drawn), "nothing is set");
+
+        let mut page = host.view("todo:1").await;
+        let drawn = page.drawn().await;
+        assert_ne!(drawn["nonce"], before["nonce"]);
+        assert_eq!(send(&drawn).await.status(), StatusCode::OK);
+        assert_eq!(value(&page.drawn().await), Some("Oats"));
+        let asked = host.rows("(select (?todo :todo/title ?title))").await;
+        assert_eq!(
+            asked,
+            [
+                r#"(todo:1 :todo/title "Oats")"#,
+                r#"(todo:2 :todo/title "Tea")"#
+            ]
+        );
+    }
+
     /// The view arrives while the page waits, as one that syncs in does.
     #[dialog_common::test]
     async fn it_draws_a_view_that_arrives_later() {
@@ -746,6 +801,20 @@ mod tests {
         tokio::time::timeout(limit, closed).await.expect("in time");
         let asked = host.rows("(select (todo:1 :todo/title ?title))").await;
         assert_eq!(asked, [r#"(todo:1 :todo/title "Milk")"#]);
+    }
+
+    /// What was typed last arrives once the page that sent it is closed.
+    #[dialog_common::test]
+    async fn it_takes_an_event_that_arrives_after_its_stream_closed() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let mut page = host.view("todo:1").await;
+        let drawn = page.drawn().await;
+        drop(page);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let answer = host.typed(&drawn, count(&drawn), "Oats").await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let asked = host.rows("(select (todo:1 :todo/title ?title))").await;
+        assert_eq!(asked, [r#"(todo:1 :todo/title "Oats")"#]);
     }
 
     #[dialog_common::test]

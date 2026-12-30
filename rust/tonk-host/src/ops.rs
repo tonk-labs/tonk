@@ -560,8 +560,10 @@ fn handle_fire(ev: &CustomEvent) {
         Err(error) => return install_rejected_promise(&detail, error),
     };
     let url = fired_url(space.as_deref(), branch.as_deref(), profile);
-    let event = Reflect::get(&detail, &"event".into())
-        .ok()
+    let event = Reflect::get(&detail, &"event".into()).unwrap_or(JsValue::UNDEFINED);
+    let leaving = event.is_object() && get_bool(event.unchecked_ref(), "leaving");
+    let event = Some(event)
+        .filter(|event| event.is_object())
         .and_then(|event| js_sys::JSON::stringify(&event).ok())
         .and_then(|text| text.as_string());
     let Some(event) = event else {
@@ -569,7 +571,7 @@ fn handle_fire(ev: &CustomEvent) {
         return install_rejected_promise(&detail, error);
     };
     let promise = future_to_promise(async move {
-        let (status, text) = http::post_answered(&url, &event)
+        let (status, text) = http::post_answered(&url, &event, leaving)
             .await
             .map_err(|error| error_to_js(&error))?;
         let result = Object::new();

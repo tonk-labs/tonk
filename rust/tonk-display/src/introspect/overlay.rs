@@ -2236,7 +2236,10 @@ fn origin_class(origin: Origin) -> &'static str {
 /// assume the sheet defining them was injected there. Corners are
 /// square, per `--tonk-code-radius: 0`.
 const CSS: &str = "\
-:host { position: fixed; inset: 0; pointer-events: none; z-index: 2147483000; }
+:host { position: fixed; inset: 0; pointer-events: none; z-index: 2147483000;
+        /* It stands after the page's content, and is as large: a click into the
+           empty part of an editor would put the caret here. */
+        user-select: none; -webkit-user-select: none; }
 .layer { position: fixed; inset: 0; pointer-events: none;
          font: 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .marks { position: fixed; inset: 0; pointer-events: none; z-index: 1; }

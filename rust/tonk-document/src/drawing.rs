@@ -2,17 +2,15 @@
 //! operations that draw it there.
 //!
 //! [`Drawing::step`] gives what changed since the last, in the contract of
-//! [`dialog_html::wire`], which the page applies in order. An event of the
-//! page comes back as what it read ([`Event`]), and [`Drawing::send`] is the
-//! command its binding stands for, built from the row as it is now: the page
-//! names no command and no value of the row.
+//! [`dialog_html::wire`]. It takes no events: a page's view is a
+//! [`View`](crate::View).
 
 use std::collections::BTreeSet;
 use std::str::FromStr as _;
 
 use dialog_corpus::{Entity, Value};
+use dialog_html::HtmlMount;
 use dialog_html::wire::{WireHost, WireOp};
-use dialog_html::{Fired, HtmlMount};
 use dialog_notation::live::{Live, Reader};
 use dialog_notation::view::followed::{self, Followed};
 use dialog_notation::view::mount::{Frame, Mount};
@@ -95,15 +93,6 @@ pub struct Drawn {
     pub from: usize,
     /// The operations, in order.
     pub ops: Vec<WireOp>,
-}
-
-/// An event a page sends back.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Event {
-    /// How many operations the page had applied when it fired.
-    pub after: usize,
-    /// The binding, and what the page read.
-    pub fired: Fired,
 }
 
 /// The nodes a view is drawn as.
@@ -213,29 +202,6 @@ impl Drawing {
         let from = self.said;
         self.said += ops.len();
         (moved || !ops.is_empty()).then_some(Drawn { state, from, ops })
-    }
-
-    /// The command `event` sends, as a document of it alone. None where the page had not applied every
-    /// operation: what it showed may not be what the row holds now.
-    ///
-    /// The text reads back as the command and nothing else, whatever was
-    /// typed into it. A value that has no such text, an entity with a
-    /// parenthesis in it, is refused.
-    pub fn send(&self, event: &Event) -> Result<Option<String>, Failed> {
-        let Some(page) = self.page.as_ref().filter(|_| event.after == self.said) else {
-            return Ok(None);
-        };
-        let command = page.html.fired(&event.fired).map_err(failed)?;
-        command.text().map(Some).map_err(failed)
-    }
-
-    /// What puts back the control `event` fired on, as the data draws it:
-    /// what an event that changed nothing leaves of what was typed.
-    pub fn restore(&mut self, event: &Event) -> Option<Drawn> {
-        let page = self.page.as_mut()?;
-        page.html.restore(event.fired.binding).ok()??;
-        let ops = page.html.host_mut().take();
-        self.drawn(ops)
     }
 }
 
