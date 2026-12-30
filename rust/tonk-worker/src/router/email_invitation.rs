@@ -143,7 +143,10 @@ async fn send(env: &CommandEnv, command: &SendEmailInvitation) -> Result<(), Ton
     let mut args = BTreeMap::from([
         ("invitation".into(), Promised::String(id.clone())),
         ("email".into(), Promised::String(command.email.clone())),
-        ("space".into(), Promised::String(command.space.to_string())),
+        (
+            "space".into(),
+            Promised::String(command.space.to_string()),
+        ),
     ]);
     let prepared = call(&tonk, &root, &origin, "prepare", args.clone()).await?;
     drop(tonk);

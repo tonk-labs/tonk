@@ -862,10 +862,7 @@ impl dialog_capability::Provider<tonk_schema::command::Invite> for crate::router
     }
 }
 
-async fn execute_invite(
-    env: crate::router::CommandEnv,
-    request: tonk_schema::command::Invite,
-) -> Outcome {
+async fn execute_invite(env: crate::router::CommandEnv, request: tonk_schema::command::Invite) -> Outcome {
     use tonk_schema::prelude::DidExt as _;
 
     let repo_name = request
@@ -2530,6 +2527,7 @@ impl dialog_capability::Provider<tonk_schema::command::PauseSync> for crate::rou
         // branch is always `main`.
         let Some(repo) = command
             .space
+            
             .to_string()
             .parse::<dialog_varsig::Did>()
             .ok()

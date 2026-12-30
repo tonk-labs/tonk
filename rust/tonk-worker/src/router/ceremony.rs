@@ -346,9 +346,7 @@ fn authorization(command: AuthorizeDevice) -> Option<tonk_worker_api::DeviceAuth
 impl dialog_capability::Provider<AuthorizeDevice> for crate::router::CommandEnv {
     async fn execute(&self, command: AuthorizeDevice) -> Outcome {
         let Some(authorization) = authorization(command) else {
-            return Err(Failure::new(
-                "the waiting process gave no usable name, address or account",
-            ));
+            return Err(Failure::new("the waiting process gave no usable name, address or account"));
         };
         // Refuse a callback the grant could never be delivered to
         // before asking anyone to touch a passkey.
