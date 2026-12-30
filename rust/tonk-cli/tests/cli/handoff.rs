@@ -49,7 +49,7 @@ async fn connection_receipt_is_visible_only_in_the_connected_space() -> anyhow::
     assert_eq!(after.response.matches_after[0].results.len(), 1);
     assert!(after.stdout.contains("Agent connection confirmed"));
     let route =
-        tonk_cli::render::RenderRoute::parse("id:tonk:agent-connection@tonk:agent-connection")?;
+        tonk_cli::render::RenderRoute::parse("id:tonk:agent-connection@tonk/agent-connection")?;
     let html = tonk_cli::render::render(&connected.site, &route).await?;
     assert!(html.contains("agent setup confirmed"));
     assert!(!html.contains("Dismiss agent connection notification"));
@@ -70,7 +70,7 @@ async fn agent_prompt_is_copyable_without_showing_machine_instructions() -> anyh
 "#,
     )
     .await?;
-    let route = tonk_cli::render::RenderRoute::parse("id:test:prompt@tonk:agent-invite")?;
+    let route = tonk_cli::render::RenderRoute::parse("id:test:prompt@tonk/agent-invite")?;
     let html = tonk_cli::render::render(&test.site, &route).await?;
     assert!(html.contains("copy the prompt and give it to your tool."));
     assert!(html.contains("copy-label=\"copy prompt\""));

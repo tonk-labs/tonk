@@ -1,20 +1,24 @@
-//! The views a space renders, read headlessly on a peer.
+//! The views a space draws, read headlessly on a peer.
 //!
 //! An agent asks for a space's outline (the tree of `<tonk-display>`
 //! elements its home mounts) to choose one view to show on its own. It runs
-//! [`tonk_render`] against the space's `main` branch, which is the same
-//! model, view and entity resolution the browser runs.
+//! [`tonk_render`] against the space's `main` branch, which finds and draws a
+//! view as the browser does.
 
-use dialog_query::ConceptQuery;
+use std::collections::BTreeMap;
+
 use dialog_varsig::Did;
 use serde_json::{Value, json};
-use tonk_render::{QueryBackend, RenderError, RenderRoute};
+use tonk_document::drawing::Shown;
+use tonk_document::names::Concept;
+use tonk_render::{Drawn, Host, RenderError, RenderRoute, first, named, told};
 use tonk_schema::prelude::DidExt as _;
 
 use super::repository::CONTENT_BRANCH;
 use crate::AppState;
 
-/// The model the space home mounts on this peer's replica.
+/// What a route calls the space's home, which it mounts on this peer's
+/// replica. The space says which concept that is: what the name points to.
 const HOME_MODEL: &str = "tonk/space";
 
 /// Longest route an agent may pass.
@@ -71,13 +75,21 @@ pub(crate) async fn outline(
         state: state.clone(),
         space: space.clone(),
     };
-    let mut outline = tonk_render::outline(&backend, route)
-        .await
-        .map_err(|error| error.to_string())?;
-    if outline.model == HOME_MODEL {
+    let failed = |error: RenderError| error.to_string();
+    if is_home(route) {
+        let home = RenderRoute {
+            model: backend.home().await.map_err(failed)?,
+            ..route.clone()
+        };
+        let mut outline = tonk_render::outline(&backend, &home)
+            .await
+            .map_err(failed)?;
         outline.route = String::new();
         return Ok(json!({ "space": space.to_string(), "outline": outline }));
     }
+    let outline = tonk_render::outline(&backend, route)
+        .await
+        .map_err(failed)?;
     let mut answer = json!({ "space": space.to_string(), "outline": outline });
     if let Some(title) = title(&backend, route).await {
         answer["outline"]["title"] = json!(title);
@@ -100,7 +112,7 @@ async fn title(backend: &Space, route: &RenderRoute) -> Option<String> {
             entity: Some(entity.clone()),
             view: Some(facet.into()),
         };
-        let Ok(html) = tonk_render::render_page(backend, &faceted).await else {
+        let Ok(html) = tonk_render::render(backend, &faceted).await else {
             continue;
         };
         if let Some(text) = text_of(&html) {
@@ -152,26 +164,75 @@ pub(crate) fn is_home(route: &RenderRoute) -> bool {
     route.model == HOME_MODEL
 }
 
-/// Queries against one space's `main` branch.
+/// One space's `main` branch.
 struct Space {
     state: AppState,
     space: Did,
 }
 
-#[async_trait::async_trait(?Send)]
-impl QueryBackend for Space {
-    async fn query(
-        &self,
-        query: ConceptQuery,
-    ) -> Result<Vec<tonk_schema::conclusion::Conclusion>, RenderError> {
-        let tonk = self.state.read().await;
-        tonk.reactor
-            .repository(self.space.repo_key())
-            .branch(CONTENT_BRANCH)
-            .query(query)
-            .perform(&tonk.operator)
+impl Space {
+    /// The concept the space's home is of.
+    async fn home(&self) -> Result<String, RenderError> {
+        const NAMED: &str = "(select (id:tonk/space :name/referent ?home))";
+        let rows = self.rows(None, NAMED).await?;
+        let home = rows.first().and_then(|row| {
+            let (_, home) = row.trim_end_matches(')').rsplit_once(' ')?;
+            Some(home.trim_matches(':').to_owned())
+        });
+        home.ok_or_else(|| RenderError::NoConcept(HOME_MODEL.into()))
+    }
+
+    /// The branch of this space `place` names, `main` or `main@did:key:z6Mk`,
+    /// or its content where it is none. An agent reads the space it was
+    /// granted, and no other a display in it names.
+    fn branch<'a>(&self, place: Option<&'a str>) -> Result<&'a str, RenderError> {
+        let Some(place) = place else {
+            return Ok(CONTENT_BRANCH);
+        };
+        let (branch, space) = match place.split_once('@') {
+            Some((branch, space)) => (branch, Some(space)),
+            None => (place, None),
+        };
+        let own = |space: &str| space == self.space.to_string() || space == self.space.repo_key();
+        match branch == CONTENT_BRANCH && space.is_none_or(own) {
+            true => Ok(branch),
+            false => Err(RenderError::Elsewhere(place.into())),
+        }
+    }
+}
+
+/// `$read` on the stack of `$place`'s branch, with the environment it reads by.
+macro_rules! on {
+    ($space:expr, $place:expr, |$stack:ident, $env:ident| $read:expr) => {{
+        let branch = $space.branch($place)?;
+        let tonk = $space.state.read().await;
+        let session = tonk
+            .reactor
+            .repository($space.space.repo_key())
+            .branch(branch)
+            .acquire(&tonk.operator)
             .await
-            .map_err(|error| RenderError::Query(error.to_string()))
+            .map_err(|error| RenderError::Read(error.to_string()))?;
+        let ($stack, $env) = (session.state.stack(), &tonk.operator);
+        $read.await
+    }};
+}
+
+#[async_trait::async_trait(?Send)]
+impl Host for Space {
+    async fn draw(&self, place: Option<&str>, shown: &Shown) -> Result<Drawn, RenderError> {
+        on!(self, place, |stack, env| first(stack, shown, env))
+    }
+
+    async fn concepts(
+        &self,
+        place: Option<&str>,
+    ) -> Result<BTreeMap<String, Vec<Concept>>, RenderError> {
+        on!(self, place, |stack, env| named(stack, env))
+    }
+
+    async fn rows(&self, place: Option<&str>, question: &str) -> Result<Vec<String>, RenderError> {
+        on!(self, place, |stack, env| told(stack, question, env))
     }
 }
 

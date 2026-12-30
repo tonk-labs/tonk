@@ -1,0 +1,325 @@
+//! A route drawn, with the displays in it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::pin::Pin;
+
+use dialog_corpus::Value;
+use dialog_html::HtmlNode;
+use dialog_notation::phase::{Claim, Type};
+use dialog_notation::{Syntax, parse};
+use tonk_document::drawing::{Shown, State};
+use tonk_document::names::Concept;
+
+use crate::outline::{ITEM_LIMIT, Outline, OutlineItem};
+use crate::tree::{Tree, attribute, tags};
+use crate::{Host, RenderError, RenderRoute};
+
+/// How deep displays are drawn in one another.
+const DEPTH: usize = 16;
+
+/// Most characters of a record an outline gives.
+const TEXT_LIMIT: usize = 240;
+
+/// `route` as HTML text, with every display in it. One of them that is not
+/// drawn is an error of the whole.
+pub async fn render<H: Host>(host: &H, route: &RenderRoute) -> Result<String, RenderError> {
+    let mut walk = Walk::new(host, false);
+    let mut html = String::new();
+    let drawn = walk.display(route, None, &mut html).await;
+    drawn.1.map(|()| html)
+}
+
+/// The displays drawing `route` mounts, as a tree.
+///
+/// One in it that is not drawn keeps its place with the error, so it hides
+/// none beside it. `route` itself not being drawn is an error.
+pub async fn outline<H: Host>(host: &H, route: &RenderRoute) -> Result<Outline, RenderError> {
+    let mut walk = Walk::new(host, true);
+    let (outline, drawn) = walk.display(route, None, &mut String::new()).await;
+    drawn.map(|()| outline)
+}
+
+type Concepts = BTreeMap<String, Vec<Concept>>;
+
+/// What a page is drawn with.
+struct Walk<'h, H> {
+    host: &'h H,
+    /// Whether it is for an outline: one display that is not drawn is told
+    /// of on it, and each lists its records.
+    outline: bool,
+    /// The displays being drawn, the outermost first.
+    within: Vec<(Option<String>, Shown)>,
+    /// The concepts of each place read so far.
+    concepts: BTreeMap<Option<String>, Concepts>,
+}
+
+impl<'h, H: Host> Walk<'h, H> {
+    fn new(host: &'h H, outline: bool) -> Self {
+        Walk {
+            host,
+            outline,
+            within: Vec::new(),
+            concepts: BTreeMap::new(),
+        }
+    }
+
+    /// Draw `route`, read at `place`, at the end of `html`.
+    async fn display(
+        &mut self,
+        route: &RenderRoute,
+        place: Option<&str>,
+        html: &mut String,
+    ) -> (Outline, Result<(), RenderError>) {
+        let mut node = Outline::new(route, place);
+        let drawn = self.drawn(route, place, html, &mut node).await;
+        if let Err(error) = &drawn {
+            node.error = Some(error.to_string());
+        }
+        (node, drawn)
+    }
+
+    async fn drawn(
+        &mut self,
+        route: &RenderRoute,
+        place: Option<&str>,
+        html: &mut String,
+        node: &mut Outline,
+    ) -> Result<(), RenderError> {
+        if let Some(entity) = &route.entity
+            && !entity.contains(':')
+        {
+            return Err(RenderError::NoEntity(entity.clone()));
+        }
+        // A view may be of a relation that is no concept, `xyz.tonk/table`:
+        // it is found by the name alone, as the page finds it.
+        let concept = self.concept(&route.model, place).await?;
+        let mut full = route.clone();
+        full.model = match &concept {
+            Some(concept) => concept.claim.the.clone(),
+            None => route.model.trim_start_matches(':').into(),
+        };
+        node.route = full.to_string();
+        if let Some(concept) = &concept {
+            node.concept = Some(full.model.clone());
+            node.name = Some(concept.claim.name.clone());
+            node.description = concept.description.clone();
+        }
+
+        let shown = Shown {
+            model: full.model.clone(),
+            view: full.view().to_string(),
+            entity: full.entity.clone(),
+        };
+        if self.within.len() >= DEPTH {
+            return Err(RenderError::Depth(DEPTH));
+        }
+        let here = (place.map(String::from), shown);
+        if self.within.contains(&here) {
+            return Err(RenderError::Cycle(full.to_string()));
+        }
+        let drawn = self.host.draw(place, &here.1).await?;
+        if drawn.state == State::Undefined && concept.is_none() {
+            return Err(RenderError::NoConcept(here.1.model));
+        }
+        if drawn.state == State::Undefined {
+            return Err(RenderError::NoView {
+                model: here.1.model,
+                view: here.1.view,
+                said: drawn.said,
+            });
+        }
+        let ready = drawn.state == State::Ready;
+        let tree = Tree::of(drawn.ops)?;
+
+        self.within.push(here);
+        let nested = self
+            .nodes(&tree, tree.roots(), place, html, &mut node.children)
+            .await;
+        self.within.pop();
+        nested?;
+
+        if self.outline {
+            match (&full.entity, concept) {
+                (Some(_), _) => node.records = usize::from(ready),
+                (None, Some(concept)) => self.records(&concept.claim, place, node).await?,
+                (None, None) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Write the nodes `ids` of `tree`, and draw each display among them.
+    fn nodes<'a>(
+        &'a mut self,
+        tree: &'a Tree,
+        ids: &'a [u32],
+        place: Option<&'a str>,
+        html: &'a mut String,
+        displays: &'a mut Vec<Outline>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), RenderError>> + 'a>> {
+        Box::pin(async move {
+            for id in ids {
+                let (node, children) = tree.node(*id)?;
+                let (open, close) = tags(node)?;
+                html.push_str(&open);
+                let held = html.len();
+                // One with no model is of nothing yet, and stays as it is.
+                let nested = nested(node);
+                if let Some(route) = &nested {
+                    // One that says nothing of where is read where the one
+                    // around it is.
+                    let place = attribute(node, "with").or(place);
+                    let (outline, drawn) = self.display(route, place, html).await;
+                    displays.push(outline);
+                    if let Err(error) = drawn {
+                        if !self.outline {
+                            return Err(error);
+                        }
+                        html.truncate(held);
+                    }
+                }
+                // What stands in for a view that draws nothing.
+                if nested.is_none() || html.len() == held {
+                    self.nodes(tree, children, place, html, displays).await?;
+                }
+                html.push_str(&close);
+            }
+            Ok(())
+        })
+    }
+
+    /// The concept `name` stands for at `place`, if it is one.
+    async fn concept(
+        &mut self,
+        name: &str,
+        place: Option<&str>,
+    ) -> Result<Option<Concept>, RenderError> {
+        let key = place.map(String::from);
+        if !self.concepts.contains_key(&key) {
+            let read = self.host.concepts(place).await?;
+            self.concepts.insert(key.clone(), read);
+        }
+        Ok(find(&self.concepts[&key], name)?.cloned())
+    }
+
+    /// The records of `claim`, on `node`.
+    async fn records(
+        &self,
+        claim: &Claim,
+        place: Option<&str>,
+        node: &mut Outline,
+    ) -> Result<(), RenderError> {
+        let rows = self.host.rows(place, &question(claim)).await?;
+        let mut seen = BTreeSet::new();
+        let records: Vec<(String, String)> = rows
+            .into_iter()
+            .filter_map(|text| Some((subject(&text)?, text)))
+            .filter(|(entity, _)| seen.insert(entity.clone()))
+            .collect();
+        node.records = records.len();
+        let ui = Shown {
+            model: claim.the.clone(),
+            view: "ui".into(),
+            entity: records.first().map(|(entity, _)| entity.clone()),
+        };
+        // The list itself may be the `ui` view, which then draws one too.
+        if records.is_empty() || self.host.draw(place, &ui).await?.state == State::Undefined {
+            return Ok(());
+        }
+        let shows = |entity: &str| {
+            let mut displays = node.children.iter();
+            displays.any(|display| {
+                display.error.is_none()
+                    && display.entity.as_deref() == Some(entity)
+                    && display.concept.as_deref() == Some(&*claim.the)
+            })
+        };
+        let items = records.into_iter().filter(|(entity, _)| !shows(entity));
+        let items = items.filter_map(|(entity, text)| {
+            let route = RenderRoute {
+                model: claim.the.clone(),
+                entity: Some(entity.clone()),
+                view: None,
+            };
+            let said = route.to_string();
+            // An entity with `@` or `!` in it has no route that reads back.
+            (RenderRoute::parse(&said).ok()? == route).then(|| OutlineItem {
+                route: said,
+                entity,
+                text: cut(text),
+            })
+        });
+        node.items = items.take(ITEM_LIMIT).collect();
+        Ok(())
+    }
+}
+
+/// What the element `node` displays, where it is a display of something.
+fn nested(node: &HtmlNode) -> Option<RenderRoute> {
+    let HtmlNode::Element { tag, .. } = node else {
+        return None;
+    };
+    let said = |name| attribute(node, name).map(String::from);
+    (tag == "tonk-display").then_some(())?;
+    Some(RenderRoute {
+        model: said("model")?,
+        entity: said("entity"),
+        view: said("view"),
+    })
+}
+
+/// The concept `name` says: its relation, its short name, or the last part
+/// of a record's, `todo` for `tonk/todo`.
+fn find<'a>(concepts: &'a Concepts, name: &str) -> Result<Option<&'a Concept>, RenderError> {
+    let name = name.trim_start_matches(':');
+    let all = || concepts.values().flatten();
+    if let Some(found) = all().find(|one| one.claim.the == name) {
+        return Ok(Some(found));
+    }
+    if let Some(found) = concepts.get(name).and_then(|named| named.first()) {
+        return Ok(Some(found));
+    }
+    let last = |claim: &Claim| claim.name.rsplit('/').next() == Some(name);
+    let fits = all().filter(|one| matches!(one.claim.value, Type::Record(_)) && last(&one.claim));
+    let fits: BTreeMap<&str, &Concept> = fits.map(|one| (&*one.claim.name, one)).collect();
+    match fits.len() {
+        0 | 1 => Ok(fits.into_values().next()),
+        _ => Err(RenderError::Ambiguous {
+            name: name.into(),
+            fits: fits.into_keys().map(Into::into).collect(),
+        }),
+    }
+}
+
+/// The question that answers with every record of `claim`.
+fn question(claim: &Claim) -> String {
+    let Type::Record(members) = &claim.value else {
+        return format!("(select (?this :{} ?value))", claim.name);
+    };
+    let members = members.iter().map(|(name, member)| match member.optional {
+        true => format!(":{name} (option ?{name})"),
+        false => format!(":{name} ?{name}"),
+    });
+    let members = members.collect::<Vec<_>>().join(" ");
+    format!("(select (?this :{} {{{members}}}))", claim.name)
+}
+
+/// The entity the row `text` is of.
+fn subject(text: &str) -> Option<String> {
+    let row = parse(text).ok()?.into_iter().next()?;
+    let Syntax::Tuple(items) = row else {
+        return None;
+    };
+    match items.first()? {
+        Syntax::Constant(Value::Entity(entity)) => Some(entity.as_str().into()),
+        _ => None,
+    }
+}
+
+fn cut(text: String) -> String {
+    match text.char_indices().nth(TEXT_LIMIT) {
+        Some((at, _)) => format!("{}...", &text[..at]),
+        None => text,
+    }
+}

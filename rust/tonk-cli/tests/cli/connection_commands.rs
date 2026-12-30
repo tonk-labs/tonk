@@ -249,7 +249,7 @@ async fn connection_receipts_are_grant_set_specific_and_failed_pull_writes_none(
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].installation.0, saved.installation);
     assert_eq!(reports[0].name.0, saved.name);
-    let route = tonk_cli::render::RenderRoute::parse("tonk:agent-connection")?;
+    let route = tonk_cli::render::RenderRoute::parse("tonk/agent-connection")?;
     let html = tonk_cli::render::render(&site.site, &route).await?;
     for id in [&first, &second] {
         assert!(
