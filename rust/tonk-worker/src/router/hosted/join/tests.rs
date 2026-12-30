@@ -1,7 +1,6 @@
 use dialog_credentials::{Ed25519Signer, Signer};
 use dialog_ucan_core::DelegationBuilder;
 use dialog_ucan_core::subject::Subject as UcanSubject;
-use dialog_varsig::Principal as _;
 
 use super::*;
 
