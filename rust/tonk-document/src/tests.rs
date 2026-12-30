@@ -434,6 +434,39 @@ async fn it_lists_the_concepts_a_branch_holds() {
     );
 }
 
+/// A link kept since before relations names a model as its space did.
+#[dialog_common::test]
+async fn it_finds_the_model_a_link_names() {
+    let (stack, env) = holding(
+        r#"(concept :tonk/table :the xyz.tonk/table :as {:name text})
+(concept :tonk/issue :the xyz.tonk/issue :as {:title text})
+(concept :table/sheet :the xyz.tonk.table/sheet :as {:name text})
+(concept :garden/table :the app.garden/table :as {:legs natural})
+(concept :garden/board :the app.garden/board :as {:title text})
+(concept :crm/person :the app.crm/person :as {:name text})
+(concept :one/plan :the app.one/plan :as {:name text})
+(concept :two/plan :the app.two/plan :as {:name text})
+(concept :one/issue :the app.one/issue :as text)"#,
+    )
+    .await;
+    let held = crate::names::concepts(&stack, &env).await.unwrap();
+    let library = |the: &str| the.starts_with("xyz.tonk");
+    let linked = |name| crate::names::linked(&held, library, name);
+    // A person's own is meant before tonk's of the same name.
+    assert_eq!(linked("table"), "app.garden/table");
+    assert_eq!(linked("board"), "app.garden/board");
+    assert_eq!(linked("crm/person"), "app.crm/person");
+    // A field's relation is no model.
+    assert_eq!(linked("issue"), "xyz.tonk/issue");
+    assert_eq!(linked("table/sheet"), "xyz.tonk.table/sheet");
+    // One the space does not hold may come later.
+    assert_eq!(linked("inspector"), "xyz.tonk/inspector");
+    // Which of two is meant is not guessed, and a relation says itself.
+    assert_eq!(linked("plan"), "plan");
+    assert_eq!(linked("xyz.tonk/table"), "xyz.tonk/table");
+    assert_eq!(linked(":app.gone/thing"), "app.gone/thing");
+}
+
 /// Another handle moved the branch, and this one has not heard: the publish
 /// is held to the head the document was checked on.
 #[dialog_common::test]
