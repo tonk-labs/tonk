@@ -25,7 +25,7 @@ use tonk_cli::listing::{self, Listing};
 use tonk_cli::migrate::{self, Mode as MigrateMode};
 use tonk_cli::output::Format;
 use tonk_cli::remote::{self, AddOutcome, RemoteRecord, UpstreamOutcome};
-use tonk_cli::render::{self, RenderRoute};
+use tonk_cli::render;
 use tonk_cli::sync::{self, SyncOutcome};
 use tonk_cli::transfer;
 use tonk_cli::views;
@@ -56,6 +56,7 @@ examine state
    query      Read the instances of a concept
    log        List revisions, or the changes recorded for a concept
    render     Render a view to HTML
+   outline    Show the displays of a page as JSON
 
 write facts
    assert     Create an instance of a concept, or update fields on one
@@ -369,6 +370,7 @@ enum Command {
 
     /// Render a view to HTML, headlessly
     ///
+    /// Give a path like `/notebook` or a view shorthand.
     /// Route grammar: `{model}` (directory), `{entity}@{model}`
     /// (one entity), `{entity}@{model}!{view}` (explicit `show`
     /// facet, e.g. `label`). Writes HTML to stdout unless
@@ -377,12 +379,18 @@ enum Command {
         after_help = "Examples:\n  tonk render tonk/space\n  tonk render person\n  tonk render person:alice@person\n  tonk render person:alice@person!label --out alice.html"
     )]
     Render {
-        /// The render route (e.g. `alice@person!card`).
+        /// A path or a view (e.g. `person:alice@person!card`).
         #[arg(value_name = "ROUTE")]
         route: String,
         /// Write the HTML to this file instead of stdout.
         #[arg(long, value_name = "PATH", value_parser = client_path)]
         out: Option<PathBuf>,
+    },
+
+    /// Show the displays of a page as JSON
+    Outline {
+        /// A path or a view, as for `tonk render`.
+        route: String,
     },
 
     // -- collab -------------------------------------------------------
@@ -1160,6 +1168,7 @@ fn descriptor(command: &Command) -> (&'static str, Option<&'static str>) {
             }),
         ),
         Command::Export { .. } => ("export", None),
+        Command::Outline { .. } => ("outline", None),
         Command::Render { .. } => ("render", None),
         Command::Import { .. } => ("import", None),
         Command::Push => ("push", None),
@@ -1225,6 +1234,7 @@ fn uses_active_space(command: &Command) -> bool {
             | Command::Retract { .. }
             | Command::Export { .. }
             | Command::Render { .. }
+            | Command::Outline { .. }
             | Command::Import { .. }
             | Command::Push
             | Command::Pull
@@ -1503,6 +1513,7 @@ async fn run(argv: Vec<std::ffi::OsString>) -> i32 {
         Command::Export { out, branch } => {
             export_op(out, branch.as_deref(), space.as_deref()).await
         }
+        Command::Outline { route } => outline_op(route, space.as_deref()).await,
         Command::Render { route, out } => render_op(route, out, space.as_deref()).await,
         Command::Import {
             file,
@@ -2327,17 +2338,24 @@ async fn export_op(out: Option<PathBuf>, branch: Option<&str>, space: Option<&st
     }
 }
 
-async fn render_op(route: String, out: Option<PathBuf>, space: Option<&str>) -> ExitCode {
-    let parsed = match RenderRoute::parse(&route) {
-        Ok(r) => r,
-        Err(err) => return print_failure(err),
+async fn outline_op(route: String, space: Option<&str>) -> ExitCode {
+    let (_, site) = match open_selected(space).await {
+        Ok(opened) => opened,
+        Err(code) => return code,
     };
+    match render::outline_target(&site, &route).await {
+        Ok(tree) => print_json(&tree),
+        Err(err) => print_failure(err),
+    }
+}
+
+async fn render_op(route: String, out: Option<PathBuf>, space: Option<&str>) -> ExitCode {
     let (_, site) = match open_selected(space).await {
         Ok(opened) => opened,
         Err(code) => return code,
     };
 
-    match render::render(&site, &parsed).await {
+    match render::render_target(&site, &route).await {
         Ok(html) => match &out {
             Some(path) => match std::fs::write(path, &html) {
                 Ok(()) => {

@@ -3,9 +3,15 @@
 
 pub mod joined;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use dialog_corpus::Changes;
+use dialog_corpus::{Changes, Entity};
+use dialog_notation::live::Reader;
+use dialog_notation::store::Read as _;
+use dialog_query::attribute::query::all::AttributeQueryAll;
+use dialog_query::{Relation, Term, Value};
+use dialog_repository::Stack;
 use thiserror::Error;
 use tonk_document::{Commits, Document, Failed};
 
@@ -157,6 +163,9 @@ pub struct Outcome {
     pub response: EvaluateResponse,
     /// `true` iff a dialog commit was attempted.
     pub committed: bool,
+    /// The commands sent that no rule of the space acts on, by their
+    /// relations.
+    pub unheard: Vec<String>,
 }
 
 /// Failure modes for [`run_against_site`]. Each maps onto a CLI
@@ -329,13 +338,52 @@ pub async fn run_documents(
     for said in &response.diagnostics {
         eprintln!("warning: {}", joined.told(said));
     }
+    let unheard = unheard(stack, env, &response).await;
+    let unheard = unheard.map_err(|error| EvalError::Io(error.to_string()))?;
+    for sent in &unheard {
+        eprintln!(
+            "warning: no rule of this space acts on the command {sent}, so nothing was done; \
+             what Tonk itself does on a command it does in the browser"
+        );
+    }
     let stdout = output::render(&response, options.format, options.quiet)
         .map_err(|e| EvalError::Io(format!("output rendering failed: {e}")))?;
     Ok(Outcome {
         stdout,
         response,
         committed,
+        unheard,
     })
+}
+
+/// The commands `response` says were sent that no rule of the space reads, by
+/// their relations. Rules are all that acts on one here.
+async fn unheard<E: Reader>(
+    stack: &Stack,
+    env: &E,
+    response: &EvaluateResponse,
+) -> anyhow::Result<Vec<String>> {
+    let rows = response
+        .matches_after
+        .iter()
+        .flat_map(|block| &block.results);
+    let sent = rows.flat_map(|row| &row.sends).map(|sent| &sent.relation);
+    let sent: BTreeSet<&String> = sent.collect();
+    let mut unheard = Vec::new();
+    let on: Relation = "dialog.rule/on".parse()?;
+    for relation in sent {
+        let read: Entity = format!("on:{relation}").parse()?;
+        let rules = AttributeQueryAll::new(
+            Term::from(on.clone()),
+            Term::var("of"),
+            Term::from(Value::Entity(read)),
+            Term::var("cause"),
+        );
+        if stack.read(rules, &[], env).await?.rows.is_empty() {
+            unheard.push(relation.clone());
+        }
+    }
+    Ok(unheard)
 }
 
 impl EvalError {

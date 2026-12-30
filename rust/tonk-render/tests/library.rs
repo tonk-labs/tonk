@@ -211,3 +211,15 @@ async fn it_tells_what_the_move_from_0_5_left() {
     }
     assert!(!without.contains("a script"), "{without}");
 }
+
+#[dialog_common::test]
+async fn it_visits_the_notebook_index_and_a_notebook() {
+    let host = holding(&[(None, &library(&space(), "").await)]).await;
+    let index = host.visit("/notebook").await.unwrap();
+    let html = index.render().await.unwrap();
+    assert!(html.contains("<tonk-notebook-index"), "{html}");
+    let notebook = host.visit("/notebook/id:notebook/scratch").await.unwrap();
+    let html = notebook.render().await.unwrap();
+    assert!(html.contains("notebook-space"), "{html}");
+    assert!(html.contains("# Scratch"), "{html}");
+}
