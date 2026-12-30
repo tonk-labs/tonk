@@ -627,16 +627,23 @@
 ; of a view, where it is one, and the reason. What it was stands as it was.
 (concept :migration/kept :the xyz.tonk.migration/kept :as text)
 
-; The name a person gave a thing that was kept.
+; What a view was moved without: a style, a font, an attribute of an element.
+(concept :migration/without :the xyz.tonk.migration/without :as text)
+
+; The name a person gave such a thing.
 (concept :migration/name :the xyz.tonk.migration/name :as entity)
 (rule (deduce (?item :migration/name (min ?name)))
-  (?item :migration/kept* _)
   (?name :name/referent ?item))
 
 ; How many things were kept so.
 (concept :migration/left :the xyz.tonk.migration/left :as natural)
 (rule (deduce (tonk:migration :migration/left (count ?item)))
   (?item :migration/kept* _))
+
+; How many views were moved without a part of them.
+(concept :migration/reduced :the xyz.tonk.migration/reduced :as natural)
+(rule (deduce (tonk:migration :migration/reduced (count ?item)))
+  (?item :migration/without* _))
 
 ; Two-portal workspace shell — content portal plus FAB overlay.
 (concept :workspace/shell :the xyz.tonk.workspace/shell :as {:space text :branch text :replica entity :repo text})

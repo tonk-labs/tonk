@@ -179,6 +179,7 @@ async fn it_tells_what_the_move_from_0_5_left() {
 (assert (concept:columns :migration/kept* "a style that a value writes"))
 (assert (concept:columns :migration/kept* "a name that is not here"))
 (assert (concept:board :migration/kept* "a script"))
+(assert (concept:columns :migration/without* "a font"))
 "#;
     let route = "site:tab@xyz.tonk.workspace/shell";
     let there = Some("main@did:key:zGarden");
@@ -189,6 +190,8 @@ async fn it_tells_what_the_move_from_0_5_left() {
         let shell = render(&host, &route).await.unwrap();
         assert_eq!(shell.contains("left as it was (2)"), told, "{shell}");
         assert_eq!(shell.contains("migration-left"), told, "{shell}");
+        assert_eq!(shell.contains("go without (1)"), told, "{shell}");
+        assert_eq!(shell.contains("migration-reduced"), told, "{shell}");
     }
     let facts = format!("{home}{left}");
     let kept = page(tonk_library::SPACE, &facts, "xyz.tonk.migration/kept").await;
@@ -201,4 +204,10 @@ async fn it_tells_what_the_move_from_0_5_left() {
     ] {
         assert!(kept.contains(said), "{said}: {kept}");
     }
+    let route = "xyz.tonk.migration/without";
+    let without = page(tonk_library::SPACE, &facts, route).await;
+    for said in ["id:column-view", "concept:columns", "a font"] {
+        assert!(without.contains(said), "{said}: {without}");
+    }
+    assert!(!without.contains("a script"), "{without}");
 }

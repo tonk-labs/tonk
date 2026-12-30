@@ -6392,7 +6392,8 @@ pub(crate) mod tests {
         // `name` alone: where a space syncs is the worker's to resolve
         // from the account's registration, and template seeding went
         // with the template libraries.
-        let claim = tonk_schema::command::request(":space/create", serde_json::json!({ "name": name }));
+        let claim =
+            tonk_schema::command::request(":space/create", serde_json::json!({ "name": name }));
         let dispatched = post_json(
             driver,
             &format!("/api/repository/profile:tonk/branch/{branch}/transact"),
