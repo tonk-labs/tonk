@@ -86,6 +86,7 @@ pub(crate) mod staged_directory;
 pub mod sync;
 pub mod telemetry;
 pub mod transfer;
+pub mod trial;
 pub mod update;
 pub mod views;
 

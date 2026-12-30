@@ -343,6 +343,9 @@ impl TonkSite {
             }
             error
         })?;
+        // Asked anew each time: what could not be moved is not to be read as
+        // if it had been.
+        session.state.retry_migration();
         branch.migrate_once(&self.operator).await?;
         Ok(session)
     }
@@ -1268,6 +1271,7 @@ pub(crate) async fn load_repository(
     operator: &Peer<NativeSpace, Session>,
     root: &Path,
 ) -> Result<Repository> {
+    crate::trial::admit(&site_location(root, REPO_NAME)?).await?;
     adopt_legacy_space(profile, root).await?;
     let credential = Subject::from(did!("local:storage"))
         .attenuate(storage_fx::Storage)
@@ -1290,7 +1294,7 @@ pub(crate) async fn load_repository(
 /// [`load_repository`] loaded, rather than the space its name resolves to.
 pub(crate) fn reactor_for(profile: &Peer<NativeSpace>, repository: &Repository) -> Reactor {
     let reactor =
-        Reactor::new(profile.credential().clone()).with_libraries(Arc::new(tonk_library::Bundled));
+        Reactor::new(profile.credential().clone()).with_libraries(Arc::new(crate::trial::Shipped));
     reactor.repos().write().insert(
         REPO_NAME.to_owned(),
         Arc::new(RepositoryState::new(Arc::new(Repository::from(
@@ -1321,6 +1325,7 @@ pub async fn open_profile(
     create: bool,
 ) -> Result<Peer<NativeSpace>> {
     let name = name.as_ref();
+    crate::trial::admit(&Location::new(directory.clone(), name)).await?;
     let (credentials, system) = tonk_account::peer::open_system::<NativeSpace>(directory.clone())
         .await
         .context("failed to open the system key")?;
@@ -1333,10 +1338,11 @@ pub async fn open_profile(
         &credentials,
         &system,
         create,
-        &dialog_reactor::ProfileUpgrade(&tonk_library::Bundled),
+        &dialog_reactor::ProfileUpgrade(&crate::trial::Shipped),
     )
     .await
     .with_context(|| format!("failed to open profile '{name}'"))?;
+    crate::trial::admit_profile(&profile).await?;
     tonk_account::peer::migrate_site_secrets(&profile, &location, &legacy_sites())
         .await
         .with_context(|| format!("failed to move the site secrets of profile '{name}'"))?;

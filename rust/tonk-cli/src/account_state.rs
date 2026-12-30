@@ -572,7 +572,7 @@ async fn mount(
     // The mount and the hydrate after it commit into this branch directly:
     // a branch an earlier release wrote is moved to this release's format
     // first.
-    dialog_reactor::migrate(&branch, &tonk_library::Bundled, operator)
+    dialog_reactor::migrate(&branch, &crate::trial::Shipped, operator)
         .await
         .context("failed to migrate the local account branch")?;
     trace("mount: account branch open");

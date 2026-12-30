@@ -27,6 +27,21 @@ pub trait Libraries: ConditionalSend + ConditionalSync {
     /// The library at `source`, a name under `/library/`, whole: what it
     /// includes is in it.
     async fn text(&self, source: &str) -> Result<String, String>;
+
+    /// Why nothing may be moved, where that is so: a build that is tried out
+    /// leaves what an earlier release wrote as it is. It is asked before a
+    /// pull and before anything is written.
+    fn held(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Refuse where `libraries` say that nothing may be moved.
+pub(crate) fn admitted(libraries: &dyn Libraries) -> Result<(), ReactorError> {
+    match libraries.held() {
+        Some(reason) => Err(ReactorError::Held { reason }),
+        None => Ok(()),
+    }
 }
 
 /// The library in this binary: what a program without an origin to read it
@@ -118,6 +133,7 @@ async fn run<Env: MoveProvider>(
         if !is_due(branch, env).await? {
             return Ok(None);
         }
+        admitted(libraries)?;
         let install = Prepared::for_branch(branch, libraries, env).await?;
         let analyzer = Analyzer::new().map_err(failed)?;
         let analyzer = analyzer.with_policies(tonk_document::policies());

@@ -26,6 +26,7 @@ use dialog_varsig::Principal as _;
 use futures_util::TryStreamExt as _;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tonk_document::Stored;
 use tonk_library::Bundled;
 
 const GARDEN: &[u8] = include_bytes!("../../tonk-migration/tests/stores/garden.json.zst");
@@ -268,6 +269,37 @@ async fn it_moves_and_records(space: &[u8]) -> Result<()> {
     let home = garden.facts(&branch, "db.name/referent").await?;
     let home: Vec<_> = home.iter().filter(|(of, _)| of == HOME).collect();
     assert_eq!(home, [&(HOME.to_owned(), "xyz.tonk/blank:".to_owned())]);
+    Ok(())
+}
+
+/// Of a newer library, the view a person changed is told as one that gives
+/// way: installed whole and that taken back, theirs is the one that draws.
+#[tokio::test]
+async fn it_leaves_a_changed_view_to_draw_through_an_upgrade() -> Result<()> {
+    let garden = Garden::open().await?;
+    let reactor = garden.reactor().await?;
+    let opened = reactor.repository("garden").branch("main");
+    assert!(opened.migrate_once(&garden.session).await?.is_some());
+    let branch = garden.branch("main").await?;
+    let derives = "dialog.rule/derives";
+    let theirs = garden.facts(&branch, derives).await?;
+
+    let env = &garden.session;
+    let core = installs::installed(&branch, env).await;
+    let core = core.map_err(anyhow::Error::msg)?;
+    let shipped = installs::written(&branch, &core[0].version, env).await;
+    let shipped = shipped.map_err(anyhow::Error::msg)?;
+    let beside = installs::given_way(&branch, &shipped, env).await;
+    let beside = beside.map_err(anyhow::Error::msg)?;
+    assert!(!beside.is_empty());
+
+    let library = Stored(shipped);
+    let upgraded = branch.transaction().assert(library).commit();
+    let upgraded = upgraded.perform(env).await?;
+    let upgraded = upgraded.transaction().retract(Stored(beside)).commit();
+    upgraded.perform(env).await?.publish().perform(env).await?;
+    let branch = garden.branch("main").await?;
+    assert_eq!(garden.facts(&branch, derives).await?, theirs);
     Ok(())
 }
 

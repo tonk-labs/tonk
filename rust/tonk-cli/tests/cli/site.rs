@@ -1629,7 +1629,8 @@ mod when_reopening_a_site {
 }
 
 /// A space an earlier release wrote is moved by the first thing that reads or
-/// writes it, once, and holds what it held.
+/// writes it, once, and holds what it held. While this build is tried out that
+/// is only where it was asked for.
 #[dialog_common::test]
 async fn it_moves_a_space_of_an_earlier_release_when_it_is_opened() -> anyhow::Result<()> {
     let test = crate::common::TestSite::new().await?;
@@ -1645,7 +1646,13 @@ async fn it_moves_a_space_of_an_earlier_release_when_it_is_opened() -> anyhow::R
             .await?
     );
 
-    let moved = test.site.branch().await?;
+    let held = test.site.branch().await;
+    assert!(
+        matches!(held, Err(dialog_reactor::ReactorError::Held { .. })),
+        "{:?}",
+        held.err()
+    );
+    let moved = tonk_cli::trial::converting(test.site.branch()).await?;
     assert!(!moved.handle().needs_migration(&test.site.operator).await?);
     let head = moved.handle().revision();
     assert_eq!(test.site.branch().await?.handle().revision(), head);
@@ -1653,5 +1660,49 @@ async fn it_moves_a_space_of_an_earlier_release_when_it_is_opened() -> anyhow::R
         .eval_inline("(select (?space :repo/name ?name))")
         .await?;
     assert!(rows.stdout.contains("Kept"), "{}", rows.stdout);
+    Ok(())
+}
+
+/// Every file under `at` with what it holds.
+fn stored(at: &std::path::Path) -> std::io::Result<Vec<(std::path::PathBuf, Vec<u8>)>> {
+    let mut found = Vec::new();
+    let mut within = vec![at.to_owned()];
+    while let Some(directory) = within.pop() {
+        for entry in std::fs::read_dir(directory)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                within.push(path);
+            } else {
+                found.push((path.clone(), std::fs::read(&path)?));
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// While this build is tried out, opening the site of an earlier release
+/// refuses, says what to set, and leaves every file of the site and of the
+/// profile as it was.
+#[dialog_common::test]
+async fn it_leaves_a_site_of_an_earlier_release_as_it_is() -> anyhow::Result<()> {
+    use tonk_cli::site::TonkSite;
+
+    let test = crate::common::TestSite::new().await?;
+    let session = test.site.branch().await?;
+    let earlier = session.handle().rekey_storage(0);
+    earlier.perform(&test.site.operator).await?;
+    let root = test.site.root.clone();
+    let (parent, config, _directory) = (test.parent, test.config, test.tmp);
+    drop((session, test.site));
+
+    let before = stored(&parent)?;
+    let refused = TonkSite::open_with(&root, config.clone()).await;
+    let refused = format!("{:#}", refused.err().expect("it is refused"));
+    assert!(refused.contains(tonk_cli::trial::CONVERT), "{refused}");
+    assert!(stored(&parent)? == before);
+
+    let opened = tonk_cli::trial::converting(TonkSite::open_with(&root, config));
+    opened.await?;
     Ok(())
 }

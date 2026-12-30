@@ -59,6 +59,7 @@ where
     if !moving::is_due(branch, env).await? {
         return Ok(None);
     }
+    moving::admitted(libraries)?;
     moving::catch_up(branch, Download::Operational, env).await?;
     moving::relocate(branch, libraries, env).await
 }
@@ -245,6 +246,7 @@ impl<'a> BranchReference<'a> {
         Env: LoadProvider + BranchOpenProvider + MoveProvider + SettleProvider,
     {
         let branch = &state.branch;
+        moving::admitted(self.reactor().libraries())?;
         if tonk_account::peer::upstream(branch).is_some() && !state.moves_alone() {
             match self.pull(Download::QueriedRanges).perform(env).await {
                 Ok(_) => {}

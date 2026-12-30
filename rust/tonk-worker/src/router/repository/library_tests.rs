@@ -244,6 +244,74 @@ async fn an_upgrade_leaves_what_a_first_install_would() {
     assert_eq!(space.read(&label("z")).await, None);
 }
 
+/// Two devices that each installed a library before they synced leave two
+/// records. The next upgrade takes back what each of them wrote.
+#[dialog_common::test]
+async fn an_upgrade_takes_back_every_install_recorded() {
+    let tonk = test_state().await;
+    let space = Branch::space(&tonk, &library("home", &["x"])).await;
+    let beside = library("moved", &["y"]);
+    let source = library::SPACE;
+    let installed = install_fresh_from(&tonk, space.key(), CONTENT_BRANCH, source, &beside, &[]);
+    installed.await.unwrap();
+    assert_eq!(space.installs().await, 2);
+
+    let next = library("next", &["z"]);
+    assert!(space.upgrade(&next).await);
+    assert_eq!(space.installs().await, 1);
+    assert_eq!(space.read(&label("x")).await, None);
+    assert_eq!(space.read(&label("y")).await, None);
+    let home = space.read(HOME).await.unwrap();
+    assert_eq!(home, ["(id:tonk/space :name/referent probe:next)"]);
+    assert_eq!(space.read(ROUTES).await.unwrap().len(), 1);
+    assert!(!space.upgrade(&next).await);
+}
+
+/// A view of the library that a person wrote anew is the one that draws, and
+/// stays the only one through an upgrade that ships its own again.
+#[dialog_common::test]
+async fn an_upgrade_leaves_a_view_a_person_changed() {
+    const NOTEBOOK: &str = "/library/notebook.clj";
+    const VIEW: &str = "(view/html (?n :notebook/ui ?ui) (?n :notebook/title ?title)
+                         (?ui = [:p \"Mine: \" ?title]))";
+    let tonk = test_state().await;
+    let shipped = library::document(library::SPACE).await.unwrap();
+    let space = Branch::space(&tonk, &shipped).await;
+    let installed = install_component(&tonk, space.key(), CONTENT_BRANCH, NOTEBOOK).await;
+    assert!(installed.unwrap());
+    let session = space.session().await;
+    let drawn = || async {
+        let derives = format!("on:{}", "xyz.tonk.notebook.view/ui");
+        let rules = dialog_corpus::Selector::new();
+        let rules = rules.the("dialog.rule/derives".parse().unwrap());
+        let rules = session.handle().claims().select(rules).to_owned();
+        let rules = rules.perform(&tonk.operator).await.unwrap();
+        let rules: Vec<Fact> = futures_util::TryStreamExt::try_collect(rules)
+            .await
+            .unwrap();
+        let rules = rules.into_iter();
+        let rules = rules.filter(|rule| rule.is.to_string().contains(&derives));
+        rules.map(|rule| rule.of).collect::<Vec<_>>()
+    };
+    let theirs = drawn().await;
+    space.write(VIEW).await;
+    let mine = drawn().await;
+    assert_eq!(mine.len(), 1, "{mine:?}");
+    assert_ne!(mine, theirs);
+
+    let notebook = read_installed_seed_in(&tonk, &session, NOTEBOOK).await;
+    let notebook = notebook.unwrap().unwrap();
+    let next = shipped_text(NOTEBOOK).await;
+    let updated = install_seed(&tonk, space.key(), &session, notebook, next).await;
+    assert!(updated.unwrap());
+    assert_eq!(drawn().await, mine);
+}
+
+async fn shipped_text(source: &str) -> String {
+    let text = library::document(source).await.unwrap();
+    format!("{text}\n; the next release\n")
+}
+
 /// B-09: a space keeps the home and the route it was given, whatever the
 /// library ships for them, before and after.
 #[dialog_common::test]
