@@ -6605,24 +6605,17 @@ async fn space_library(tonk: &TonkState) -> Result<dialog_repository::Branch, Re
         return Ok(branch);
     }
     let says = space_says(tonk, &library).await?;
+    // Two components are installed at once: the later one finds it written.
     let written = branch
-        .transaction()
-        .assert(Stored(says.facts))
-        .commit()
-        .publish()
+        .transact(|transaction| {
+            std::future::ready(Ok::<_, dialog_repository::CommitError>(
+                transaction.assert(Stored(says.facts.clone())),
+            ))
+        })
         .perform(&tonk.operator)
         .await;
-    match written {
-        Ok(_) => Ok(branch),
-        // Two components are installed at once, and the other wrote it.
-        Err(error) => {
-            let branch = scratch(tonk, &name).await?;
-            let there = branch.revision().is_some();
-            there
-                .then_some(branch)
-                .ok_or_else(|| RepositoryError::Internal(error.to_string()))
-        }
-    }
+    written.map_err(|error| RepositoryError::Internal(error.to_string()))?;
+    Ok(branch)
 }
 
 /// What a space's `library` says, [read](says) once and kept while this worker
