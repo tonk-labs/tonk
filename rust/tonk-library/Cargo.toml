@@ -13,6 +13,7 @@ dialog-notation = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
+web-time = { workspace = true }
 anyhow = { workspace = true }
 dialog-common = { workspace = true, features = ["helpers"] }
 tokio = { workspace = true, features = ["macros", "rt"] }

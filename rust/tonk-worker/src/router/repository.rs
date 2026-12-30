@@ -4413,7 +4413,7 @@ impl ProfileLibraryCache {
         }
     }
 
-    async fn acquire(&self, tonk: &TonkState) -> Result<PreparedProfileLibrary, RepositoryError> {
+    async fn acquire(&self) -> Result<PreparedProfileLibrary, RepositoryError> {
         let mut cached = self.input.lock().await;
         if let Some(input) = cached.as_ref() {
             return Ok(input.clone());
@@ -7010,7 +7010,7 @@ pub(crate) async fn reconcile_profile_library_within(
     limit: web_time::Duration,
 ) -> Result<ProfileLibraryOutcome, RepositoryError> {
     use futures_util::future::{Either, select};
-    let acquire = tonk.profile_library.acquire(tonk);
+    let acquire = tonk.profile_library.acquire();
     let deadline = crate::sleep(limit);
     futures_util::pin_mut!(acquire, deadline);
     let prepared = match select(acquire, deadline).await {
@@ -7032,7 +7032,7 @@ pub(crate) async fn reconcile_profile_library_within(
 pub(crate) async fn reconcile_profile_library(
     tonk: &TonkState,
 ) -> Result<ProfileLibraryOutcome, RepositoryError> {
-    let prepared = tonk.profile_library.acquire(tonk).await?;
+    let prepared = tonk.profile_library.acquire().await?;
     reconcile_prepared_profile_library(tonk, prepared).await
 }
 

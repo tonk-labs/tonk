@@ -73,9 +73,11 @@ pub async fn include<L: Load>(
         text: String::with_capacity(text.len()),
         moved: Vec::new(),
     };
+    let lines = Lines::of(text);
     let mut missing = Vec::new();
     let mut taken = 0;
-    for (span, reference) in includes(text) {
+    let mut written = Point::default();
+    for (span, reference) in includes(text, &lines) {
         let content = match read(&reference, base, loader).await {
             Ok(content) => content,
             Err(message) => {
@@ -83,14 +85,15 @@ pub async fn include<L: Load>(
                 continue;
             }
         };
-        let (start, end) = (offset(text, span.start), offset(text, span.end));
+        let (start, end) = (lines.offset(span.start), lines.offset(span.end));
         included.text.push_str(&text[taken..start]);
-        let from = end_of(&included.text);
+        let from = past(written, &text[taken..start]);
         let content = Syntax::Constant(Value::String(content)).to_string();
         included.text.push_str(&content);
+        written = past(from, &content);
         let now = Span {
             start: from,
-            end: end_of(&included.text),
+            end: written,
         };
         included.moved.push((span, now));
         taken = end;
@@ -104,7 +107,7 @@ pub async fn include<L: Load>(
 }
 
 /// Each include of `text`, in the order written, with what it names.
-fn includes(text: &str) -> Vec<(Span, String)> {
+fn includes(text: &str, lines: &Lines) -> Vec<(Span, String)> {
     // Most documents include nothing.
     if !text.contains(INCLUDE) {
         return Vec::new();
@@ -112,7 +115,12 @@ fn includes(text: &str) -> Vec<(Span, String)> {
     let written = parse_document(text).written;
     let mut found: Vec<(Span, String)> = (written.notes.values())
         .filter_map(|note| {
-            let literal = note.span.text(text)?;
+            let literal = text.get(lines.offset(note.span.start)..)?;
+            if !literal.strip_prefix('"')?.starts_with(INCLUDE) {
+                return None;
+            }
+            let literal =
+                literal.get(..lines.offset(note.span.end) - lines.offset(note.span.start))?;
             let inside = literal.strip_prefix('"')?.strip_suffix('"')?;
             let reference = inside.strip_prefix(INCLUDE)?.trim();
             Some((note.span, reference.to_owned()))
@@ -134,23 +142,46 @@ async fn read<L: Load>(reference: &str, base: &Url, loader: &L) -> Result<String
     String::from_utf8(bytes).map_err(|_| format!("cannot include `{reference}`: it is not text"))
 }
 
-/// Where in `text` the character at `point` starts, in bytes.
-fn offset(text: &str, point: Point) -> usize {
-    let line = (text.split_inclusive('\n'))
-        .take(point.line as usize)
-        .map(str::len)
-        .sum::<usize>();
-    let rest = &text[line..];
-    let mut characters = rest.char_indices().map(|(at, _)| at);
-    line + characters.nth(point.column as usize).unwrap_or(rest.len())
+/// Where each line of a text starts, so that a place in it is found without
+/// reading all before it: a document has thousands, and may be long.
+struct Lines<'a> {
+    text: &'a str,
+    starts: Vec<usize>,
 }
 
-/// The place just past the last character of `text`.
-fn end_of(text: &str) -> Point {
+impl<'a> Lines<'a> {
+    fn of(text: &'a str) -> Self {
+        let after = text.match_indices('\n').map(|(at, _)| at + 1);
+        Self {
+            text,
+            starts: std::iter::once(0).chain(after).collect(),
+        }
+    }
+
+    /// Where the character at `point` starts, in bytes.
+    fn offset(&self, point: Point) -> usize {
+        let line = self.starts.get(point.line as usize);
+        let line = line.copied().unwrap_or(self.text.len());
+        let rest = &self.text[line..];
+        let mut characters = rest.char_indices().map(|(at, _)| at);
+        line + characters.nth(point.column as usize).unwrap_or(rest.len())
+    }
+}
+
+/// The place just past the last character of `text`, which starts at
+/// `from`.
+fn past(from: Point, text: &str) -> Point {
     let last = text.rsplit('\n').next().unwrap_or_default();
-    Point {
-        line: text.matches('\n').count() as u32,
-        column: last.chars().count() as u32,
+    let columns = last.chars().count() as u32;
+    match text.matches('\n').count() as u32 {
+        0 => Point {
+            line: from.line,
+            column: from.column + columns,
+        },
+        lines => Point {
+            line: from.line + lines,
+            column: columns,
+        },
     }
 }
 
@@ -180,6 +211,20 @@ mod tests {
         Url::parse("test:///dir/").unwrap()
     }
 
+    /// A long document takes a time that grows with its length, not with its
+    /// square. The profile's library, with half this length, held up every
+    /// start of the worker for three seconds in a browser.
+    #[dialog_common::test]
+    async fn it_reads_a_long_document_once() -> anyhow::Result<()> {
+        let line = "(assert (x:1 :e/m {:a \"one\" :b \"two\" :c \"three\"}))\n";
+        let text = format!("{}(x \"@include ./a.js\")\n", line.repeat(20_000));
+        let started = web_time::Instant::now();
+        let included = include(&text, &base(), &Files).await.unwrap();
+        assert!(included.text.len() > text.len());
+        assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+        Ok(())
+    }
+
     #[dialog_common::test]
     async fn it_puts_in_the_text_of_the_file() -> anyhow::Result<()> {
         let text = "; \"@include ./no.js\"\n(assert (x:1 :e/m {\"é\" \"@include ./a.js\"})) (oops)\n(next)";
@@ -192,7 +237,8 @@ mod tests {
         assert!(written.contains(&held), "{written}");
 
         // A place after it is told where it was written.
-        let at = |needle: &str, text: &str| end_of(&text[..text.find(needle).unwrap()]);
+        let at =
+            |needle: &str, text: &str| past(Point::default(), &text[..text.find(needle).unwrap()]);
         for needle in ["(assert", "(oops)", "(next)"] {
             let point = included.written_at(at(needle, &included.text));
             assert_eq!(point, at(needle, text), "{needle}");
