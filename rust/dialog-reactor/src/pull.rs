@@ -9,8 +9,9 @@ use dialog_effects::archive::Load;
 use dialog_repository::{Branch, Download, PullError, Revision};
 
 use super::BranchReference;
-use super::env::{BranchOpenProvider, LoadProvider, PullProvider, SelectProvider, SettleProvider};
+use super::env::{BranchOpenProvider, LoadProvider, SettleProvider};
 use super::error::ReactorError;
+use super::moving::MoveProvider;
 
 /// Pull-from-upstream effect.
 pub struct Pull<'a> {
@@ -53,7 +54,8 @@ impl<'a> Pull<'a> {
         self
     }
 
-    /// Execute the pull. Subscriptions are re-evaluated **only when the pull
+    /// Execute the pull, unless the branch may not be synced
+    /// ([`BranchReference::may_sync`]). Subscriptions are re-evaluated **only when the pull
     /// actually moved the branch tree** — a pull that finds no upstream change
     /// (the common case for a periodic background sync) leaves every query
     /// result identical, so re-polling would be pure waste. Skipping it is the
@@ -71,7 +73,7 @@ impl<'a> Pull<'a> {
     /// on a sync's network round trip.
     pub async fn perform<Env>(self, env: &Env) -> Result<Option<Revision>, ReactorError>
     where
-        Env: LoadProvider + BranchOpenProvider + PullProvider + SelectProvider + SettleProvider,
+        Env: LoadProvider + BranchOpenProvider + MoveProvider + SettleProvider,
     {
         // The profile's own repository holds the delegations that authorize
         // this device's reads, so whoever pulls it, the pull downloads what
@@ -91,6 +93,7 @@ impl<'a> Pull<'a> {
             self.download
         };
 
+        self.branch.may_sync(env).await?;
         let cached = self.branch.acquire(env).await?;
 
         // The tree we're at before the pull. Compared against the post-commit

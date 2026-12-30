@@ -13,7 +13,9 @@ use std::{fs, io};
 use anyhow::{Context as _, Result};
 use dialog_capability::Subject;
 use dialog_capability::access::AuthorizeError;
+use dialog_capability::identity::Fields;
 use dialog_corpus::{Cardinality, Fact, Relation, Selector, Statement, Update, Value};
+use dialog_effects::authority::Attest;
 use dialog_effects::storage::{Directory, Location};
 use dialog_peer::helpers::{test_grant, test_state, test_system};
 use dialog_peer::{OpenCredential, Peer, Session};
@@ -552,6 +554,73 @@ async fn it_moves_nothing_it_was_not_asked_to() -> Result<()> {
         saved.err()
     );
     assert!(!stored.is_empty() && space()? == stored);
+    Ok(())
+}
+
+/// Write the pet `name` to `branch` as a device on the earlier release does:
+/// in its layout, under a head minted in its format.
+async fn write_earlier(garden: &Garden, branch: &Branch, name: &str) -> Result<()> {
+    let env = &garden.session;
+    branch.migrate().perform(env).await?;
+    let mut write = branch.transaction();
+    write = write.assert(text("xyz.pets.pet/name", &format!("pet:{name}"), name)?);
+    write
+        .commit()
+        .perform(env)
+        .await?
+        .publish()
+        .perform(env)
+        .await?;
+    branch.rekey_storage(0).perform(env).await?;
+    let mut head = branch.revision().context("a head")?;
+    head.format = Fields::at_level(0);
+    head.signature = Attest::new(head.payload()).perform(env).await?;
+    branch.reset(head).perform(env).await?;
+    assert!(branch.needs_migration(env).await?);
+    Ok(())
+}
+
+/// Two devices of the earlier release wrote apart. Whoever opens and syncs
+/// one of them unasked merges nothing and pushes nothing: the merge would be
+/// in this release's format, and shut the other device out.
+#[tokio::test]
+async fn it_syncs_nothing_that_waits_for_its_person() -> Result<()> {
+    let garden = Garden::open().await?;
+    let env = &garden.session;
+    let far = garden.branch("far").await?;
+    let main = garden.branch("main").await?;
+    far.reset(main.revision().context("a head")?)
+        .perform(env)
+        .await?;
+    write_earlier(&garden, &far, "Far").await?;
+    write_earlier(&garden, &main, "Near").await?;
+    main.set_upstream(&far).perform(env).await?;
+    let heads = async || -> Result<_> {
+        let far = garden.branch("far").await?.revision();
+        Ok((garden.branch("main").await?.revision(), far))
+    };
+    let before = heads().await?;
+
+    let reactor = garden.reactor().await?.with_libraries(Arc::new(Bundled));
+    let opened = || reactor.repository("garden").branch("main");
+    let pulled = opened().pull(Download::MinimalRanges).perform(env).await;
+    assert!(
+        matches!(pulled, Err(ReactorError::Held { .. })),
+        "{pulled:?}"
+    );
+    let pushed = opened().push().perform(env).await;
+    assert!(
+        matches!(pushed, Err(ReactorError::Held { .. })),
+        "{pushed:?}"
+    );
+    assert_eq!(heads().await?, before);
+
+    // What the rule keeps from happening: the merged head is of no format
+    // that the other device reads.
+    let main = garden.branch("main").await?;
+    main.pull(Download::MinimalRanges).perform(env).await?;
+    let merged = main.revision().context("a head")?;
+    assert_ne!(merged.format, Fields::at_level(0));
     Ok(())
 }
 

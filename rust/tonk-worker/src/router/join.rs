@@ -649,7 +649,7 @@ async fn open_space(tonk: &TonkState, ticket: Ticket) -> Result<JoinOutcome, Joi
         .map_err(|error| {
             JoinFailure::claim_failed(format!("failed to open the content branch: {error}"))
         })?;
-    pull_upstream(&branch, &tonk.operator).await?;
+    pull_upstream(tonk, &branch).await?;
     if move_content(tonk, &branch, &subject).await? {
         validate_content(&branch, &tonk.operator, &subject).await?;
     }
@@ -1034,7 +1034,7 @@ async fn perform_join(
 
     let authorized = async {
         if prepared.needs_remote_authorization() {
-            pull_upstream(&branch, &tonk.operator).await?;
+            pull_upstream(tonk, &branch).await?;
         }
         let moved = move_content(tonk, &branch, &prepared.subject).await?;
         if moved && prepared.needs_remote_authorization() {
@@ -1469,21 +1469,28 @@ async fn save_authority(
 /// The typed service response survives the pull's error chain, so a
 /// revoked credential is separated from an unreachable service without
 /// reading either one's body.
-async fn pull_upstream<Env: BranchEnv + dialog_repository::PullEnv>(
-    branch: &Branch,
-    env: &Env,
-) -> Result<(), JoinFailure> {
-    match branch
-        .pull(dialog_repository::Download::MinimalRanges)
-        .perform(env)
-        .await
-    {
-        Ok(_) => Ok(()),
-        Err(error) => Err(classify_pull(&error)),
+///
+/// A space that is here already and waits for its person to have it converted
+/// is not pulled ([`dialog_reactor::BranchReference::may_sync`]). The remote is
+/// still asked for its head, which exercises the link's access as a pull does.
+async fn pull_upstream(tonk: &TonkState, branch: &Branch) -> Result<(), JoinFailure> {
+    let joined = tonk.reactor.repository(branch.of().repo_key());
+    let joined = joined.branch(DEFAULT_BRANCH);
+    match joined.may_sync(&tonk.operator).await {
+        Ok(()) => {
+            let pull = branch.pull(dialog_repository::Download::MinimalRanges);
+            let pulled = pull.perform(&tonk.operator).await;
+            pulled.map(drop).map_err(|error| classify_pull(&error))
+        }
+        Err(ReactorError::Held { .. }) => {
+            let fetched = branch.fetch().perform(&tonk.operator).await;
+            fetched.map(drop).map_err(|error| classify_pull(&error))
+        }
+        Err(error) => Err(JoinFailure::claim_failed(error.to_string())),
     }
 }
 
-fn classify_pull(error: &PullError) -> JoinFailure {
+fn classify_pull(error: &(dyn std::error::Error + 'static)) -> JoinFailure {
     // The typed reasons survive the pull's error chain (dialog carries
     // `AuthorizeError` / `Rejection` intact from the service boundary),
     // so classification is a match, not a code-table lookup.
@@ -4566,5 +4573,43 @@ mod earlier_release_tests {
         assert!(moved);
         assert_ne!(branch.revision(), before, "the join goes on from the move");
         assert!(!branch.needs_migration(&tonk.operator).await.unwrap());
+    }
+
+    /// The link of a space that is here and waits is followed again: the
+    /// remote is asked, so a link it doesn't serve is still refused, and what
+    /// others wrote meanwhile isn't merged into it.
+    #[dialog_common::test]
+    async fn it_asks_the_remote_and_merges_nothing_into_a_space_that_waits() {
+        let state = test_state().await;
+        let space = space_of_an_earlier_release(&state).await;
+        let tonk = state.read().await;
+        let here = tonk.profile.space(space.to_string()).load();
+        let here = here.perform(&tonk.operator).await.unwrap();
+        let open = async |name: &str| {
+            let branch = here.branch(name).open();
+            branch.perform(&tonk.operator).await.unwrap()
+        };
+        let main = open("main").await;
+        let before = main.revision();
+
+        let refused = super::pull_upstream(&tonk, &main).await;
+        let kind = refused.map_err(|failure| failure.kind);
+        assert_eq!(kind, Err(super::JoinFailureKind::Unavailable));
+
+        let far = open("far").await;
+        let note = dialog_query::the!("xyz.garden.note/text").of("note:1".parse().unwrap());
+        let written = far.transaction().assert(note.is("theirs".to_owned()));
+        let written = written.commit().perform(&tonk.operator).await.unwrap();
+        written.publish().perform(&tonk.operator).await.unwrap();
+        main.set_upstream(&far)
+            .perform(&tonk.operator)
+            .await
+            .unwrap();
+        super::pull_upstream(&tonk, &main).await.unwrap();
+        assert_eq!(open("main").await.revision(), before);
+
+        crate::router::library::convert(&space);
+        super::pull_upstream(&tonk, &main).await.unwrap();
+        assert_ne!(open("main").await.revision(), before);
     }
 }

@@ -7,6 +7,7 @@
 use super::BranchReference;
 use super::env::{BranchOpenProvider, LoadProvider, PushProvider};
 use super::error::ReactorError;
+use super::moving::MoveProvider;
 use dialog_capability::Provider;
 use dialog_capability::Subject;
 use dialog_common::Blake3Hash as NodeHash;
@@ -87,7 +88,8 @@ impl<'a> Push<'a> {
         self
     }
 
-    /// Execute the push.
+    /// Execute the push, unless the branch may not be synced
+    /// ([`BranchReference::may_sync`]).
     ///
     /// Answers with the revision upstream now stands at, or `None` when
     /// there was nothing to push. A caller that would otherwise read the
@@ -96,8 +98,9 @@ impl<'a> Push<'a> {
     /// cell this call just settled.
     pub async fn perform<Env>(self, env: &Env) -> Result<Option<Revision>, ReactorError>
     where
-        Env: LoadProvider + BranchOpenProvider + PushProvider,
+        Env: LoadProvider + BranchOpenProvider + MoveProvider + PushProvider,
     {
+        self.branch.may_sync(env).await?;
         let cached = self.branch.acquire(env).await?;
 
         // Dialog's push novelty diff reads through a local-only index with

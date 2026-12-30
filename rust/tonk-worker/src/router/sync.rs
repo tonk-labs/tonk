@@ -511,6 +511,9 @@ fn sync_failure(error: &crate::reactor::ReactorError) -> TonkWorkerError {
             message: "synchronization conflicted with another update".to_string(),
         };
     }
+    if let crate::reactor::ReactorError::Held { .. } = error {
+        return super::query::held(error);
+    }
     if let Some(error) = classified_service_failure(error) {
         return error;
     }

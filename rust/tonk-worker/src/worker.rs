@@ -172,6 +172,18 @@ fn is_shared_asset(path: &str) -> bool {
     matches!(path, "/__tonk/bridge.js")
 }
 
+/// Whether a request is a navigation that would write. No page of tonk's
+/// makes one, so the worker answers none.
+fn navigates_to_write(navigates: bool, method: &str) -> bool {
+    navigates && !matches!(method, "GET" | "HEAD")
+}
+
+/// Whether a page made the request itself: `client` is the page it is from,
+/// and not the one that a navigation opens.
+fn is_of_a_page(navigates: bool, client: &str) -> bool {
+    !navigates && !client.is_empty()
+}
+
 /// Route the request through the axum router, apply response
 /// headers (CORS, client-id echo), and convert back to a browser
 /// `Response`.
@@ -184,6 +196,7 @@ async fn handle_via_router(
     router: Arc<Mutex<Router>>,
     browser_request: Request,
     client_id: String,
+    own: bool,
     lifetime: FetchLifetime,
     rewritten_path: Option<String>,
 ) -> Result<JsValue, JsValue> {
@@ -193,7 +206,7 @@ async fn handle_via_router(
         .map_err(JsValue::from)?;
 
     // A guest's request is rewritten, or never gets here ([`route_for`]).
-    if rewritten_path.is_none() && !client_id.is_empty() {
+    if own && rewritten_path.is_none() {
         request.extensions_mut().insert(OwnPage);
     }
     if let Some(new_path) = rewritten_path {
@@ -286,7 +299,8 @@ fn conversion_failure_response() -> Result<JsValue, JsValue> {
     .map(JsValue::from)
 }
 
-/// Synthesise a 404 response for view clients hitting `/api/...`.
+/// Synthesise the response of a request that the router does not get, such
+/// as a 404 for view clients hitting `/api/...`.
 ///
 /// The bridge is the only data plane an iframe gets; everything
 /// else is closed off so the iframe-side bug — "tried to fetch
@@ -294,20 +308,18 @@ fn conversion_failure_response() -> Result<JsValue, JsValue> {
 ///
 /// Only reachable at runtime from `on_fetch`, which is invoked
 /// exclusively in a WASM service-worker context.
-fn reject_404() -> Result<JsValue, JsValue> {
+fn reject(status: u16, reason: &str) -> Result<JsValue, JsValue> {
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     {
         let init = web_sys::ResponseInit::new();
-        init.set_status(404);
-        let response = web_sys::Response::new_with_opt_str_and_init(
-            Some("view clients cannot reach /api/; use the bridge"),
-            &init,
-        )?;
+        init.set_status(status);
+        let response = web_sys::Response::new_with_opt_str_and_init(Some(reason), &init)?;
         Ok(JsValue::from(response))
     }
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     {
-        unreachable!("reject_404 is only callable in a WASM service-worker context")
+        let _ = (status, reason);
+        unreachable!("reject is only callable in a WASM service-worker context")
     }
 }
 
@@ -600,6 +612,17 @@ mod route_for_tests {
             },
         );
         app_state
+    }
+
+    #[dialog_common::test]
+    fn it_takes_writes_from_pages_alone() {
+        for method in ["POST", "PUT", "DELETE", "PATCH"] {
+            assert!(navigates_to_write(true, method), "{method}");
+            assert!(!navigates_to_write(false, method), "{method}");
+        }
+        assert!(!navigates_to_write(true, "GET") && !navigates_to_write(true, "HEAD"));
+        assert!(is_of_a_page(false, "page"));
+        assert!(!is_of_a_page(true, "page") && !is_of_a_page(true, "") && !is_of_a_page(false, ""));
     }
 
     #[dialog_common::test]
@@ -2274,6 +2297,10 @@ impl TonkServiceWorker {
         let client_id = event.client_id().unwrap_or_default();
         let resulting_client_id = event_resulting_client_id(&event);
 
+        let is_navigation = request.mode() == web_sys::RequestMode::Navigate;
+        let refused = navigates_to_write(is_navigation, &request.method());
+        let own = is_of_a_page(is_navigation, &client_id);
+
         // Prefer `clientId` (subresource fetches) over
         // `resultingClientId` (navigations). Exactly one is
         // populated for any fetch a service worker sees.
@@ -2284,8 +2311,6 @@ impl TonkServiceWorker {
         };
 
         let url = request.url();
-        let is_navigation = request.mode() == web_sys::RequestMode::Navigate;
-
         let path = url::Url::parse(&url)
             .map(|u| u.path().to_string())
             .unwrap_or_default();
@@ -2332,18 +2357,20 @@ impl TonkServiceWorker {
             crate::router::bridge::sweep_stale_clients(&state).await;
 
             match route_for(&path, &effective_client_id, &state).await {
+                Route::Handle { .. } if refused => reject(403, "a navigation writes nothing"),
                 Route::Handle { rewritten_path } => {
                     handle_via_router(
                         router,
                         request,
                         effective_client_id,
+                        own,
                         routed_lifetime,
                         rewritten_path,
                     )
                     .await
                 }
                 Route::Passthrough => passthrough(request, is_navigation).await,
-                Route::Reject => reject_404(),
+                Route::Reject => reject(404, "view clients cannot reach /api/; use the bridge"),
             }
         });
         // Register the response synchronously so handlers may add further
