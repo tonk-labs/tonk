@@ -34,15 +34,24 @@ async fn it_refuses_an_include_it_cannot_read_and_stores_nothing() -> Result<()>
     let test = TestSite::new().await?;
     let before = test.tree_root().await?;
     let path = test.parent.join("note.clj");
-    std::fs::write(&path, NOTE)?;
+    std::fs::write(&path, NOTE.replace("./body.md", "./none.md"))?;
     // Named in full it is refused as well, though the file is there.
     let full = url::Url::from_file_path(&path).expect("a full path");
     let full = NOTE.replace("./body.md", full.as_str());
+    let docs = test.parent.join("docs");
+    std::fs::create_dir_all(&docs)?;
+    std::fs::write(test.parent.join("body.md"), BODY)?;
+    std::fs::write(docs.join(".body.md"), BODY)?;
+    let (outside, hidden) = (docs.join("outside.clj"), docs.join("hidden.clj"));
+    std::fs::write(&outside, NOTE.replace("./body.md", "../body.md"))?;
+    std::fs::write(&hidden, NOTE.replace("./body.md", "./.body.md"))?;
     let inline = "only a document in a file can include one";
     for (source, why) in [
-        (Source::File(path), "cannot include `./body.md`"),
+        (Source::File(path), "cannot include `./none.md`"),
         (Source::Inline(NOTE.into()), inline),
         (Source::Inline(full), inline),
+        (Source::File(outside), "move the file there"),
+        (Source::File(hidden), "none that is hidden"),
     ] {
         let error = eval::run_against_site(&test.site, source, eval::Options::default())
             .await
@@ -52,5 +61,18 @@ async fn it_refuses_an_include_it_cannot_read_and_stores_nothing() -> Result<()>
         assert!(said.contains(":2:29: ") && said.contains(why), "{said}");
     }
     assert_eq!(test.tree_root().await?, before);
+    Ok(())
+}
+
+#[dialog_common::test]
+async fn it_stores_a_text_that_only_looks_like_an_include() -> Result<()> {
+    let test = TestSite::new().await?;
+    let document = Source::Written(NOTE.into());
+    eval::run_against_site(&test.site, document, eval::Options::default()).await?;
+
+    let facts = tonk_cli::views::facts_for_entity(&test.site, "id:note").await?;
+    let (_, facts) = facts.expect("the note is stored");
+    let values: Vec<_> = facts.iter().map(|fact| &*fact.value).collect();
+    assert_eq!(values, ["\"@include ./body.md\""]);
     Ok(())
 }

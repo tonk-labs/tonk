@@ -152,7 +152,7 @@ impl HandoffMetadata {
 pub async fn record_connection(site: &TonkSite) -> Result<eval::Outcome, eval::EvalError> {
     eval::run_against_site(
         site,
-        eval::Source::Inline(
+        eval::Source::Written(
             "(assert (id:tonk:agent-connection :agent-connection/status \"Agent connection confirmed\"))"
                 .into(),
         ),

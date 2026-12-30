@@ -72,7 +72,7 @@ pub async fn get(site: &TonkSite) -> Result<Option<SpaceAgents>> {
 pub(crate) async fn get_declared(site: &TonkSite) -> Result<Option<SpaceAgents>> {
     let entity = site.repository.did().to_string();
     let doc = format!("(select ({entity} :{CONCEPT_NAME} {{:markdown ?markdown}}))");
-    let outcome = eval::run_against_site(site, Source::Inline(doc), Options::default())
+    let outcome = eval::run_against_site(site, Source::Written(doc), Options::default())
         .await
         .context("query space AGENTS.md claim")?;
     let revision = outcome
@@ -135,7 +135,7 @@ pub async fn set(
         "{schema_document}(assert ({entity} :repo/agents {}))\n",
         quote(markdown)
     );
-    let outcome = auto_sync::run_eval(site, Source::Inline(doc), write.eval(), write.sync())
+    let outcome = auto_sync::run_eval(site, Source::Written(doc), write.eval(), write.sync())
         .await
         .context("assert space AGENTS.md claim")?;
     if !outcome.committed {

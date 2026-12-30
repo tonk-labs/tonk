@@ -30,6 +30,9 @@ use url::Url;
 pub enum Source {
     /// Inline string from `-c "<doc>"`.
     Inline(String),
+    /// A document this tool put together. A text in it is somebody's data,
+    /// so it includes nothing, whatever the text starts with.
+    Written(String),
     /// File on disk — the path becomes the diagnostic source
     /// label.
     File(PathBuf),
@@ -45,7 +48,7 @@ impl Source {
     /// `<source>:<line>:<col>:` diagnostics.
     fn label(&self) -> String {
         match self {
-            Source::Inline(_) => "<inline>".to_string(),
+            Source::Inline(_) | Source::Written(_) => "<inline>".to_string(),
             Source::File(path) => path.display().to_string(),
             Source::Stdin => "<stdin>".to_string(),
             Source::Library(name) => format!("<standard library>/{name}"),
@@ -58,7 +61,7 @@ impl Source {
         let nowhere =
             |error: String| EvalError::Io(format!("{} has no location: {error}", self.label()));
         match self {
-            Source::Inline(_) | Source::Stdin => {
+            Source::Inline(_) | Source::Written(_) | Source::Stdin => {
                 Url::parse(NOWHERE).map_err(|error| nowhere(error.to_string()))
             }
             Source::Library(name) => tonk_library::root()
@@ -75,10 +78,17 @@ impl Source {
     /// The document with what it includes put in.
     async fn included(&self) -> Result<Result<Included, Unread>, EvalError> {
         let text = self.read().await?;
+        if let Source::Written(_) = self {
+            return Ok(Ok(Included::nothing(text)));
+        }
+        let location = self.location()?;
         let beside = Beside {
-            file: matches!(self, Source::File(_)),
+            directory: match self {
+                Source::File(_) => location.join("./").ok(),
+                _ => None,
+            },
         };
-        let included = include(&text, &self.location()?, &beside).await;
+        let included = include(&text, &location, &beside).await;
         Ok(included.map_err(|missing| Unread::missing(&self.label(), &missing)))
     }
 
@@ -86,7 +96,7 @@ impl Source {
     /// both go through tokio.
     async fn read(&self) -> Result<String, EvalError> {
         match self {
-            Source::Inline(text) => Ok(text.clone()),
+            Source::Inline(text) | Source::Written(text) => Ok(text.clone()),
             Source::Library(name) => tonk_library::document(name)
                 .map(str::to_string)
                 .ok_or_else(|| EvalError::Io(format!("the library has no file {name}"))),
@@ -104,20 +114,40 @@ impl Source {
     }
 }
 
+/// Why a file isn't included, and what to do about it.
+const BESIDE: &str = "a document includes only files of its own directory and the ones \
+                      in it, and none that is hidden: move the file there, or the \
+                      document up to a directory that holds both";
+
 /// The location of a document that has none.
 const NOWHERE: &str = "nowhere:///";
 
-/// Reads what a document includes: the files of this machine for a file, and
-/// those of the library for a document of the library. One given as text may
-/// be anybody's, so it reads no file, whatever it names.
+/// Reads what a document includes: the files beside a file, and those of the
+/// library for a document of the library.
+///
+/// A document may hold what somebody else wrote, so one given as text reads
+/// no file, and a file reads only what lies in its own directory and isn't
+/// hidden, whatever it names.
 struct Beside {
-    file: bool,
+    /// The directory of the document, where that is a file.
+    directory: Option<Url>,
+}
+
+impl Beside {
+    /// Whether `uri` is a file the document may include. `Url` has resolved
+    /// every `..` already.
+    fn holds(&self, uri: &Url) -> bool {
+        let directory = self.directory.as_ref();
+        let inside = directory.and_then(|directory| uri.path().strip_prefix(directory.path()));
+        inside.is_some_and(|inside| !inside.split('/').any(|part| part.starts_with('.')))
+    }
 }
 
 impl Load for Beside {
     async fn load(&self, uri: &Url) -> Result<Vec<u8>, String> {
         match uri.scheme() {
-            "file" if self.file => {
+            "file" if self.directory.is_some() && !self.holds(uri) => Err(BESIDE.into()),
+            "file" if self.directory.is_some() => {
                 let path = uri.to_file_path();
                 let path = path.map_err(|()| "it is no path of this machine".to_string())?;
                 tokio::fs::read(path)
@@ -247,7 +277,7 @@ pub async fn run_documents(
         }
         let home = data_ops::home_document(site, &schema, std::slice::from_ref(model)).await;
         let home = home.map_err(|error| EvalError::Analyze(error.to_string()))?;
-        documents.push(("--home".into(), Source::Inline(home).included().await??));
+        documents.push(("--home".into(), Source::Written(home).included().await??));
     }
     let joined = Joined::of(&documents)?;
 
