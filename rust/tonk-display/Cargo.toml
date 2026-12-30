@@ -14,6 +14,7 @@ dialog-corpus = { workspace = true }
 dialog-html = { workspace = true, features = ["wire"] }
 dialog-notation = { workspace = true }
 custom-elements = { workspace = true }
+futures-util = { workspace = true }
 ipld-core = { workspace = true }
 js-sys = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
