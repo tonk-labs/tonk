@@ -393,12 +393,14 @@ jobs:
             "$WASM_BINDGEN_BIN" --target web --out-dir "$0/view-peer" \
               target/wasm32-unknown-unknown/release/tonk_view_peer.wasm
             rm -rf target
-            # Both are over the 25 MiB Cloudflare takes as one asset, so
+            # The first two are over the 25 MiB Cloudflare takes as one
+            # asset, and all four it would compress less than this does. So
             # what is deployed is compressed copies of them, which the
             # access service sends under the names of the files. Packed in
             # this copy only: the release check serves the build as it is.
             node ../tonk-ui/scripts/pack-wasm.mjs \
-              "$0/worker_bg.wasm" "$0/view-peer/tonk_view_peer_bg.wasm"
+              "$0/worker_bg.wasm" "$0/view-peer/tonk_view_peer_bg.wasm" \
+              "$0"/ui-*_bg.wasm "$0"/guest/guest_bg-*.wasm
           ' "$assets"
           {
             for path in /space-runtime.json /worker-guest.html /worker-guest /view-peer/* /library/*; do

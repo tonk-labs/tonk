@@ -1,8 +1,9 @@
 //! Large wasm, sent as the build compressed it.
 //!
 //! The platform takes no asset over 25 MiB, counted before any compression,
-//! and these files are over it. A deployment holds two compressed copies of
-//! each instead (`rust/tonk-ui/scripts/pack-wasm.mjs`). This sends one of
+//! and compresses the rest quickly rather than well. So for each of these
+//! files, two of them over that limit, a deployment holds two compressed
+//! copies instead (`rust/tonk-ui/scripts/pack-wasm.mjs`). This sends one of
 //! them under the file's name, as it is: the browser decompresses it. Where
 //! there are no copies (assets that were not packed), the file itself is
 //! sent.
@@ -19,31 +20,64 @@ const ASSETS: &str = "ASSETS";
 /// Its headers are stated here: a rule of the assets' `_headers` names the
 /// file, and does not reach a response a worker builds.
 pub struct Packed {
+    /// The path up to the hash of the file's content, or all of it.
     path: &'static str,
+    /// What follows the hash, for a file whose name carries one.
+    after_hash: Option<&'static str>,
     cache_control: &'static str,
     /// Whether a page of another origin may load it.
     any_origin: bool,
 }
 
-const FILES: [Packed; 2] = [
+/// For a file whose name changes with its content.
+const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+
+const FILES: [Packed; 4] = [
     // The service worker's own, which it checks against a hash and keeps.
     Packed {
         path: "/worker_bg.wasm",
+        after_hash: None,
         cache_control: "no-store",
         any_origin: false,
     },
     // The inline view's peer, loaded from the origin its host gives it.
     Packed {
         path: "/view-peer/tonk_view_peer_bg.wasm",
+        after_hash: None,
         cache_control: "public, max-age=0, must-revalidate",
         any_origin: true,
+    },
+    // The page's own program.
+    Packed {
+        path: "/ui-",
+        after_hash: Some("_bg.wasm"),
+        cache_control: IMMUTABLE,
+        any_origin: false,
+    },
+    // What a space's page runs in its frame.
+    Packed {
+        path: "/guest/guest_bg-",
+        after_hash: Some(".wasm"),
+        cache_control: IMMUTABLE,
+        any_origin: false,
     },
 ];
 
 impl Packed {
     /// The packed file at `path`, if it is one.
     pub fn at(path: &str) -> Option<&'static Self> {
-        FILES.iter().find(|file| file.path == path)
+        FILES.iter().find(|file| file.is_at(path))
+    }
+
+    fn is_at(&self, path: &str) -> bool {
+        let Some(after_hash) = self.after_hash else {
+            return self.path == path;
+        };
+        path.strip_prefix(self.path)
+            .and_then(|rest| rest.strip_suffix(after_hash))
+            .is_some_and(|hash| {
+                !hash.is_empty() && hash.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            })
     }
 
     /// Send the file in the best encoding the browser takes.
@@ -59,7 +93,7 @@ impl Packed {
             ("gzip", "gz")
         };
         let mut url = req.url()?;
-        url.set_path(&format!("{}.{suffix}", self.path));
+        url.set_path(&format!("{}.{suffix}", req.path()));
         // The tag is the copy's own, so a browser that holds it downloads
         // nothing again.
         let asked = Headers::new();
@@ -183,7 +217,15 @@ mod tests {
     fn it_serves_the_packed_files_and_no_other() {
         assert!(Packed::at("/worker_bg.wasm").is_some());
         assert!(Packed::at("/view-peer/tonk_view_peer_bg.wasm").is_some());
+        assert!(Packed::at("/ui-24b0f53d8d176ad0_bg.wasm").is_some());
+        assert!(Packed::at("/guest/guest_bg-9a1c31010a8bedfa.wasm").is_some());
         for path in [
+            "/ui-_bg.wasm",
+            "/ui-24b0f53d8d176ad0_bg.wasm.br",
+            "/ui-24b0f53d8d176ad0.js",
+            "/ui-a/b_bg.wasm",
+            "/guest/guest_bg.wasm",
+            "/guest/guest_bg-9a1c31010a8bedfa.wasm.gz",
             "/worker_bg.wasm.br",
             "/worker.js",
             "/view-peer/worker_bg.wasm",
