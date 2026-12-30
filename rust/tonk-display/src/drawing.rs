@@ -19,7 +19,9 @@ use dialog_html::wire::APPLIER;
 use js_sys::{Array, Function, Object, Promise, Reflect};
 use tonk_host::error::{ErrorDetail, ErrorKind};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
-use web_sys::{Document, Element};
+use web_sys::{Document, Element, window};
+
+use crate::saving::Saving;
 
 /// What an applier is mounted on: dialog's module, evaluated, and a root that
 /// is the page's but for one thing. An element that reads which branch it is
@@ -127,7 +129,10 @@ impl Page {
         let fire = {
             let (events, telling) = (events.clone(), telling.clone());
             Closure::wrap(Box::new(move |fired, entered| {
-                events.fired(&telling.borrow(), fired, entered)
+                // The one that is dispatched. There is none inside a shadow
+                // root, where nothing closes with its save therefore.
+                let event = window().map_or(JsValue::UNDEFINED, |window| window.event());
+                events.fired(&telling.borrow(), fired, entered, &event)
             }) as Box<Fire>)
         };
         let routed: Array = ROUTED.iter().map(|tag| JsValue::from_str(tag)).collect();
@@ -197,6 +202,7 @@ struct Fired {
     again: Option<String>,
     /// The worker said that it keeps no such view, and did nothing.
     returned: bool,
+    from: Saving,
     settle: Function,
 }
 
@@ -224,15 +230,17 @@ impl Fired {
         event.into()
     }
 
-    /// Its answer was applied, or, not `known`, it may not have been done:
-    /// the applier keeps what was typed then, and marks it.
-    fn settle(&self, known: bool) {
-        let known = if known {
+    /// Its answer was applied, and it is `saved` or was refused; or, not
+    /// `known`, it may not have been done: the applier keeps what was typed
+    /// then, and marks it.
+    fn settle(&self, known: bool, saved: bool) {
+        let settled = if known {
             JsValue::UNDEFINED
         } else {
             JsValue::FALSE
         };
-        let _ = self.settle.call1(&JsValue::UNDEFINED, &known);
+        let _ = self.settle.call1(&JsValue::UNDEFINED, &settled);
+        self.from.end(saved);
     }
 }
 
@@ -243,6 +251,7 @@ struct Sent {
     /// The telling the page showed as it was sent.
     shown: String,
     until: Option<Place>,
+    refused: bool,
 }
 
 #[derive(Default)]
@@ -264,9 +273,9 @@ pub struct Leaving {
 }
 
 impl Leaving {
-    /// It was answered, or not.
-    pub fn answered(&self, known: bool) {
-        self.fired.settle(known);
+    /// It was answered that it is `done`, or not.
+    pub fn answered(&self, done: bool) {
+        self.fired.settle(done, done);
     }
 }
 
@@ -293,7 +302,12 @@ impl Events {
         }
     }
 
-    fn fired(&self, nonce: &str, fired: JsValue, entered: bool) -> Promise {
+    fn fired(&self, nonce: &str, fired: JsValue, entered: bool, event: &JsValue) -> Promise {
+        let from = Saving::of(event);
+        if from.waits() {
+            return Promise::resolve(&JsValue::UNDEFINED);
+        }
+        from.begin();
         let command = Reflect::get(&fired, &"command".into());
         let command = command.ok().and_then(|command| command.as_string());
         let promise = Promise::new(&mut |settle, _| {
@@ -302,6 +316,7 @@ impl Events {
                 fired: fired.clone(),
                 again: command.clone().filter(|_| !entered),
                 returned: false,
+                from: from.clone(),
                 settle,
             });
         });
@@ -329,6 +344,7 @@ impl Events {
             event,
             shown: place.nonce.clone(),
             until: None,
+            refused: false,
         });
         Some(told)
     }
@@ -354,11 +370,19 @@ impl Events {
         unsent.into_iter().map(leave).collect()
     }
 
-    /// The event on its way was answered: it is done once the page is at
-    /// `until`, or draws another telling.
-    pub fn answered(&self, until: Place, at: Option<&Place>) {
+    /// Where the page says what became of the event on its way, one of `host`'s.
+    pub fn said_on(&self, host: &Element) -> Element {
+        let queue = self.queue.borrow();
+        let sent = queue.sent.as_ref();
+        sent.map_or_else(|| host.clone(), |sent| sent.event.from.said_on(host))
+    }
+
+    /// The event on its way was answered: it is done, or `refused`, once the
+    /// page is at `until`, or draws another telling.
+    pub fn answered(&self, until: Place, refused: bool, at: Option<&Place>) {
         if let Some(sent) = &mut self.queue.borrow_mut().sent {
             sent.until = Some(until);
+            sent.refused = refused;
         }
         self.moved(at);
     }
@@ -382,7 +406,7 @@ impl Events {
             }
             sent
         };
-        sent.event.settle(false);
+        sent.event.settle(false, false);
         false
     }
 
@@ -401,7 +425,7 @@ impl Events {
             }
             sent
         };
-        sent.event.settle(false);
+        sent.event.settle(false, false);
         (self.send)();
     }
 
@@ -429,7 +453,7 @@ impl Events {
             queue.sent.take_if(|sent| done(sent))
         };
         if let Some(sent) = sent {
-            sent.event.settle(true);
+            sent.event.settle(true, !sent.refused);
         }
         if at.is_some() {
             (self.send)();
