@@ -1710,7 +1710,16 @@ async fn it_leaves_a_site_of_an_earlier_release_as_it_is() -> anyhow::Result<()>
         refused.contains(dialog_reactor::trial::CONVERT),
         "{refused}"
     );
-    assert!(stored(&parent)? == before);
+    let mut after = stored(&parent)?;
+    // The profile is of this release, and keeps on this device that it holds
+    // nothing to convert. The site gets no file.
+    assert!(before.iter().any(|(path, _)| path.starts_with(&root)));
+    after.retain(|(path, held)| {
+        path.starts_with(&root)
+            || !path.ends_with("tonk-migration")
+            || before.contains(&(path.clone(), held.clone()))
+    });
+    assert!(after == before);
 
     let opened = tonk_cli::trial::converting(TonkSite::open_with(&root, config));
     opened.await?;

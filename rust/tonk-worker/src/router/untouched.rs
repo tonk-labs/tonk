@@ -46,7 +46,7 @@ async fn sessions(tonk: &TonkState, key: &str) -> Vec<dialog_reactor::BranchSess
 }
 
 /// Whether each of [`sessions`] is in an earlier layout, and its head.
-async fn stands(state: &AppState, key: &str) -> Vec<(bool, Option<Revision>)> {
+pub(super) async fn stands(state: &AppState, key: &str) -> Vec<(bool, Option<Revision>)> {
     let tonk = state.read().await.clone();
     let mut stands = Vec::new();
     for session in sessions(&tonk, key).await {
@@ -59,7 +59,7 @@ async fn stands(state: &AppState, key: &str) -> Vec<(bool, Option<Revision>)> {
 
 /// Leave the branches `which` of [`sessions`] as an earlier release did: in
 /// its layout, under a head minted in its format.
-async fn lay_out_earlier(state: &AppState, key: &str, which: std::ops::Range<usize>) {
+pub(super) async fn lay_out_earlier(state: &AppState, key: &str, which: std::ops::Range<usize>) {
     use dialog_capability::identity::Fields;
     use dialog_effects::authority::Attest;
 
