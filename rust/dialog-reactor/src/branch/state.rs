@@ -38,6 +38,20 @@ impl Waiting {
             _ => None,
         }
     }
+
+    /// The error for whoever asks after a move that failed waiting for this.
+    pub(crate) fn error(self) -> ReactorError {
+        let refused = match self {
+            Self::Person => {
+                let reason = crate::trial::refusal();
+                return ReactorError::Held { reason };
+            }
+            Self::Proof => true,
+            Self::Server => false,
+        };
+        let reason = "it was tried a moment ago".to_owned();
+        ReactorError::Waits { reason, refused }
+    }
 }
 
 /// Cached branch handle plus the subscriptions registered
@@ -178,9 +192,9 @@ impl BranchState {
             .store(true, std::sync::atomic::Ordering::Release);
     }
 
-    /// Mark that migration as failed with `error`.
-    pub(crate) fn fail_migration(&self, error: &ReactorError) {
-        *self.waiting.lock() = Waiting::of(error);
+    /// Mark that migration as failed, and what the branch `waits` for.
+    pub(crate) fn fail_migration(&self, waits: Option<Waiting>) {
+        *self.waiting.lock() = waits;
         self.migration_failed
             .store(true, std::sync::atomic::Ordering::Release);
     }

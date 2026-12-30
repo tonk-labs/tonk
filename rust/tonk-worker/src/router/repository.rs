@@ -4617,9 +4617,7 @@ pub(crate) async fn upgrade_seed(tonk: &TonkState, key: &str) -> Result<bool, Re
     // earlier release wrote is moved to this release's format first, once per
     // process, as every read and commit through the reactor does. Its record
     // of what is installed is read after that, for the move changes it.
-    let Some((key, _, _)) = installed_seed(tonk, key).await? else {
-        return Ok(false);
-    };
+    let (key, _) = content_session(tonk, key).await?;
     if let Err(error) = tonk
         .reactor
         .repository(&key)
@@ -4695,19 +4693,15 @@ pub(super) async fn install_component(
     }
 }
 
-/// The content branch of the space `key` names, under whichever key
-/// spelling opens it, and the seed it runs.
-///
-/// `None` for a space an upgrade must not touch: a Welcome snapshot, or a
-/// space seeded before seeds were recorded.
-async fn installed_seed(
+/// The content branch of space `key`, and the spelling it is mounted under.
+async fn content_session(
     tonk: &TonkState,
     key: &str,
-) -> Result<Option<(String, crate::reactor::BranchSession, InstalledSeed)>, RepositoryError> {
+) -> Result<(String, crate::reactor::BranchSession), RepositoryError> {
     // Replicas exist under either key spelling — legacy mounts used the
     // bare suffix, newer ones the full did:key URI — so try the given
     // spelling and fall back to the other before reporting a miss.
-    let (key, session) = match tonk
+    let found = match tonk
         .reactor
         .repository(key)
         .branch(CONTENT_BRANCH)
@@ -4730,6 +4724,19 @@ async fn installed_seed(
             (alternate, session)
         }
     };
+    Ok(found)
+}
+
+/// The content branch of the space `key` names, under whichever key
+/// spelling opens it, and the seed it runs.
+///
+/// `None` for a space an upgrade must not touch: a Welcome snapshot, or a
+/// space seeded before seeds were recorded.
+async fn installed_seed(
+    tonk: &TonkState,
+    key: &str,
+) -> Result<Option<(String, crate::reactor::BranchSession, InstalledSeed)>, RepositoryError> {
+    let (key, session) = content_session(tonk, key).await?;
 
     // Older onboarding builds recorded their composite inputs as core.yaml.
     // Replaying that library over the imported app replaces its home alias.
@@ -4776,7 +4783,7 @@ async fn installed_seed(
 /// and the space home it ships as commands are written only where the space
 /// has not written its own, in the install commit with the rest. [`uninstall_claims`] is what the uninstall reverts; the space's own
 /// facts are never among them.
-async fn install_seed(
+pub(super) async fn install_seed(
     tonk: &TonkState,
     key: &str,
     session: &crate::reactor::BranchSession,

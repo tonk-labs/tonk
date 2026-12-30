@@ -142,7 +142,7 @@
         });
         const { site } = await response.json();
         route.site = site;
-        route.model = 'tonk:site';
+        route.model = 'xyz.tonk/site';
         showError('');
         frame.src = origin + '/worker-guest.html?instance=' + ++serial;
       }

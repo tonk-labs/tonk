@@ -2,7 +2,7 @@
 //! earlier release wrote and pushes nothing of it: neither the worker nor
 //! the agent peer, which is a worker of its own.
 //!
-//! Each test compares the heads of the replica's branches and everything
+//! Each of the tests of that compares the heads of the replica's branches and everything
 //! the service stores, and shows at the end, by asking for the move, that
 //! a push would have been seen. They run natively, where the service is; in
 //! a browser `drawn_view`'s
@@ -17,7 +17,6 @@ use axum::{
 };
 use dialog_repository::Revision;
 use tonk_access_service::helpers::AccessServiceAddress;
-use tonk_schema::prelude::DidExt as _;
 
 use super::account_state::tests::ready_account_state;
 use super::evaluate::evaluate_body;
@@ -246,6 +245,38 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
     // `meta` is moved by what writes it next.
     assert!(!moved[0].0 && !moved[2].0, "{moved:?}");
     assert_ne!(service.address.stored().await.unwrap(), stored);
+    service.stop().await.unwrap();
+}
+
+/// The first look at the library of a space 0.9.5 wrote moves the space, and
+/// goes by what the move recorded, not by the library that stood before. The
+/// library of the next release then takes its place, once.
+#[dialog_common::test]
+async fn it_updates_the_library_of_a_space_it_moved() {
+    use super::repository::{install_seed, upgrade_seed};
+    use dialog_reactor::installs;
+
+    let (state, service, _, _) = founder().await;
+    let key = garden(&state, &service.address.ucan_endpoint()).await;
+    let state = started_again(&state).await.expect("the worker starts");
+    let tonk = state.read().await.clone();
+    let session = &sessions(&tonk, &key).await[0];
+    let main = session.handle();
+    library::convert(main.of());
+
+    let updated = upgrade_seed(&tonk, &key).await;
+    assert!(!updated.expect("the move brought this library"));
+    assert!(!main.needs_migration(&tonk.operator).await.unwrap());
+    let installed = async || installs::installed(main, &tonk.operator).await.unwrap();
+    let [moved] = <[_; 1]>::try_from(installed().await).expect("one library");
+    assert_eq!(moved.source, installs::SPACE);
+
+    let next = library::document(installs::SPACE).await.unwrap() + "\n; the next release\n";
+    let version = library::version(&next);
+    let updated = install_seed(&tonk, &key, session, moved, next).await;
+    assert!(updated.expect("the next library installs"));
+    let [now] = <[_; 1]>::try_from(installed().await).expect("one library");
+    assert_eq!(now.seed.to_string(), version);
     service.stop().await.unwrap();
 }
 

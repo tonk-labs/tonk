@@ -32,6 +32,7 @@ use std::rc::Rc;
 use custom_elements::CustomElement;
 use tonk_host::consumer::{self, Subscription};
 use tonk_host::location::{Allow, Location};
+use tonk_host::waits;
 use tonk_worker_api::{Invocation, InvokeRequest};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -199,8 +200,8 @@ impl TonkSite {
                 wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&JsValue::UNDEFINED))
                     .await;
             let trigger = scheduled.take().unwrap_or(Trigger::Navigation);
-            resolve_and_render(&host, cell, trigger);
-            install_self_heal(&host, heal);
+            resolve_and_render(&host, cell.clone(), trigger);
+            install_self_heal(&host, cell, heal);
         });
     }
 }
@@ -405,12 +406,19 @@ fn resolve_and_render(this: &HtmlElement, cell: StateCell, trigger: Trigger) {
         }
         if let Err(error) = tonk_host::consumer::claim(&target, &request).await {
             tonk_common::log!("tonk-site: load claim failed again for {path}: {error:?}");
-            if host.is_connected() {
+            // A branch that is moved first, or waits for that, takes no claim.
+            // The self-heal's stream says so, and the claim is made again when
+            // the branch answers.
+            if host.is_connected() && !host.has_attribute(MOVING_ATTR) {
                 boot::fail(&host, &cell, boot::DID_NOT_LOAD);
             }
         }
     });
 }
+
+/// Marks a site whose branch an earlier release wrote, until it is moved to
+/// this one's format: the self-heal's stream says so.
+const MOVING_ATTR: &str = "data-site-moving";
 
 /// How long a failed `tonk:load` claim waits before its one retry.
 const CLAIM_RETRY_MS: i32 = 1_000;
@@ -438,7 +446,7 @@ const CLAIM_RETRY_MS: i32 = 1_000;
 /// Deferred a microtask: inside a render pass this callback can be
 /// delivered after the element was detached again (the reaction-queue
 /// hazard), and the dispatch must come from a connected tree.
-fn install_self_heal(this: &HtmlElement, slot: Rc<RefCell<Option<Subscription>>>) {
+fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Rc<RefCell<Option<Subscription>>>) {
     let host = this.clone();
     spawn_local(async move {
         let _ = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&JsValue::UNDEFINED))
@@ -480,15 +488,44 @@ fn install_self_heal(this: &HtmlElement, slot: Rc<RefCell<Option<Subscription>>>
         let _ = host.append_child(&probe);
 
         let site = site_entity(&host);
-        let host_for_frame = host.clone();
+        let (host_for_frame, cell_for_frame) = (host.clone(), cell.clone());
         let reset: Closure<dyn FnMut(JsValue, JsValue)> =
             Closure::wrap(Box::new(move |payload: JsValue, _opts: JsValue| {
-                if js_sys::Array::from(&payload).length() == 0 {
+                let _ = host_for_frame.remove_attribute(MOVING_ATTR);
+                let stamped = js_sys::Array::from(&payload).length() != 0;
+                boot::answered(&host_for_frame, &cell_for_frame, stamped);
+                if !stamped {
                     heal_claim(&host_for_frame);
                 }
             }));
         let _ = js_sys::Reflect::set(&probe, &"reset".into(), reset.as_ref());
         reset.forget();
+
+        let (host_for_notice, slot_for_notice) = (host.clone(), slot.clone());
+        let notice: Closure<dyn FnMut(JsValue, JsValue)> =
+            Closure::wrap(Box::new(move |payload: JsValue, _opts: JsValue| {
+                let control = js_sys::Reflect::get(&payload, &"control".into()).ok();
+                match control.and_then(|control| control.as_string()).as_deref() {
+                    // Not here yet, which is no stamp either.
+                    Some("pending") => heal_claim(&host_for_notice),
+                    control => {
+                        let _ = host_for_notice.set_attribute(MOVING_ATTR, "");
+                        match control.and_then(waits::of) {
+                            Some(waits) => {
+                                let (host, cell) = (host_for_notice.clone(), cell.clone());
+                                let slot = slot_for_notice.clone();
+                                boot::wait(&host_for_notice, &cell.clone(), waits, move || {
+                                    watch_again(&host, cell.clone(), slot.clone());
+                                });
+                            }
+                            // It is being moved now, which the guest says.
+                            None => boot::answered(&host_for_notice, &cell, true),
+                        }
+                    }
+                }
+            }));
+        let _ = js_sys::Reflect::set(&probe, &"notice".into(), notice.as_ref());
+        notice.forget();
 
         let body = match heal_query(&site) {
             Some(body) => body,
@@ -505,6 +542,16 @@ fn install_self_heal(this: &HtmlElement, slot: Rc<RefCell<Option<Subscription>>>
             }
         }
     });
+}
+
+/// Watch the site's stamp by a new stream. The worker that waits to move the
+/// branch tries at once for it, and it says anew what is waited for.
+fn watch_again(host: &HtmlElement, cell: StateCell, slot: Rc<RefCell<Option<Subscription>>>) {
+    if let Ok(Some(probe)) = host.query_selector(":scope > [data-site-heal]") {
+        probe.remove();
+    }
+    slot.borrow_mut().take();
+    install_self_heal(host, cell, slot);
 }
 
 /// Re-assert the `tonk:load` claim for the site's CURRENT path — the heal
@@ -789,7 +836,7 @@ mod tests {
         fake.container.append_child(&host).expect("attach site");
 
         let slot = Rc::new(RefCell::new(None));
-        install_self_heal(&host, slot.clone());
+        install_self_heal(&host, StateCell::default(), slot.clone());
         flush().await;
         assert_eq!(
             fake.sub_tag.borrow().as_deref(),
@@ -931,6 +978,121 @@ mod tests {
         assert!(host.get_attribute("aria-busy").is_none());
 
         host.remove();
+        fake.container.remove();
+    }
+
+    /// A space of an earlier release takes no claim until it is moved. The
+    /// site says so where a person can have it moved: what the guest draws may
+    /// be anybody's, so a choice made there is refused. Once the branch
+    /// answers, the page is loaded and the guest shown.
+    #[dialog_common::test]
+    async fn it_offers_to_convert_a_space_of_an_earlier_release_and_then_loads_it() {
+        register();
+        let fake = FakeHost::install();
+        fake.refuse_claims.set(true);
+        let host = site("main@did:key:zEarlier");
+        fake.container.append_child(&host).expect("attach site");
+        flush().await;
+        let probe = || {
+            let probe = host.query_selector(":scope > [data-site-heal]").unwrap();
+            probe.expect("the site watches its stamp")
+        };
+        let hears = |method: &str, payload: &JsValue| {
+            let method: Function = Reflect::get(&probe(), &method.into()).unwrap().into();
+            method.call2(&probe(), payload, &JsValue::NULL).unwrap();
+        };
+        let waits_for = |control: &str| {
+            let said = Object::new();
+            Reflect::set(&said, &"control".into(), &control.into()).unwrap();
+            hears("notice", &said);
+        };
+        let notice = || host.query_selector(":scope > [data-site-failure]").unwrap();
+        let button = |label: &str| -> HtmlElement {
+            let buttons = notice().unwrap().query_selector_all("button").unwrap();
+            let mut buttons = (0..buttons.length()).map(|at| buttons.get(at).unwrap());
+            let found = buttons.find(|button| button.text_content().as_deref() == Some(label));
+            found.expect(label).dyn_into().unwrap()
+        };
+        let frame_shown = || {
+            let frame = host.query_selector("iframe").unwrap().unwrap();
+            let frame: HtmlElement = frame.dyn_into().unwrap();
+            frame.style().get_property_value("display").unwrap() != "none"
+        };
+
+        waits_for("earlier-release");
+        boot::sleep(CLAIM_RETRY_MS + 500).await;
+        let said = notice().unwrap().text_content().unwrap();
+        assert!(said.contains(waits::EARLIER_RELEASE.message), "{said}");
+        assert!(!frame_shown(), "one button is offered, and it works");
+
+        let chosen: Rc<RefCell<Vec<String>>> = Rc::default();
+        let chose = chosen.clone();
+        let moved: Closure<dyn FnMut(CustomEvent)> = Closure::new(move |event: CustomEvent| {
+            event.prevent_default();
+            let detail: Object = event.detail().dyn_into().unwrap();
+            let choice = Reflect::get(&detail, &"choice".into()).unwrap();
+            chose.borrow_mut().push(choice.as_string().unwrap());
+            // The second one asked for fails.
+            let made = if chose.borrow().len() == 1 {
+                Promise::resolve(&JsValue::from_f64(204.0))
+            } else {
+                Promise::reject(&js_sys::Error::new("a rule does not read"))
+            };
+            Reflect::set(&detail, &"result".into(), &made).unwrap();
+        });
+        let moved = moved.into_js_value();
+        fake.container
+            .add_event_listener_with_callback("tonk-move", moved.unchecked_ref())
+            .unwrap();
+        button("Convert this space").click();
+        button("Convert this space").click();
+        flush().await;
+        assert_eq!(*chosen.borrow(), ["convert"], "asked once");
+
+        // Once it is moved the stream opens with no stamp, and the site claims.
+        fake.refuse_claims.set(false);
+        fake.claim_body.borrow_mut().take();
+        hears("reset", &js_sys::Array::new().into());
+        flush().await;
+        assert!(
+            fake.claim_body.borrow().is_some(),
+            "the page is loaded then"
+        );
+        assert!(notice().is_none() && frame_shown());
+
+        // One that waits for its server is asked about by a new stream.
+        waits_for("waits-for-access");
+        let first = probe();
+        button("Try again").click();
+        flush().await;
+        assert!(!first.is_connected() && probe().is_connected());
+        // The new stream says anew what is waited for.
+        waits_for("waits-for-access");
+        button(waits::ALONE).click();
+        flush().await;
+        assert_eq!(chosen.borrow().last().unwrap(), "alone");
+        let said = notice().unwrap().text_content().unwrap();
+        assert!(said.contains("a rule does not read"), "{said}");
+        fake.container.remove();
+    }
+
+    /// A page that is loaded after all takes back that it could not be.
+    #[dialog_common::test]
+    async fn it_takes_back_that_a_page_could_not_be_loaded() {
+        register();
+        let fake = FakeHost::install();
+        let host = site("main@did:key:zLate");
+        fake.container.append_child(&host).expect("attach site");
+        flush().await;
+        boot::fail(&host, &StateCell::default(), boot::DID_NOT_LOAD);
+        let notice = || host.query_selector(":scope > [data-site-failure]").unwrap();
+        assert!(notice().is_some());
+        let probe = host.query_selector(":scope > [data-site-heal]").unwrap();
+        let probe: JsValue = probe.unwrap().into();
+        let reset: Function = Reflect::get(&probe, &"reset".into()).unwrap().into();
+        let stamped = js_sys::Array::of1(&Object::new());
+        reset.call2(&probe, &stamped, &JsValue::NULL).unwrap();
+        assert!(notice().is_none());
         fake.container.remove();
     }
 

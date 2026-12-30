@@ -32,6 +32,8 @@
 pub mod error;
 /// Light/dark across the whole frame tree.
 pub mod theme;
+
+pub mod waits;
 // Target-independent — the `branch@repo` / `allow` grammar for the
 // routing attributes. Pure data + parsing, natively testable.
 pub mod location;
