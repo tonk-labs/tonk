@@ -10,8 +10,8 @@
 //        data-at={at} data-content={content} data-style={style}></div>
 //
 // The grid reads and observes those rows (claims IN) and emits one
-// typed CustomEvent per mutation (claims OUT); commands and rules in
-// table.yaml do the actual asserting/retracting. DOM-free except for
+// typed CustomEvent per mutation (claims OUT), sent from the row of the
+// claim it changes; commands and rules in table.clj do the actual asserting/retracting. DOM-free except for
 // the row readers' Element inputs, so the node tests cover everything.
 
 /** One sheet claim, read off a `.table-sheet-row`. */
@@ -129,6 +129,15 @@ export function between(a: string, b: string): string {
 export function afterAll(list: { order: string; id: string }[]): string {
   const last = list.length ? [...list].sort(byOrder)[list.length - 1].order : "";
   return between(last, "");
+}
+
+/** The data row of one claim, or null when the view no longer draws it.
+ *  Compared as text, since an entity may hold what a selector can't. */
+export function rowOf(root: ParentNode, id: string): Element | null {
+  const rows = root.querySelectorAll(
+    ".table-sheet-row, .table-cell-row, .table-column-row, .table-rowsize-row",
+  );
+  return Array.from(rows).find((r) => r.getAttribute("subject") === id) ?? null;
 }
 
 /** Read the sheet claims for `subject` out of `root`'s data rows,
