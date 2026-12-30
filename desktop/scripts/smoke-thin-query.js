@@ -7,42 +7,22 @@ async () => {
  };
  const space=await call('/api/repository/Thin%20query%20fixture',{branch:{main:{}}},'PUT');
  const endpoint='/api/repository/'+encodeURIComponent(space.subject)+'/branch/main/evaluate';
- const source=`concept!: &person
-  with:
-    name: {description: Test fixture field, cardinality: one, the: test.person/name, as: text}
-concept!: &issue
-  with:
-    title: {description: Test fixture field, cardinality: one, the: test.issue/title, as: text}
-    assignee: {description: Test fixture field, cardinality: one, the: test.issue/assignee, as: entity}
-    status: {description: Test fixture field, cardinality: one, the: test.issue/status, as: text}
-    body: {description: Test fixture field, cardinality: one, the: test.issue/body, as: text}
-person!:
-  this: id:jack
-  name: Jack Douglas
-person!:
-  this: id:jill
-  name: Jill
-issue!:
-  this: id:a
-  title: Assigned active
-  assignee: id:jack
-  status: In progress
-  body: '${'x'.repeat(120000)}'
-issue!:
-  this: id:b
-  title: Assigned done
-  assignee: id:jack
-  status: Done
-  body: "done"
-issue!:
-  this: id:c
-  title: Someone else
-  assignee: id:jill
-  status: In progress
-  body: "other"
+ const names=`(concept :person/name :the test.person/name :as text)
+(concept :issue/title :the test.issue/title :as text)
+(concept :issue/assignee :the test.issue/assignee :as entity)
+(concept :issue/status :the test.issue/status :as text)
+(concept :issue/body :the test.issue/body :as text)
+`;
+ const source=names+`(assert (id:jack :person/name "Jack Douglas"))
+(assert (id:jill :person/name "Jill"))
+(assert (id:a :issue/title "Assigned active" :issue/assignee id:jack :issue/status "In progress"
+  :issue/body "${'x'.repeat(120000)}"))
+(assert (id:b :issue/title "Assigned done" :issue/assignee id:jack :issue/status "Done" :issue/body "done"))
+(assert (id:c :issue/title "Someone else" :issue/assignee id:jill :issue/status "In progress" :issue/body "other"))
 `;
  await call(endpoint,source);
- const document='person:\n  this: ?person\n  name: "Jack Douglas"\nissue:\n  this: ?issue\n  assignee: ?person\n  title: ?title\n  status: "In progress"\n';
+ const document=names+`(select (?issue :issue/assignee ?person :issue/title ?title :issue/status "In progress" :issue/body ?body)
+  (?person :person/name "Jack Douglas"))`;
  const response=await call(endpoint+'?transact=false',document);
  const assert = (ok, message) => { if (!ok) throw Error(message); };
  const read = async document => {
@@ -52,20 +32,20 @@ issue!:
    return result;
  };
  assert(JSON.stringify(response).length > 100000, 'Fixture must exceed the old tool result limit');
- const people = await read('test.person:\n  this: ?person\n  name: "Jack Douglas"\n');
- const person = people.matches_after[0].results;
- assert(person.length === 1 && person[0].this === 'id:jack', 'Person resolution mismatch');
- const query = `test.issue:\n  this: ?issue\n  assignee: ${person[0].this}\n  title: ?title\n  status: "In progress"\n`;
+ const texts = result => result.matches_after.at(-1).results.map(row => row.text);
+ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+ const person = texts(await read(names + '(select (?person :person/name "Jack Douglas"))'));
+ assert(same(person, ['(id:jack :person/name "Jack Douglas")']), 'Person resolution mismatch');
+ const query = names + '(select (?issue :issue/assignee id:jack :issue/title ?title :issue/status "In progress"))';
  const focused = await read(query);
- const rows = focused.matches_after[0].results;
- assert(rows.length === 1 && rows[0].this === 'id:a', 'Assigned active filter mismatch');
- assert(rows[0].fields.title === 'Assigned active' && !('body' in rows[0].fields), 'Projection mismatch');
+ const rows = texts(focused);
+ assert(rows.length === 1 && rows[0].includes('id:a '), 'Assigned active filter mismatch');
+ assert(rows[0].includes('"Assigned active"') && !rows[0].includes(':issue/body'), 'Projection mismatch');
  assert(JSON.stringify(focused).length < 10000, 'Focused query response is too large');
- const empty = await read(query.replace(person[0].this, 'id:nobody'));
- assert(empty.matches_after[0].results.length === 0, 'Unmatched exact identity must return zero');
- const noPerson = await read('test.person:\n  this: ?person\n  name: "Nobody"\n');
- assert(noPerson.matches_after[0].results.length === 0, 'Missing person must stop issue lookup');
+ assert(texts(await read(query.replace('id:jack', 'id:nobody'))).length === 0, 'Unmatched exact identity must return zero');
+ const noPerson = texts(await read(names + '(select (?person :person/name "Nobody"))'));
+ assert(noPerson.length === 0, 'Missing person must stop issue lookup');
  return {passed: true, workerUnchanged: true, conceptResponseBytes: JSON.stringify(response).length,
-   focusedResponseBytes: JSON.stringify(focused).length, matchedIDs: rows.map(row => row.this),
+   focusedResponseBytes: JSON.stringify(focused).length, matched: rows,
    emptyIdentityMatches: 0, commits: 0, query};
 }

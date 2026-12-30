@@ -32,7 +32,7 @@ final class CLIToolsTests: XCTestCase {
   }
 
   func testPreviewAndApplyUseInlineDocumentAndFixedSyncPolicy() throws {
-    let doc = "tonk-checklist!:\n  this: id:tonk-checklist-smoke\n  verify: Done"
+    let doc = "(assert (id:tonk-checklist-smoke :checklist/verify \"Done\"))"
     let preview = try CLITools.arguments(
       .object([
         "operation": .string("preview"), "document": .string(doc),
