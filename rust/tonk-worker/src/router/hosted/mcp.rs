@@ -751,7 +751,7 @@ impl<W: Writers> McpEndpoint<'_, W> {
 
     /// `tonk_evaluate`: write `document` to `space`, or with `confirm`,
     /// propose it and write nothing (see [`super::propose`]). A document
-    /// that names a [key command](super::propose::KEY_COMMANDS) is always
+    /// that names a [key command](super::propose::key_commands) is always
     /// proposed. The result
     /// carries the card the host draws: the receipt, the ask, or a tell.
     #[allow(clippy::too_many_arguments)]
@@ -952,7 +952,7 @@ impl<W: Writers> McpEndpoint<'_, W> {
 
     /// `tonk_rename_space` and `tonk_remove_member`: the space's own key
     /// command, held for the person to confirm as `tonk_evaluate` holds it
-    /// (see [`super::propose::KEY_COMMANDS`]). Nothing changes until they
+    /// (see [`super::propose::key_commands`]). Nothing changes until they
     /// apply it in the card.
     async fn key_command(
         &self,
@@ -1607,18 +1607,18 @@ fn notation(body: &[u8], write: bool) -> Option<String> {
         }
         answer.push_str(&line);
     };
-    // A read-back pasted into tonk_evaluate without its `!` evaluates as a
-    // query and succeeds, so say plainly that it wrote nothing.
+    // A document of questions sent to tonk_evaluate succeeds, so say plainly
+    // that it wrote nothing.
     if write && response.commits.claims == 0 {
         note(
-            "# Nothing was written: this document asserts nothing. Only a `concept!:` \
-             head (with `!`) or a command writes; without `!` a document only reads.\n"
+            "; Nothing was written: this document only asks, or says what was there \
+             already. An `assert`, a `retract`, a definition or a command writes.\n"
                 .to_owned(),
         );
     }
     if let Some(next) = page["page"]["next"].as_str() {
         note(format!(
-            "# More rows: call tonk_query again with cursor: \"{next}\"\n"
+            "; More rows: call tonk_query again with cursor: \"{next}\"\n"
         ));
     }
     Some(answer)
@@ -1684,8 +1684,8 @@ pub fn tools() -> Vec<Value> {
                 tool["description"] = json!(
                     "Read a space with inline Tonk notation (https://tonk-labs.github.io/docs/notation.html); never \
                      changes anything. Name the space by its exact subject from \
-                     tonk_list_spaces. Query concept: for schema and read tonk_guide for \
-                     notation. Select the fields you need and use exact saved entity URIs."
+                     tonk_list_spaces. Read tonk_guide for schema discovery and notation. \
+                     Select the relations you need and use exact saved entity URIs."
                 );
             }
             if name == "tonk_evaluate" {

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use dialog_corpus::Revision;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 /// What `/evaluate` answers for a document it accepted.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,8 +39,8 @@ pub struct Match {
     pub label: String,
     /// Its rows. A form that writes has one, what it wrote: the fact it
     /// asserts, the command it sends, the definition it makes. Before the
-    /// commit that is empty, but for what the form retracts and for what
-    /// was there already.
+    /// commit it has what the form retracts or puts another value in place
+    /// of, and what was there already.
     pub results: Vec<Row>,
     /// Why a question of a sound document has no answer: its read failed,
     /// on a block no remote gave for one, while the other forms were
@@ -57,6 +58,22 @@ pub struct Row {
     /// A command: it holds for the commit alone, so no read finds it after.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub transient: bool,
+    /// What is sent, where a command is: one entry for each, as an entity may
+    /// be sent more than one in a form.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<Sends>,
+}
+
+/// A command as it reaches whoever runs it. The row's `text` is the form as
+/// it was written, in names a space may give to any relation, or as a call of
+/// its own syntax: what is about to be done is said by this.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sends {
+    /// The relation it is sent on: `xyz.tonk.member/expel`.
+    pub relation: String,
+    /// Its members by name: texts, numbers and booleans as they are, an
+    /// entity as its text, any other value as notation.
+    pub record: Map<String, Value>,
 }
 
 /// How much something said of a document matters.

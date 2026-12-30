@@ -415,12 +415,12 @@ async fn evaluate_on_branch<'a>(
     // for a writer, nor make one wait.
     if !(query.transact && document.writes()) {
         let revision = session.handle().revision();
-        let matches_before = document.ask(stack, env).await;
+        let mut matches_before = document.ask(stack, env).await;
         let mut matches_after = matches_before.clone();
         let mut commits = Commits::default();
         if query.preview && !query.transact {
             let would = document.preview(stack, env).await.map_err(refused)?;
-            (matches_after, commits) = (would.blocks, would.commits);
+            (matches_before, matches_after, commits) = (would.before, would.blocks, would.commits);
         }
         let response = EvaluateResponse {
             revision_before: revision.clone(),
@@ -442,7 +442,8 @@ async fn evaluate_on_branch<'a>(
     if let Some(client) = &client {
         super::command::client_row(&mut tick, client);
     }
-    let forbids = |this: &Entity, sent: &str| tonk_state.commands.withholds(this, sent, query.confirmed);
+    let forbids =
+        |this: &Entity, sent: &str| tonk_state.commands.withholds(this, sent, query.confirmed);
     let committed = document.commit(stack, tick, forbids, env).await;
     let committed = committed.map_err(|failed| match failed {
         Failed::Command(_) => TonkWorkerError::KeyCommandUnconfirmed(
@@ -684,7 +685,7 @@ mod tests {
             super::EvaluateQuery {
                 transact: true,
                 preview: false,
-            confirmed: false,
+                confirmed: false,
                 expected_revision: Some(expected),
             },
         )

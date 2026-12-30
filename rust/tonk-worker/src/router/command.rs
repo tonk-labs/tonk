@@ -582,9 +582,7 @@ impl CommandProviders {
             return false;
         };
         let mut asking = commands().into_iter();
-        if !asking
-            .any(|entry| entry.agents == FromAgents::Asks && entry.relation == sent)
-        {
+        if !asking.any(|entry| entry.agents == FromAgents::Asks && entry.relation == sent) {
             return false;
         }
         if yes {

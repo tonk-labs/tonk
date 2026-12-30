@@ -17,12 +17,18 @@
 //! recycled forgets it, and the person is told to ask again.
 //!
 //! `tonk_evaluate` with `confirm: true` is the one proposer today. A
-//! document that runs a [key command](KEY_COMMANDS) is proposed whatever
+//! document that runs a [key command](names_key_command) is proposed whatever
 //! the agent sends: the person confirms it, alone, before it runs.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use dialog_corpus::Value as Held;
+use dialog_notation::{Syntax, parse};
 use serde_json::{Value, json};
+use tonk_schema::command::{
+    Entry, ExpelMember, FromAgents, Invite, RenameRepository, Sent as _, commands,
+};
+use tonk_worker_api::{Match, Row, Sends};
 
 use super::card::{Agent, Card, Disc, Look, Place, Role};
 
@@ -56,27 +62,27 @@ pub const LEAVE_ROUTE: &str = "/api/proposals/leave";
 pub const LEAVE: &str = "tonk_leave_space";
 
 /// The model's tool that asks the person to rename a space: the space's
-/// own `tonk/rename-repository`, held as a key command.
+/// own `:tonk/rename-repository`, held as a key command.
 pub const RENAME: &str = "tonk_rename_space";
 
 /// The model's tool that asks the person to remove a member from a space:
-/// the space's own `member/expel`, held as a key command.
+/// the space's own `:member/expel`, held as a key command.
 pub const REMOVE_MEMBER: &str = "tonk_remove_member";
 
 /// The longest name [`RENAME`] takes, as `tonk_create_space` caps it.
 pub const NAME_LIMIT: usize = 100;
 
-/// The `tonk/rename-repository` document that renames `space` to `name`.
-/// The name is a JSON string, which notation reads as a quoted scalar, so
-/// no name can add a field or a block beside it.
+/// The document that renames `space` to `name`. The name is written by the
+/// notation's own printer, so none can add a member or a form beside it.
 pub fn rename_document(space: &str, name: &str) -> String {
-    let name = serde_json::to_string(name).expect("a string serializes");
-    format!("tonk/rename-repository!:\n  subject: {space}\n  name: {name}\n")
+    let name = Syntax::Constant(Held::String(name.into()));
+    let command = RenameRepository::name();
+    format!("({command}! {{:space {space} :name {name}}})")
 }
 
-/// The `member/expel` document that removes `member`.
+/// The document that removes `member`.
 pub fn remove_member_document(member: &str) -> String {
-    format!("member/expel!:\n  member: {member}\n")
+    format!("({}! {{:member {member}}})", ExpelMember::name())
 }
 
 /// How long a change is held, in seconds.
@@ -91,10 +97,10 @@ const LISTED: usize = 5;
 /// Changes a writer holds until the person answers.
 #[derive(Default)]
 pub struct Proposals {
-    held: parking_lot::Mutex<Vec<Held>>,
+    held: parking_lot::Mutex<Vec<Holding>>,
 }
 
-struct Held {
+struct Holding {
     id: String,
     document: String,
     /// The revision the document was previewed at, as the worker
@@ -111,7 +117,7 @@ struct Held {
 pub enum Effect {
     /// Write the document onto the revision it was previewed at.
     Document,
-    /// Write a [key command](KEY_COMMANDS), alone in its document, as a
+    /// Write a [key command](names_key_command), alone in its document, as a
     /// plain write: a revision-checked one refuses commands, and the
     /// person confirmed the command and the inputs the document spells
     /// out, so nothing else can come along with it.
@@ -168,7 +174,7 @@ impl Proposals {
         if held.len() >= MOST {
             held.remove(0);
         }
-        held.push(Held {
+        held.push(Holding {
             id: id.clone(),
             document,
             revision,
@@ -200,48 +206,77 @@ impl Proposals {
     }
 }
 
-/// Commands that change who may use a space or what it is called. A
-/// document that runs one is asked first, whatever the agent sends, and
-/// is held only when the command is all it does.
-pub const KEY_COMMANDS: &[&str] = &["tonk/invite", "member/expel", "tonk/rename-repository"];
+/// The key commands: those that change who may use a space or what it is
+/// called. A document that runs one is asked first, whatever the agent sends,
+/// and is held only when the command is all it does.
+pub fn key_commands() -> impl Iterator<Item = Entry> {
+    let commands = commands().into_iter();
+    commands.filter(|command| command.agents == FromAgents::Asks)
+}
 
-/// Whether `document` names a [key command](KEY_COMMANDS) as a head
-/// (`tonk/invite!`), so it is proposed at once. A shortcut only: the
+/// Whether `document` calls a key command by its own name
+/// (`(:tonk/invite! …)`), so it is proposed at once. A shortcut only: the
 /// writer refuses a key command a plain write runs, however the document
 /// spells it, and the endpoint then proposes the document instead.
 pub fn names_key_command(document: &str) -> bool {
-    KEY_COMMANDS
-        .iter()
-        .any(|name| document.contains(&format!("{name}!")))
+    key_commands().any(|command| document.contains(&format!("({}!", command.name())))
 }
 
-/// A [key command](KEY_COMMANDS) an evaluation runs, with its inputs.
+/// A [key command](key_commands) an evaluation runs, with what it is sent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeyCommand {
-    /// Its name, as [`KEY_COMMANDS`] lists it.
-    pub name: &'static str,
-    /// Its fields, as the evaluation matched them.
-    fields: Value,
+    /// Its name, `:member/expel`, whatever the space calls it.
+    pub name: String,
+    /// The relation it is sent on, and its members.
+    sends: Sends,
 }
 
-/// The first [key command](KEY_COMMANDS) `evaluation` runs (a transient
-/// match under its label), if any.
+/// The first [key command](key_commands) `evaluation` runs, if any. It is
+/// told by what is sent, not by how the document or the space spells it.
 pub fn key_command(evaluation: &Value) -> Option<KeyCommand> {
-    evaluation["matches_after"]
-        .as_array()?
-        .iter()
-        .find_map(|block| {
-            let label = block["label"].as_str()?.trim_end_matches('!');
-            let name = KEY_COMMANDS.iter().find(|name| **name == label)?;
-            let result = block["results"]
-                .as_array()?
-                .iter()
-                .find(|result| result["transient"].as_bool().unwrap_or(false))?;
-            Some(KeyCommand {
-                name,
-                fields: result["fields"].clone(),
-            })
+    let mut sent = sends(evaluation).into_iter();
+    sent.find_map(|sends| {
+        let command = key_commands().find(|command| command.relation == sends.relation)?;
+        Some(KeyCommand {
+            name: command.name(),
+            sends,
         })
+    })
+}
+
+/// What `evaluation` sends.
+pub fn sends(evaluation: &Value) -> Vec<Sends> {
+    let rows = blocks(evaluation, "matches_after").into_iter();
+    let rows = rows.flat_map(|block| block.results);
+    rows.flat_map(|row| row.sends).collect()
+}
+
+/// Whether the one thing `evaluation` does is to send one command, written
+/// out: no other form beside it, which could bind its members to other values
+/// by the time the person answers or write something along with it, no other
+/// fact in the form, and no syntax of the space's own, which another writer
+/// may change meanwhile.
+pub fn sends_alone(evaluation: &Value) -> bool {
+    let blocks = blocks(evaluation, "matches_after");
+    let [block] = &blocks[..] else {
+        return false;
+    };
+    let [row] = &block.results[..] else {
+        return false;
+    };
+    let one = match parse(&row.text).as_deref() {
+        Ok([Syntax::Application(head, said)]) => {
+            head.as_label().is_some()
+                || matches!(**head, Syntax::Constant(_)) && said.items.len() == 2
+        }
+        _ => false,
+    };
+    one && row.sends.len() == 1
+}
+
+/// The blocks `evaluation` (a worker's `/evaluate` answer) holds under `key`.
+fn blocks(evaluation: &Value, key: &str) -> Vec<Match> {
+    serde_json::from_value(evaluation[key].clone()).unwrap_or_default()
 }
 
 /// What a key command does, in a person's words.
@@ -253,15 +288,26 @@ struct Said {
 }
 
 impl KeyCommand {
-    fn field(&self, name: &str) -> Option<&str> {
-        self.fields[name].as_str().filter(|value| !value.is_empty())
+    fn member(&self, name: &str) -> Option<&str> {
+        let member = self.sends.record.get(name)?;
+        member.as_str().filter(|value| !value.is_empty())
+    }
+
+    /// The space it names, where it names one.
+    pub fn space(&self) -> Option<&str> {
+        self.member("space")
+    }
+
+    /// Whether it makes an invite.
+    pub fn invites(&self) -> bool {
+        self.sends.relation == Invite::RELATION
     }
 
     /// Its words, about `space` (the space's name, as a card says it).
     fn said(&self, space: &str) -> Said {
-        match self.name {
-            "tonk/rename-repository" => {
-                let name = self.field("name").unwrap_or("a new name");
+        match &*self.sends.relation {
+            RenameRepository::RELATION => {
+                let name = self.member("name").unwrap_or("a new name");
                 Said {
                     ask: format!("rename {space} to {name}"),
                     act: "rename it",
@@ -269,8 +315,8 @@ impl KeyCommand {
                     done: format!("renamed {space} to {name}"),
                 }
             }
-            "member/expel" => {
-                let member = self.field("member").map_or("a member".to_owned(), short);
+            ExpelMember::RELATION => {
+                let member = self.member("member").map_or("a member".to_owned(), short);
                 Said {
                     ask: format!("remove {member} from {space}"),
                     act: "remove them",
@@ -278,23 +324,38 @@ impl KeyCommand {
                     done: format!("removed {member} from {space}"),
                 }
             }
-            _ => Said {
+            _ if self.invites() => Said {
                 ask: format!("make an invite to {space}"),
                 act: "make the invite",
                 decline: "not now",
                 done: format!("made an invite to {space}"),
             },
+            _ => {
+                let command = words(&self.name);
+                Said {
+                    ask: format!("run {command} in {space}"),
+                    act: "run it",
+                    decline: "not now",
+                    done: format!("ran {command} in {space}"),
+                }
+            }
         }
     }
 
     /// What the person is told it gives or takes away, beside its ask.
     fn ledger(&self, space: &str) -> (&'static str, String) {
-        match self.name {
-            "tonk/rename-repository" => ("who sees it", format!("everyone in {space}")),
-            "member/expel" => ("they lose", format!("their access to {space}")),
-            _ => ("it gives", format!("a link that lets someone join {space}")),
+        match &*self.sends.relation {
+            ExpelMember::RELATION => ("they lose", format!("their access to {space}")),
+            _ if self.invites() => ("it gives", format!("a link that lets someone join {space}")),
+            _ => ("who sees it", format!("everyone in {space}")),
         }
     }
+}
+
+/// The name of a relation or a command in words: "library install".
+fn words(name: &str) -> String {
+    let name = name.trim_start_matches(':');
+    name.replace(['/', '-', '_', '.'], " ")
 }
 
 /// A DID or URI short enough for a card: its last part, cut at 12.
@@ -511,111 +572,212 @@ impl Context {
 pub struct Changed {
     /// `+` added, `−` removed, `~` changed.
     pub mark: &'static str,
-    /// The entity's name for a person.
+    /// Its name for a person.
     pub name: String,
-    /// What kind of thing it is: a part of the space's schema (`view`,
-    /// `concept`, ...), a `command`, or an `item` for a record.
+    /// What kind of thing it is: an `item` for an entity's facts, a
+    /// `command`, or what a definition makes (`view`, `concept`, `rule`).
     pub kind: Option<String>,
-    /// The entity's URI.
+    /// The entity, or what is defined or sent, as notation has it.
     pub this: String,
-    /// The label of the expression it came from.
-    pub of: String,
     /// Whether it is a command the document runs, not a durable fact.
     pub command: bool,
 }
 
-/// The labels of the space's own parts, which a change list names as
-/// they are; any other label is a record's concept.
-const PARTS: &[&str] = &[
-    "view",
-    "concept",
-    "attribute",
-    "rule",
-    "component",
-    "effect",
-];
-
-/// What `evaluation` (a worker `/evaluate` answer) changes: for each
-/// expression, each entity it matches after and not before is added,
-/// each it matches before and after with other fields is changed, and
-/// each it matched only before is removed. A match the same before and
-/// after changed nothing, so an expression that only reads lists none.
-pub fn changed(evaluation: &Value) -> Vec<Changed> {
-    let blocks = |key: &str| evaluation[key].as_array().cloned().unwrap_or_default();
-    let before = blocks("matches_before");
-    let after = blocks("matches_after");
-    let results = |block: Option<&Value>| {
-        block
-            .and_then(|block| block["results"].as_array().cloned())
-            .unwrap_or_default()
-    };
-    let mut changed = Vec::new();
-    for (index, block) in after.iter().enumerate() {
-        let label = block["label"].as_str().unwrap_or("item").to_owned();
-        let was = results(before.get(index));
-        let now = results(Some(block));
-        let this = |result: &Value| result["this"].as_str().unwrap_or_default().to_owned();
-        let part = PARTS
-            .iter()
-            .find(|part| label.trim_end_matches('!') == **part)
-            .map(|part| (*part).to_owned());
-        for result in &now {
-            // A match that reads the same before and after is a query's
-            // answer, or a write of what was there already: no change.
-            if was.contains(result) {
-                continue;
-            }
-            let existed = was.iter().any(|old| this(old) == this(result));
-            let command = result["transient"].as_bool().unwrap_or(false);
-            changed.push(Changed {
-                mark: if existed { "~" } else { "+" },
-                name: name_of(result, &label),
-                kind: Some(if command {
-                    "command".to_owned()
-                } else {
-                    part.clone().unwrap_or_else(|| "item".to_owned())
-                }),
-                this: this(result),
-                of: label.clone(),
-                command,
-            });
-        }
-        for result in &was {
-            if !now.iter().any(|new| this(new) == this(result)) {
-                changed.push(Changed {
-                    mark: "−",
-                    name: name_of(result, &label),
-                    kind: Some(part.clone().unwrap_or_else(|| "item".to_owned())),
-                    this: this(result),
-                    of: label.clone(),
-                    command: false,
-                });
-            }
-        }
-    }
-    changed
+/// What an evaluation says of one entity: each relation or, of a record,
+/// each member, with its value.
+#[derive(Default)]
+struct Facts {
+    this: String,
+    before: Vec<(String, Syntax)>,
+    after: Vec<(String, Syntax)>,
 }
 
-/// A match's name for a person: its name, title or label field, else
-/// the last part of its URI.
-fn name_of(result: &Value, label: &str) -> String {
-    for field in ["name", "title", "label", "text"] {
-        if let Some(text) = result["fields"][field]
-            .as_str()
-            .filter(|text| !text.is_empty())
-        {
-            return text.to_owned();
+/// What `evaluation` (a worker's `/evaluate` answer) changes: a line for each
+/// entity some fact of which it writes or takes, for each definition it makes
+/// or takes back and for each command it sends. What reads the same before
+/// and after changed nothing, so a form that only asks lists none.
+pub fn changed(evaluation: &Value) -> Vec<Changed> {
+    enum Line {
+        Facts(usize),
+        Other(Changed),
+    }
+    let before = blocks(evaluation, "matches_before");
+    let after = blocks(evaluation, "matches_after");
+    let mut entities: Vec<Facts> = Vec::new();
+    let mut lines = Vec::new();
+    for (at, block) in after.into_iter().enumerate() {
+        let was = before.get(at).map_or(&[][..], |block| &block.results);
+        let stood = was.iter().map(|row| (row, true));
+        for (row, stood) in stood.chain(block.results.iter().map(|row| (row, false))) {
+            let Some((this, facts)) = facts(row) else {
+                let kept = match stood {
+                    true => block.results.contains(row),
+                    false => was.contains(row),
+                };
+                if !kept {
+                    lines.push(Line::Other(made(row, &block.label, stood)));
+                }
+                continue;
+            };
+            let known = entities.iter().position(|entity| entity.this == this);
+            let entity = known.unwrap_or_else(|| {
+                lines.push(Line::Facts(entities.len()));
+                entities.push(Facts {
+                    this,
+                    ..Facts::default()
+                });
+                entities.len() - 1
+            });
+            let entity = &mut entities[entity];
+            let side = match stood {
+                true => &mut entity.before,
+                false => &mut entity.after,
+            };
+            for fact in facts {
+                if !side.contains(&fact) {
+                    side.push(fact);
+                }
+            }
         }
     }
-    let this = result["this"].as_str().unwrap_or_default();
-    let tail = this
-        .rsplit(['/', ':', '#'])
-        .find(|part| !part.is_empty())
-        .unwrap_or(label);
-    if tail.chars().count() > 16 {
-        format!("{}…", tail.chars().take(12).collect::<String>())
-    } else {
-        tail.to_owned()
+    let lines = lines.into_iter().filter_map(|line| match line {
+        Line::Facts(at) => entities[at].changed(),
+        Line::Other(changed) => Some(changed),
+    });
+    lines.collect()
+}
+
+impl Facts {
+    /// The line for it, where anything of it changes.
+    fn changed(&self) -> Option<Changed> {
+        let added = self.after.iter().any(|fact| !self.before.contains(fact));
+        let taken = self.before.iter().any(|fact| !self.after.contains(fact));
+        let mark = match (added, taken) {
+            (false, false) => return None,
+            _ if self.before.is_empty() => "+",
+            _ if self.after.is_empty() => "−",
+            _ => "~",
+        };
+        Some(Changed {
+            mark,
+            name: self.name(),
+            kind: Some("item".to_owned()),
+            this: self.this.clone(),
+            command: false,
+        })
+    }
+
+    /// Its name for a person: its name, title or label, else the one thing
+    /// said of it, else the last part of its URI.
+    fn name(&self) -> String {
+        let facts = match self.after.is_empty() {
+            true => &self.before,
+            false => &self.after,
+        };
+        if let Some(name) = named(facts) {
+            return name;
+        }
+        let tail = short(&self.this);
+        match &facts[..] {
+            [(said, _)] => format!("{} of {tail}", last(said)),
+            _ => tail,
+        }
+    }
+}
+
+/// The text a person knows a thing by, among what is said of it.
+fn named(facts: &[(String, Syntax)]) -> Option<String> {
+    let texts = |name: &'static str| {
+        let named = facts.iter().filter(move |(said, _)| last(said) == name);
+        named.filter_map(|(_, value)| match value {
+            Syntax::Constant(Held::String(text)) => Some(text.trim()),
+            _ => None,
+        })
+    };
+    let names = ["name", "title", "label", "text"].into_iter();
+    let mut names = names.flat_map(texts).filter(|text| !text.is_empty());
+    names.next().map(ToOwned::to_owned)
+}
+
+/// The last part of the name of a relation or a member: `title`.
+fn last(name: &str) -> &str {
+    let name = name.trim_end_matches('*');
+    name.rsplit(['/', '.', ':', ' ']).next().unwrap_or(name)
+}
+
+/// The entity `row` is a fact of and what it says of it; `None` where it is
+/// a definition or a command.
+fn facts(row: &Row) -> Option<(String, Vec<(String, Syntax)>)> {
+    let mut forms = parse(&row.text).ok()?;
+    let Syntax::Application(this, said) = forms.pop()? else {
+        return None;
+    };
+    let fact = !row.transient && this.as_label().is_none();
+    if !fact || !matches!(*this, Syntax::Constant(_)) {
+        return None;
+    }
+    let mut facts = Vec::new();
+    for pair in said.items.chunks_exact(2) {
+        let relation = pair[0].to_string();
+        match &pair[1] {
+            // Where it is kept.
+            _ if relation == ":in" => {}
+            Syntax::Map(members) => facts.extend(
+                members
+                    .iter()
+                    .map(|(name, value)| (format!("{relation} {name}"), value.clone())),
+            ),
+            value => facts.push((relation, value.clone())),
+        }
+    }
+    Some((this.to_string(), facts))
+}
+
+/// The line for `row` of the block `label`, which is no fact: a command, or a
+/// definition, made or, where it only `stood`, taken back.
+fn made(row: &Row, label: &str, stood: bool) -> Changed {
+    let command = row.transient;
+    let forms = parse(&row.text).unwrap_or_default();
+    let word = match forms.first() {
+        Some(Syntax::Application(head, _)) => match &**head {
+            Syntax::Reference(word) => Some(word.as_str()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let view = |name: &str| {
+        let domain = name.split('/').next().unwrap_or(name);
+        domain == "view" || domain.ends_with(".view") || domain.ends_with("-view")
+    };
+    let kind = match word {
+        _ if command => "command",
+        Some(word) if view(word) || view(label) => "view",
+        Some("deduce" | "induce" | "rule") => "rule",
+        Some(word) => last(word),
+        None => "definition",
+    };
+    // A command is named by what is sent, not by the space's word for it.
+    let sent = row.sends.first();
+    let sent = sent.and_then(|sends| {
+        commands()
+            .into_iter()
+            .find(|c| c.relation == sends.relation)
+    });
+    let label = sent.map_or(label.to_owned(), |command| {
+        command.name().trim_start_matches(':').to_owned()
+    });
+    Changed {
+        mark: if stood { "−" } else { "+" },
+        name: match label.is_empty() {
+            true => kind.to_owned(),
+            false => label.clone(),
+        },
+        kind: Some(kind.to_owned()),
+        this: match label.is_empty() {
+            true => row.text.clone(),
+            false => label,
+        },
+        command,
     }
 }
 
@@ -645,7 +807,7 @@ impl Summary {
             let command = changes.iter().find(|change| change.command)?;
             return Some(Self {
                 verb: Verb::Run,
-                object: command.of.replace(['/', '-', '_'], " "),
+                object: words(&command.name),
             });
         }
         let verb = if durable.iter().all(|change| change.mark == "+") {
@@ -926,9 +1088,9 @@ pub fn moved(context: &Context, again: Option<(&str, &Value)>) -> Card {
     );
     match one {
         Some(one) => {
-            let theirs = fields(evaluation, "matches_before", &one.this);
-            let yours = fields(evaluation, "matches_after", &one.this);
-            let (theirs, yours) = differing(theirs.as_ref(), yours.as_ref());
+            let theirs = said_of(evaluation, "matches_before", &one.this);
+            let yours = said_of(evaluation, "matches_after", &one.this);
+            let (theirs, yours) = differing(&theirs, &yours);
             card = card.entry("theirs", theirs.unwrap_or_else(|| "not there".to_owned()));
             card = card.entry("yours", yours.unwrap_or_else(|| "removed".to_owned()));
         }
@@ -942,42 +1104,42 @@ pub fn moved(context: &Context, again: Option<(&str, &Value)>) -> Card {
         .answer("keep theirs", Look::Main, DISMISS, arguments)
 }
 
-/// The fields `evaluation`'s `key` matches hold for the entity `this`.
-fn fields(evaluation: &Value, key: &str, this: &str) -> Option<serde_json::Map<String, Value>> {
-    evaluation[key]
-        .as_array()?
-        .iter()
-        .filter_map(|block| block["results"].as_array())
-        .flatten()
-        .find(|result| result["this"].as_str() == Some(this))
-        .and_then(|result| result["fields"].as_object().cloned())
+/// What the rows `evaluation` holds under `key` say of the entity `this`.
+fn said_of(evaluation: &Value, key: &str, this: &str) -> Vec<(String, Syntax)> {
+    let blocks = blocks(evaluation, key).into_iter();
+    let rows = blocks.flat_map(|block| block.results);
+    let said = rows.filter_map(|row| facts(&row));
+    let mut all = Vec::new();
+    for fact in said
+        .filter(|(of, _)| of == this)
+        .flat_map(|(_, facts)| facts)
+    {
+        if !all.contains(&fact) {
+            all.push(fact);
+        }
+    }
+    all
 }
 
-/// The fields that differ between `theirs` and `yours`, each side's
-/// values in words: "4 nights, needs parking". All of a side's fields
-/// where the other has none.
+/// What differs between `theirs` and `yours`, each side's values in words:
+/// "4 nights, needs parking". All of a side's where the other has none, and
+/// `None` for a side that has none.
 fn differing(
-    theirs: Option<&serde_json::Map<String, Value>>,
-    yours: Option<&serde_json::Map<String, Value>>,
+    theirs: &[(String, Syntax)],
+    yours: &[(String, Syntax)],
 ) -> (Option<String>, Option<String>) {
-    let words = |value: &Value| match value {
-        Value::String(text) => text.clone(),
-        Value::Null => "none".to_owned(),
+    let words = |(_, value): &(String, Syntax)| match value {
+        Syntax::Constant(Held::String(text)) => text.clone(),
         other => other.to_string(),
     };
-    let side = |this: Option<&serde_json::Map<String, Value>>,
-                other: Option<&serde_json::Map<String, Value>>| {
-        let this = this?;
-        let shown: Vec<String> = this
-            .iter()
-            .filter(|(field, value)| other.is_none_or(|other| other.get(*field) != Some(*value)))
-            .map(|(_, value)| words(value))
-            .collect();
-        Some(if shown.is_empty() {
-            this.values().map(words).collect::<Vec<_>>().join(", ")
-        } else {
-            shown.join(", ")
-        })
+    let side = |this: &[(String, Syntax)], other: &[(String, Syntax)]| {
+        let shown = this.iter().filter(|fact| !other.contains(fact));
+        let shown: Vec<String> = shown.map(words).collect();
+        let shown = match shown.is_empty() {
+            true => this.iter().map(words).collect(),
+            false => shown,
+        };
+        (!this.is_empty()).then(|| shown.join(", "))
     };
     (side(theirs, yours), side(yours, theirs))
 }
