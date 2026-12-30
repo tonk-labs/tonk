@@ -557,7 +557,11 @@ pub fn collapsed_claim_json(collapsed: bool) -> Value {
 /// Send `:space/publish`, or `:space/unpublish` where not `publish`. `time` makes
 /// each press a command of its own.
 pub fn publication_claim_json(space: &str, publish: bool, time: f64) -> Value {
-    let command = if publish { ":space/publish" } else { ":space/unpublish" };
+    let command = if publish {
+        ":space/publish"
+    } else {
+        ":space/unpublish"
+    };
     request(command, json!({ "space": space, "time": time }))
 }
 
@@ -1492,7 +1496,11 @@ pub fn agent_receipts_query_body() -> String {
 /// Ask for an agent's invitation to a space: another where `fresh`, else the
 /// session's own where it has one.
 pub fn agent_handoff_claim_json(space: &str, time: f64, fresh: bool) -> serde_json::Value {
-    let command = if fresh { ":tonk/new-agent-invite" } else { ":tonk/agent-handoff" };
+    let command = if fresh {
+        ":tonk/new-agent-invite"
+    } else {
+        ":tonk/agent-handoff"
+    };
     request(command, json!({ "space": space, "time": time }))
 }
 
@@ -1760,7 +1768,10 @@ mod profile_name {
 /// blank renames nothing.
 pub fn rename_repo_claim_json(space: &str, name: &str) -> Value {
     let name = Some(name).filter(|name| !name.is_empty());
-    request(":tonk/rename-repository", json!({ "space": space, "name": name }))
+    request(
+        ":tonk/rename-repository",
+        json!({ "space": space, "name": name }),
+    )
 }
 
 /// Send `:space/create`. Where the space syncs is the worker's to say, from the
@@ -1782,7 +1793,10 @@ pub fn profile_rename_claim_json(name: &str) -> Value {
 /// deliberately short-lived: it exists to carry one link from the mint to
 /// the clipboard, and has no reason to remain subscribable afterwards.
 pub fn forget_invite_claim_json(space: &str, time: f64) -> Value {
-    request(":tonk/forget-invite", json!({ "space": space, "time": time }))
+    request(
+        ":tonk/forget-invite",
+        json!({ "space": space, "time": time }),
+    )
 }
 
 /// Ask for another invitation for a tool.
@@ -2303,18 +2317,39 @@ mod commands {
         const SPACE: &str = "did:key:zSpace";
         let sends = [
             (publication_claim_json(SPACE, true, 1.0), ":space/publish"),
-            (publication_claim_json(SPACE, false, 1.0), ":space/unpublish"),
-            (promote_claim_json(SPACE, "did:key:zAda", "3vQB"), ":member/promote"),
+            (
+                publication_claim_json(SPACE, false, 1.0),
+                ":space/unpublish",
+            ),
+            (
+                promote_claim_json(SPACE, "did:key:zAda", "3vQB"),
+                ":member/promote",
+            ),
             (pause_claim_json(SPACE, 1.0), ":tonk/pause-sync"),
-            (agent_handoff_claim_json(SPACE, 1.0, false), ":tonk/agent-handoff"),
-            (agent_handoff_claim_json(SPACE, 1.0, true), ":tonk/new-agent-invite"),
-            (tool_connection_claim_json(SPACE, 1.0), ":tonk/new-agent-invite"),
-            (rename_repo_claim_json(SPACE, "Garden"), ":tonk/rename-repository"),
+            (
+                agent_handoff_claim_json(SPACE, 1.0, false),
+                ":tonk/agent-handoff",
+            ),
+            (
+                agent_handoff_claim_json(SPACE, 1.0, true),
+                ":tonk/new-agent-invite",
+            ),
+            (
+                tool_connection_claim_json(SPACE, 1.0),
+                ":tonk/new-agent-invite",
+            ),
+            (
+                rename_repo_claim_json(SPACE, "Garden"),
+                ":tonk/rename-repository",
+            ),
             (create_space_claim_json("Garden"), ":space/create"),
             (profile_rename_claim_json("Ada"), ":profile/rename"),
             (forget_invite_claim_json(SPACE, 1.0), ":tonk/forget-invite"),
             (invite_claim_json(SPACE, 1.0), ":tonk/invite"),
-            (enable_sync_claim_json(SPACE, "", true, 1.0), ":tonk/enable-sync"),
+            (
+                enable_sync_claim_json(SPACE, "", true, 1.0),
+                ":tonk/enable-sync",
+            ),
         ];
         for (body, command) in sends {
             assert_eq!(read(body), Ok(command.to_string()));
@@ -2324,7 +2359,10 @@ mod commands {
     #[test]
     fn a_blank_name_renames_nothing() {
         let refused = "`:tonk/rename-repository` needs its `:name`, text";
-        assert_eq!(read(rename_repo_claim_json("did:key:zSpace", "")), Err(refused.into()));
+        assert_eq!(
+            read(rename_repo_claim_json("did:key:zSpace", "")),
+            Err(refused.into())
+        );
         let refused = "`:profile/rename` needs its `:name`, text";
         assert_eq!(read(profile_rename_claim_json("")), Err(refused.into()));
     }

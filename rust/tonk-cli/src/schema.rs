@@ -7,11 +7,15 @@ use std::fmt::Write as _;
 use anyhow::{Context, Result, anyhow};
 use dialog_corpus::Entity;
 use dialog_notation::phase::{Claim, Type};
+use dialog_notation::store::Read as _;
 use dialog_notation::{StoredClaim, Syntax, parse_document};
-use dialog_query::{AttributeQuery, Output as _, Term, attribute};
+use dialog_query::attribute::query::all::AttributeQueryAll;
+use dialog_query::rule::DeductiveRule;
+use dialog_query::{AttributeQuery, Output as _, Relation, Term, Value, attribute};
+use dialog_repository::MEMORY;
 use tonk_document::names::{Concept, concepts};
 
-use crate::shape::{self, Shape, quote};
+use crate::shape::{self, Concluded, Shape, quote};
 use crate::site::TonkSite;
 
 /// Slim summary of one named concept on the branch — just enough
@@ -80,18 +84,38 @@ impl ConceptInfo {
 #[derive(Clone, Debug, Default)]
 pub struct Schema {
     concepts: Vec<Concept>,
+    /// What the rules read to conclude those that are records.
+    rules: Vec<Concluded>,
 }
 
 impl Schema {
     /// What the active branch of `site` holds.
     pub async fn read(site: &TonkSite) -> Result<Schema> {
         let session = site.branch().await?;
-        let read = concepts(session.state.stack(), &site.operator).await;
+        let stack = session.state.stack();
+        let source: Relation = "dialog.rule/source".parse().context("a name of dialog's")?;
+        let memory: Entity = MEMORY.parse().context("a layer of dialog's")?;
+        let rules = AttributeQueryAll::new(
+            Term::from(source),
+            Term::var("of"),
+            Term::var("is"),
+            Term::var("cause"),
+        )
+        .with_layer(Term::from(memory));
+        let read = concepts(stack, &site.operator).await;
         let read = read.map_err(|error| anyhow!("read the concepts of the branch: {error}"))?;
+        let rules = stack.read(rules, &[], &site.operator).await;
+        let rules = rules.map_err(|error| anyhow!("read the rules of the branch: {error}"))?;
+        let rules = rules.rows.into_iter().filter_map(|row| match row.is {
+            // One this release can't read is set aside, and concludes nothing.
+            Value::Bytes(body) => Concluded::of(&DeductiveRule::decode(&body).ok()?),
+            _ => None,
+        });
         Ok(Schema {
             // Two that peers gave one name are told apart by nothing a flag
             // can say. The checker refuses a use of the name, and says so.
             concepts: read.into_values().flatten().collect(),
+            rules: rules.collect(),
         })
     }
 
@@ -135,7 +159,7 @@ impl Schema {
     /// The concept `name` says: its short name, or the last part of a
     /// record's, `todo` for `tonk/todo`.
     pub fn find(&self, name: &str) -> Result<Option<ConceptInfo>, shape::ShapeError> {
-        let found = shape::find(&self.claims(), name)?;
+        let found = shape::find(&self.claims(), &self.rules, name)?;
         Ok(found.map(|shape| self.info(shape)))
     }
 
@@ -158,7 +182,7 @@ impl Schema {
         let shapes: Vec<Shape> = claims
             .iter()
             .filter(|claim| !draws(claim))
-            .map(|claim| Shape::of(&claims, claim))
+            .map(|claim| Shape::of(&claims, &self.rules, claim))
             .collect();
         let fields: BTreeSet<&str> = shapes
             .iter()

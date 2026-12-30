@@ -37,7 +37,7 @@ pub async fn holding(places: &[(Option<&str>, &str)]) -> Held<impl Reader + Stac
 async fn run<E: Reader + StackEnv>(stack: &Stack, text: &str, env: &E) {
     let document = Document::check(stack, text, env).await;
     let document = document.expect("the document is sound");
-    let landed = document.commit(stack, Changes::new(), |_| false, env).await;
+    let landed = document.commit(stack, Changes::new(), |_, _| false, env).await;
     landed.expect("the document lands");
 }
 

@@ -3,8 +3,12 @@
 use dialog_corpus::Changes;
 use dialog_notation::apply::Writer;
 use dialog_notation::phase::Claim;
+use dialog_notation::store::Read as _;
 use dialog_notation::{Syntax, parse};
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
+use dialog_query::attribute::query::all::AttributeQueryAll;
+use dialog_query::rule::DeductiveRule;
+use dialog_query::{Relation, Term};
 use dialog_repository::{Stack, StackEnv};
 use tonk_document::{Document, Match};
 
@@ -57,6 +61,19 @@ fn claims(text: &str) -> Vec<Claim> {
     claims.collect()
 }
 
+/// What the rules of `stack` read.
+async fn rules(stack: &Stack, env: &(impl Writer + StackEnv)) -> Vec<Concluded> {
+    let source: Relation = "dialog.rule/source".parse().unwrap();
+    let source = Term::from(source);
+    let all = AttributeQueryAll::new(source, Term::var("of"), Term::var("is"), Term::var("by"));
+    let read = stack.read(all, &[], env).await.unwrap().rows;
+    let rules = read.into_iter().filter_map(|row| match row.is {
+        Value::Bytes(body) => Concluded::of(&DeductiveRule::decode(&body).unwrap()),
+        _ => None,
+    });
+    rules.collect()
+}
+
 fn field(name: &str, kind: &str, many: bool) -> NewField {
     NewField {
         name: name.into(),
@@ -79,7 +96,9 @@ fn todo() -> (String, Shape) {
         field("tag", "text", true),
     ];
     let text = declare("todo", Some("A \"thing\" to do."), &fields).unwrap();
-    let shape = find(&claims(&text), "todo").unwrap().expect("it is found");
+    let shape = find(&claims(&text), &[], "todo")
+        .unwrap()
+        .expect("it is found");
     (text, shape)
 }
 
@@ -192,7 +211,7 @@ async fn it_says_a_value_of_each_type() {
     let fields = kinds.map(|(name, kind, ..)| field(name, kind, false));
     let text = declare("all/kinds", None, &fields).unwrap();
     run(&stack, &text, &env).await;
-    let shape = find(&claims(&text), "all/kinds").unwrap().unwrap();
+    let shape = find(&claims(&text), &[], "all/kinds").unwrap().unwrap();
     let said = kinds.map(|(name, _, raw, _)| (name.to_string(), raw.to_string()));
     run(&stack, &shape.assert("kinds:1", &said).unwrap(), &env).await;
     let answer = run(&stack, &shape.query(Some("kinds:1"), &[]).unwrap(), &env).await;
@@ -211,7 +230,7 @@ fn it_says_which_value_is_wrong() {
         field("done", "boolean", false),
         field("owner", "entity", false),
     ];
-    let shape = find(&claims(&declare("box", None, &fields).unwrap()), "box");
+    let shape = find(&claims(&declare("box", None, &fields).unwrap()), &[], "box");
     let shape = shape.unwrap().unwrap();
     for (name, raw) in [
         ("count", "-1"),
@@ -237,32 +256,194 @@ fn it_says_which_value_is_wrong() {
     );
 }
 
-/// A concept that a rule concludes of others' facts is asked as any is, and
-/// no verb writes it.
+/// What a rule computes is asked as any member is, and no verb writes it. The
+/// facts beside it are written, of one that is there.
 #[dialog_common::test]
-async fn it_asks_and_never_writes_what_a_rule_concludes_of_others() {
+async fn it_asks_and_never_writes_what_a_rule_makes_of_others() {
     let (stack, env) = fresh().await;
     let (text, _) = todo();
-    let open = r#"(concept :todo/open :the xyz.tonk.todo/open :as {:title text})
-(rule (deduce (?this :todo/open {:title ?title}))
+    let long = r#"(concept :todo/long :the xyz.tonk.todo/long :as {:title text :length natural})
+(rule (deduce (?this :todo/long {:title ?title :length ?length}))
   (?this :todo/title ?title)
-  (?this :todo/done false))"#;
-    let text = format!("{text}{open}");
+  (?title text-length ?length)
+  (?length > 3))"#;
+    let text = format!("{text}{long}");
     run(&stack, &text, &env).await;
+    let rules = rules(&stack, &env).await;
     let claims = claims(&text);
-    let shape = find(&claims, "open").unwrap().unwrap();
-    let refused = shape.assert("todo:1", &pairs(&[("title", "x")]));
-    assert!(matches!(refused, Err(ShapeError::Concluded { .. })));
-    let refused = shape.retract("todo:1", None);
-    assert!(matches!(refused, Err(ShapeError::Concluded { .. })));
+    let shape = find(&claims, &rules, "long").unwrap().unwrap();
+    let refused = shape.assert("todo:1", &pairs(&[("length", "5")]));
+    let concluded = |error: &ShapeError| matches!(error, ShapeError::Concluded { field, .. } if field == "length");
+    assert!(refused.as_ref().is_err_and(concluded), "{refused:?}");
+    let refused = shape.retract("todo:1", Some("length"));
+    assert!(refused.as_ref().is_err_and(concluded), "{refused:?}");
+    // A title of three letters would make none.
+    let refused = shape.mint(&pairs(&[("title", "Call")]));
+    assert!(
+        matches!(refused, Err(ShapeError::Conditional { .. })),
+        "{refused:?}"
+    );
 
-    let todo = find(&claims, "todo").unwrap().unwrap();
+    let todo = find(&claims, &rules, "todo").unwrap().unwrap();
     // The record in the domain of `todo` is no field of it.
     assert_eq!(todo.fields.len(), 3);
     let said = pairs(&[("title", "Call"), ("done", "false")]);
     run(&stack, &todo.assert("todo:1", &said).unwrap(), &env).await;
-    let answer = run(&stack, &shape.query(None, &[]).unwrap(), &env).await;
-    assert_eq!(rows(&answer), [[r#"(todo:1 :todo/open {:title "Call"})"#]]);
+    let edit = shape.assert("todo:1", &pairs(&[("title", "Write")]));
+    run(&stack, &edit.unwrap(), &env).await;
+    let ask = shape.query(None, &[]).unwrap();
+    let answer = run(&stack, &ask, &env).await;
+    let there = r#"(todo:1 :todo/long {:length 5 :title "Write"})"#;
+    assert_eq!(rows(&answer), [[there]]);
+    run(&stack, &shape.retract("todo:1", None).unwrap(), &env).await;
+    assert_eq!(rows(&run(&stack, &ask, &env).await), [[""; 0]]);
+}
+
+/// The concepts that spaces of tonk 0.9.5 held, as they are converted: each
+/// is written, read, changed and taken back by its fields' own names.
+#[dialog_common::test]
+async fn it_writes_a_field_of_any_relation() {
+    for (text, name, said, many) in [
+        (
+            HABIT,
+            "habit",
+            &[("name", "Read"), ("target", "10 pages")][..],
+            None,
+        ),
+        (
+            CHECKLIST,
+            "tonk-checklist",
+            &[
+                ("build", "ok"),
+                ("connect", "no"),
+                ("title", "Ship"),
+                ("verify", "later"),
+            ],
+            None,
+        ),
+        (NOTE, "note", &[("body", "Long"), ("title", "Short")], None),
+        (
+            COLUMN,
+            "column-view",
+            &[("order", "a"), ("width", "4"), ("tile", "tile:1")],
+            Some("tile"),
+        ),
+        (PROFILE, "roster-device/profile", &[("name", "Work")], None),
+        (
+            MEMBER,
+            "tonk/member",
+            &[
+                ("member", "did:key:z6Mk"),
+                ("role", "role:owner"),
+                ("name", "Ann"),
+            ],
+            None,
+        ),
+    ] {
+        let (stack, env) = fresh().await;
+        run(&stack, text, &env).await;
+        let shape = find(&claims(text), &rules(&stack, &env).await, name);
+        let shape = shape.unwrap().unwrap();
+        let mut fields: Vec<&str> = shape.fields.iter().map(|field| &*field.name).collect();
+        let mut names: Vec<&str> = said.iter().map(|(name, _)| *name).collect();
+        fields.sort();
+        names.sort();
+        assert_eq!(fields, names);
+        assert!(shape.fields.iter().all(|field| !field.optional), "{name}");
+        let of_many = shape.fields.iter().find(|field| field.many);
+        assert_eq!(of_many.map(|field| &*field.name), many);
+
+        let said = pairs(said);
+        let this = shape.mint(&said).unwrap();
+        run(&stack, &shape.assert(&this, &said).unwrap(), &env).await;
+        let found = run(&stack, &shape.query(Some(&this), &said).unwrap(), &env).await;
+        assert!(rows(&found).iter().all(|rows| rows.len() == 1), "{found:?}");
+        run(&stack, &shape.retract(&this, None).unwrap(), &env).await;
+        let found = run(&stack, &shape.query(None, &[]).unwrap(), &env).await;
+        assert!(rows(&found).iter().all(|rows| rows.is_empty()), "{found:?}");
+    }
+}
+
+const HABIT: &str = r#"(concept :habit/name :the bench.habit/name :as text)
+(concept :habit/target :the bench.habit/target :as text)
+(concept :space/habit :the xyz.tonk.space/habit :as {:name text :target text})
+(rule (deduce (?this :space/habit {:name ?name :target ?target}))
+  (?this :habit/name ?name :in _)
+  (?this :habit/target ?target :in _))"#;
+
+const CHECKLIST: &str = r#"(concept :checklist/build :the tonk.checklist/build :as text)
+(concept :checklist/connect :the tonk.checklist/connect :as text)
+(concept :checklist/title :the tonk.checklist/title :as text)
+(concept :checklist/verify :the tonk.checklist/verify :as text)
+(concept :checklist/tonk-checklist :the tonk.checklist/tonk-checklist :as {:build text :connect text :title text :verify text})
+(rule (deduce (?this :checklist/tonk-checklist {:build ?build :connect ?connect :title ?title :verify ?verify}))
+  (?this :checklist/build ?build :in _)
+  (?this :checklist/connect ?connect :in _)
+  (?this :checklist/title ?title :in _)
+  (?this :checklist/verify ?verify :in _))"#;
+
+const NOTE: &str = r#"(concept :note/body :the xyz.example.note/body :as text)
+(concept :note/title :the xyz.example.note/title :as text)
+(concept :example/note :the xyz.example/note :as {:body text :title text})
+(rule (deduce (?this :example/note {:body ?body :title ?title}))
+  (?this :note/body ?body :in _)
+  (?this :note/title ?title :in _))"#;
+
+/// Two of the claims have names of other concepts, and a tile must be there.
+const COLUMN: &str = r#"(concept :column/order :the xyz.tonk.column/order :as text)
+(concept :column/tile :the xyz.tonk.column/tile :as entity)
+(concept :tonk-column/width :the xyz.tonk.column/width :as natural)
+(concept :column/column-view :the xyz.tonk.column/column-view :as {:order text :width natural})
+(rule (deduce (?this :column/column-view {:order ?order :width ?width}))
+  (?this :column/order ?order :in _)
+  (?this :tonk-column/width ?width :in _)
+  (?this :column/tile _ :in _))"#;
+
+const PROFILE: &str = r#"(concept :roster/name :the xyz.tonk.roster/name :as text)
+(concept :roster-device/profile :the xyz.tonk.roster.device/profile :as {:name text})
+(rule (deduce (?this :roster-device/profile {:name ?name}))
+  (?this :roster/name ?name :in _))"#;
+
+const MEMBER: &str = r#"(concept :membership/member :the xyz.tonk.membership/member :as entity)
+(concept :membership/role :the xyz.tonk.membership/role :as entity)
+(concept :membership/name :the xyz.tonk.membership/name :as text)
+(concept :tonk/member :the xyz.tonk/member :as {:member entity :role entity :name text})
+(rule (deduce (?this :tonk/member {:member ?member :role ?role :name ?name}))
+  (?this :membership/member ?member)
+  (?this :membership/role ?role)
+  (?this :membership/name ?name))"#;
+
+/// A field with no fact need not be there, the greatest of many is one that
+/// others stand beside, and a fact of the session is none a verb writes.
+#[dialog_common::test]
+async fn it_reads_how_a_field_is_kept() {
+    let (stack, env) = fresh().await;
+    let text = r#"(concept :score/best :the app.score/best :as natural)
+(concept :score/note :the app.score/note :as text)
+(concept :score/by :the app.score/by :as text)
+(concept :score/seen :the app.score/seen :as text)
+(concept :app/thing :the app.list/thing :as {:best natural :note (option text) :seen text})
+(rule (deduce (?this :app/thing {:best ?best :note (option ?note) :seen ?seen}))
+  (?this :score/best* (max ?best) :in _)
+  (?this :score/note (option ?note) :in _)
+  (?this :score/seen ?seen :in :session))"#;
+    run(&stack, text, &env).await;
+    let shape = find(&claims(text), &rules(&stack, &env).await, "thing");
+    let shape = shape.unwrap().unwrap();
+    let written = shape.assert("a:1", &pairs(&[("best", "3"), ("note", "x")]));
+    assert_eq!(
+        written.unwrap(),
+        "(assert (a:1 :score/best* 3 :score/note \"x\"))\n"
+    );
+    let refused = shape.assert("a:1", &pairs(&[("seen", "x")]));
+    assert!(
+        matches!(&refused, Err(ShapeError::Concluded { field, .. }) if field == "seen"),
+        "{refused:?}"
+    );
+    let stored = ["app.score/best", "app.score/by", "app.score/note"];
+    assert_eq!(shape.stored(), BTreeSet::from(stored.map(String::from)));
+    // It is beside the others and in no record.
+    assert!(shape.field("by").unwrap().many);
 }
 
 #[dialog_common::test]
@@ -271,17 +452,17 @@ fn it_asks_which_of_two_is_meant() {
     let text = ["home/todo", "work/todo"].map(|name| declare(name, None, &title).unwrap());
     let claims = claims(&text.concat());
     assert_eq!(
-        find(&claims, "todo"),
+        find(&claims, &[], "todo"),
         Err(ShapeError::Ambiguous {
             name: "todo".into(),
             fits: vec!["home/todo".into(), "work/todo".into()],
         })
     );
     assert_eq!(
-        find(&claims, "work/todo").unwrap().unwrap().name,
+        find(&claims, &[], "work/todo").unwrap().unwrap().name,
         "work/todo"
     );
-    assert_eq!(find(&claims, "nothing"), Ok(None));
+    assert_eq!(find(&claims, &[], "nothing"), Ok(None));
 }
 
 #[dialog_common::test]

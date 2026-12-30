@@ -291,6 +291,29 @@ mod when_serving_the_guide {
         Ok(())
     }
 
+    /// The guide's rename, sent to a space for the space itself, renames it.
+    #[dialog_common::test]
+    async fn it_renames_a_space_as_the_guide_says() -> anyhow::Result<()> {
+        let test = common::TestSite::new().await?;
+        let body = guide::topic("spaces").expect("the guide of spaces");
+        let (_, _, rename) = examples("spaces", body)
+            .into_iter()
+            .find(|(_, _, text)| text.contains("rename-repository!"))
+            .expect("an example that renames");
+        let space = test.site.repository.did().to_string();
+        test.eval_inline(&rename.replace("urn:example:authorized-space", &space))
+            .await?;
+        let named = test
+            .eval_inline(&format!("(select ({space} :repo/name ?name))"))
+            .await?;
+        assert!(
+            named.stdout.contains("\"New space name\""),
+            "{}",
+            named.stdout
+        );
+        Ok(())
+    }
+
     #[dialog_common::test]
     fn it_returns_each_topic_body() {
         assert!(

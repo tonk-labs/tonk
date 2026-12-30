@@ -41,19 +41,20 @@ Read the stored names and match the authorized space DID.
 (select (:memory claim-one {:the :xyz.tonk.repo/name :of ?repo :is ?name}))
 ```
 
-The worker command takes the space and the new name. It updates the
-space and its label in the account directory. It refuses another space
-when called from a content branch. The older rule with `:subject` changed
-the space alone. This example has been checked as notation and has not
-yet been run against the worker.
+Send the space's own command. Every space has the declaration already, and
+giving it again as it is changes nothing. The command changes the name that is
+kept in the space, and not the label in the account directory.
 
 <!-- tested-example: rename-space -->
 ```clj
-(concept :tonk/rename-repository :the xyz.tonk/rename-repository :as {:name text :space entity})
+(concept :tonk/rename-repository :the xyz.tonk/rename-repository :as {:space entity :name text})
 (:tonk/rename-repository! {:space urn:example:authorized-space :name "New space name"})
 ```
 
+In the browser the profile has a command of the same name that takes the space
+as `:space` and changes the label as well. From the command line that one is
+accepted and renames nothing, because no worker is there to answer it.
+
 Use this only with permission to rename the space. Replace the example entity
-with the exact space DID. Read the space name again and check the picker
-after its catalog refreshes. A successful content write alone cannot prove
-the directory changed. If the reply was lost, query before taking any action.
+with the exact space DID, and read the space name again. If the reply was lost,
+query before taking any action.

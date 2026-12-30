@@ -109,4 +109,46 @@ mod tests {
         }
         assert!(count > 100, "{count} documents");
     }
+
+    /// The library as the application serves it: each source is one file,
+    /// with the text it has here, so a device that fetches it and one that
+    /// has it in its binary install the same library. A first visit then
+    /// makes one request for what a profile starts from.
+    ///
+    /// The script runs where the application is built; what it writes is
+    /// what a browser reads.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[dialog_common::test]
+    async fn it_is_served_with_each_source_in_one_file() -> anyhow::Result<()> {
+        let served = std::env::temp_dir().join(format!("tonk-library-{}", std::process::id()));
+        for (path, bytes) in FILES {
+            let file = served.join(path);
+            std::fs::create_dir_all(file.parent().unwrap())?;
+            std::fs::write(file, bytes)?;
+        }
+        let script = include_str!("../../tonk-ui/scripts/whole-library.sh");
+        let mut command = std::process::Command::new("sh");
+        let ran = command
+            .args(["-c", script, "whole-library.sh"])
+            .arg(&served);
+        assert!(ran.status()?.success());
+
+        for (path, _) in FILES.iter().filter(|(path, _)| path.ends_with(".clj")) {
+            let files = match *path {
+                "core.clj" => SPACE,
+                "profile.clj" => PROFILE,
+                part if [SPACE, PROFILE].concat().contains(&part) => {
+                    assert!(!served.join(part).exists(), "{part} is served twice");
+                    continue;
+                }
+                path => &[path],
+            };
+            let files: Vec<_> = files.iter().filter_map(|file| document(file)).collect();
+            let whole = include(&files.join("\n"), &root(), &Bundled).await;
+            let written = std::fs::read_to_string(served.join(path))?;
+            assert!(written == whole.unwrap().text, "{path}");
+        }
+        std::fs::remove_dir_all(served)?;
+        Ok(())
+    }
 }

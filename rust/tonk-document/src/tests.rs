@@ -447,20 +447,24 @@ async fn library(files: &[&str]) -> String {
     included.await.unwrap().text
 }
 
+/// The documents a space can install beside the ones it starts from, and one
+/// of the languages.
+pub(crate) const COMPONENTS: [&str; 8] = [
+    "code-editor.clj",
+    "language/python.clj",
+    "meta.clj",
+    "notebook.clj",
+    "prose-editor.clj",
+    "table.clj",
+    "tree-inspector.clj",
+    "version-control.clj",
+];
+
 /// Each component a space can install reads after the space's own library,
 /// which is what it relies on.
 #[dialog_common::test]
 async fn it_reads_each_component_of_the_library() {
-    for component in [
-        "code-editor.clj",
-        "language/python.clj",
-        "meta.clj",
-        "notebook.clj",
-        "prose-editor.clj",
-        "table.clj",
-        "tree-inspector.clj",
-        "version-control.clj",
-    ] {
+    for component in COMPONENTS {
         let text = library(&[tonk_library::SPACE, &[component]].concat()).await;
         let (env, peer) = test_session_with_peer().await;
         let repo = test_repo(&env, &peer).await;

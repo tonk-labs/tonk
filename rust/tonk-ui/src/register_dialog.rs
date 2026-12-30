@@ -1345,7 +1345,7 @@ const ANSWER_SUBJECT: &str = "state:email-status";
 /// to.
 ///
 /// Raw attribute URIs rather than a concept name, so a profile seeded
-/// from an older `profile.yaml` cannot break the read.
+/// from an older library cannot break the read.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub(crate) fn answer_query_body() -> String {
     serde_json::json!({
