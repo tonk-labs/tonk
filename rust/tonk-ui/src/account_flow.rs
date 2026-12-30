@@ -1464,12 +1464,11 @@ pub(crate) mod tests {
         let branch = active_branch(&sender).await?;
         let id = "f2".repeat(32);
         let request = "request:browser-email-send";
-        let field = |name: &str, kind: &str| serde_json::json!({"the":format!("xyz.tonk.send-email-invitation/{name}"),"as":kind,"cardinality":"one"});
-        let dispatched = post_json(&sender, &format!("/api/repository/profile:tonk/branch/{branch}/transact"), serde_json::json!({"claims":[{"op":"assert","application":{
-            "predicate":{"kind":"transient","concept":{"with":{
-                "id":field("id","Text"),"email":field("email","Text"),"space":field("space","Entity"),"account":field("account","Entity")
-            }}},"parameters":{"this":request,"id":id,"email":"email-recipient@example.com","space":subject,"account":root}
-        }}]})).await?;
+        let dispatched = post_json(&sender, &format!("/api/repository/profile:tonk/branch/{branch}/transact"), serde_json::json!({ "invoke": {
+            "command": ":tonk/send-email-invitation",
+            "record": { "id": id, "email": "email-recipient@example.com", "space": subject, "account": root },
+            "this": request,
+        } })).await?;
         successful_body("send email invitation", &dispatched);
         let rows = await_subscription(&sender, &format!("/api/repository/profile:tonk/branch/{branch}/query"), serde_json::json!({
             "predicate":{"with":{
@@ -4143,26 +4142,7 @@ pub(crate) mod tests {
     /// The `account/check-email` claim, in the shape the registration
     /// form dispatches it.
     fn check_email_claim_json(email: &str) -> serde_json::Value {
-        serde_json::json!({
-            "claims": [{
-                "op": "assert",
-                "application": {
-                    "predicate": {
-                        "kind": "transient",
-                        "concept": {
-                            "description": "Ask whether an address is registered.",
-                            "with": {
-                                "email": {
-                                    "the": "xyz.tonk.command.check-email/email",
-                                    "as": "Text"
-                                }
-                            }
-                        }
-                    },
-                    "parameters": { "email": email }
-                }
-            }]
-        })
+        tonk_schema::command::request(":tonk/check-email", serde_json::json!({ "email": email }))
     }
 
     /// Asking about an address answers on the overlay, and the answer
@@ -6423,7 +6403,7 @@ pub(crate) mod tests {
         // `name` alone: where a space syncs is the worker's to resolve
         // from the account's registration, and template seeding went
         // with the template libraries.
-        let claim = tonk_worker_api::create_space_claim_json(name);
+        let claim = tonk_schema::command::request(":space/create", serde_json::json!({ "name": name }));
         let dispatched = post_json(
             driver,
             &format!("/api/repository/profile:tonk/branch/{branch}/transact"),
@@ -7915,19 +7895,10 @@ pub(crate) mod tests {
         let result = post_json(
             driver,
             &format!("/api/repository/profile:tonk/branch/{branch}/transact"),
-            serde_json::json!({
-                "claims": [{"op":"assert","application":{
-                    "predicate":{"kind":"transient","concept":{
-                        "description":"Create an agent invitation for this space.",
-                        "with":{
-                            "time":{"the":"xyz.tonk.agent-handoff/time","as":"float:64"},
-                            "space":{"the":"xyz.tonk.agent-handoff/space","as":"Entity"},
-                            "fresh":{"the":"xyz.tonk.agent-handoff/fresh","as":"Text"}
-                        }
-                    }},
-                    "parameters":{"space":key,"time":now,"fresh":"new"}
-                }}]
-            }),
+            tonk_schema::command::request(
+                ":tonk/new-agent-invite",
+                serde_json::json!({ "space": key, "time": now }),
+            ),
         )
         .await?;
         successful_body("issue agent invitation", &result);
@@ -10916,27 +10887,13 @@ pub(crate) mod tests {
         let created = post_json(
             &creator,
             &format!("/api/repository/profile:tonk/branch/{branch}/transact"),
-            serde_json::json!({
-                "claims": [{
-                    "op": "assert",
-                    "application": {
-                        "predicate": {
-                            "kind": "transient",
-                            "concept": {
-                                "description": "A request to create a new space from the wizard form.",
-                                "with": {
-                                    "name":   { "the": "xyz.tonk.command.create-space/name", "as": "Text" },
-                                    "remote": { "the": "xyz.tonk.command.create-space/remote", "as": "Text" }
-                                }
-                            }
-                        },
-                        "parameters": {
-                            "name": "Custodied After Assertion",
-                            "remote": env.tonk_web.join("ucan/")?
-                        }
-                    }
-                }]
-            }),
+            tonk_schema::command::request(
+                ":space/create",
+                serde_json::json!({
+                    "name": "Custodied After Assertion",
+                    "remote": env.tonk_web.join("ucan/")?,
+                }),
+            ),
         )
         .await?;
         successful_body("create space command", &created);

@@ -175,7 +175,7 @@ impl dialog_capability::Provider<tonk_schema::command::EnrollCustomer>
         &self,
         command: tonk_schema::command::EnrollCustomer,
     ) -> tonk_schema::invocation::Outcome {
-        let email = (!command.email.0.trim().is_empty()).then(|| command.email.0.trim().to_owned());
+        let email = (!command.email.trim().is_empty()).then(|| command.email.trim().to_owned());
         // Enrollment must present custody material, and minting it
         // needs a passkey the worker cannot prompt for. So the page
         // is asked to mediate: it runs one assertion and posts the
@@ -1682,7 +1682,7 @@ mod tests {
         let env = crate::router::CommandEnv::new(state, crate::router::CommandOrigin::default());
         let command = tonk_schema::command::EnrollCustomer {
             this: "id:enroll".parse().unwrap(),
-            email: tonk_schema::domain::command::enroll::Email("".into()),
+            email: "".into(),
         };
         let outcome = dialog_capability::Provider::<tonk_schema::command::EnrollCustomer>::execute(
             &env, command,
@@ -1703,7 +1703,7 @@ mod tests {
         let env = crate::router::CommandEnv::new(state, crate::router::CommandOrigin::default());
         let command = tonk_schema::command::ResendActivation {
             this: "id:resend".parse().unwrap(),
-            at: tonk_schema::domain::command::resend::At(0),
+            at: 0,
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::ResendActivation>::execute(

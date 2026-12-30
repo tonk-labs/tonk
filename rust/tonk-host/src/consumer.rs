@@ -171,6 +171,38 @@ pub async fn evaluate(
     Ok(result)
 }
 
+/// Send `event`, `{nonce, after, fired}` of a drawn view, to the worker that
+/// keeps it, and give the status of the answer and the answer.
+pub async fn fire(consumer: &Element, event: &JsValue) -> Result<(u16, JsValue), ErrorDetail> {
+    let detail = Object::new();
+    Reflect::set(&detail, &"event".into(), event).ok();
+    let promise = dispatch_one_shot(consumer, events::FIRE, &detail)?;
+    let result = JsFuture::from(promise).await.map_err(|e| js_to_error(&e))?;
+    let field = |name: &str| Reflect::get(&result, &name.into()).unwrap_or(JsValue::UNDEFINED);
+    let status = field("status").as_f64().unwrap_or_default() as u16;
+    Ok((status, field("answer")))
+}
+
+/// Have `view`, `{model, view, entity, wire}`, drawn for `consumer`, retrying
+/// as [`subscribe_claimed`] does. Frames arrive via
+/// `consumer.draw(frame, { reconnect })`, and `error` and `notice` as for any
+/// subscription.
+pub async fn draw_claimed(consumer: &Element, view: &JsValue) -> Result<Subscription, ErrorDetail> {
+    claimed(consumer, || {
+        open(
+            consumer,
+            events::DRAW,
+            "view",
+            view,
+            None,
+            None,
+            None,
+            false,
+        )
+    })
+    .await
+}
+
 /// Dispatch `tonk-subscribe` on `consumer` with the given query
 /// body and optional tag. Returns a subscription handle. Frames
 /// arrive via `consumer.reset(conclusions, { tag })` /
@@ -218,6 +250,17 @@ pub async fn subscribe_claimed_with_route(
     branch: Option<&str>,
     profile: bool,
 ) -> Result<Subscription, ErrorDetail> {
+    claimed(consumer, || {
+        subscribe_with_route(consumer, query_body, tag, space, branch, profile)
+    })
+    .await
+}
+
+/// `subscribe`, tried until it is established or the element is gone.
+async fn claimed(
+    consumer: &Element,
+    subscribe: impl Fn() -> Result<Subscription, ErrorDetail>,
+) -> Result<Subscription, ErrorDetail> {
     let mut not_established = None;
     let mut was_connected = false;
     for attempt in 0..12u32 {
@@ -246,7 +289,7 @@ pub async fn subscribe_claimed_with_route(
             continue;
         }
         was_connected = true;
-        match subscribe_with_route(consumer, query_body, tag, space, branch, profile) {
+        match subscribe() {
             Ok(subscription) => return Ok(subscription),
             Err(error) if subscription_not_established(&error) => not_established = Some(error),
             Err(error) => return Err(error),
@@ -293,8 +336,33 @@ pub fn subscribe_with_route(
     branch: Option<&str>,
     profile: bool,
 ) -> Result<Subscription, ErrorDetail> {
+    let body = query_body;
+    open(
+        consumer,
+        events::SUBSCRIBE,
+        "query",
+        body,
+        tag,
+        space,
+        branch,
+        profile,
+    )
+}
+
+/// Dispatch `event`, which opens a stream, asking `body` as `asked`.
+#[allow(clippy::too_many_arguments)]
+fn open(
+    consumer: &Element,
+    event: &str,
+    asked: &str,
+    body: &JsValue,
+    tag: Option<&JsValue>,
+    space: Option<&str>,
+    branch: Option<&str>,
+    profile: bool,
+) -> Result<Subscription, ErrorDetail> {
     let detail = Object::new();
-    Reflect::set(&detail, &"query".into(), query_body).ok();
+    Reflect::set(&detail, &asked.into(), body).ok();
     if let Some(t) = tag {
         Reflect::set(&detail, &"tag".into(), t).ok();
     }
@@ -304,10 +372,10 @@ pub fn subscribe_with_route(
     init.set_bubbles(true);
     init.set_composed(true);
     init.set_cancelable(true);
-    let ev = CustomEvent::new_with_event_init_dict(events::SUBSCRIBE, &init).map_err(|e| {
+    let ev = CustomEvent::new_with_event_init_dict(event, &init).map_err(|e| {
         ErrorDetail::new(
             ErrorKind::Network,
-            format!("tonk-subscribe event construction: {e:?}"),
+            format!("{event} event construction: {e:?}"),
         )
     })?;
     let _ = consumer.dispatch_event(&ev);
@@ -315,7 +383,7 @@ pub fn subscribe_with_route(
         return Err(ErrorDetail::new(
             ErrorKind::Network,
             format!(
-                "tonk-subscribe: no host claimed the event ({})",
+                "{event}: no host claimed the event ({})",
                 dispatch_diagnostics(consumer)
             ),
         ));
@@ -326,7 +394,7 @@ pub fn subscribe_with_route(
         .ok_or_else(|| {
             ErrorDetail::new(
                 ErrorKind::Network,
-                "tonk-subscribe: host did not write detail.subscription",
+                format!("{event}: host did not write detail.subscription"),
             )
         })?;
     let cancel_fn = Reflect::get(&subscription_obj, &"cancel".into())

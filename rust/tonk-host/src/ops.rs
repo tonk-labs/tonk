@@ -42,7 +42,7 @@ use crate::host::HostState;
 use crate::http;
 use crate::registry::{Entry, EntryId};
 use crate::stream::Stream;
-use crate::url::{evaluate_url, query_url, subscribe_url, transact_url};
+use crate::url::{Carries, evaluate_url, fired_url, query_url, subscribe_url, transact_url};
 use std::rc::Weak;
 
 /// One installed listener — the closure is held so it stays
@@ -70,7 +70,14 @@ pub(crate) fn attach_all(
     }));
     listeners.push(install_listener(target, events::SUBSCRIBE, {
         let state = state.clone();
-        move |ev| handle_subscribe(&ev, &state)
+        move |ev| handle_subscribe(&ev, &state, Carries::Rows)
+    }));
+    listeners.push(install_listener(target, events::DRAW, {
+        let state = state.clone();
+        move |ev| handle_subscribe(&ev, &state, Carries::Drawing)
+    }));
+    listeners.push(install_listener(target, events::FIRE, {
+        move |ev| handle_fire(&ev)
     }));
     listeners.push(install_listener(target, events::UNSUBSCRIBE, {
         move |ev| handle_unsubscribe(&ev, &state)
@@ -540,14 +547,50 @@ fn handle_claim(ev: &CustomEvent) {
     let _ = Reflect::set(&detail, &JsValue::from_str("result"), &promise);
 }
 
-/// `tonk-subscribe` handler.
+/// `tonk-fire` handler: an event of a drawn view, `detail.event`, sent to
+/// the worker that keeps the view. `detail.result` is `{status, answer}`
+/// whatever the status, since a refusal says how far the page is to be.
+fn handle_fire(ev: &CustomEvent) {
+    claim_event(ev);
+    let Ok(detail) = ev.detail().dyn_into::<Object>() else {
+        return;
+    };
+    let (space, branch, profile) = match route_from(&detail, event_origin(ev).as_ref()) {
+        Ok(route) => route,
+        Err(error) => return install_rejected_promise(&detail, error),
+    };
+    let url = fired_url(space.as_deref(), branch.as_deref(), profile);
+    let event = Reflect::get(&detail, &"event".into())
+        .ok()
+        .and_then(|event| js_sys::JSON::stringify(&event).ok())
+        .and_then(|text| text.as_string());
+    let Some(event) = event else {
+        let error = ErrorDetail::new(ErrorKind::Parse, "tonk-fire: missing detail.event");
+        return install_rejected_promise(&detail, error);
+    };
+    let promise = future_to_promise(async move {
+        let (status, text) = http::post_answered(&url, &event)
+            .await
+            .map_err(|error| error_to_js(&error))?;
+        let result = Object::new();
+        // A body that is no JSON is the text of a refusal.
+        let answer = js_sys::JSON::parse(&text).unwrap_or_else(|_| text.into());
+        let _ = Reflect::set(&result, &"status".into(), &status.into());
+        let _ = Reflect::set(&result, &"answer".into(), &answer);
+        Ok(result.into())
+    });
+    let _ = Reflect::set(&detail, &"result".into(), &promise);
+}
+
+/// `tonk-subscribe` handler, and that of `tonk-draw`, which differs in
+/// what it asks (`detail.view`) and in what its stream carries.
 ///
 /// Resolves the route, inserts an entry in the registry, opens an
 /// upstream SSE, routes each frame to the consumer's
 /// `reset(conclusions, opts)` method (v1 SW emits only `reset`).
 /// Writes `{ cancel }` into `detail.subscription` for caller-side
 /// teardown.
-fn handle_subscribe(ev: &CustomEvent, state: &Rc<RefCell<HostState>>) {
+fn handle_subscribe(ev: &CustomEvent, state: &Rc<RefCell<HostState>>, carries: Carries) {
     claim_event(ev);
     let detail = match ev.detail().dyn_into::<Object>() {
         Ok(o) => o,
@@ -595,9 +638,13 @@ fn handle_subscribe(ev: &CustomEvent, state: &Rc<RefCell<HostState>>) {
         .ok()
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0) as u32;
-    let url = subscribe_url(space.as_deref(), branch.as_deref(), profile, depth);
+    let url = subscribe_url(carries, space.as_deref(), branch.as_deref(), profile, depth);
 
-    let query_val = match Reflect::get(&detail, &JsValue::from_str("query")) {
+    let asked = match carries {
+        Carries::Rows => "query",
+        Carries::Drawing => "view",
+    };
+    let query_val = match Reflect::get(&detail, &JsValue::from_str(asked)) {
         Ok(v) if !v.is_undefined() && !v.is_null() => v,
         _ => return,
     };
@@ -612,6 +659,7 @@ fn handle_subscribe(ev: &CustomEvent, state: &Rc<RefCell<HostState>>) {
             consumer: consumer.clone(),
             space: space.clone(),
             branch: branch.clone(),
+            carries,
             query: query_val.clone(),
             tag: tag_js.clone(),
             depth,
@@ -621,7 +669,7 @@ fn handle_subscribe(ev: &CustomEvent, state: &Rc<RefCell<HostState>>) {
         })
     };
 
-    attach(state, entry_id, 0, url, query_ipld, false);
+    attach(state, entry_id, 0, carries, url, query_ipld, false);
 
     install_subscription_handle(&detail, state.clone(), entry_id);
 }
@@ -700,11 +748,17 @@ async fn refresh_entry(state: &Rc<RefCell<HostState>>, entry_id: crate::registry
     // Snapshot what we need under one borrow.
     let snapshot = {
         let s = state.borrow();
-        s.registry
-            .get(entry_id)
-            .map(|e| (e.consumer.clone(), e.query.clone(), e.tag.clone(), e.depth))
+        s.registry.get(entry_id).map(|e| {
+            (
+                e.consumer.clone(),
+                e.carries,
+                e.query.clone(),
+                e.tag.clone(),
+                e.depth,
+            )
+        })
     };
-    let Some((consumer, query, tag, depth)) = snapshot else {
+    let Some((consumer, carries, query, tag, depth)) = snapshot else {
         return;
     };
     if !consumer.is_connected() {
@@ -742,7 +796,7 @@ async fn refresh_entry(state: &Rc<RefCell<HostState>>, entry_id: crate::registry
     }
     // Abort the existing upstream and clear its handle so the
     // refresh's new subscription is the only live one.
-    let url = subscribe_url(space.as_deref(), branch.as_deref(), profile, depth);
+    let url = subscribe_url(carries, space.as_deref(), branch.as_deref(), profile, depth);
     let attempt = {
         let mut s = state.borrow_mut();
         let Some(e) = s.registry.entries_mut().get_mut(&entry_id) else {
@@ -767,7 +821,7 @@ async fn refresh_entry(state: &Rc<RefCell<HostState>>, entry_id: crate::registry
         Ok(v) => v,
         Err(_) => return,
     };
-    attach(state, entry_id, attempt, url, body_ipld, true);
+    attach(state, entry_id, attempt, carries, url, body_ipld, true);
 }
 
 /// Put `entry_id`'s open `attempt` on the stream for `url` and `body`:
@@ -777,11 +831,14 @@ fn attach(
     state: &Rc<RefCell<HostState>>,
     entry_id: EntryId,
     attempt: u64,
+    carries: Carries,
     url: String,
     body: Ipld,
     reconnect: bool,
 ) {
     let key = match serde_ipld_dagjson::to_vec(&body) {
+        // The worker keeps one drawing for one page, so no two share one.
+        Ok(_) if carries == Carries::Drawing => format!("{url}\n{entry_id:?}"),
         Ok(bytes) => format!("{url}\n{}", String::from_utf8_lossy(&bytes)),
         Err(e) => {
             let error = ErrorDetail::new(ErrorKind::Parse, format!("body dag-json: {e}"));
@@ -812,6 +869,9 @@ fn attach(
         }
         None => {
             let stream = Stream::open(entry_id, attempt, reconnect);
+            if carries == Carries::Drawing {
+                stream.keep_to_one();
+            }
             state.borrow_mut().streams.insert(key.clone(), &stream);
             spawn_local(open_stream(
                 state.clone(),
@@ -939,9 +999,9 @@ fn deliver_to(
         s.registry
             .get(entry_id)
             .filter(|entry| entry.attempt == attempt)
-            .map(|entry| (entry.consumer.clone(), entry.tag.clone()))
+            .map(|entry| (entry.consumer.clone(), entry.tag.clone(), entry.carries))
     };
-    let Some((consumer, tag)) = target else {
+    let Some((consumer, tag, carries)) = target else {
         return false;
     };
     if handle_control_frame(state, entry_id, frame, &consumer, tag.as_ref()) {
@@ -957,6 +1017,9 @@ fn deliver_to(
     // `Reflect::get` cannot see. Parsed per consumer, so none shares
     // another's rows.
     match js_sys::JSON::parse(frame) {
+        Ok(frame_js) if carries == Carries::Drawing => {
+            invoke_method_marked(&consumer, "draw", &frame_js, tag.as_ref(), reconnect);
+        }
         Ok(frame_js) => deliver_frame(&consumer, &frame_js, tag.as_ref(), reconnect),
         Err(e) => invoke_method(
             &consumer,
@@ -1165,7 +1228,7 @@ mod tests {
 
             let calls = Array::new();
             let mut closures = Vec::new();
-            for method in ["reset", "update", "error"] {
+            for method in ["reset", "update", "draw", "error"] {
                 let calls_for_method = calls.clone();
                 let method_name = method.to_owned();
                 let closure = Closure::wrap(Box::new(move |payload: JsValue, opts: JsValue| {
@@ -1345,6 +1408,7 @@ mod tests {
             consumer: consumer.element.clone(),
             space: Some("old-space".into()),
             branch: Some("main".into()),
+            carries: Carries::Rows,
             query: Object::new().into(),
             tag: Some("entity".into()),
             depth: 0,
@@ -1686,6 +1750,7 @@ mod tests {
             consumer: consumer.element.clone(),
             space: Some("space".into()),
             branch: Some("main".into()),
+            carries: Carries::Rows,
             query: Object::new().into(),
             tag: Some(tag.into()),
             depth: 0,
@@ -1702,6 +1767,40 @@ mod tests {
 
     const URL: &str = "/api/repository/space/branch/main/query";
 
+    /// The worker keeps a drawing per page, so two consumers of one view have
+    /// a stream each, and what it says comes to `draw` as it was said.
+    #[dialog_common::test]
+    async fn it_opens_a_stream_of_its_own_for_every_drawing() {
+        let fetch = PendingFetch::new();
+        let state = Rc::new(RefCell::new(HostState::new()));
+        let (first, first_id) = subscribed(&state, "view");
+        let (second, second_id) = subscribed(&state, "view");
+        for id in [first_id, second_id] {
+            if let Some(entry) = state.borrow_mut().registry.entries_mut().get_mut(&id) {
+                entry.carries = Carries::Drawing;
+            }
+            let url = subscribe_url(Carries::Drawing, Some("space"), Some("main"), false, 0);
+            assert_eq!(url, "/api/repository/space/branch/main/view?level=0");
+            attach(&state, id, 0, Carries::Drawing, url, query("note"), false);
+        }
+        wait_ms(5).await;
+        assert_eq!(fetch.pending(), 2);
+        fetch.call("open", 0, &JsValue::UNDEFINED);
+        wait_ms(0).await;
+        fetch.call("frame", 0, &r#"{"nonce":"1","from":0,"ops":[]}"#.into());
+        until(|| first.len() == 1).await;
+        assert_eq!(second.len(), 0);
+        let call = first.call(0);
+        assert_eq!(method_of(&call), "draw");
+        let payload: Object = payload_of(&call).dyn_into().unwrap();
+        assert_eq!(field(&payload, "nonce").as_string().as_deref(), Some("1"));
+        for id in [first_id, second_id] {
+            state.borrow_mut().registry.remove(id);
+        }
+        first.element.remove();
+        second.element.remove();
+    }
+
     /// Two consumers asking the same question ride one upstream, and each
     /// gets every frame with its own tag.
     #[dialog_common::test]
@@ -1710,8 +1809,24 @@ mod tests {
         let state = Rc::new(RefCell::new(HostState::new()));
         let (first, first_id) = subscribed(&state, "model");
         let (second, second_id) = subscribed(&state, "model");
-        attach(&state, first_id, 0, URL.into(), query("note"), false);
-        attach(&state, second_id, 0, URL.into(), query("note"), false);
+        attach(
+            &state,
+            first_id,
+            0,
+            Carries::Rows,
+            URL.into(),
+            query("note"),
+            false,
+        );
+        attach(
+            &state,
+            second_id,
+            0,
+            Carries::Rows,
+            URL.into(),
+            query("note"),
+            false,
+        );
         wait_ms(5).await;
         let opened = fetch.pending();
         fetch.call("open", 0, &JsValue::UNDEFINED);
@@ -1754,7 +1869,15 @@ mod tests {
         let fetch = PendingFetch::new();
         let state = Rc::new(RefCell::new(HostState::new()));
         let (early, early_id) = subscribed(&state, "view");
-        attach(&state, early_id, 0, URL.into(), query("note"), false);
+        attach(
+            &state,
+            early_id,
+            0,
+            Carries::Rows,
+            URL.into(),
+            query("note"),
+            false,
+        );
         until(|| fetch.pending() == 1).await;
         fetch.call("open", 0, &JsValue::UNDEFINED);
         wait_ms(0).await;
@@ -1775,7 +1898,15 @@ mod tests {
         );
         until(|| early.len() == 3).await;
         let (late, late_id) = subscribed(&state, "view");
-        attach(&state, late_id, 0, URL.into(), query("note"), false);
+        attach(
+            &state,
+            late_id,
+            0,
+            Carries::Rows,
+            URL.into(),
+            query("note"),
+            false,
+        );
         let before_replay = late.len();
         until(|| late.len() == 2).await;
         fetch.call(
@@ -1817,8 +1948,24 @@ mod tests {
         let state = Rc::new(RefCell::new(HostState::new()));
         let (first, first_id) = subscribed(&state, "name");
         let (second, second_id) = subscribed(&state, "name");
-        attach(&state, first_id, 0, URL.into(), query("note"), false);
-        attach(&state, second_id, 0, URL.into(), query("note"), false);
+        attach(
+            &state,
+            first_id,
+            0,
+            Carries::Rows,
+            URL.into(),
+            query("note"),
+            false,
+        );
+        attach(
+            &state,
+            second_id,
+            0,
+            Carries::Rows,
+            URL.into(),
+            query("note"),
+            false,
+        );
         until(|| fetch.pending() == 1).await;
         fetch.call("open", 0, &JsValue::UNDEFINED);
         wait_ms(0).await;
@@ -1851,12 +1998,29 @@ mod tests {
         let (a, a_id) = subscribed(&state, "entity");
         let (b, b_id) = subscribed(&state, "entity");
         let (c, c_id) = subscribed(&state, "entity");
-        attach(&state, a_id, 0, URL.into(), query("note"), false);
-        attach(&state, b_id, 0, URL.into(), query("task"), false);
+        attach(
+            &state,
+            a_id,
+            0,
+            Carries::Rows,
+            URL.into(),
+            query("note"),
+            false,
+        );
+        attach(
+            &state,
+            b_id,
+            0,
+            Carries::Rows,
+            URL.into(),
+            query("task"),
+            false,
+        );
         attach(
             &state,
             c_id,
             0,
+            Carries::Rows,
             format!("{URL}?depth=1"),
             query("note"),
             false,
@@ -1886,8 +2050,24 @@ mod tests {
                 .set_attribute("with", "main@space")
                 .unwrap();
         }
-        attach(&state, first_id, 0, URL.into(), query("note"), false);
-        attach(&state, second_id, 0, URL.into(), query("note"), false);
+        attach(
+            &state,
+            first_id,
+            0,
+            Carries::Rows,
+            URL.into(),
+            query("note"),
+            false,
+        );
+        attach(
+            &state,
+            second_id,
+            0,
+            Carries::Rows,
+            URL.into(),
+            query("note"),
+            false,
+        );
         until(|| fetch.pending() == 1).await;
         fetch.call("reject", 0, &JsValue::UNDEFINED);
         until(|| first.len() == 1 && second.len() == 1).await;

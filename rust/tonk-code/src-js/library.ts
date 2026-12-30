@@ -1,5 +1,5 @@
 // The core of the library's `<code-editor>`
-// (rust/tonk-core/assets/library/code-editor.yaml).
+// (rust/tonk-core/assets/library/code-editor.clj).
 //
 // `<code-editor>` is branch data, so it has no URL to import chunks
 // from: `scripts/build.mjs` builds this module into one expression, the

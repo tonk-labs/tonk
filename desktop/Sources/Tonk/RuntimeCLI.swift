@@ -17,13 +17,10 @@ extension RuntimeModel {
         link: field('xyz.tonk.agent-handoff/link', 'Text'),
         mode: {...field('xyz.tonk.agent-handoff/mode', 'Text'), optional: true}
       }}, terms: {this: subject, status: variable('status'), link: variable('link'), mode: variable('mode')}};
-      await api(path + '/transact', {claims: [{op: 'assert', application: {
-        predicate: {kind: 'transient', concept: {with: {
-          time: field('xyz.tonk.agent-handoff/time', 'Float'),
-          fresh: field('xyz.tonk.agent-handoff/fresh', 'Text'),
-          space: field('xyz.tonk.agent-handoff/space', 'Entity')
-        }}}, parameters: {time: Date.now(), fresh: 'new', space: subject}
-      }}]});
+      await api(path + '/transact', {invoke: {
+        command: ':tonk/new-agent-invite', record: {space: subject, time: Date.now()},
+        this: 'urn:uuid:' + crypto.randomUUID()
+      }});
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 30000);
       let reader;

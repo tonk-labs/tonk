@@ -85,12 +85,12 @@ async fn record(
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::SiteSelect> for CommandEnv {
     async fn execute(&self, command: tonk_schema::command::SiteSelect) -> Outcome {
-        let site = command.site.0;
+        let site = command.site;
         if !site.to_string().starts_with("site:") {
             log!("site/select: not a site: {site}");
             return Err(Failure::new(format!("{site} is not a site")));
         }
-        let text: String = command.text.0.trim().chars().take(LIMIT).collect();
+        let text: String = command.text.trim().chars().take(LIMIT).collect();
         let tonk = self.state().read().await;
         let origin = self.origin();
         if origin.repo.is_empty() {
@@ -116,7 +116,6 @@ impl dialog_capability::Provider<tonk_schema::command::SiteSelect> for CommandEn
 mod tests {
     use crate::router::command::tests::native::test_state;
     use crate::router::{CommandEnv, CommandOrigin};
-    use tonk_schema::domain::command::current::site_select::{Site, Text, Time};
 
     /// A selection reported against an entity that is not a site is refused
     /// with an outcome saying so, and nothing is recorded on the profile
@@ -134,9 +133,9 @@ mod tests {
         );
         let command = tonk_schema::command::SiteSelect {
             this: "id:select".parse().unwrap(),
-            site: Site("id:not-a-site".parse().unwrap()),
-            text: Text("hello".into()),
-            time: Time(0.0),
+            site: "id:not-a-site".parse().unwrap(),
+            text: "hello".into(),
+            time: 0.0,
         };
         let outcome =
             dialog_capability::Provider::<tonk_schema::command::SiteSelect>::execute(&env, command)

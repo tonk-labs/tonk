@@ -27,15 +27,14 @@
 //! and answers dialog with no rows of its own.
 //!
 //! The stack provider for a command is built per branch
-//! ([`Scope`]): one provider per registration, answering every concept
-//! the command decodes from (a migrated command's current and legacy
-//! shapes, `Provider::also`). Its handler captures the state and the
+//! ([`Scope`]): one provider per registration, answering the relation the
+//! command is sent on. Its handler captures the state and the
 //! branch the stack is of, reads the tick the command landed in from
 //! the command itself ([`Tick`]: the asking client, `control:
 //! tonk.session/client client:<id>`, which the committing route stamps
 //! beside the commands and dialog hands each command as
-//! `Command::tick`), decodes the command exactly as before ([`Decode`],
-//! [`Migrated`]) and runs `Provider::execute`. A command sent for a
+//! `Command::tick`), reads the command from its record ([`Sent`]) and runs
+//! `Provider::execute`. A command sent for a
 //! branch that has no stack yet (an absent repository, a branch nobody
 //! has made) goes through the profile's stack with its origin in the
 //! tick's rows ([`relay_commands`]).
@@ -48,14 +47,15 @@ use std::sync::Arc;
 use dialog_capability::{Command, Provider};
 use dialog_common::{ConditionalSend, ConditionalSync};
 use dialog_corpus::{Cardinality, Changes, Entity, Fact, Update as _, Value};
-use dialog_query::ConceptDescriptor;
+use dialog_query::{AttributeDescriptor, ConceptDescriptor};
 use dialog_repository::{
     CommitError, Effect, EffectReport, Failure, Provider as CommandProvider, Stack,
 };
 use tonk_common::log;
+use tonk_schema::command::{ExpelMember, FromAgents, Sent, commands};
 
 use super::AppState;
-use crate::reactor::{Decode, Migrated, control, stamp};
+use crate::reactor::{control, stamp};
 
 /// The environment commands run against — a cheap handle (clone of
 /// [`AppState`]) that implements
@@ -413,13 +413,6 @@ pub struct Scope {
     pub branch: String,
 }
 
-/// A command's decode, from the rows of its entity.
-#[cfg(not(target_arch = "wasm32"))]
-type Decoder<C> = Arc<dyn Fn(&[Fact]) -> Option<C> + Send + Sync>;
-/// A command's decode, from the rows of its entity.
-#[cfg(target_arch = "wasm32")]
-type Decoder<C> = Arc<dyn Fn(&[Fact]) -> Option<C>>;
-
 /// What a provider answers dialog with, boxed so every registration's
 /// run has one type.
 #[cfg(not(target_arch = "wasm32"))]
@@ -438,26 +431,22 @@ type Run = Box<dyn FnOnce(CommandEnv) -> Answer + Send>;
 #[cfg(target_arch = "wasm32")]
 type Run = Box<dyn FnOnce(CommandEnv) -> Answer>;
 
-/// Decodes a landed command as one registration's command, or answers
-/// `None` when its rows are not that command.
+/// Reads a landed command as one registration's command, or says why it is
+/// none.
 #[cfg(not(target_arch = "wasm32"))]
-type Decoding = Arc<dyn Fn(&dialog_repository::Command) -> Option<Run> + Send + Sync>;
-/// Decodes a landed command as one registration's command, or answers
-/// `None` when its rows are not that command.
+type Decoding = Arc<dyn Fn(&dialog_repository::Command) -> Result<Run, String> + Send + Sync>;
+/// Reads a landed command as one registration's command, or says why it is
+/// none.
 #[cfg(target_arch = "wasm32")]
-type Decoding = Arc<dyn Fn(&dialog_repository::Command) -> Option<Run>>;
+type Decoding = Arc<dyn Fn(&dialog_repository::Command) -> Result<Run, String>>;
 
-/// One command the worker provides: the concepts its rows decode from,
-/// the surface it runs on, and how a landed command decodes as it. Its
-/// stack provider claims a landed command whose rows satisfy one of
-/// its concepts, every required field having a row
-/// ([`dialog_repository::Provider::claims`]): one provider per
-/// registration, answering each of its concepts (`Provider::also`), so
-/// a migrated command's current and legacy shapes are one provider,
-/// both decoding to the current shape.
+/// One command the worker provides: the relation its record is sent on, the
+/// surface it runs on, and how a landed command is read as it.
 pub struct Registration {
     surface: Surface,
-    concepts: Vec<&'static ConceptDescriptor>,
+    relation: &'static str,
+    /// Whether an agent's needs the person's yes.
+    asks: bool,
     decode: Decoding,
 }
 
@@ -467,22 +456,17 @@ impl Registration {
         self.surface
     }
 
-    /// The concepts whose commands this registration's providers claim.
-    pub fn concepts(&self) -> &[&'static ConceptDescriptor] {
-        &self.concepts
+    /// The relation its record is sent on.
+    pub fn relation(&self) -> &'static str {
+        self.relation
     }
 
-    /// Whether this registration's stack provider claims the command
-    /// whose rows are `rows`: whether they satisfy one of its concepts,
-    /// every required field of it having a row of its attribute and of
-    /// its value type. The rule is dialog's
-    /// ([`dialog_repository::Provider::claims`]), asked of a provider
-    /// over the same concepts.
+    /// Whether this registration's stack provider claims the command whose
+    /// rows are `rows`, as dialog has it
+    /// ([`dialog_repository::Provider::claims`]).
     pub fn claims(&self, rows: &[Fact]) -> bool {
-        provider_over(&self.concepts, |_| async {
-            Ok::<Changes, Failure>(Changes::new())
-        })
-        .is_some_and(|provider| provider.claims(rows))
+        let nothing = |_| async { Ok::<Changes, Failure>(Changes::new()) };
+        CommandProvider::new(&record_on(self.relation), nothing).claims(rows)
     }
 
     /// Whether the command may run from `origin`.
@@ -491,32 +475,20 @@ impl Registration {
     }
 }
 
-/// A stack provider answering the commands of every one of `concepts`
-/// with `handler`: dialog's one provider over the first, also answering
-/// the rest ([`dialog_repository::Provider::also`]). `None` for no
-/// concept.
-fn provider_over<F, Fut>(
-    concepts: &[&'static ConceptDescriptor],
-    handler: F,
-) -> Option<CommandProvider>
-where
-    F: Fn(dialog_repository::Command) -> Fut + ConditionalSend + ConditionalSync + 'static,
-    Fut: std::future::Future<Output = Result<Changes, Failure>> + ConditionalSend + 'static,
-{
-    let (first, rest) = concepts.split_first()?;
-    Some(
-        rest.iter()
-            .fold(CommandProvider::new(first, handler), |provider, concept| {
-                provider.also(concept)
-            }),
-    )
+/// The concept of whatever is sent on `relation`: a provider claims all of it,
+/// so that a record which isn't the command's is answered with what is wrong
+/// with it rather than with nobody's having taken it.
+fn record_on(relation: &str) -> ConceptDescriptor {
+    let relation = relation.parse().expect("a command's relation parses");
+    let record = AttributeDescriptor::new(relation, "", Cardinality::Many, None);
+    ConceptDescriptor::try_from([("record", record)]).expect("one field makes a concept")
 }
 
-/// The refusal of a command `name` from `env`'s origin, whose surface
+/// The refusal of the command on `relation` from `env`'s origin, whose surface
 /// it is not of.
-fn refusal(name: &Entity, env: &CommandEnv) -> Failure {
+fn refusal(relation: &str, env: &CommandEnv) -> Failure {
     Failure::new(format!(
-        "{name} is no command of {}",
+        "{relation} is no command of {}",
         if env.from_profile() {
             "the profile".to_owned()
         } else {
@@ -525,32 +497,55 @@ fn refusal(name: &Entity, env: &CommandEnv) -> Failure {
     ))
 }
 
-/// Run `command`, which the provider of the registration named `name`
-/// claimed: from the origin its tick names, refused when the surface
-/// does not admit it from there, else decoded as the registration's
-/// command through `decode` and run against the env of that origin.
-///
-/// Dialog runs every provider whose concept the command's rows satisfy,
-/// in registration order, so a command whose rows satisfy two
-/// registrations' concepts runs both, as the worker's registry ran
-/// every command that decoded before the commands were a stack's
-/// providers.
+/// Run `command`, sent on `relation`: from the origin its tick names, refused
+/// when the surface does not admit it from there, else read through `decode`
+/// and run against the env of that origin. A command a hosted agent asks for
+/// runs where the person `confirmed` it, once.
 async fn dispatch(
     scope: Scope,
     surface: Surface,
-    name: Entity,
+    relation: &'static str,
+    confirmed: Option<Confirmed>,
     decode: Decoding,
     command: dialog_repository::Command,
 ) -> Result<Changes, Failure> {
     let origin = CommandOrigin::of_tick(&scope, Tick::of_rows(command.tick()));
     let env = CommandEnv::new(scope.state.clone(), origin).with_task(Task::of(&command, &scope));
     if !surface.admits(env.origin()) {
-        return Err(refusal(&name, &env));
+        return Err(refusal(relation, &env));
     }
-    let Some(run) = decode(&command) else {
-        return Err(Failure::new(format!("the rows do not decode as {name}")));
-    };
-    run(env).await
+    if confirmed.is_some_and(|confirmed| !confirmed.take(relation, command.entity())) {
+        return Err(Failure::new(
+            "the person says yes to this command first, and wasn't asked: a rule sent it, not the \
+             document they saw",
+        ));
+    }
+    decode(&command).map_err(Failure::new)?(env).await
+}
+
+/// On a request, that the person said yes to the document it carries, and with
+/// it to the commands the document sends. Only the hosted writer puts it there.
+#[derive(Debug, Clone, Copy)]
+pub struct SaidYes;
+
+/// The commands the person said yes to that have not run yet, each by its
+/// relation and entity. A document names them before it commits; a command a
+/// rule derives is on no such list, however it came to be.
+#[derive(Clone, Default)]
+struct Confirmed(Arc<std::sync::Mutex<Vec<(String, Entity)>>>);
+
+impl Confirmed {
+    fn put(&self, this: &Entity, relation: &str) {
+        let mut confirmed = self.0.lock().expect("no holder of this lock panics");
+        confirmed.push((relation.to_string(), this.clone()));
+    }
+
+    fn take(&self, relation: &str, this: &Entity) -> bool {
+        let mut confirmed = self.0.lock().expect("no holder of this lock panics");
+        let held = confirmed.len();
+        confirmed.retain(|(known, of)| known != relation || of != this);
+        confirmed.len() < held
+    }
 }
 
 /// The worker's command vocabulary: every command it provides, each with
@@ -559,6 +554,8 @@ async fn dispatch(
 #[derive(Default)]
 pub struct CommandProviders {
     registrations: Arc<Vec<Registration>>,
+    /// Of a hosted agent's vocabulary: what the person said yes to.
+    confirmed: Option<Confirmed>,
 }
 
 impl CommandProviders {
@@ -568,122 +565,96 @@ impl CommandProviders {
         Self::default()
     }
 
-    /// Register the command type `C`, run on `surface`. Lighter than
-    /// passing a handler: the behaviour is the
-    /// [`Provider<C>`](dialog_capability::Provider) impl on
-    /// [`CommandEnv`], so registration is just the type. The
-    /// `CommandEnv: Provider<C>` bound means a command can only be
-    /// registered if the env has the capability to run it. Chainable.
+    /// An empty vocabulary for the documents of a hosted agent: a command that
+    /// [asks](FromAgents::Asks) runs only once the person said yes to it.
+    pub fn for_agents() -> Self {
+        Self {
+            confirmed: Some(Confirmed::default()),
+            ..Self::default()
+        }
+    }
+
+    /// Whether a document may not send `this` on the relation `sent`: a hosted
+    /// agent's, of a command the person says yes to first and hasn't. With
+    /// `yes`, theirs is noted, so that the command runs.
+    pub fn withholds(&self, this: &Entity, sent: &str, yes: bool) -> bool {
+        let Some(confirmed) = &self.confirmed else {
+            return false;
+        };
+        let mut asking = commands().into_iter();
+        if !asking.any(|entry| entry.agents == FromAgents::Asks && entry.relation == sent) {
+            return false;
+        }
+        if yes {
+            confirmed.put(this, sent);
+        }
+        !yes
+    }
+
+    /// Register the command type `C`, run on `surface`. The behaviour is the
+    /// [`Provider<C>`](dialog_capability::Provider) impl on [`CommandEnv`],
+    /// so registration is just the type, and a command can only be registered
+    /// if the env has the capability to run it. Chainable.
     pub fn command<C>(self, surface: Surface) -> Self
     where
-        C: Decode
+        C: Sent
             + Command<Input = C, Output = tonk_schema::invocation::Outcome>
             + ConditionalSend
             + ConditionalSync
             + 'static,
         CommandEnv: Provider<C>,
     {
-        let decode: Decoder<C> = Arc::new(|rows| {
-            crate::reactor::facts_entity(rows).and_then(|this| C::decode(this, rows))
-        });
-        self.register(surface, C::concepts(), decode)
+        self.push::<C, _>(surface, |command, rows| {
+            let entity = rows.entity().clone();
+            let followed = tonk_schema::invocation::followed(rows.rows());
+            // The command is owned: the provider's `execute` re-locks
+            // through the env, so nothing here holds a lock.
+            Box::new(move |env: CommandEnv| -> Answer {
+                Box::pin(async move { answer(&entity, followed, env.execute(command).await) })
+            })
+        })
     }
 
-    /// Register the command type `Current`, also accepting the
-    /// deprecated `Legacy` shape on its behalf and converting it. The
-    /// [`Self::command`] counterpart for a command whose shape changed;
-    /// see [`Migrated`]. Chainable.
-    pub fn migrated<Current, Legacy>(self, surface: Surface) -> Self
+    /// Register a command answered by `answer` itself, whose result is the
+    /// rows dialog writes as the answer, each in the layer it names. The other
+    /// commands answer with nothing and commit through the env; this is for a
+    /// command whose answer is the point (`intent-suggest`, answered in the
+    /// stack's `session:` layer). Chainable.
+    pub fn answering<C, F, Fut>(self, surface: Surface, answer: F) -> Self
     where
-        Current: Decode
-            + Command<Input = Current, Output = tonk_schema::invocation::Outcome>
-            + ConditionalSend
-            + ConditionalSync
-            + 'static,
-        Legacy: Decode + Into<Current> + ConditionalSend + ConditionalSync + 'static,
-        CommandEnv: Provider<Current>,
-    {
-        let migrated: Migrated<Current, Legacy> = Migrated::new();
-        let decode: Decoder<Current> = Arc::new(move |rows| migrated.decode(rows));
-        self.register(surface, Migrated::<Current, Legacy>::concepts(), decode)
-    }
-
-    /// Register a command answered by `answer` itself: a handler over
-    /// the [`CommandEnv`] of the command's tick and the landed command,
-    /// whose result is the rows dialog writes as the answer, each in the
-    /// layer it names. The typed commands answer with nothing and commit
-    /// through the env; this is for a command whose answer is the point
-    /// (`intent/suggest`, answered in the stack's `session:` layer).
-    /// Every command its concept claims is its. Chainable.
-    pub fn answering<F, Fut>(
-        self,
-        surface: Surface,
-        concept: &'static ConceptDescriptor,
-        answer: F,
-    ) -> Self
-    where
-        F: Fn(CommandEnv, dialog_repository::Command) -> Fut
-            + ConditionalSend
-            + ConditionalSync
-            + 'static,
+        C: Sent + ConditionalSend + ConditionalSync + 'static,
+        F: Fn(CommandEnv, C) -> Fut + Clone + ConditionalSend + ConditionalSync + 'static,
         Fut: std::future::Future<Output = Result<Changes, Failure>> + ConditionalSend + 'static,
     {
-        let answer = Arc::new(answer);
-        let decode: Decoding = Arc::new(move |command: &dialog_repository::Command| {
+        self.push::<C, _>(surface, move |command, _| {
             let answer = answer.clone();
-            let command = command.clone();
-            let run: Run = Box::new(move |env: CommandEnv| -> Answer {
-                Box::pin(async move { answer(env, command).await })
-            });
-            Some(run)
-        });
-        self.push(Registration {
-            surface,
-            concepts: vec![concept],
-            decode,
+            Box::new(move |env: CommandEnv| -> Answer { Box::pin(answer(env, command)) })
         })
     }
 
-    /// Register a command decoding through `decode`, claimed by
-    /// `concepts`, run by the [`Provider<C>`](dialog_capability::Provider)
-    /// impl on [`CommandEnv`].
-    fn register<C>(
-        self,
-        surface: Surface,
-        concepts: Vec<&'static ConceptDescriptor>,
-        decode: Decoder<C>,
-    ) -> Self
+    /// Register `C`, run as `run` has it, after every one registered so far.
+    fn push<C, F>(mut self, surface: Surface, run: F) -> Self
     where
-        C: Command<Input = C, Output = tonk_schema::invocation::Outcome>
-            + ConditionalSend
-            + ConditionalSync
-            + 'static,
-        CommandEnv: Provider<C>,
+        C: Sent,
+        F: Fn(C, &dialog_repository::Command) -> Run + ConditionalSend + ConditionalSync + 'static,
     {
         let decode: Decoding = Arc::new(move |command: &dialog_repository::Command| {
-            // Decode synchronously, then hand the owned command to the
-            // run: the provider's `execute` re-locks through the env, so
-            // nothing here holds a lock.
-            let decoded = decode(command.rows())?;
-            let entity = command.entity().clone();
-            let followed = tonk_schema::invocation::followed(command.rows());
-            let run: Run = Box::new(move |env: CommandEnv| -> Answer {
-                Box::pin(async move { answer(&entity, followed, env.execute(decoded).await) })
-            });
-            Some(run)
+            Ok(run(C::landed(command.rows())?, command))
         });
-        self.push(Registration {
-            surface,
-            concepts,
-            decode,
-        })
-    }
-
-    /// Add `registration`, after every one registered so far.
-    fn push(mut self, registration: Registration) -> Self {
+        let agents = C::entry().agents;
+        assert!(
+            self.confirmed.is_none() || agents != FromAgents::Never,
+            "an agent has no `{}`",
+            C::name()
+        );
         Arc::get_mut(&mut self.registrations)
             .expect("the vocabulary is built before it is provided")
-            .push(registration);
+            .push(Registration {
+                surface,
+                relation: C::RELATION,
+                asks: agents == FromAgents::Asks,
+                decode,
+            });
         self
     }
 
@@ -700,8 +671,7 @@ impl CommandProviders {
 
     /// Register every command's providers on `stack`, built for the
     /// branch at `repo` / `branch` over `state`: one stack provider per
-    /// registration, answering each of its concepts and running the
-    /// command as [`dispatch`] does. Done once per branch, through
+    /// registration, running the command as [`dispatch`] does. Done once per branch, through
     /// [`BranchState::provide_once`](crate::reactor::BranchState::provide_once).
     pub fn provide(
         &self,
@@ -716,27 +686,14 @@ impl CommandProviders {
             branch,
         };
         for registration in self.registrations.iter() {
-            let Some(first) = registration.concepts.first() else {
-                continue;
+            let (surface, relation) = (registration.surface, registration.relation);
+            let (decode, scope) = (registration.decode.clone(), scope.clone());
+            let confirmed = self.confirmed.clone().filter(|_| registration.asks);
+            let run = move |command| {
+                let (scope, decode, confirmed) = (scope.clone(), decode.clone(), confirmed.clone());
+                dispatch(scope, surface, relation, confirmed, decode, command)
             };
-            let name = first.this();
-            let surface = registration.surface;
-            let decode = registration.decode.clone();
-            let scope = scope.clone();
-            if let Some(provider) = provider_over(
-                &registration.concepts,
-                move |command: dialog_repository::Command| {
-                    dispatch(
-                        scope.clone(),
-                        surface,
-                        name.clone(),
-                        decode.clone(),
-                        command,
-                    )
-                },
-            ) {
-                stack.provide(provider)?;
-            }
+            stack.provide(CommandProvider::new(&record_on(relation), run))?;
         }
         Ok(())
     }
@@ -754,23 +711,6 @@ impl CommandProviders {
 /// `worker_origin`, the `navigate` client messaging), never on a
 /// registration.
 ///
-/// Three commands register through wrapper request types rather than
-/// their schema concept, because their transients carry facts outside
-/// the matched shape (a frozen descriptor can't grow a field, and a
-/// URL/DID deserializes as `Value::Entity`, which a `String` field
-/// can't decode): [`CreateSpaceRequest`] reads the optional `remote`,
-/// [`InviteRequest`] the optional target `space`, and
-/// [`EnableSyncRequest`] its `space`/`remote`/`share` trio. Each
-/// hand-implements [`Decode`](crate::reactor::Decode) to combine the
-/// migrated concept decode with those raw-fact reads.
-///
-/// [`EnableSyncRequest`] is deliberately its own command
-/// ([`tonk_schema::command::EnableSync`]), not a second registration on
-/// `space/enable-sync`: that trigger attribute belongs to `CreateSpace`,
-/// whose provider always mints a fresh identity first, so anything
-/// registered against it would attach the remote to a brand-new space
-/// rather than the existing one the FAB names.
-///
 /// A space branch runs only what is genuinely its own: loading a site
 /// ([`Load`](tonk_schema::command::Load), whose target IS the origin),
 /// renaming itself
@@ -783,14 +723,10 @@ impl CommandProviders {
 /// likewise the origin space, and installing a library component
 /// ([`InstallComponent`](tonk_schema::command::InstallComponent)) into
 /// the origin space, which the profile has none of.
-///
-/// [`CreateSpaceRequest`]: super::repository::CreateSpaceRequest
-/// [`InviteRequest`]: super::repository::InviteRequest
-/// [`EnableSyncRequest`]: super::repository::EnableSyncRequest
 pub fn command_providers() -> CommandProviders {
     use Surface::{Both, Profile, Space};
     CommandProviders::new()
-        .command::<super::repository::CreateSpaceRequest>(Profile)
+        .command::<tonk_schema::command::CreateSpace>(Profile)
         // A space may request an invite FOR ITSELF: the space view's
         // blank-canvas share (and the seeded `tonk:invite` descriptor)
         // dispatches on the space's own branch, and the refusal flow
@@ -798,9 +734,10 @@ pub fn command_providers() -> CommandProviders {
         // overlay. `may_target_space` keeps it self-scoped — a space
         // cannot mint for another space. Profile-side is still the
         // destination once that surface moves.
-        .command::<super::repository::InviteRequest>(Both)
-        .command::<super::repository::AgentHandoffRequest>(Both)
-        .command::<super::repository::EnableSyncRequest>(Profile)
+        .command::<tonk_schema::command::Invite>(Both)
+        .command::<tonk_schema::command::AgentHandoff>(Both)
+        .command::<tonk_schema::command::NewAgentInvite>(Both)
+        .command::<tonk_schema::command::EnableSync>(Profile)
         .command::<tonk_schema::command::Load>(Both)
         .command::<tonk_schema::command::PromoteMember>(Profile)
         .command::<tonk_schema::command::PublishSpace>(Profile)
@@ -814,25 +751,22 @@ pub fn command_providers() -> CommandProviders {
         .command::<tonk_schema::command::PersonalInvite>(Profile)
         .command::<tonk_schema::command::SendEmailInvitation>(Profile)
         .command::<tonk_schema::command::ClaimEmailInvitation>(Profile)
-        .command::<super::ceremony::AuthorizeDeviceRequest>(Profile)
-        // Signing in through another deployment is new, so neither half
-        // has a legacy shape to migrate.
+        .command::<tonk_schema::command::AuthorizeDevice>(Profile)
         .command::<tonk_schema::command::SignInVia>(Profile)
         .command::<tonk_schema::command::FinishSignInVia>(Profile)
         .command::<tonk_schema::command::AddRecoveryPhrase>(Profile)
-        .migrated::<tonk_schema::command::AddPasskey, tonk_schema::command::legacy::AddPasskey>(Profile)
-        .migrated::<tonk_schema::command::ExpelMember, tonk_schema::command::legacy::ExpelMember>(Both)
-        .migrated::<tonk_schema::command::RemoveSpace, tonk_schema::command::legacy::RemoveSpace>(Profile)
-        .migrated::<tonk_schema::command::Join, tonk_schema::command::legacy::Join>(Profile)
-        .migrated::<tonk_schema::command::CheckEmail, tonk_schema::command::legacy::CheckEmail>(Profile)
-        .migrated::<tonk_schema::command::RegisterAccount, tonk_schema::command::legacy::RegisterAccount>(Profile)
-        .migrated::<tonk_schema::command::PauseSync, tonk_schema::command::legacy::PauseSync>(Profile)
-        .migrated::<tonk_schema::command::ProfileRename, tonk_schema::command::legacy::ProfileRename>(Profile)
-        .migrated::<tonk_schema::command::RenameRepository, tonk_schema::command::legacy::RenameRepository>(Both)
+        .command::<tonk_schema::command::AddPasskey>(Profile)
+        .command::<tonk_schema::command::ExpelMember>(Both)
+        .command::<tonk_schema::command::RemoveSpace>(Profile)
+        .command::<tonk_schema::command::Join>(Profile)
+        .command::<tonk_schema::command::CheckEmail>(Profile)
+        .command::<tonk_schema::command::RegisterAccount>(Profile)
+        .command::<tonk_schema::command::PauseSync>(Profile)
+        .command::<tonk_schema::command::ProfileRename>(Profile)
+        .command::<tonk_schema::command::RenameRepository>(Both)
         // Replication and update checks are the Hub's to ask for: it is
         // the surface that lists spaces this device may not hold, and
         // `ForgetInvite` clears a row that lives on this branch anyway.
-        // Switching profiles is new, so it has no legacy shape to migrate.
         .command::<tonk_schema::command::AddProfile>(Profile)
         .command::<tonk_schema::command::SwitchProfile>(Profile)
         .command::<tonk_schema::command::SignOut>(Profile)
@@ -855,7 +789,7 @@ pub fn command_providers() -> CommandProviders {
         .command::<tonk_schema::command::Interpret>(Both)
         // What the line could mean: answered in the stack's own layer, on
         // each branch the page asks (the space's and the profile's).
-        .answering(Both, super::suggest::concept(), super::suggest::respond)
+        .answering::<tonk_schema::command::Suggest, _, _>(Both, super::suggest::respond)
         .command::<tonk_schema::command::ReplicateSpace>(Profile)
         .command::<tonk_schema::command::ForgetInvite>(Profile)
         // A space may ask whether ITS OWN seed is behind: the check
@@ -879,12 +813,12 @@ pub fn command_providers() -> CommandProviders {
 /// its own tool. Sharing, joining, leaving and creating a space are the
 /// hosted writer's own paths, not commands.
 pub fn agent_command_providers() -> CommandProviders {
-    CommandProviders::new()
-        .migrated::<tonk_schema::command::RenameRepository, tonk_schema::command::legacy::RenameRepository>(Surface::Both)
+    CommandProviders::for_agents()
+        .command::<tonk_schema::command::RenameRepository>(Surface::Both)
         // The revocation is minted under the agent's own chain, so it
         // succeeds only for a member the agent's delegation admitted; the
         // access service refuses any other.
-        .migrated::<tonk_schema::command::ExpelMember, tonk_schema::command::legacy::ExpelMember>(Surface::Both)
+        .command::<tonk_schema::command::ExpelMember>(Surface::Both)
         // Installing a shipped library component writes its schema and
         // views into the space and nothing beyond it: a write like any
         // other `tonk_evaluate` does.
@@ -1085,42 +1019,6 @@ async fn invoke_on(
     Ok(report.effect())
 }
 
-/// The trigger attributes of the key commands: those that change who may
-/// use a space or what it is called (`tonk/invite`, `member/expel`,
-/// `tonk/rename-repository`), in their current and legacy shapes. A write
-/// that dispatches a claim of any of them runs a key command, however the
-/// document spelled it.
-pub fn key_command_attributes() -> Vec<String> {
-    use crate::reactor::{Decode as _, Migrated};
-    use tonk_schema::command::{ExpelMember, RenameRepository, legacy};
-    let mut attributes = super::repository::InviteRequest::trigger_attributes();
-    attributes.extend(
-        Migrated::<ExpelMember, legacy::ExpelMember>::new()
-            .trigger_attributes()
-            .iter()
-            .cloned(),
-    );
-    attributes.extend(
-        Migrated::<RenameRepository, legacy::RenameRepository>::new()
-            .trigger_attributes()
-            .iter()
-            .cloned(),
-    );
-    // A space renames itself through `core.yaml`'s rule over the space's
-    // own `tonk/rename-repository`, whose attributes are not the
-    // handler's.
-    attributes.extend(
-        [
-            "xyz.tonk.rename-repository/subject",
-            "xyz.tonk.rename-repository/name",
-        ]
-        .map(str::to_owned),
-    );
-    attributes.sort();
-    attributes.dedup();
-    attributes
-}
-
 /// Invoke `commands` as the branch at `origin` would land them — through
 /// its stack when it has one, the client stamped on the tick, or relayed through the profile's when it has none — and
 /// perform their effect: what a route does in two steps, for a test or
@@ -1141,787 +1039,403 @@ pub(crate) async fn invoke_commands(state: &AppState, origin: CommandOrigin, com
 
 #[cfg(test)]
 pub(crate) mod tests {
-    #![allow(missing_docs)]
-
-    use super::*;
-    use dialog_corpus::Statement;
-    use dialog_query::{Attribute, Concept, Entity, the};
+    use dialog_repository::holdings::{FETCH, PROBE};
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Mutex;
 
-    // A test command whose provider RECORDS each invocation's tag and
-    // the client it ran for, so a test can observe whether (and with
-    // what) `execute` ran. The provider does no IO.
-    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
-    #[domain("xyz.tonk.command")]
-    pub struct PingTag(pub String);
+    use dialog_notation::phase::Claim;
+    use dialog_notation::phase::claim::Type;
+    use dialog_notation::{Syntax, parse};
+    use serde_json::{Value as Json, json};
+    use tonk_schema::command::{Declared, ProfileRename, sent};
+    use tonk_worker_api::Invocation;
 
-    #[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-    pub struct Ping {
-        pub this: Entity,
-        pub tag: PingTag,
+    use super::*;
+
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_service_worker);
+
+    /// The rows that send `command`, as a page asks for it.
+    pub(crate) fn sends(command: &str, record: Json) -> Changes {
+        let Json::Object(record) = record else {
+            panic!("a record")
+        };
+        sent(&Invocation {
+            command: command.into(),
+            record,
+            this: "cmd:1".into(),
+            followed_at: None,
+        })
+        .unwrap()
     }
 
-    impl dialog_capability::Command for Ping {
-        type Input = Self;
-        type Output = tonk_schema::invocation::Outcome;
-    }
+    /// The names `:profile/rename` was sent with to [`listening`], and the
+    /// client each came from.
+    static HEARD: Mutex<Vec<(String, Option<String>)>> = Mutex::new(Vec::new());
 
-    /// What `Ping`'s provider was handed, in invocation order: the tag
-    /// and the client the env carried. The tests `drain` it; serialized
-    /// within the single-threaded test run.
-    static PING_LOG: Mutex<Vec<(String, Option<String>)>> = Mutex::new(Vec::new());
-
-    /// The tests that read `Ping`'s log drain it, so they take turns: one
-    /// running beside another would read, or take, its entries.
-    pub(crate) async fn ping_turn() -> tokio::sync::MutexGuard<'static, ()> {
+    /// The tests that read what was heard take turns.
+    pub(crate) async fn turn() -> tokio::sync::MutexGuard<'static, ()> {
         static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        TURN.lock().await
+        let turn = TURN.lock().await;
+        heard();
+        turn
     }
 
-    /// Take and clear the recorded invocations. The provider writes it
-    /// on every target; the tests here and the transact route's native
-    /// test read it.
-    pub(crate) fn drain_ping_log() -> Vec<(String, Option<String>)> {
-        std::mem::take(&mut *PING_LOG.lock().unwrap())
+    /// Take what was heard.
+    pub(crate) fn heard() -> Vec<(String, Option<String>)> {
+        std::mem::take(&mut *HEARD.lock().unwrap())
     }
 
-    /// The tags of the recorded invocations alone.
-    pub(crate) fn drain_ping_tags() -> Vec<String> {
-        drain_ping_log().into_iter().map(|(tag, _)| tag).collect()
+    /// The one command `:profile/rename`, which is heard and does nothing.
+    pub(crate) fn listening(surface: Surface) -> CommandProviders {
+        let hear = |env: CommandEnv, command: ProfileRename| async move {
+            let client = env.client().map(|client| client.0.clone());
+            HEARD.lock().unwrap().push((command.name, client));
+            Ok(Changes::new())
+        };
+        CommandProviders::new().answering::<ProfileRename, _, _>(surface, hear)
     }
 
-    #[dialog_capability::provider]
-    impl dialog_capability::Provider<Ping> for CommandEnv {
-        async fn execute(&self, command: Ping) -> tonk_schema::invocation::Outcome {
-            PING_LOG
-                .lock()
-                .unwrap()
-                .push((command.tag.0, self.client().map(|client| client.0.clone())));
-            tonk_schema::invocation::Done::nothing()
+    /// What the whole library says of commands.
+    #[derive(Default)]
+    struct Library {
+        /// Each concept declared under a name, and where.
+        declares: Vec<(String, Claim)>,
+        /// Each command sent, by a rule, a view or a script, and where.
+        sends: BTreeMap<String, BTreeSet<&'static str>>,
+        /// The commands a rule is premised on.
+        reads: BTreeSet<String>,
+    }
+
+    impl Library {
+        fn read() -> Self {
+            let mut library = Self::default();
+            for (path, text) in tonk_library::files() {
+                for at in ["invoke(':", "invoke(\":"] {
+                    for call in text.split(at).skip(1) {
+                        let name = call.split(['\'', '"']).next().unwrap();
+                        library.sent(name, path);
+                    }
+                }
+                if !path.ends_with(".clj") {
+                    continue;
+                }
+                for form in parse(text).unwrap_or_else(|error| panic!("{path}: {error}")) {
+                    if let Ok(claim) = Claim::read(&form) {
+                        library.declares.push((path.to_string(), claim));
+                    }
+                    library.walk(&form, path, false);
+                }
+            }
+            library
         }
-    }
 
-    // A test command sharing `Ping`'s tag attribute, registered before
-    // it: dialog hands it every `Ping`, whose rows lack its mark.
-    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
-    #[domain("xyz.tonk.command")]
-    pub struct EchoMark(pub String);
-
-    #[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-    pub struct Echo {
-        pub this: Entity,
-        pub tag: PingTag,
-        pub mark: EchoMark,
-    }
-
-    impl dialog_capability::Command for Echo {
-        type Input = Self;
-        type Output = tonk_schema::invocation::Outcome;
-    }
-
-    #[dialog_capability::provider]
-    impl dialog_capability::Provider<Echo> for CommandEnv {
-        async fn execute(&self, command: Echo) -> tonk_schema::invocation::Outcome {
-            PING_LOG
-                .lock()
-                .unwrap()
-                .push((format!("echo:{}", command.tag.0), None));
-            tonk_schema::invocation::Done::nothing()
+        fn sent(&mut self, name: &str, path: &'static str) {
+            let sent = self.sends.entry(format!(":{name}"));
+            sent.or_default().insert(path);
         }
-    }
 
-    // A test command of its own for the evaluate route's test, logging
-    // apart from `Ping`, so tests running beside it do not take its
-    // entries.
-    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
-    #[domain("xyz.tonk.command")]
-    pub struct EvaluatedNote(pub String);
-
-    #[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-    pub struct Evaluated {
-        pub this: Entity,
-        pub note: EvaluatedNote,
-    }
-
-    impl dialog_capability::Command for Evaluated {
-        type Input = Self;
-        type Output = tonk_schema::invocation::Outcome;
-    }
-
-    /// What `Evaluated`'s provider was handed.
-    static EVALUATED_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-    #[dialog_capability::provider]
-    impl dialog_capability::Provider<Evaluated> for CommandEnv {
-        async fn execute(&self, command: Evaluated) -> tonk_schema::invocation::Outcome {
-            EVALUATED_LOG.lock().unwrap().push(command.note.0);
-            tonk_schema::invocation::Done::nothing()
-        }
-    }
-
-    fn ping_transient(of: &str, tag: &str) -> Changes {
-        let mut changes = Changes::new();
-        // `PingTag`'s attribute name snake-cases the struct name.
-        the!("xyz.tonk.command/ping-tag")
-            .of(of.parse::<Entity>().expect("entity URI"))
-            .is(tag.to_string())
-            .assert(&mut changes);
-        changes
-    }
-
-    /// The rows `changes` asserts, as a landed command's rows are.
-    fn rows_of(changes: &Changes) -> Vec<Fact> {
-        changes
-            .clone()
-            .into_instructions()
-            .into_iter()
-            .map(|instruction| match instruction {
-                dialog_corpus::Instruction::Assert(artifact, _)
-                | dialog_corpus::Instruction::AssertThrough(artifact, _)
-                | dialog_corpus::Instruction::Retract(artifact) => artifact,
-            })
-            .collect()
-    }
-
-    /// The registrations whose providers claim the command `changes`
-    /// asserts, and admit it from `origin`: what dialog runs every one
-    /// of.
-    fn claiming<'a>(
-        providers: &'a CommandProviders,
-        origin: &CommandOrigin,
-        changes: &Changes,
-    ) -> Vec<&'a Registration> {
-        let rows = rows_of(changes);
-        providers
-            .registrations()
-            .iter()
-            .filter(|registration| registration.claims(&rows) && registration.admits(origin))
-            .collect()
-    }
-
-    #[dialog_common::test]
-    fn it_registers_a_command_type_by_its_provider() {
-        // `command::<Ping>()` compiles only because `CommandEnv:
-        // Provider<Ping>` — the capability gate. The registered type
-        // claims its trigger.
-        let providers = command_providers().command::<Ping>(Surface::Both);
-        let changes = ping_transient("did:key:zPing", "hi");
-        assert_eq!(
-            claiming(&providers, &CommandOrigin::default(), &changes).len(),
-            1,
-            "the registered Ping command should claim its trigger"
-        );
-    }
-
-    /// Dialog runs every provider whose concept a command's rows satisfy
-    /// (every required field present), so a command of one concept also
-    /// runs the provider of any other registration's concept whose
-    /// required fields are among its own: as the worker's registry ran
-    /// every command that decoded. Such a pair is known, among the legacy
-    /// shapes: a legacy `RegisterAccount` carries the email that is all
-    /// a legacy `CheckEmail` requires, so both run, as they did in the
-    /// registry. A new pair fails this test, so it is added knowingly,
-    /// with a test of what both commands do with it. A concept is
-    /// registered once: dialog keeps one provider per concept.
-    #[dialog_common::test]
-    fn a_commands_rows_satisfy_no_other_commands_concept_unknowingly() {
-        use std::collections::{BTreeMap, BTreeSet};
-        let providers = command_providers();
-        let mut seen: BTreeSet<String> = Default::default();
-        // Each concept's required attributes, with its registration. A
-        // concept's entity is a hash, so a shape is named by what it
-        // requires.
-        let mut required: Vec<(usize, BTreeSet<String>)> = Vec::new();
-        for (index, registration) in providers.registrations().iter().enumerate() {
-            for concept in registration.concepts() {
-                let name = concept.this().to_string();
-                assert!(
-                    seen.insert(name.clone()),
-                    "{name} is registered twice; dialog keeps one provider per concept"
-                );
-                required.push((
-                    index,
-                    concept
-                        .with()
+        /// Note the commands in `form`, `premised` where a rule reads them.
+        fn walk(&mut self, form: &Syntax, path: &'static str, premised: bool) {
+            match form {
+                Syntax::Constant(Value::String(_)) => {}
+                Syntax::Constant(_) | Syntax::Reference(_) => {
+                    let name = form.to_string();
+                    let name = name
+                        .strip_prefix(':')
+                        .and_then(|name| name.strip_suffix('!'));
+                    match name.filter(|name| name.contains('/')) {
+                        Some(name) if premised => {
+                            self.reads.insert(format!(":{name}"));
+                        }
+                        Some(name) => self.sent(name, path),
+                        None => {}
+                    }
+                }
+                Syntax::Application(head, to) => {
+                    self.walk(head, path, premised);
+                    to.items
                         .iter()
-                        .filter(|(_, field)| !field.is_optional())
-                        .map(|(_, field)| field.the().to_string())
-                        .collect(),
+                        .for_each(|item| self.walk(item, path, premised));
+                    for (name, term) in &to.terms {
+                        self.walk(term, path, premised || name == "when");
+                    }
+                }
+                Syntax::Map(entries) => {
+                    for (name, value) in entries {
+                        self.walk(name, path, premised);
+                        self.walk(value, path, premised || name.to_string() == ":when");
+                    }
+                }
+                Syntax::Tuple(items) => {
+                    items
+                        .iter()
+                        .for_each(|item| self.walk(item, path, premised));
+                }
+                Syntax::Said(form, _) => self.walk(form, path, premised),
+                Syntax::Variable(_) | Syntax::Blank => {}
+            }
+        }
+    }
+
+    /// Every command the library sends has a handler, dialog's or the worker's,
+    /// or a rule that answers it, and every handler's command is declared as the
+    /// handler reads it. What a handler may go without, a document may leave out
+    /// or ask for: a space's own invitation names no space, the profile's does.
+    #[dialog_common::test]
+    fn every_command_of_the_library_is_answered() {
+        let library = Library::read();
+        assert!(library.sends.len() > 30, "{:?}", library.sends);
+        let providers = command_providers();
+        let handled = |relation: &str| {
+            let mut registrations = providers.registrations().iter();
+            registrations.any(|registration| registration.relation() == relation)
+        };
+        let listed: BTreeMap<_, _> = commands()
+            .into_iter()
+            .map(|entry| (entry.name(), entry))
+            .collect();
+
+        let mut wrong = Vec::new();
+        for (name, paths) in &library.sends {
+            let answered = listed
+                .get(name)
+                .is_some_and(|entry| handled(entry.relation));
+            let mut declared = library.declares.iter();
+            let dialogs = declared.any(|(_, claim)| {
+                format!(":{}", claim.name) == *name && [PROBE, FETCH].contains(&&*claim.the)
+            });
+            if !answered && !dialogs && !library.reads.contains(name) {
+                wrong.push(format!(
+                    "`{name}`, sent in {paths:?}, is answered by nothing"
                 ));
             }
         }
-        // A command of `a` satisfies `b` when `b` requires nothing `a`
-        // does not: then `b`'s provider runs it too.
-        let mut also_runs: BTreeMap<Vec<String>, BTreeSet<Vec<String>>> = Default::default();
-        for (i, of_a) in &required {
-            for (j, of_b) in &required {
-                if i != j && of_b.is_subset(of_a) {
-                    also_runs
-                        .entry(of_a.iter().cloned().collect())
-                        .or_default()
-                        .insert(of_b.iter().cloned().collect());
-                }
+        for (name, entry) in &listed {
+            if !handled(entry.relation) {
+                wrong.push(format!("`{name}` is on the list and has no handler"));
+            }
+            let mut declared = library.declares.iter();
+            if !declared.any(|(_, claim)| claim.the == entry.relation) {
+                wrong.push(format!("`{name}` has a handler and no declaration"));
             }
         }
-        let email = "dom.event.current-target.elements.email/value".to_owned();
-        assert_eq!(
-            also_runs,
-            [(
-                vec![
-                    "dom.event.current-target.dataset/register-account".to_owned(),
-                    email.clone()
-                ],
-                [vec![email]].into_iter().collect()
-            )]
-            .into_iter()
-            .collect(),
-            "a legacy register-account (its email and marker) is the only command whose rows satisfy another command's concept (a legacy check-email: the email alone)"
-        );
+        for (path, claim) in &library.declares {
+            let name = format!(":{}", claim.name);
+            let entry = commands()
+                .into_iter()
+                .find(|entry| entry.relation == claim.the);
+            let (Some(entry), Type::Record(members)) = (entry, &claim.value) else {
+                continue;
+            };
+            let said = |name: &str| members.iter().find(|(said, _)| *said == name);
+            let read = |Declared {
+                            name,
+                            kind,
+                            optional,
+                        }: &Declared| match said(name) {
+                Some((_, field)) => {
+                    let form = field.kind.form().to_string();
+                    form == kind.to_string() && (*optional || !field.optional)
+                }
+                None => *optional,
+            };
+            let known = |name: &str| entry.members.iter().any(|member| member.name == name);
+            let fits =
+                entry.members.iter().all(read) && members.iter().all(|(name, _)| known(name));
+            if name != entry.name() || !fits {
+                let read = &entry.members;
+                wrong.push(format!(
+                    "{path} has `{name}` hold {members:?}, its handler {read:?}"
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
-    /// The vocabulary split itself: every transient here is CLAIMED by
-    /// its command (each shape is admitted at least once on the
-    /// profile), so a zero on a space origin means the command is
-    /// refused there — not that the probe was malformed.
+    /// One relation has one handler: of two, dialog would run both.
+    #[dialog_common::test]
+    fn a_command_is_registered_once() {
+        for providers in [command_providers(), agent_command_providers()] {
+            let registered = providers.registrations().iter();
+            let relations: BTreeSet<_> = registered.map(Registration::relation).collect();
+            assert_eq!(relations.len(), providers.registrations().len());
+        }
+    }
+
+    /// What the profile alone may send is refused from a space, whose facts
+    /// anyone who writes there can put.
     #[dialog_common::test]
     fn a_space_origin_is_refused_the_profile_only_commands() {
         let providers = command_providers();
-        let profile = CommandOrigin::default();
         let space = CommandOrigin {
             repo: "did:key:zSomeSpace".to_string(),
             branch: "main".to_string(),
             client: None,
         };
-        let entity = |uri: &str| uri.parse::<Entity>().expect("entity URI");
-
-        // Profile-only shapes: lifecycle, joining, membership grants.
-        let mut create = Changes::new();
-        the!("xyz.tonk.command.create-space/name")
-            .of(entity("cmd:create"))
-            .is("Probe".to_string())
-            .assert(&mut create);
-
-        let mut remove = Changes::new();
-        the!("xyz.tonk.command.remove-space/subject")
-            .of(entity("cmd:remove"))
-            .is(entity("did:key:zVictimSpace"))
-            .assert(&mut remove);
-
-        let mut join = Changes::new();
-        the!("xyz.tonk.command.join/url")
-            .of(entity("cmd:join"))
-            .is("https://tonk.xyz/join#secret".to_string())
-            .assert(&mut join);
-
-        let mut promote = Changes::new();
-        the!("xyz.tonk.promote/member")
-            .of(entity("cmd:promote"))
-            .is(entity("did:key:zMember"))
-            .assert(&mut promote);
-        the!("xyz.tonk.promote/space")
-            .of(entity("cmd:promote"))
-            .is(entity("did:key:zSomeSpace"))
-            .assert(&mut promote);
-        the!("xyz.tonk.promote/chain")
-            .of(entity("cmd:promote"))
-            .is("z6chain".to_string())
-            .assert(&mut promote);
-
-        for (name, changes) in [
-            ("space/create", &create),
-            ("space/remove", &remove),
-            ("tonk/join", &join),
-            ("member/promote", &promote),
-        ] {
-            assert!(
-                !claiming(&providers, &profile, changes).is_empty(),
-                "`{name}` must be claimed on the profile — a zero here means the \
-                 probe shape no longer matches and this test proves nothing"
-            );
-            assert!(
-                claiming(&providers, &space, changes).is_empty(),
-                "`{name}` must be refused from a space branch"
-            );
-        }
-
-        // Space-side shapes: a space acting on itself. These stay
-        // dispatchable from the profile too — the FAB is routeless.
-        let mut load = Changes::new();
-        the!("xyz.tonk.site/path")
-            .of(entity("site:probe"))
-            .is("/".to_string())
-            .assert(&mut load);
-
-        let mut rename = Changes::new();
-        the!("xyz.tonk.command.rename-repository/name")
-            .of(entity("cmd:rename"))
-            .is("Renamed".to_string())
-            .assert(&mut rename);
-        the!("xyz.tonk.rename-repository/space")
-            .of(entity("cmd:rename"))
-            .is(entity("did:key:zSomeSpace"))
-            .assert(&mut rename);
-
-        let mut expel = Changes::new();
-        the!("xyz.tonk.command.expel-member/member")
-            .of(entity("cmd:expel"))
-            .is(entity("did:key:zMember"))
-            .assert(&mut expel);
-
-        for (name, changes) in [
-            ("tonk/load", &load),
-            ("tonk/rename-repository", &rename),
-            ("member/expel", &expel),
-        ] {
-            for (surface, origin) in [("profile", &profile), ("space", &space)] {
-                assert!(
-                    !claiming(&providers, origin, changes).is_empty(),
-                    "`{name}` must be dispatchable from the {surface}"
-                );
-            }
-        }
+        let registered = providers.registrations().iter();
+        let admitted: BTreeSet<_> = registered
+            .filter(|registration| registration.admits(&space))
+            .map(Registration::relation)
+            .collect();
+        let expected = [
+            "xyz.tonk.library/install",
+            "xyz.tonk.member/expel",
+            "xyz.tonk/agent-handoff",
+            "xyz.tonk/check-update",
+            "xyz.tonk/intent-interpret",
+            "xyz.tonk/intent-suggest",
+            "xyz.tonk/invite",
+            "xyz.tonk/load",
+            "xyz.tonk/new-agent-invite",
+            "xyz.tonk/rename-repository",
+            "xyz.tonk/site-select",
+        ];
+        assert_eq!(admitted, BTreeSet::from(expected));
+        let mut registered = providers.registrations().iter();
+        let install = registered.find(|known| known.relation() == "xyz.tonk.library/install");
+        assert!(!install.unwrap().admits(&CommandOrigin::default()));
     }
 
-    /// An agent's writes over MCP run the commands an MCP tool exposes and
-    /// nothing else: a command with no tool is claimed by no provider,
-    /// from a space or the profile, so writing or deriving it does
-    /// nothing. Each probe is claimed by the full vocabulary, so a zero
-    /// here is the agent's set refusing it, not a malformed probe.
+    /// The commands a hosted agent's documents run are the ones reviewed for
+    /// it, and those that ask are never run by a rule's word.
     #[dialog_common::test]
-    fn an_agent_runs_only_the_commands_its_tools_expose() {
-        let full = command_providers();
-        let agent = agent_command_providers();
-        let space = CommandOrigin {
-            repo: "did:key:zSomeSpace".to_string(),
-            branch: "main".to_string(),
-            client: None,
-        };
-        let entity = |uri: &str| uri.parse::<Entity>().expect("entity URI");
+    fn an_agent_runs_only_the_commands_reviewed_for_it() {
+        let registered = agent_command_providers();
+        let registered: BTreeSet<_> = registered
+            .registrations()
+            .iter()
+            .map(|registration| (registration.relation(), registration.asks))
+            .collect();
+        let expected = [
+            ("xyz.tonk.library/install", false),
+            ("xyz.tonk.member/expel", true),
+            ("xyz.tonk/rename-repository", true),
+        ];
+        assert_eq!(registered, BTreeSet::from(expected));
 
-        let mut rename = Changes::new();
-        the!("xyz.tonk.command.rename-repository/name")
-            .of(entity("cmd:rename"))
-            .is("Renamed".to_string())
-            .assert(&mut rename);
-        the!("xyz.tonk.rename-repository/space")
-            .of(entity("cmd:rename"))
-            .is(entity("did:key:zSomeSpace"))
-            .assert(&mut rename);
-        let mut expel = Changes::new();
-        the!("xyz.tonk.command.expel-member/member")
-            .of(entity("cmd:expel"))
-            .is(entity("did:key:zMember"))
-            .assert(&mut expel);
-        let mut install = Changes::new();
-        the!("xyz.tonk.command.install-component/component")
-            .of(entity("cmd:install"))
-            .is(entity("tonk:library/notebook"))
-            .assert(&mut install);
-        the!("xyz.tonk.command.install-component/time")
-            .of(entity("cmd:install"))
-            .is(1.0f64)
-            .assert(&mut install);
-        for (tool, changes) in [
-            ("tonk_rename_space", &rename),
-            ("tonk_remove_member", &expel),
-            ("library/install", &install),
-        ] {
-            assert!(
-                !claiming(&agent, &space, changes).is_empty(),
-                "{tool}'s command must run"
-            );
-        }
-
-        let mut load = Changes::new();
-        the!("xyz.tonk.site/path")
-            .of(entity("site:probe"))
-            .is("/".to_string())
-            .assert(&mut load);
-        assert!(
-            !claiming(&full, &space, &load).is_empty(),
-            "`tonk/load` must be claimed by the full vocabulary, or this proves nothing"
-        );
-        assert!(
-            claiming(&agent, &space, &load).is_empty(),
-            "`tonk/load` has no MCP tool, so an agent's write must not run it"
-        );
+        let providers = agent_command_providers();
+        let this: Entity = "cmd:1".parse().unwrap();
+        let held = commands().into_iter().map(|entry| entry.relation);
+        let held: BTreeSet<_> = held
+            .filter(|relation| providers.withholds(&this, relation, false))
+            .collect();
+        let asking = [
+            "xyz.tonk.member/expel",
+            "xyz.tonk/invite",
+            "xyz.tonk/rename-repository",
+        ];
+        assert_eq!(held, BTreeSet::from(asking));
     }
 
-    /// The providers' run itself, natively over real state: a command
-    /// invoked through the profile's stack reaches `Ping`'s provider
-    /// through dialog's effect, with what the env carried.
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[cfg(not(target_arch = "wasm32"))]
     mod run {
         use super::*;
         use crate::router::AppState;
 
-        /// A state whose vocabulary is `Ping` alone.
-        async fn state_with_ping() -> AppState {
+        async fn listening_state(surface: Surface) -> AppState {
             let state = native::test_state().await;
-            {
-                let mut tonk = state.write().await;
-                tonk.shared_mut().commands = CommandProviders::new().command::<Ping>(Surface::Both);
-            }
+            state.write().await.shared_mut().commands = listening(surface);
             state
         }
 
-        #[dialog_common::test]
-        async fn it_runs_the_provider_with_the_decoded_command() {
-            let _turn = ping_turn().await;
-            let _ = drain_ping_log();
-            let state = state_with_ping().await;
-            invoke_commands(
-                &state,
-                CommandOrigin::default(),
-                ping_transient("did:key:zPing", "hello"),
-            )
-            .await;
-            assert_eq!(
-                drain_ping_tags(),
-                vec!["hello".to_string()],
-                "the provider should run once with the decoded tag"
-            );
+        fn rename(name: &str) -> Changes {
+            sends(":profile/rename", json!({ "name": name }))
         }
 
-        /// A command reaches its provider with the client that invoked
-        /// it: the route stamps the client on the tick, a row of the
-        /// `channel:` entity beside the command, and the provider takes
-        /// it from the tick. This is the path a navigation command
-        /// (`tonk:home`) takes to post back to the tab that asked.
+        /// A command reaches its handler with what it holds, and with the
+        /// client that sent it alone: nothing is left of the last one's.
         #[dialog_common::test]
-        async fn a_command_reaches_its_provider_with_the_client_that_invoked_it() {
-            let _turn = ping_turn().await;
-            let _ = drain_ping_log();
-            let state = state_with_ping().await;
-            invoke_commands(
-                &state,
-                CommandOrigin {
-                    client: Some(crate::router::ClientId("tab-42".to_owned())),
-                    ..CommandOrigin::default()
-                },
-                ping_transient("did:key:zPing", "navigate"),
-            )
-            .await;
-            assert_eq!(
-                drain_ping_log(),
-                vec![("navigate".to_string(), Some("tab-42".to_string()))],
-                "the provider sees the client the command was invoked with"
-            );
-
-            // Without a client, the provider sees none: the row is the
-            // only channel, and nothing is left over from the last one.
-            invoke_commands(
-                &state,
-                CommandOrigin::default(),
-                ping_transient("did:key:zPing", "nobody"),
-            )
-            .await;
-            assert_eq!(drain_ping_log(), vec![("nobody".to_string(), None)],);
+        async fn a_command_reaches_its_handler_with_the_client_that_sent_it() {
+            let _turn = turn().await;
+            let state = listening_state(Surface::Both).await;
+            let tab = CommandOrigin {
+                client: Some(crate::router::ClientId("tab-42".to_owned())),
+                ..CommandOrigin::default()
+            };
+            invoke_commands(&state, tab, rename("Ada")).await;
+            invoke_commands(&state, CommandOrigin::default(), rename("Grace")).await;
+            let tab = Some("tab-42".to_string());
+            assert_eq!(heard(), [("Ada".into(), tab), ("Grace".into(), None)]);
         }
 
+        /// A record that isn't the command's is refused with what is wrong,
+        /// and what no handler knows runs none.
         #[dialog_common::test]
-        async fn it_runs_every_decoded_command_in_a_batch() {
-            let _turn = ping_turn().await;
-            let _ = drain_ping_log();
-            let state = state_with_ping().await;
-
-            // Two distinct Ping entities in one batch → two invocations.
-            let mut changes = ping_transient("did:key:zA", "alpha");
-            the!("xyz.tonk.command/ping-tag")
-                .of("did:key:zB".parse::<Entity>().unwrap())
-                .is("beta".to_string())
-                .assert(&mut changes);
-
+        async fn only_the_commands_own_record_runs_it() {
+            let _turn = turn().await;
+            let state = listening_state(Surface::Both).await;
+            let name = Value::String("name".into());
+            let record = dialog_corpus::Composite::map([(name, Value::Boolean(true))]).unwrap();
+            let mut changes = Changes::new();
+            changes.associate_in(
+                dialog_repository::channel_layer(),
+                "xyz.tonk.profile/rename".parse().unwrap(),
+                "cmd:1".parse().unwrap(),
+                Value::Composite(record),
+                Cardinality::Many,
+            );
             invoke_commands(&state, CommandOrigin::default(), changes).await;
-
-            let mut tags = drain_ping_tags();
-            tags.sort();
-            assert_eq!(
-                tags,
-                vec!["alpha".to_string(), "beta".to_string()],
-                "the effect runs each decoded command's provider"
-            );
+            let home = sends(":tonk/home", json!({ "time": 1.0 }));
+            invoke_commands(&state, CommandOrigin::default(), home).await;
+            assert_eq!(heard(), []);
         }
 
-        /// Every provider whose concept a command's rows satisfy runs.
-        /// A `Ping` (its tag alone) satisfies `Ping` and not `Echo`,
-        /// which requires its mark too, so `Ping`'s provider alone runs
-        /// it though `Echo`, registered first, shares the tag; an `Echo`
-        /// (tag and mark) satisfies both, so both run, in registration
-        /// order, as the worker's registry ran every command that
-        /// decoded.
         #[dialog_common::test]
-        async fn every_provider_whose_concept_the_rows_satisfy_runs() {
-            let _turn = ping_turn().await;
-            let _ = drain_ping_log();
-            let state = native::test_state().await;
-            {
-                let mut tonk = state.write().await;
-                tonk.shared_mut().commands = CommandProviders::new()
-                    .command::<Echo>(Surface::Both)
-                    .command::<Ping>(Surface::Both);
-            }
-            invoke_commands(
-                &state,
-                CommandOrigin::default(),
-                ping_transient("did:key:zPing", "plain"),
-            )
-            .await;
-            assert_eq!(
-                drain_ping_tags(),
-                vec!["plain".to_string()],
-                "a ping satisfies Ping alone: Echo requires its mark"
-            );
-
-            let mut echo = ping_transient("did:key:zEcho", "loud");
-            the!("xyz.tonk.command/echo-mark")
-                .of("did:key:zEcho".parse::<Entity>().unwrap())
-                .is("!".to_string())
-                .assert(&mut echo);
-            invoke_commands(&state, CommandOrigin::default(), echo).await;
-            assert_eq!(
-                drain_ping_tags(),
-                vec!["echo:loud".to_string(), "loud".to_string()],
-                "an echo satisfies Echo and Ping: both run, in registration order"
-            );
-        }
-
-        /// Perform `rows` as a command landed on the branch at `origin`,
-        /// the vocabulary registered on its stack first, and report what
-        /// the effect did.
-        async fn perform(state: &AppState, origin: &CommandOrigin, rows: Changes) -> EffectReport {
-            let operator = {
-                let tonk = state.read().await;
-                let session = stack_of(&tonk.reactor, origin)
-                    .acquire(&tonk.operator)
-                    .await
-                    .expect("the branch opens");
-                session
-                    .state
-                    .provide_once(|stack| {
-                        tonk.commands.provide(
-                            stack,
-                            state.clone(),
-                            origin.repo.clone(),
-                            origin.branch.clone(),
-                        )?;
-                        dialog_repository::holdings::provide(stack, tonk.operator.clone())
-                    })
-                    .expect("the vocabulary registers");
-                tonk.operator.clone()
+        async fn a_surface_refuses_a_command_from_the_wrong_origin() {
+            let _turn = turn().await;
+            let state = listening_state(Surface::Profile).await;
+            let space = CommandOrigin {
+                repo: "did:key:zSomeSpace".to_owned(),
+                branch: "main".to_owned(),
+                client: None,
             };
-            let effect = invoke_on(state, origin, rows)
-                .await
-                .expect("the command lands");
-            effect
-                .perform(&operator)
-                .await
-                .expect("the effect performs")
+            invoke_commands(&state, space, rename("Ada")).await;
+            assert_eq!(heard(), []);
         }
 
-        /// The one overlap the vocabulary keeps, deliberately. A legacy
-        /// `RegisterAccount` (the form's email and its marker) also
-        /// satisfies the legacy `CheckEmail` (the email alone), so both
-        /// providers run, as the worker's registry ran both: two answered
-        /// rows, and the lookup's `EmailStatus` row, the one the same
-        /// form produces on every keystroke. Nobody current posts the
-        /// legacy shapes (the register dialog posts the current ones,
-        /// whose attributes are disjoint, so a current `RegisterAccount`
-        /// satisfies its concept alone), and a shell from before the
-        /// migration cannot be given a marker, so the overlap stays
-        /// rather than leaving those shells' lookups unhandled.
+        /// A command a document sends is answered as one a page sends.
         #[dialog_common::test]
-        async fn a_legacy_register_account_runs_the_lookup_too() {
-            let state = native::test_state().await;
-            let origin = {
-                let mut tonk = state.write().await;
-                tonk.shared_mut().commands = command_providers();
-                CommandOrigin {
-                    repo: String::new(),
-                    branch: tonk.active_branch.clone(),
-                    client: None,
-                }
-            };
-            let address = "ada@example.com";
-            let entity = |uri: &str| uri.parse::<Entity>().expect("entity URI");
-
-            let legacy = entity("cmd:legacy-register");
-            let mut rows = Changes::new();
-            the!("dom.event.current-target.elements.email/value")
-                .of(legacy.clone())
-                .is(address.to_string())
-                .assert(&mut rows);
-            the!("dom.event.current-target.dataset/register-account")
-                .of(legacy.clone())
-                .is(entity("tonk:register-account"))
-                .assert(&mut rows);
-            let report = perform(&state, &origin, rows).await;
-            // Both run. With no access service and no page in a test, each
-            // says why it could not finish, rather than logging it: a run
-            // is a provider that answered or one that failed.
-            let ran = |report: &EffectReport| -> Vec<Entity> {
-                let mut ran: Vec<Entity> = report.answered().to_vec();
-                ran.extend(report.failed().iter().map(|(entity, _)| entity.clone()));
-                ran
-            };
-            assert_eq!(
-                ran(&report),
-                vec![legacy.clone(), legacy.clone()],
-                "the registration and the lookup both run for a legacy register-account"
-            );
-            assert!(
-                report
-                    .failed()
-                    .iter()
-                    .all(|(_, why)| !why.trim().is_empty()),
-                "a provider that could not finish says why: {:?}",
-                report.failed()
-            );
-            assert!(report.unhandled().is_empty(), "{:?}", report.unhandled());
-            let looked_up = {
-                let tonk = state.read().await;
-                let session = stack_of(&tonk.reactor, &origin)
-                    .acquire(&tonk.operator)
-                    .await
-                    .expect("the branch opens");
-                session
-                    .handle()
-                    .overlay()
-                    .export()
-                    .iter()
-                    .any(|(_, attribute, change)| {
-                        attribute.to_string() == "xyz.tonk.email-status/address"
-                            && matches!(
-                                change,
-                                dialog_corpus::Change::Assert(Value::String(text), _) if text == address
-                            )
-                    })
-            };
-            assert!(looked_up, "the lookup answered the address on the overlay");
-
-            let current = entity("cmd:register");
-            let mut rows = Changes::new();
-            the!("xyz.tonk.command.register-account/email")
-                .of(current.clone())
-                .is(address.to_string())
-                .assert(&mut rows);
-            let report = perform(&state, &origin, rows).await;
-            assert_eq!(
-                ran(&report),
-                vec![current],
-                "a current register-account satisfies its own concept alone"
-            );
-        }
-
-        /// A command a document asserts through the evaluate route is
-        /// answered by its provider, as one asserted through the transact
-        /// route is: the document commits through the branch's stack, and
-        /// the publish's report hands its commands to the providers.
-        #[dialog_common::test]
-        async fn the_evaluate_route_answers_a_command_through_its_provider() {
-            let _turn = ping_turn().await;
+        async fn the_evaluate_route_answers_a_command() {
             use axum::body::Body;
             use axum::http::{Request, StatusCode};
             use tower::ServiceExt as _;
 
-            let state = native::test_state().await;
-            {
-                let mut tonk = state.write().await;
-                tonk.shared_mut().commands =
-                    CommandProviders::new().command::<Evaluated>(Surface::Both);
-            }
-            let branch = state.read().await.active_branch.clone();
-            let (app, _lsp) = crate::api_router_from_state(state.clone());
-            let evaluate = |document: &'static str| {
-                let app = app.clone();
-                let uri = format!("/api/repository/profile:tonk/branch/{branch}/evaluate");
-                async move {
-                    let response = app
-                        .oneshot(
-                            Request::builder()
-                                .uri(uri)
-                                .method("POST")
-                                .header("content-type", "application/yaml")
-                                .body(Body::from(document))
-                                .unwrap(),
-                        )
-                        .await
-                        .unwrap();
-                    assert_eq!(response.status(), StatusCode::OK);
-                }
+            let _turn = turn().await;
+            let state = listening_state(Surface::Both).await;
+            let branch = {
+                let tonk = state.read().await;
+                let branch = tonk
+                    .reactor
+                    .profile_repository()
+                    .branch(&tonk.active_branch);
+                let declared =
+                    "(concept :profile/rename :the xyz.tonk.profile/rename :as {:name text})";
+                crate::router::evaluate::write_on(&tonk, branch, declared.into()).await;
+                tonk.active_branch.clone()
             };
-            evaluate(
-                "command!: &test/note\n  description: Note.\n  with:\n    note:\n      description: The note.\n      the: xyz.tonk.command/evaluated-note\n      as: text\n",
-            )
-            .await;
-            assert!(
-                EVALUATED_LOG.lock().unwrap().is_empty(),
-                "a declaration runs nothing"
-            );
-
-            evaluate("test/note!:\n  note: \"evaluated\"\n").await;
-            assert_eq!(
-                std::mem::take(&mut *EVALUATED_LOG.lock().unwrap()),
-                vec!["evaluated".to_string()],
-                "the provider answers the command the document asserted"
-            );
-        }
-
-        #[dialog_common::test]
-        async fn it_runs_nothing_when_no_command_decodes() {
-            let _turn = ping_turn().await;
-            let _ = drain_ping_log();
-            let state = state_with_ping().await;
-            let mut changes = Changes::new();
-            the!("xyz.tonk.unrelated/noise")
-                .of("did:key:zNoise".parse::<Entity>().unwrap())
-                .is("x".to_string())
-                .assert(&mut changes);
-
-            invoke_commands(&state, CommandOrigin::default(), changes).await;
-            assert!(drain_ping_log().is_empty());
-        }
-
-        /// A command the surface refuses never reaches its provider: a
-        /// `Profile` command sent from a space origin fails in dialog's
-        /// effect before `execute`.
-        #[dialog_common::test]
-        async fn a_surface_refuses_a_command_from_the_wrong_origin() {
-            let _turn = ping_turn().await;
-            let _ = drain_ping_log();
-            let state = native::test_state().await;
-            {
-                let mut tonk = state.write().await;
-                tonk.shared_mut().commands =
-                    CommandProviders::new().command::<Ping>(Surface::Profile);
-            }
-            invoke_commands(
-                &state,
-                CommandOrigin {
-                    repo: "did:key:zSomeSpace".to_owned(),
-                    branch: "main".to_owned(),
-                    client: None,
-                },
-                ping_transient("did:key:zPing", "contained"),
-            )
-            .await;
-            assert!(
-                drain_ping_log().is_empty(),
-                "a profile-only command must not run from a space origin"
-            );
+            let (app, _lsp) = crate::api_router_from_state(state);
+            let request = Request::builder()
+                .uri(format!(
+                    "/api/repository/profile:tonk/branch/{branch}/evaluate"
+                ))
+                .method("POST")
+                .body(Body::from("(:profile/rename! {:name \"Ada\"})"))
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+            assert_eq!(status, StatusCode::OK, "{body:?}");
+            assert_eq!(heard(), [("Ada".into(), None)]);
         }
     }
 
-    /// Native end-to-end dispatch over REAL commands — the test the
-    /// whole target-agnostic registry exists for. Its failure mode is
-    /// silent absence: a `command_providers()` whose native arm returned
-    /// an empty registry compiled green while no command ran anywhere
-    /// but the browser, so nothing short of dispatching a real command
-    /// against real state proves the conversion means anything.
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    /// The real vocabulary over real state, natively.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) mod native {
         use super::*;
         use crate::router::AppState;
+        use crate::router::evaluate::{evaluate_body, evaluate_body_with_commands};
         use crate::worker::TonkState;
         use dialog_query::{Output as _, Query, Term};
         use tonk_schema::Replica;
@@ -2009,82 +1523,6 @@ pub(crate) mod tests {
                 .collect()
         }
 
-        /// The exact transient the Hub's "New space" wizard commits.
-        fn create_space_transient(name: &str) -> Changes {
-            let mut changes = Changes::new();
-            the!("xyz.tonk.command.create-space/name")
-                .of("cmd:create".parse::<Entity>().unwrap())
-                .is(name.to_string())
-                .assert(&mut changes);
-            changes
-        }
-
-        /// The exact transient the Hub row's delete confirm commits.
-        fn remove_space_transient(subject: &dialog_varsig::Did) -> Changes {
-            let mut changes = Changes::new();
-            the!("xyz.tonk.command.remove-space/subject")
-                .of("cmd:remove".parse::<Entity>().unwrap())
-                .is(subject.this())
-                .assert(&mut changes);
-            changes
-        }
-
-        #[dialog_common::test]
-        async fn it_dispatches_space_create_and_remove_natively_end_to_end() {
-            let state = test_state().await;
-            assert!(
-                space_subjects(&state).await.is_empty(),
-                "a fresh profile lists no spaces"
-            );
-
-            // Create: the same shape the Hub form posts, dispatched from
-            // the profile origin (empty repo — `transact_profile` never
-            // names one). The provider mints an identity, seeds the
-            // standard library from the embedded assets, and records the
-            // replica — all natively.
-            invoke_commands(
-                &state,
-                CommandOrigin::default(),
-                create_space_transient("Command Test Space"),
-            )
-            .await;
-            let spaces = space_subjects(&state).await;
-            assert_eq!(
-                spaces.len(),
-                1,
-                "dispatching space/create natively must mint and record a space"
-            );
-            let subject = spaces[0].clone();
-
-            // Containment: the same-shaped remove fact committed on a
-            // content branch names the space by DID but must be ignored —
-            // space A cannot delete space B (`CommandEnv::may_target_space`,
-            // and `RemoveSpace`'s stricter profile-only rule).
-            let foreign = CommandOrigin {
-                repo: "did:key:zSomeOtherSpace".to_string(),
-                branch: "main".to_string(),
-                client: None,
-            };
-            invoke_commands(&state, foreign, remove_space_transient(&subject)).await;
-            assert_eq!(
-                space_subjects(&state).await.len(),
-                1,
-                "a content-branch origin must not remove a space by DID"
-            );
-
-            // From the profile origin the same transient removes it.
-            invoke_commands(
-                &state,
-                CommandOrigin::default(),
-                remove_space_transient(&subject),
-            )
-            .await;
-            assert!(
-                space_subjects(&state).await.is_empty(),
-                "dispatching space/remove from the profile must remove the space"
-            );
-        }
-
         /// Serve `files` (path → body) over plain HTTP/1.1 on a loopback
         /// port, answering anything else 404, and return the base URL.
         fn serve(files: &'static [(&'static str, &'static str)]) -> String {
@@ -2118,177 +1556,235 @@ pub(crate) mod tests {
             base
         }
 
-        /// `create_space_transient` carrying a seed URL, as the /seed
-        /// page's dialog commits it.
-        fn seeded_create_transient(name: &str, seed: &str) -> Changes {
-            let mut changes = create_space_transient(name);
-            the!("xyz.tonk.command.create-space/seed")
-                .of("cmd:create".parse::<Entity>().unwrap())
-                .is(seed.to_string())
-                .assert(&mut changes);
-            changes
+        /// Send `command` from the profile, as the Hub does.
+        async fn from_hub(state: &AppState, command: &str, record: Json) {
+            invoke_commands(state, CommandOrigin::default(), sends(command, record)).await;
+        }
+
+        fn origin(repo: &str) -> CommandOrigin {
+            CommandOrigin {
+                repo: repo.to_owned(),
+                branch: "main".into(),
+                client: None,
+            }
         }
 
         #[dialog_common::test]
-        async fn it_dispatches_duplicate_space_only_from_the_profile() {
+        async fn it_makes_and_removes_a_space() {
             let state = test_state().await;
-            invoke_commands(
-                &state,
-                CommandOrigin::default(),
-                create_space_transient("Original"),
-            )
-            .await;
+            assert!(space_subjects(&state).await.is_empty());
+            from_hub(&state, ":space/create", json!({ "name": "Garden" })).await;
+            let spaces = space_subjects(&state).await;
+            assert_eq!(spaces.len(), 1);
+            let remove = json!({ "subject": spaces[0].to_string() });
+
+            // Another space cannot have it removed.
+            let sent = sends(":space/remove", remove.clone());
+            invoke_commands(&state, origin("did:key:zSomeOtherSpace"), sent).await;
+            assert_eq!(space_subjects(&state).await, spaces);
+
+            from_hub(&state, ":space/remove", remove).await;
+            assert!(space_subjects(&state).await.is_empty());
+        }
+
+        #[dialog_common::test]
+        async fn it_copies_a_space_for_the_profile_alone() {
+            let state = test_state().await;
+            from_hub(&state, ":space/create", json!({ "name": "Original" })).await;
             let original = space_subjects(&state).await[0].clone();
-            let copy_command = || {
-                let mut changes = create_space_transient("Copy of Original");
-                the!("xyz.tonk.command.create-space/copy-from")
-                    .of("cmd:create".parse::<Entity>().unwrap())
-                    .is(original.this())
-                    .assert(&mut changes);
-                changes
-            };
-            invoke_commands(
-                &state,
-                CommandOrigin {
-                    repo: original.repo_key().to_owned(),
-                    branch: "main".into(),
-                    client: None,
-                },
-                copy_command(),
-            )
-            .await;
+            let copy = json!({ "name": "Copy", "copy-from": original.to_string() });
+
+            let sent = sends(":space/create", copy.clone());
+            invoke_commands(&state, origin(original.repo_key()), sent).await;
             assert_eq!(space_subjects(&state).await.len(), 1);
-            invoke_commands(&state, CommandOrigin::default(), copy_command()).await;
+
+            from_hub(&state, ":space/create", copy).await;
             let spaces = space_subjects(&state).await;
             assert_eq!(spaces.len(), 2);
             assert!(spaces.contains(&original));
-            assert_ne!(spaces[0], spaces[1]);
 
-            // A malformed source is a failed copy, never a fallback to blank creation.
-            let mut invalid = create_space_transient("Invalid copy");
-            the!("xyz.tonk.command.create-space/copy-from")
-                .of("cmd:create".parse::<Entity>().unwrap())
-                .is(false)
-                .assert(&mut invalid);
-            invoke_commands(&state, CommandOrigin::default(), invalid).await;
+            // A source that is none is a failed copy, never a blank space.
+            let none = json!({ "name": "Copy", "copy-from": "did:key:zNobody" });
+            from_hub(&state, ":space/create", none).await;
             assert_eq!(space_subjects(&state).await.len(), 2);
         }
 
         const SEED_FILES: &[(&str, &str)] = &[
             (
-                "/lib/seed.yaml",
-                "xyz.test.seed!:\n  this: id:seeded\n  body: !include/text ./body.txt\n",
+                "/lib/seed.clj",
+                "(concept :seed/body :the xyz.test.seed/body :as text)\n\
+                 (assert (id:seeded :seed/body \"@include ./body.txt\"))\n",
             ),
             ("/lib/body.txt", "hello from a seed\n"),
         ];
 
-        /// SPACE-15: fetch the catalog and ordered required files before
-        /// allocating a space. Optional files are deliberately unavailable.
+        /// SPACE-15: a space from a catalog's template has every file the
+        /// catalog vouches for, or isn't made.
         #[dialog_common::test]
         async fn it_creates_from_a_remote_catalog_and_refuses_changed_sources() {
             const CATALOG: &str = include_str!("../../tests/fixtures/discover/catalog.json");
-            const MODEL: &str = include_str!("../../tests/fixtures/discover/model.yaml");
-            const VIEW: &str = include_str!("../../tests/fixtures/discover/view.yaml");
+            const MODEL: &str = include_str!("../../tests/fixtures/discover/model.clj");
+            const VIEW: &str = include_str!("../../tests/fixtures/discover/view.clj");
             for (view, expected) in [(VIEW, 1), ("changed after catalog publication", 0)] {
                 let files = Box::leak(Box::new([
                     ("/catalog.json", CATALOG),
-                    ("/model.yaml", MODEL),
-                    ("/view.yaml", view),
+                    ("/model.clj", MODEL),
+                    ("/view.clj", view),
                 ]));
-                let base = serve(files);
+                let template = format!("{}/catalog.json#remote-demo", serve(files));
                 let state = test_state().await;
-                let mut changes = create_space_transient("Remote template");
-                dialog_query::the!("xyz.tonk.command.create-space/template")
-                    .of("cmd:create".parse::<Entity>().unwrap())
-                    .is(format!("{base}/catalog.json#remote-demo"))
-                    .assert(&mut changes);
-                invoke_commands(&state, CommandOrigin::default(), changes).await;
+                let record = json!({ "name": "Remote", "template": template });
+                from_hub(&state, ":space/create", record).await;
                 assert_eq!(space_subjects(&state).await.len(), expected);
             }
         }
 
-        /// A seeded `space/create` evaluates the document at the seed URL
-        /// into the new space, on top of the standard library, with what it
-        /// includes resolved beside it on the seed's server.
+        /// The document at the seed's address is written into the new space
+        /// after the library, what it includes read beside it.
         #[dialog_common::test]
         async fn it_seeds_a_new_space_from_a_url() {
             let base = serve(SEED_FILES);
             let state = test_state().await;
-            invoke_commands(
-                &state,
-                CommandOrigin::default(),
-                seeded_create_transient("Seeded", &format!("{base}/lib/seed.yaml")),
-            )
-            .await;
+            let record = json!({ "name": "Seeded", "seed": format!("{base}/lib/seed.clj") });
+            from_hub(&state, ":space/create", record).await;
             let spaces = space_subjects(&state).await;
-            assert_eq!(spaces.len(), 1, "the seeded create must mint a space");
-
-            let key = spaces[0].repo_key().to_owned();
-            let tonk = state.read().await;
-            let response = crate::router::evaluate::evaluate_body(
-                &tonk,
-                &key,
-                "main",
-                "(concept :seed/body :the xyz.test.seed/body :as text)
-(select (id:seeded :seed/body ?body))"
-                    .to_owned(),
-                false,
-            )
-            .await
-            .unwrap();
+            assert_eq!(spaces.len(), 1);
             assert_eq!(
-                response.matches_after[1].results[0].text,
-                "(id:seeded :seed/body \"hello from a seed\n\")",
-                "the seed's included text must be in the new space"
+                read(
+                    &state,
+                    spaces[0].repo_key(),
+                    "(select (id:seeded :seed/body ?body))"
+                )
+                .await,
+                ["(id:seeded :seed/body \"hello from a seed\n\")"]
             );
         }
 
-        /// A seed that cannot be used fails the create before anything is
-        /// created: no half-seeded space is left behind.
         #[dialog_common::test]
         async fn it_creates_nothing_when_the_seed_cannot_be_used() {
             let base = serve(SEED_FILES);
             let state = test_state().await;
             for seed in [
-                format!("{base}/lib/missing.yaml"),
-                "ftp://example.test/seed.yaml".to_owned(),
-                "not a url".to_owned(),
+                &format!("{base}/lib/missing.clj"),
+                "ftp://example.test/seed.clj",
+                "not a url",
             ] {
-                invoke_commands(
-                    &state,
-                    CommandOrigin::default(),
-                    seeded_create_transient("Refused", &seed),
-                )
-                .await;
-                assert!(
-                    space_subjects(&state).await.is_empty(),
-                    "an unusable seed ({seed}) must not create a space"
-                );
+                let record = json!({ "name": "Refused", "seed": seed });
+                from_hub(&state, ":space/create", record).await;
+                assert!(space_subjects(&state).await.is_empty(), "{seed}");
             }
         }
-    }
 
-    /// Every attribute of the key commands as `core.yaml` declares them is
-    /// a key command attribute, so a space's own spelling of one is
-    /// refused unconfirmed as the handler's is.
-    #[dialog_common::test]
-    fn the_key_command_attributes_cover_the_core_library() {
-        let key = super::key_command_attributes();
-        let core = include_str!("../../../tonk-core/assets/library/core.yaml");
-        for attribute in [
-            "xyz.tonk.command.invite/time",
-            "xyz.tonk.command.expel-member/member",
-            "xyz.tonk.rename-repository/subject",
-            "xyz.tonk.rename-repository/name",
-        ] {
-            assert!(
-                core.contains(&format!("the: {attribute}")),
-                "core.yaml no longer declares {attribute}"
-            );
-            assert!(
-                key.contains(&attribute.to_owned()),
-                "{attribute} is not a key attribute"
-            );
+        /// What `query` answers in the space `repo`.
+        async fn read(state: &AppState, repo: &str, query: &str) -> Vec<String> {
+            let tonk = state.read().await;
+            let answer = evaluate_body(&tonk, repo, "main", query.to_owned(), false);
+            let answer = answer.await.unwrap();
+            assert_eq!(answer.diagnostics, [], "{query}");
+            let rows = answer
+                .matches_after
+                .into_iter()
+                .flat_map(|found| found.results);
+            rows.map(|row| row.text).collect()
+        }
+
+        /// Write `document` in the space `repo`, and run what it sends.
+        async fn write(state: &AppState, repo: &str, document: &str) -> Result<(), String> {
+            let effect = {
+                let tonk = state.read().await;
+                let document = document.to_owned();
+                let written =
+                    evaluate_body_with_commands(&tonk, repo, "main", None, document, true).await;
+                written.map_err(|error| error.to_string())?.1
+            };
+            run_commands(state, origin(repo), effect).await;
+            Ok(())
+        }
+
+        /// A space, and whoever writes there from now on an agent.
+        async fn agents_space() -> (AppState, String) {
+            let state = test_state().await;
+            from_hub(&state, ":space/create", json!({ "name": "Garden" })).await;
+            let repo = space_subjects(&state).await[0].repo_key().to_owned();
+            // The space's providers are put on it once, with the first
+            // command, and none has been sent there.
+            state.write().await.shared_mut().commands = agent_command_providers();
+            (state, repo)
+        }
+
+        const NAME: &str = "(select (?space :repo/name ?name))";
+
+        /// What changes who may use a space or what it is called waits for the
+        /// person, and what else the document says waits with it.
+        #[dialog_common::test]
+        async fn an_agents_key_commands_are_held_and_nothing_is_written() {
+            let (state, repo) = agents_space().await;
+            write(
+                &state,
+                &repo,
+                "(concept :demo/title :the xyz.demo/title :as text)",
+            )
+            .await
+            .unwrap();
+            let named = read(&state, &repo, NAME).await;
+            for command in [
+                format!("(:tonk/rename-repository! {{:space {repo} :name \"Theirs\"}})"),
+                "(:member/expel! {:member did:key:zAda})".to_string(),
+                format!("(:tonk/invite! {{:space {repo} :time 1.0}})"),
+            ] {
+                let document = format!("(assert (id:1 :demo/title \"Beside\"))\n{command}");
+                let refused = write(&state, &repo, &document).await;
+                assert!(refused.is_err(), "{command}");
+                let beside = read(&state, &repo, "(select (id:1 :demo/title ?title))").await;
+                assert_eq!(beside, [] as [&str; 0], "{command}");
+                assert_eq!(read(&state, &repo, NAME).await, named, "{command}");
+            }
+        }
+
+        /// Nor does a rule send one for it. The rule is a plain write, and so is
+        /// what sets it off; the command it sends then reaches no handler, where
+        /// the same rule of a person's reaches it.
+        #[dialog_common::test]
+        async fn an_agents_rule_sends_no_key_command() {
+            let _turn = turn().await;
+            let hear = |_: CommandEnv, command: ExpelMember| async move {
+                HEARD
+                    .lock()
+                    .unwrap()
+                    .push((command.member.to_string(), None));
+                Ok(Changes::new())
+            };
+            for (providers, reaches) in [
+                (CommandProviders::new(), true),
+                (CommandProviders::for_agents(), false),
+            ] {
+                let (state, repo) = agents_space().await;
+                let listening = providers.answering::<ExpelMember, _, _>(Surface::Both, hear);
+                state.write().await.shared_mut().commands = listening;
+                let rule = "(concept :demo/title :the xyz.demo/title :as text)\n\
+                    (induce {:when #{(?this :demo/title _)}\n\
+                    :assert #{(?this :member/expel! {:member did:key:zAda})}})";
+                let set_off = "(assert (id:1 :demo/title \"Theirs\"))";
+                for document in [rule, set_off] {
+                    write(&state, &repo, document).await.unwrap();
+                }
+                assert_eq!(!heard().is_empty(), reaches);
+            }
+        }
+
+        /// The step of `mcp/integration/worker.test.mjs`: a component an agent
+        /// installs is there.
+        #[dialog_common::test]
+        async fn an_agent_installs_a_component() {
+            let (state, repo) = agents_space().await;
+            let install = "(:library/install! {:component tonk:library/notebook :time 1.0})";
+            write(&state, &repo, install).await.unwrap();
+            let tonk = state.read().await;
+            let query = "(select (?notebook :notebook/title ?title))".to_owned();
+            let answer = evaluate_body(&tonk, &repo, "main", query, false)
+                .await
+                .unwrap();
+            assert_eq!(answer.diagnostics, []);
         }
     }
 }

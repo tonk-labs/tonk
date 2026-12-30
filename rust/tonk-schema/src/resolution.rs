@@ -306,6 +306,15 @@ impl ConceptDefinition {
             source: source.into(),
         }
     }
+
+    /// Every concept the source holds and this release does not read, by its
+    /// entity, each with the reason. [`list`](Self::list) leaves them out.
+    pub async fn set_aside<Env: QueryEnv>(
+        source: impl Into<Source<'_>>,
+        env: &Env,
+    ) -> Result<Vec<(Entity, ResolveError)>, ResolveError> {
+        Ok(Self::list(source).read(env).await?.1)
+    }
 }
 
 impl NamedReference {
@@ -330,11 +339,19 @@ impl ListConcepts<'_> {
     /// Enumerates the branch via the `db.meta/concept` marker,
     /// then resolves each entity through
     /// [`ConceptReference::resolve`] so every returned definition
-    /// carries its durability tag.
+    /// carries its durability tag. One that does not read is left out, and
+    /// [`ConceptDefinition::set_aside`] says it.
     pub async fn perform<Env: QueryEnv>(
         self,
         env: &Env,
     ) -> Result<Vec<ConceptDefinition>, ResolveError> {
+        Ok(self.read(env).await?.0)
+    }
+
+    async fn read<Env: QueryEnv>(
+        self,
+        env: &Env,
+    ) -> Result<(Vec<ConceptDefinition>, Vec<(Entity, ResolveError)>), ResolveError> {
         use dialog_query::{AttributeQuery, Output as _, Term};
 
         let marker: Entity = "db:concept"
@@ -357,16 +374,19 @@ impl ListConcepts<'_> {
             .map_err(|e| ResolveError::query(format!("concept enumeration failed: {e:?}")))?;
 
         let mut definitions = Vec::with_capacity(claims.len());
+        let mut set_aside = Vec::new();
         for claim in claims {
-            if let Some(definition) = ConceptReference::from(claim.of)
+            let read = ConceptReference::from(claim.of.clone())
                 .resolve(self.source.clone())
                 .perform(env)
-                .await?
-            {
-                definitions.push(definition);
+                .await;
+            match read {
+                Ok(definition) => definitions.extend(definition),
+                Err(error) if error.is_of_the_declaration() => set_aside.push((claim.of, error)),
+                Err(error) => return Err(error),
             }
         }
-        Ok(definitions)
+        Ok((definitions, set_aside))
     }
 }
 
@@ -566,6 +586,98 @@ mod tests {
         assert!(
             concepts.iter().any(|c| c.entity == entity),
             "listed concepts must include the seeded entity",
+        );
+        Ok(())
+    }
+
+    /// An attribute as 0.5 stored it: `pick: :max`, which no attribute of
+    /// this release has.
+    fn picked_by_max(entity: &Entity) -> anyhow::Result<Vec<dialog_query::AttributeStatement>> {
+        let fact = |the: &str, is: dialog_corpus::Value| -> anyhow::Result<_> {
+            Ok(dialog_query::AttributeStatement {
+                the: the.parse()?,
+                of: entity.clone(),
+                is,
+                cardinality: Some(dialog_query::Cardinality::One),
+            })
+        };
+        Ok(vec![
+            fact("db.attribute/id", "app.r.thing/best".to_string().into())?,
+            fact("db.attribute/as", "natural:".parse::<Entity>()?.into())?,
+            fact("db.attribute/pick", "max:".parse::<Entity>()?.into())?,
+            fact("db.meta/description", "p".to_string().into())?,
+        ])
+    }
+
+    /// One declaration that does not read is left out and reported, and every
+    /// other concept is listed, described and found as before.
+    #[dialog_common::test]
+    async fn it_leaves_out_a_concept_it_does_not_read_and_lists_the_rest() -> anyhow::Result<()> {
+        use crate::concept::{AnonymousConceptQuery, with};
+        use dialog_query::{Any, Conclusion as _, Output as _, Parameters, Term, the};
+
+        let (operator, profile) = test_session_with_peer().await;
+        let repo = test_repo(&operator, &profile).await;
+        let branch = repo.branch("main").open().perform(&operator).await?;
+        let person = seed_concept(&branch, &operator, &descriptor(), false).await?;
+
+        let thing: Entity = "concept:thing".parse()?;
+        let best: Entity = "the:best".parse()?;
+        let mut transaction = branch.transaction();
+        for statement in picked_by_max(&best)? {
+            transaction = transaction.assert(statement);
+        }
+        transaction
+            .assert(
+                the!("db.meta/concept")
+                    .of(thing.clone())
+                    .is("db:concept".parse::<Entity>()?),
+            )
+            .assert(dialog_query::AttributeStatement {
+                the: with("best")?.into(),
+                of: thing.clone(),
+                is: best.clone().into(),
+                cardinality: Some(dialog_query::Cardinality::One),
+            })
+            .commit()
+            .publish()
+            .perform(&operator)
+            .await?;
+
+        let listed = ConceptDefinition::list(&branch).perform(&operator).await?;
+        let listed: Vec<&Entity> = listed.iter().map(|one| &one.entity).collect();
+        assert_eq!(listed, [&person]);
+
+        let set_aside = ConceptDefinition::set_aside(&branch, &operator).await?;
+        assert!(
+            matches!(
+                &set_aside[..],
+                [(of, ResolveError::Unreadable { entity, .. })]
+                    if *of == thing && *entity == best.to_string()
+            ),
+            "{set_aside:?}"
+        );
+
+        // What every query of the space is planned from.
+        let mut terms = Parameters::new();
+        terms.insert("this".to_string(), Term::<Any>::var("this"));
+        terms.insert("source".to_string(), Term::<Any>::var("source"));
+        let rows = branch
+            .query()
+            .select(AnonymousConceptQuery::new(terms))
+            .perform(&operator)
+            .try_vec()
+            .await?;
+        let these: Vec<Entity> = rows.iter().map(|row| row.this().clone()).collect();
+        assert!(these.contains(&person));
+        assert!(!these.contains(&thing));
+
+        // Asked for by itself it says what is wrong with it.
+        let asked = ConceptReference::from(thing).resolve(&branch);
+        let asked = asked.perform(&operator).await;
+        assert!(
+            matches!(asked, Err(ResolveError::Unreadable { .. })),
+            "{asked:?}"
         );
         Ok(())
     }

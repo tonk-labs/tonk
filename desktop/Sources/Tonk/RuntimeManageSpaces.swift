@@ -16,12 +16,7 @@ extension RuntimeModel {
       _ = try await accountScript(
         """
         await api('/api/profile/branch/' + encodeURIComponent(branch) + '/transact', {
-          claims: [{op: 'assert', application: {
-            predicate: {kind: 'transient', concept: {
-              description: 'A request to create a new space.',
-              with: {name: {the: 'xyz.tonk.command.create-space/name', as: 'Text'}}
-            }}, parameters: {this: requestID, name}
-          }}]
+          invoke: {command: ':space/create', record: {name}, this: requestID}
         });
         return {submitted: true};
         """, arguments: arguments)
@@ -64,15 +59,10 @@ extension RuntimeModel {
     _ = try await accountScript(
       """
       await api('/api/profile/branch/' + encodeURIComponent(branch) + '/transact', {
-        claims: [{op: 'assert', application: {
-          predicate: {kind: 'transient', concept: {
-            description: 'Rename a space from the profile Hub.',
-            with: {
-              name: {the: 'xyz.tonk.command.rename-repository/name', as: 'Text'},
-              space: {the: 'xyz.tonk.rename-repository/space', as: 'Entity'}
-            }
-          }}, parameters: {this: 'urn:uuid:' + crypto.randomUUID(), name, space: subject}
-        }}]
+        invoke: {
+          command: ':tonk/rename-repository', record: {space: subject, name},
+          this: 'urn:uuid:' + crypto.randomUUID()
+        }
       });
       return {submitted: true};
       """, arguments: ["branch": branch, "subject": space.subject, "name": name])
@@ -89,11 +79,7 @@ extension RuntimeModel {
     _ = try await accountScript(
       """
       await api('/api/profile/branch/' + encodeURIComponent(branch) + '/transact', {
-        claims: [{op: 'assert', application: {
-          predicate: {kind: 'transient', concept: {with: {
-            subject: {the: 'xyz.tonk.command.remove-space/subject', as: 'Entity'}
-          }}}, parameters: {this: requestID, subject}
-        }}]
+        invoke: {command: ':space/remove', record: {subject}, this: requestID}
       });
       return {submitted: true};
       """, arguments: ["branch": branch, "requestID": request, "subject": space.subject])

@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 dialog-corpus = { workspace = true }
+dialog-html = { workspace = true, features = ["wire"] }
 dialog-notation = { workspace = true }
 custom-elements = { workspace = true }
 indexmap = { workspace = true }
@@ -82,6 +83,7 @@ web-sys = { workspace = true, features = [
 [dev-dependencies]
 dialog-common = { workspace = true, features = ["helpers"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
+tonk-library = { workspace = true }
 wasm-bindgen-test = { workspace = true }
 
 [lints.rust]

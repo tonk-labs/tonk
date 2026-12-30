@@ -88,7 +88,9 @@ pub enum RouteTarget {
 /// `/space/{segment}/…` resolves the segment via [`parse_space`] and hands back
 /// the remaining path for Level 1; `/` and `/join` are the profile. An unknown
 /// prefix or an unparseable space segment yields `None` — there is no database
-/// to address. A leading scheme/host is not expected; pass the pathname (what
+/// to address. The segment is read as it is once decoded, so a link that
+/// writes `did%3Akey%3Az…` opens the space `did:key:z…` does; the remaining
+/// path is handed back as it came. A leading scheme/host is not expected; pass the pathname (what
 /// `location.pathname` gives, and what the SW extracts from `Referer`).
 pub fn resolve_path(path: &str) -> Option<RouteTarget> {
     let trimmed = path.trim_start_matches('/');
@@ -105,7 +107,8 @@ pub fn resolve_path(path: &str) -> Option<RouteTarget> {
                 Some((seg, remaining)) => (seg, remaining),
                 None => (rest, ""),
             };
-            parse_space(segment).map(|space| RouteTarget::Space {
+            let segment = urlencoding::decode(segment).unwrap_or(segment.into());
+            parse_space(&segment).map(|space| RouteTarget::Space {
                 space,
                 rest: format!("/{remaining}"),
             })
@@ -176,6 +179,26 @@ mod tests {
                 branch: "main".into(),
             }),
         );
+    }
+
+    /// A page's link encodes the address; the space it opens is the one the
+    /// plain address opens, and what follows it is left as written.
+    #[dialog_common::test]
+    async fn it_opens_an_encoded_address_as_the_plain_one() {
+        for (encoded, plain) in [
+            ("did%3Akey%3Az6MkABC", "did:key:z6MkABC"),
+            ("feat%2Fart%40home%3Az6MkABC", "feat/art@home:z6MkABC"),
+            ("z6MkABC%", "z6MkABC%"),
+        ] {
+            assert_eq!(
+                resolve_path(&format!("/space/{encoded}/a%2Fb")),
+                parse_space(plain).map(|space| RouteTarget::Space {
+                    space,
+                    rest: "/a%2Fb".into(),
+                }),
+                "{encoded}"
+            );
+        }
     }
 
     #[dialog_common::test]

@@ -18,7 +18,7 @@ use ::axum::{
     extract::{Path, State},
     http::HeaderMap,
 };
-use dialog_corpus::Changes;
+use dialog_corpus::{Changes, Entity};
 use dialog_repository::{Effect, RepositoryExt as _, Revision};
 use serde::Deserialize;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -28,6 +28,7 @@ use tonk_document::{Document as Notation, Failed, Severity};
 use tonk_handler_macros::wasm_compat;
 
 use super::AppState;
+use super::command::SaidYes;
 use crate::TonkWorkerError;
 use crate::broadcast::{Notification, broadcast};
 
@@ -75,12 +76,10 @@ pub struct EvaluateQuery {
     /// per-keystroke dry run leaves it off. Ignored when committing.
     #[serde(default, deserialize_with = "deserialize_bool")]
     pub preview: bool,
-    /// Refuse, before it commits, a document that runs a key command
-    /// ([`super::command::key_command_attributes`]): it is answered
-    /// `403` `KEY_COMMAND_NOT_CONFIRMED` and nothing is written. A hosted
-    /// agent's writer sets it on every write but a confirmed one.
-    #[serde(default, deserialize_with = "deserialize_bool")]
-    pub refuse_key_commands: bool,
+    /// The person said yes to the document ([`SaidYes`]), which a request's
+    /// address can't say.
+    #[serde(skip)]
+    pub confirmed: bool,
     /// Set only by the conditional JSON endpoint. Outer None means unconditional;
     /// Some(None) requires an empty branch, Some(Some(revision)) an exact head.
     #[serde(skip)]
@@ -92,7 +91,7 @@ impl Default for EvaluateQuery {
         Self {
             transact: true,
             preview: false,
-            refuse_key_commands: false,
+            confirmed: false,
             expected_revision: None,
         }
     }
@@ -123,12 +122,14 @@ fn deserialize_bool<'de, D: serde::Deserializer<'de>>(de: D) -> Result<bool, D::
 pub async fn evaluate(
     State(state): State<AppState>,
     Path(path): Path<EvaluatePath>,
-    axum::extract::Query(query): axum::extract::Query<EvaluateQuery>,
+    axum::extract::Query(mut query): axum::extract::Query<EvaluateQuery>,
     client: Option<Extension<super::ClientId>>,
     lifetime: Option<Extension<crate::worker::FetchLifetime>>,
+    yes: Option<Extension<SaidYes>>,
     _headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<EvaluateResponse>, TonkWorkerError> {
+    query.confirmed = yes.is_some();
     if super::names_profile(&state, &path.repo).await {
         let path = ProfileEvaluatePath {
             branch: path.branch,
@@ -265,11 +266,12 @@ pub async fn evaluate_conditional(
         axum::extract::Query(EvaluateQuery {
             transact: true,
             preview: false,
-            refuse_key_commands: false,
+            confirmed: false,
             expected_revision: Some(request.expected_revision),
         }),
         client,
         lifetime,
+        None,
         headers,
         Bytes::from(request.document),
     )
@@ -440,11 +442,8 @@ async fn evaluate_on_branch<'a>(
     if let Some(client) = &client {
         super::command::client_row(&mut tick, client);
     }
-    let key = match query.refuse_key_commands {
-        true => super::command::key_command_attributes(),
-        false => Vec::new(),
-    };
-    let forbids = |command: &str| key.iter().any(|key| key == command);
+    let forbids =
+        |this: &Entity, sent: &str| tonk_state.commands.withholds(this, sent, query.confirmed);
     let committed = document.commit(stack, tick, forbids, env).await;
     let committed = committed.map_err(|failed| match failed {
         Failed::Command(_) => TonkWorkerError::KeyCommandUnconfirmed(
@@ -598,6 +597,39 @@ pub async fn evaluate_body(
         .map(|(Json(r), _)| r)
 }
 
+/// Write `document` on `branch`, the profile's or a space's, as a test sets it
+/// up. What the document says of itself fails the test.
+#[cfg(test)]
+pub(crate) async fn write_on(
+    tonk: &crate::worker::TonkState,
+    branch: crate::reactor::BranchReference<'_>,
+    document: String,
+) -> EvaluateResponse {
+    let query = EvaluateQuery {
+        transact: true,
+        ..Default::default()
+    };
+    let written = evaluate_on_branch(tonk, branch, None, Bytes::from(document), query).await;
+    let (Json(written), _) = written.expect("the document is written");
+    assert_eq!(written.diagnostics, []);
+    written
+}
+
+/// What the query `query` ends in answers on `branch`, each row as it is
+/// written. It may declare what it asks by, and nothing is committed.
+#[cfg(test)]
+pub(crate) async fn read_on(
+    tonk: &crate::worker::TonkState,
+    branch: crate::reactor::BranchReference<'_>,
+    query: String,
+) -> Result<Vec<String>, TonkWorkerError> {
+    let asked = EvaluateQuery::default();
+    let answer = evaluate_on_branch(tonk, branch, None, Bytes::from(query), asked).await?;
+    let block = answer.0.0.matches_after.into_iter().next_back();
+    let rows = block.into_iter().flat_map(|block| block.results);
+    Ok(rows.map(|row| row.text).collect())
+}
+
 /// [`evaluate_body`], additionally returning the effect of the commands
 /// the committed document landed in the branch's `channel:` layer, the
 /// asking `client` on each command's rows. The bridge's
@@ -686,7 +718,7 @@ mod tests {
             super::EvaluateQuery {
                 transact: true,
                 preview: false,
-                refuse_key_commands: false,
+                confirmed: false,
                 expected_revision: Some(expected),
             },
         )
@@ -701,7 +733,7 @@ mod tests {
         let (app, _) = crate::router::api_router_from_state(state.clone());
         let document = card("id:previewed", "Previewed", 1);
         let ask = |query: &'static str| {
-            let app = app.clone();
+            let (app, document) = (app.clone(), document.clone());
             let url = format!("/api/repository/{repo}/branch/main/evaluate?{query}");
             async move {
                 let response = app
@@ -710,7 +742,7 @@ mod tests {
                             .method("POST")
                             .uri(&url)
                             .header("content-type", "text/plain")
-                            .body(Body::from(document.clone()))
+                            .body(Body::from(document))
                             .unwrap(),
                     )
                     .await
@@ -732,7 +764,7 @@ mod tests {
         assert_eq!(preview.matches_after[0].results.len(), 1);
         assert_eq!(
             preview.matches_after[0].results[0].text,
-            r#"(id:previewed :person/card {:age 1 :name "Previewed"})"#
+            r#"(id:previewed :person/card {:name "Previewed" :age 1})"#
         );
         assert_eq!(preview.revision_after, initial);
         let read = evaluate(&state, &repo, PEOPLE, false).await;

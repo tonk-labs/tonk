@@ -32,6 +32,7 @@ use std::rc::Rc;
 use custom_elements::CustomElement;
 use tonk_host::consumer::{self, Subscription};
 use tonk_host::location::{Allow, Location};
+use tonk_worker_api::{Invocation, InvokeRequest};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::spawn_local;
@@ -572,17 +573,20 @@ fn random_uuid() -> String {
     .unwrap_or_else(|| format!("{:x}", web_sys::js_sys::Date::now() as u64))
 }
 
-/// Build the transient `tonk:load { this: site, path }` transact body the
-/// consumer `claim` API takes. The predicate carries the `tonk:load` descriptor
-/// INLINE (`kind: transient` + the one `xyz.tonk.site/path` field), so the worker
-/// resolves against the inline shape — no dependency on `tonk:load` being
-/// resolvable by name on the branch. Matches the wire shape
-/// `tonk-display`'s event delegate posts (`{ claims: [ { op, application } ] }`).
+/// The body the consumer `claim` API takes to send `:tonk/load` as `site`: a tab
+/// that navigates stamps the same site anew. A branch nobody has made yet, or a
+/// space not here yet, declares no command, and the worker has this one itself.
 fn load_claim(site: &str, path: &str) -> wasm_bindgen::JsValue {
     use web_sys::js_sys::JSON;
-    let body = format!(
-        r#"{{"claims":[{{"op":"assert","application":{{"predicate":{{"kind":"transient","concept":{{"with":{{"path":{{"the":"xyz.tonk.site/path","as":"Text","cardinality":"one"}}}}}}}},"parameters":{{"this":{site:?},"path":{path:?}}}}}}}]}}"#
-    );
+    let invoke = InvokeRequest {
+        invoke: Invocation {
+            command: ":tonk/load".into(),
+            record: [("path".to_string(), path.into())].into_iter().collect(),
+            this: site.into(),
+            followed_at: None,
+        },
+    };
+    let body = serde_json::to_string(&invoke).unwrap_or_default();
     JSON::parse(&body).unwrap_or(wasm_bindgen::JsValue::NULL)
 }
 

@@ -1224,7 +1224,7 @@
        injected only in debug builds by the UI shell (see ui.rs,
        `cfg(debug_assertions)`), so a production `trunk build
        --release` never loads it. It re-seeds the standard library in
-       place on a `core.yaml` edit and reloads on a real code change;
+       place on a `core.clj` edit and reloads on a real code change;
        paired with `no_autoreload = true` in Trunk.toml. -->
         <link data-trunk rel="copy-file" href="./assets/hot-swap.js" />
         <link data-trunk rel="copy-dir" href="./assets/posthog" />
@@ -1232,7 +1232,7 @@
        rules, templates, and the media they use). Served as static
        assets so the service worker can fetch and seed it at repository
        creation, instead of embedding it at compile time; editing
-       core.yaml updates the library without rebuilding the wasm. The
+       core.clj updates the library without rebuilding the wasm. The
        whole directory is copied, not a list of files: a library
        document can `!include` a file beside it, and the worker fetches
        that file from the same served `/library/` directory. -->
@@ -1336,6 +1336,13 @@
             media="print"
             onload="this.onload=null;this.media='all'"
         />
+        <!-- The styles of the library's own views (`views.clj`,
+       `profile-views.clj`). A view holds no style, so they are on every page,
+       after the app's sheet, which they set values over. A sealed guest gets
+       them in the same order (`data-tonk-view-css`). -->
+        <link rel="stylesheet" href="/library/gooey/in-browser/hub.css" data-tonk-view-css media="print" onload="this.onload=null;this.media='all'" />
+        <link rel="stylesheet" href="/library/profile-views.css" data-tonk-view-css media="print" onload="this.onload=null;this.media='all'" />
+        <link rel="stylesheet" href="/library/views.css" data-tonk-view-css media="print" onload="this.onload=null;this.media='all'" />
     </head>
 
     <body>

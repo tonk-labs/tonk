@@ -1,6 +1,6 @@
 //! Documents run on a branch, as a cell runs them.
 
-use dialog_corpus::Changes;
+use dialog_corpus::{Changes, Entity};
 use dialog_notation::apply::{Did, Writer};
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
 use dialog_repository::{Stack, StackEnv};
@@ -36,7 +36,7 @@ async fn run(
     env: &(impl Writer + StackEnv),
 ) -> Result<Committed, Failed> {
     let document = Document::check(stack, text, env).await?;
-    document.commit(stack, Changes::new(), |_| false, env).await
+    document.commit(stack, Changes::new(), |_, _| false, env).await
 }
 
 fn rows(blocks: &[Match]) -> Vec<(&str, Vec<&str>)> {
@@ -170,7 +170,7 @@ async fn it_sends_no_command_that_is_forbidden() {
     let head = stack.head();
     let text = "(assert (todo:1 :todo/title \"Milk\"))\n(:todo/add! {:title \"Eggs\"})";
     let document = Document::check(&stack, text, &env).await.unwrap();
-    let forbids = |sent: &str| sent == "app.todo/add";
+    let forbids = |_: &Entity, sent: &str| sent == "app.todo/add";
     let failed = document.commit(&stack, Changes::new(), forbids, &env).await;
     assert!(matches!(failed, Err(Failed::Command(sent)) if sent == "app.todo/add"));
     assert_eq!(stack.head(), head, "and nothing beside it is written");
@@ -283,7 +283,7 @@ async fn it_commits_over_what_another_writer_left() {
         .await
         .unwrap();
     let done = document
-        .commit(&stack, Changes::new(), |_| false, &env)
+        .commit(&stack, Changes::new(), |_, _| false, &env)
         .await;
     done.unwrap();
     let left = run(&stack, "(select (?t :todo/title ?title))", &env).await;
@@ -439,6 +439,29 @@ async fn library(files: &[&str]) -> String {
     let root = tonk_library::root();
     let included = tonk_library::include(&text, &root, &tonk_library::Bundled);
     included.await.unwrap().text
+}
+
+/// Each component a space can install reads after the space's own library,
+/// which is what it relies on.
+#[dialog_common::test]
+async fn it_reads_each_component_of_the_library() {
+    for component in [
+        "code-editor.clj",
+        "language/python.clj",
+        "meta.clj",
+        "notebook.clj",
+        "prose-editor.clj",
+        "table.clj",
+        "tree-inspector.clj",
+        "version-control.clj",
+    ] {
+        let text = library(&[tonk_library::SPACE, &[component]].concat()).await;
+        let (env, peer) = test_session_with_peer().await;
+        let repo = test_repo(&env, &peer).await;
+        let empty = repo.branch("empty").open().perform(&env).await.unwrap();
+        let read = Document::check(&empty, &text, &env).await;
+        assert!(read.is_ok(), "{component}: {:?}", read.err());
+    }
 }
 
 /// What a document says, written on another branch, is all the document
