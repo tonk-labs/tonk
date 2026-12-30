@@ -4827,7 +4827,7 @@ pub(super) async fn install_seed(
         // Asked of the space as it stands, before the last install is taken
         // back: after that, what it wrote reads as taken away.
         let install = without_theirs(tonk, session, &source, &install).await?;
-        let beside = given_way(tonk, session, &install).await?;
+        let beside = given_way(tonk, session, &source, &install).await?;
         let record = |installed: &dialog_corpus::history::Version| {
             installs::record(&shipped, &source, &prior, installed)
         };
@@ -4912,7 +4912,7 @@ pub(super) async fn install_fresh_from(
         installs::record(&seed, source, SEED_NONE, installed)
     };
     let install = without_theirs(tonk, &session, source, &install).await?;
-    let beside = given_way(tonk, &session, &install).await?;
+    let beside = given_way(tonk, &session, source, &install).await?;
     let mut attempt = 0;
     while let Err(error) =
         stage_reinstall(tonk, &session, &[], &install, &beside, &record, own).await
@@ -4938,14 +4938,15 @@ async fn without_theirs(
     Ok(install)
 }
 
-/// Of what `install` stores, what gives way to the space's own views (see
+/// Of what `install`, of the library at `source`, stores, what gives way to the space's own views (see
 /// [`installs::given_way`]).
 async fn given_way(
     tonk: &TonkState,
     session: &crate::reactor::BranchSession,
+    source: &str,
     install: &Says,
 ) -> Result<Vec<Fact>, RepositoryError> {
-    installs::given_way(session.handle(), &install.facts, &tonk.operator)
+    installs::given_way(session.handle(), source, &install.facts, &tonk.operator)
         .await
         .map_err(RepositoryError::Internal)
 }
@@ -6995,7 +6996,7 @@ async fn reconcile_prepared_profile_library(
     let mut attempt = 0;
     let (revision, complete_provenance) = loop {
         let current = current_profile_library_retractions(tonk, &session).await?;
-        let beside = given_way(tonk, &session, install).await?;
+        let beside = given_way(tonk, &session, library::PROFILE, install).await?;
         let prior = current.running.unwrap_or_else(|| SEED_NONE.to_owned());
         let record = |minted: &dialog_corpus::history::Version| {
             installs::record(&target, library::PROFILE, &prior, minted)

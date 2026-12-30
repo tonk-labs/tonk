@@ -296,7 +296,7 @@ async fn it_leaves_a_changed_view_to_draw_through_an_upgrade() -> Result<()> {
     let core = core.map_err(anyhow::Error::msg)?;
     let shipped = installs::written(&branch, &core[0].version, env).await;
     let shipped = shipped.map_err(anyhow::Error::msg)?;
-    let beside = installs::given_way(&branch, &shipped, env).await;
+    let beside = installs::given_way(&branch, installs::SPACE, &shipped, env).await;
     let beside = beside.map_err(anyhow::Error::msg)?;
     assert!(!beside.is_empty());
 

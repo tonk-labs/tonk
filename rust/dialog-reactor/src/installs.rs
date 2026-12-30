@@ -6,7 +6,7 @@
 //! takes back exactly that. What a person wrote is in other commits, and is
 //! never taken back with it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Display;
 
 use base58::{FromBase58 as _, ToBase58 as _};
@@ -16,7 +16,7 @@ use dialog_corpus::{
 };
 use dialog_query::{Output as _, Query, Term};
 use dialog_repository::Branch;
-use futures_util::StreamExt as _;
+use futures_util::{StreamExt as _, TryStreamExt as _};
 use tonk_schema::domain::seed;
 use tonk_schema::{SeedAvailable, SeedInstall, SeedInstalled};
 
@@ -180,13 +180,46 @@ pub async fn yielding<Env: SelectProvider>(
     library: &[Fact],
     env: &Env,
 ) -> Result<Vec<Fact>, String> {
+    let Brought {
+        mut facts,
+        versions,
+        taken,
+    } = brought(branch, source, env).await?;
+    // An install is staged right after the commit that takes the last one back.
+    let by_install = |version: &Version| {
+        let next = Version::new(version.origin, version.edition.successor());
+        versions.contains(&next)
+    };
+    facts.retain(|fact| {
+        let taken = taken.get(&said(&fact.the, &fact.of, &fact.is));
+        !taken.is_some_and(by_install)
+    });
+    let theirs = tonk_migration::yielding(branch, library, &facts, env).await;
+    theirs.map_err(unread("what the space made its own"))
+}
+
+/// What the installs from one source brought to a branch.
+struct Brought {
+    /// Every fact that one of them wrote.
+    facts: Vec<Fact>,
+    /// The versions of their commits.
+    versions: HashSet<Version>,
+    /// Who took each fact of the branch away last.
+    taken: HashMap<String, Version>,
+}
+
+async fn brought<Env: SelectProvider>(
+    branch: &Branch,
+    source: &str,
+    env: &Env,
+) -> Result<Brought, String> {
     let source = successor(source);
     let history = branch.history(env);
     let records = history.select(HistorySelector::All);
     tokio::pin!(records);
     let mut sources = HashMap::new();
     let mut installs = Vec::new();
-    // Who took each fact away last: the changelog is in the order of versions.
+    // The changelog is in the order of versions.
     let mut taken = HashMap::new();
     while let Some(record) = records.next().await {
         let (version, record) = record.map_err(unread("library install history"))?;
@@ -207,22 +240,16 @@ pub async fn yielding<Env: SelectProvider>(
     }
     installs.retain(|(seed, _)| sources.get(seed) == Some(&source));
     let versions = installs.iter().map(|(_, version)| decode_version(version));
-    let versions: HashSet<Version> = versions.flatten().collect();
-    // An install is staged right after the commit that takes the last one back.
-    let by_install = |version: &Version| {
-        let next = Version::new(version.origin, version.edition.successor());
-        versions.contains(&next)
-    };
-    let mut before = Vec::new();
+    let versions = versions.flatten().collect();
+    let mut facts = Vec::new();
     for (_, version) in &installs {
-        before.extend(written(branch, version, env).await?);
+        facts.extend(written(branch, version, env).await?);
     }
-    before.retain(|fact| {
-        let taken = taken.get(&said(&fact.the, &fact.of, &fact.is));
-        !taken.is_some_and(by_install)
-    });
-    let theirs = tonk_migration::yielding(branch, library, &before, env).await;
-    theirs.map_err(unread("what the space made its own"))
+    Ok(Brought {
+        facts,
+        versions,
+        taken,
+    })
 }
 
 fn said(the: &Relation, of: &Entity, is: &Value) -> String {
@@ -338,19 +365,76 @@ pub async fn unrecorded<Env: SelectProvider>(
     Ok(retractions)
 }
 
-/// Of `library`, the facts a library being installed on `branch` stores, those
-/// that draw a view the space has its own of. The library goes in whole, as
-/// its other views may place that one, and these are retracted in the commit
-/// after it, so that the space's is the one that draws.
+/// Of `library`, the facts a library from `source` being installed on `branch`
+/// stores, those that draw a view the space has its own of. The library goes
+/// in whole, as its other views may place that one, and these are retracted in
+/// the commit after it, so that the space's is the one that draws.
+///
+/// A conversion says which those are. In a space of this release they are
+/// where an install brought a rule, none that one brought stands, and another
+/// does: a person wrote it in its place.
 pub async fn given_way<Env: SelectProvider>(
     branch: &Branch,
+    source: &str,
     library: &[Fact],
     env: &Env,
 ) -> Result<Vec<Fact>, String> {
     let changed = tonk_migration::changed(branch, env);
-    let changed = changed.await.map_err(unread("changed views"))?;
+    let mut changed = changed.await.map_err(unread("changed views"))?;
+    let mut shipped: BTreeMap<String, BTreeSet<Entity>> = BTreeMap::new();
+    for fact in brought(branch, source, env).await?.facts {
+        if let Some(relation) = derived(&fact) {
+            shipped.entry(relation).or_default().insert(fact.of);
+        }
+    }
+    let ships: BTreeSet<String> = library.iter().filter_map(derived).collect();
+    for relation in ships {
+        let Some(shipped) = shipped.get(&relation) else {
+            continue;
+        };
+        if changed.iter().any(|view| view.relation == relation) {
+            continue;
+        }
+        let rules = deriving(branch, &relation, env).await?;
+        if !rules.is_empty() && rules.is_disjoint(shipped) {
+            changed.push(tonk_migration::Changed {
+                name: relation.clone(),
+                relation,
+                rules,
+            });
+        }
+    }
     let beside = tonk_migration::beside(library, &changed);
     Ok(beside.into_iter().cloned().collect())
+}
+
+const DERIVES: &str = "dialog.rule/derives";
+
+/// The relation that `fact` says a rule derives.
+fn derived(fact: &Fact) -> Option<String> {
+    match &fact.is {
+        Value::Entity(on) if fact.the.as_str() == DERIVES => {
+            on.as_str().strip_prefix("on:").map(str::to_owned)
+        }
+        _ => None,
+    }
+}
+
+/// The rules on `branch` that derive `relation`.
+async fn deriving<Env: SelectProvider>(
+    branch: &Branch,
+    relation: &str,
+    env: &Env,
+) -> Result<BTreeSet<Entity>, String> {
+    let unread = "the rules of a view";
+    let on = format!("on:{relation}").parse::<Entity>();
+    let on = on.map_err(self::unread(unread))?;
+    let the = DERIVES.parse().map_err(self::unread(unread))?;
+    let select = Selector::new().the(the).is(Value::Entity(on));
+    let found = branch.claims().select(select).to_owned().perform(env).await;
+    let found = found.map_err(self::unread(unread))?;
+    let found: Vec<Fact> = found.try_collect().await.map_err(self::unread(unread))?;
+    Ok(found.into_iter().map(|fact| fact.of).collect())
 }
 
 /// Whether `source` names a library this application ships, and not the
