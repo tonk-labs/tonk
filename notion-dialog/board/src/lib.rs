@@ -692,7 +692,7 @@ pub fn commands() -> Vec<(&'static str, &'static str, Json)> {
         "properties": {
             "id": { "type": "string", "description": "Optional id (a-z, 0-9, -, _), so later items in the same call can be placed relative to it." },
             "kind": { "type": "string", "enum": ["note", "text", "card", "stamp", "section", "frame"], "description": "Usually inferred: stamp, section/items, html, target, else note." },
-            "text": { "type": "string", "description": "Note or text: inline markdown. Section or frame: its title." },
+            "text": { "type": "string", "description": "Note: one thought, usually one or two short sentences. Notes and text support inline markdown. Section or frame: its title." },
             "color": { "type": "string", "enum": NOTE_COLORS },
             "target": { "type": "string", "description": "Card: the page, row, database or block it shows, live." },
             "html": { "type": "string", "description": "Frame: a complete HTML document, e.g. a high-fidelity mock. It renders sandboxed: no scripts run, no network." },
@@ -716,7 +716,13 @@ pub fn commands() -> Vec<(&'static str, &'static str, Json)> {
         ),
         (
             "add_to_board",
-            "Put notes, text, cards of corpus items, stamps, sections and HTML frames (mocks) on a board. Place items relative to others (below, right_of, inside a section) rather than by coordinates: heights fit their content, so relative placement never overlaps. Items with no placement start a new column to the right; later ones in the same call stack below it.",
+            concat!(
+                "Put notes, text, live corpus cards, stamps, sections and HTML frames on a board. ",
+                "For questions about an interface, answer on the canvas with a drawing. Use an HTML frame with a small mock for layout, two labeled states and an arrow for navigation, or a key-to-destination diagram for focus. ",
+                "Give each drawing a short visible question title and a one-line conclusion. An answer must identify its question even with its neighbors hidden: placement anchors have no visible connector. ",
+                "Read the existing board first and preserve its contents and positions. Place each answer beside its question when space allows. Reserve plain stickies for answers where text alone is clearest. Link detailed evidence. ",
+                "Relative placement inherits the target's section. Use inside for a section. With no placement, the first item starts a new column and later items stack below it.",
+            ),
             json!({ "type": "object", "properties": { "items": { "type": "array", "minItems": 1, "items": item } }, "required": ["items"] }),
         ),
         (
