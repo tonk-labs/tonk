@@ -837,6 +837,7 @@ mod tests {
             .reactor
             .profile_repository()
             .branch(&tonk.active_branch);
+        crate::router::library::convert(&tonk.profile.did());
         // Laid out the way the earlier release wrote, which is what gates
         // the migration.
         let handle = branch
@@ -865,6 +866,7 @@ mod tests {
                 .await
                 .expect("the layout is read")
         );
+        assert!(!handle.needs_migration(&tonk.operator).await.unwrap());
 
         assert!(
             matches!(branch.migrate_once(&tonk.operator).await, Ok(None)),

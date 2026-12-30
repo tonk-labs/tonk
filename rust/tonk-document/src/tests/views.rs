@@ -737,5 +737,5 @@ async fn it_lists_a_concept_that_has_no_directory() {
 (view/html (page:titles :title-view/directory ?view) (?view = [:p "All"]))"#;
     run(&stack, own, &env).await.expect("it lands");
     let drawn = ops(view.step(true, &env).await.expect("it steps"));
-    assert_eq!((texts(&drawn), drawn.default), (vec!["All".into()], false));
+    assert_eq!((texts(&drawn), drawn.default), (vec!["All"], false));
 }
