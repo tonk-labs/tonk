@@ -218,6 +218,9 @@ mod diagnostics;
 
 mod trial;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod untouched;
+
 mod command;
 pub use command::{
     CommandEnv, CommandOrigin, CommandProviders, Scope, Surface, agent_command_providers,
