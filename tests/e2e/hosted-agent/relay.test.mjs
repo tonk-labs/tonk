@@ -470,7 +470,7 @@ test('the guest page takes the theme its host passes, over the system preference
     assert.match(await classes(), /wa-light/);
     await page.evaluate(() =>
       document.querySelector('iframe').contentWindow.postMessage(
-        { type: 'tonk-mount', subject: 'did:key:z', site: 'urn:s', model: 'tonk:site', theme: 'dark' },
+        { type: 'tonk-mount', subject: 'did:key:z', site: 'urn:s', model: 'xyz.tonk/site', theme: 'dark' },
         '*',
       ),
     );
@@ -602,7 +602,7 @@ test('inline, a view drops the heading it marks; full screen it keeps it', async
     await guest.waitForFunction(() => typeof window.__tonkSetTheme === 'function');
     const post = (message) =>
       page.evaluate((m) => document.querySelector('iframe').contentWindow.postMessage(m, '*'), message);
-    await post({ type: 'tonk-mount', subject: 'did:key:z', site: 'urn:s', model: 'tonk:site', size: 'card' });
+    await post({ type: 'tonk-mount', subject: 'did:key:z', site: 'urn:s', model: 'xyz.tonk/site', size: 'card' });
     await guest.waitForFunction(() => document.documentElement.dataset.tonkSize === 'card');
     // A view's own markup, as a template renders it into the page.
     await guest.evaluate(() => {
@@ -637,5 +637,27 @@ test('a confirmed view write announces one receipt and updates agent context', a
     assert.ok(updates[0].params.content[0].text.includes(SPACE));
   } finally {
     await page.close();
+  }
+});
+
+test('a click on a view is a write: announced where it changed something, refused where one may only read', async () => {
+  const fired = `/api/repository/${SPACE}/branch/main/view/fired`;
+  const click = { port: { v: 1, type: 'fetch', id: 'one', method: 'POST', path: fired, body: '{}' } };
+  for (const [edit, saved, says] of [[true, true, 'you edited Packing list'], [true, false, ''], [false, true, '']]) {
+    const page = await shown({
+      peer: { ...PEER, '/view/fired': { body: { nonce: '1', upto: 2, ...(saved && { saved }) } } },
+      guest: [...SPEAKS, click],
+      extra: { edit },
+    });
+    try {
+      const frame = await page.relay();
+      if (says) await page.view.waitForRequest('ui/update-model-context');
+      else if (!edit)
+        await frame.waitForFunction(() => /read-only/.test(document.querySelector('#error').textContent));
+      else await new Promise((resolve) => setTimeout(resolve, 1500));
+      assert.equal(await frame.locator('#line .tonk-receipt').textContent(), says);
+    } finally {
+      await page.close();
+    }
   }
 });

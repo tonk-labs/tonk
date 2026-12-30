@@ -975,7 +975,7 @@ fn it_builds_a_responsive_hub_collection_with_a_settings_route() {
         "<hub-bar class=\"hub-top\">",
         "<svg class=\"hub-logo\"",
         // Your name is a toggle: a chevron, and aria-expanded on the sheet.
-        "<a class=\"hub-me account-trigger\" href=\"/settings\" data-account-trigger role=\"button\"",
+        "<a class=\"hub-me account-trigger\" href=\"/account\" data-account-trigger role=\"button\"",
         "aria-expanded=\"false\" aria-controls=\"account-sheet\">",
         "<section class=\"hub-sheet\" data-spaces-sheet aria-label=\"your spaces\">",
         "<div class=\"hub-line\">",

@@ -53,18 +53,14 @@ const WRITES = 4;
 const APPROVAL_UPLOADS = 80;
 const NEW_BROWSER_APPROVAL_UPLOADS = 180;
 
-const NOTE = `attribute!: &e2e-note-label
-  description: Which run, session and write made this note
-  the: e2e.note/label
-  as: text
-concept!: &e2e-note
-  description: A note the end-to-end test writes
-  with:
-    label: e2e-note-label
-`;
+// A note the test writes: which run, session and write made it. A document
+// says each name it uses, so each of these begins with the concept.
+const NOTE = '(concept :e2e/note :the e2e.note/label :as text)\n';
 const note = (label) =>
-  `e2e-note!:\n  this: urn:e2e:${label.replaceAll(' ', ':')}\n  label: "${label}"\n`;
-const NOTES = 'e2e-note:\n  label: ?label\n';
+  `${NOTE}(assert (urn:e2e:${label.replaceAll(' ', ':')} :e2e/note "${label}"))\n`;
+const NOTES = `${NOTE}(select (?note :e2e/note ?label))\n`;
+// Every space has the library, so every space answers this with rows.
+const READ = '(concept :library/component :the xyz.tonk.library/component :as {:name text})\n(select (?it :library/component {:name ?name}))\n';
 // How long a write the agent makes may take to reach an open view: the
 // provider's `live.rs` tells the view's peer, which pulls.
 const LIVE = 30_000;
@@ -276,7 +272,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
         `listed ${JSON.stringify(listed)}`,
       );
       for (const space of [spaces.writable, spaces.readable]) {
-        await call(client, 'tonk_query', { space, document: 'concept:\n' });
+        await call(client, 'tonk_query', { space, document: READ });
       }
       const refused = await client.callTool({
         name: 'tonk_evaluate',
@@ -440,14 +436,14 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
       await call(client, 'tonk_evaluate', { space: subject, document: NOTE });
       await call(client, 'tonk_evaluate', {
         space: subject,
-        document: 'library/install!:\n  component: tonk:library/notebook\n  time: 1.0\n',
+        document: '(:library/install! {:component tonk:library/notebook :time 1.0})\n',
       });
       const scratch = await call(await connect(), 'tonk_query', {
-        space: subject, document: 'notebook:\n  this: id:notebook/scratch\n  title: ?title\n',
+        space: subject, document: '(concept :notebook/title :the xyz.tonk.notebook/title :as text)\n(select (id:notebook/scratch :notebook/title ?title))\n',
       });
       assert.match(JSON.stringify(scratch.structuredContent), /Scratch/);
       await revoke(person.page, { agent, space: subject });
-      const readRefusal = await untilRefused(client, 'tonk_query', () => ({ space: subject, document: 'concept:\n' }), {
+      const readRefusal = await untilRefused(client, 'tonk_query', () => ({ space: subject, document: READ }), {
         since: Date.now(), budget: REVOKE_BUDGET,
       });
       assert.match(readRefusal.text, /revoked|no access/i);
@@ -470,12 +466,12 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
         };
         await sync('pull');
         const write = await fetch(branch + '/evaluate?transact=true', {
-          method: 'POST', headers: { 'content-type': 'application/yaml' }, body: document,
+          method: 'POST', headers: { 'content-type': 'text/plain' }, body: document,
         });
         if (!write.ok) throw new Error(await write.text());
         await sync('push');
         const read = await fetch(branch + '/evaluate?transact=false', {
-          method: 'POST', headers: { 'content-type': 'application/yaml' }, body: query,
+          method: 'POST', headers: { 'content-type': 'text/plain' }, body: query,
         });
         if (!read.ok) throw new Error(await read.text());
         return JSON.stringify((await read.json()).matches_after);
@@ -516,7 +512,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
         [{ name, access: 'read' }],
         `listed ${JSON.stringify(listed)}`,
       );
-      await call(client, 'tonk_query', { space: subject, document: 'concept:\n' });
+      await call(client, 'tonk_query', { space: subject, document: READ });
       const refused = await client.callTool({
         name: 'tonk_evaluate',
         arguments: { space: subject, document: NOTE },
@@ -573,7 +569,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
       const { ms, text } = await untilRefused(
         client,
         'tonk_query',
-        () => ({ space: subject, document: 'concept:\n' }),
+        () => ({ space: subject, document: READ }),
         { since, budget: LINK_REVOKE_BUDGET },
       );
       console.log(`revoke a grant from a share link: tonk_query refused after ${ms} ms: ${text.slice(0, 300)}`);
@@ -600,10 +596,10 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
           );
           assert.ok(open, 'tools/list lacks tonk_open_space');
           const resource = await client.readResource({ uri: open._meta.ui.resourceUri });
-          // The notes' directory page: every e2e-note, each with its label.
+          // The notes' directory page: every note, each with its label.
           const result = await call(client, 'tonk_open_space', {
             space: spaces.writable,
-            path: '/e2e-note',
+            path: '/e2e.note%2Flabel',
           });
           const view = await showView({
             client,
@@ -645,7 +641,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
               async ([space, document]) => {
                 const response = await fetch(`/api/repository/${space}/branch/main/evaluate`, {
                   method: 'POST',
-                  headers: { 'content-type': 'application/yaml' },
+                  headers: { 'content-type': 'text/plain' },
                   body: document,
                 });
                 if (!response.ok)
@@ -690,7 +686,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
     }
 
     await step('full space home supports navigation and honors task write access', async () => {
-      const garden = await readFile(new URL('./fixtures/garden.yaml', import.meta.url), 'utf8');
+      const garden = await readFile(new URL('./fixtures/garden.clj', import.meta.url), 'utf8');
       const client = await connect();
       const tool = (await client.listTools()).tools.find((tool) => tool.name === 'tonk_open_space');
       const resource = await client.readResource({ uri: tool._meta.ui.resourceUri });
@@ -700,7 +696,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
         await person.page.evaluate(async ([space, document]) => {
           const branch = '/api/repository/' + encodeURIComponent(space) + '/branch/main';
           const response = await fetch(branch + '/evaluate?transact=true', {
-            method: 'POST', headers: { 'content-type': 'application/yaml' }, body: document,
+            method: 'POST', headers: { 'content-type': 'text/plain' }, body: document,
           });
           if (!response.ok) throw Error(await response.text());
           const pushed = await fetch(branch + '/sync/push', { method: 'POST' });
@@ -712,7 +708,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
         const view = await showView({ client, result, resource, frames: false });
         const taskExists = async () => {
           const answer = await call(client, 'tonk_query', {
-            space, document: 'garden-task:\n  this: id:test-seedlings\n  title: ?title',
+            space, document: '(concept :garden/task :the garden.task/title :as text)\n(select (id:test-seedlings :garden/task ?title))\n',
           });
           return answer.structuredContent.page.rows > 0;
         };
@@ -771,7 +767,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
         );
         const joined = await call(recipient, 'tonk_join_accept', { link: passlink, access: 'read' });
         assert.equal(joined.structuredContent.space, spaces.writable);
-        await call(recipient, 'tonk_query', { space: spaces.writable, document: 'concept:\n' });
+        await call(recipient, 'tonk_query', { space: spaces.writable, document: READ });
       },
     );
 
@@ -783,7 +779,7 @@ test('the hosted agent connects, is approved, and reads and writes spaces', asyn
       await step(`revoking ${kind} refuses the agent within ${budget} ms`, async () => {
         const subject = space();
         const client = await connect();
-        const read = { space: subject, document: 'concept:\n' };
+        const read = { space: subject, document: READ };
         // Answered before, so a refusal after is the revocation's.
         await call(client, 'tonk_query', read);
         await boot(person.page, origin);
