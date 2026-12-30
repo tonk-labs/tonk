@@ -1513,22 +1513,7 @@ async fn run(argv: Vec<std::ffi::OsString>) -> i32 {
         Command::Export { out, branch } => {
             export_op(out, branch.as_deref(), space.as_deref()).await
         }
-        Command::Outline { route } => {
-            let (_, site) = match open_selected(space.as_deref()).await {
-                Ok(opened) => opened,
-                Err(code) => return code,
-            };
-            match render::outline_target(&site, &route).await {
-                Ok(tree) => match serde_json::to_string_pretty(&tree) {
-                    Ok(json) => {
-                        println!("{json}");
-                        ExitCode::Success
-                    }
-                    Err(err) => print_failure(err),
-                },
-                Err(err) => print_failure(err),
-            }
-        }
+        Command::Outline { route } => outline_op(route, space.as_deref()).await,
         Command::Render { route, out } => render_op(route, out, space.as_deref()).await,
         Command::Import {
             file,
@@ -2350,6 +2335,17 @@ async fn export_op(out: Option<PathBuf>, branch: Option<&str>, space: Option<&st
         // The reader (e.g. `head`) closed stdout early: exit quietly.
         Err(transfer::TransferError::ReaderClosed) => ExitCode::Success,
         Err(err) => print_coded(err),
+    }
+}
+
+async fn outline_op(route: String, space: Option<&str>) -> ExitCode {
+    let (_, site) = match open_selected(space).await {
+        Ok(opened) => opened,
+        Err(code) => return code,
+    };
+    match render::outline_target(&site, &route).await {
+        Ok(tree) => print_json(&tree),
+        Err(err) => print_failure(err),
     }
 }
 
