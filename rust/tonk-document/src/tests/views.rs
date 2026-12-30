@@ -221,6 +221,37 @@ async fn it_says_what_an_entity_that_is_not_drawn_lacks() {
     assert_eq!(again.lacks.len(), 1, "and again once it is drawn no more");
 }
 
+/// What is not drawn is read again once the branch or a layer beside it moved,
+/// and not each time the page's worker looks: opening any view makes it look.
+#[dialog_common::test]
+async fn it_reads_what_is_not_drawn_again_only_where_something_moved() {
+    for ask in [
+        of("app.todo/card", Some("todo:1")),
+        of("app.todo/none", None),
+    ] {
+        let (stack, env) = holding(DETAIL).await;
+        let mut view = View::new(stack.clone(), ask);
+        view.step(false, &env).await.expect("it steps");
+        view.undrawn(&env).await.expect("it says");
+        let read = view.read.clone();
+        assert!(read.is_some());
+        view.step(false, &env).await.expect("it steps");
+        view.undrawn(&env).await.expect("it says");
+        assert_eq!(view.read, read);
+
+        for text in [
+            "(assert (todo:2 :todo/note \"tall\"))",
+            "(assert (todo:2 :todo/open true :in :session))",
+        ] {
+            run(&stack, text, &env).await.expect("it lands");
+            let before = view.read.clone();
+            view.step(false, &env).await.expect("it steps");
+            view.undrawn(&env).await.expect("it says");
+            assert_ne!(view.read, before, "{text}");
+        }
+    }
+}
+
 /// What another release or a peer stored under the attribute of a concept
 /// that says something else.
 #[dialog_common::test]

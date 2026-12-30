@@ -25,7 +25,7 @@ use dialog_notation::view::places::Places;
 use dialog_notation::view::shape::{Subscription, is_view};
 use dialog_notation::{Analyzer, Checked, Step, Syntax, check_on};
 use dialog_query::DeductiveRule;
-use dialog_repository::Stack;
+use dialog_repository::{EphemeralRevision, Revision, Stack};
 use serde::{Deserialize, Serialize};
 
 use crate::facts::{Asked, Facts, facts};
@@ -281,11 +281,17 @@ enum State {
     Kept(Box<Subscription>, Option<Box<Drawn>>),
 }
 
+/// Where a branch and each layer kept in memory beside it stand.
+pub(crate) type Stands = (Option<Revision>, Vec<EphemeralRevision>);
+
 /// A view kept for one page.
 pub struct View {
     stack: Stack,
     ask: Ask,
     state: State,
+    /// Where the branch stood when it was last read why there is nothing to
+    /// draw. Until it moves the answer is the same.
+    pub(crate) read: Option<Stands>,
 }
 
 impl View {
@@ -295,7 +301,16 @@ impl View {
             stack,
             ask,
             state: State::New,
+            read: None,
         }
+    }
+
+    /// Where the branch stands now.
+    fn stands_at(&self) -> Stands {
+        let layers = self.stack.layers();
+        let layers = layers.iter().filter_map(|name| self.stack.layer(name));
+        let layers = layers.filter_map(|layer| Some(layer.ephemeral()?.revision()));
+        (self.stack.primary().revision(), layers.collect())
     }
 
     /// What the page does next; `None` where nothing changed. `defined` says
@@ -310,8 +325,13 @@ impl View {
     ) -> Result<Option<Frame>, Failed> {
         let kept = matches!(self.state, State::Kept(..));
         if !kept || defined {
+            let at = Some(self.stands_at());
+            if !defined && self.read == at && matches!(self.state, State::Undrawn(_)) {
+                return Ok(None);
+            }
             match find(&self.stack, &self.ask, env).await? {
                 Err(frame) => {
+                    self.read = at;
                     if matches!(&self.state, State::Undrawn(told) if *told == frame) {
                         return Ok(None);
                     }
@@ -333,6 +353,7 @@ impl View {
             return Ok(drawn.made(ops).map(Frame::Ops));
         }
         *kept = None;
+        self.read = None;
         let model = self.ask.model.trim_start_matches(':');
         let mut drawn = Drawn::new(&self.stack, subscription, model).map_err(Failed::Branch)?;
         let ops = drawn.step(env).await.map_err(Failed::Branch)?;
@@ -344,6 +365,7 @@ impl View {
     /// Why the drawing that stands is empty, where the page was not told yet:
     /// what a view of an entity reads of it, and what of that is lacking.
     pub async fn undrawn<E: Reader>(&mut self, env: &E) -> Result<Option<Frame>, Failed> {
+        let at = Some(self.stands_at());
         let (State::Kept(subscription, Some(drawn)), Some(entity)) =
             (&mut self.state, &self.ask.entity)
         else {
@@ -351,10 +373,15 @@ impl View {
         };
         if !drawn.roots.is_empty() {
             drawn.undrawn = None;
+            self.read = None;
+            return Ok(None);
+        }
+        if self.read == at {
             return Ok(None);
         }
         let asked = Asked::by(&subscription.shaped);
         let undrawn = facts(&self.stack, entity, &asked, env).await?;
+        self.read = at;
         if undrawn == drawn.undrawn {
             return Ok(None);
         }

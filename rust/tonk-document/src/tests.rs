@@ -461,6 +461,10 @@ async fn it_reads_one_name_as_the_list_of_all_has_it() {
         let one = names::named(&stack, name, &env).await.unwrap();
         let held: Vec<_> = held.iter().map(|concept| concept.claim.clone()).collect();
         assert_eq!(one, held, "{name}");
+        for claim in held {
+            let related = names::related(&stack, &claim.the, &env).await.unwrap();
+            assert!(related.contains(&claim), "{}", claim.the);
+        }
     }
     for other in ["todo/none", "todo", "app.todo/none", "", "no name"] {
         let one = names::named(&stack, other, &env).await.unwrap();
