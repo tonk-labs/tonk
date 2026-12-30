@@ -1,6 +1,6 @@
 //! Documents run on a branch, as a cell runs them.
 
-use dialog_corpus::Changes;
+use dialog_corpus::{Changes, Entity};
 use dialog_notation::apply::{Did, Writer};
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
 use dialog_repository::{Stack, StackEnv};
