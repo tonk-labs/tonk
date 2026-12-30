@@ -508,8 +508,12 @@ thread_local! {
     static PARKED: RefCell<Option<Parked>> = const { RefCell::new(None) };
 }
 
-/// How long a draft waits for the page of its notebook.
-const PARKED_MS: i32 = 30_000;
+/// How long a draft waits for the page of its notebook before it says so.
+const OVERDUE_MS: i32 = 30_000;
+
+/// What is said then.
+const OVERDUE: &str = "This notebook hasn't opened yet. What you typed after naming it \
+                       isn't saved, and stays here until it opens.";
 
 /// The draft a notebook is being created from.
 ///
@@ -562,7 +566,8 @@ impl Draft {
         let Some((body, holder)) = holder else {
             return notebook.release();
         };
-        let place = notebook.host().get_bounding_client_rect();
+        let draft = notebook.host();
+        let place = draft.get_bounding_client_rect();
         let style = format!(
             "position: fixed; left: {}px; top: {}px; width: {}px; height: {}px;",
             place.left(),
@@ -581,6 +586,7 @@ impl Draft {
         let entity = self.entity.clone();
         let parked = Parked {
             notebook,
+            _left: Left::watch(&draft, &self.entity),
             entity: self.entity,
             title: self.title,
             document: self.document,
@@ -590,19 +596,11 @@ impl Draft {
         if let Some(before) = before {
             before.release();
         }
-        let give_up = Closure::once_into_js(move || {
-            let parked = PARKED.with(|held| {
-                let mut held = held.borrow_mut();
-                held.take_if(|parked| parked.entity == entity)
-            });
-            if let Some(parked) = parked {
-                parked.release();
-            }
-        });
+        let overdue = Closure::once_into_js(move || Parked::overdue(&entity));
         if let Some(window) = window() {
             let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
-                give_up.unchecked_ref(),
-                PARKED_MS,
+                overdue.unchecked_ref(),
+                OVERDUE_MS,
             );
         }
     }
@@ -616,9 +614,119 @@ struct Parked {
     document: String,
     /// What holds the editor meanwhile.
     holder: HtmlElement,
+    /// Lets the editor go once the author does.
+    _left: Option<Left>,
+}
+
+/// Watches for the author going elsewhere while a draft is parked.
+///
+/// The display around the draft shows whatever page its site is at, and names
+/// it in `model`. Its first change is to the notebook's page, and the next
+/// one is away from it.
+struct Left {
+    observer: MutationObserver,
+    _callback: Closure<dyn FnMut()>,
+}
+
+impl Left {
+    fn watch(draft: &HtmlElement, entity: &str) -> Option<Left> {
+        let page = draft.closest("tonk-display").ok()??;
+        let site = page.get_attribute("entity")?;
+        let shown = move || {
+            let document = window()?.document()?;
+            let displays = document.query_selector_all("tonk-display").ok()?;
+            let displays = (0..displays.length()).filter_map(|at| displays.item(at));
+            displays
+                .filter_map(|display| display.dyn_into::<Element>().ok())
+                .rfind(|display| display.get_attribute("entity").as_ref() == Some(&site))?
+                .get_attribute("model")
+        };
+        let index = page.get_attribute("model");
+        let notebook = RefCell::new(None);
+        let entity = entity.to_owned();
+        let callback = Closure::<dyn FnMut()>::new(move || {
+            let shown = shown();
+            // Nothing is shown while the site's page is drawn anew.
+            if shown.is_none() {
+                return;
+            }
+            let mut notebook = notebook.borrow_mut();
+            if notebook.is_none() {
+                if shown != index {
+                    *notebook = shown;
+                }
+                return;
+            }
+            if *notebook == shown {
+                return;
+            }
+            // On a task of its own: this callback goes with the draft.
+            let entity = entity.clone();
+            let release = Closure::once_into_js(move || {
+                if let Some(parked) = Parked::take(&entity) {
+                    parked.release();
+                }
+            });
+            if let Some(window) = window() {
+                let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+                    release.unchecked_ref(),
+                    0,
+                );
+            }
+        });
+        let observer = MutationObserver::new(callback.as_ref().unchecked_ref()).ok()?;
+        let init = MutationObserverInit::new();
+        init.set_child_list(true);
+        init.set_subtree(true);
+        init.set_attribute_filter(&js_sys::Array::of1(&"model".into()));
+        let body = window()?.document()?.body()?;
+        observer.observe_with_options(&body, &init).ok()?;
+        Some(Left {
+            observer,
+            _callback: callback,
+        })
+    }
+}
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        self.observer.disconnect();
+    }
 }
 
 impl Parked {
+    /// The draft that waits for the page of `entity`, if it does still.
+    fn take(entity: &str) -> Option<Parked> {
+        PARKED.with(|held| held.borrow_mut().take_if(|parked| parked.entity == entity))
+    }
+
+    /// The page of `entity` takes long. The editor is the only place that has
+    /// what was typed since, so it stays, and says how things are.
+    fn overdue(entity: &str) {
+        let holder = PARKED.with(|held| {
+            let held = held.borrow();
+            let parked = held.as_ref().filter(|parked| parked.entity == entity);
+            parked.map(|parked| parked.holder.clone())
+        });
+        let notice = window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.create_element("wa-callout").ok());
+        let (Some(holder), Some(notice)) = (holder, notice) else {
+            return;
+        };
+        let _ = notice.set_attribute("variant", "warning");
+        let _ = notice.set_attribute("role", "status");
+        notice.set_text_content(Some(OVERDUE));
+        // Whoever writes on for long gets to all of it.
+        let top = holder.get_bounding_client_rect().top().max(0.0);
+        let style = holder.style();
+        let _ = style.set_property("top", &format!("{top}px"));
+        let _ = style.set_property("height", "auto");
+        let _ = style.set_property("bottom", "0");
+        let _ = style.set_property("overflow", "auto");
+        let _ = holder.prepend_with_node_1(&notice);
+    }
+
     /// Go on as the notebook that `host` shows.
     fn go_on(self, host: &HtmlElement) {
         let notebook = self.notebook;
@@ -2352,6 +2460,46 @@ mod tests {
         assert_eq!(text(&editor), "# T\n\ntyped on");
         index.remove();
         pass(20).await;
+    }
+
+    #[dialog_common::test]
+    async fn it_keeps_what_was_typed_until_the_notebook_opens_however_late() {
+        let (index, editor) = draft("# T").await;
+        let draft = Draft::becoming(CREATED, "T", "# T").unwrap();
+        draft.leave();
+        index.remove();
+        write(&editor, "# T\n\ntyped");
+        Parked::overdue(CREATED);
+        let holder = editor.closest("[draft]").unwrap().unwrap();
+        assert!(holder.text_content().unwrap().contains(OVERDUE));
+        assert_eq!(text(&editor), "# T\n\ntyped");
+
+        let page = page(CREATED, &[("id:b1", "N1", "# T")]);
+        body().append_child(&page).unwrap();
+        pass(100).await;
+        assert_eq!(prose(&page), Some(editor.clone()));
+        assert_eq!(text(&editor), "# T\n\ntyped");
+        assert!(!holder.is_connected(), "and nothing is said any more");
+        page.remove();
+        pass(20).await;
+    }
+
+    #[dialog_common::test]
+    async fn it_lets_the_draft_go_once_the_author_does() {
+        let site = [("entity", "site:1"), ("model", "index")];
+        let display = element("tonk-display", &site);
+        body().append_child(&display).unwrap();
+        let (index, editor) = draft("# T").await;
+        display.append_child(&index).unwrap();
+        Draft::becoming(CREATED, "T", "# T").unwrap().leave();
+        index.remove();
+        display.set_attribute("model", "notebook").unwrap();
+        pass(20).await;
+        assert!(editor.is_connected(), "the notebook's page is on its way");
+        display.set_attribute("model", "elsewhere").unwrap();
+        pass(20).await;
+        assert!(!editor.is_connected(), "nothing is left over that page");
+        display.remove();
     }
 
     #[dialog_common::test]
