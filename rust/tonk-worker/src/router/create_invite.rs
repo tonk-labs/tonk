@@ -466,6 +466,7 @@ pub(super) async fn mint_invite(
 
 /// Called only after a held passlink request has been approved. The writer's
 /// operator must prove the same /use capability as the browser account.
+#[cfg(any(feature = "volatile-storage", test))]
 pub(super) async fn hosted_passlink(
     tonk: &crate::TonkState,
     space: &dialog_varsig::Did,

@@ -5671,7 +5671,6 @@ dependencies = [
  "blake3",
  "bs58",
  "bytes",
- "console_error_panic_hook",
  "dialog-capability",
  "dialog-common",
  "dialog-corpus",
