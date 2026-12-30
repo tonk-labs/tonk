@@ -86,6 +86,8 @@ pub struct Schema {
     concepts: Vec<Concept>,
     /// What the rules read to conclude those that are records.
     rules: Vec<Concluded>,
+    /// The relations of the commands that a rule acts on.
+    heard: BTreeSet<String>,
 }
 
 impl Schema {
@@ -102,6 +104,19 @@ impl Schema {
             Term::var("cause"),
         )
         .with_layer(Term::from(memory));
+        let on: Relation = "dialog.rule/on".parse().context("a name of dialog's")?;
+        let heard = AttributeQueryAll::new(
+            Term::from(on),
+            Term::var("of"),
+            Term::var("is"),
+            Term::var("cause"),
+        );
+        let heard = stack.read(heard, &[], &site.operator).await;
+        let heard = heard.map_err(|error| anyhow!("read what the rules act on: {error}"))?;
+        let heard = heard.rows.into_iter().filter_map(|row| match row.is {
+            Value::Entity(on) => Some(on.as_str().strip_prefix("on:")?.to_string()),
+            _ => None,
+        });
         let read = concepts(stack, &site.operator).await;
         let read = read.map_err(|error| anyhow!("read the concepts of the branch: {error}"))?;
         let rules = stack.read(rules, &[], &site.operator).await;
@@ -116,6 +131,7 @@ impl Schema {
             // can say. The checker refuses a use of the name, and says so.
             concepts: read.into_values().flatten().collect(),
             rules: rules.collect(),
+            heard: heard.collect(),
         })
     }
 
@@ -140,7 +156,8 @@ impl Schema {
         self.concepts.iter().map(|one| one.claim.clone()).collect()
     }
 
-    fn info(&self, shape: Shape) -> ConceptInfo {
+    fn info(&self, mut shape: Shape) -> ConceptInfo {
+        shape.command = shape.alone.is_none() && !shape.made && self.heard.contains(&shape.full);
         let named = |name: &str| self.concepts.iter().find(|one| one.claim.name == name);
         let own = named(&shape.name);
         let entity = own.and_then(|own| StoredClaim::of(&own.claim).ok());
