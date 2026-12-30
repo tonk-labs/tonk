@@ -280,7 +280,17 @@ async fn it_refuses_a_command_that_is_not_what_its_concept_says() {
 #[dialog_common::test]
 async fn it_draws_each_view_of_the_library() {
     use tonk_library::{PROFILE, SPACE, document};
-    for documents in [SPACE, PROFILE] {
+    let mut undrawn = Vec::new();
+    // What a space takes in later, over what it starts from.
+    let later = [
+        "notebook.clj",
+        "prose-editor.clj",
+        "table.clj",
+        "tree-inspector.clj",
+        "version-control.clj",
+    ];
+    let later: Vec<&str> = SPACE.iter().copied().chain(later).collect();
+    for documents in [&later, PROFILE] {
         let texts = documents.iter().filter_map(|path| document(path));
         let text = texts.collect::<Vec<_>>().join("\n");
         let (stack, env) = holding(&text).await;
@@ -301,14 +311,14 @@ async fn it_draws_each_view_of_the_library() {
             };
             let mut kept = View::new(stack.clone(), ask);
             let frame = kept.step(false, &env).await.expect("it steps");
-            assert!(
-                matches!(&frame, Some(Frame::Ops(ops)) if ops.from == 0),
-                "{model} {view}: {frame:?}"
-            );
-            drawn += 1;
+            match frame {
+                Some(Frame::Ops(ops)) if ops.from == 0 => drawn += 1,
+                other => undrawn.push(format!("{model} {view}: {other:?}")),
+            }
         }
         assert!(drawn > 10, "{drawn}");
     }
+    assert!(undrawn.is_empty(), "{}", undrawn.join("\n"));
 }
 
 /// A list that others write to is often ahead of the page. A click counts
