@@ -15,10 +15,10 @@ function attributes(object = {}) {
 }
 const request = { audience: 'did:key:test', callback: 'https://example.test/callback?request=1' };
 function fixture() {
-  const progress = attributes();
-  progress.setAttribute('entity', 'state:ceremony');
   const line = { textContent: '', hidden: true };
   const row = { dataset: { of: 'state:ceremony', ceremony: 'authorize-device', ceremonyState: 'done' } };
+  // The page draws every ceremony there is a row for.
+  const other = { dataset: { of: 'urn:tonk:approval:other', ceremony: 'authorize-device', ceremonyState: 'failed' } };
   // The device task page's own parts, recorded rather than drawn.
   const task = { waiting: false, step: 'ask', error: '' };
   const self = attributes({
@@ -29,26 +29,24 @@ function fixture() {
     linkError: text => { task.error = text; },
     request: { ...request },
     linkRequest() { return this.request; },
-    querySelector: selector => selector === '[data-ceremony-row]' ? row
-      : selector === '[data-ceremony-status]' ? line
-      : selector.startsWith('tonk-display') ? progress : null,
+    querySelector: selector => selector === '[data-ceremony-status]' ? line : null,
+    querySelectorAll: selector => selector === '[data-ceremony-row]' ? [other, row] : [],
     localLinkShow: () => false, viaShow: () => false, agentShow: () => false, text() {}, pane() {}, seat() {},
     context: () => ({ hash: '', path: '/settings/link', search: '' }), connectionsRefresh() {},
   });
   for (const name of ['base58', 'approval-entity', 'ceremony-target', 'link-outcome', 'refresh', 'describe', 'status']) {
     self[name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = (...args) => method(name)(self, ...args);
   }
-  return { self, row, progress, line };
+  return { self, row, line };
 }
 
 test('fresh approval hides an earlier completed or failed ceremony', () => {
   for (const state of ['done', 'failed', 'working', 'pending-ceremony']) {
-    const { self, row, line, progress } = fixture();
+    const { self, row, line } = fixture();
     row.dataset.ceremonyState = state;
     self.refresh(); self.describe();
     assert.equal(line.hidden, true);
     assert.equal(self.hasAttribute('data-passkey-requested'), false);
-    assert.equal(progress.getAttribute('entity'), self.approvalEntity(request));
   }
 });
 
@@ -117,13 +115,6 @@ test('approval entity uses the worker encoding and changes with either request f
   assert.notEqual(self.approvalEntity(request), self.approvalEntity({ ...request, callback: request.callback + '2' }));
 });
 
-// Before approval there is no request-specific row. That is an expected
-// absence, not a malformed ceremony that should expose schema diagnostics.
-test('an approval without a ceremony row has a quiet absence fallback', () => {
-  const display = form('[:tonk-display {:model :xyz.tonk.ceremony/status');
-  assert.match(display, /\[:span \{:slot "no-entity" :hidden true\}\]/);
-});
-
 // The rows observer re-runs describe on every write under the element, so a
 // repeated answer must not write the error line again.
 test('the device error line is written once for a repeated answer', () => {
@@ -187,7 +178,7 @@ test('agent progress settles after the passkey and can advance to done', () => {
   };
   const query = self.querySelector;
   self.querySelector = selector => selector === '[data-agent-approval]' ? self : nodes[selector] ?? query(selector);
-  self.querySelectorAll = selector => selector === '[data-agent-phase]' ? phases : [];
+  self.querySelectorAll = selector => selector === '[data-agent-phase]' ? phases : selector === '[data-ceremony-row]' ? [row] : [];
   self.dataset = {};
   self.request = null;
   self._agentAsked = 'one';

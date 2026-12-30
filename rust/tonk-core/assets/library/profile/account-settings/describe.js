@@ -1,6 +1,7 @@
 (self) => {
-  const row = self.querySelector('[data-ceremony-row]');
-  if (!row || row.dataset.of !== self.ceremonyTarget()) return;
+  const target = self.ceremonyTarget();
+  const row = [...self.querySelectorAll('[data-ceremony-row]')].find((row) => row.dataset.of === target);
+  if (!row) return;
   const which = row.dataset.ceremony;
   const state = row.dataset.ceremonyState;
   const detail = row.dataset.ceremonyDetail ?? '';

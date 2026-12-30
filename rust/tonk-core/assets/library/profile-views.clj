@@ -273,13 +273,6 @@
              [:span ?label]
              [:span {:class "switch-state" :data-switch-state ""} "switch"]]))
 
-; YAML 2473, `link-email`.
-(concept :account-registered-view/link-email :the xyz.tonk.account.registered.view/link-email :as {:html any})
-
-(view/html (?this :account-registered-view/link-email ?view)
-  (?this :account/registered {:email ?email})
-  (?view = [:span {:data-link-account ""} ?email]))
-
 ; YAML 2473, `email`.
 (concept :account-registered-view/email :the xyz.tonk.account.registered.view/email :as {:html any})
 
@@ -288,70 +281,6 @@
   (?view = [:div {:class "hub-kv"}
              [:span {:class "hub-kv-l"} "email"]
              [:span {:class "hub-kv-text" :data-settings-email ""} ?email]]))
-
-; YAML 2473, `settings`.
-(concept :account-registered-view/settings :the xyz.tonk.account.registered.view/settings :as {:html any})
-
-(view/html (?this :account-registered-view/settings ?view)
-  (?this :account/registered {:email ?email})
-  (?view = [:div {:data-account-registered ""}
-             [:section {:class "hub-sec" :aria-labelledby "sec-details"}
-               [:div {:class "hub-sec-h"} [:h3 {:id "sec-details"} "your details"]]
-               [:tonk-display {:model :xyz.tonk.account/name :view "editable"}]
-               [:div {:class "hub-kv"}
-                 [:span {:class "hub-kv-l"} "email"]
-                 [:span {:class "hub-kv-text" :data-settings-email ""} ?email]]
-               [:p {:class "hub-note"}
-                 "People and agents in your spaces see this name. Changes save when you leave the field."]]
-             [:section {:class "hub-sec" :aria-labelledby "sec-passkeys"}
-               [:div {:class "hub-sec-h"}
-                 [:h3 {:id "sec-passkeys"} "passkeys"]
-                 [:button {:class "hub-btn"
-                           :type "button"
-                           :data-add-passkey ""
-                           :data-account "tonk:add-passkey"
-                           :onclick {:assert (:tonk/add-passkey! {:account tonk:add-passkey}) :prevent-default true}}
-                   "add a passkey"]]
-               [:div {:class "hub-items passkey-list"}
-                 [:tonk-display {:model :xyz.tonk.account/passkey}]]
-               [:p {:class "hub-note" :data-passkeys-note ""}
-                 "Your device, browser or password manager stores your passkey."]]
-             [:section {:class "hub-sec recovery-panel"
-                        :aria-labelledby "sec-recovery"
-                        :data-recovery-panel ""}
-               [:div {:class "hub-sec-h"} [:h3 {:id "sec-recovery"} "recovery phrase"]]
-               [:div {:class "hub-items passkey-list"}
-                 [:tonk-display {:model :xyz.tonk.recovery/phrase}]]
-               [:tonk-display {:model :xyz.tonk.account/active :view "recovery-setup"}]
-               [:p {:class "hub-note recovery-inactive"}
-                 "Confirm your email to set up a recovery phrase."]]]))
-
-; YAML 2473, `deletion`.
-(concept :account-registered-view/deletion :the xyz.tonk.account.registered.view/deletion :as {:html any})
-
-(view/html (?this :account-registered-view/deletion ?view)
-  (?this :account/registered {:email ?email})
-  (?view = [:section {:class "hub-sec hub-apart" :aria-label "delete account"}
-             [:p {:class "hub-note" :data-delete-scope ""}
-               "Deletes your account and the spaces you own."]
-             [:span {:data-delete-owned "" :hidden true}
-               [:tonk-display {:model :xyz.tonk.space/owned :view "deletion"}]]
-             [:button {:class "hub-btn" :type "button" :data-delete-account-open ""}
-               "delete account"]
-             [:div {:class "hub-ask"
-                    :role "group"
-                    :aria-label "Delete your account? This can’t be undone."
-                    :data-delete-ask ""
-                    :hidden true}
-               [:p "Delete your account? This can’t be undone."]
-               [:div {:class "hub-ask-acts"}
-                 [:button {:class "hub-btn" :type "button" :data-ask-keep ""} "keep account"]
-                 [:button {:class "hub-btn hub-btn--ring"
-                           :type "button"
-                           :data-delete-account-submit ""
-                           :data-email ?email
-                           :onclick {:assert (:tonk/delete-account! {:email ?email}) :prevent-default true}}
-                   [:span {:data-delete-submit-label ""} "delete with passkey"]]]]]))
 
 ; YAML 2530, `directory`.
 (concept :account-name-view/directory :the xyz.tonk.account.name.view/directory :as {:html any})
@@ -382,53 +311,200 @@
                     :data-profile-rename-error ""
                     :role "alert"}]]]))
 
-; YAML 2551, `recovery-setup`.
-(concept :account-active-view/recovery-setup :the xyz.tonk.account.active.view/recovery-setup :as {:html any})
+; The account's settings, each part a view of `tonk:account`. A part is a list, so it
+; is there, and empty, where the facts it shows are not. A part with no row would
+; take the page away, read as `{:html (option …)}` too.
+(concept :hub-account/details :the xyz.tonk.hub.account/details :as {:html any})
+(concept :hub-account/names :the xyz.tonk.hub.account/names :as {:html any})
+(concept :hub-account/passkeys :the xyz.tonk.hub.account/passkeys :as {:html any})
+(concept :hub-account/phrases :the xyz.tonk.hub.account/phrases :as {:html any})
+(concept :hub-account/phrase-setup :the xyz.tonk.hub.account/phrase-setup :as {:html any})
+(concept :hub-account/phrase-later :the xyz.tonk.hub.account/phrase-later :as {:html any})
+(concept :hub-account/deletion :the xyz.tonk.hub.account/deletion :as {:html any})
+(concept :hub-account/owned :the xyz.tonk.hub.account/owned :as {:html any})
+(concept :hub-account/named :the xyz.tonk.hub.account/named :as {:html any})
+(concept :hub-account/emailed :the xyz.tonk.hub.account/emailed :as {:html any})
+(concept :hub-account/ceremonies :the xyz.tonk.hub.account/ceremonies :as {:html any})
 
-(view/html (?this :account-active-view/recovery-setup ?view)
-  (?this :account/active _)
-  (?view = [:recovery-phrase-gate {:data-recovery-setup ""}
-             [:p {:class "hub-note"}
-               "Use your recovery phrase to sign in without a passkey. Anyone with the phrase can sign in as you."]
-             [:label {:class "recovery-ack"}
-               [:input {:type "checkbox" :data-recovery-ack ""}]
-               [:span "I understand I can’t revoke or replace this phrase."]] " "
-             [:button {:class "hub-btn"
-                       :type "button"
-                       :data-add-recovery-phrase ""
-                       :data-account "tonk:add-recovery-phrase"
-                       :onclick {:assert (:tonk/add-recovery-phrase! {:account tonk:add-recovery-phrase}) :prevent-default true}
-                       :disabled true}
-               "set up a recovery phrase"]]))
+; Who is signed in, the passkeys and the recovery phrase.
+(view/html (tonk:account :hub-account/details ?view)
+  (?account :account/registered {:email ?email})
+  (tonk:account :hub-account/names {:html ?names})
+  (tonk:account :hub-account/passkeys {:html ?passkeys})
+  (tonk:account :hub-account/phrases {:html ?phrases})
+  (tonk:account :hub-account/phrase-setup {:html ?setup})
+  (tonk:account :hub-account/phrase-later {:html ?later})
+  (?view = [:div {:data-part ""}
+             ... (distinct [:div {:data-account-registered "" :data-of ?account}
+                             [:section {:class "hub-sec" :aria-labelledby "sec-details"}
+                               [:div {:class "hub-sec-h"} [:h3 {:id "sec-details"} "your details"]]
+                               ?names
+                               [:div {:class "hub-kv"}
+                                 [:span {:class "hub-kv-l"} "email"]
+                                 [:span {:class "hub-kv-text" :data-settings-email ""} ?email]]
+                               [:p {:class "hub-note"}
+                                 "People and agents in your spaces see this name. Changes save when you leave the field."]]
+                             [:section {:class "hub-sec" :aria-labelledby "sec-passkeys"}
+                               [:div {:class "hub-sec-h"}
+                                 [:h3 {:id "sec-passkeys"} "passkeys"]
+                                 [:button {:class "hub-btn"
+                                           :type "button"
+                                           :data-add-passkey ""
+                                           :data-account "tonk:add-passkey"
+                                           :onclick {:assert (:tonk/add-passkey! {:account tonk:add-passkey}) :prevent-default true}}
+                                   "add a passkey"]]
+                               ?passkeys
+                               [:p {:class "hub-note" :data-passkeys-note ""}
+                                 "Your device, browser or password manager stores your passkey."]]
+                             [:section {:class "hub-sec recovery-panel"
+                                        :aria-labelledby "sec-recovery"
+                                        :data-recovery-panel ""}
+                               [:div {:class "hub-sec-h"} [:h3 {:id "sec-recovery"} "recovery phrase"]]
+                               ?phrases
+                               ?setup
+                               ?later]])]))
 
-; YAML 2566, `directory`.
-(concept :recovery-phrase-view/directory :the xyz.tonk.recovery.phrase.view/directory :as {:html any})
+(view/html (tonk:account :hub-account/names ?view)
+  (?account :account-name-view/editable {:html ?form})
+  (?view = [:div {:data-part ""} ... (distinct ?form)]))
 
-(view/html (?this :recovery-phrase-view/directory ?view)
-  (?this :recovery/phrase {:created-at ?created-at})
-  (?view = [:div {:class "hub-item" :data-recovery-phrase-row "" :data-id ?this}
-             [:span {:class "hub-item-name"} "recovery phrase"]
-             [:span {:class "hub-item-meta"}
-               "set up "
-               [:span {:data-settings-passkey-created ""} ?created-at]
-               "; it cannot be revoked"]]))
+(view/html (tonk:account :hub-account/passkeys ?view)
+  (?passkey :account/passkey {:created-on ?created-on :created-at ?created-at})
+  (?view = [:div {:class "hub-items passkey-list"}
+             ... (distinct [:div {:class "hub-item" :data-id ?passkey}
+                             [:span {:class "hub-item-name" :data-settings-passkey-device ""} ?created-on]
+                             [:span {:class "hub-item-meta"}
+                               "added "
+                               [:span {:data-settings-passkey-created ""} ?created-at]]])]))
 
-; YAML 2572, `directory`.
-(concept :account-passkey-view/directory :the xyz.tonk.account.passkey.view/directory :as {:html any})
+; The phrase that is set up, or how to set one up, or why it can't be yet.
+(view/html (tonk:account :hub-account/phrases ?view)
+  (?phrase :recovery/phrase {:created-at ?created-at})
+  (?view = [:div {:class "hub-items passkey-list"}
+             ... (distinct [:div {:class "hub-item" :data-recovery-phrase-row "" :data-id ?phrase}
+                             [:span {:class "hub-item-name"} "recovery phrase"]
+                             [:span {:class "hub-item-meta"}
+                               "set up "
+                               [:span {:data-settings-passkey-created ""} ?created-at]
+                               "; it cannot be revoked"]])]))
 
-(view/html (?this :account-passkey-view/directory ?view)
-  (?this :account/passkey {:created-on ?created-on :created-at ?created-at})
-  (?view = [:div {:class "hub-item" :data-id ?this}
-             [:span {:class "hub-item-name" :data-settings-passkey-device ""} ?created-on]
-             [:span {:class "hub-item-meta"}
-               "added "
-               [:span {:data-settings-passkey-created ""} ?created-at]]]))
+(concept :account/phrase-due :the xyz.tonk.account/phrase-due :as boolean)
+(rule (deduce (?account :account/phrase-due true))
+  (?account :account/active _)
+  (unless (_ :recovery/phrase _)))
+
+(view/html (tonk:account :hub-account/phrase-setup ?view)
+  (?account :account/phrase-due true)
+  (?view = [:div {:data-part ""}
+             ... (distinct [:recovery-phrase-gate {:data-recovery-setup "" :data-of ?account}
+                             [:p {:class "hub-note"}
+                               "Use your recovery phrase to sign in without a passkey. Anyone with the phrase can sign in as you."]
+                             [:label {:class "recovery-ack"}
+                               [:input {:type "checkbox" :data-recovery-ack ""}]
+                               [:span "I understand I can’t revoke or replace this phrase."]] " "
+                             [:button {:class "hub-btn"
+                                       :type "button"
+                                       :data-add-recovery-phrase ""
+                                       :data-account "tonk:add-recovery-phrase"
+                                       :onclick {:assert (:tonk/add-recovery-phrase! {:account tonk:add-recovery-phrase}) :prevent-default true}
+                                       :disabled true}
+                               "set up a recovery phrase"]])]))
+
+(concept :account/phrase-later :the xyz.tonk.account/phrase-later :as boolean)
+(rule (deduce (?account :account/phrase-later true))
+  (?account :account/registered _)
+  (unless (_ :account/active _))
+  (unless (_ :recovery/phrase _)))
+
+(view/html (tonk:account :hub-account/phrase-later ?view)
+  (?account :account/phrase-later true)
+  (?view = [:div {:data-part ""}
+             ... (distinct [:p {:class "hub-note recovery-inactive" :data-of ?account}
+                             "Confirm your email to set up a recovery phrase."])]))
+
+(view/html (tonk:account :hub-account/deletion ?view)
+  (?account :account/registered {:email ?email})
+  (tonk:account :hub-account/owned {:html ?owned})
+  (?view = [:div {:data-part ""}
+             ... (distinct [:section {:class "hub-sec hub-apart" :aria-label "delete account" :data-of ?account}
+                             [:p {:class "hub-note" :data-delete-scope ""}
+                               "Deletes your account and the spaces you own."]
+                             ?owned
+                             [:button {:class "hub-btn" :type "button" :data-delete-account-open ""}
+                               "delete account"]
+                             [:div {:class "hub-ask"
+                                    :role "group"
+                                    :aria-label "Delete your account? This can’t be undone."
+                                    :data-delete-ask ""
+                                    :hidden true}
+                               [:p "Delete your account? This can’t be undone."]
+                               [:div {:class "hub-ask-acts"}
+                                 [:button {:class "hub-btn" :type "button" :data-ask-keep ""} "keep account"]
+                                 [:button {:class "hub-btn hub-btn--ring"
+                                           :type "button"
+                                           :data-delete-account-submit ""
+                                           :data-email ?email
+                                           :onclick {:assert (:tonk/delete-account! {:email ?email}) :prevent-default true}}
+                                   [:span {:data-delete-submit-label ""} "delete with passkey"]]]]])]))
+
+; The account this device is linked to has a name.
+(concept :account/named :the xyz.tonk.account/named :as boolean)
+(rule (deduce (tonk:account :account/named true))
+  (_ :account/link {:account ?account})
+  (?account :account/name _))
+
+; The spaces that go with the account: `account-settings` counts them.
+(view/html (tonk:account :hub-account/owned ?view)
+  (?space :space/owned _)
+  (?view = [:span {:data-delete-owned "" :hidden true}
+             ... (distinct [:span {:data-owned-space "" :data-of ?space}])]))
+
+; The account this device is linked to has a name.
+(concept :account/named :the xyz.tonk.account/named :as boolean)
+(rule (deduce (tonk:account :account/named true))
+  (_ :account/link {:account ?account})
+  (?account :account/name _))
+
+; Whose account a device or an app asks for: its name or, with none, its email or,
+; with neither, that there is none to show.
+(concept :account/shown-as :the xyz.tonk.account/shown-as :as text)
+(rule (deduce (?account :account/shown-as ?email))
+  (?account :account/registered {:email ?email})
+  (unless (tonk:account :account/named true)))
+(rule (deduce (tonk:account :account/shown-as "account email unavailable"))
+  (_ :tonk/hub _)
+  (unless (tonk:account :account/named true))
+  (unless (_ :account/registered _)))
+
+(view/html (tonk:account :hub-account/named ?view)
+  (_ :account/link {:account ?account})
+  (?account :account-name-view/directory {:html ?name})
+  (?view = [:span ... (distinct ?name)]))
+
+(view/html (tonk:account :hub-account/emailed ?view)
+  (?account :account/shown-as ?shown)
+  (?view = [:span {:data-link-account-email ""} ... (distinct [:span {:data-of ?account} ?shown])]))
+
+; How the account's ceremonies go: `account-settings` words the one it asked for.
+(view/html (tonk:account :hub-account/ceremonies ?view)
+  (?target :ceremony/status {:ceremony ?ceremony :state ?state :detail ?detail})
+  (?view = [:div {:hidden true}
+             ... (distinct [:span {:data-ceremony-row ""
+                                   :data-of ?target
+                                   :data-ceremony ?ceremony
+                                   :data-ceremony-state ?state
+                                   :data-ceremony-detail ?detail}])]))
 
 ; YAML 3913, `ui`.
 (concept :hub-view/ui :the xyz.tonk.hub.view/ui :as {:html any})
 
 (view/html (?this :hub-view/ui ?view)
   (?this :tonk/hub _)
+  (tonk:account :hub-account/details {:html ?details})
+  (tonk:account :hub-account/deletion {:html ?deletion})
+  (tonk:account :hub-account/named {:html ?named})
+  (tonk:account :hub-account/emailed {:html ?emailed})
+  (tonk:account :hub-account/ceremonies {:html ?ceremonies})
   (?view = [:div {:class "hub-page tonk-hub" :style "visibility:hidden" :data-styling ""}
              [:tab-title {:text "Tonk"}]
              [:hub-bar {:class "hub-top"}
@@ -750,7 +826,7 @@
                                [:div {:data-agent-index ""}]]
                              [:div {:data-contacts-list ""}]]]
                          [:div {:class "hub-account"}
-                           [:tonk-display {:model :xyz.tonk.account/registered :view "settings"}]
+                           ?details
                            [:section {:class "hub-sec"
                                       :aria-labelledby "sec-conn"
                                       :data-agent-connections ""
@@ -784,7 +860,7 @@
                                            :data-sign-out-submit ""
                                            :onclick {:assert (:tonk/sign-out! {:time .timeStamp}) :prevent-default true}}
                                    "sign out"]]]]
-                           [:tonk-display {:model :xyz.tonk.account/registered :view "deletion"}]]]]
+                           ?deletion]]]
                      [:div {:class "pane fabb-page"
                             :data-pane "link"
                             :hidden true
@@ -809,13 +885,7 @@
                              [:dd {:data-link-name ""}]
                              [:dt "your account"]
                              [:dd {:data-link-account-cell ""}
-                               [:tonk-display {:model :xyz.tonk.account/link :view "label"}
-                                 [:span {:slot "empty"}]]
-                               [:tonk-display {:model :xyz.tonk.account/registered
-                                               :view "link-email"
-                                               :data-link-account-email ""}
-                                 [:span {:slot "loading"} "loading account…"]
-                                 [:span {:slot "no-entity"} "account email unavailable"]]]]
+                               ?named ?emailed]]
                            [:p {:class "fabb-note" :data-link-explanation ""}
                              "Approve only if you just requested this connection."]
                            [:tonk-message {:kind "error"
@@ -945,13 +1015,7 @@
                              [:dd {:data-agent-host ""} "…"]
                              [:dt "your account"]
                              [:dd {:data-agent-account-cell ""}
-                               [:tonk-display {:model :xyz.tonk.account/link :view "label"}
-                                 [:span {:slot "empty"}]]
-                               [:tonk-display {:model :xyz.tonk.account/registered
-                                               :view "link-email"
-                                               :data-link-account-email ""}
-                                 [:span {:slot "loading"} "loading account…"]
-                                 [:span {:slot "no-entity"} "account email unavailable"]]]]
+                               ?named ?emailed]]
                            [:p {:class "fabb-note" :data-agent-warning "" :hidden true}]
                            [:fieldset {:class "fabb-group" :data-agent-options "" :hidden true}
                              [:legend "which agent"]]
@@ -1010,10 +1074,7 @@
                           :role "status"
                           :aria-live "polite"
                           :hidden true}]
-                     [:tonk-display {:model :xyz.tonk.ceremony/status
-                                     :entity "state:ceremony"
-                                     :view "settings"}
-                       [:span {:slot "no-entity" :hidden true}]]
+                     ?ceremonies
                      [:div {:data-custody-seat "" :aria-hidden "true"}]]
                    [:div {:class "fabb-page signed-out-wall" :data-signed-out-wall ""}
                      [:header {:class "fabb-top"}
@@ -1378,33 +1439,6 @@
              [:resend-activation
                [:button {:type "button" :data-resend-activation ""} "resend activation email"]
                [:span {:class "resend-status" :data-resend-status "" :role "status"}]]]))
-
-; YAML 8350, `settings`.
-(concept :ceremony-status-view/settings :the xyz.tonk.ceremony.status.view/settings :as {:html any})
-
-(view/html (?this :ceremony-status-view/settings ?view)
-  (?this :ceremony/status {:ceremony ?ceremony :state ?state :detail ?detail})
-  (?view = [:span {:data-ceremony-row ""
-                   :data-of ?this
-                   :data-ceremony ?ceremony
-                   :data-ceremony-state ?state
-                   :data-ceremony-detail ?detail
-                   :hidden true}]))
-
-; YAML 8359, `deletion`.
-(concept :space-owned-view/deletion :the xyz.tonk.space.owned.view/deletion :as {:html any})
-
-(view/html (?this :space-owned-view/deletion ?view)
-  (?this :space/owned _)
-  (?view = [:span {:data-owned-space "" :data-of ?this}
-             [:tonk-display {:model :xyz.tonk/space :entity ?this :view "name"}]]))
-
-; YAML 8368, `name`.
-(concept :space-view/name :the xyz.tonk.space.view/name :as {:html any})
-
-(view/html (?this :space-view/name ?view)
-  (?this :tonk/space {:name (option ?name)})
-  (?view = [:span {:data-space-name ""} (option ?name)]))
 
 ; YAML 10128, `label`.
 (concept :space-view/label :the xyz.tonk.space.view/label :as {:html any})

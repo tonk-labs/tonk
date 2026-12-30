@@ -1,12 +1,12 @@
 (self) => {
   const target = self.ceremonyTarget();
-  const progress = self.querySelector('tonk-display[model="xyz.tonk.ceremony/status"]');
-  if (progress && progress.getAttribute('entity') !== target) {
+  if ((self._target ?? 'state:ceremony') !== target) {
     self.status('');
     self.removeAttribute('data-ceremony');
     self.removeAttribute('data-ceremony-state');
     self.removeAttribute('data-passkey-requested');
-    progress.setAttribute('entity', target);
+    self._target = target;
+    self.describe();
   }
   if (self.localLinkShow()) return;
   if (self.viaShow()) return;

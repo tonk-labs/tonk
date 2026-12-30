@@ -1250,7 +1250,7 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
         // Connections load on opening; there is no refresh button, and
         // with none the note says how one connects.
         "data-connections-note",
-        r#"<tonk-display model=":xyz.tonk.account/registered" view="deletion">"#,
+        "{deletion}",
     ] {
         assert!(
             panel.contains(contract),
@@ -1269,24 +1269,22 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
     // view that renders them rather than carrying their markup; the
     // ceremony's progress is a row it words.
     assert!(
-        panel.contains(r#"<tonk-display model=":xyz.tonk.account/registered" view="settings">"#),
+        panel.contains("<div class=\"hub-account\">{details}"),
         "the account pane must render the registration facts, not paint them",
     );
-    assert!(panel.contains(
-        r#"<tonk-display model=":xyz.tonk.ceremony/status" entity="state:ceremony" view="settings">"#
-    ));
+    assert!(panel.contains("{ceremonies}"));
 
     // Deleting stands apart, on the registration view, because the
     // command carries the verified address and that view has it. It asks
     // first in place; the answer is `delete with passkey`.
-    let deletion = view(&PROFILE, ":account-registered-view/deletion");
+    let deletion = view(&PROFILE, ":hub-account/deletion");
     assert!(deletion.contains("data-delete-account-submit data-email={email}"));
     assert!(deletion.contains(":tonk/delete-account! "));
     assert!(deletion.contains("<p>Delete your account? This can’t be undone.</p>"));
     assert!(deletion.contains("data-ask-keep>keep account</button>"));
     assert!(deletion.contains("<span data-delete-submit-label>delete with passkey</span>"));
     assert!(
-        deletion.contains(r#"<tonk-display model=":xyz.tonk.space/owned" view="deletion">"#),
+        deletion.contains("{owned}"),
         "what the deletion deletes is counted from the owned-space facts",
     );
     assert!(!deletion.contains("data-delete-confirm"));
@@ -1904,12 +1902,8 @@ fn it_draws_a_devices_request_as_the_connect_a_device_task() {
     assert!(pane.contains("<dt>your account</dt>"));
     // the account reads by its name (the mock's "Alex"), the email only
     // while no name row has arrived
-    assert!(pane.contains(
-        "<dd data-link-account-cell><tonk-display model=\":xyz.tonk.account/link\" view=\"label\">"
-    ));
-    assert!(PROFILE.contains(
-        "account-settings :is([data-link-account-cell], [data-agent-account-cell]):has([data-account-name]) [data-link-account-email] { display:none; }"
-    ));
+    assert!(pane.contains("<dd data-link-account-cell>{cell}</dd>"));
+    assert!(view(&PROFILE, ":hub-account/cell").contains("data-account-name"));
     // the connected step names the device it connected
     assert!(pane.contains(
         "<span data-link-connected-name>The device</span> can now use your account. You can close this page."

@@ -996,3 +996,110 @@ async fn it_finds_an_issue_a_table_and_a_notebook_by_name() {
         assert!(names::declares(&stack, &relation, &env).await.unwrap());
     }
 }
+
+/// The hub's page with the facts of `said`, as it is sent to a browser.
+async fn hub(text: &str, said: &[&str]) -> String {
+    let (stack, env) = holding(text).await;
+    let site = r#"(assert (site:1 :site/path "/settings" :in :session))"#;
+    for fact in [&[site], said].concat() {
+        run(&stack, fact, &env).await.expect("the fact lands");
+    }
+    let shown = Shown {
+        model: "xyz.tonk/hub".into(),
+        view: "ui".into(),
+        entity: Some("site:1".into()),
+    };
+    let mut drawing = Drawing::new(stack, &shown).unwrap();
+    let drawn = drawing.step(&env).await.unwrap().expect("a frame");
+    assert_eq!(drawn.state, State::Ready, "{said:?}");
+    serde_json::to_string(&drawn).unwrap()
+}
+
+/// The account's settings are one page of many facts. A fact that is missing
+/// takes its own part away and no other.
+#[dialog_common::test]
+async fn it_draws_the_settings_without_any_one_part() {
+    let text = library(tonk_library::PROFILE).await;
+    let facts = [
+        (
+            r#"(assert (did:key:zAccount :account/registered-at 1 :account/customer-email "a@tonk.test" :account/provider-address "https://tonk.test"))"#,
+            "data-settings-email",
+        ),
+        (
+            r#"(assert (did:key:zAccount :account/display-name "Alice"))"#,
+            "data-settings-name",
+        ),
+        (
+            r#"(assert (did:key:zPasskey :recovery/created-on "Safari" :recovery/created-at 2))"#,
+            "data-settings-passkey-device",
+        ),
+        (
+            r#"(assert (did:key:zPhrase :phrase/created-at 3))"#,
+            "data-recovery-phrase-row",
+        ),
+        (
+            r#"(assert (did:key:zSpace :space/owner did:key:zAccount))"#,
+            "data-owned-space",
+        ),
+        (
+            r#"(assert (state:ceremony :ceremony/ceremony "add-passkey" :in :session))
+(assert (state:ceremony :ceremony/state "done" :in :session))
+(assert (state:ceremony :ceremony/detail "" :in :session))"#,
+            "data-ceremony-row",
+        ),
+        (
+            r#"(assert (state:link :link/account did:key:zAccount :in :session))"#,
+            "data-account-name",
+        ),
+    ];
+    let all: Vec<_> = facts.iter().map(|(fact, _)| *fact).collect();
+    let whole = hub(&text, &all).await;
+    for (_, mark) in facts {
+        assert!(whole.contains(mark), "{mark}");
+    }
+    // What stands on the account goes with it: the parts of its two sections.
+    let of_account = [
+        "data-settings-name",
+        "data-settings-passkey-device",
+        "data-recovery-phrase-row",
+        "data-owned-space",
+    ];
+    for (missing, (_, gone)) in facts.iter().enumerate() {
+        let mut rest = all.clone();
+        rest.remove(missing);
+        let page = hub(&text, &rest).await;
+        assert!(page.contains("data-sign-out-open"), "{gone}");
+        for (_, mark) in &facts {
+            let kept = mark != gone
+                && !(missing == 0 && of_account.contains(mark))
+                && !(missing == 1 && *mark == "data-account-name");
+            assert_eq!(page.contains(mark), kept, "{mark} without {gone}");
+        }
+    }
+    let none = hub(&text, &[]).await;
+    assert!(none.contains("account email unavailable"));
+}
+
+/// The recovery phrase's section says the one thing that is so.
+#[dialog_common::test]
+async fn it_offers_a_recovery_phrase_only_to_an_active_account() {
+    let text = library(tonk_library::PROFILE).await;
+    let registered = r#"(assert (did:key:zAccount :account/registered-at 1 :account/customer-email "a@tonk.test" :account/provider-address "https://tonk.test"))"#;
+    let active = r#"(assert (did:key:zAccount :account/activated-at 2))"#;
+    let phrase = r#"(assert (did:key:zPhrase :phrase/created-at 3))"#;
+    let marks = [
+        "recovery-inactive",
+        "data-recovery-setup",
+        "data-recovery-phrase-row",
+    ];
+    for (facts, says) in [
+        (vec![registered], 0),
+        (vec![registered, active], 1),
+        (vec![registered, active, phrase], 2),
+        (vec![registered, phrase], 2),
+    ] {
+        let page = hub(&text, &facts).await;
+        let said = marks.map(|mark| page.contains(mark));
+        assert_eq!(said, [0, 1, 2].map(|mark| mark == says), "{facts:?}");
+    }
+}

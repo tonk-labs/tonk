@@ -19,8 +19,8 @@ const registration = readFileSync(
 // to it, its display name and its deletion.
 const settings = [
   form("[:account-settings"),
-  form("(view/html (?this :account-registered-view/settings"),
-  form("(view/html (?this :account-registered-view/deletion"),
+  form("(view/html (tonk:account :hub-account/details"),
+  form("(view/html (tonk:account :hub-account/deletion"),
 ].join("\n");
 
 test("authored text fields keep the browser's native insertion caret", () => {
