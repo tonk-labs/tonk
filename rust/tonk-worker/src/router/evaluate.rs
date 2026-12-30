@@ -400,7 +400,20 @@ async fn evaluate_on_branch<'a>(
         .acquire(env)
         .await
         .map_err(|e| TonkWorkerError::NotFound(e.to_string()))?;
+    // Where a move was tried before and still waits, a read goes on with what
+    // is there. A write tries it again, as a commit does, and is refused with
+    // what the space waits for.
+    let moved_to_write = async || {
+        if session.state.waiting().is_none() {
+            return Ok(false);
+        }
+        session.state.retry_migration();
+        let moved = tonk_branch.migrate_once(env).await;
+        moved.map_err(super::transact::reactor_to_error)?;
+        Ok::<_, TonkWorkerError>(true)
+    };
     if let Some(expected) = &query.expected_revision {
+        moved_to_write().await?;
         let response =
             evaluate_conditional_on(tonk_state, &tonk_branch, &session, text, expected).await?;
         return Ok((Json(response), None));
@@ -409,7 +422,10 @@ async fn evaluate_on_branch<'a>(
     // Read through the branch's stack, whose session overlay a document's
     // questions see as a `query` or a `subscribe` does.
     let stack = session.state.stack();
-    let document = Notation::check(stack, text, env).await.map_err(refused)?;
+    let mut document = Notation::check(stack, text, env).await.map_err(refused)?;
+    if query.transact && document.writes() && moved_to_write().await? {
+        document = Notation::check(stack, text, env).await.map_err(refused)?;
+    }
 
     // A document that only asks, and a dry run, take no lock: this is the
     // editor's evaluation at each pause in typing, which must never wait

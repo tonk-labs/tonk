@@ -449,10 +449,19 @@ async fn it_waits_for_a_proof_and_pulls_before_it_moves() -> Result<()> {
 #[tokio::test]
 async fn it_asks_for_an_update_where_a_later_release_moved_its_server() -> Result<()> {
     let garden = Garden::open().await?;
+    let before = garden.branch(BEFORE).await?.revision().context("a head")?;
+    let device = garden.branch("device").await?;
+    let reset = device.reset(before.clone());
+    reset.perform(&garden.session).await?;
+
+    // Another device moved it to this release, and a later one from there.
     let server = UcanServer::start(1 << 24).await?;
-    let served = garden.serve("main", &server.endpoint).await?;
-    served.push().perform(&garden.session).await?;
-    let mut head = served.revision().context("a head")?;
+    let reactor = garden.reactor().await?;
+    let other = reactor.repository("garden").branch("main");
+    assert!(other.migrate_once(&garden.session).await?.is_some());
+    let other = garden.serve("main", &server.endpoint).await?;
+    other.push().perform(&garden.session).await?;
+    let mut head = other.revision().context("a head")?;
     head.format = Fields::at_level(READS_UP_TO + 1);
     head.signature = Attest::new(head.payload()).perform(&garden.session).await?;
     let address = SiteAddress::Ucan(UcanAddress::new(&server.endpoint));
@@ -460,10 +469,9 @@ async fn it_asks_for_an_update_where_a_later_release_moved_its_server() -> Resul
     let there = there.branch("main").open().perform(&garden.session).await?;
     there.fetch().perform(&garden.session).await?;
     there.publish(head).perform(&garden.session).await?;
-    let before = garden.branch("main").await?.revision();
+    garden.serve("device", &server.endpoint).await?;
 
-    let reactor = garden.reactor().await?;
-    let opened = || reactor.repository("garden").branch("main");
+    let opened = || reactor.repository("garden").branch("device");
     let (first, second) = (opened(), opened());
     let (one, two) = tokio::join!(
         first.migrate_once(&garden.session),
@@ -494,7 +502,7 @@ async fn it_asks_for_an_update_where_a_later_release_moved_its_server() -> Resul
         "{:?}",
         saved.err()
     );
-    assert_eq!(garden.branch("main").await?.revision(), before);
+    assert_eq!(garden.branch("device").await?.revision(), Some(before));
     Ok(())
 }
 

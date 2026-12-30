@@ -611,6 +611,14 @@ fn readable_account_head(
     })
 }
 
+/// The error of a first contact that got no head from the account. Dialog
+/// refuses the head of a newer version of tonk where it's fetched, so that is
+/// where the account is held too.
+fn unreached_account(tonk: &TonkState, error: &tonk_account::RemoteError) -> TonkWorkerError {
+    tonk.sync_queue.hold_account_on(error);
+    TonkWorkerError::Internal(error.to_string())
+}
+
 /// Withdraw this device's own library installation ahead of a first
 /// contact with an account that has content, so the merge carries the
 /// device's own facts and not a second copy of the library. Best-effort:
@@ -771,10 +779,10 @@ async fn take_over_account(
                         })?;
                     migrate_adopted_profile_head(tonk).await;
                 }
-                Err(error) => return Err(TonkWorkerError::Internal(error.to_string())),
+                Err(error) => return Err(unreached_account(tonk, &error)),
             }
         }
-        Err(error) => return Err(TonkWorkerError::Internal(error.to_string())),
+        Err(error) => return Err(unreached_account(tonk, &error)),
     }
     // First contact can adopt the remote tree, including an obsolete grant
     // for this device that persist_root already removed locally. Restore the
@@ -4539,13 +4547,18 @@ pub(crate) mod tests {
         // The sweep leaves a held account alone, so it has nothing to retry.
         let _ = ensure_account_state_swept(&home).await;
 
-        let upstream = open_upstream(&home, account.handle())
-            .await
-            .fetch()
-            .perform(&home.operator)
-            .await
-            .unwrap();
-        assert_eq!(upstream, Some(moved), "the newer head stands");
+        let upstream = open_upstream(&home, account.handle()).await;
+        let stands = upstream.fetch().perform(&home.operator).await;
+        let level = moved.format.level().unwrap();
+        assert!(
+            matches!(
+                stands,
+                Err(dialog_repository::FetchRemoteBranchError::Fact(
+                    dialog_corpus::DialogCorpusError::NewerFormat { level: found, .. }
+                )) if found == level
+            ),
+            "the newer head stands: {stands:?}"
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
