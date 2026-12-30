@@ -117,6 +117,7 @@ features = [
     "Node",
     "Performance",
     "ServiceWorkerContainer",
+    "ServiceWorkerRegistration",
     "Storage",
     "VisibilityState",
     "Window",

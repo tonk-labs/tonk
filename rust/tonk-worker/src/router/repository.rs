@@ -7153,6 +7153,28 @@ where
     }
 }
 
+/// Whether the content of the space `key` ever got to this device: it brings
+/// the space's own name. One that an earlier release wrote is not here for
+/// this one before it is moved: nothing of it is shown until then.
+pub(super) async fn has_arrived(tonk: &TonkState, key: &str) -> bool {
+    let content = tonk.reactor.repository(key).branch(CONTENT_BRANCH);
+    if let Ok(session) = content.acquire(&tonk.operator).await
+        && (session.state.waiting().is_some()
+            || content
+                .migration_pending(&tonk.operator)
+                .await
+                .unwrap_or(false))
+    {
+        return false;
+    }
+    match tonk.profile.space(key).load().perform(&tonk.operator).await {
+        Ok(repository) => repository_display_name(tonk, &repository, key)
+            .await
+            .is_some(),
+        Err(_) => false,
+    }
+}
+
 /// Construct [`RepositoryInfo`] for an open repository by
 /// reading the schema concepts off its `meta` branch.
 ///

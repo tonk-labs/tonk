@@ -186,6 +186,12 @@ const REFUSED_FRAME: &[u8] = br#"{"control":"waits-for-access"}"#;
 /// ([`ReactorError::Held`], [`dialog_reactor::trial`]). Nothing was written.
 const HELD_FRAME: &[u8] = br#"{"control":"earlier-release"}"#;
 
+/// The frame a stream sends when its branch can't be moved because a newer
+/// version of tonk moved what its server holds
+/// ([`ReactorError::NewerFormat`]). Nothing was written, and only an update
+/// helps, which the page is told as well ([`super::navigate::notify_outdated`]).
+const OUTDATED_FRAME: &[u8] = br#"{"control":"update-needed"}"#;
+
 /// How long after a try that did not reach the server the next one is made:
 /// the first time, and at most. Each doubles the one before.
 const RETRY_FIRST: web_time::Duration = web_time::Duration::from_secs(2);
@@ -292,10 +298,12 @@ pub(super) async fn move_when_reached(
         if told != Some(waits) {
             told = Some(waits);
             let _ = page.send(Bytes::from_static(waiting_frame(waits)));
+            if let (Waiting::Update(_), QueryTarget::Space { repo, .. }) = (waits, target) {
+                super::navigate::notify_outdated(Some(repo), false);
+            }
         }
         tokio::select! {
-            // A person who has not asked for it is not a cause that passes.
-            _ = crate::sleep(pause), if waits != Waiting::Person => {}
+            _ = crate::sleep(pause), if waits.passes() => {}
             _ = branch.hurried() => pause = RETRY_FIRST,
             _ = page.closed() => return Ok(()),
         }
@@ -309,6 +317,7 @@ fn waiting_frame(waits: Waiting) -> &'static [u8] {
         Waiting::Server => WAITING_FRAME,
         Waiting::Proof => REFUSED_FRAME,
         Waiting::Person => HELD_FRAME,
+        Waiting::Update(_) => OUTDATED_FRAME,
     }
 }
 
@@ -575,6 +584,15 @@ async fn query_on_branch(
             Err(error) if is_absence(&error) => Vec::new(),
             Err(error) => return Err(reactor_to_error(error)),
         };
+        // A space a newer version of tonk moved before its content got here:
+        // "nothing matched" would read as an empty space.
+        if wire.is_empty()
+            && let QueryTarget::Space { repo, branch } = &target
+            && tonk.sync_queue.is_held(repo, branch)
+            && !super::repository::has_arrived(tonk, repo).await
+        {
+            return Err(super::sync::newer_format_here(repo));
+        }
         Ok(Json(wire).into_response())
     }
 }
@@ -606,6 +624,7 @@ fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
         ReactorError::RepositoryNotFound { .. } | ReactorError::BranchNotFound { .. } => {
             TonkWorkerError::NotFound(err.to_string())
         }
+        ReactorError::NewerFormat { repo, .. } => super::sync::newer_format_here(&repo),
         ReactorError::QueryFailed(_)
         | ReactorError::Commit(_)
         | ReactorError::Pull(_)
@@ -727,6 +746,9 @@ mod tests {
                 ReactorError::RepositoryNotFound { .. } | ReactorError::BranchNotFound { .. } => {
                     true
                 }
+                // It is here and has rows: "nothing matched" would say they
+                // are gone.
+                ReactorError::NewerFormat { .. } => false,
                 ReactorError::QueryFailed(_)
                 | ReactorError::Commit(_)
                 | ReactorError::Pull(_)
@@ -745,6 +767,21 @@ mod tests {
             reason: "not replicated here".into(),
         };
         assert_eq!(is_absence(&missing_repo), absent(&missing_repo));
+
+        let newer = ReactorError::NewerFormat {
+            repo: "did:key:zMoved".into(),
+            branch: "main".into(),
+            source: dialog_repository::ResolveError::NewerFormat {
+                level: 1,
+                reads_up_to: 0,
+            },
+        };
+        assert_eq!(is_absence(&newer), absent(&newer));
+        assert!(matches!(
+            reactor_to_error(newer),
+            TonkWorkerError::Upstream { code: Some(code), .. }
+                if code == super::super::sync::NEWER_FORMAT
+        ));
     }
 
     /// A stream on profile main opened while the profile takes over an

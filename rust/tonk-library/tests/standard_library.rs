@@ -744,6 +744,17 @@ fn it_styles_the_absent_space_as_tonk_edge_chrome() {
         1,
         "the absent-space panel must explain downloading"
     );
+    // A space only an update can bring does not open by itself.
+    for contract in [
+        "<ui-sync-status headless hidden with=\"main@{subject}\">",
+        ".space-unknown-wall[data-sync-status=\"sync:outdated\"] [data-arriving]",
+        "<span data-outdated>{name} needs an app update</span>",
+    ] {
+        assert!(
+            PROFILE.contains(contract),
+            "the downloading panel must say when only an update helps: `{contract}`"
+        );
+    }
     // The two absence walls are task pages (gooey in-browser/PAGES.md):
     // a sheet, the login and invite recovery, and a way on.
     assert_eq!(
@@ -1430,7 +1441,8 @@ fn it_renders_join_refusals_as_neutral_edge_walls() {
     assert!(other.contains("{reason}"), "{failure}");
     for rule in [
         ".join-closed:not([data-kind=\"revoked\"]) [data-link-closed]",
-        ".join-closed:is([data-kind=\"expired\"], [data-kind=\"revoked\"]) [data-link-failed]",
+        ".join-closed:not([data-kind=\"outdated\"]) [data-link-outdated]",
+        ".join-closed:is([data-kind=\"expired\"], [data-kind=\"revoked\"], [data-kind=\"outdated\"]) [data-link-failed]",
     ] {
         assert!(PROFILE.contains(rule), "{rule}");
     }

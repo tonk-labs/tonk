@@ -13,14 +13,14 @@ use std::{fs, io};
 use anyhow::{Context as _, Result};
 use dialog_capability::Subject;
 use dialog_capability::access::AuthorizeError;
-use dialog_capability::identity::Fields;
+use dialog_capability::identity::{Fields, READS_UP_TO};
 use dialog_corpus::{Cardinality, Fact, Relation, Selector, Statement, Update, Value};
 use dialog_effects::authority::Attest;
 use dialog_effects::storage::{Directory, Location};
 use dialog_peer::helpers::{test_grant, test_state, test_system};
 use dialog_peer::{OpenCredential, Peer, Session};
 use dialog_reactor::trial::Converting;
-use dialog_reactor::{Reactor, ReactorError, RepositoryState, installs};
+use dialog_reactor::{Reactor, ReactorError, RepositoryState, Waiting, installs};
 use dialog_remote_ucan::UcanAddress;
 use dialog_remote_ucan::helpers::UcanServer;
 use dialog_repository::{Branch, Download, Repository, RepositoryExt as _, SiteAddress};
@@ -440,6 +440,61 @@ async fn it_waits_for_a_proof_and_pulls_before_it_moves() -> Result<()> {
     let device = garden.branch("device").await?;
     assert!(!device.needs_migration(&garden.session).await?);
     assert_eq!(garden.facts(&device, names).await?, late);
+    Ok(())
+}
+
+/// A later release has moved what the server holds: only an update of tonk
+/// helps, so that is said, to everyone who asks, in place of a server to wait
+/// for. Nothing is written, not even for a person who would go on without it.
+#[tokio::test]
+async fn it_asks_for_an_update_where_a_later_release_moved_its_server() -> Result<()> {
+    let garden = Garden::open().await?;
+    let server = UcanServer::start(1 << 24).await?;
+    let served = garden.serve("main", &server.endpoint).await?;
+    served.push().perform(&garden.session).await?;
+    let mut head = served.revision().context("a head")?;
+    head.format = Fields::at_level(READS_UP_TO + 1);
+    head.signature = Attest::new(head.payload()).perform(&garden.session).await?;
+    let address = SiteAddress::Ucan(UcanAddress::new(&server.endpoint));
+    let there = tonk_account::peer::connect(address, garden.peer.did(), &garden.session).await?;
+    let there = there.branch("main").open().perform(&garden.session).await?;
+    there.fetch().perform(&garden.session).await?;
+    there.publish(head).perform(&garden.session).await?;
+    let before = garden.branch("main").await?.revision();
+
+    let reactor = garden.reactor().await?;
+    let opened = || reactor.repository("garden").branch("main");
+    let (first, second) = (opened(), opened());
+    let (one, two) = tokio::join!(
+        first.migrate_once(&garden.session),
+        second.migrate_once(&garden.session)
+    );
+    for refused in [one, two, {
+        let state = opened().acquire(&garden.session).await?.state;
+        state.retry_migration();
+        opened().migrate_once(&garden.session).await
+    }] {
+        assert!(
+            matches!(refused, Err(ReactorError::NewerFormat { .. })),
+            "{refused:?}"
+        );
+    }
+    let waiting = opened().acquire(&garden.session).await?.state.waiting();
+    let waiting = waiting.context("it waits")?;
+    assert!(matches!(waiting, Waiting::Update(_)), "{waiting:?}");
+    assert!(!waiting.passes(), "trying again doesn't help");
+    let saved = opened()
+        .transaction()
+        .assert(text("xyz.pets.pet/name", "id:late", "Late")?)
+        .commit()
+        .perform(&garden.session)
+        .await;
+    assert!(
+        matches!(saved, Err(ReactorError::NewerFormat { .. })),
+        "{:?}",
+        saved.err()
+    );
+    assert_eq!(garden.branch("main").await?.revision(), before);
     Ok(())
 }
 

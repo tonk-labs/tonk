@@ -499,7 +499,7 @@
   (?this :replica/subject ?subject :in :session)
   (?this :replica/peer ?profile :in :session))
 
-; Live observation — sync:idle | sync:pending | sync:offline | sync:local | sync:paused.
+; Live observation — sync:idle | sync:pending | sync:offline | sync:local | sync:paused | sync:outdated.
 (concept :sync/status :the xyz.tonk.sync/status :as entity)
 
 ; This device's live sync status for the space in scope.

@@ -258,7 +258,7 @@ fn on_delta(host: &HtmlElement, payload: JsValue) {
 /// class="disc"></span></span>`. Coloring + fill/ring/pulse come from the
 /// state MODIFIER CLASS (`sync--synced` / `sync--syncing` / `sync--offline` /
 /// `sync--local` / `sync--paused` / `sync--revoked` / `sync--conflict` /
-/// `sync--unavailable`), styled in the app stylesheet — the
+/// `sync--unavailable` / `sync--outdated`), styled in the app stylesheet — the
 /// component carries no inline color. Idempotent: reuses the nodes, only
 /// swapping the modifier class, so a frame doesn't rebuild the DOM.
 fn paint(host: &HtmlElement, status: &str) {
@@ -329,6 +329,7 @@ fn modifier_class(status: &str) -> &'static str {
         "sync:revoked" => "sync--revoked",
         "sync:conflict" => "sync--conflict",
         "sync:unavailable" => "sync--unavailable",
+        "sync:outdated" => "sync--outdated",
         "sync:offline" => "sync--offline",
         _ => "sync--unknown",
     }
@@ -439,6 +440,7 @@ mod tests {
         assert_eq!(modifier_class("sync:conflict"), "sync--conflict");
         assert_eq!(modifier_class("sync:unavailable"), "sync--unavailable");
         assert_eq!(modifier_class("sync:offline"), "sync--offline");
+        assert_eq!(modifier_class("sync:outdated"), "sync--outdated");
         assert_eq!(modifier_class("sync:future"), "sync--unknown");
     }
 }
