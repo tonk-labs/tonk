@@ -5499,6 +5499,12 @@ pub(super) async fn fetch_library_bytes(url: &str) -> Result<Vec<u8>, TonkWorker
             response.status()
         )));
     }
+    let kind = response.headers().get("content-type").ok().flatten();
+    if super::library::is_missing(url, kind.as_deref()) {
+        return Err(TonkWorkerError::NotFound(format!(
+            "the library has no {url}"
+        )));
+    }
     let buffer = JsFuture::from(
         response
             .array_buffer()
