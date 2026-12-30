@@ -23,7 +23,7 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{CustomEvent, CustomEventInit, Element, window};
 
-use crate::{Move, events};
+use crate::{Move, context, events};
 
 /// Handle to an open subscription. Hold it for the subscription's
 /// lifetime; call `.cancel()` to tear down, or drop it (no-op —
@@ -172,11 +172,25 @@ pub async fn evaluate(
 }
 
 /// Send `event`, `{nonce, after, fired}` of a drawn view, to the worker that
-/// keeps it, and give the status of the answer and the answer.
+/// keeps it, and give the status of the answer and the answer. One that is
+/// `leaving` is sent though the page goes, and for a `consumer` that has left
+/// the page too.
 pub async fn fire(consumer: &Element, event: &JsValue) -> Result<(u16, JsValue), ErrorDetail> {
     let detail = Object::new();
     Reflect::set(&detail, &"event".into(), event).ok();
-    let promise = dispatch_one_shot(consumer, events::FIRE, &detail)?;
+    let page = window().and_then(|window| window.document()?.document_element());
+    let promise = match page {
+        // Nothing hears an element that stands nowhere, so the page asks, for
+        // the branch the element is of.
+        Some(page) if !consumer.is_connected() => {
+            if let Ok(Some(location)) = context::resolve_with(consumer) {
+                let (space, branch, profile) = context::route_of(&location);
+                apply_route(&detail, space.as_deref(), branch.as_deref(), profile);
+            }
+            dispatch_one_shot(&page, events::FIRE, &detail)?
+        }
+        _ => dispatch_one_shot(consumer, events::FIRE, &detail)?,
+    };
     let result = JsFuture::from(promise).await.map_err(|e| js_to_error(&e))?;
     let field = |name: &str| Reflect::get(&result, &name.into()).unwrap_or(JsValue::UNDEFINED);
     let status = field("status").as_f64().unwrap_or_default() as u16;

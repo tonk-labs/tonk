@@ -8,7 +8,9 @@
 //! An event the page sends back is the command its element was given, built
 //! from the row as it stands ([`View::command`]). An event is refused where that
 //! command changed after what the page had applied: the person was shown
-//! another. Whatever else of the view changed since does not matter.
+//! another. Whatever else of the view changed since does not matter. A worker
+//! that a browser stopped keeps no view, and the next one draws another: an
+//! event that waited meanwhile is taken where that posts exactly the same.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,7 +26,7 @@ use dialog_notation::view::shape::{Subscription, is_view};
 use dialog_notation::{Analyzer, Checked, Step, Syntax, check_on};
 use dialog_query::DeductiveRule;
 use dialog_repository::Stack;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Failed, Said, Severity, names, policies};
 
@@ -105,6 +107,23 @@ pub struct Ops {
     pub ops: Vec<WireOp>,
 }
 
+/// An event a page sends back.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Event {
+    /// The drawing the page holds.
+    #[serde(with = "dialog_html::wire::nonce")]
+    pub nonce: u64,
+    /// How many operations of it the page applied.
+    pub after: usize,
+    /// What the page read off the event.
+    pub fired: Fired,
+    /// Whether it was fired under an earlier drawing than the page holds, as
+    /// one is that waited while the worker started again: the binding's
+    /// number is another's here.
+    #[serde(default)]
+    pub waited: bool,
+}
+
 /// A view as the engine maintains it, and as the page holds it.
 struct Drawn {
     leveled: Leveled,
@@ -161,7 +180,11 @@ impl Drawn {
         let html = &self.html;
         let command = |binding: u32, reads: usize| {
             let data = vec![Datum::Absent; reads];
-            html.fired(&Fired { binding, data })
+            html.fired(&Fired {
+                binding,
+                data,
+                command: None,
+            })
         };
         let changes = |edit: &Edit| matches!(edit, Edit::Set { .. } | Edit::Remove { .. });
         if edits.iter().any(changes) {
@@ -293,19 +316,35 @@ impl View {
         }
     }
 
-    /// The command that `fired` sends, from a page that applied `after`
-    /// operations of the drawing `nonce`; or why it sends none.
-    pub fn command(&self, nonce: u64, after: usize, fired: &Fired) -> Result<Syntax, String> {
+    /// The command that `event` sends, with what fired as one of a binding of
+    /// this drawing; or why it sends none.
+    ///
+    /// One that waited is of the binding that posts the same command on the
+    /// same record with the same values, and of none by its number.
+    pub fn command(&self, event: &Event) -> Result<(Fired, Syntax), String> {
         let State::Kept(_, Some(drawn)) = &self.state else {
             return Err("the view is not drawn".into());
         };
+        let Event { after, fired, .. } = event;
+        let ours = event.nonce == drawn.nonce && *after <= drawn.made;
         let changed = drawn.sends.get(&fired.binding).map(|sends| sends.since);
-        let shown = nonce == drawn.nonce && after <= drawn.made;
-        if !shown || changed.is_some_and(|since| after < since) {
-            return Err("the page showed something else than what is there now".into());
-        }
-        let command = drawn.html.fired(fired).map_err(|error| error.to_string())?;
-        command.send().map_err(|error| error.to_string())
+        let binding = if ours && !event.waited && changed.is_none_or(|since| *after >= since) {
+            Some(fired.binding)
+        } else if ours && event.waited {
+            drawn.html.posting(fired)
+        } else {
+            None
+        };
+        let fired = Fired {
+            binding: binding.ok_or("the page showed something else than what is there now")?,
+            ..fired.clone()
+        };
+        let command = drawn
+            .html
+            .fired(&fired)
+            .map_err(|error| error.to_string())?;
+        let command = command.send().map_err(|error| error.to_string())?;
+        Ok((fired, command))
     }
 
     /// The control of `fired` set as the data draws it: what an event that

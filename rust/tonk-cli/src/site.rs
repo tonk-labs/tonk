@@ -1349,7 +1349,6 @@ pub async fn open_profile(
     )
     .await
     .with_context(|| format!("failed to open profile '{name}'"))?;
-    crate::trial::admit_profile(&profile).await?;
     tonk_account::peer::migrate_site_secrets(&profile, &location, &legacy_sites())
         .await
         .with_context(|| format!("failed to move the site secrets of profile '{name}'"))?;

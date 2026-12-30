@@ -15,7 +15,7 @@ async (self) => {
   self.dismiss();
   // The profile's panel commands open the matching disclosure. A URL
   // can only select a panel, never authorize a change to access.
-  if (proposal.branch === self.getAttribute('profile')) {
+  if (proposal.branch === self.getAttribute('data-profile')) {
     const { command, record } = proposal.claim;
     const publication = [':space/publish', ':space/unpublish'].includes(command);
     const panel = publication ? 'public' : { ':account/add': 'account', ':space/share-link': 'share',

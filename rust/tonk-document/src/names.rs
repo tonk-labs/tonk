@@ -16,6 +16,11 @@ use dialog_repository::MEMORY;
 const CONCEPT: &str = "dialog.concept/value";
 /// The relation of the fact that says what one is for.
 const DESCRIPTION: &str = "dialog.meta/description";
+/// The relation of the fact that said, in 0.5, what a name is of.
+const REFERENT: &str = "db.name/referent";
+/// The relation of the fact that says what the move to this release made of a
+/// concept, which tonk-migration writes.
+const BECAME: &str = "xyz.tonk.migration/became";
 
 /// A concept.
 #[derive(Clone, Debug)]
@@ -95,37 +100,90 @@ pub async fn declares<S: Read<E>, E: Reader>(
     relation: &str,
     env: &E,
 ) -> Result<bool, EvaluationError> {
-    let (Ok(value), Ok(memory), Ok(of)) = (
-        CONCEPT.parse::<Relation>(),
-        MEMORY.parse::<Entity>(),
-        format!("{relation}:").parse::<Entity>(),
-    ) else {
+    let Ok(of) = format!("{relation}:").parse::<Entity>() else {
         return Ok(false);
     };
-    let held = AttributeQueryAll::new(
-        Term::from(value),
+    Ok(!facts(store, CONCEPT, of, env).await?.is_empty())
+}
+
+/// The relation of the model a link calls `name`, on the branch `store` is of.
+/// A link that a person kept says a short name, `table`, `crm/person`, and may
+/// be older than the relations: first what a space of 0.5 called so is meant
+/// ([`moved`]), then what the space itself calls so now, then what `library`
+/// says is tonk's own. A relation is answered as it is, and so is a name that
+/// is two things in the space.
+pub async fn linked<S: Read<E>, E: Reader>(
+    store: &S,
+    library: impl Fn(&str) -> bool,
+    name: &str,
+    env: &E,
+) -> Result<String, EvaluationError> {
+    let name = name.strip_prefix(':').unwrap_or(name);
+    if name.split_once('/').is_some_and(|(at, _)| at.contains('.')) {
+        return Ok(name.to_string());
+    }
+    if let Some(moved) = moved(store, name, env).await? {
+        return Ok(moved);
+    }
+    Ok(called(&concepts(store, env).await?, library, name))
+}
+
+/// The relation of the concept that a space of 0.5 called `name`, where its
+/// move to this release wrote one. The name is on `id:<name>`, and what became
+/// of the concept it says is on that: no name is made up here, since the
+/// relation is of the concept's fields.
+async fn moved<S: Read<E>, E: Reader>(
+    store: &S,
+    name: &str,
+    env: &E,
+) -> Result<Option<String>, EvaluationError> {
+    let Ok(named) = format!("id:{name}").parse::<Entity>() else {
+        return Ok(None);
+    };
+    let mut became = BTreeSet::new();
+    for concept in facts(store, REFERENT, named, env).await? {
+        let Value::Entity(concept) = concept else {
+            continue;
+        };
+        for relation in facts(store, BECAME, concept, env).await? {
+            if let Value::String(relation) = relation {
+                became.insert(relation);
+            }
+        }
+    }
+    let one = became.len() == 1;
+    Ok(became.pop_first().filter(|_| one))
+}
+
+/// Each value `store` holds of `relation` on `of`.
+async fn facts<S: Read<E>, E: Reader>(
+    store: &S,
+    relation: &str,
+    of: Entity,
+    env: &E,
+) -> Result<Vec<Value>, EvaluationError> {
+    let (Ok(relation), Ok(memory)) = (relation.parse::<Relation>(), MEMORY.parse::<Entity>())
+    else {
+        unreachable!("names that are written here")
+    };
+    let facts = AttributeQueryAll::new(
+        Term::from(relation),
         Term::from(of),
         Term::var("is"),
         Term::var("cause"),
     )
     .with_layer(Term::from(memory));
-    Ok(!store.read(held, &[], env).await?.rows.is_empty())
+    let rows = store.read(facts, &[], env).await?.rows;
+    Ok(rows.into_iter().map(|row| row.is).collect())
 }
 
-/// The relation of the model a link calls `name`. A link that a person kept
-/// says a short name, `table`, `crm/person`, and may be older than the
-/// relations: first what the space itself calls so is meant, then what
-/// `library` says is tonk's own. A relation is answered as it is, and so is a
-/// name that is two things in the space.
-pub fn linked(
+/// The relation of what `concepts` or tonk's `library` calls `name`, or `name`
+/// where that is two things.
+fn called(
     concepts: &BTreeMap<String, Vec<Concept>>,
     library: impl Fn(&str) -> bool,
     name: &str,
 ) -> String {
-    let name = name.strip_prefix(':').unwrap_or(name);
-    if name.split_once('/').is_some_and(|(at, _)| at.contains('.')) {
-        return name.to_string();
-    }
     let called = |claim: &Claim| {
         let record = matches!(claim.value, Type::Record(_));
         claim.name == name || record && claim.name.rsplit('/').next() == Some(name)

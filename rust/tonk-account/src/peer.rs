@@ -56,7 +56,7 @@ pub const SYSTEM_CREDENTIAL: &str = "tonk-system";
 
 /// The name of the vault a peer's space records the account it acts for
 /// in: the one dialog's own [`Peer::authority`] reads.
-pub const ACCOUNT_VAULT: &str = dialog_repository::secrets::PERSONA;
+pub const ACCOUNT_VAULT: &str = "account";
 
 /// The name the key guarding a profile's account before sign-in is kept
 /// under, beside the profile: the account's custodian until the account
@@ -524,9 +524,6 @@ where
     match peer.authority().await {
         Ok(_) => return Ok(()),
         Err(CredentialError::NotFound(_)) => {}
-        // Written by an earlier release, and not moved yet: it was onboarded
-        // then, and it acts for that account once its branch has moved.
-        Err(CredentialError::NeedsMigration(_)) => return Ok(()),
         // Not known to have none: a failed read is not a new person.
         Err(error) => return Err(error),
     }
@@ -1654,7 +1651,6 @@ fn is_missing(error: &CredentialError) -> bool {
         }
         CredentialError::AlreadyExists(_)
         | CredentialError::Corrupted(_)
-        | CredentialError::NeedsMigration(_)
         | CredentialError::Withheld(_) => false,
     }
 }

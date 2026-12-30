@@ -8,7 +8,6 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use dialog_capability::{Subject, did};
 use dialog_credentials::Ed25519Signer;
-use dialog_effects::credential::CredentialError;
 use dialog_effects::storage::{self as storage_fx, Directory, Location, LocationExt as _};
 use dialog_peer::{Allowance, Peer};
 use dialog_reactor::{Libraries, trial};
@@ -88,13 +87,4 @@ pub async fn admit(location: &Location) -> Result<()> {
         anyhow::ensure!(!branch.needs_migration(&peer).await?, refusal);
     }
     Ok(())
-}
-
-/// Refuse to go on with `profile` where an earlier release wrote it: it
-/// opened as it was, for [`Shipped`] moved nothing of it.
-pub async fn admit_profile(profile: &Peer<NativeSpace>) -> Result<()> {
-    match (refusal(), profile.authority().await) {
-        (Some(refusal), Err(CredentialError::NeedsMigration(_))) => anyhow::bail!(refusal),
-        _ => Ok(()),
-    }
 }

@@ -33,6 +33,10 @@ use crate::state::{self, State};
 /// it.
 const BOUND: &str = "data-bound";
 
+/// Says what became of something the person did, where it wasn't saved or may
+/// not have been: the styles show it. It goes once they do something more.
+const REFUSED: &str = "data-refused";
+
 /// Marks a display keeping what it showed until its new entity answers.
 const HOLDING: &str = "data-tonk-display-holding";
 
@@ -60,11 +64,41 @@ struct Inner {
     /// What the view's handlers send.
     events: Option<Events>,
     depth_annotator: Option<tonk_host::DepthAnnotator>,
+    /// Hears that the page goes.
+    leaves: Option<Leaves>,
     /// The display keeps what it shows, inert, until its new entity answers.
     holding: bool,
 }
 
 type Shared = Rc<RefCell<Inner>>;
+
+/// Tells a display that its page goes, for as long as it is held.
+struct Leaves(Closure<dyn FnMut()>);
+
+impl Leaves {
+    fn new(host: &Element, state: &Shared) -> Leaves {
+        let (host, state) = (host.clone(), Rc::downgrade(state));
+        let leaves = Leaves(Closure::new(move || {
+            if let Some(state) = state.upgrade() {
+                leave(&host, &state, None);
+            }
+        }));
+        if let Some(window) = window() {
+            let heard = leaves.0.as_ref().unchecked_ref();
+            let _ = window.add_event_listener_with_callback("pagehide", heard);
+        }
+        leaves
+    }
+}
+
+impl Drop for Leaves {
+    fn drop(&mut self) {
+        if let Some(window) = window() {
+            let heard = self.0.as_ref().unchecked_ref();
+            let _ = window.remove_event_listener_with_callback("pagehide", heard);
+        }
+    }
+}
 
 /// What the element asks for, by its attributes.
 struct Shown {
@@ -193,9 +227,16 @@ impl CustomElement for TonkDisplay {
             events: None,
             // Whatever a consumer inside this one asks is one level deeper.
             depth_annotator: Some(install_depth_annotator(&host)),
+            leaves: None,
             holding: false,
         }));
-        let events = Events::new({
+        let acted = {
+            let host = host.clone();
+            move || {
+                let _ = host.remove_attribute(REFUSED);
+            }
+        };
+        let events = Events::new(acted, {
             let host = host.clone();
             let state = Rc::downgrade(&state);
             move || {
@@ -205,6 +246,8 @@ impl CustomElement for TonkDisplay {
             }
         });
         state.borrow_mut().events = Some(events);
+        let leaves = Leaves::new(&host, &state);
+        state.borrow_mut().leaves = Some(leaves);
         install_methods(&host, &state);
         *self.inner.borrow_mut() = Some(state.clone());
         ask(&host, &state);
@@ -214,10 +257,13 @@ impl CustomElement for TonkDisplay {
         let Some(state) = self.inner.borrow_mut().take() else {
             return;
         };
+        // The worker keeps the view until it has heard what still waited.
+        let subscription = state.borrow_mut().subscription.take();
+        leave(&this.clone().into(), &state, subscription);
         let events = {
             let mut inner = state.borrow_mut();
             inner.disposed = true;
-            inner.subscription.take();
+            inner.leaves.take();
             inner.depth_annotator.take();
             // The element may come back, and draws anew then.
             if let Some(page) = inner.page.take() {
@@ -532,6 +578,34 @@ fn settled(host: &Element, state: &Shared) {
     }
 }
 
+/// Send at once what still waits: the page goes, or the display does, which
+/// holds its `subscription` until each was answered.
+fn leave(host: &Element, state: &Shared, subscription: Option<Subscription>) {
+    let leaving = {
+        let inner = state.borrow();
+        match (&inner.page, &inner.events) {
+            (Some(page), Some(events)) => events.leaving(&page.place),
+            _ => Vec::new(),
+        }
+    };
+    let subscription = Rc::new(subscription);
+    for event in leaving {
+        let (host, subscription) = (host.clone(), subscription.clone());
+        spawn_local(async move {
+            let answer = host_consumer::fire(&host, &event.event).await;
+            event.answered(answer.is_ok_and(|(status, _)| (200..300).contains(&status)));
+            drop(subscription);
+        });
+    }
+}
+
+/// Say `what` became of something the person did. In the log alone nobody
+/// reads that it wasn't saved.
+fn refuse(host: &Element, what: &str) {
+    tonk_common::log!("<tonk-display> {what}");
+    let _ = host.set_attribute(REFUSED, what);
+}
+
 /// Send what the view's handlers read, one at a time.
 fn send_events(host: &Element, state: &Shared) {
     let (event, events) = {
@@ -550,13 +624,14 @@ fn send_events(host: &Element, state: &Shared) {
         let (status, answer) = match answer {
             Ok(answer) => answer,
             Err(error) => {
-                events.dropped();
+                refuse(&host, "This may not have been saved.");
+                events.failed();
                 return dispatch_error(&host, &error);
             }
         };
         let field = |name: &str| Reflect::get(&answer, &name.into()).unwrap_or(JsValue::UNDEFINED);
         if let Some(refused) = field("refused").as_string() {
-            tonk_common::log!("<tonk-display> an event was refused: {refused}");
+            refuse(&host, &format!("This was not saved: {refused}"));
         }
         match (field("nonce").as_string(), field("upto").as_f64()) {
             (Some(nonce), Some(upto)) => {
@@ -567,15 +642,21 @@ fn send_events(host: &Element, state: &Shared) {
                 let at = state.borrow().page.as_ref().map(|page| page.place.clone());
                 events.answered(until, at.as_ref());
             }
-            _ => {
-                events.dropped();
-                // The worker keeps this view no more.
-                if status == 404 && !state.borrow().disposed {
-                    ask(&host, &state);
-                } else {
-                    let said = answer.as_string().unwrap_or_default();
-                    dispatch_error(&host, &ErrorDetail::http(status, said));
+            // The worker keeps this view no more, and did nothing: it is asked
+            // for again, and the event goes by what it is then.
+            _ if status == 404 => {
+                if !events.returned() {
+                    refuse(&host, "This was not saved.");
                 }
+                if !state.borrow().disposed {
+                    ask(&host, &state);
+                }
+            }
+            _ => {
+                refuse(&host, "This may not have been saved.");
+                events.failed();
+                let said = answer.as_string().unwrap_or_default();
+                dispatch_error(&host, &ErrorDetail::http(status, said));
             }
         }
     });
@@ -925,8 +1006,8 @@ mod tests {
                     event.prevent_default();
                     let detail = event.detail();
                     let fired = Reflect::get(&detail, &"event".into()).unwrap();
-                    let result = js_sys::Promise::new(&mut |answer, _| {
-                        sent.push(&Array::of2(&fired, &answer));
+                    let result = js_sys::Promise::new(&mut |answer, lose| {
+                        sent.push(&Array::of3(&fired, &answer, &lose));
                     });
                     Reflect::set(&detail, &"result".into(), &result).unwrap();
                 })
@@ -970,6 +1051,16 @@ mod tests {
             let settled: Function = Array::from(&self.sent.get(at)).get(1).unchecked_into();
             let answered = json!({ "status": status, "answer": answer });
             settled.call1(&JsValue::NULL, &js(&answered)).unwrap();
+            settle().await;
+        }
+    }
+
+    impl Host {
+        /// The connection breaks before the answer to the event `at` comes.
+        async fn lose(&self, at: u32) {
+            let lose: Function = Array::from(&self.sent.get(at)).get(2).unchecked_into();
+            let error = js(&json!({ "kind": "network", "message": "broken" }));
+            lose.call1(&JsValue::NULL, &error).unwrap();
             settle().await;
         }
     }
@@ -1126,9 +1217,10 @@ mod tests {
     fn input(nonce: &str) -> Json {
         let bound = json!([{
             "binding": 7, "kind": "input", "reads": [{ "Current": "Value" }],
-            "posts": true, "prevent_default": false, "stop_propagation": false,
+            "command": "rename", "posts": true, "prevent_default": false, "stop_propagation": false,
         }]);
-        let held = element(0, "input", json!([["value", "held"]]), bound);
+        let mut held = element(0, "input", json!([["value", "held"]]), bound);
+        held["Create"]["row"] = json!("the todo");
         begin(nonce, &[held, place(0, None)])
     }
 
@@ -1156,7 +1248,7 @@ mod tests {
         assert_eq!(
             host.sent(0),
             json!({ "nonce": "1", "after": 3,
-                    "fired": { "binding": 7, "data": [{ "Text": "one" }] } })
+                    "fired": { "binding": 7, "data": [{ "Text": "one" }], "command": "rename" } })
         );
 
         // Answered, and what it wrote is not here yet.
@@ -1166,7 +1258,7 @@ mod tests {
         let held = json!({ "Set": { "id": 0, "node": { "Element": {
             "tag": "input", "namespace": "Html", "attributes": [["value", "one"]], "events": [{
                 "binding": 7, "kind": "input", "reads": [{ "Current": "Value" }],
-                "posts": true, "prevent_default": false, "stop_propagation": false,
+                "command": "rename", "posts": true, "prevent_default": false, "stop_propagation": false,
             }],
         } } } });
         draw(&display, json!({ "nonce": "1", "from": 3, "ops": [held] })).await;
@@ -1228,8 +1320,8 @@ mod tests {
         assert_eq!(host.sent.length(), 1);
     }
 
-    /// The worker starts over with a new telling: events go by it, and one
-    /// still waiting for an answer to the old one is let go.
+    /// The worker starts over with a new telling: events go by it, once the one
+    /// that was on its way is answered.
     #[dialog_common::test]
     async fn it_goes_by_the_new_telling_once_the_worker_starts_over() {
         let host = Host::new();
@@ -1243,6 +1335,9 @@ mod tests {
         assert!(root.is_connected(), "the same view stays where it is");
         type_in(&display, "two");
         settle().await;
+        assert_eq!(host.sent.length(), 1, "nothing says yet if it was taken");
+        host.answer(0, 200, json!({ "nonce": "2", "upto": 3 }))
+            .await;
         assert_eq!(host.sent.length(), 2);
         assert_eq!(host.sent(1)["nonce"], json!("2"));
         assert_eq!(host.sent(1)["after"], json!(3));
@@ -1258,12 +1353,195 @@ mod tests {
         settle().await;
         host.answer(0, 404, json!("no such view")).await;
         assert_eq!(host.asked.length(), 2);
+        assert_eq!(host.sent.length(), 1, "not before it is drawn again");
+
+        // Nothing was done, so it goes once more, as what it was fired as.
+        draw(&display, input("2")).await;
+        assert_eq!(host.sent.length(), 2);
+        assert_eq!(host.sent(1)["nonce"], json!("2"));
+        assert_eq!(host.sent(1)["waited"], json!(true));
+        assert_eq!(host.sent(1)["fired"], host.sent(0)["fired"]);
+        // And then no more.
+        host.answer(1, 404, json!("no such view")).await;
+        assert_eq!(host.asked.length(), 3);
+        let input = draw_again(&display).await;
+        assert_eq!(host.sent.length(), 2);
+        assert_eq!(
+            display.get_attribute(REFUSED).unwrap(),
+            "This was not saved."
+        );
+        assert_eq!(input.value(), "one", "the person's text");
+        assert!(input.has_attribute("data-unsaved"));
 
         // And where what came does not follow what is here.
-        draw(&display, json!({ "nonce": "1", "from": 9, "ops": [] })).await;
-        assert_eq!(host.asked.length(), 3);
-        assert_eq!(host.ended.length(), 2);
+        draw(&display, json!({ "nonce": "3", "from": 9, "ops": [] })).await;
+        assert_eq!(host.asked.length(), 4);
+        assert_eq!(host.ended.length(), 3);
         assert!(display.query_selector("input").unwrap().is_some());
+    }
+
+    async fn draw_again(display: &Element) -> HtmlInputElement {
+        draw(display, input("3")).await;
+        let input = display.query_selector("input").unwrap().unwrap();
+        input.unchecked_into()
+    }
+
+    /// A button that says nothing the person entered.
+    fn button(nonce: &str) -> Json {
+        let bound = json!([{
+            "binding": 4, "kind": "click", "reads": ["Time"], "command": "move up",
+            "posts": true, "prevent_default": false, "stop_propagation": false,
+        }]);
+        let held = element(0, "button", json!([]), bound);
+        begin(nonce, &[held, place(0, None)])
+    }
+
+    async fn press(display: &Element) {
+        let button = display.query_selector("button").unwrap().unwrap();
+        let button: HtmlElement = button.unchecked_into();
+        button.click();
+        settle().await;
+    }
+
+    /// An edit that waited while the worker started over says so, since its
+    /// binding's number is another's by then, and what it posts.
+    #[dialog_common::test]
+    async fn it_sends_what_waited_as_what_it_was_fired_as() {
+        let host = Host::new();
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
+        let display = host.display(markup).await;
+        draw(&display, input("1")).await;
+        type_in(&display, "one");
+        type_in(&display, "two");
+        settle().await;
+        draw(&display, input("2")).await;
+        host.answer(0, 200, json!({ "nonce": "2", "upto": 3 }))
+            .await;
+        assert_eq!(host.sent.length(), 2);
+        let waited = host.sent(1);
+        assert_eq!(
+            (&waited["nonce"], &waited["waited"]),
+            (&json!("2"), &json!(true))
+        );
+        assert_eq!(waited["fired"]["command"], json!("rename"));
+        assert_eq!(waited["fired"]["data"], json!([{ "Text": "two" }]));
+    }
+
+    /// Nothing is sent to a worker that said it keeps the view no more, until it
+    /// draws it again. Then each goes, in the order they were made.
+    #[dialog_common::test]
+    async fn it_sends_nothing_until_the_view_is_drawn_again() {
+        let host = Host::new();
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
+        let display = host.display(markup).await;
+        draw(&display, input("1")).await;
+        type_in(&display, "one");
+        settle().await;
+        host.answer(0, 404, json!("no such view")).await;
+        type_in(&display, "two");
+        settle().await;
+        assert_eq!(host.sent.length(), 1);
+        draw(&display, input("2")).await;
+        host.answer(1, 200, json!({ "nonce": "2", "upto": 3 }))
+            .await;
+        let texts = [host.sent(1), host.sent(2)].map(|sent| sent["fired"]["data"][0].clone());
+        assert_eq!(texts, [json!({ "Text": "one" }), json!({ "Text": "two" })]);
+        assert_eq!(host.sent.length(), 3);
+    }
+
+    /// No answer says whether it was done: the text stays and is marked, the
+    /// display says so until the person does more, and it isn't sent again.
+    /// What says nothing the person entered goes without what it posts then,
+    /// until the page shows another telling.
+    #[dialog_common::test]
+    async fn it_says_what_may_not_have_been_saved() {
+        let host = Host::new();
+        let lost = "<tonk-display model='app.todo/item' entity='todo:2'></tonk-display>";
+        let display = host.display(lost).await;
+        draw(&display, input("1")).await;
+        let typed = type_in(&display, "mine");
+        settle().await;
+        host.lose(0).await;
+        // The next worker's telling has the old text: it stays marked, and the
+        // event isn't sent again.
+        draw(&display, input("2")).await;
+        let said = display.get_attribute(REFUSED);
+        assert_eq!(said.as_deref(), Some("This may not have been saved."));
+        assert!(typed.is_connected() && typed.has_attribute("data-unsaved"));
+        assert_eq!(typed.value(), "mine");
+        assert_eq!(host.sent.length(), 1, "it may have been done");
+        drop(host);
+
+        let host = Host::new();
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
+        let display = host.display(markup).await;
+        draw(&display, input("1")).await;
+        let typed = type_in(&display, "mine");
+        settle().await;
+        assert!(!display.has_attribute(REFUSED));
+        host.answer(0, 500, json!("stopped")).await;
+        let said = display.get_attribute(REFUSED);
+        assert_eq!(said.as_deref(), Some("This may not have been saved."));
+        assert_eq!(typed.value(), "mine");
+        assert!(typed.has_attribute("data-unsaved"));
+        assert_eq!(host.sent.length(), 1);
+        type_in(&display, "again");
+        assert!(!display.has_attribute(REFUSED));
+
+        let display = host.display(markup).await;
+        draw(&display, button("1")).await;
+        press(&display).await;
+        assert_eq!(host.sent(2)["fired"]["command"], json!("move up"));
+        host.answer(2, 500, json!("stopped")).await;
+        press(&display).await;
+        assert_eq!(host.sent(3)["fired"].get("command"), None);
+        assert_eq!(host.sent(3).get("waited"), None);
+        host.answer(3, 409, json!({ "refused": "no", "nonce": "2", "upto": 3 }))
+            .await;
+        draw(&display, button("2")).await;
+        press(&display).await;
+        assert_eq!(host.sent(4)["fired"]["command"], json!("move up"));
+    }
+
+    /// What still waits is sent at once as the page goes, and as the display
+    /// leaves it, for the branch it was of: the worker keeps the view until
+    /// then.
+    #[dialog_common::test]
+    async fn it_sends_what_waits_as_it_goes() {
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1' with='main@did:key:z6Mk'></tonk-display>";
+        for page_goes in [true, false] {
+            let host = Host::new();
+            let display = host.display(markup).await;
+            draw(&display, input("1")).await;
+            for text in ["one", "two", "three"] {
+                type_in(&display, text);
+            }
+            settle().await;
+            assert_eq!(host.sent.length(), 1);
+            if page_goes {
+                let goes = web_sys::Event::new("pagehide").unwrap();
+                window().unwrap().dispatch_event(&goes).unwrap();
+            } else {
+                display.remove();
+            }
+            settle().await;
+            let sent: Vec<_> = (0..host.sent.length()).map(|at| host.sent(at)).collect();
+            let texts: Vec<_> = sent
+                .iter()
+                .map(|sent| &sent["fired"]["data"][0]["Text"])
+                .collect();
+            assert_eq!(texts, ["one", "two", "three"], "{page_goes}");
+            assert_eq!(sent[0].get("leaving"), None);
+            assert!(sent[1..].iter().all(|sent| sent["leaving"] == true));
+            if !page_goes {
+                assert_eq!(host.ended.length(), 0, "kept until they are answered");
+                host.answer(1, 200, json!({ "nonce": "1", "upto": 4 }))
+                    .await;
+                host.answer(2, 200, json!({ "nonce": "1", "upto": 5 }))
+                    .await;
+                assert_eq!(host.ended.length(), 1);
+            }
+        }
     }
 
     #[dialog_common::test]

@@ -49,7 +49,6 @@ pub(crate) fn credential_is_missing(error: &CredentialError) -> bool {
         }
         CredentialError::Corrupted(_)
         | CredentialError::Withheld(_)
-        | CredentialError::NeedsMigration(_)
         | CredentialError::AlreadyExists(_) => false,
     }
 }

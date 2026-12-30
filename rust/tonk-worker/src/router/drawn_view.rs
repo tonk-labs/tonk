@@ -7,7 +7,7 @@
 //! branch that is not here yet or is being upgraded. The worker keeps the
 //! view; the page applies what it is sent, and knows no rule.
 //!
-//! `POST .../view/fired` sends an event back ([`FiredRequest`]). What it
+//! `POST .../view/fired` sends an event back ([`Event`]). What it
 //! changed goes on the stream alone, so that the page applies everything in
 //! one order; the answer says how far the page has to be to have seen it.
 
@@ -20,7 +20,6 @@ use ::axum::extract::{Extension, Path, State};
 use ::axum::http::StatusCode;
 use ::axum::response::{IntoResponse, Response};
 use dialog_corpus::Changes;
-use dialog_html::Fired;
 use dialog_html::wire::VERSION;
 use dialog_query::{
     AttributeDescriptor, Cardinality, ConceptDescriptor, ConceptQuery, Parameters, Relation, Term,
@@ -33,7 +32,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use tokio::sync::oneshot;
 use tokio_stream::wrappers::UnboundedReceiverStream;
-use tonk_document::{Ask, Document, Frame, View};
+use tonk_document::{Ask, Document, Event, Frame, View};
 use tonk_handler_macros::wasm_compat;
 
 use super::query::{
@@ -58,18 +57,6 @@ pub struct ViewRequest {
     pub entity: Option<String>,
     /// The operations the page can apply (`dialog_html::wire::VERSION`).
     pub wire: u32,
-}
-
-/// An event a page sends back.
-#[derive(Debug, Deserialize)]
-pub struct FiredRequest {
-    /// The drawing the page holds.
-    #[serde(with = "dialog_html::wire::nonce")]
-    pub nonce: u64,
-    /// How many operations of it the page applied.
-    pub after: usize,
-    /// What the page read off the event.
-    pub fired: Fired,
 }
 
 /// What became of an event.
@@ -103,7 +90,7 @@ impl Kept {
     }
 
     /// What became of an event, as the page's stream now stands.
-    fn answer(&self, request: &FiredRequest, refused: Option<String>) -> Response {
+    fn answer(&self, request: &Event, refused: Option<String>) -> Response {
         let (nonce, upto) = self.view.stands().unwrap_or((request.nonce, request.after));
         let status = match refused {
             Some(_) => StatusCode::CONFLICT,
@@ -118,8 +105,10 @@ impl Kept {
     }
 
     /// Nothing was written: the control goes back to what the data draws.
-    fn refuse(&mut self, request: &FiredRequest, why: String) -> Response {
+    /// The binding of an event that waited is another's in this drawing.
+    fn refuse(&mut self, request: &Event, why: String) -> Response {
         let ours = self.view.stands().map(|(nonce, _)| nonce) == Some(request.nonce);
+        let ours = ours && !request.waited;
         if ours && let Some(ops) = self.view.put_back(&request.fired) {
             self.send(&Frame::Ops(ops));
         }
@@ -358,7 +347,7 @@ pub async fn fired(
     Path(path): Path<QueryPath>,
     client: Option<Extension<ClientId>>,
     lifetime: Option<Extension<FetchLifetime>>,
-    Json(request): Json<FiredRequest>,
+    Json(request): Json<Event>,
 ) -> Result<Response, TonkWorkerError> {
     let target = QueryTarget::of(&state, path).await;
     let client = client.map(|Extension(client)| client);
@@ -398,15 +387,12 @@ async fn post(
     tonk: &TonkState,
     found: &Found,
     kept: &mut Kept,
-    request: &FiredRequest,
+    request: &Event,
     client: Option<&ClientId>,
 ) -> Result<(Response, Option<Effect>), TonkWorkerError> {
     let env = &tonk.operator;
-    let command = kept
-        .view
-        .command(request.nonce, request.after, &request.fired);
-    let command = match command {
-        Ok(command) => command,
+    let (fired, command) = match kept.view.command(request) {
+        Ok(sent) => sent,
         Err(why) => return Ok((kept.refuse(request, why), None)),
     };
     let session = found.target.branch(tonk).acquire(env).await;
@@ -432,7 +418,7 @@ async fn post(
     };
     session.poll(env).await;
     // The command is written: nothing after it is a refusal.
-    match kept.view.landed(&request.fired, env).await {
+    match kept.view.landed(&fired, env).await {
         Ok(Some(frame)) => found.send(kept, &frame),
         Ok(None) => {}
         Err(error) => tonk_common::log!("a view is not drawn after its event: {error}"),
@@ -731,6 +717,47 @@ mod tests {
         assert_eq!(answer["upto"], count(&drawn) + count(&back));
         let asked = host.rows("(select (todo:1 :todo/title ?title))").await;
         assert_eq!(asked, [r#"(todo:1 :todo/title "Milk")"#]);
+    }
+
+    /// The worker was stopped with an edit waiting: the next one, which draws
+    /// the view again, writes it as what it posts. One of a record that is
+    /// gone is refused, and no field that is there is set for it.
+    #[dialog_common::test]
+    async fn it_writes_an_edit_that_waited_while_it_was_away() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let mut page = host.view("todo:1").await;
+        let before = page.drawn().await;
+        let event = &elements(&before).next().expect("a field")["events"][0];
+        let fired = json!({ "binding": event["binding"], "data": [{ "Text": "Oats" }],
+                            "command": event["command"] });
+        drop(page);
+
+        let send = async |drawn: &Value| {
+            let event = json!({ "nonce": drawn["nonce"], "after": count(drawn),
+                                "fired": fired, "waited": true });
+            host.post(&format!("{}/view/fired", host.at), event.to_string(), None)
+                .await
+        };
+        host.write(r#"(assert (todo:2 :todo/title "Tea"))"#).await;
+        let mut other = host.view("todo:2").await;
+        let drawn = other.drawn().await;
+        let answer = send(&drawn).await;
+        assert_eq!(answer.status(), StatusCode::CONFLICT);
+        assert_eq!(json(answer).await["upto"], count(&drawn), "nothing is set");
+
+        let mut page = host.view("todo:1").await;
+        let drawn = page.drawn().await;
+        assert_ne!(drawn["nonce"], before["nonce"]);
+        assert_eq!(send(&drawn).await.status(), StatusCode::OK);
+        assert_eq!(value(&page.drawn().await), Some("Oats"));
+        let asked = host.rows("(select (?todo :todo/title ?title))").await;
+        assert_eq!(
+            asked,
+            [
+                r#"(todo:1 :todo/title "Oats")"#,
+                r#"(todo:2 :todo/title "Tea")"#
+            ]
+        );
     }
 
     /// The view arrives while the page waits, as one that syncs in does.

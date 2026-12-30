@@ -23,6 +23,11 @@ The element is a `cdylib` WASM custom element. You place it in the page, point i
 
 A change to `model`, `entity`, or `view` restarts the resolve/subscribe flow. `data-active` (and other `dom.host/*` context attributes a parent view threads in) is propagated into the already-mounted view in place without restarting.
 
+An edit that wasn't saved, or may not have been, is told in two attributes, which `tonk-ui`'s styles show:
+
+- `data-refused` on the display says what became of it, until the person does something more.
+- `data-unsaved` on a field keeps its text and marks it, until the worker says that it holds that text or the person sends it again.
+
 ## The resolution pipeline
 
 Resolving one display walks model -> view -> entities -> bind:

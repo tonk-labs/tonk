@@ -17,6 +17,7 @@ use sha2_0_10::{Digest as _, Sha256};
 
 use crate::migrate::DOMAIN;
 use crate::names::{HOME, address_now, hashed};
+use crate::text::{Latest, Place, ROUTED, place};
 use crate::{Cell, Rule, Space};
 
 /// Every domain a definition of 0.5 has a fact in.
@@ -192,6 +193,12 @@ pub(crate) fn opens(fact: &Fact) -> bool {
         && fact.of.to_string().strip_prefix("id:") == Some(HOME)
 }
 
+/// Whether `fact` names a definition where only one can be named: the page a
+/// space opens on, or the page of a route.
+pub(crate) fn names_the_one(fact: &Fact) -> bool {
+    opens(fact) || fact.the.to_string() == ROUTED
+}
+
 /// The facts that name a definition of `space` by its address in 0.5, each
 /// with what it says in 0.6: those with the address as their value, and those
 /// said of it beside its definition, the words that say a command. One that
@@ -199,6 +206,7 @@ pub(crate) fn opens(fact: &Fact) -> bool {
 pub(crate) async fn naming<E: Reader>(
     branch: &Branch,
     space: &Space,
+    latest: &BTreeMap<Place, Latest>,
     env: &E,
 ) -> Result<Vec<(Fact, Fact)>, ReadError> {
     let moved = crate::moved(space);
@@ -238,11 +246,11 @@ pub(crate) async fn naming<E: Reader>(
             continue;
         }
         let mut now = was.clone();
-        // Where two devices gave the space a page each, one is read.
-        if opens(&was)
-            && let Some(read) = last(branch, &was.the, &was.of, env).await?
+        // Where two devices gave the space a page each, it opens on one.
+        if names_the_one(&was)
+            && let Some(latest) = latest.get(&place(&was))
         {
-            now = read;
+            now.is = latest.is.clone();
         }
         if hashed(&was.of.to_string())
             && let Some(of) = moved_to.get(&was.of)
