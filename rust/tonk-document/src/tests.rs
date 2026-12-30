@@ -487,6 +487,8 @@ async fn it_finds_the_model_a_link_names() {
 (assert (concept:board :old/became "xyz.mine/board"))
 (assert (id:garden-task :old/name concept:task))
 (assert (concept:task :old/became "xyz.garden.task/garden-task"))
+(assert (id:tonk:mine :old/name concept:mine))
+(assert (concept:mine :old/became "xyz.mine/mine"))
 (assert (id:crm/person :old/name concept:unmoved))"#,
     )
     .await;
@@ -507,6 +509,11 @@ async fn it_finds_the_model_a_link_names() {
     assert_eq!(linked("table/sheet").await, "xyz.tonk.table/sheet");
     // One the space does not hold may come later.
     assert_eq!(linked("inspector").await, "xyz.tonk/inspector");
+    // 0.5's own name of a model of tonk's is that one, whatever the space has.
+    assert_eq!(linked("tonk:table").await, "xyz.tonk/table");
+    assert_eq!(linked("tonk:table/sheet").await, "xyz.tonk.table/sheet");
+    assert_eq!(linked("tonk:inspector").await, "xyz.tonk/inspector");
+    assert_eq!(linked("tonk:mine").await, "xyz.mine/mine");
     // Which of two is meant is not guessed, and a relation says itself.
     assert_eq!(linked("plan").await, "plan");
     assert_eq!(linked("xyz.tonk/table").await, "xyz.tonk/table");
