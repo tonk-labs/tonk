@@ -94,6 +94,11 @@ export function createEditor(
     ],
   });
 
+  // The text the host already has: what it was last told, or what it
+  // wrote itself. Telling it its own write back would store that text
+  // again as a newer edit, over whatever was typed elsewhere meanwhile.
+  let told = serializeMarkdown(state.doc);
+
   const view = new EditorView(parent, {
     state,
     editable: () => !readOnly,
@@ -102,7 +107,10 @@ export function createEditor(
       const next = view.state.apply(tr);
       view.updateState(next);
       if (tr.docChanged) {
-        options.onChange(serializeMarkdown(next.doc));
+        const markdown = serializeMarkdown(next.doc);
+        if (markdown === told) return;
+        told = markdown;
+        options.onChange(markdown);
       }
     },
   });
@@ -123,7 +131,9 @@ export function createEditor(
       if (markdown === serializeMarkdown(view.state.doc)) return;
 
       const tr = patchMarkdown(view.state, markdown);
-      if (tr) view.dispatch(tr);
+      if (!tr) return;
+      told = serializeMarkdown(tr.doc);
+      view.dispatch(tr);
     },
 
     setReadOnly(next: boolean): void {

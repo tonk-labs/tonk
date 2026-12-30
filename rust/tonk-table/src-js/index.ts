@@ -119,6 +119,7 @@ import {
   readColumnRows,
   readRowSizeRows,
   readSheetRows,
+  rowOf,
 } from "./grid/claims";
 import { Clock, formatHlc } from "./hlc";
 import {
@@ -465,8 +466,8 @@ class TonkTableElement extends HTMLElement {
     const subject = this.getAttribute("subject");
     if (subject !== null) {
       // Claims mode: the store is the document. Typed mutation events
-      // re-dispatch from the host element, where a tonk view binds each
-      // to a command and any other host just listens.
+      // re-dispatch from the row they are about, where a tonk view binds
+      // each to a command and any other host just listens.
       mode = { kind: "claims", subject };
     } else {
       // Standalone: initial document, in priority order:
@@ -497,10 +498,16 @@ class TonkTableElement extends HTMLElement {
       grid = await mod.createGrid(this.#mount, {
         mode,
         // Every typed event — claims mutations and observability alike
-        // — re-dispatches from the host element, where a tonk view
-        // binds types to commands and any other host just listens.
-        emit: (type, detail) => {
-          this.dispatchEvent(
+        // — re-dispatches from the element, or from the data row of the
+        // claim it is about, where a tonk view binds it to a command
+        // of that claim. It bubbles, so any other host just listens.
+        emit: (type, detail, row) => {
+          const from = row ? rowOf(this, row) : this;
+          if (from === null) {
+            console.warn(`[tonk-table] ${type}: no row for ${row}`);
+            return;
+          }
+          from.dispatchEvent(
             new CustomEvent(type, { bubbles: true, composed: true, detail }),
           );
         },

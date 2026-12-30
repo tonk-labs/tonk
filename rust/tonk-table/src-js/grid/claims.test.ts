@@ -15,6 +15,7 @@ import {
   readColumnRows,
   readRowSizeRows,
   readSheetRows,
+  rowOf,
 } from "./claims";
 
 test("column letters round-trip through bijective base-26", () => {
@@ -178,4 +179,15 @@ test("readCellRows keeps only known sheets and valid addresses", () => {
       ["c4", "B2", "7", '{"b":true}'],
     ],
   );
+});
+
+test("an event about a claim is sent from that claim's own row", () => {
+  const { document } = parseHTML(`
+    <div class="table-sheet-row" subject="id:book/s1"></div>
+    <div class="table-cell-row" subject="id:book/s1!B2" data-sheet="id:book/s1"></div>
+  `);
+  const root = document as unknown as ParentNode;
+  assert.equal(rowOf(root, "id:book/s1!B2")?.className, "table-cell-row");
+  assert.equal(rowOf(root, "id:book/s1")?.className, "table-sheet-row");
+  assert.equal(rowOf(root, "id:book/s1!C9"), null);
 });

@@ -13,6 +13,7 @@ use dialog_repository::{ImportedFacts, LeftOut};
 use futures_util::StreamExt as _;
 use thiserror::Error;
 use tokio::io::AsyncWriteExt;
+use tonk_schema::upgrade::EarlierExport;
 
 use crate::ExitCode;
 use crate::site::TonkSite;
@@ -76,9 +77,6 @@ pub struct ImportPlan {
     pub skipped: usize,
 }
 
-/// The relation by which a space says that it was converted from 0.5.
-const CONVERTED: &str = "xyz.tonk.migration/ran";
-
 /// Read and validate a CSV import without opening or changing a branch.
 pub async fn plan_import(path: &PathBuf) -> Result<ImportPlan, TransferError> {
     let file = tokio::fs::File::open(path).await?;
@@ -87,20 +85,17 @@ pub async fn plan_import(path: &PathBuf) -> Result<ImportPlan, TransferError> {
         artifacts: 0,
         skipped: 0,
     };
-    let (mut defines, mut converted) = (false, false);
+    let mut earlier = EarlierExport::default();
     while let Some(row) = importer.next().await {
         match row {
             Ok(fact) => {
-                let the = fact.the.as_str();
-                defines |= the.starts_with("db.attribute/") || the.starts_with("db.concept");
-                converted |= the == CONVERTED;
+                earlier.see(fact.the.as_str());
                 plan.artifacts += 1;
             }
             Err(_) => plan.skipped += 1,
         }
     }
-    // A space that was converted keeps the definitions it had.
-    match defines && !converted {
+    match earlier.is_unconverted() {
         true => Err(TransferError::EarlierRelease),
         false => Ok(plan),
     }
