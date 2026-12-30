@@ -333,6 +333,14 @@ impl Events {
         Some(told)
     }
 
+    /// Every event that still waits, as [`leaving`](Self::leaving) sends it.
+    pub fn unsent(&self, place: &Place) -> Vec<JsValue> {
+        let queue = self.queue.borrow();
+        let unsent = queue.unsent.iter();
+        let told = unsent.map(|fired| fired.told(place, queue.withholds(fired), true));
+        told.collect()
+    }
+
     /// Every event that still waits, for a page at `place` that goes and can't
     /// wait for an answer: each is sent now. The page is behind by what it
     /// sent before, so each says that it is leaving.

@@ -178,23 +178,41 @@ pub async fn evaluate(
 pub async fn fire(consumer: &Element, event: &JsValue) -> Result<(u16, JsValue), ErrorDetail> {
     let detail = Object::new();
     Reflect::set(&detail, &"event".into(), event).ok();
-    let page = window().and_then(|window| window.document()?.document_element());
-    let promise = match page {
-        // Nothing hears an element that stands nowhere, so the page asks, for
-        // the branch the element is of.
-        Some(page) if !consumer.is_connected() => {
-            if let Ok(Some(location)) = context::resolve_with(consumer) {
-                let (space, branch, profile) = context::route_of(&location);
-                apply_route(&detail, space.as_deref(), branch.as_deref(), profile);
-            }
-            dispatch_one_shot(&page, events::FIRE, &detail)?
-        }
-        _ => dispatch_one_shot(consumer, events::FIRE, &detail)?,
-    };
+    let promise = dispatch_for(consumer, events::FIRE, &detail)?;
     let result = JsFuture::from(promise).await.map_err(|e| js_to_error(&e))?;
     let field = |name: &str| Reflect::get(&result, &name.into()).unwrap_or(JsValue::UNDEFINED);
     let status = field("status").as_f64().unwrap_or_default() as u16;
     Ok((status, field("answer")))
+}
+
+/// Leave `events` of the view `consumer` draws to be posted should the page go
+/// before it sends them, in place of what `key` left before. None take it back.
+pub fn leave(consumer: &Element, key: &str, events: &[JsValue]) {
+    let detail = Object::new();
+    let events: js_sys::Array = events.iter().collect();
+    Reflect::set(&detail, &"key".into(), &key.into()).ok();
+    Reflect::set(&detail, &"events".into(), &events).ok();
+    let _ = dispatch_for(consumer, events::LEAVE, &detail);
+}
+
+/// Dispatch `event_name` on `consumer`. Nothing hears an element that stands
+/// nowhere, so the page asks for that one, for the branch it is of.
+fn dispatch_for(
+    consumer: &Element,
+    event_name: &str,
+    detail: &Object,
+) -> Result<Promise, ErrorDetail> {
+    let page = window().and_then(|window| window.document()?.document_element());
+    match page {
+        Some(page) if !consumer.is_connected() => {
+            if let Ok(Some(location)) = context::resolve_with(consumer) {
+                let (space, branch, profile) = context::route_of(&location);
+                apply_route(detail, space.as_deref(), branch.as_deref(), profile);
+            }
+            dispatch_one_shot(&page, event_name, detail)
+        }
+        _ => dispatch_one_shot(consumer, event_name, detail),
+    }
 }
 
 /// Have `view`, `{model, view, entity, wire}`, drawn for `consumer`, retrying

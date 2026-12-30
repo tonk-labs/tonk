@@ -9,7 +9,6 @@
 //! cfg gate further down.
 
 #[cfg(target_arch = "wasm32")]
-use crate::notation_format;
 use tonk_host::error::ErrorKind;
 
 #[cfg(target_arch = "wasm32")]

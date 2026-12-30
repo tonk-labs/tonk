@@ -70,6 +70,13 @@
     if(c.hash){ headers.push(["x-tonk-hash",c.hash]); }
     return headers;
   }
+  // A context header the request sets itself is the request's: adding the
+  // context's too would send two, which arrive joined (`a, b`) as one
+  // value nothing can parse.
+  function withContext(headers){
+    var own={}; headers.forEach(function(h){ own[String(h[0]).toLowerCase()]=true; });
+    return contextHeaders().filter(function(h){ return !own[h[0]]; }).concat(headers);
+  }
   function call(type,extra){
     return ready.then(function(){
       return new Promise(function(resolve,reject){
@@ -211,6 +218,15 @@
             method:req.method||"GET",headers:req.headers||[],body:req.body});
         });
       });
+    },
+    // What the host posts for this guest should it go before it does so itself:
+    // `requests`, `{path, headers, body}` each, in place of what `key` left
+    // before. A guest that is closed sends nothing any more.
+    will:function(key,requests){
+      requests=requests.map(function(request){
+        return {path:request.path,headers:withContext(request.headers||[]),body:request.body};
+      });
+      ready.then(function(){port.postMessage({v:1,type:"will",key:key,requests:requests});});
     },
     subscribe:function(body,ctx){
       var id=mint();
@@ -561,11 +577,7 @@
       else if(Array.isArray(hsrc)){ headers=headers.concat(hsrc); }
       else { for(var k in hsrc){ if(Object.prototype.hasOwnProperty.call(hsrc,k)){headers.push([k,hsrc[k]]);} } }
     }
-    // A context header the request sets itself is the request's: adding the
-    // context's too would send two, which arrive joined (`a, b`) as one
-    // value nothing can parse.
-    var own={}; headers.forEach(function(h){ own[String(h[0]).toLowerCase()]=true; });
-    headers=contextHeaders().filter(function(h){ return !own[h[0]]; }).concat(headers);
+    headers=withContext(headers);
     if(init&&"body"in init){ bodyP=Promise.resolve(init.body); }
     else if(reqLike&&!reqLike.bodyUsed&&reqLike.body){ bodyP=reqLike.clone().text(); }
     return bodyP.then(function(body){
