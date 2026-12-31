@@ -110,7 +110,7 @@ test('Hub keeps space management in one row and sends a scoped email invite', as
   await library.locator('[name=email]').fill(recipient.address);
   await library.locator('[data-email-invite] button[type=submit]').click();
   await library.getByText(/Invitation sent to/).waitFor({ timeout: 65000 });
-  const second = new URL(await recipient.link(recipient.address, 'invitation'));
+  const second = new URL(await recipient.link(recipient.address, 'invitation', invitation.href));
   assert.equal(second.pathname, '/email-invite');
   assert.ok(second.hash && second.hash !== invitation.hash);
   await guest.page.goto(origin + second.pathname + second.hash);
