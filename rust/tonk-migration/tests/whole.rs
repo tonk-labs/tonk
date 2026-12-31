@@ -1233,6 +1233,86 @@ async fn it_calls_everything_what_it_always_did() -> Result<()> {
     Ok(())
 }
 
+/// `src/library.json` has each name that tonk's library declares, so that what a
+/// person has under such a name is called otherwise after the move. It holds one
+/// name for each short one: where the library gives two the same, either.
+#[test]
+fn it_reserves_every_name_of_the_library() -> Result<()> {
+    let library: serde_json::Value = serde_json::from_str(include_str!("../src/library.json"))?;
+    let taken = library["taken"].as_object().context("the names")?;
+    let (mut declared, mut missing) = (0, BTreeSet::new());
+    for (path, text) in tonk_library::files().filter(|(path, _)| path.ends_with(".clj")) {
+        let lines = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with(';'));
+        let words: Vec<&str> = lines.flat_map(str::split_ascii_whitespace).collect();
+        for said in words.windows(4) {
+            let [form, short, ":the", full] = said else {
+                continue;
+            };
+            if !form.ends_with("(concept") {
+                continue;
+            }
+            declared += 1;
+            let short = short.trim_start_matches(':');
+            if !taken.contains_key(short) {
+                missing.insert(format!("{path}: {short} {full}"));
+            }
+        }
+    }
+    assert!(declared > 200, "{declared}");
+    assert!(
+        missing.is_empty(),
+        "add these to `taken` in src/library.json, and to stores/names.txt: {missing:#?}"
+    );
+    Ok(())
+}
+
+/// A person's concept that shortens as one of the library's does leaves that
+/// one its short name, and is read by a longer one.
+#[tokio::test]
+async fn it_leaves_the_library_its_short_names() -> Result<()> {
+    let names = [
+        ("site/drawn", "id:drawn", "com.me.site/kind"),
+        ("page/path", "id:path", "com.me.page/kind"),
+        ("intent/value", "id:value", "com.me.intent/kind"),
+    ];
+    for (short, name, relation) in names {
+        let garden = Garden::open().await?;
+        let main = garden.device("device").await?;
+        let mut rows = field(STRAY, relation);
+        rows.extend(defined("space:own", name, STRAY));
+        rows.push((relation, "mine:1", Value::String("Mine".into())));
+        brings(&garden, &main, &rows).await?;
+        let library: serde_json::Value = serde_json::from_str(include_str!("../src/library.json"))?;
+        let full = library["taken"][short].as_str().context("a name")?;
+        let declared = format!("(concept :{short} :the {full} :as text)");
+        let library = [LIBRARY, &[declared.as_str()]].concat();
+        let report = garden.migrate(&main, &library).await?.context("a report")?;
+        let of = Origin::Concept("space:own".into());
+        let own = report.entries.iter().find(|entry| entry.of == of);
+        let own = own.context("the concept")?;
+        assert!(own.became.is_ok(), "{short}: {:?}", own.became);
+
+        let said = format!("(assert (theirs:1 :{short} \"Theirs\"))");
+        garden.says(&main, &said).await?;
+        let read = format!("(select (?this :{short} ?is))");
+        let read = garden.says(&main, &read).await?;
+        assert_eq!(read, [format!("(theirs:1 :{short} \"Theirs\")")]);
+        let became = garden.became(&main, "space:own").await?;
+        assert_ne!(became, full);
+        let (domain, own) = became.split_once('/').context("a full name")?;
+        let domain = domain.trim_start_matches("com.").replace('.', "-");
+        let read = format!("(select (?this :{domain}/{own} ?is))");
+        let read = garden.says(&main, &read).await?;
+        assert!(
+            read.iter().any(|row| row.contains("Mine")),
+            "{short}: {read:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Two definitions whose names come to one in 0.6, where one device moves
 /// before the other's reaches it: each has the same name on both in the end,
 /// and each is read by it.
