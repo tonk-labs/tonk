@@ -4177,6 +4177,7 @@ dependencies = [
 name = "tonk-migration"
 version = "0.6.16-rc.1"
 dependencies = [
+ "base58",
  "dialog-corpus",
  "dialog-notation",
  "dialog-query",
