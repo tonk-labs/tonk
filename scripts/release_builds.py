@@ -40,15 +40,23 @@ ALWAYS = {
 BY_EVENT = {
     WORKFLOWS + "publish.yml": {CLOUDFLARE, SETTING},
     WORKFLOWS + "agent-peer.yml": {PEER},
-    # Publishes nothing: it drives what the others publish from the same push.
+    # Publishes nothing: it drives what the others publish from the same push,
+    # or a release where somebody starts it by hand and asks for one.
     WORKFLOWS + "test.yml": {CLI, UI, SETTING},
     # A candidate has a version, and a pull request has none.
     WORKFLOWS + "cli.yml": {CLI},
 }
 CHOICE = re.compile(
-    r"\s*[\w-]+: \$\{\{ (?:github\.event_name == 'push'|inputs\.version != '')"
+    r"\s*[\w-]+: \$\{\{ (?P<when>.+?)"
     r" && '(?P<release>[\w-]+)' \|\| '(?P<trial>[\w-]+)' \}\}\s*"
 )
+PUSHED = "github.event_name == 'push'"
+WHEN = {
+    WORKFLOWS + "publish.yml": PUSHED,
+    WORKFLOWS + "agent-peer.yml": PUSHED,
+    WORKFLOWS + "test.yml": f"({PUSHED} || inputs.build == 'release')",
+    WORKFLOWS + "cli.yml": "inputs.version != ''",
+}
 
 # The environments of wrangler.toml that people use; "" is production.
 DEPLOYED = {"", "staging", "dev"}
@@ -106,7 +114,8 @@ def check_workflow(path, text):
             continue
         choice = CHOICE.fullmatch(line)
         if choice:
-            if not is_release(choice["release"]) or is_release(choice["trial"]):
+            swapped = not is_release(choice["release"]) or is_release(choice["trial"])
+            if swapped or choice["when"] != WHEN.get(path):
                 yield f"{path}:{at}: builds a release where it has to build a trial"
         elif not always:
             yield f"{path}:{at}: says release whatever started the workflow"

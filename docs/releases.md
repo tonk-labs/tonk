@@ -82,7 +82,11 @@ on. `scripts/release_builds.py` reads the workflows and `wrangler.toml`,
 and fails when anything else says `release`, or when what publishes a release
 does not.
 
-`test:e2e` drives a trial. To drive a release:
+The browser tests drive a trial in a pull request, which refuses to sign in
+through another tonk, and a release for a push to `main` or a tag. To see the
+whole sign-in on a branch before it is merged, start `test.yml` by hand with
+`build` set to `release`; it publishes nothing. Locally, `test:e2e` drives a
+trial, and a release this way:
 
 ```sh
 nix build .#tonk-ui-release .#tests-e2e

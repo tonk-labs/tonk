@@ -53,6 +53,10 @@ class ReleaseBuildTests(unittest.TestCase):
                 self.change(W + "publish.yml", choice, other)
                 self.refused("publish.yml:")
 
+    def test_a_condition_that_belongs_to_another_workflow(self):
+        self.change(W + "agent-peer.yml", "github.event_name == 'push' &&", "inputs.version != '' &&")
+        self.refused("agent-peer.yml:")
+
     def test_a_pull_request_that_starts_a_release(self):
         self.change(W + "cli-dev.yml", "on:\n", "on:\n  pull_request:\n")
         self.refused("cli-dev.yml: builds a release for a pull request")
