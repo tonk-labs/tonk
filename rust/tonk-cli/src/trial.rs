@@ -14,7 +14,7 @@ use dialog_peer::{Allowance, Peer};
 use dialog_reactor::{Libraries, trial};
 use dialog_repository::{ACCESS_BRANCH, Repository};
 use dialog_storage::provider::storage::{NativeSpace, Storage};
-use dialog_varsig::{Did, Principal as _};
+use dialog_varsig::Principal as _;
 use tonk_account::MAIN_BRANCH;
 
 tokio::task_local! {
