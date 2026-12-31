@@ -2708,8 +2708,11 @@ async fn watch_repo(
         !refused && has_unsent(&branch.branch, operator).await
     };
     if unsent {
+        // Only while it is held: a switch or a removal may have come since.
         let tonk = state.read().await;
-        tonk.sync_queue.mark_dirty(repo, current_millis());
+        if held(&tonk).is_some_and(|current| std::sync::Arc::ptr_eq(&current, branch)) {
+            tonk.sync_queue.mark_dirty(repo, current_millis());
+        }
     }
     while let Some(observed) = observations.next().await {
         // A profile switch rebuilds the reactor, and removing the space

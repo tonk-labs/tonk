@@ -4005,7 +4005,7 @@ pub(super) async fn attach_provisioned_remote(
 /// post-reconcile local-space sweep. The caller must already know that an
 /// account is ready before using it as an automatic transition; the form path
 /// remains explicitly callable and reports the provider's refusal.
-async fn enable_sync_for_repository(
+pub(super) async fn enable_sync_for_repository(
     tonk: &TonkState,
     key: &str,
     remote: &str,

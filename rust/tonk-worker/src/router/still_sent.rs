@@ -15,7 +15,7 @@ use tonk_access_service::helpers::AccessServiceAddress;
 
 use super::account_state::tests::ready_account_state;
 use super::evaluate::evaluate_body;
-use super::repository::{create_space_inner, enable_sync_inner};
+use super::repository::{create_space_inner, enable_sync_for_repository, enable_sync_inner};
 use super::sync::{has_unsent, owes_a_push};
 use super::{AppState, drain_sync};
 
@@ -304,5 +304,34 @@ async fn a_refusal_ends_with_either_way_of_joining() {
         }
         assert!(!is_refused(), "approved for a tool: {approved}");
     }
+    service.stop().await.unwrap();
+}
+
+/// A space the service refused as not provisioned is sent once it is
+/// provisioned, also where its watch comes up before a drain looks at it.
+#[dialog_common::test]
+async fn a_space_provisioned_after_it_was_refused_is_still_sent() {
+    let (tonk, service, _root, remote) = ready_account_state(None).await;
+    let state: AppState = Arc::new(crate::StateLock::new(tonk));
+    let key = create_space_inner(&state, "Garden", None).await.unwrap();
+    // As where the call that provisions it does not get through.
+    let tonk = state.read().await.clone();
+    enable_sync_for_repository(&tonk, &key, &remote, false)
+        .await
+        .unwrap();
+    main_of(&state, &key).await;
+    let refused = super::sync_repository(&state, &key).await;
+    assert!(refused.is_err(), "nobody provides the space yet");
+    assert!(!owes_a_push(&tonk, &key).await);
+
+    let subject = super::adopt::space_subject(&key).expect("a space's key names it");
+    super::repository::provision_space_consumer(&tonk, &subject)
+        .await
+        .unwrap();
+    tonk.sync_queue.watched(&key);
+    assert!(
+        drains_beyond(&state, &service.address, &key, &[]).await,
+        "the space is on the service"
+    );
     service.stop().await.unwrap();
 }
