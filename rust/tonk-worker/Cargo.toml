@@ -95,7 +95,6 @@ tonk-render = { workspace = true, optional = true }
 tonk-schema = { workspace = true }
 tonk-document = { workspace = true }
 tonk-library = { workspace = true }
-tonk-library-facts = { workspace = true }
 tonk-worker-api = { workspace = true }
 tower-service = { workspace = true }
 tower = { workspace = true, optional = true }

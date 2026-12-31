@@ -5475,26 +5475,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tonk-library-facts"
-version = "0.6.16-rc.1"
-dependencies = [
- "blake3",
- "dialog-common",
- "dialog-corpus",
- "dialog-peer",
- "dialog-query",
- "dialog-repository",
- "futures-util",
- "serde",
- "serde_bytes",
- "serde_ipld_dagcbor",
- "tokio",
- "tonk-document",
- "tonk-library",
- "wasm-bindgen-test",
-]
-
-[[package]]
 name = "tonk-lingo"
 version = "0.6.16-rc.1"
 dependencies = [
@@ -5774,7 +5754,6 @@ dependencies = [
  "tonk-invite",
  "tonk-language-server",
  "tonk-library",
- "tonk-library-facts",
  "tonk-render",
  "tonk-schema",
  "tonk-worker-api",

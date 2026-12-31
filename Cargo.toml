@@ -23,7 +23,6 @@ members = [
   "rust/tonk-invite",
   "rust/tonk-language-server",
   "rust/tonk-library",
-  "rust/tonk-library-facts",
   "rust/tonk-lingo",
   "rust/tonk-migration",
   "rust/tonk-perf",
@@ -63,7 +62,6 @@ tonk-inspector = { path = "./rust/tonk-inspector" }
 tonk-invite = { path = "./rust/tonk-invite" }
 tonk-language-server = { path = "./rust/tonk-language-server" }
 tonk-library = { path = "./rust/tonk-library" }
-tonk-library-facts = { path = "./rust/tonk-library-facts" }
 tonk-migration = { path = "./rust/tonk-migration" }
 tonk-handler-macros = { path = "./rust/tonk-handler-macros" }
 tonk-intent = { path = "./rust/tonk-intent" }
