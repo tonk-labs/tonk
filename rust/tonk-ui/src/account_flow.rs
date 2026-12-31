@@ -373,6 +373,9 @@ pub(crate) mod tests {
                 .execute(
                     "const target = arguments[0];
                      return (async () => {
+                     // A press on a disabled button does nothing and says nothing:
+                     // wait, as a person does, for what it needs to load.
+                     if (target.disabled) return false;
                      // A fold reveals its children before its clipped edge finishes moving.
                      const fold = target.closest('.hub-fold');
                      if (fold) {
@@ -400,7 +403,19 @@ pub(crate) mod tests {
                      return !display || display.hasAttribute('data-bound'); })();",
                     vec![found.to_json()?],
                 )
-                .await?;
+                .await;
+            // An element that was drawn again since it was found is found again.
+            let bound = match bound {
+                Ok(bound) => bound,
+                Err(error)
+                    if retryable_element_read_error(error.as_inner())
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
             if bound.json().as_bool() != Some(true) {
                 if tokio::time::Instant::now() >= deadline {
                     return Err(anyhow!("timed out waiting for `{selector}` to be bound"));
