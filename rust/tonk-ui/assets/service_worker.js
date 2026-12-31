@@ -1817,11 +1817,12 @@ self.onfetch = event => {
     if (workerHealth.state === "failed") {
         if (event.request.mode === "navigate" && !path.startsWith("/api/")
             && path !== "/doctor" && path !== "/doctor/") {
-            // Kick a background re-initialization (the holdoff inside
-            // activateWorker paces it) so "Try again" can actually
-            // succeed once the cause has healed.
-            activateWorker().catch(() => {});
-            event.respondWith(failurePage());
+            // Try to initialize again (the holdoff inside activateWorker
+            // paces it) and answer with what came of it: "Try again" is a
+            // reload, and has to open the page once the cause has healed.
+            event.respondWith(
+                activateWorker().then(() => routeFetch(event, path), () => failurePage()),
+            );
             return;
         }
         if (path.startsWith("/api/")) {

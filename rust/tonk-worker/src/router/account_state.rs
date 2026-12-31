@@ -665,13 +665,36 @@ async fn retract_library_before_first_contact(tonk: &TonkState) {
 /// release does not match and shows its model missing. Nothing to move is
 /// one root read; a failure is logged by the gate and the sweep goes on.
 async fn migrate_adopted_profile_head(tonk: &TonkState) {
-    let _ = super::query::migrate_while_opening(
-        tonk,
-        tonk.reactor
-            .profile_repository()
-            .branch(&tonk.active_branch),
-    )
-    .await;
+    // Logged where it fails, and tried again by the next sweep.
+    let _ = move_account(tonk).await;
+}
+
+/// Move the profile's branch where an earlier release left it, pulled first.
+/// A page that asks for the same is waited for.
+async fn move_account(tonk: &TonkState) -> Result<(), dialog_reactor::ReactorError> {
+    let profile = tonk.reactor.profile_repository();
+    let branch = profile.branch(&tonk.active_branch);
+    // The pull went by the handle, so the reactor doesn't know that the
+    // server answers again: a move that waited for it is due now.
+    if let Ok(session) = branch.acquire(&tonk.operator).await {
+        session.state.retry_migration();
+    }
+    super::query::migrate_while_opening(tonk, branch).await
+}
+
+/// Whether the account has to be moved, and its server asked first.
+pub(crate) async fn account_waits(tonk: &TonkState) -> bool {
+    let profile = tonk.reactor.profile_repository();
+    let branch = profile.branch(&tonk.active_branch);
+    matches!(branch.moves_with_server(&tonk.operator).await, Ok(true))
+}
+
+/// Move the account where that waits for its server, and nothing otherwise. A
+/// failure is logged by the gate, and what was asked for goes on without it.
+pub(crate) async fn move_waiting_account(tonk: &TonkState) {
+    if account_waits(tonk).await {
+        let _ = move_account(tonk).await;
+    }
 }
 
 async fn hydrate_untrusted(tonk: &TonkState) -> Result<(), TonkWorkerError> {
@@ -1150,6 +1173,12 @@ async fn sync_ready(tonk: &TonkState, _key: &str, publish: Publish) -> Result<()
     account_may_sync(tonk)
         .await
         .map_err(|error| error.to_string())?;
+    // What an earlier release left is moved before this pull, not beside it:
+    // a page that opens asks for the move too, and a pull that brings the
+    // earlier head to a branch just moved has all of it moved again.
+    if let Err(error @ dialog_reactor::ReactorError::Waits { .. }) = move_account(tonk).await {
+        return Err(format!("account pull failed: {error}"));
+    }
     // Adopt the upstream head and materialize the OPERATIONAL regions.
     //
     // `Download::Everything` walked every block the revision references,

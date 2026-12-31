@@ -535,3 +535,107 @@ async fn the_button_is_of_one_account() {
     assert_eq!(second.revision(), stood);
     service.stop().await.unwrap();
 }
+
+/// A worker of a release starts on an account of an earlier one that can't be
+/// pulled, and serves its pages. It leaves the account as it is until the
+/// server answers, and moves it then.
+#[dialog_common::test]
+async fn it_starts_while_the_account_it_has_to_move_is_out_of_reach() {
+    let _release = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Release);
+    let (state, service, key, _) = founder().await;
+    let state = started_again(&state).await.expect("the worker starts");
+    // The founder's drain gives way to one that another test runs.
+    let tonk = state.read().await.clone();
+    let (_, swept) = super::account_state::ensure_account_state_swept(&tonk).await;
+    swept.expect("the account follows its server");
+    lay_out_earlier(&state, &key, 2..3).await;
+    let left = stands(&state, &key).await;
+    assert!(left[2].0, "{left:?}");
+
+    let reached = started_again(&state).await.expect("the worker starts");
+    assert_eq!(stands(&reached, &key).await[2], left[2], "not by the start");
+    // Stopped, the service would still answer on the socket it has open.
+    let nowhere = "http://127.0.0.1:9";
+    follow(&reached, &key, &service.address.ucan_endpoint(), nowhere).await;
+    let started = started_again(&state).await.expect("the worker starts");
+    let tonk = started.read().await.clone();
+    let left = stands(&started, &key).await;
+    assert!(left[2].0, "{left:?}");
+    let profile = tonk.reactor.profile_repository();
+    let account = || profile.branch(&tonk.active_branch);
+    let moved = account().migrate_once(&tonk.operator).await;
+    assert!(
+        matches!(moved, Err(dialog_reactor::ReactorError::Waits { .. })),
+        "{moved:?}"
+    );
+    super::account_state::move_waiting_account(&tonk).await;
+    assert_eq!(stands(&started, &key).await[2], left[2]);
+
+    follow(&started, &key, nowhere, &service.address.ucan_endpoint()).await;
+    super::account_state::move_waiting_account(&tonk).await;
+    assert!(!stands(&started, &key).await[2].0, "the server answers");
+    service.stop().await.unwrap();
+}
+
+/// The account's server takes the connection and never answers: a drain waits
+/// for the account a while, and then syncs the spaces of the other server,
+/// again and again, while one move of the account goes on.
+#[dialog_common::test]
+async fn it_syncs_the_spaces_while_the_account_s_server_never_answers() {
+    let _release = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Release);
+    let (state, service, key, _) = founder().await;
+    let tonk = state.read().await.clone();
+    let (_, swept) = super::account_state::ensure_account_state_swept(&tonk).await;
+    swept.expect("the account follows its server");
+    lay_out_earlier(&state, &key, 2..3).await;
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", silent.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((asked, _)) = silent.accept().await {
+            held.push(asked);
+        }
+    });
+    follow(&state, &key, &service.address.ucan_endpoint(), &endpoint).await;
+    let state = started_again(&state).await.expect("the worker starts");
+    let left = stands(&state, &key).await;
+    assert!(left[2].0, "{left:?}");
+
+    for title in ["Oats", "Rye"] {
+        let stored = stored_of(&service.address, &key).await;
+        write(&state, &key, title).await.unwrap();
+        let tonk = state.read().await.clone();
+        let synced = async {
+            // A drain gives way to one that another test runs.
+            while tonk.sync_queue.is_dirty(&key) {
+                drain_sync(&state).await;
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        let limit = std::time::Duration::from_secs(60);
+        let synced = tokio::time::timeout(limit, synced).await;
+        synced.expect("a drain comes to its end");
+        assert_ne!(stored_of(&service.address, &key).await, stored);
+    }
+    assert_eq!(stands(&state, &key).await[2], left[2]);
+    service.stop().await.unwrap();
+}
+
+/// Have the account of `state` synced with the service at `to` and no longer
+/// with the one at `from`.
+async fn follow(state: &AppState, key: &str, from: &str, to: &str) {
+    let tonk = state.read().await.clone();
+    let account = &sessions(&tonk, key).await[2];
+    let root = super::identity::local_root(&tonk).await.expect("signed in");
+    let at = async |endpoint: &str| {
+        let address = dialog_remote_ucan::UcanAddress::new(endpoint);
+        let subject = root.root_did.clone();
+        let served = tonk_account::peer::connect(address.into(), subject, &tonk.operator).await;
+        let main = served.expect("recorded").branch(tonk_account::MAIN_BRANCH);
+        main.open().perform(&tonk.operator).await.expect("it opens")
+    };
+    let left = account.handle().unset_upstream(at(from).await);
+    left.perform(&tonk.operator).await.expect("left");
+    let followed = account.handle().set_upstream(at(to).await);
+    followed.perform(&tonk.operator).await.expect("followed");
+}

@@ -347,6 +347,19 @@ impl<'a> BranchReference<'a> {
         Ok(())
     }
 
+    /// Whether the branch has to be moved and its server asked first, as
+    /// [`migrate_once`](Self::migrate_once) does. A worker that starts asks
+    /// this, so that it doesn't wait for a server.
+    pub async fn moves_with_server<Env>(&self, env: &Env) -> Result<bool, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
+    {
+        let session = self.acquire(env).await?;
+        let state = &session.state;
+        Ok(tonk_account::peer::upstream(&state.branch).is_some()
+            && moving::is_earlier(&state.branch, env).await?)
+    }
+
     async fn catch_up_and_move<Env>(
         &self,
         state: &Arc<BranchState>,

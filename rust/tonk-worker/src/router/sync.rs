@@ -1799,6 +1799,9 @@ pub struct SyncQueue {
     /// [`space_loop`]). A wake that comes while that loop syncs is kept
     /// for its next wait, so none is lost.
     loops: std::sync::Mutex<HashMap<String, std::sync::Arc<tokio::sync::Notify>>>,
+    /// Whether a drain began a move of the account that is still under way
+    /// (see [`move_account_first`]).
+    account_moving: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Woken when a repo with no loop yet is marked: the loop that begins
     /// space loops sleeps on it (see [`push_loops`]).
     wake: std::sync::Arc<tokio::sync::Notify>,
@@ -2226,6 +2229,41 @@ pub(super) async fn has_unsent(
     false
 }
 
+/// How long a drain waits for the account to be moved before it syncs the
+/// spaces without it.
+const ACCOUNT_MOVE_WAIT: web_time::Duration = web_time::Duration::from_secs(10);
+
+/// Move the account where an earlier release left it, and wait `limit` for
+/// that. Whether the move is still under way then.
+///
+/// Its server may take the connection and never answer, which must not keep
+/// the spaces of another server from syncing. The move is not given up for
+/// that, since it can't be stopped halfway: it goes on by itself, and the
+/// drains after this one neither start another nor wait for it.
+async fn move_account_first(state: &AppState, limit: web_time::Duration) -> bool {
+    use std::sync::atomic::Ordering;
+
+    let tonk = state.read().await.clone();
+    if switching_profiles(&tonk) || !super::account_state::account_waits(&tonk).await {
+        return false;
+    }
+    let moving = tonk.sync_queue.account_moving.clone();
+    if moving.swap(true, Ordering::AcqRel) {
+        return true;
+    }
+    let (done, moved) = tokio::sync::oneshot::channel::<()>();
+    let (state, over) = (state.clone(), moving.clone());
+    super::query::spawn_detached(async move {
+        let _ = unless_swapped(&state, super::account_state::move_waiting_account(&tonk)).await;
+        over.store(false, Ordering::Release);
+        let _ = done.send(());
+    });
+    let deadline = crate::sleep(limit);
+    futures_util::pin_mut!(moved, deadline);
+    let _ = futures_util::future::select(moved, deadline).await;
+    moving.load(Ordering::Acquire)
+}
+
 /// Drain the sync work-queue: reconcile every repository that has un-pushed
 /// commits (the dirty set) plus every currently-open repository (so a viewer
 /// pulls upstream edits without committing). The union is synced through the
@@ -2261,6 +2299,11 @@ pub async fn drain_sync(state: &AppState) {
     if let Err(error) = ensure_session_authority(state).await {
         log!("session authority renewal failed, keeping the current one: {error}");
     }
+
+    // An account an earlier release left is moved before any space is synced.
+    // The hub is drawn from it, and a space's push beside the move takes the
+    // same thread and makes a person wait for seconds more.
+    let account_moving = move_account_first(state, ACCOUNT_MOVE_WAIT).await;
 
     // Dirty repos first (push priority), then repos owed a retry, then every
     // other open repo (pull).
@@ -2352,7 +2395,7 @@ pub async fn drain_sync(state: &AppState) {
             Err(_) => false,
         }
     };
-    if !account_already_swept && !account_watched {
+    if !account_already_swept && !account_watched && !account_moving {
         let sweep = async {
             // A clone, not a guard: the sweep pulls and pushes the account
             // over the network, and a swap is already handled by

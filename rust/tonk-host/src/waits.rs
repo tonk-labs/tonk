@@ -78,6 +78,28 @@ pub const PAUSED: Waits = Waits {
     choices: &[(SEND, Some(Move::Send))],
 };
 
+/// [`NO_SERVER`] of an account, which holds the person's spaces and settings:
+/// the hub and the settings wait for it.
+pub const ACCOUNT_NO_SERVER: Waits = Waits {
+    icon: "plug",
+    title: "Tonk has to connect once to finish an update",
+    message: "Nothing is lost: your account and your spaces are on this device, with the changes \
+              you have not sent yet. It goes on by itself once you are connected.",
+    reading: "",
+    choices: NO_SERVER.choices,
+};
+
+/// [`NO_ACCESS`] of an account.
+pub const ACCOUNT_NO_ACCESS: Waits = Waits {
+    icon: "lock",
+    title: "Tonk has to connect once to finish an update",
+    message: "Nothing is lost: your account and your spaces are on this device, with the changes \
+              you have not sent yet. The server does not let this device read your account now. \
+              It goes on by itself once there is access.",
+    reading: "",
+    choices: NO_ACCESS.choices,
+};
+
 /// This build is a trial, which moves only what a person asks it to.
 pub const EARLIER_RELEASE: Waits = Waits {
     icon: "box-archive",
@@ -125,5 +147,34 @@ pub fn of(control: &str) -> Option<&'static Waits> {
         "earlier-release" => Some(&EARLIER_RELEASE),
         "update-needed" => Some(&OUTDATED),
         _ => None,
+    }
+}
+
+/// The same for a stream of the profile, whose content is the account's.
+pub fn of_account(control: &str) -> Option<&'static Waits> {
+    match control {
+        "waits-for-connection" => Some(&ACCOUNT_NO_SERVER),
+        "waits-for-access" => Some(&ACCOUNT_NO_ACCESS),
+        control => of(control),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The hub is no space, so what is said there names none, and it offers
+    /// the same.
+    #[dialog_common::test]
+    fn it_names_the_account_where_the_profile_waits() {
+        for control in ["waits-for-connection", "waits-for-access"] {
+            let (space, account) = (of(control).unwrap(), of_account(control).unwrap());
+            assert!(space.title.contains("This space"));
+            assert!(!account.title.contains("space") && !account.message.contains("This space"));
+            assert_eq!(account.choices.len(), space.choices.len());
+        }
+        let held = of_account("earlier-release").unwrap();
+        assert_eq!(held.title, EARLIER_RELEASE.title);
+        assert!(of_account("pending").is_none());
     }
 }

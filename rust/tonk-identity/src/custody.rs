@@ -380,13 +380,10 @@ impl CustodyDenial {
     /// and the reason distinguishes the two refusals that do not clear
     /// on their own. Everything else is kept whole.
     pub fn of(reason: &dialog_capability::access::AuthorizeError) -> Self {
-        use dialog_capability::access::{AuthorizeError, Recourse};
+        use dialog_capability::access::AuthorizeError;
 
         match reason {
-            AuthorizeError::Declined {
-                recourse: Recourse::Retry,
-                reason,
-            } if reason.contains("awaits email activation") => Self::AwaitingActivation,
+            reason if tonk_account::customer::awaits_activation(reason) => Self::AwaitingActivation,
             AuthorizeError::Declined { reason, .. } if reason.contains("is suspended") => {
                 Self::Suspended(reason.clone())
             }

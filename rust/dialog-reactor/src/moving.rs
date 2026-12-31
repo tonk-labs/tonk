@@ -531,7 +531,9 @@ impl<'a> Shipped<'a> {
 ///
 /// A branch with no upstream has nobody to agree with. Nor has one this
 /// device's access to was revoked: nothing it holds can reach another, and
-/// waiting would keep the space shut for ever. Everything else is waited for
+/// waiting would keep the space shut for ever. Nor has one whose account's
+/// email was never confirmed: its server never took anything of it, and it is
+/// confirmed from inside tonk. Everything else is waited for
 /// ([`ReactorError::Waits`]): a server that doesn't answer, and one that has
 /// no proof for this device, since the proof may still come. Waiting is not
 /// enough where a later release moved the space there: that takes an update
