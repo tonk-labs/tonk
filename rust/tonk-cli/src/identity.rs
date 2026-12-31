@@ -225,14 +225,20 @@ fn set_aside(dir: &Path) -> Result<Vec<PathBuf>> {
     let is_free = |name: &String| !key(name).exists() && !keys.join(name).exists();
     let mut names = (1..).map(|n: u32| format!("{PROFILE_NAME}-before-reset-{n}"));
     let name = names.find(is_free).context("no name is free")?;
-    let mut kept = Vec::new();
+    let mut kept: Vec<PathBuf> = Vec::new();
     for (from, to) in [
         (dir.to_owned(), keys.join(&name)),
         (key(PROFILE_NAME), key(&name)),
     ] {
         if from.exists() {
-            std::fs::rename(&from, &to)
-                .with_context(|| format!("failed to set {} aside", from.display()))?;
+            std::fs::rename(&from, &to).with_context(|| match kept.first() {
+                Some(moved) => format!(
+                    "failed to set {} aside; its directory is kept: {}",
+                    from.display(),
+                    moved.display()
+                ),
+                None => format!("failed to set {} aside", from.display()),
+            })?;
             kept.push(to);
         }
     }
