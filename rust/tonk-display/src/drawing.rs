@@ -172,9 +172,12 @@ impl Page {
         Ok(())
     }
 
-    /// Whether it draws nothing.
+    /// Whether it draws nothing. The watch of an element's definition, which
+    /// is parked beside the first element that asked for it, isn't drawn.
     pub fn is_empty(&self) -> bool {
-        self.root.first_child().is_none()
+        let watches = self.root.query_selector_all(":scope > tonk-element-watch");
+        let watches = watches.map_or(0, |watches| watches.length());
+        self.root.child_nodes().length() == watches
     }
 }
 

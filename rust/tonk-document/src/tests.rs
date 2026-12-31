@@ -962,6 +962,60 @@ async fn it_draws_the_librarys_members() {
     assert!(said.contains("roster") && said.contains("Alice"), "{said}");
 }
 
+/// The hub's list of spaces draws nothing without a space, which is when the
+/// hub says "No spaces yet.". A space that only its subject is known of is
+/// listed, and one whose subject is not known is none.
+#[dialog_common::test]
+async fn it_draws_the_spaces_only_where_there_is_one() {
+    let (stack, env) = holding(&library(tonk_library::PROFILE).await).await;
+    let shown = Shown {
+        model: "xyz.tonk/space".into(),
+        view: "directory".into(),
+        entity: None,
+    };
+    let mut drawing = Drawing::new(stack.clone(), &shown).unwrap();
+    let none = drawing.step(&env).await.unwrap().expect("a first frame");
+    assert_eq!(none.state, State::Empty);
+    let mut stands = none.state;
+
+    let steps = [
+        (r#"(assert (s:1 :space/name "Joining"))"#, State::Empty, 0),
+        (
+            "(assert (s:1 :space/subject did:key:zOne))",
+            State::Ready,
+            1,
+        ),
+        (
+            "(assert (s:2 :space/subject did:key:zTwo))",
+            State::Ready,
+            2,
+        ),
+        (
+            "(retract (s:1 :space/subject did:key:zOne))",
+            State::Ready,
+            1,
+        ),
+        (
+            "(retract (s:2 :space/subject did:key:zTwo))",
+            State::Empty,
+            0,
+        ),
+    ];
+    for (said, state, spaces) in steps {
+        run(&stack, said, &env).await.unwrap();
+        // What a page that opens now is shown, and what one that is open is.
+        let mut anew = Drawing::new(stack.clone(), &shown).unwrap();
+        let drawn = anew.step(&env).await.unwrap().expect("a first frame");
+        assert_eq!(drawn.state, state, "{said}");
+        let page = serde_json::to_string(&drawn).unwrap();
+        assert_eq!(page.matches("space-card").count(), spaces, "{said}");
+        if let Some(moved) = drawing.step(&env).await.unwrap() {
+            stands = moved.state;
+        }
+        assert_eq!(stands, state, "{said}");
+    }
+}
+
 /// An issue, a table and a notebook go by the names today's addresses and
 /// cells give them, each by the relation its views are of.
 #[dialog_common::test]
