@@ -6580,9 +6580,28 @@ pub async fn bootstrap_profile(tonk: &TonkState) -> Result<(), RepositoryError> 
     // state (which every read also goes through) advances on this
     // commit — see `record_replica_in_profile` for why a separate
     // `Repository::from` handle would leave the reader stale.
-    tonk.reactor
-        .profile_repository()
-        .branch(&tonk.active_branch)
+    let profile = tonk.reactor.profile_repository();
+    let branch = profile.branch(&tonk.active_branch);
+    let asked = async {
+        branch.may_sync(&tonk.operator).await?;
+        branch.moves_with_server(&tonk.operator).await
+    };
+    let waits = asked.await.map_err(|error| {
+        RepositoryError::Internal(format!("Failed to bootstrap profile branch: {error}"))
+    })?;
+    if waits {
+        // An account an earlier release left is pulled before it is moved,
+        // and a commit waits for both. The server may be out of reach, never
+        // answer, or refuse, and the person needs the worker all the same: to
+        // confirm the account's email, or to sign out. The first stream of
+        // the profile and the account's sweep move it, and the sweep then
+        // reconciles the library.
+        log!("the profile starts as an earlier release left it, until its account is pulled");
+        super::account::publish_link(tonk).await;
+        super::profiles::publish_roster(tonk).await;
+        return Ok(());
+    }
+    branch
         .transaction()
         .assert(replica.clone())
         .assert(replica.branch(PROFILE_BRANCH))

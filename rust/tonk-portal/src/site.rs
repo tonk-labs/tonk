@@ -623,6 +623,11 @@ fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Slot) {
         reset.forget();
 
         let (host_for_notice, slot_for_notice) = (host.clone(), slot.clone());
+        let of_profile = with.parse::<Location>().is_ok_and(|with| with.profile());
+        let waited_for = match of_profile {
+            true => waits::of_account,
+            false => waits::of,
+        };
         let notice: Closure<dyn FnMut(JsValue, JsValue)> =
             Closure::wrap(Box::new(move |payload: JsValue, _opts: JsValue| {
                 let control = js_sys::Reflect::get(&payload, &"control".into()).ok();
@@ -633,7 +638,7 @@ fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Slot) {
                         let _ = host_for_notice.set_attribute(MOVING_ATTR, "");
                         let reads = js_sys::Reflect::get(&payload, &"reads".into()).ok();
                         let reads = reads.and_then(|reads| reads.as_string());
-                        match (control.and_then(waits::of), reads) {
+                        match (control.and_then(waited_for), reads) {
                             (Some(waits), Some(reads)) => {
                                 boot::answered(&host_for_notice, &cell, true);
                                 start_reading(&host_for_notice, &cell, &slot_for_notice, &reads);

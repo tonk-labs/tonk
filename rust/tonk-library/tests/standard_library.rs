@@ -920,7 +920,8 @@ fn it_vendors_the_line_under_a_space_scoped_to_its_own_classes() {
 fn it_keeps_the_hub_on_the_shared_theme_tokens() {
     // The hub page is `.tonk-hub`: its colours, type and sizes are Tonk's
     // look, the `--tonk-*` names `gooey/tonk-look.css` sets, which the
-    // vendored `gooey/in-browser/hub.css` reads. The page links both.
+    // vendored `gooey/in-browser/hub.css` reads. The page links both, the
+    // hub's with the views' in one sheet.
     for contract in [
         // Hidden until its stylesheets load, so it never flashes unstyled.
         "<div class=\"hub-page tonk-hub\" style=\"visibility:hidden\" data-styling>",
@@ -931,8 +932,8 @@ fn it_keeps_the_hub_on_the_shared_theme_tokens() {
             "the Hub must draw from Tonk's look: missing `{contract}`",
         );
     }
-    for sheet in ["tonk-look.css", "in-browser/hub.css"] {
-        let link = format!("<link rel=\"stylesheet\" href=\"/library/gooey/{sheet}\"");
+    for sheet in ["gooey/tonk-look.css", "every-view.css"] {
+        let link = format!("<link rel=\"stylesheet\" href=\"/library/{sheet}\"");
         assert!(PAGE.contains(&link), "the page links {sheet}");
     }
     for (file, text) in [

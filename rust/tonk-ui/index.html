@@ -1377,12 +1377,11 @@
             onload="this.onload=null;this.media='all'"
         />
         <!-- The styles of the library's own views (`views.clj`,
-       `profile-views.clj`). A view holds no style, so they are on every page,
-       after the app's sheet, which they set values over. A sealed guest gets
-       them in the same order (`data-tonk-view-css`). -->
-        <link rel="stylesheet" href="/library/gooey/in-browser/hub.css" data-tonk-view-css media="print" onload="this.onload=null;this.media='all'" />
-        <link rel="stylesheet" href="/library/profile-views.css" data-tonk-view-css media="print" onload="this.onload=null;this.media='all'" />
-        <link rel="stylesheet" href="/library/views.css" data-tonk-view-css media="print" onload="this.onload=null;this.media='all'" />
+       `profile-views.clj`) and of gooey's hub under them. A view holds no
+       style, so they are on every page, after the app's sheet, which they set
+       values over. A sealed guest gets them in the same order
+       (`data-tonk-view-css`). The build joins them (`whole-library.sh`). -->
+        <link rel="stylesheet" href="/library/every-view.css" data-tonk-view-css media="print" onload="this.onload=null;this.media='all'" />
     </head>
 
     <body>
