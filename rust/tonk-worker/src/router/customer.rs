@@ -690,6 +690,8 @@ pub(crate) async fn provision_consumer(
     let origin = home_service_origin(state).await?;
     match post_cbor(&ucan_endpoint(&origin)?, &body).await {
         Ok(_) => {
+            // What the service refused for want of this is sent again.
+            state.sync_queue.readmit(consumer.as_str());
             // Only a SPACE lands in the directory. A custody namespace
             // is provisioned through the same command, but it is not a
             // directory row, and stamping one would hang provider facts
