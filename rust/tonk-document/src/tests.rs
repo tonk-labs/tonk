@@ -986,6 +986,7 @@ async fn it_draws_the_spaces_only_where_there_is_one() {
         model: "xyz.tonk/space".into(),
         view: "directory".into(),
         entity: None,
+        relation: None,
     };
     let mut drawing = Drawing::new(stack.clone(), &shown).unwrap();
     let none = drawing.step(&env).await.unwrap().expect("a first frame");
