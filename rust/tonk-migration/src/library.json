@@ -2849,6 +2849,7 @@
   "seed/install": "xyz.tonk.seed/install",
   "seed/install-version": "xyz.tonk.seed/install-version",
   "seed/installed": "xyz.tonk.seed/installed",
+  "seed/made": "xyz.tonk.seed/made",
   "seed/name": "xyz.tonk.seed/name",
   "seed/prior": "xyz.tonk.seed/prior",
   "seed/replaces": "xyz.tonk.seed/replaces",
