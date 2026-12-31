@@ -22,6 +22,8 @@ pub struct Pull<'a> {
     download: Download,
     /// Whether to ask a remote upstream where it stands before merging.
     confirm_upstream: bool,
+    /// Whether the branch's move makes this pull.
+    moves: bool,
 }
 
 impl<'a> Pull<'a> {
@@ -42,7 +44,17 @@ impl<'a> Pull<'a> {
             branch,
             download,
             confirm_upstream: true,
+            moves: false,
         }
+    }
+
+    /// The pull of the branch's own move
+    /// ([`BranchReference::migrate_once`]), which may be made: it has asked
+    /// that, and holds the lock that [`BranchReference::may_sync`] takes for a
+    /// branch that another device's move was merged into.
+    pub(crate) fn of_the_move(mut self) -> Self {
+        self.moves = true;
+        self
     }
 
     /// Merge the head last recorded for each remote upstream instead of
@@ -93,7 +105,9 @@ impl<'a> Pull<'a> {
             self.download
         };
 
-        self.branch.may_sync(env).await?;
+        if !self.moves {
+            self.branch.may_sync(env).await?;
+        }
         let cached = self.branch.acquire(env).await?;
 
         // The tree we're at before the pull. Compared against the post-commit

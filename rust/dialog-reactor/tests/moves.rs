@@ -5,7 +5,7 @@
 //! over IndexedDB.
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -472,26 +472,32 @@ async fn it_pulls_before_it_moves() -> Result<()> {
     Ok(())
 }
 
-/// The libraries, with something that happens while a move reads the first of
-/// them: after its pull, and before it is sent.
-struct Meanwhile(tokio::sync::Mutex<Option<BoxFuture<'static, ()>>>);
+/// The libraries, with something that happens while a move reads the main one
+/// of them: after its pull, and before it is sent. One thing at each try.
+struct Meanwhile(tokio::sync::Mutex<VecDeque<BoxFuture<'static, ()>>>);
 
 impl Meanwhile {
     fn new(happens: impl Future<Output = ()> + Send + 'static) -> Arc<Self> {
-        Arc::new(Self(tokio::sync::Mutex::new(Some(happens.boxed()))))
+        Self::each([happens.boxed()])
+    }
+
+    fn each(happens: impl IntoIterator<Item = BoxFuture<'static, ()>>) -> Arc<Self> {
+        Arc::new(Self(tokio::sync::Mutex::new(happens.into_iter().collect())))
     }
 
     async fn is_over(&self) -> bool {
-        self.0.lock().await.is_none()
+        self.0.lock().await.is_empty()
     }
 }
 
 #[async_trait::async_trait]
 impl Libraries for Meanwhile {
     async fn text(&self, source: &str) -> Result<String, String> {
-        let happens = self.0.lock().await.take();
-        if let Some(happens) = happens {
-            happens.await;
+        if source == installs::SPACE {
+            let happens = self.0.lock().await.pop_front();
+            if let Some(happens) = happens {
+                happens.await;
+            }
         }
         Converting(Bundled).text(source).await
     }
@@ -529,6 +535,63 @@ async fn it_takes_the_move_of_a_device_that_was_first() -> Result<()> {
     assert!(!mine.needs_migration(&garden.session).await?);
     assert!(mine.revision().is_some());
     assert_eq!(mine.revision(), theirs.revision());
+    Ok(())
+}
+
+/// Another device is first with its move, and is first again with an edit when
+/// this one tries once more. This one holds an edit it never sent, so by then
+/// its branch is a merge: one that has been moved, by what it holds, and is
+/// still to be moved here. It goes round again, and has all three.
+#[tokio::test]
+async fn it_moves_where_another_device_is_first_twice() -> Result<()> {
+    let names = "xyz.pets.pet/name";
+    let garden = Arc::new(Garden::open().await?);
+    let server = UcanServer::start(1 << 24).await?;
+    let before = garden.branch(BEFORE).await?;
+    let sent = garden.facts(&before, names).await?;
+    let mine = garden.serve("main", &server.endpoint).await?;
+    // The released tonk wrote the last pet, which no other device has.
+    let unsent = garden.facts(&mine, names).await?;
+    assert!(!unsent.is_subset(&sent), "{unsent:?}");
+    let other = garden.branch("other").await?;
+    let before = before.revision().context("a head")?;
+    other.reset(before).perform(&garden.session).await?;
+
+    let first = garden.clone();
+    let moves = async move {
+        let reactor = first.reactor().await.expect("a reactor");
+        let opened = reactor.repository("garden").branch("other");
+        let moved = opened.migrate_once(&first.session).await;
+        assert!(moved.expect("it moves").is_some());
+        let other = first.serve("other", &server.endpoint).await;
+        let other = other.expect("it is served");
+        let pushed = other.push().perform(&first.session).await;
+        pushed.expect("its move is sent");
+    };
+    let again = garden.clone();
+    let edits = async move {
+        let reactor = again.reactor().await.expect("a reactor");
+        let opened = || reactor.repository("garden").branch("other");
+        let edit = text(names, "id:theirs", "Theirs").expect("a fact");
+        let edit = opened().transaction().assert(edit).commit();
+        edit.perform(&again.session).await.expect("it is saved");
+        let pushed = opened().push().perform(&again.session).await;
+        pushed.expect("its edit is sent");
+    };
+    let meanwhile = Meanwhile::each([moves.boxed(), edits.boxed()]);
+
+    let reactor = garden.reactor_with(meanwhile.clone()).await?;
+    let opened = reactor.repository("garden").branch("main");
+    let moved = opened.migrate_once(&garden.session);
+    let moved = tokio::time::timeout(std::time::Duration::from_secs(60), moved);
+    moved.await.context("the move ends")??;
+    assert!(meanwhile.is_over().await);
+
+    let mine = garden.branch("main").await?;
+    assert!(!mine.needs_migration(&garden.session).await?);
+    let mut all = unsent;
+    all.insert(("id:theirs".to_owned(), "Theirs".to_owned()));
+    assert_eq!(garden.facts(&mine, names).await?, all);
     Ok(())
 }
 
