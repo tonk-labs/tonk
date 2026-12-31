@@ -337,7 +337,7 @@ pub async fn import(
     let tonk = tonk_state.clone();
     drop(tonk_state);
     let branch = tonk.reactor.repository(&path.repo).branch(&path.branch);
-    super::query::convert_late_on(&tonk, branch).await;
+    super::query::convert_imported(&tonk, branch).await;
 
     // Announce the moved head on the branch channel so subscribed
     // UIs refresh their revision/sync badges, the same as

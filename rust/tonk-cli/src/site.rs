@@ -351,12 +351,25 @@ impl TonkSite {
         // if it had been.
         session.state.retry_migration();
         branch.migrate_once(&self.operator).await?;
-        // Nothing runs beside a command, so it is asked here, once.
-        branch.convert_late(&self.operator).await?;
+        // Nothing runs beside a command, so it is asked here, once. What has
+        // to be sent for it waits for a push: a command that reads changes
+        // nothing for the others.
+        if tonk_account::peer::upstream(session.handle()).is_none() {
+            branch.convert_late(&self.operator).await?;
+        }
         if name == BRANCH_NAME {
             self.move_meta_after(session.handle()).await;
         }
         Ok(session)
+    }
+
+    /// Say on the standard error that the branch `name` holds data of 0.5 that
+    /// the next push takes in, where it does.
+    async fn say_late(&self, name: &str) {
+        let branch = self.reactor.repository(REPO_NAME).branch(name);
+        if branch.finds_late(&self.operator).await.unwrap_or(false) {
+            eprintln!("this space holds data from 0.5 that the next `tonk push` takes in");
+        }
     }
 
     /// Acquire the branch `name` to read it, and to write nothing. While it
@@ -366,7 +379,11 @@ impl TonkSite {
     pub async fn named_branch_to_read(&self, name: &str) -> Result<BranchSession, ReactorError> {
         let waits = match self.named_branch(name).await {
             Err(error @ ReactorError::Waits { .. }) => error,
-            opened => return opened,
+            Ok(opened) => {
+                self.say_late(name).await;
+                return Ok(opened);
+            }
+            Err(error) => return Err(error),
         };
         let space = self.reactor.repository(REPO_NAME);
         let Ok(Some(aside)) = space.branch(name).read_aside(&self.operator).await else {

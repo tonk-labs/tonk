@@ -289,7 +289,9 @@ async fn run<Env: MoveProvider>(
             Err(error) if attempt < ATTEMPTS && moved_meanwhile(&error) => {
                 branch.refresh(env).await.map_err(failed)?;
             }
-            Err(MigrationError::Commit(error)) => return Err(error.into()),
+            Err(MigrationError::Commit(error) | MigrationError::Sync(SyncError::Commit(error))) => {
+                return Err(error.into());
+            }
             Err(MigrationError::Sync(SyncError::Push(error))) => return Err(error.into()),
             Err(MigrationError::Sync(SyncError::Pull(error))) => return Err(error.into()),
             Err(error) => return Err(failed(error)),

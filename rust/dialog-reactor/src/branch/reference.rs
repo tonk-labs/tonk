@@ -280,10 +280,72 @@ impl<'a> BranchReference<'a> {
     /// answer, so run this beside what a person waits for, after the branch is
     /// opened and after a pull. It is asked once for each time something came,
     /// and a failure is only logged: it is tried again after the next pull,
-    /// and when the branch is opened next. `None` when there is nothing to
+    /// and when the branch is opened next. Where this device may not write
+    /// there, it is tried again once something comes, or the branch is opened
+    /// next: what one who may write converted, say. `None` when there is nothing to
     /// convert, and for a branch that has still to be moved itself
     /// ([`migrate_once`](Self::migrate_once)).
+    ///
+    /// A branch with an upstream takes it only as the upstream does, as a move:
+    /// two devices that each converted it for itself would bring back what a
+    /// person takes away on one of them. So it waits while the upstream is out
+    /// of reach, refuses, or went on since the last pull, and while the person
+    /// has the space paused ([`BranchState::keeps_late`]). No save waits for
+    /// that: one that lands meanwhile stands, and the next pull brings the rest.
+    ///
+    /// # Errors
+    ///
+    /// [`ReactorError::Paused`] where it waits for the person, who may be told.
     pub async fn convert_late<Env>(&self, env: &Env) -> Result<Option<Report>, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
+    {
+        self.look_for_late(false, env).await
+    }
+
+    /// [`convert_late`](Self::convert_late) for what was just imported here and
+    /// is on no other device: it is converted without the upstream, so that no
+    /// other gets it as it was.
+    pub async fn convert_imported<Env>(&self, env: &Env) -> Result<Option<Report>, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
+    {
+        self.look_for_late(true, env).await
+    }
+
+    /// Whether the branch is found to hold what an earlier release wrote and
+    /// something brought late, which waits for a push to be converted
+    /// ([`convert_late`](Self::convert_late)). It is said once, until a push
+    /// has tried. A branch without an upstream has nothing to wait for.
+    pub async fn finds_late<Env>(&self, env: &Env) -> Result<bool, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
+    {
+        let session = self.acquire(env).await?;
+        let state = &session.state;
+        let branch = &state.branch;
+        // Once for each time something came, as the definitions are read.
+        if state.keeps_late()
+            || !state.is_unlooked()
+            || tonk_account::peer::upstream(branch).is_none()
+            || moving::is_shut(branch, env).await?
+        {
+            return Ok(false);
+        }
+        let arrivals = state.arrivals();
+        if !moving::is_due(branch, env).await? {
+            state.mark_looked(arrivals);
+            return Ok(false);
+        }
+        state.keep_late(true);
+        Ok(true)
+    }
+
+    async fn look_for_late<Env>(
+        &self,
+        alone: bool,
+        env: &Env,
+    ) -> Result<Option<Report>, ReactorError>
     where
         Env: LoadProvider + BranchOpenProvider + MoveProvider,
     {
@@ -299,18 +361,42 @@ impl<'a> BranchReference<'a> {
         }
         let found = async {
             // Without the transactor's lock, so that no save waits for it.
+            state.keep_late(false);
             if !moving::is_due(&state.branch, env).await? {
                 return Ok(None);
             }
+            let libraries = self.reactor().libraries();
+            if !alone && tonk_account::peer::upstream(&state.branch).is_some() {
+                state.keep_late(true);
+                let person = self.reactor().profile().did();
+                if moving::is_paused(&state.branch, &person, env).await? {
+                    return Err(ReactorError::Paused);
+                }
+                // Nor here, where a save would wait for the server.
+                match moving::relocate_and_send(&state.branch, libraries, env).await {
+                    Err(error) if moving::serves_nothing_yet(&error) => {}
+                    sent => return sent,
+                }
+            }
             let _transacting = state.transactor().lock().await;
-            moving::relocate(&state.branch, self.reactor().libraries(), env).await
+            moving::relocate(&state.branch, libraries, env).await
         };
         let found = found.await;
-        if found.is_err() {
+        if found.is_ok() {
+            state.keep_late(false);
+        }
+        // One who may only read is refused by every pull's end as well, each
+        // time after the whole conversion. So it is asked when something comes.
+        if let Err(error) = &found
+            && crate::refusal::authorization_reason(error).is_none()
+        {
             state.fail_look();
         }
-        let found = moving::late(&state.branch, found);
         state.mark_looked(arrivals);
+        if matches!(found, Err(ReactorError::Paused)) {
+            return Err(ReactorError::Paused);
+        }
+        let found = moving::late(&state.branch, found);
         if found.is_some() {
             self.reactor().schedule_poll(Arc::clone(state));
         }

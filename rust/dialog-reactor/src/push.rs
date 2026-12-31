@@ -120,7 +120,10 @@ impl<'a> Push<'a> {
         };
 
         let error = match push().perform(env).await {
-            Ok(pushed) => return Ok(pushed),
+            Ok(pushed) => {
+                cached.state.sent(pushed.is_some());
+                return Ok(pushed);
+            }
             Err(error) if is_missing_local_tree_node(&error) => error,
             Err(error) => return Err(error.into()),
         };
@@ -159,7 +162,9 @@ impl<'a> Push<'a> {
         // The retry confirms upstream regardless: the first attempt
         // failed on a shape that means our local view was incomplete,
         // so this is no longer the caller's "I just read it" case.
-        Ok(cached.handle().push().perform(env).await?)
+        let pushed = cached.handle().push().perform(env).await?;
+        cached.state.sent(pushed.is_some());
+        Ok(pushed)
     }
 }
 

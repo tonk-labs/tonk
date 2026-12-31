@@ -151,6 +151,8 @@ pub struct BranchState {
     looked: std::sync::atomic::AtomicU64,
     /// Whether the last look failed.
     look_failed: std::sync::atomic::AtomicBool,
+    /// Whether what came late waits to be converted with a push.
+    keeps_late: std::sync::atomic::AtomicBool,
     /// Whether that migration is running now: claimed, found needed, and
     /// not yet finished. A page asking whether to show an upgrade notice
     /// reads it.
@@ -200,6 +202,7 @@ impl BranchState {
             missed_aside: Mutex::new(None),
             arrivals: std::sync::atomic::AtomicU64::new(1),
             looked: std::sync::atomic::AtomicU64::new(0),
+            keeps_late: std::sync::atomic::AtomicBool::new(false),
             look_failed: std::sync::atomic::AtomicBool::new(false),
             migrating: std::sync::atomic::AtomicBool::new(false),
             holds: std::sync::atomic::AtomicUsize::new(0),
@@ -317,16 +320,38 @@ impl BranchState {
         self.looked.load(std::sync::atomic::Ordering::Acquire) < self.arrivals()
     }
 
-    /// Look again for what came late.
-    pub(crate) fn look_again(&self) {
+    /// Look again for what came late, or for what has waited since. Whoever
+    /// brings something to the branch by its handle, and not through the
+    /// reactor, says so with this, and whoever is let in to it anew.
+    pub fn look_again(&self) {
         self.arrivals
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
+    /// A push was `taken`, so this device may write there. What came late and
+    /// was refused before is looked at again.
+    pub(crate) fn sent(&self, taken: bool) {
+        if taken && self.keeps_late() {
+            self.look_again();
+        }
     }
 
     /// Mark the last look as failed.
     pub(crate) fn fail_look(&self) {
         self.look_failed
             .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether the branch holds what an earlier release wrote and something
+    /// brought late, which waits until it can be sent converted: its upstream
+    /// is out of reach, or its person paused it.
+    pub fn keeps_late(&self) -> bool {
+        self.keeps_late.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn keep_late(&self, keeps: bool) {
+        self.keeps_late
+            .store(keeps, std::sync::atomic::Ordering::Release);
     }
 
     /// Look again where the last look failed: a pull succeeded, so a server

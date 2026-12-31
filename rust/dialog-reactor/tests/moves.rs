@@ -1722,6 +1722,268 @@ async fn it_stays_open_with_what_a_peer_brings_late() -> Result<()> {
     Ok(())
 }
 
+const HOLDS: &str = "xyz.late.shelf/holds";
+const PLANT: &str = "concept:4oTTKR2tBU7uRYcDKhVFYZWDvVpEXXLR8DPVvpkSVYH8";
+
+/// A concept of 0.5 and three shelves that hold it by what 0.5 called it.
+fn a_concept() -> Result<Vec<Fact>> {
+    let mut said = a_field()?;
+    let field = said[0].of.to_string();
+    for (the, of, is) in [
+        ("db.meta/concept", PLANT, PLANT),
+        ("db.name/referent", "id:late/plant", PLANT),
+        ("db.concept.with/name", PLANT, field.as_str()),
+        (HOLDS, "shelf:1", PLANT),
+        (HOLDS, "shelf:2", PLANT),
+        (HOLDS, "shelf:3", PLANT),
+    ] {
+        said.push(Fact {
+            the: the.parse()?,
+            of: of.parse()?,
+            is: Value::Entity(is.parse()?),
+        });
+    }
+    Ok(said)
+}
+
+/// Two devices with a space of this release and the server of both, to which
+/// a third has brought [`a_concept`]. Neither has looked at it.
+async fn two_with_a_late_concept(endpoint: &str) -> Result<(Garden, Garden)> {
+    let one = Garden::open().await?;
+    let branch = one.serve("main", endpoint).await?;
+    let opened = one.reactor().await?;
+    let opened = opened.repository("garden").branch("main");
+    opened.migrate_once(&one.session).await?.context("a move")?;
+    branch.refresh(&one.session).await?;
+    bring(&one, &branch, a_concept()?).await?;
+    let branch = one.branch("main").await?;
+    branch.push().perform(&one.session).await?;
+    let two = one.copy().await?;
+    Ok((one, two))
+}
+
+/// What came late to two devices is converted once, by the one whose server
+/// takes it first. So what a person changes or takes back on that one stands,
+/// though the other looked at the same thing meanwhile (dialog-db#2657).
+#[tokio::test]
+async fn it_converts_late_data_once_for_two_devices() -> Result<()> {
+    let server = UcanServer::start(1 << 24).await?;
+    let (garden, _) = two_with_a_late_concept(&server.endpoint).await?;
+    // The other device writes with a key of its own, as a branch does.
+    let device = garden.serve("device", &server.endpoint).await?;
+    device
+        .pull(Download::MinimalRanges)
+        .perform(&garden.session)
+        .await?;
+    let (one, two) = (&garden, &garden);
+    let (here, there) = (one.reactor().await?, two.reactor().await?);
+    let here = || here.repository("garden").branch("main");
+    let there = || there.repository("garden").branch("device");
+    here()
+        .convert_late(&one.session)
+        .await?
+        .context("a report")?;
+    // The other has not pulled: it is refused, and leaves what is there.
+    let before = two.branch("device").await?.revision();
+    assert!(there().convert_late(&two.session).await?.is_none());
+    assert!(there().acquire(&two.session).await?.state.keeps_late());
+    assert_eq!(two.branch("device").await?.revision(), before);
+    let save = there().transaction();
+    let save = save.assert(text("xyz.pets.pet/name", "pet:late", "Rex")?);
+    save.commit().perform(&two.session).await?;
+
+    let branch = one.branch("main").await?;
+    let held = one.facts(&branch, HOLDS).await?;
+    let now = held.iter().map(|(_, is)| is).next().context("a plant")?;
+    assert_ne!(now, PLANT);
+    let raw = |of: &str, is: &str| -> Result<Raw> {
+        let is = Value::Entity(is.parse()?);
+        Ok(Raw(Fact {
+            the: HOLDS.parse()?,
+            of: of.parse()?,
+            is,
+        }))
+    };
+    let change = here().transaction().assert(raw("shelf:1", "plant:mine")?);
+    let change = change.retract(raw("shelf:2", now)?);
+    change.commit().perform(&one.session).await?;
+    let branch = one.branch("main").await?;
+    branch.push().perform(&one.session).await?;
+
+    there()
+        .pull(Download::MinimalRanges)
+        .perform(&two.session)
+        .await?;
+    assert!(there().convert_late(&two.session).await?.is_none());
+    assert!(!there().acquire(&two.session).await?.state.keeps_late());
+    let expected = BTreeSet::from([
+        ("shelf:1".to_owned(), "plant:mine".to_owned()),
+        ("shelf:3".to_owned(), now.clone()),
+    ]);
+    let branch = two.branch("device").await?;
+    assert_eq!(two.facts(&branch, HOLDS).await?, expected);
+    let names = two.facts(&branch, "xyz.pets.pet/name").await?;
+    assert!(names.contains(&("pet:late".to_owned(), "Rex".to_owned())));
+    branch.push().perform(&two.session).await?;
+    let branch = one.branch("main").await?;
+    branch
+        .pull(Download::MinimalRanges)
+        .perform(&one.session)
+        .await?;
+    let branch = one.branch("main").await?;
+    assert_eq!(one.facts(&branch, HOLDS).await?, expected);
+    Ok(())
+}
+
+/// A save that lands while late data is sent does not wait for it and is not
+/// lost, and what the server took is not made a second time.
+#[tokio::test]
+async fn it_saves_while_late_data_is_sent() -> Result<()> {
+    let server = UcanServer::start(1 << 24).await?;
+    let (one, two) = two_with_a_late_concept(&server.endpoint).await?;
+    let one = Arc::new(one);
+    let running = Arc::new(std::sync::OnceLock::<Reactor>::new());
+    let (saver, saves) = (one.clone(), running.clone());
+    let meanwhile = Meanwhile::new(async move {
+        let reactor = saves.get().expect("a reactor");
+        save(reactor, "Rex", &saver.session)
+            .await
+            .expect("it saves");
+    });
+    let reactor = one.reactor_with(meanwhile.clone()).await?;
+    let reactor = running.get_or_init(|| reactor);
+    let main = || reactor.repository("garden").branch("main");
+    main().convert_late(&one.session).await?;
+    assert!(meanwhile.is_over().await);
+    for _ in 0..2 {
+        main()
+            .pull(Download::MinimalRanges)
+            .perform(&one.session)
+            .await?;
+        main().convert_late(&one.session).await?;
+    }
+    let branch = one.branch("main").await?;
+    assert!(!needed(&branch, &one.session).await?);
+    let names = one.facts(&branch, "xyz.pets.pet/name").await?;
+    assert!(names.contains(&("pet:late".to_owned(), "Rex".to_owned())));
+    assert_eq!(one.facts(&branch, HOLDS).await?.len(), 3);
+    branch.push().perform(&one.session).await?;
+    let other = two.branch("main").await?;
+    other
+        .pull(Download::MinimalRanges)
+        .perform(&two.session)
+        .await?;
+    let other = two.branch("main").await?;
+    assert_eq!(other.revision(), branch.revision());
+    Ok(())
+}
+
+/// One who may only read sees late data once somebody who may write has
+/// converted it. Its own is refused, and not made again after every pull, but
+/// when something comes. What is there otherwise reads and saves as before.
+#[tokio::test]
+async fn it_leaves_late_data_to_who_may_write() -> Result<()> {
+    let server = UcanServer::start(1 << 24).await?;
+    let gate = Gate::before(&server).await?;
+    let (one, _) = two_with_a_late_concept(&gate.endpoint).await?;
+    let env = &one.session;
+    let reactor = one.reactor().await?;
+    let main = || reactor.repository("garden").branch("main");
+    let before = one.branch("main").await?.revision();
+    gate.is(Gate::REVOKED);
+    assert!(main().convert_late(env).await?.is_none());
+    assert!(main().acquire(env).await?.state.keeps_late());
+    assert_eq!(one.branch("main").await?.revision(), before);
+
+    // It would be taken now, so that nothing is made shows that none is tried.
+    gate.is(Gate::OPEN);
+    main().pull(Download::MinimalRanges).perform(env).await?;
+    assert!(main().convert_late(env).await?.is_none());
+    assert!(main().acquire(env).await?.state.keeps_late());
+    save(&reactor, "Rex", env).await?;
+
+    let writer = one.serve("writer", &server.endpoint).await?;
+    writer.pull(Download::MinimalRanges).perform(env).await?;
+    let reads = one.reactor().await?;
+    let other = reads.repository("garden").branch("writer");
+    other.convert_late(env).await?.context("a report")?;
+    main().pull(Download::MinimalRanges).perform(env).await?;
+    assert!(main().convert_late(env).await?.is_none());
+    assert!(!main().acquire(env).await?.state.keeps_late());
+    let branch = one.branch("main").await?;
+    assert!(!needed(&branch, env).await?);
+    assert_eq!(one.facts(&branch, HOLDS).await?.len(), 3);
+    Ok(())
+}
+
+/// A device that has its access back, and nothing new to pull, converts what
+/// it was refused once the server took a push of it.
+#[tokio::test]
+async fn it_converts_late_data_once_a_push_is_taken_again() -> Result<()> {
+    let server = UcanServer::start(1 << 24).await?;
+    let gate = Gate::before(&server).await?;
+    let (one, _) = two_with_a_late_concept(&gate.endpoint).await?;
+    let env = &one.session;
+    let reactor = one.reactor().await?;
+    let main = || reactor.repository("garden").branch("main");
+    gate.is(Gate::REVOKED);
+    assert!(main().convert_late(env).await?.is_none());
+    save(&reactor, "Rex", env).await?;
+    assert!(main().push().perform(env).await.is_err());
+    gate.is(Gate::OPEN);
+    assert!(main().convert_late(env).await?.is_none(), "nobody asks");
+
+    assert!(main().push().perform(env).await?.is_some());
+    main().convert_late(env).await?.context("a report")?;
+    assert!(!main().acquire(env).await?.state.keeps_late());
+    Ok(())
+}
+
+/// Late data waits where the server is out of reach, and where the person
+/// paused the space, of which nothing is sent then. What was imported here is
+/// converted all the same: no other device has it.
+#[tokio::test]
+async fn it_leaves_late_data_until_it_can_be_sent() -> Result<()> {
+    let server = UcanServer::start(1 << 24).await?;
+    let gate = Gate::before(&server).await?;
+    let (one, two) = two_with_a_late_concept(&gate.endpoint).await?;
+    let paused = two.branch("main").await?;
+    let replica = tonk_schema::Replica::new(two.peer.did(), paused.of().clone());
+    let pause = Fact {
+        the: "xyz.tonk.sync/enabled".parse()?,
+        of: replica.this().clone(),
+        is: Value::Boolean(false),
+    };
+    bring(&two, &paused, vec![pause]).await?;
+    gate.is(Gate::CLOSED);
+    for garden in [&one, &two] {
+        let env = &garden.session;
+        let before = garden.branch("main").await?.revision();
+        let reactor = garden.reactor().await?;
+        let main = || reactor.repository("garden").branch("main");
+        match (main().convert_late(env).await, std::ptr::eq(garden, &two)) {
+            (Ok(None), false) | (Err(ReactorError::Paused), true) => {}
+            (looked, _) => panic!("{looked:?}"),
+        }
+        assert!(main().acquire(env).await?.state.keeps_late());
+        assert_eq!(garden.branch("main").await?.revision(), before);
+
+        let reactor = garden.reactor().await?;
+        let main = || reactor.repository("garden").branch("main");
+        assert!(main().convert_imported(env).await?.is_some());
+        assert!(!main().acquire(env).await?.state.keeps_late());
+    }
+    let third = one.copy().await?;
+    let served = third.serve("served", &server.endpoint).await?;
+    served
+        .pull(Download::MinimalRanges)
+        .perform(&third.session)
+        .await?;
+    let served = third.branch("served").await?;
+    assert!(needed(&served, &third.session).await?, "nothing was sent");
+    Ok(())
+}
+
 /// An import can bring one as well, to a space that has said already that it
 /// has nothing to move.
 #[tokio::test]

@@ -134,7 +134,7 @@ async fn link_to(state: &AppState, key: &str, role: &str) -> String {
     invited.url().to_string()
 }
 
-/// A guest who may only read holds the claim of its own join, which it may
+/// A guest who may only read can still write on its own device, which it may
 /// not send. That is refused once, not at every drain, and asked again when
 /// the guest's head is another or the guest is let in to write.
 #[dialog_common::test]
@@ -179,5 +179,76 @@ async fn a_guest_who_may_only_read_is_refused_once() {
         "the guest's edit is on the service"
     );
     assert!(!unsent(&guest, &key).await, "nothing is left to send");
+    service.stop().await.unwrap();
+}
+
+/// Data of 0.5 that came late to a guest who may only read is converted by the
+/// guest once it is let in to write, though nothing new came.
+#[dialog_common::test]
+async fn a_guest_let_in_to_write_converts_what_came_late() {
+    let (tonk, service, _root, remote) = ready_account_state(None).await;
+    let state: AppState = Arc::new(crate::StateLock::new(tonk));
+    let key = create_space_inner(&state, "Garden", None).await.unwrap();
+    enable_sync_inner(&state, &key, &remote).await.unwrap();
+    super::sync_repository(&state, &key).await.unwrap();
+    let to_read = link_to(&state, &key, "read").await;
+    let to_write = link_to(&state, &key, "write").await;
+    let host = state.read().await.clone();
+    let theirs = main_of(&state, &key).await;
+    super::repository::library_tests::bring_late(&host, &theirs.branch).await;
+    super::sync_repository(&state, &key).await.unwrap();
+
+    let guest = super::command::tests::native::test_state().await;
+    let tonk = guest.read().await.clone();
+    let joined = super::join::join_invite(&tonk, &to_read).await;
+    joined.expect("it joins to read");
+    super::query::convert_late(&tonk).await;
+    let main = main_of(&guest, &key).await;
+    assert!(main.keeps_late(), "its own is refused");
+
+    let joined = super::join::join_invite(&tonk, &to_write).await;
+    joined.expect("it joins to write");
+    super::query::convert_late(&tonk).await;
+    assert!(!main_of(&guest, &key).await.keeps_late());
+    service.stop().await.unwrap();
+}
+
+/// Whichever way a guest is let in again, by a link it follows or by one the
+/// browser approved for a tool, what it was refused before is asked again.
+#[dialog_common::test]
+async fn a_refusal_ends_with_either_way_of_joining() {
+    let (tonk, service, _root, remote) = ready_account_state(None).await;
+    let state: AppState = Arc::new(crate::StateLock::new(tonk));
+    let key = create_space_inner(&state, "Garden", None).await.unwrap();
+    enable_sync_inner(&state, &key, &remote).await.unwrap();
+    super::sync_repository(&state, &key).await.unwrap();
+    let to_read = link_to(&state, &key, "read").await;
+    let to_write = link_to(&state, &key, "write").await;
+    let subject = super::adopt::space_subject(&key).expect("a space's key names it");
+
+    for approved in [false, true] {
+        let guest = super::command::tests::native::test_state().await;
+        let tonk = guest.read().await.clone();
+        let joined = super::join::join_invite(&tonk, &to_read).await;
+        joined.expect("it joins to read");
+        write(&guest, &key, "Milk").await.unwrap();
+        let refused = super::sync_repository(&guest, &key).await;
+        assert!(refused.is_err(), "the guest may not write");
+        let head = main_of(&guest, &key).await.branch.revision();
+        let is_refused = || {
+            let now = super::sync::now_millis();
+            tonk.sync_queue.is_refused(&key, head.as_ref(), now)
+        };
+        assert!(is_refused());
+
+        if approved {
+            let link = super::join::join_for_local_space_link(&tonk, &to_write, &subject);
+            link.await.expect("it joins to write");
+        } else {
+            let joined = super::join::join_invite(&tonk, &to_write).await;
+            joined.expect("it joins to write");
+        }
+        assert!(!is_refused(), "approved for a tool: {approved}");
+    }
     service.stop().await.unwrap();
 }

@@ -586,7 +586,6 @@ pub(crate) async fn join_invite(tonk: &TonkState, url: &str) -> Result<JoinOutco
     let prepared = prepare_join(tonk, url).await?;
     let prepared_at = web_time::Instant::now();
     let outcome = perform_join(tonk, prepared).await?;
-    tonk.sync_queue.readmit(&outcome.key);
     log!(
         "join: prepared {}ms, performed {}ms",
         prepared_at.duration_since(started).as_millis(),
@@ -1121,6 +1120,13 @@ async fn perform_join(
     tonk.reactor.run_scheduled_polls(&tonk.operator).await;
 
     save_authority(tonk, &prepared.subject, prepared.chain.clone()).await?;
+    // What came late and was refused before may be sent now.
+    let content = tonk.reactor.repository(prepared.subject.repo_key());
+    let content = content.branch(DEFAULT_BRANCH).acquire(&tonk.operator).await;
+    if let Ok(session) = content {
+        session.state.look_again();
+    }
+    tonk.sync_queue.readmit(&prepared.key);
     if can_write {
         retain_claim_authority(tonk, &prepared.key, &prepared.chain).await;
     }
