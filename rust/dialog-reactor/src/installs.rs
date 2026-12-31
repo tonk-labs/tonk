@@ -6,6 +6,7 @@
 //! takes back exactly that. What a person wrote is in other commits, and is
 //! never taken back with it.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Display;
 
@@ -18,7 +19,7 @@ use dialog_query::{Output as _, Query, Term};
 use dialog_repository::Branch;
 use futures_util::{StreamExt as _, TryStreamExt as _};
 use tonk_schema::domain::seed;
-use tonk_schema::{SeedAvailable, SeedInstall, SeedInstalled};
+use tonk_schema::{SeedAvailable, SeedInstall, SeedInstalled, SeedMade};
 
 pub use tonk_migration::is_document;
 
@@ -351,7 +352,7 @@ pub async fn unrecorded<Env: SelectProvider>(
     branch: &Branch,
     env: &Env,
 ) -> Result<Vec<Instruction>, String> {
-    let names = ["prior", "version", "install-version"];
+    let names = ["prior", "version", "install-version", "made"];
     let mut retractions = Vec::new();
     for install in installed(branch, env).await? {
         let of = install.seed.to_string();
@@ -469,13 +470,164 @@ pub fn seed(text: &str) -> String {
     format!("seed:{}", blake3::hash(text.as_bytes()).to_hex())
 }
 
+/// When the library that this build has for `source` was made, in seconds since
+/// 1970. One from a person's own address has no such number.
+pub fn made(source: &str) -> Option<u64> {
+    is_shipped(source).then_some(tonk_library::MADE).flatten()
+}
+
+/// What becomes of a library that is offered to a branch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// It goes in, in the place of every other.
+    Taken,
+    /// It stays out: the one that stands is as late as this one.
+    Stands,
+    /// It stays out: a later one stands, which a newer tonk brought.
+    Later,
+}
+
+/// How far ahead of the clock a library's number may be, in seconds. One that
+/// is later still was not written by a build, and counts as none.
+const AHEAD: u64 = 24 * 60 * 60;
+
+/// What becomes of the library `seed` from `source`, made at `made`, on
+/// `branch`, where the libraries `installed` are recorded in its place, and
+/// the number to record it with.
+///
+/// Every device that knows the same installs answers the same for one library,
+/// and one goes in only over others that are earlier. So two devices of
+/// different builds come to rest on the later one, and neither writes again.
+///
+/// Where this library is the only one installed there is nothing to ask, which
+/// is how most branches open: ask this of the others alone.
+pub async fn place<Env: SelectProvider>(
+    branch: &Branch,
+    source: &str,
+    (seed, made): (&str, Option<u64>),
+    installed: &[Entity],
+    env: &Env,
+) -> Result<(Place, Option<u64>), String> {
+    let mine = installed.iter().any(|at| at.as_str() == seed);
+    if !is_shipped(source) {
+        return Ok((Place::Taken, None));
+    }
+    let limit = limit(now(), made);
+    let mut others = Vec::new();
+    // What this library was recorded with counts for it: a later build can
+    // have brought the same text.
+    let mut made = made;
+    for at in installed {
+        let recorded = numbers(branch, at, env).await?;
+        let recorded = recorded.iter().filter_map(number).filter(|at| *at <= limit);
+        match at.as_str() == seed {
+            true => made = made.max(recorded.max()),
+            false => others.push((at.as_str(), recorded.max())),
+        }
+    }
+    Ok((weigh((seed, made), mine, &others), made))
+}
+
+/// [`place`], of the library `ours` among `others`, each by its hash and its
+/// number. `mine` says that ours is installed as well.
+fn weigh(ours: (&str, Option<u64>), mine: bool, others: &[(&str, Option<u64>)]) -> Place {
+    let Some(latest) = others.iter().map(|(_, made)| *made).max() else {
+        return Place::Taken;
+    };
+    match ours.1.cmp(&latest) {
+        Ordering::Greater => Place::Taken,
+        Ordering::Less => Place::Later,
+        // None says which is later, so it is as it was before there were any.
+        Ordering::Equal if latest.is_none() => Place::Taken,
+        // The one that stands stays. Where two do, after a merge, the hash says
+        // which, the same on every device.
+        Ordering::Equal => {
+            let mut level = others.iter().filter(|(_, made)| *made == latest);
+            match mine && level.all(|(seed, _)| *seed < ours.0) {
+                true => Place::Taken,
+                false => Place::Stands,
+            }
+        }
+    }
+}
+
+/// The latest number that counts at `now`, for a build made at `made`. Where
+/// that is ahead of the clock it is the clock that is wrong, for a build is
+/// refused a time to come, and every number counts.
+fn limit(now: u64, made: Option<u64>) -> u64 {
+    let limit = now.saturating_add(AHEAD);
+    match made {
+        Some(made) if made > limit => u64::MAX,
+        _ => limit,
+    }
+}
+
+/// Seconds since 1970, by this device's clock.
+pub fn now() -> u64 {
+    let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH);
+    now.map(|now| now.as_secs()).unwrap_or_default()
+}
+
+const MADE: &str = "xyz.tonk.seed/made";
+
+/// The number that `fact` records. Anyone who writes to a space can put
+/// something else there, which is none.
+fn number(fact: &Fact) -> Option<u64> {
+    match fact.is {
+        Value::UnsignedInt(made) => made.try_into().ok(),
+        _ => None,
+    }
+}
+
+/// What `branch` records of when the library `seed` was made. Two devices can
+/// each have written one.
+pub async fn numbers<Env: SelectProvider>(
+    branch: &Branch,
+    seed: &Entity,
+    env: &Env,
+) -> Result<Vec<Fact>, String> {
+    let the: Relation = MADE.parse().map_err(unread("a library's number"))?;
+    let select = Selector::new().the(the).of(seed.clone());
+    let found = branch.claims().select(select).to_owned().perform(env).await;
+    let found = found.map_err(unread("a library's number"))?;
+    let found = found.try_collect().await;
+    found.map_err(unread("a library's number"))
+}
+
+/// The libraries recorded on `branch` that were made after `made`, whether or
+/// not they still run. There are none on most, and that is one read.
+pub async fn later<Env: SelectProvider>(
+    branch: &Branch,
+    made: u64,
+    env: &Env,
+) -> Result<Vec<Entity>, String> {
+    let the: Relation = MADE.parse().map_err(unread("the libraries' numbers"))?;
+    let select = Selector::new().the(the);
+    let found = branch.claims().select(select).to_owned().perform(env).await;
+    let found = found.map_err(unread("the libraries' numbers"))?;
+    let found: Vec<Fact> = found
+        .try_collect()
+        .await
+        .map_err(unread("the libraries' numbers"))?;
+    let later = made + 1..=limit(now(), Some(made));
+    let found = found.into_iter();
+    let found = found.filter(|fact| number(fact).is_some_and(|at| later.contains(&at)));
+    Ok(found.map(|fact| fact.of).collect())
+}
+
 /// The record of an install of `seed` from `source` at `version`, in the
-/// place of `prior`.
+/// place of `prior`, with when the library was `made` where that is known.
 ///
 /// A profile's library is recorded as [`SeedInstalled`], as it always was. A
 /// space's never is: releases from before read only that to find the install
 /// to upgrade, so one of them leaves a space recorded this way alone.
-pub fn record(seed: &str, source: &str, prior: &str, version: &Version) -> Vec<Instruction> {
+pub fn record(
+    seed: &str,
+    source: &str,
+    prior: &str,
+    made: Option<u64>,
+    version: &Version,
+) -> Vec<Instruction> {
     let (Ok(this), Ok(prior)) = (seed.parse::<Entity>(), prior.parse::<Entity>()) else {
         dialog_common::log!("seed record: '{seed}' or '{prior}' is not an entity");
         return Vec::new();
@@ -488,6 +640,11 @@ pub fn record(seed: &str, source: &str, prior: &str, version: &Version) -> Vec<I
         replaces: seed::Replaces(prior.clone()),
     }
     .assert(&mut changes);
+    if let Some(made) = made {
+        let this = this.clone();
+        let made = seed::Made(made);
+        SeedMade { this, made }.assert(&mut changes);
+    }
     let prior = seed::Prior(prior);
     match source {
         PROFILE => SeedInstalled {
@@ -515,4 +672,41 @@ pub fn encode_version(version: &Version) -> String {
 /// The inverse of [`encode_version`].
 pub fn decode_version(encoded: &str) -> Option<Version> {
     Version::from_key_bytes(&encoded.from_base58().ok()?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[dialog_common::test]
+    fn the_later_library_takes_the_place_of_the_others() {
+        let others = [("seed:a", Some(10)), ("seed:b", None)];
+        for mine in [false, true] {
+            assert_eq!(weigh(("seed:c", Some(11)), mine, &others), Place::Taken);
+            assert_eq!(weigh(("seed:c", Some(9)), mine, &others), Place::Later);
+            assert_eq!(weigh(("seed:c", None), mine, &others), Place::Later);
+            // Without any number it is as it was before.
+            assert_eq!(weigh(("seed:c", None), mine, &others[1..]), Place::Taken);
+        }
+        assert_eq!(weigh(("seed:c", Some(1)), true, &[]), Place::Taken);
+    }
+
+    #[dialog_common::test]
+    fn of_two_as_late_the_one_that_stands_stays() {
+        let (a, b) = (("seed:a", Some(10)), ("seed:b", Some(10)));
+        assert_eq!(weigh(a, false, &[b]), Place::Stands);
+        assert_eq!(weigh(b, false, &[a]), Place::Stands);
+        // Both stand after a merge: one of the two devices clears it up.
+        assert_eq!(weigh(a, true, &[b]), Place::Stands);
+        assert_eq!(weigh(b, true, &[a]), Place::Taken);
+    }
+
+    #[dialog_common::test]
+    fn a_number_far_ahead_of_the_clock_counts_as_none() {
+        let now = 1_000_000;
+        assert_eq!(limit(now, Some(now)), now + AHEAD);
+        assert_eq!(limit(now, None), now + AHEAD);
+        // The clock is behind the build itself, so it says nothing.
+        assert_eq!(limit(now, Some(now + AHEAD + 1)), u64::MAX);
+    }
 }

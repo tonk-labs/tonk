@@ -48,6 +48,12 @@ const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundled.rs")
 /// [`FILES`], so that a program that asks for these alone holds no file.
 const RELATIONS: &[&str] = include!(concat!(env!("OUT_DIR"), "/relations.rs"));
 
+/// When this library was made, in seconds since 1970: the time of the commit it
+/// was built from, or of the build while it is worked on. The hash of a library
+/// says whether two are the same, and this which of them is later. `None` where
+/// the build could not tell.
+pub const MADE: Option<u64> = include!(concat!(env!("OUT_DIR"), "/made.rs"));
+
 /// Every document and script of the library, by its path relative to [`ROOT`]
 /// and as written.
 pub fn files() -> impl Iterator<Item = (&'static str, &'static str)> {

@@ -651,6 +651,17 @@ pub mod seed {
     #[domain("xyz.tonk.seed")]
     #[pick(last)]
     pub struct InstallVersion(pub String);
+
+    /// When the installed library was made, in seconds since 1970: the time of
+    /// the commit that the build it came with was made from.
+    ///
+    /// The hash says whether two libraries are the same, and this which of
+    /// them is later, so that an older tonk leaves a newer library alone. A
+    /// library from a source of the person's own has none.
+    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[domain("xyz.tonk.seed")]
+    #[pick(last)]
+    pub struct Made(pub u64);
 }
 
 /// Attributes on the transient overlay row answering "is this address

@@ -291,3 +291,13 @@ pub struct SeedInstall {
     /// The version of the commit that installed it.
     pub version: crate::domain::seed::InstallVersion,
 }
+
+/// When the library a branch is running was made, on the same entity as its
+/// install. One that was installed before this was recorded has none.
+#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SeedMade {
+    /// The seed's entity: the content hash of its bytes.
+    pub this: Entity,
+    /// When it was made.
+    pub made: crate::domain::seed::Made,
+}

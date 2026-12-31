@@ -264,7 +264,7 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
 /// library of the next release then takes its place, once.
 #[dialog_common::test]
 async fn it_updates_the_library_of_a_space_it_moved() {
-    use super::repository::{install_seed, upgrade_seed};
+    use super::repository::{Offer, install_seed, upgrade_seed};
     use dialog_reactor::installs;
 
     let (state, service, _, _) = founder().await;
@@ -296,7 +296,7 @@ async fn it_updates_the_library_of_a_space_it_moved() {
 
     let next = library::document(installs::SPACE).await.unwrap() + "\n; the next release\n";
     let version = library::version(&next);
-    let updated = install_seed(&tonk, &key, session, moved, next).await;
+    let updated = install_seed(&tonk, &key, session, moved, Offer::of(next).asked()).await;
     assert!(updated.expect("the next library installs"));
     let [now] = <[_; 1]>::try_from(installed().await).expect("one library");
     assert_eq!(now.seed.to_string(), version);

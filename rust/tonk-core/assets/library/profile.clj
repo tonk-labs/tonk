@@ -535,6 +535,9 @@
 ; This is the whole upgrade mechanism: nothing tags individual definitions, so an upgrade reads THIS commit's history, inverts its assertions into retractions, and applies them alongside the new library in one atomic commit.
 (concept :seed/version :the xyz.tonk.seed/version :as text)
 
+; When the installed library was made, in seconds since 1970: the time of the commit that its build was made from. The hash says whether two libraries are the same, and this which is later: an older tonk leaves a library with a higher one alone. A library from a source of the person's own has none.
+(concept :seed/made :the xyz.tonk.seed/made :as natural)
+
 ; The seed a space is running — what an upgrade withdraws.
 (concept :seed/installed :the xyz.tonk.seed/installed :as {:prior entity :version text})
 (rule (deduce (?this :seed/installed {:prior ?prior :version ?version}))

@@ -552,6 +552,9 @@
 ; The version of the commit that installed this seed, which holds every claim of its library.
 (concept :seed/install-version :the xyz.tonk.seed/install-version :as text)
 
+; When the installed library was made, in seconds since 1970: the time of the commit that its build was made from. The hash says whether two libraries are the same, and this which is later: an older tonk leaves a library with a higher one alone. A library from a source of the person's own has none.
+(concept :seed/made :the xyz.tonk.seed/made :as natural)
+
 ; The seed a space is running, installed in a commit that holds its whole library.
 (concept :seed/install :the xyz.tonk.seed/install :as {:prior entity :version text})
 (rule (deduce (?this :seed/install {:prior ?prior :version ?version}))

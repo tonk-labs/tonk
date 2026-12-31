@@ -128,7 +128,7 @@ pub mod site;
 pub mod value_type;
 pub use site::{
     ReplicaCheckFailure, ReplicaChecked, ReplicaChecking, SeedAvailable, SeedInstall,
-    SeedInstalled, Site,
+    SeedInstalled, SeedMade, Site,
 };
 
 mod identity;

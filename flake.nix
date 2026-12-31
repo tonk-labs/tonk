@@ -181,6 +181,12 @@
         # See docs/telemetry.md.
         posthogKey = "phc_dPEh0Tb5GFMZtykYV6Yg8VEHqJeAutrL7frEMYKmRuW";
 
+        # When the commit was made, in seconds: which of two builds has the
+        # later library (rust/tonk-library/build.rs). The sandbox has no git
+        # to ask. Only what is deployed or released takes it, for it makes
+        # each commit a build of its own.
+        commitTime = toString self.lastModified;
+
         # Rewrite Nix store libiconv to the macOS system equivalent
         # so the binary works on machines without Nix installed
         darwinBinaryFixup = pkgs.lib.optionalString pkgs.stdenv.isDarwin ''
@@ -754,6 +760,7 @@
             pname = "tonk-cli";
             cargoExtraArgs = "--package tonk-cli";
             TONK_POSTHOG_KEY = posthogKey;
+            TONK_COMMIT_TIME = commitTime;
             fixupPhase = darwinBinaryFixup;
           };
 
@@ -762,6 +769,7 @@
           tonk-agent-peer = (if system == "x86_64-linux" then buildStaticCrate else buildCrate) {
             pname = "tonk-agent-peer";
             cargoExtraArgs = "--package tonk-agent-peer";
+            TONK_COMMIT_TIME = commitTime;
             fixupPhase = darwinBinaryFixup;
           };
 
@@ -778,6 +786,7 @@
             CARGO_PROFILE = "ci-release";
             cargoExtraArgs = "--package tonk-cli";
             TONK_POSTHOG_KEY = posthogKey;
+            TONK_COMMIT_TIME = commitTime;
             fixupPhase = darwinBinaryFixup;
           };
 
@@ -797,6 +806,7 @@
                   --manifest-path rust/tonk-guest/Cargo.toml --bin guest
               '';
               TONK_POSTHOG_KEY = posthogKey;
+              TONK_COMMIT_TIME = commitTime;
               postFixup = ''
                 ${./rust/tonk-ui/scripts/stamp-service-worker.sh} "$out"
               '';
