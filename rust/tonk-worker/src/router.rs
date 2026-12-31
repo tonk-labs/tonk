@@ -128,6 +128,8 @@ pub use inspect::{BranchStatusResponse, RemoteBranchStatusResponse, RemoteStatus
 
 pub(crate) mod repository;
 pub(crate) use repository::ProfileLibraryCache;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) use repository::tell_later_libraries;
 pub use repository::{
     BranchConfiguration, MemberInfo, RemoteConfiguration, RepositoryConfiguration, RepositoryInfo,
     UpstreamConfiguration, bootstrap_profile,

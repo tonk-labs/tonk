@@ -305,7 +305,7 @@ impl Prepared {
             return Vec::new();
         };
         let Prepare { seed, prior, .. } = &self.libraries[at];
-        let mut record = installs::record(seed, source, prior, version);
+        let mut record = installs::record(seed, source, prior, installs::made(source), version);
         if at == 0 {
             record.extend(self.unrecorded.iter().cloned());
         }

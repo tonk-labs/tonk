@@ -9,13 +9,20 @@
 //! The output is `bundled.rs`: `(path, bytes)` pairs keyed by the path
 //! relative to the library directory, read by `src/lib.rs`; and
 //! `relations.rs`: the relations the documents declare, sorted. The worker in
-//! a browser asks for those alone, and then holds none of the files.
+//! a browser asks for those alone, and then holds none of the files; and
+//! `made.rs`: when the library was made, by which the later of two is known.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The library directory, relative to this crate.
 const LIBRARY: &str = "../tonk-core/assets/library";
+
+/// The time of the commit that is built, in seconds since 1970, for a build
+/// that has no repository around it to ask.
+const COMMIT_TIME: &str = "TONK_COMMIT_TIME";
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo"));
@@ -55,6 +62,56 @@ fn main() {
     let relations: Vec<_> = relations.into_iter().collect();
     std::fs::write(out.join("relations.rs"), format!("&{relations:?}\n"))
         .expect("OUT_DIR is writable");
+    let made = made(&directory);
+    if made.is_none() {
+        println!(
+            "cargo:warning=no commit time: set {COMMIT_TIME}, or this library replaces none \
+             that has one"
+        );
+    }
+    std::fs::write(out.join("made.rs"), format!("{made:?}\n")).expect("OUT_DIR is writable");
+}
+
+/// When the library in `directory` was made, in seconds since 1970: the time
+/// of the commit it is built from. While it is worked on, in a debug build or
+/// with changes that are not committed, it is the time of this build, so that
+/// each edit is later than the last. A number that somebody set to a time to
+/// come is refused: other devices would take it for none.
+fn made(directory: &Path) -> Option<u64> {
+    const DAY: u64 = 24 * 60 * 60;
+
+    println!("cargo:rerun-if-env-changed={COMMIT_TIME}");
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.expect("the clock is past 1970").as_secs();
+    if let Ok(set) = std::env::var(COMMIT_TIME) {
+        let made = set.trim().parse();
+        let made = made.unwrap_or_else(|_| panic!("{COMMIT_TIME} is seconds, not {set:?}"));
+        assert!(made <= now + DAY, "{COMMIT_TIME} is a time to come: {made}");
+        return Some(made);
+    }
+    if std::env::var("PROFILE").is_ok_and(|profile| profile == "debug") {
+        return Some(now);
+    }
+    let git = |arguments: &[&str]| {
+        let mut git = Command::new("git");
+        let said = git.current_dir(directory).args(arguments).output().ok()?;
+        let said = said.status.success().then_some(said.stdout)?;
+        Some(String::from_utf8(said).ok()?.trim().to_owned())
+    };
+    // Another commit is another time, whether or not it changed the library.
+    if let Some(log) = git(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "logs/HEAD",
+    ]) && Path::new(&log).exists()
+    {
+        println!("cargo:rerun-if-changed={log}");
+    }
+    match git(&["status", "--porcelain", "--", "."])?.is_empty() {
+        true => git(&["log", "-1", "--format=%ct"])?.parse().ok(),
+        false => Some(now),
+    }
 }
 
 /// The documents and scripts in `directory` and below it. A new or removed

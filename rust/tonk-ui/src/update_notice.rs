@@ -8,12 +8,16 @@
 //! no guest frame is allowed to do. It is not modal: what this device holds
 //! can still be read and edited behind it.
 //!
+//! A newer version can also have given a space, or the profile, its library
+//! (`library: true`). All of that still syncs, and this says that there is an
+//! update.
+//!
 //! In a trial of the next version it also says that the account is one of an
 //! earlier version (`{ type: "earlier-account" }`), which a trial leaves alone,
 //! and offers to sign out.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
@@ -36,6 +40,9 @@ struct UpdateNeeded {
     /// The page's own join is what could not go on.
     #[serde(default)]
     join: bool,
+    /// Only the library is a newer version's: everything else goes on.
+    #[serde(default)]
+    library: bool,
 }
 
 fn here() -> bool {
@@ -48,6 +55,10 @@ struct Told {
     /// Each space, and whether any of it is on this device.
     spaces: BTreeMap<String, bool>,
     account: bool,
+    /// Each space that has the library of a newer version.
+    libraries: BTreeSet<String>,
+    /// The profile has the library of a newer version.
+    library: bool,
     /// The account is one of an earlier version, and this is a trial.
     earlier: bool,
     /// The address a join could not open.
@@ -69,6 +80,8 @@ enum About {
     Unopened,
     /// The account, which this trial leaves to the earlier version.
     Earlier,
+    /// A space or a profile with the library of a newer version.
+    Library,
 }
 
 impl About {
@@ -91,6 +104,11 @@ impl About {
             }
             Self::Unopened => {
                 "This space was moved by a newer version of tonk. Update the app to open it."
+            }
+            Self::Library => {
+                "There is an update of tonk. A newer version is in use here already, so some \
+                 things may not work as they should until you update. Everything is still saved \
+                 and synced."
             }
             Self::Earlier => {
                 "Your account was made with an earlier version of tonk. This is a trial of the \
@@ -129,7 +147,11 @@ impl Told {
         if self.earlier {
             return Some(About::Earlier);
         }
-        self.account.then_some(About::Account)
+        if self.account {
+            return Some(About::Account);
+        }
+        let of_shown = |space: &String| shown.is_some_and(|shown| same_space(space, shown));
+        (self.library || self.libraries.iter().any(of_shown)).then_some(About::Library)
     }
 }
 
@@ -153,6 +175,13 @@ pub fn install() {
     let _ =
         container.add_event_listener_with_callback("message", listener.as_ref().unchecked_ref());
     listener.forget();
+    // The worker may have said it before this page was there.
+    if let Some(worker) = container.controller() {
+        let listening = serde_json::json!({ "type": "listening" }).to_string();
+        if let Ok(listening) = js_sys::JSON::parse(&listening) {
+            let _ = worker.post_message(&listening);
+        }
+    }
 
     // A new worker took over in place: it is the update, and says again
     // whatever still holds for it.
@@ -180,6 +209,10 @@ fn receive(data: JsValue) {
     }
     TOLD.with_borrow_mut(|told| match message.space {
         _ if earlier => told.earlier = true,
+        Some(space) if message.library => {
+            told.libraries.insert(space);
+        }
+        None if message.library => told.library = true,
         Some(space) => {
             told.spaces.insert(space, message.arrived);
         }
@@ -397,6 +430,27 @@ mod tests {
         };
         assert_eq!(told.about("/"), Some(About::Account));
         assert_eq!(told.about("/join"), Some(About::Unopened));
+    }
+
+    #[dialog_common::test]
+    fn it_says_there_is_an_update_where_only_the_library_is_newer() {
+        let mut told = Told::default();
+        told.libraries.insert("z6MkSpace".to_owned());
+        assert_eq!(told.about("/space/did:key:z6MkSpace"), Some(About::Library));
+        assert_eq!(told.about("/space/did:key:z6MkOther"), None);
+        // One that cannot sync is what matters more.
+        told.spaces.insert("z6MkSpace".to_owned(), true);
+        assert_eq!(told.about("/space/did:key:z6MkSpace"), Some(About::Space));
+        told.library = true;
+        assert_eq!(told.about("/"), Some(About::Library));
+
+        TOLD.with_borrow_mut(|told| *told = Told::default());
+        tell(serde_json::json!({ "type": "update-needed", "library": true }));
+        let standing = notice().expect("the notice");
+        let text = standing.text_content().unwrap_or_default();
+        assert!(text.contains("There is an update of tonk"), "{text}");
+        standing.remove();
+        TOLD.with_borrow_mut(|told| *told = Told::default());
     }
 
     #[dialog_common::test]

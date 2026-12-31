@@ -1951,6 +1951,20 @@ self.onmessage = event => {
         );
         return;
     }
+    // A page listens for notices: say again which of them stand.
+    if (event.data && event.data.type === "listening") {
+        event.waitUntil?.(
+            (async () => {
+                try {
+                    const worker = await activateWorker();
+                    await worker.onlistening?.();
+                } catch (err) {
+                    log("listening dispatch failed:", err);
+                }
+            })(),
+        );
+        return;
+    }
     // A page became visible again — wake the worker so sync resumes the
     // active cadence immediately instead of waiting out a hidden interval.
     if (event.data && event.data.type === "visibility") {

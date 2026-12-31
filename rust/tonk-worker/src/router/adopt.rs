@@ -319,16 +319,48 @@ pub(crate) async fn mount_on_first_use(
 /// space that gets used — an upgrade lands with the SW upgrade rather
 /// than being re-verified on every load.
 #[derive(Default)]
-pub(crate) struct SeedUpgrades(std::sync::Mutex<std::collections::HashSet<String>>);
+pub(crate) struct SeedUpgrades {
+    checked: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Each space, or `None` for the profile, with the library that a newer
+    /// version of tonk gave it. A page that opens after that was found asks.
+    later: parking_lot::Mutex<std::collections::BTreeSet<(Option<String>, String)>>,
+}
 
 impl SeedUpgrades {
     /// Claim the once-per-instance check for `key`. `false` means some
     /// earlier request already claimed it.
     fn begin(&self, key: &str) -> bool {
-        self.0
+        self.checked
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(key.to_string())
+    }
+
+    /// Note whether `space`, or with `None` the profile, has a newer version's
+    /// library at `source`.
+    pub(crate) fn note_later(&self, space: Option<&str>, source: &str, later: bool) {
+        let library = (space.map(str::to_owned), source.to_owned());
+        let mut held = self.later.lock();
+        match later {
+            true => held.insert(library),
+            false => held.remove(&library),
+        };
+    }
+
+    /// What `space` has of a newer version's libraries is those at `sources`.
+    pub(crate) fn set_later(&self, space: &str, sources: &std::collections::BTreeSet<String>) {
+        let mut held = self.later.lock();
+        held.retain(|(of, _)| of.as_deref() != Some(space));
+        let sources = sources.iter();
+        held.extend(sources.map(|source| (Some(space.to_owned()), source.clone())));
+    }
+
+    /// Each space, or `None` for the profile, that has the library of a newer
+    /// version of tonk.
+    #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) fn later(&self) -> std::collections::BTreeSet<Option<String>> {
+        let held = self.later.lock();
+        held.iter().map(|(space, _)| space.clone()).collect()
     }
 }
 

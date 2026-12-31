@@ -229,6 +229,26 @@ pub(crate) fn notify_outdated(space: Option<&str>, arrived: bool) {
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn notify_outdated(_space: Option<&str>, _arrived: bool) {}
 
+/// Tell every page that a space, or with `None` the profile, has the library of
+/// a newer version of tonk: `{ type: "update-needed", library: true, space }`.
+/// All of it can be read, edited and synced as before.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn notify_later_library(space: Option<&str>) {
+    let message = js_sys::Object::new();
+    let set = |name: &str, value: wasm_bindgen::JsValue| {
+        let _ = js_sys::Reflect::set(&message, &name.into(), &value);
+    };
+    set("type", "update-needed".into());
+    set("library", true.into());
+    if let Some(space) = space {
+        set("space", space.into());
+    }
+    tell_pages(message.into());
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn notify_later_library(_space: Option<&str>) {}
+
 /// Post `message` to every top document.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 fn tell_pages(message: wasm_bindgen::JsValue) {

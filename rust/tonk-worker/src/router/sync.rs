@@ -1046,6 +1046,7 @@ async fn pull_now(
             // A pull that brought nothing new counts too: a move that waited
             // for the server can be made now.
             migrate_adopted_head(&tonk_state, &params.repo, &params.branch).await;
+            tell_of_later_library(&tonk_state, &params.repo, &params.branch).await;
             if after != before {
                 let session = tonk_state
                     .reactor
@@ -1096,6 +1097,16 @@ async fn migrate_adopted_head(tonk_state: &crate::worker::TonkState, repo: &str,
         tonk_state.reactor.repository(repo).branch(branch),
     )
     .await;
+}
+
+/// Say to the pages of a space, at each pull of its content, that a newer tonk
+/// gave it its library (see [`super::repository::tell_of_later_library`]).
+async fn tell_of_later_library(tonk_state: &crate::worker::TonkState, repo: &str, branch: &str) {
+    if branch == super::repository::CONTENT_BRANCH
+        && !super::account_state::is_account_key(tonk_state, repo).await
+    {
+        super::repository::tell_of_later_library(tonk_state, repo).await;
+    }
 }
 
 /// Push local changes to the upstream remote.
@@ -1547,6 +1558,7 @@ async fn sync_now(
     // A head an earlier release wrote takes no push, so it moves first,
     // whether this pull brought it or it waited for the server until now.
     migrate_adopted_head(&tonk_state, &params.repo, &params.branch).await;
+    tell_of_later_library(&tonk_state, &params.repo, &params.branch).await;
     if after_pull.is_some() && after_pull != before {
         deliver_pulled_head(&tonk_state, &params.repo, &params.branch, &session).await;
     }
