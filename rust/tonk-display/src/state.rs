@@ -252,10 +252,10 @@ fn set_default_notice(host: &Element) {
         (false, true) => format!("No view for {model}; showing the default."),
         (false, false) => format!("No `{facet}` view for {model}; showing the default."),
     };
-    let text = match crate::notation_format::view_concept(&model, &facet) {
-        Some((name, concept)) => {
-            format!("{text} To give it one, write a `view/html` of `{name}` after `{concept}`.")
-        }
+    let relation = host.get_attribute("relation");
+    let wanted = crate::notation_format::view_wanted(&model, &facet, relation.as_deref());
+    let text = match wanted {
+        Some(wanted) => format!("{text} To give it one, {wanted}."),
         None => text,
     };
     let label = document.create_text_node(&text);
