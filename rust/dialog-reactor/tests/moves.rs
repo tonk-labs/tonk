@@ -676,6 +676,38 @@ async fn it_moves_alone_while_its_account_was_never_confirmed() -> Result<()> {
     Ok(())
 }
 
+/// Something else that has the same branch open, as a sign-in has, moves its
+/// head after the reactor opened it. The pull before the move takes up the head
+/// that stands now, and the branch isn't kept waiting for a server that
+/// answered.
+#[tokio::test]
+async fn it_takes_up_a_head_that_moved_since_the_branch_was_opened() -> Result<()> {
+    let garden = Garden::open().await?;
+    let device = garden.branch("device").await?;
+    let before = garden.branch(BEFORE).await?.revision().context("a head")?;
+    device.reset(before).perform(&garden.session).await?;
+    let main = garden.branch("main").await?;
+    device.set_upstream(&main).perform(&garden.session).await?;
+    let names = "xyz.pets.pet/name";
+    let late = garden.facts(&main, names).await?;
+
+    let reactor = garden.reactor().await?;
+    let opened = reactor.repository("garden").branch("device");
+    let held = opened.acquire(&garden.session).await?;
+    let elsewhere = Garden::opened(garden.root.clone()).await?;
+    let other = elsewhere.reactor().await?;
+    let other = other.repository("garden").branch("device");
+    assert!(other.migrate_once(&elsewhere.session).await?.is_some());
+    let moved = other.acquire(&elsewhere.session).await?;
+    let moved = moved.handle().revision();
+    assert_ne!(held.handle().revision(), moved);
+
+    opened.migrate_once(&garden.session).await?;
+    assert_eq!(held.handle().revision(), moved);
+    assert_eq!(garden.facts(held.handle(), names).await?, late);
+    Ok(())
+}
+
 /// With its server out of reach a space is not moved: it says so, to who
 /// opens it and to who saves, and it stays byte for byte what 0.5 stored, a
 /// change not sent yet among it. It reads all the while.

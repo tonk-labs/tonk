@@ -15,7 +15,7 @@ use dialog_common::{ConditionalSend, ConditionalSync};
 use dialog_corpus::{DialogCorpusError, Entity, Fact, Instruction, Relation, Selector, Value};
 use dialog_notation::Analyzer;
 use dialog_repository::{
-    Branch, CommitError, Download, PublishError, PushError, Revision, SyncError,
+    Branch, CommitError, Download, PublishError, PullError, PushError, Revision, SyncError,
 };
 use futures_util::StreamExt as _;
 use tonk_account::customer::awaits_activation;
@@ -231,6 +231,15 @@ pub(crate) type Moving<'a> =
 #[cfg(target_arch = "wasm32")]
 pub(crate) type Moving<'a> =
     Pin<Box<dyn Future<Output = Result<Option<Report>, ReactorError>> + 'a>>;
+
+/// Whether a pull failed with `error` for the branch's head moved in its store
+/// since the branch read it. Once refreshed, the branch can pull.
+pub(crate) fn is_moved_here(error: &ReactorError) -> bool {
+    matches!(
+        error,
+        ReactorError::Pull(PullError::Publish(PublishError::VersionMismatch { .. }))
+    )
+}
 
 /// Whether a move ended because the head it began from was moved, by another
 /// tab or a sync. One that is sent says so of its commit too.

@@ -382,6 +382,14 @@ impl<'a> BranchReference<'a> {
                 match self.pull(Download::QueriedRanges).perform(env).await {
                     Ok(_) => state.miss_aside(None),
                     Err(error) if moving::serves_nothing_yet(&error) => served = false,
+                    // Something else that has the branch open moved its head,
+                    // as signing in does. No server is waited for.
+                    Err(error) if round < moving::ROUNDS && moving::is_moved_here(&error) => {
+                        branch.refresh(env).await.map_err(|error| {
+                            ReactorError::unopened(branch.of().as_ref(), branch.name(), error)
+                        })?;
+                        continue;
+                    }
                     Err(error) => return Err(moving::waits(branch, error)),
                 }
             }
