@@ -270,8 +270,10 @@ async function readResponseClone(response, onChunk) {
     return bytes.buffer;
 }
 
-async function fetchVerified(url, expectedHash, label, onChunk = null) {
-    const response = await fetch(url, { cache: "no-store" });
+async function fetchVerified(
+    url, expectedHash, label, onChunk = null, options = { cache: "no-store" },
+) {
+    const response = await fetch(url, options);
     if (!response.ok) {
         throw new Error(`${label} fetch failed: ${response.status}`);
     }
@@ -289,6 +291,23 @@ async function fetchVerified(url, expectedHash, label, onChunk = null) {
         }
     }
     return { bytes, response };
+}
+
+/// The copy of `url` that the page's own requests left in the browser's HTTP
+/// cache, or null where it is not the file `expectedHash` names. Such a copy
+/// may be of another build, and only its hash tells. Where there is none the
+/// network is not asked; WebKit does ask it, and that response is verified too.
+async function browserCopy(url, expectedHash, label, onChunk) {
+    // A development build stamps no hash to tell a stale file by.
+    if (expectedHash === "dev") return null;
+    try {
+        return (await fetchVerified(
+            url, expectedHash, label, onChunk,
+            { cache: "only-if-cached", mode: "same-origin" },
+        )).response;
+    } catch {
+        return null;
+    }
 }
 
 async function fetchVerifiedWorkerWasm(cacheNames = []) {
@@ -430,9 +449,10 @@ async function sharedVerifiedAsset(path, hash, cacheNames = [], onChunk = null) 
             const cached = await verifiedGenerationResponse(
                 [DOWNLOAD_CACHE, ...cacheNames], assetCacheKey(path), hash,
             );
-            const response = cached ?? (await fetchVerified(
-                new URL(path, self.location.origin).href, hash, `asset ${path}`, onChunk,
-            )).response;
+            const url = new URL(path, self.location.origin).href;
+            const label = `asset ${path}`;
+            const response = cached ?? await browserCopy(url, hash, label, onChunk) ??
+                (await fetchVerified(url, hash, label, onChunk)).response;
             try {
                 const cache = await caches.open(DOWNLOAD_CACHE);
                 await cache.put(assetCacheKey(path), response.clone());

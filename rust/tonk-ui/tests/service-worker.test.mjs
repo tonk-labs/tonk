@@ -106,7 +106,8 @@ async function loadServiceWorker({ fetchImpl, registration } = {}) {
 }
 
 /** Install globals the SW module reads at evaluation time. */
-function withGlobals({ fetchImpl, registration, BroadcastChannelImpl } = {}) {
+/// `httpCache`, by path, is what the page's own requests left in the browser.
+function withGlobals({ fetchImpl, registration, BroadcastChannelImpl, httpCache = {} } = {}) {
   const caches = new FakeCacheStorage();
   const listeners = new Map();
   const self = {
@@ -119,7 +120,14 @@ function withGlobals({ fetchImpl, registration, BroadcastChannelImpl } = {}) {
   };
   globalThis.self = self;
   globalThis.caches = caches;
-  globalThis.fetch = fetchImpl ?? (async () => new Response("", { status: 404 }));
+  const network = fetchImpl ?? (async () => new Response("", { status: 404 }));
+  globalThis.fetch = async (input, init) => {
+    if (init?.cache !== "only-if-cached") return network(input, init);
+    assert.equal(init.mode, "same-origin", "a browser refuses any other mode");
+    const kept = httpCache[new URL(input).pathname];
+    if (kept === undefined) throw new TypeError("Failed to fetch");
+    return new Response(kept);
+  };
   globalThis.BroadcastChannel = BroadcastChannelImpl ?? class {
     postMessage() {}
     close() {}
@@ -1208,7 +1216,7 @@ describe("immutable generation install", () => {
     assert.ok(fetches.length >= resources.size + 2);
     assert.ok(
       fetches.every(({ cache }) => cache === "no-store"),
-      "installation must not accept bytes from the incidental HTTP cache",
+      "installation must ask the network past every HTTP cache",
     );
 
     globalThis.fetch = async () => { throw new TypeError("offline"); };
@@ -2727,6 +2735,29 @@ test("foreground guests and offline fill share downloads and resume verified par
   assert.equal(await (await mod.fetchVerifiedRetainedAsset("/guest.wasm")).text(), bodies["/guest.wasm"]);
   assert.equal(counts.get("/guest.wasm"), 2);
  });
+
+test("the install takes what the page just loaded, and only the file its hash names", async () => {
+  const buildId = "page-copies";
+  const bodies = { "/": "root", "/look.css": "new look", "/font.woff2": "font", "/late.js": "late" };
+  const assets = Object.fromEntries(await Promise.all(Object.entries(bodies).map(async ([p, b]) => [p, await sha256Hex(utf8(b))])));
+  const manifestText = JSON.stringify({ version: 1, build: buildId, assets });
+  const asked = [];
+  withGlobals({
+    httpCache: { "/font.woff2": "font", "/look.css": "the look of another build", "/asset-manifest.json": "old" },
+    fetchImpl: async (input, init) => {
+      const path = new URL(input).pathname;
+      asked.push([path, init?.cache]);
+      return new Response(path === "/asset-manifest.json" ? manifestText : bodies[path]);
+    },
+  });
+  const mod = await loadWith({ buildId, assetManifestHash: await sha256Hex(utf8(manifestText)), exports: ["fetchVerifiedAssets", "fetchVerifiedAssetManifest"] });
+  const installed = await mod.fetchVerifiedAssets(await mod.fetchVerifiedAssetManifest());
+  const texts = await Promise.all(installed.map(async ({ path, response }) => [path, await response.text()]));
+  assert.deepEqual(Object.fromEntries(texts), bodies);
+  assert.deepEqual(asked.sort(), [
+    ["/", "no-store"], ["/asset-manifest.json", "no-store"], ["/late.js", "no-store"], ["/look.css", "no-store"],
+  ]);
+});
 
 test("failed manifest verification is shared and retryable", async () => {
   const buildId = "manifest-retry";
