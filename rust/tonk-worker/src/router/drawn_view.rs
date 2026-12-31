@@ -59,6 +59,9 @@ pub struct ViewRequest {
     /// The entity it is drawn of.
     #[serde(default)]
     pub entity: Option<String>,
+    /// The relation the view is held under, where the model doesn't say it.
+    #[serde(default)]
+    pub relation: Option<String>,
     /// Whether the page would show why nothing is drawn of the entity.
     #[serde(default)]
     pub why: bool,
@@ -247,6 +250,7 @@ pub async fn view(
         entity: entity.map_err(|error| {
             TonkWorkerError::Router(format!("the entity does not read: {error}"))
         })?,
+        relation: request.relation,
         why: request.why,
     };
     let target = QueryTarget::of(&state, path).await;
@@ -1006,6 +1010,56 @@ mod tests {
         assert_eq!(answer.status(), StatusCode::FORBIDDEN);
         let answer = host.post(&at, event.to_string(), Some("page")).await;
         assert_eq!(answer.status(), StatusCode::NOT_FOUND, "it is let in");
+    }
+
+    /// A page written as one form, opened by its path as a tab opens it: what
+    /// the tab's session says of it is what the page is drawn by.
+    #[dialog_common::test]
+    async fn it_draws_a_page_that_is_its_own_view() {
+        let page = r#"(concept :tonk/load :the xyz.tonk/load :as {:path text})
+(concept :page/path :the router.dialog/path :as any)
+(concept :route/at :the router.dialog/at :as any)
+(concept :route/path :the router.dialog/route :as any)
+(rule (deduce (?tab :route/path ?path)) (?tab :route/at ?path :in :session))
+(concept :site/concept :the xyz.tonk.site/concept :as entity)
+(concept :site/drawn :the xyz.tonk.site/drawn :as text)
+(assert (:notes/index :page/path* '[:notes]))
+(view/html (?tab :notes/index ?view)
+  (?tab :route/path [:notes])
+  (?todo :todo/title ?title)
+  (?view = [:main [:h1 "Notes"] [:ul ... (distinct [:li ?title])]]))"#;
+        let host = Host::holding(&format!("{TODO}\n{page}")).await;
+        let load = json!({ "invoke": { "command": ":tonk/load", "this": "site:1",
+                                       "record": { "path": "/notes" } } });
+        let at = format!("{}/transact", host.at);
+        let answer = host.post(&at, load.to_string(), None).await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let said = async |name: &str| {
+            let rows = host
+                .rows(&format!("(select (site:1 :site/{name} ?is :in :session))"))
+                .await;
+            let [row] = &rows[..] else {
+                panic!("the tab is stamped once: {rows:?}");
+            };
+            let is = row.split(' ').nth(2).expect("a value");
+            is.trim_matches(['"', ')', ':']).to_owned()
+        };
+        let mut ask = json!({ "model": said("concept").await, "view": "ui",
+                              "entity": "site:1", "relation": said("drawn").await,
+                              "wire": VERSION });
+        let first = async |ask: &Value| {
+            let at = format!("{}/view", host.at);
+            let answer = host.post(&at, ask.to_string(), None);
+            let mut page = Page {
+                body: answer.await.into_body(),
+                held: Vec::new(),
+            };
+            page.drawn().await
+        };
+        let drawn = first(&ask).await;
+        assert!(drawn.to_string().contains("Milk"), "{ask}: {drawn}");
+        ask["relation"] = json!("concept.notes/none");
+        assert_eq!(first(&ask).await["absent"], "view");
     }
 
     /// The guides that show how a view is written.
