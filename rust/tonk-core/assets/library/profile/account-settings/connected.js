@@ -67,7 +67,14 @@
     } else if (hit('[data-link-approve]')) {
       self.setAttribute('data-passkey-requested', '');
       self.linkError('');
-      self.wait(hit('[data-link-approve]'));
+      const approve = hit('[data-link-approve]');
+      self.wait(approve);
+      const { audience, callback, name, expectedAccount } = approve.dataset;
+      approve.dispatchEvent(new CustomEvent('authorize-device', {
+        bubbles: true, detail: { audience, callback, name, 'expected-account': expectedAccount } }));
+    } else if (hit('[data-via-continue]')) {
+      const go = hit('[data-via-continue]');
+      go.dispatchEvent(new CustomEvent('sign-in-via', { bubbles: true, detail: { via: go.dataset.via } }));
     } else if (hit('[data-link-decline]')) {
       self.decline();
     } else if (hit('[data-agent-approve]')) {
