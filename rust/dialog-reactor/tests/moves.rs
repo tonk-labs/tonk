@@ -2055,7 +2055,7 @@ async fn it_moves_one_account_where_that_one_was_asked_for() -> Result<()> {
     let env = &garden.session;
     let main = garden.branch("main").await?;
     let head = main.revision().context("a head")?;
-    for name in ["second", "alone"] {
+    for name in ["second", "alone", "roster"] {
         let branch = garden.branch(name).await?;
         branch.reset(head.clone()).perform(env).await?;
     }
@@ -2089,15 +2089,18 @@ async fn it_moves_one_account_where_that_one_was_asked_for() -> Result<()> {
         let after = garden.branch(name).await?.revision();
         assert_eq!(after, before.revision(), "{name}");
     }
-    // Asked for the second alone, `meta` is moved and `main` stays.
+    // Asked for the second alone, what the profile keeps for itself is moved
+    // and `main` stays.
     let second = garden.branch("second").await?;
     let further = Arc::new(AskedFor(Asked::of(&second)));
     let further = garden.reactor().await?.with_libraries(further);
     let of_further = |name: &'static str| further.repository("garden").branch(name);
     let held = of_further("main").migrate_once(env).await;
     assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
-    let meta = of_further("meta").migrate_once(env).await?;
-    meta.context("meta was not moved")?;
+    for name in ["meta", "roster"] {
+        let moved = of_further(name).migrate_once(env).await?;
+        moved.with_context(|| format!("{name} was not moved"))?;
+    }
     assert!(garden.branch("main").await?.needs_migration(env).await?);
 
     takes(&*asked, &Asked::of(&main), &head)?;
