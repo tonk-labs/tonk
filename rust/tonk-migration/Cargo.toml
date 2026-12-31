@@ -30,7 +30,7 @@ dialog-peer = { workspace = true, features = ["helpers"] }
 dialog-repository = { workspace = true, features = ["helpers"] }
 dialog-storage = { workspace = true }
 dialog-varsig = { workspace = true }
-ruzstd = { version = "0.9", default-features = false, features = ["std"] }
+ruzstd = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros"] }
 

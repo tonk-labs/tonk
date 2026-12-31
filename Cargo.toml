@@ -143,6 +143,7 @@ reqwest = { version = "0.12", default-features = false, features = [
 ] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 rustix = { version = "1", features = ["fs"] }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 semver = "1"
 serde = "1"
 serde_bytes = "0.11"
