@@ -14,11 +14,13 @@
 //! document cannot reach the data plane (`/api/...`) or another origin.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 #[cfg(test)]
 use dialog_capability::Did;
 use dialog_reactor::installs::COMPONENTS;
 use dialog_reactor::trial::Asked;
+use tonk_document::Says;
 use tonk_library::{Load, include};
 use url::Url;
 
@@ -58,6 +60,71 @@ pub(super) async fn document(source: &str) -> Result<String, TonkWorkerError> {
     }
     text(&texts.join("\n")).await
 }
+
+/// The library at `source` as this worker ships it. Where the build read it,
+/// nothing is fetched: a new person would wait for the text, and an install
+/// needs what it says and the version of it alone.
+pub(super) async fn edition(source: &str) -> Result<Edition, TonkWorkerError> {
+    match MADE.then(|| tonk_library_facts::of(source)).flatten() {
+        Some(made) => Ok(Edition {
+            version: made.version.to_owned(),
+            text: None,
+        }),
+        None => Ok(document(source).await?.into()),
+    }
+}
+
+/// A library as it is installed.
+#[derive(Clone)]
+pub(super) struct Edition {
+    /// The [`version`] of its text.
+    pub(super) version: String,
+    /// Its text, unless the build read it.
+    text: Option<Arc<str>>,
+}
+
+impl Edition {
+    /// What it says, where the build read it.
+    pub(super) fn made(&self) -> Option<Says> {
+        MADE.then(|| tonk_library_facts::says(&self.version))?
+    }
+
+    /// Its text. One the build read is fetched from `source` for it.
+    pub(super) async fn text(&self, source: &str) -> Result<Arc<str>, TonkWorkerError> {
+        match &self.text {
+            Some(text) => Ok(text.clone()),
+            None => Ok(document(source).await?.into()),
+        }
+    }
+}
+
+impl From<&str> for Edition {
+    fn from(text: &str) -> Self {
+        Self {
+            version: version(text),
+            text: Some(text.into()),
+        }
+    }
+}
+
+impl From<&String> for Edition {
+    fn from(text: &String) -> Self {
+        text.as_str().into()
+    }
+}
+
+impl From<String> for Edition {
+    fn from(text: String) -> Self {
+        text.as_str().into()
+    }
+}
+
+/// Whether what the build read off the library is used. Not where `trunk
+/// serve` puts an edited library in while the app runs: the worker would be
+/// another with each edit, and the page start anew. Nor in the hosted writer,
+/// whose size is limited: with neither, the build's facts are left out of the
+/// binary.
+const MADE: bool = !cfg!(feature = "hosted-writer") && !(SERVED && cfg!(debug_assertions));
 
 /// `text`, which stands in the library's directory, with what it includes
 /// put in.
@@ -312,6 +379,26 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// What the build read is of the very text an install would be read from
+    /// otherwise, under the version it would be recorded at. A text that is
+    /// any other is read.
+    #[dialog_common::test]
+    async fn it_installs_what_the_build_read_of_the_same_text() {
+        let mut sources = Vec::new();
+        for made in tonk_library_facts::made() {
+            let shipped = edition(made.source).await.unwrap();
+            let text = document(made.source).await.unwrap();
+            assert_eq!(shipped.version, version(&text), "{}", made.source);
+            assert!(shipped.text.is_none() && shipped.made().is_some());
+            assert_eq!(*shipped.text(made.source).await.unwrap(), *text);
+            assert!(Edition::from(text + "\n").made().is_none());
+            sources.push(made.source);
+        }
+        assert!(sources.contains(&SPACE) && sources.contains(&PROFILE));
+        let editor = edition("/library/code-editor.clj").await.unwrap();
+        assert!(editor.text.is_some() && editor.made().is_none());
     }
 
     /// A file the deployment does not have comes as the app's page.

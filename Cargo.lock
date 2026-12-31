@@ -5476,6 +5476,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "tonk-library-facts"
+version = "0.6.16-rc.1"
+dependencies = [
+ "blake3",
+ "dialog-common",
+ "dialog-corpus",
+ "dialog-peer",
+ "dialog-query",
+ "dialog-repository",
+ "futures-util",
+ "serde",
+ "serde_bytes",
+ "serde_ipld_dagcbor",
+ "tokio",
+ "tonk-document",
+ "tonk-library",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "tonk-lingo"
 version = "0.6.16-rc.1"
 dependencies = [
@@ -5646,6 +5666,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64",
+ "blake3",
  "bs58",
  "console_error_panic_hook",
  "custom-elements",
@@ -5755,6 +5776,7 @@ dependencies = [
  "tonk-invite",
  "tonk-language-server",
  "tonk-library",
+ "tonk-library-facts",
  "tonk-migration",
  "tonk-render",
  "tonk-schema",

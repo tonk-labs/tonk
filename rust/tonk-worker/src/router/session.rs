@@ -942,7 +942,7 @@ mod match_route_tests {
             &tonk,
             &key,
             "main",
-            &format!("{space}\n{library}"),
+            format!("{space}\n{library}"),
             &[],
         )
         .await

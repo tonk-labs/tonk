@@ -57,7 +57,7 @@ impl Waiting {
         let refused = match self {
             Self::Update(newer) => return newer.error(branch),
             Self::Person => {
-                let reason = crate::trial::refusal();
+                let reason = crate::trial::refusal(crate::trial::ASKING);
                 return ReactorError::Held { reason };
             }
             Self::Paused => return ReactorError::Paused,

@@ -1114,6 +1114,10 @@ async fn a_trial_leaves_an_account_of_an_earlier_release(env: AccessServiceAddre
         assert_eq!(left.status, tonk_account::AccountStateStatus::Unhydrated);
         let warning = left.warning.context("it says why")?;
         assert!(warning.contains("an earlier tonk wrote this"), "{warning}");
+        assert!(
+            warning.contains(dialog_reactor::trial::CONVERT),
+            "{warning}"
+        );
         let account = second.account_branch().await;
         assert!(account.map_or(true, |account| account.revision().is_none()));
         assert_eq!(env.stored().await?, stored);

@@ -1131,7 +1131,8 @@ async fn account_may_sync(tonk: &TonkState) -> Result<(), TonkWorkerError> {
         let session = account.acquire(&tonk.operator).await;
         let session = session.map_err(super::transact::reactor_to_error)?;
         if !super::library::Shipped.converts(&Asked::of(session.handle())) {
-            return Err(TonkWorkerError::Forbidden(dialog_reactor::trial::refusal()));
+            let refusal = dialog_reactor::trial::refusal(dialog_reactor::trial::ASKING);
+            return Err(TonkWorkerError::Forbidden(refusal));
         }
     }
     let may = account.may_sync(&tonk.operator).await;

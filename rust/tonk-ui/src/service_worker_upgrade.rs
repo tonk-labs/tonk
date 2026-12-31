@@ -683,6 +683,48 @@ pub(crate) mod tests {
         }
     }
 
+    /// Make the worker at `path` one that holds another profile library than
+    /// the build's: what the build read of the library is in the worker's own
+    /// data (`tonk-library-facts`), beside the version of the text it was read
+    /// from. Facts that don't read are passed over for the text the worker is
+    /// served, as every worker before them did, and the version is made that
+    /// of `held` in place of `shipped`, so each generation installs its own
+    /// library under its own version.
+    fn hold_library_text(path: &Path, shipped: &str, held: &str) -> Result<()> {
+        // `tonk_library_facts::rows::Rows` as DAG-CBOR: two fields, `facts`
+        // the first.
+        const FACTS: &[u8] = b"\xa2efacts";
+        const PASSED_OVER: &[u8] = b"\xa2eFACTS";
+        fn replace(bytes: &mut [u8], from: &[u8], to: &[u8]) -> usize {
+            assert_eq!(from.len(), to.len(), "the data keeps its place");
+            let mut found = 0;
+            for at in 0..=bytes.len().saturating_sub(from.len()) {
+                if bytes[at..].starts_with(from) {
+                    bytes[at..at + to.len()].copy_from_slice(to);
+                    found += 1;
+                }
+            }
+            found
+        }
+        let version = |text: &str| format!("seed:{}", blake3::hash(text.as_bytes()).to_hex());
+
+        let mut worker = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+        ensure!(
+            replace(&mut worker, FACTS, PASSED_OVER) > 0,
+            "the worker carries no facts of a library"
+        );
+        let versions = replace(
+            &mut worker,
+            version(shipped).as_bytes(),
+            version(held).as_bytes(),
+        );
+        ensure!(
+            versions == 1,
+            "the worker names the version of its profile library {versions} times"
+        );
+        std::fs::write(path, worker).with_context(|| format!("write {}", path.display()))
+    }
+
     pub(crate) fn prepare_profile_library_generations(
         env: &TestEnvironment,
     ) -> Result<(GenerationContract, GenerationContract)> {
@@ -703,6 +745,11 @@ pub(crate) mod tests {
             historical != current,
             "the historical profile-library fixture must differ"
         );
+        hold_library_text(
+            &generation_a_root.join("worker_bg.wasm"),
+            &current,
+            &historical,
+        )?;
         std::fs::write(&profile_library, historical)
             .with_context(|| format!("write {}", profile_library.display()))?;
         stamp_generation(&generation_a_root)?;

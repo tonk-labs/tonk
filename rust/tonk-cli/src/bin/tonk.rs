@@ -497,7 +497,7 @@ enum Command {
 
     /// Show (or reset) the local profile DID
     ///
-    /// With `--reset`, deletes the on-disk profile and creates a
+    /// With `--reset`, sets the on-disk profile aside and creates a
     /// fresh identity. Hidden from the command list: needed once,
     /// ever, mostly when debugging delegation.
     #[command(
@@ -505,7 +505,7 @@ enum Command {
         after_help = "Examples:\n  tonk identity\n  tonk identity --reset"
     )]
     Identity {
-        /// Wipe the on-disk profile and create a new one. This removes
+        /// Set the on-disk profile aside and create a new one, which has no
         /// access to existing repos without re-delegation.
         #[arg(long)]
         reset: bool,
@@ -1647,7 +1647,12 @@ async fn run(argv: Vec<std::ffi::OsString>) -> i32 {
 /// handoff with an account behind it.
 async fn identity(reset: bool) -> ExitCode {
     let result = if reset {
-        identity::reset().await
+        identity::reset().await.map(|(profile, kept)| {
+            for path in kept {
+                println!("kept: {}", path.display());
+            }
+            profile
+        })
     } else {
         identity::open().await
     };
