@@ -23,7 +23,7 @@ use dialog_credentials::{Ed25519Signer, Extractable};
 use dialog_effects::storage::{self as storage_fx, Directory, Location, LocationExt as _};
 use dialog_peer::{Peer, Session};
 use dialog_reactor::{BranchSession, Reactor, ReactorError, RepositoryState};
-use dialog_repository::{Repository, RepositoryExt as _, RepositoryMemoryExt as _};
+use dialog_repository::{Branch, Repository, RepositoryExt as _, RepositoryMemoryExt as _};
 use dialog_storage::provider::storage::{NativeSpace, Storage};
 use dialog_ucan::UcanDelegation;
 use dialog_ucan_core::DelegationChain;
@@ -348,7 +348,41 @@ impl TonkSite {
         // if it had been.
         session.state.retry_migration();
         branch.migrate_once(&self.operator).await?;
+        if name == BRANCH_NAME {
+            self.move_meta_after(session.handle()).await;
+        }
         Ok(session)
+    }
+
+    /// Move `meta` to this release where `main` is of it already.
+    ///
+    /// Moving `main` was asked for, and `meta` never leaves this device, so
+    /// it is not asked for again ([`crate::trial`]). A `main` with nothing in
+    /// it, or that the earlier release can still read, says nothing about
+    /// that, and `meta` is left to what writes it.
+    ///
+    /// `main` reads the same whatever becomes of this. A failure is told and
+    /// tried again by the next command.
+    async fn move_meta_after(&self, main: &Branch) {
+        let is_moved = main
+            .revision()
+            .is_some_and(|head| matches!(head.format.level(), Ok(level) if level > 0));
+        if !is_moved {
+            return;
+        }
+        let moved = async {
+            let meta = self
+                .repository
+                .branch(crate::remote::META_BRANCH)
+                .open()
+                .perform(&self.operator)
+                .await?;
+            dialog_reactor::migrate(&meta, &crate::trial::Shipped, &self.operator).await?;
+            anyhow::Ok(())
+        };
+        if let Err(error) = crate::trial::converting(moved).await {
+            eprintln!("warning: this space's local records are still an earlier tonk's: {error:#}");
+        }
     }
 
     /// Acquire the site's active branch, as [`Self::named_branch`] does.

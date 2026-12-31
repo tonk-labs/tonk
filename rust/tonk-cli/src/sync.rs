@@ -246,40 +246,11 @@ pub async fn push(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
         map_push_error,
     )
     .await?;
-    let meta = site
-        .repository
-        .branch(crate::remote::META_BRANCH)
-        .open()
-        .perform(&site.operator)
-        .await
-        .map_err(|error| SyncError::Io(format!("open meta branch: {error}")))?;
-    if tonk_account::peer::upstream(&meta).is_some() && may_sync_meta(site).await? {
-        run_remote(
-            "push metadata",
-            upstream_target(&meta),
-            meta.push().perform(&site.operator),
-            map_push_error,
-        )
-        .await?;
-    }
     Ok(SyncOutcome {
         before: before.clone(),
         after: before,
         advanced: upstream_after.is_some(),
     })
-}
-
-/// Whether `meta` may be synced ([`dialog_reactor::BranchReference::may_sync`]):
-/// one that still waits to be moved is left as it is, here and on the remote.
-async fn may_sync_meta(site: &TonkSite) -> Result<bool, SyncError> {
-    let space = site.reactor.repository(crate::site::REPO_NAME);
-    let meta = space.branch(crate::remote::META_BRANCH);
-    match meta.may_sync(&site.operator).await {
-        Ok(()) => Ok(true),
-        Err(dialog_reactor::ReactorError::Held { .. }) => Ok(false),
-        Err(error) if is_newer_format(&error) => Err(SyncError::NewerFormat),
-        Err(error) => Err(SyncError::Io(format!("look at the meta branch: {error}"))),
-    }
 }
 
 /// Re-read the active branch's head into the handle every command on this
@@ -363,42 +334,6 @@ pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
             Err(error) => return Err(map_pull_error(error)),
         }
     };
-    let meta = site
-        .repository
-        .branch(crate::remote::META_BRANCH)
-        .open()
-        .perform(&site.operator)
-        .await
-        .map_err(|error| SyncError::Io(format!("open meta branch: {error}")))?;
-    if tonk_account::peer::upstream(&meta).is_some() && may_sync_meta(site).await? {
-        let mut attempt = 0;
-        loop {
-            attempt += 1;
-            meta.refresh(&site.operator)
-                .await
-                .map_err(|e| SyncError::Io(format!("refresh meta branch: {e}")))?;
-            let prepared = run_remote(
-                "pull metadata",
-                upstream_target(&meta),
-                meta.pull(dialog_repository::Download::MinimalRanges)
-                    .prepare(&site.operator),
-                map_pull_error,
-            )
-            .await?;
-            let turn = site
-                .turn(crate::remote::META_BRANCH)
-                .await
-                .map_err(|e| SyncError::Io(format!("failed to wait for the meta branch: {e}")))?;
-            match prepared.commit(&site.operator).await {
-                Ok(_) => break,
-                Err(error) if attempt < crate::queue::OUTSIDE_ATTEMPTS && lost_swap(&error) => {
-                    drop(turn);
-                    tokio::time::sleep(crate::queue::backoff(attempt)).await;
-                }
-                Err(error) => return Err(map_pull_error(error)),
-            }
-        }
-    }
     let after = branch.revision();
     Ok(SyncOutcome {
         before,

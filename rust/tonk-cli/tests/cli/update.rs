@@ -339,9 +339,13 @@ fn run_probe(
 }
 
 /// The latest release can be older than a copy built from a branch, so such a
-/// copy, which no receipt describes, neither asks for it nor names it.
+/// copy, which no receipt describes, neither asks for it nor names it. The
+/// program under test is such a copy only while the version is a pre-release.
 #[dialog_common::test]
 fn it_offers_no_release_to_a_copy_built_from_a_branch() {
+    if !env!("CARGO_PKG_VERSION").contains('-') {
+        return;
+    }
     let dir = tempfile::tempdir().expect("tempdir");
     let (endpoint, requests) = serve_recording(vec![(
         "/releases/latest/download/manifest.json".to_owned(),
