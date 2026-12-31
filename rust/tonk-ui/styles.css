@@ -1393,6 +1393,12 @@ tonk-notation .tonk-notation-error {
     line-height: 1.5;
     color: var(--tonk-code-fg);
 }
+/* A fact is one line however long it is. It wraps, so that a narrow screen
+   shows it whole and the switch between the views stays beside it. */
+.query-notation pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
 .query-tree {
     --indent-guide-width: 1px;
 }
