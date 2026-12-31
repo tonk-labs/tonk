@@ -1,7 +1,5 @@
 ; notebook: a <tonk-notebook> document whose ```dialog fences are live
-; cells, ported from tonk's rust/tonk-core/assets/library/notebook.yaml at
-; 1d7b904, form by form and in its order, in the agreed spelling
-; (design/notation-integration.md), with a struct's keys as keywords.
+; cells.
 ;
 ; A notebook is a prose document. Its fenced `dialog` blocks are evaluated
 ; against the branch and their results rendered beneath them, which is the
@@ -10,13 +8,9 @@
 ; edit writes back only the blocks that changed. The notebook's blocks are a
 ; sequence, one fact per block under `xyz.tonk.notebook/<position>`.
 ;
-; What this document reads and does not declare comes from core.yaml, which
+; What this document reads and does not declare comes from core.clj, which
 ; is installed before it: a site's fields, a route's, an intent's and an
 ; expression's, and a followed command's.
-;
-; A line starting `; GAP:` says what the design has no spelling for, and the
-; YAML lines that need it. The form under it is the nearest the design can
-; say.
 
 ; A notebook: prose with live dialog query cells. Its content is the block
 ; sequence, every block keyed by a fractional position, in document order.
@@ -31,8 +25,8 @@
   (?notebook :notebook/title ?title))
 
 ; The notebook's blocks, in document order: a positional relation, each
-; block under its position, `xyz.tonk.notebook/<position>`. `pick: :all`
-; per entry in the YAML (line 55), so the renderer iterates the entries.
+; block under its position, `xyz.tonk.notebook/<position>`. Many blocks can be at
+; one position, so the renderer iterates the entries.
 (concept :notebook/at :the xyz.tonk.notebook :as {position entity})
 
 ; Where a block sits, as the sequence and the document edge say.
@@ -94,7 +88,7 @@
 ; the planner would run it as soon as one side is known, bind `?other` to
 ; the notebook, and scan the notebook again. Two entities are `<=` and `>=`
 ; each other exactly when they are the same entity (both order by their
-; encoding), and neither can bind. YAML 129-132.
+; encoding), and neither can bind.
 
 ; A block's entry is stray when another of its entries sorts first.
 (rule (deduce (?b :block/stray-at* ?at))
@@ -244,13 +238,6 @@
 ; at `/space/{repo}/notebook`, one link per notebook. These rows are also the
 ; heading switcher's candidates, so an index whose script never loads is
 ; still a working set of links.
-; GAP: a view with no entity. A `directory` view renders every instance,
-; its markup outside the per-entity element once; the design binds the
-; view's entity when it renders. YAML 343-356.
-
-; The block rows the element reads: one per block, its source on the row.
-; GAP: a view with no entity, as above. YAML 359-369.
-
 ; The index, `/space/{repo}/notebook`, with no entity: its own route and its
 ; own concept, not the entity route with an optional field. A literal path
 ; wins over `[(text ?model)]` under the router's specificity rules.
@@ -306,13 +293,10 @@
   :as {:notebook entity :source text :next entity :prev entity})
 
 ; Create a notebook from the index's heading switcher: the switcher's create
-; row fires it, with only a title. (No form follows in the YAML: the
-; command it describes is not in this file.)
+; row fires it, with only a title.
 
-; CHANGED: the YAML's four events, `blockedit`, `place`, `remove` and
-; `titlechange`, are left out with their handlers: <tonk-notebook> sends none
-; of them. It writes these commands itself, as a document of YAML
-; (tonk's rust/tonk-inspector/src/blocks.rs), which is to be in this notation.
+; <tonk-notebook> writes these commands itself, as a document
+; (rust/tonk-inspector/src/blocks.rs), so no view waits for an event of its.
 
 ; Rename a notebook from its document's own heading. The title is the first
 ; heading of the document: the element watches it and emits `titlechange`
@@ -340,17 +324,14 @@
 ; A retitle someone follows (the command palette) gets the notebook it
 ; renamed as its output, so they are told it took. Its claim is in
 ; `session:`, where it stays for the session, never committed and never
-; synced. YAML 851.
-
-; GAP: a concept pinned to an entity, `tonk:notebook/retitled`, as
-; `command/invoked` in core. YAML 862.
+; synced.
 
 ; The notebook a followed retitle renamed, as its invocation's output, kept
 ; in `session:`.
 (concept :notebook/retitled :the xyz.tonk.invocation/output :as entity)
 
 ; A followed retitle produces the notebook it renamed: the premise names
-; the invocation, which core's stamp is on. YAML 870.
+; the invocation, which core's stamp is on.
 (induce {:when   #{(?r :notebook/retitle! {:subject ?output})
                    (?r :command/invoked-at _ :in :channel)
                    (?r :command/concept _ :in :channel)}
@@ -391,8 +372,7 @@
   :as {:subject entity :notebook entity :key text})
 
 ; An inserted block exists. Its entity is the insert's own: the premise
-; names the invocation, as the YAML reads the insert's entity, `this:
-; ?this`, and makes it the block's. YAML 704.
+; names the invocation, and its entity is the block's.
 
 ; Persist an inserted block.
 (induce {:when   #{(?b :block/insert! {:notebook ?n :source ?s :next ?x :prev ?p})}
@@ -400,8 +380,7 @@
 
 ; A block already in the sequence is at the position it is stored under, the
 ; first when it is stored under several (see `:block/stray-at*`). This gives
-; the derivation its neighbours. The YAML binds the position with `==`; a
-; constraint binds nothing, so the key is the position here.
+; the derivation its neighbours.
 
 ; A placed block's position.
 (rule (deduce (?b :block/at* ?k))
@@ -410,7 +389,6 @@
 
 ; An inserted block's successor, so the position rules can recurse over it.
 ; `case:none` at the tail matches no block, which ends the recursion.
-; YAML 738.
 
 ; Record an inserted block's successor.
 (deduce {:when #{(?b :block/insert! {:notebook ?n :source ?s :next ?x :prev ?p})}
@@ -430,7 +408,6 @@
 ; reading `:block/inserted-at*` (a block inserted in this commit).
 ; Together they read exactly what one read of the union would, and keeping
 ; the two relations apart is what keeps the recursion to the new blocks.
-; YAML 773.
 
 ; Position the last new block after the placed block it follows.
 (deduce {:when #{(?b :block/next* case:none)
@@ -452,7 +429,6 @@
 ; lookup. `:before` the successor, since a block precedes it, and both
 ; bounds, so a run appended after a block lands after it. Four rules: the
 ; block it follows and its successor are each placed or inserted.
-; YAML 811.
 
 ; Position a block before its placed successor, after a placed block.
 (deduce {:when #{(?b :block/next* ?x)
@@ -486,7 +462,7 @@
   ({:member ?b :after ?lo :before ?hi} position ?at)}
          :assert #{(?b :block/inserted-at* ?at)}})
 
-; The derived position becomes the block's entry in the sequence. YAML 835.
+; The derived position becomes the block's entry in the sequence.
 
 ; Place an inserted block.
 (induce {:when   #{(?b :block/insert! {:notebook ?n :source ?s :next ?x :prev ?p})
@@ -521,7 +497,7 @@
 ; A placement leaves the block with one entry, the placed one. The element can
 ; read a block as unplaced while an entry exists, so the rule retracts every
 ; other entry the block has, read from the sequence. The entry under the
-; placed key is left alone. YAML 885.
+; placed key is left alone.
 
 ; A placed block leaves every other entry it held.
 (induce {:when    #{(_ :block/place! {:subject ?b :notebook ?n :key ?k})
@@ -534,7 +510,7 @@
          :assert #{(?n :notebook/at* {?k ?b})}})
 
 ; Every entry the block held goes, not just `from`: a block entered twice is
-; repaired by its next move. YAML 916.
+; repaired by its next move.
 
 ; A moved block leaves every other entry it held.
 (induce {:when    #{(_ :block/move! {:subject ?b :notebook ?n :key ?k})
@@ -543,7 +519,7 @@
          :retract #{(?n :notebook/at* {?old ?b})}})
 
 ; Every entry the block holds, read from the sequence rather than the key the
-; element names: a stray entry would bring the block back. YAML 937.
+; element names: a stray entry would bring the block back.
 
 ; Retract a removed block's every entry from the notebook's sequence.
 (induce {:when    #{(_ :block/remove! {:subject ?b :notebook ?n})
@@ -585,23 +561,15 @@ A `dialog` fence is a live cell: it evaluates against this branch and renders it
 (assert (id:notebook/scratch/3 :block/notebook id:notebook/scratch
                           :block/source "Query cells run on their own, because a query has no effect. Cells that assert are recognized and held: they need a checkpoint to land in, which is not built yet."))
 
-; The notebook's views, restated as views whose value is markup, as
-; design/macros/design-queries.md has them (stage 2 of 2026-11-18), in the
-; agreed spelling (design/views/differential-subscriptions.md, §1). Read
-; after core.clj and notebook.clj. Three views make the page; a notebook
-; with no block shows its whole page.
-
-; CHANGED: each view was a query whose answer is markup, and a view
-; placed another's markup by collecting it. A view is now a `view` of a claim of `{:html any}`, and one
-; placing another's markup reads it and repeats it, `... (distinct ?row)`.
+; The notebook's views. Three make the page; a notebook with no block shows
+; its whole page. A view that places another's markup reads it and repeats
+; it, `... (distinct ?row)`.
 
 ; The notebook's order: an entry for each block at a position. Its rows
 ; are the notebook's positional entries, so the page's order stands in the
 ; order of the positions.
-; CHANGED: an entry was a view of its own, `notebook/order-item`, of the
-; notebook, one for each position. A view is of one value a subject, and
-; a block may stand at more than one position, so the entries are a
-; repeat of the view of the notebook's order, which holds them.
+; A view is of one value a subject, and a block may stand at more than one
+; position, so the entries are a repeat in the view of the order.
 (concept :notebook/order :the xyz.tonk.notebook.view/order :as {:html any})
 
 (view/html (?n :notebook/order ?order)
@@ -610,7 +578,6 @@ A `dialog` fence is a live cell: it evaluates against this branch and renders it
   (?order = [:div {:class "notebook-order"}
               ... {?k [:span {:class "notebook-order__item" :data-block ?b :data-key ?k}]}]))
 
-; YAML 359-369.
 
 ; One block's row, its source on it.
 (concept :notebook/block-row :the xyz.tonk.notebook.view/block-row :as {:html any})
@@ -623,7 +590,6 @@ A `dialog` fence is a live cell: it evaluates against this branch and renders it
                  :data-notebook ?n
                  :data-source ?s}]))
 
-; YAML 308-331.
 
 ; One notebook: the element reads two hidden row sets, the order and the
 ; block rows. Wrapped in <notebook-save> so Cmd/Ctrl+S saves it.
@@ -643,7 +609,6 @@ A `dialog` fence is a live cell: it evaluates against this branch and renders it
                ?order
                [:div {:class "notebook-block-rows"} ... (distinct ?row)]]]]))
 
-; YAML 343-356.
 
 ; One notebook's link in the index.
 (concept :notebook/index-item :the xyz.tonk.notebook.view/index-item :as {:html any})
@@ -661,9 +626,6 @@ A `dialog` fence is a live cell: it evaluates against this branch and renders it
   (?n :notebook/index-item {:html ?item})
   (?directory = [:div {:class "notebook-index"} ... (distinct ?item)]))
 
-; GAP: read from another branch and space, `with="{branch}@{repo}"` on the
-; nested display. A view placed reads this branch. YAML 434.
-
 ; The index route: the draft notebook and the directory.
 (concept :notebook-index-route-view/ui :the xyz.tonk.notebook.index-route.view/ui :as {:html any})
 
@@ -678,13 +640,11 @@ A `dialog` fence is a live cell: it evaluates against this branch and renders it
                                 :style "display: block;"}]]
              ?directory]))
 
-; GAP: read from another branch and space, as above. YAML 463.
-
 ; One notebook's page, for the entity the route names: the notebook's
 ; own markup, with the branch and space the element reads, which only the
 ; route binds. `notebook/ui` stands on its own for a notebook asked by its
 ; entity.
-; GAP: a placed view does not take what its caller's premises bind, so
+; A placed view does not take what its caller's premises bind, so
 ; the page cannot give `notebook/ui` its route's branch and space: the
 ; markup is written out here, as the index page writes its own.
 (concept :notebook-route-view/ui :the xyz.tonk.notebook.route.view/ui :as {:html any})

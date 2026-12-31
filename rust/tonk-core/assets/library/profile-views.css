@@ -1,7 +1,6 @@
-/* The styles of the views in profile-views.clj, taken out of tonk's profile.yaml
-   at 1d7b904, for the app to load once. */
+/* The styles of the views in profile-views.clj, for the app to load once. */
 
-/* :tonk/space style ui, profile.yaml 359 */
+/* :tonk/space style ui */
 /* The hub chrome: the space directory at `/` and the /settings route.
    Both views render it (logo, column, two-cell bar, account view,
    spaces stack), so it is declared once here and embedded by both —
@@ -12,7 +11,7 @@
    travels with the view rather than depending on a stylesheet the
    host injects. */
 
-/* CHANGED: `:root` in the YAML, whose style came with the hub. This file is on every
+/* This file is on every
    page, and tonk-ui's styles.css gives most of these names values of its own. */
 :root:has(.tonk-hub){
   --page:#dedbd8; --ink:#38182a; --on-ink:#f7f6f5; --soft:#5b4953;
@@ -727,14 +726,14 @@ account-settings:not([data-linked="true"]) [data-when-linked] { display:none; }
 .hub-page:has(hub-bar[path="/account"]) [data-settings-view]:has(account-settings:not([data-linked="true"])) { display:none; }
 .hub-page:has(account-settings[data-linking="true"]) [data-settings-view] { display:none; }
 
-/* :join-failure-view/ui, profile.yaml 1711 */
+/* :join-failure-view/ui */
 /* Only a link that was taken back is said to be turned off. */
 .join-closed:not([data-kind="expired"]) [data-link-expired],
 .join-closed:not([data-kind="revoked"]) [data-link-closed],
 .join-closed:not([data-kind="outdated"]) [data-link-outdated],
 .join-closed:is([data-kind="expired"], [data-kind="revoked"], [data-kind="outdated"]) [data-link-failed] { display:none; }
 
-/* :hub-view/ui, profile.yaml 3913 */
+/* :hub-view/ui */
     account-settings .pane.fabb-page:not([hidden]) {
       position:fixed; inset:0; z-index:1000; overflow:auto; }
     account-settings .pane.fabb-page[hidden] { display:none; }
@@ -749,7 +748,7 @@ account-settings:not([data-linked="true"]) [data-when-linked] { display:none; }
     /* the hub's lowercase and tracking stay out of a task page */
     text-transform:none; letter-spacing:normal; }
 
-/* :join-route-view/ui, profile.yaml 4386 */
+/* :join-route-view/ui */
 /* A task page (gooey in-browser/PAGES.md): the look is
  fabb-pages.css; this only lays the view's own elements out
  as the page's rows and says which of its tasks shows. */
@@ -774,14 +773,14 @@ white-space:nowrap; border:0; }
  over that transient lifecycle attribute, or both rows appear. */
 .join-status:has(.join-closed) .join-opening { display:none; }
 
-/* :seed-route-view/ui, profile.yaml 4527 */
+/* :seed-route-view/ui */
 .seed-page .hub-top > a { display:flex; color:inherit; }
 .seed-page .seed-body { display:grid; gap:8px; padding:12px 16px 16px; }
 .seed-page .seed-body p { margin:0; }
 .seed-source { overflow-wrap:anywhere; font-family:var(--tonk-font-code); font-size:var(--tonk-size-code); }
 .seed-page .hub-note a { color:inherit; text-decoration:underline; }
 
-/* :space-chrome-view/ui, profile.yaml 4744 */
+/* :space-chrome-view/ui */
 /* The absent-space state is profile chrome, not space content. It uses
 the same edge wall, palette, typography, and compact geometry as the
 `/join` ceremony instead of inheriting Web Awesome's pill skin. */

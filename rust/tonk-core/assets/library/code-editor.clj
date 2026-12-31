@@ -1,6 +1,5 @@
 ; code-editor: a code editor as data of the space, <code-editor>, and the
-; languages it knows, from tonk's
-; rust/tonk-core/assets/library/code-editor.yaml at 1d7b904. Read after core.
+; languages it knows. Read after core.
 ;
 ; The languages between the two lines below, and each of `language/*.clj`, are
 ; written by rust/tonk-code/scripts/build.mjs.
@@ -175,8 +174,8 @@
   (?this :language/word* ?word)
   (?this :language/source ?source))
 
-; The editor. Its source is JavaScript in files beside this one, put in by
-; `embed.py`.
+; The editor. Its source is JavaScript in files beside this one, which each
+; `@include` stands for.
 (assert (id:code-editor :name/referent tonk:element/code-editor))
 (assert (tonk:element/code-editor :element/description
           "A CodeMirror code editor; `language` names a `code-editor/language` the space has, and `change` carries each edit."))

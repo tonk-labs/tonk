@@ -1,9 +1,7 @@
-/* The styles of the views in views.clj, taken out of tonk's core.yaml at
-   1d7b904, for the app to load once. Each is under the class or the element
-   its view carries. The rules are tonk's; the two on `tonk-display` in the
-   roster are changed, since a row placed has no `tonk-display` around it. */
+/* The styles of the views in views.clj, for the app to load once. Each is
+   under the class or the element its view carries. */
 
-/* :blank-view/ui, core.yaml 185 */
+/* :blank-view/ui */
 .blank-canvas {
   display:grid; place-items:center; min-height:100dvh; width:100%;
   padding:24px 16px 64px; box-sizing:border-box;
@@ -20,7 +18,7 @@
 .blank-canvas button { flex:none; background:light-dark(#381b2b,#fff8fa); color:light-dark(white,#381b2b);
   border:0; padding:10px 14px; border-radius:6px; font:600 14px var(--tonk-font-label,system-ui); cursor:pointer; }
 
-/* :invitation-view/ui, core.yaml 384 */
+/* :invitation-view/ui */
 /* Full-width invite field: the URL input fills the row and the
    copy button rides inside it as a suffix, so it reads as one
    control (matching the wireframe) rather than a narrow box with
@@ -28,7 +26,7 @@
 .invite-link { display: block; }
 .invite-link__url { display: block; width: 100%; }
 
-/* :connection-invite-controls-view/ui, core.yaml 526 */
+/* :connection-invite-controls-view/ui */
 agent-invite-controls [hidden] { display: none !important; }
 .connection-invite-new {
   min-height: 36px; padding: 0 16px; border: 0; border-radius: 0;
@@ -40,7 +38,7 @@ agent-invite-controls [hidden] { display: none !important; }
 .connection-invite-new:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
 .connection-invite-new:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 
-/* :share-blocked-view/ui, core.yaml 583 */
+/* :share-blocked-view/ui */
 .local-invite-notice {
   display: flex;
   flex-direction: column;
@@ -81,7 +79,7 @@ agent-invite-controls [hidden] { display: none !important; }
   text-wrap: pretty;
 }
 
-/* :agent-invite-view/ui, core.yaml 693 */
+/* :agent-invite-view/ui */
 agent-prompt [hidden] { display: none !important; }
 agent-prompt [data-agent-mode] { display: flex; flex-direction: column; gap: var(--wa-space-m); }
 .agent-prompt { padding: var(--wa-space-l); border-radius: var(--wa-border-radius-l); background: var(--wa-color-surface-lowered); display: flex; flex-direction: column; gap: var(--wa-space-m); }
@@ -150,7 +148,7 @@ agent-prompt [data-agent-mode] { display: flex; flex-direction: column; gap: var
 .agent-prompt__new:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .agent-prompt__note { color: var(--wa-color-text-quiet); font-size: var(--wa-font-size-s); }
 
-/* :member-view/directory, core.yaml 920 */
+/* :member-view/directory */
 /* The share dialog's roster section, a labelled block under the invite
    link. */
 .roster-section {

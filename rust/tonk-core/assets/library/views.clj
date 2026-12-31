@@ -1,26 +1,22 @@
-; views: those of tonk's core.yaml and tasks.yaml at 1d7b904, read after
-; core.clj, issue.clj and tasks.clj. `issue.yaml` has none.
+; views: those every space has, read after core.clj, issue.clj and tasks.clj.
 ;
 ; How they are written:
-; - A facet of `show:` is a relation of its own: `ui` of `tonk:member` is
-;   `:member-view/ui`, `label` is `:member-view/label`. A caller names the one
+; - Each way a member is shown is a relation of its own: whole it is
+;   `:member-view/ui`, as a label `:member-view/label`. A caller names the one
 ;   it wants. A `directory` is of no entity, so its subject is a constant.
 ; - A nested display of this branch whose model is written in the template is a
 ;   read of that view. One on another branch, `with=`, or whose model is data,
 ;   stays the page's element `tonk-display`, with its attributes.
-; - `on:<name>=<command>` is a handler that says the event's values itself, so
-;   the `event!` declarations need no counterpart.
-; - `; GAP:` marks what has no spelling or draws otherwise.
-;
-; GAP: a view holds no `<style>`, `<script>` or `<link>`: refused by the
-; renderer. The styles of six views and the three scripts, each defining a
-; custom element, ship with tonk's app: the styles are in views.css beside this.
+; - A handler, `:on<name>`, says itself which of the event's values it sends.
+; - A view holds no `<style>`, `<script>` or `<link>`: the renderer refuses them.
+;   The styles are in views.css beside this, the scripts are elements in
+;   core-elements.clj.
 
 ; The hyphenated attributes of tonk's own elements, `copy-label` of
 ; `wa-copy-button` and `content-type` of `blob-media`, are taken because the
-; page lists them: `listed.txt`, given to `Html::listing`.
+; page lists them (rust/tonk-document/src/policy.rs).
 
-; What a space with no home shows. YAML 180.
+; What a space with no home shows.
 (concept :blank-view/ui :the xyz.tonk.blank.view/ui :as {:html any})
 
 (view/html (?this :blank-view/ui ?view)
@@ -31,7 +27,7 @@
                [:blockquote "Make a reading list with a title, a link and a checkbox for each book."]
                [:footer [:span {:role "status"}] [:button {:type "button"} "Copy prompt"]]]]))
 
-; The share link, with a button that copies it. YAML 379.
+; The share link, with a button that copies it.
 (concept :invitation-view/ui :the xyz.tonk.invitation.view/ui :as {:html any})
 
 (view/html (?this :invitation-view/ui ?view)
@@ -41,7 +37,7 @@
                [:wa-copy-button {:slot "end" :class "invite-link__copy" :value ?link}]]]))
 
 ; Buttons for another scoped invitation; the element shows those of its
-; `mode`. YAML 472.
+; `mode`.
 (concept :connection-invite-controls-view/ui :the xyz.tonk.connection-invite-controls.view/ui :as {:html any})
 
 (view/html (?this :connection-invite-controls-view/ui ?view)
@@ -62,7 +58,6 @@
                "turn on sync"]]))
 
 ; How far an agent's invitation is, and the controls where there are some.
-; YAML 433.
 (concept :agent-handoff-state-view/ui :the xyz.tonk.agent-handoff-state.view/ui :as {:html any})
 
 (view/html (?this :agent-handoff-state-view/ui ?view)
@@ -70,7 +65,7 @@
   (?this :connection-invite-controls-view/ui {:html ?controls})
   (?view = [:div [:p {:data-agent-handoff-status ""} ?status] ... (distinct ?controls)]))
 
-; Why this space cannot be shared. YAML 578.
+; Why this space cannot be shared.
 (concept :share-blocked-view/ui :the xyz.tonk.share.blocked.view/ui :as {:html any})
 
 (view/html (?this :share-blocked-view/ui ?view)
@@ -79,7 +74,7 @@
              [:span {:class "local-invite-notice__label"} "sharing unavailable"]
              [:p ?detail]]))
 
-; The prompt to give an agent. YAML 647.
+; The prompt to give an agent.
 (concept :agent-invite-view/ui :the xyz.tonk.agent-invite.view/ui :as {:html any})
 
 (view/html (?this :agent-invite-view/ui ?view)
@@ -113,7 +108,7 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
                      [:span {:slot "success-icon" :aria-hidden "true"} "prompt copied"]
                      [:span {:slot "error-icon" :aria-hidden "true"} "could not copy"]]]]]]))
 
-; An agent's receipt. YAML 801.
+; An agent's receipt.
 (concept :agent-connection-view/ui :the xyz.tonk.agent-connection.view/ui :as {:html any})
 
 (view/html (?this :agent-connection-view/ui ?view)
@@ -128,7 +123,7 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
   (?view = [:div {:class "agent-connection-receipts" :aria-label "Agent connection receipts"}
              ... (distinct [:div ?receipt])]))
 
-; A member's row in the roster, and the roster. YAML 900, 915.
+; A member's row in the roster, and the roster.
 (concept :member-view/ui :the xyz.tonk.member.view/ui :as {:html any})
 
 (view/html (?this :member-view/ui ?view)
@@ -146,7 +141,6 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
   (?view = [:div {:class "roster"} ... (distinct ?row)]))
 
 ; The space's name: edited in place, as words, and as the tab's title.
-; YAML 1255, 1317, 1323.
 (concept :repository-view/ui :the xyz.tonk.repository.view/ui :as {:html any})
 
 (view/html (?this :repository-view/ui ?view)
@@ -157,8 +151,7 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
                               :onchange (:tonk/rename-repository! {:space ?this :name .currentTarget.value})
                               :aria-label "Space name"}]))
 
-; GAP: a label is words with no element around them. A view's markup is an
-; element, so each label here stands in a `span`.
+; A view's markup is an element, so each label here stands in a `span`.
 (concept :repository-view/label :the xyz.tonk.repository.view/label :as {:html any})
 
 (view/html (?this :repository-view/label ?view)
@@ -171,7 +164,7 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
   (?this :tonk/repository {:name ?name})
   (?view = [:tab-title {:text [?name " — Tonk"]}]))
 
-; An inspector's tile, and the tile of no source. YAML 1356, 1364.
+; An inspector's tile, and the tile of no source.
 (concept :inspector-view/ui :the xyz.tonk.inspector.view/ui :as {:html any})
 
 (view/html (?this :inspector-view/ui ?view)
@@ -183,14 +176,13 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
 (view/html (tonk:inspector :inspector-view/directory ?view)
   (?view = [:tonk-inspector]))
 
-; YAML 1375.
 (concept :portal-view/ui :the xyz.tonk.portal.view/ui :as {:html any})
 
 (view/html (?this :portal-view/ui ?view)
   (?this :tonk/portal {:content ?content})
   (?view = [:tonk-portal {:content ?content}]))
 
-; A component's loader, and every component's. YAML 1595, 1601.
+; A component's loader, and every component's.
 (concept :component-view/ui :the xyz.tonk.component.view/ui :as {:html any})
 
 (view/html (?this :component-view/ui ?view)
@@ -204,7 +196,7 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
   (?view = [:div {:class "component-loader" :hidden true}
              ... (distinct [:tonk-component {:subject ?component :module ?module}])]))
 
-; The route a tab matched, drawn on the same site. YAML 1842.
+; The route a tab matched, drawn on the same site.
 (concept :site-view/ui :the xyz.tonk.site.view/ui :as {:html any})
 
 (view/html (?this :site-view/ui ?view)
@@ -212,9 +204,9 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
   (?this :site/drawn ?drawn :in :session)
   (?view = [:tonk-display {:entity ?this :model ?concept :relation ?drawn}]))
 
-; The pages the routes name. YAML 2027, 2074, 2111, 2140, 2174.
+; The pages the routes name.
 ; A space's home is what the name `tonk/space` points to: the blank canvas, until
-; the space names a concept of its own. YAML 1682.
+; the space names a concept of its own.
 (concept :space-route-view/ui :the xyz.tonk.space.route.view/ui :as {:html any})
 
 (view/html (?this :space-route-view/ui ?view)
@@ -282,7 +274,7 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
   (?this :adhoc/route {:entity ?entity :model ?model :view ?facet :repo ?repo :branch ?branch})
   (?view = [:tonk-display {:with [?branch "@" ?repo] :entity ?entity :model ?model :view ?facet}]))
 
-; The inspector of a space, and one placed as a tile. core.yaml 1355, 1365.
+; The inspector of a space, and one placed as a tile.
 (concept :inspector-page-view/ui :the xyz.tonk.inspector.page.view/ui :as {:html any})
 
 (view/html (?this :inspector-page-view/ui ?view)
@@ -295,9 +287,8 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
   (?this :tonk/inspector {:source ?source})
   (?view = [:tonk-inspector {:source ?source}]))
 
-; An asset's bytes, fetched and shown by the element. YAML 2283, 2306.
-; GAP: `with={dom.host/with}`, the branch the display stands on: a view has no
-; host to read, so the element finds its branch itself.
+; An asset's bytes, fetched and shown by the element.
+; A view doesn't know the branch its display stands on, so the element finds it.
 (concept :blob-view/ui :the xyz.tonk.blob.view/ui :as {:html any})
 
 (view/html (?this :blob-view/ui ?view)
@@ -312,7 +303,7 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
   (?this :blob-view/ui {:html ?blob})
   (?view = [:div ?blob]))
 
-; Labels. YAML 2933, 2955, 3194.
+; Labels.
 (concept :account-view/label :the xyz.tonk.account.view/label :as {:html any})
 
 (view/html (?this :account-view/label ?view)
@@ -331,13 +322,9 @@ Then run `npx --yes @tonk/cli --space NAME status` and `npx --yes @tonk/cli help
   (?this :tonk/state {:status ?status})
   (?view = [:span ?status]))
 
-; The tasks console. tasks.yaml 32.
+; The tasks console.
 (concept :tasks-console-view/ui :the xyz.tonk.tasks.console.view/ui :as {:html any})
 
 (view/html (?this :tasks-console-view/ui ?view)
   (?this :tasks/console {:repo ?repo :branch ?branch})
   (?view = [:task-console {:with [?branch "@" ?repo]}]))
-
-; GAP: the fallback view of every concept, `tonk:_`, whose directory shows one
-; page for each entity of the model its host names, `model={dom.host/model}`. A
-; view reads a relation written in it, not one its host names. YAML 42.

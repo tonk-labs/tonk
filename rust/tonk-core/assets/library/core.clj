@@ -1,5 +1,5 @@
-; core: from tonk's rust/tonk-core/assets/library/core.yaml at 1d7b904, without
-; its 29 views, 8 events and 5 elements.
+; core: what every space starts with. Its views are in views.clj, its elements in
+; core-elements.clj.
 ;
 ; How it is written:
 ; - A concept is a relation of its own, named in full after its pin: `this:
@@ -7,12 +7,11 @@
 ;   `xyz.tonk/site`. A route or a command is named by that name as a value.
 ; - A concept of one field that is its attribute's own name, `invocation/answered`,
 ;   is the claim alone.
-; - A command is one record in the channel, `:member/expel!`, where the YAML's is
-;   a fact for each field.
-; - What the worker writes into the session is read `:in :session`. The YAML's
-;   fields say no layer and read every one; a premise here that says none reads
+; - A command is one record in the channel, `:member/expel!`, not a fact for each
+;   field.
+; - What the worker writes into the session is read `:in :session`. A
+;   premise that says no layer reads
 ;   `:memory` alone, and answers no row where the fact is in the session.
-; - `; GAP:` marks what has no spelling or answers otherwise.
 
 ; The repository's subject DID (the replica's subject).
 (concept :replica/subject :the dialog.replica/subject :as entity)
@@ -401,8 +400,8 @@
 (concept :element/attribute :the xyz.tonk.element.attribute :as {text text})
 
 ; A custom element definition carried as branch data
-; GAP: a member of a record that is a keyed collection, `method`, `getter`,
-; `setter` and `attribute`: each is read through its own claim above.
+; Its `method`, `getter`, `setter` and `attribute` are dictionaries, each read
+; through its own claim above: a record holds none.
 (concept :tonk/element :the xyz.tonk/element :as {:description text})
 (rule (deduce (?this :tonk/element {:description ?description}))
   (?this :element/description ?description))
@@ -877,7 +876,7 @@
 (rule (deduce (?account :member/account* {:name ?name}))
   (_ :tonk/member {:member ?account :name ?name}))
 
-; The component's name, the file it is in without `.yaml`.
+; The component's name, the file it is in without `.clj`.
 (concept :component/name :the xyz.tonk.library.component/name :as text)
 
 ; A library component a space can install.
