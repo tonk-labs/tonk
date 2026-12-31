@@ -521,21 +521,22 @@ async fn gone<E: Reader>(
 /// (`known` are all marks, and the rules in `leaving` go).
 ///
 /// What draws in a view, or concludes a concept, goes on doing so under its
-/// declaration. A concept that such a rule reads stays as it is.
+/// declaration. A concept that such a rule reads stays as it is. The report
+/// says of each concept and command that stays which rules keep it.
 async fn needed_still<E: Reader>(
     branch: &Branch,
     gone: &BTreeSet<Mark>,
     known: &BTreeSet<Mark>,
     leaving: &BTreeSet<String>,
     env: &E,
-) -> Result<BTreeSet<String>, ReadError> {
-    let mut needed = BTreeSet::new();
+) -> Result<(BTreeSet<String>, Vec<Entry>), ReadError> {
+    let (mut needed, mut told) = (BTreeSet::new(), Vec::new());
     let runs = |mark: &&Mark| mark.says == Says::Runs;
     if !gone
         .iter()
         .any(|mark| known.iter().filter(runs).any(|run| run.of == mark.of))
     {
-        return Ok(needed);
+        return Ok((needed, told));
     }
     let [derives, on, reads] = ["derives", "on", "reads"].map(|name| {
         let the = format!("dialog.rule/{name}");
@@ -563,23 +564,44 @@ async fn needed_still<E: Reader>(
         let names = known.iter().filter(|name| {
             mark.part().is_none() && name.of == mark.of && name.says == Says::Became
         });
+        let names: Vec<&str> = names.map(|name| name.said.as_str()).collect();
         let mut relations: BTreeSet<String> =
-            names.map(|name| format!("on:{}", name.said)).collect();
+            names.iter().map(|name| format!("on:{name}")).collect();
         let concluded = derives.iter().filter(|(rule, _)| made.contains(rule));
         relations.extend(concluded.map(|(_, relation)| relation.clone()));
-        let held = |by: &[(String, String)]| {
-            by.iter().any(|(rule, relation)| {
+        let held = |by: &[(String, String)]| -> BTreeSet<String> {
+            let by = by.iter().filter(|(rule, relation)| {
                 relations.contains(relation) && !own.contains(rule) && !leaving.contains(rule)
-            })
+            });
+            by.map(|(rule, _)| rule.clone()).collect()
         };
-        let read = held(&reads);
-        if read || held(&derives) {
-            let whole = read && mark.part().is_none();
+        let (read, concluded) = (held(&reads), held(&derives));
+        if !read.is_empty() || !concluded.is_empty() {
+            let whole = !read.is_empty() && mark.part().is_none();
+            if mark.part().is_none() {
+                let address = mark.of.to_string();
+                // A command is declared, and no rule concludes it.
+                let of = match made.iter().any(|this| this.starts_with("rule:")) {
+                    true => Origin::Concept(address),
+                    false => Origin::Command(address),
+                };
+                let concludes = |rule: &String| {
+                    let of = derives.iter().filter(|(by, _)| by == rule);
+                    let of = of.map(|(_, relation)| relation.replacen("on:", ":", 1));
+                    of.collect()
+                };
+                let by = read.union(&concluded);
+                let by = by.map(|rule| (rule.clone(), concludes(rule))).collect();
+                let called = names.iter().map(|name| format!(":{name}"));
+                let called = called.collect::<Vec<_>>().join(", ");
+                let became = Err(Kept::Needed { called, by });
+                told.push(Entry { of, became });
+            }
             let made = made.into_iter();
             needed.extend(made.filter(|this| whole || !this.starts_with("rule:")));
         }
     }
-    Ok(needed)
+    Ok((needed, told))
 }
 
 /// The mark of the text that an earlier run made of `of`.
@@ -1178,7 +1200,8 @@ async fn attempt<E: MigrateEnv + Reader>(
         said_by,
         env,
     );
-    let (mut transaction, gone) = Box::pin(rest).await?;
+    let (mut transaction, gone, needed) = Box::pin(rest).await?;
+    entries.extend(needed);
     said.retain(|mark| !gone.contains(mark));
     // What the space holds values of and nothing declares: a part of tonk's
     // library that came by no install, say, and that no install brings again.
@@ -1262,7 +1285,8 @@ fn routed(held: &Space, of: &Origin) -> bool {
 
 /// `transaction` without what else `outcomes` became by the run of a device that
 /// had not seen what a person changed, and without what it made of what they
-/// removed ([`gone`]), and the marks of both, which go with it.
+/// removed ([`gone`]), and the marks of both, which go with it, and what is to
+/// be told of what stays though it was removed ([`needed_still`]).
 /// The marks are those on `branch`, which holds `held`, and the ones that this
 /// run writes.
 ///
@@ -1276,7 +1300,7 @@ async fn superseded<E: MigrateEnv + Reader>(
     (outcomes, names): (&[&Outcome], &BTreeMap<String, String>),
     (held, marks, said): (&Space, &BTreeSet<Mark>, &BTreeSet<Mark>),
     env: &E,
-) -> Result<(Transaction<TransactionBatch>, BTreeSet<Mark>), MigrationError> {
+) -> Result<(Transaction<TransactionBatch>, BTreeSet<Mark>, Vec<Entry>), MigrationError> {
     let known: BTreeSet<Mark> = marks.union(said).cloned().collect();
     let outdated = outcomes.iter().flat_map(|of| outdated(of, names, &known));
     let mut outdated: Vec<&Mark> = outdated.collect();
@@ -1290,7 +1314,7 @@ async fn superseded<E: MigrateEnv + Reader>(
     });
     let leads: BTreeSet<String> = leads.collect();
     if outdated.is_empty() {
-        return Ok((transaction, BTreeSet::new()));
+        return Ok((transaction, BTreeSet::new(), Vec::new()));
     }
     let paths = facts(branch, route::DOMAIN, env).await;
     for Fact { the, of, is } in paths.map_err(MigrationError::Read)? {
@@ -1319,7 +1343,7 @@ async fn superseded<E: MigrateEnv + Reader>(
     let leaving: BTreeSet<String> = ran.iter().filter_map(|mark| mark.this()).collect();
     let leaving: BTreeSet<String> = leaving.difference(&stands).cloned().collect();
     let needed = needed_still(branch, &gone, &known, &leaving, env).await;
-    let needed = needed.map_err(MigrationError::Read)?;
+    let (needed, told) = needed.map_err(MigrationError::Read)?;
     for this in leaving.difference(&needed) {
         // One may have been uninstalled since.
         let text = format!("(uninstall {this})");
@@ -1342,7 +1366,7 @@ async fn superseded<E: MigrateEnv + Reader>(
     for mark in &marks {
         transaction = transaction.retract(mark.clone());
     }
-    Ok((transaction, marks))
+    Ok((transaction, marks, told))
 }
 
 /// The rules and the claims that staging a text installed, or found, each with

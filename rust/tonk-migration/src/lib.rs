@@ -320,6 +320,14 @@ pub enum Kept {
         /// What was kept.
         origin: Origin,
     },
+    /// It was removed on 0.5, on a device that had not sent that, and a rule
+    /// that somebody wrote on 0.6 since rests on it. It stays as 0.6 has it.
+    Needed {
+        /// What it is called: `:xyz.late.plant/gone`.
+        called: String,
+        /// Each rule that keeps it, by its address, with what it concludes.
+        by: BTreeMap<String, Vec<String>>,
+    },
     /// Its text is no text of 0.6 beside what else the space holds.
     Refused {
         /// What the check says.
@@ -361,6 +369,17 @@ impl fmt::Display for Kept {
                 )
             }
             Kept::Needs { origin } => write!(f, "it needs {origin}, which is kept as it was"),
+            Kept::Needed { called, by } => {
+                write!(f, "{called} was removed, and stays for what needs it: ")?;
+                for (at, (rule, concludes)) in by.iter().enumerate() {
+                    let and = if at > 0 { ", " } else { "" };
+                    write!(f, "{and}{rule}")?;
+                    if !concludes.is_empty() {
+                        write!(f, " of {}", concludes.join(" and "))?;
+                    }
+                }
+                Ok(())
+            }
             Kept::Refused { said } => write!(f, "refused: {said}"),
         }
     }
