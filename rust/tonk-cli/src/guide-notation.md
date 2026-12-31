@@ -223,6 +223,7 @@ task, sending the seed again preserves that choice.
   (?item :task/done ?done)
   (?done boolean-not ?next)
   (assert (?item :task/done ?next)))
+(concept :task/row :the demo.task.title.view/ui :as {:html any})
 (view/html (?item :task/row
             [:li [:input {:type "checkbox" :checked ?done
                           :onchange (:task/toggle! {:item ?item})}]
@@ -231,4 +232,4 @@ task, sending the seed again preserves that choice.
 (select (?item :task/row ?row))
 ```
 
-The markup is in the answer's `:html` member. Each handler has the item for its own row. Reading the row does not invoke the command. See `tonk help views` for lists and nested views and `tonk help routes` for choosing which view to show.
+The view is stored as `demo.task.title.view/ui`, so a page that shows a `demo.task/title` draws it: open `/task/title` in the space. The markup is in the answer's `:html` member. Each handler has the item for its own row. Reading the row does not invoke the command. See `tonk help views` for lists and nested views and `tonk help routes` for choosing which view to show.

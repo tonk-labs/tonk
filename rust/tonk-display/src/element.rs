@@ -1260,7 +1260,9 @@ mod tests {
         draw(&display, listed).await;
         assert_eq!(state_of(&display), "default-view");
         let notice = display.query_selector("wa-callout").unwrap().unwrap();
-        let said = "No `directory` view for app.todo/item; showing the default.";
+        let said = "No `directory` view for app.todo/item; showing the default. \
+             To give it one, write a `view/html` of `:todo-item-view/directory` after \
+             `(concept :todo-item-view/directory :the app.todo.item.view/directory :as {:html any})`.";
         assert_eq!(notice.text_content().as_deref(), Some(said));
         assert_eq!(shown(&display), "<p>all</p>");
 
@@ -1356,7 +1358,9 @@ mod tests {
         let facts = json!({ "text": milk, "lacks": [] });
         draw(&display, json!({ "absent": "view", "facts": facts })).await;
         assert_eq!(state_of(&display), "default-view");
-        let notice = "No `ui` view for app.todo/item; showing the default.";
+        let notice = "No `ui` view for app.todo/item; showing the default. \
+             To give it one, write a `view/html` of `:todo-item-view/ui` after \
+             `(concept :todo-item-view/ui :the app.todo.item.view/ui :as {:html any})`.";
         assert_eq!(said(), (notice.to_owned(), Some((milk.to_owned(), None))));
 
         let undrawn = |text: &str, whys: &[(u32, &str)]| {

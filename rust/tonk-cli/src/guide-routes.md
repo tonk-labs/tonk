@@ -18,6 +18,7 @@ session. Keep the route on the branch. Read the site in `:session`.
 (assert (id:route/notes :route/path "/notes" :route/concept :demo.notes/index))
 (concept :note/title :the demo.note/title :as text)
 (assert (id:notes/first :note/title "First note"))
+(concept :index-view/ui :the demo.notes.index.view/ui :as {:html any})
 (view/html (?site :index-view/ui
             [:main [:h1 "Notes"] [:ul ... (distinct [:li [:a {:href ["/notes/" ?note]} ?title]])]])
   (?site :notes/index {:repo ?repo :branch ?branch})
@@ -27,7 +28,9 @@ session. Keep the route on the branch. Read the site in `:session`.
 The route stores the full model name as an entity. The rule identifies a
 site by its repository and branch. The view reads titles from memory and
 puts the note's identity in the link. The route and view are separate
-definitions. Check that the host exposes the view for that model.
+definitions. The page finds the view by its attribute,
+`demo.notes.index.view/ui` for the model `demo.notes/index`. `tonk help
+views` says how that name is made.
 
 ## A note page
 
@@ -40,6 +43,7 @@ definitions. Check that the host exposes the view for that model.
   (?site :site/entity ?note :in :session))
 (assert (id:route/note :route/path "/notes/{*entity}" :route/concept :demo.notes/detail))
 (concept :note/title :the demo.note/title :as text)
+(concept :detail-view/ui :the demo.notes.detail.view/ui :as {:html any})
 (view/html (?site :detail-view/ui [:article [:h1 ?title] [:a {:href "/notes"} "All notes"]])
   (?site :notes/detail {:note ?note})
   (?note :note/title ?title))

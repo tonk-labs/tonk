@@ -1007,4 +1007,145 @@ mod tests {
         let answer = host.post(&at, event.to_string(), Some("page")).await;
         assert_eq!(answer.status(), StatusCode::NOT_FOUND, "it is let in");
     }
+
+    /// The guides that show how a view is written.
+    const GUIDES: [(&str, &str); 9] = [
+        (
+            "views",
+            include_str!("../../../tonk-cli/src/guide-views.md"),
+        ),
+        (
+            "routes",
+            include_str!("../../../tonk-cli/src/guide-routes.md"),
+        ),
+        (
+            "events",
+            include_str!("../../../tonk-cli/src/guide-events.md"),
+        ),
+        (
+            "notation",
+            include_str!("../../../tonk-cli/src/guide-notation.md"),
+        ),
+        (
+            "tutorial",
+            include_str!("../../../tonk-cli/src/guide-tutorial.md"),
+        ),
+        (
+            "tonk-code",
+            include_str!("../../../tonk-cli/src/guide-element-tonk-code.md"),
+        ),
+        (
+            "tonk-display",
+            include_str!("../../../tonk-cli/src/guide-element-tonk-display.md"),
+        ),
+        (
+            "tonk-prose",
+            include_str!("../../../tonk-cli/src/guide-element-tonk-prose.md"),
+        ),
+        (
+            "tonk-table",
+            include_str!("../../../tonk-cli/src/guide-element-tonk-table.md"),
+        ),
+    ];
+
+    /// The examples of a guide that write a view, those that show a mistake
+    /// left out.
+    fn views(guide: &str) -> Vec<&str> {
+        let blocks = guide.split("```clj\n").skip(1);
+        let blocks = blocks.map(|block| block.split("```").next().expect("a block"));
+        blocks
+            .filter(|block| block.contains("(view/html ("))
+            .collect()
+    }
+
+    impl Host {
+        /// The first thing a page is told that shows `model`, by its view
+        /// `view`, of `entity`.
+        async fn page(&self, model: &str, view: &str, entity: Option<&str>) -> Value {
+            let ask = json!({
+                "model": model, "view": view, "entity": entity, "why": true, "wire": VERSION,
+            });
+            let at = format!("{}/view", self.at);
+            let answer = self.post(&at, ask.to_string(), Some("page")).await;
+            assert_eq!(answer.status(), StatusCode::OK);
+            let (body, held) = (answer.into_body(), Vec::new());
+            Page { body, held }.drawn().await
+        }
+
+        /// What a tab shows that opens `path`: the model of the route it
+        /// matches, of the tab's site.
+        async fn open(&self, path: &str) -> Value {
+            let at = format!("{}/site", self.at);
+            let answer = self
+                .post(&at, json!({ "path": path }).to_string(), Some("page"))
+                .await;
+            assert_eq!(answer.status(), StatusCode::OK);
+            let site = json(answer).await["site"].as_str().unwrap().to_owned();
+            self.write("(concept :tab/shows :the xyz.tonk.site/concept :as entity)")
+                .await;
+            let asked = format!("(select ({site} :tab/shows ?model :in :session))");
+            let row = self.rows(&asked).await.pop().expect("a route matches");
+            let model = row.split(" :tab/shows :").nth(1).expect("a model");
+            let model = model.split([' ', ')']).next().unwrap();
+            self.page(model, "ui", Some(&site)).await
+        }
+    }
+
+    /// Whoever types an example that writes a view sees it on a page: each of
+    /// them is stored where a page looks for the view of a concept (#2689).
+    #[dialog_common::test]
+    async fn it_finds_every_view_the_guides_show() {
+        let mut shown = 0;
+        for (topic, guide) in GUIDES {
+            for example in views(guide) {
+                let host = Host::holding(example).await;
+                for view in example.split("(view/html (").skip(1) {
+                    shown += 1;
+                    let name = view.split_whitespace().nth(1).expect("a relation");
+                    let declared = format!("(concept {name} :the ");
+                    let the = example.split(&declared).nth(1);
+                    let the = the.unwrap_or_else(|| panic!("{topic}: nothing declares {name}"));
+                    let the = the.split_whitespace().next().unwrap();
+                    let (model, facet) = the
+                        .split_once(".view/")
+                        .unwrap_or_else(|| panic!("{topic}: no page looks for {name} under {the}"));
+                    let (domain, last) = model.rsplit_once('.').expect("a domain");
+                    let model = format!("{domain}/{last}");
+                    let entity = (facet != "directory").then_some("some:thing");
+                    let told = host.page(&model, facet, entity).await;
+                    assert!(told.get("absent").is_none(), "{topic} {name}: {told}");
+                    assert!(told.get("refused").is_none(), "{topic} {name}: {told}");
+                }
+            }
+        }
+        assert!(shown > 15, "only {shown} views were found in the guides");
+    }
+
+    /// The examples of the guides, typed as they are written, are drawn at the
+    /// addresses the guides give.
+    #[dialog_common::test]
+    async fn it_draws_the_guides_examples_at_their_address() {
+        let guide = |topic: &str| views(GUIDES.iter().find(|of| of.0 == topic).unwrap().1);
+        let routes = guide("routes");
+        let host = Host::holding(routes[0]).await;
+        host.write(routes[1]).await;
+        let index = host.open("/notes").await.to_string();
+        assert!(index.contains("First note"), "{index}");
+        let link = index.split(r#"["href",""#).nth(1).expect("a link");
+        let note = host.open(link.split('"').next().unwrap()).await;
+        let note = note.to_string();
+        assert!(note.contains("First note"), "{note}");
+        assert!(note.contains("All notes"), "{note}");
+
+        let host = Host::holding(guide("views")[0]).await;
+        host.write(r#"(assert (task:one :task/title "Milk"))"#)
+            .await;
+        let line = host.page("demo.task/title", "ui", Some("task:one")).await;
+        assert!(line.to_string().contains("Milk"), "{line}");
+
+        let host = Host::holding(guide("events")[0]).await;
+        let button = host.page("demo.counter/count", "ui", Some("counter:desk"));
+        let button = button.await.to_string();
+        assert!(button.contains("\"button\""), "{button}");
+    }
 }

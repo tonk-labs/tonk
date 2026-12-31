@@ -35,13 +35,14 @@ The last line sends a command. Its rule reads the old count, adds one and writes
   (?this :counter/count ?old)
   ({:of ?old :with 1} math-sum ?next)
   (assert (?this :counter/count ?next)))
+(concept :counter/button :the demo.counter.count.view/ui :as {:html any})
 (view/html (?this :counter/button
             [:button {:onclick (:counter/increment! {:subject ?this})} ?count])
   (?this :counter/count ?count))
 (select (counter:desk :counter/button ?button))
 ```
 
-The answer contains markup in `:html`. The handler carries the identity of the counter whose value you see. Reading the view leaves the count alone. In a host displaying the view, click once and check the stored value.
+The answer contains markup in `:html`. The handler carries the identity of the counter whose value you see. Reading the view leaves the count alone. The `concept` line before the view stores it as `demo.counter.count.view/ui`, which is where a page looks for the view of a `demo.counter/count`. Open `/counter:desk@counter/count` in the space, click once and check the stored value.
 
 ```clj
 (concept :counter/count :the demo.counter/count :as integer)

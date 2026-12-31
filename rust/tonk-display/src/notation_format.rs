@@ -277,6 +277,20 @@ pub fn missing_view(model: &str, facet: &str) -> String {
     format!("(view/html (?this {facet} _) (?this {model} _))")
 }
 
+/// The concept that gives a view the attribute a page looks for it under, as
+/// the view `facet` of `model`, and the short name it declares: `app.todo/item`
+/// with `ui` is `:todo-item-view/ui`, kept as `app.todo.item.view/ui`
+/// (`Ask::relations` in tonk-document). `None` where `model` is no attribute
+/// in full.
+pub fn view_concept(model: &str, facet: &str) -> Option<(String, String)> {
+    let model = model.trim_start_matches(':');
+    let (domain, name) = model.split_once('/')?;
+    let (_, last) = domain.rsplit_once('.')?;
+    let short = format!(":{last}-{name}-view/{facet}");
+    let concept = format!("(concept {short} :the {domain}.{name}.view/{facet} :as {{:html any}})");
+    Some((short, concept))
+}
+
 /// The name a concept goes by, as a relation: `:todo/card`. One known by its
 /// entity alone is written as that, and one with no name as `_`.
 fn named(concept: Option<&str>) -> String {
@@ -461,5 +475,17 @@ mod tests {
         assert_eq!(view, "(view/html (?this :todo/row _) (?this :todo/card _))");
         let forms = dialog_notation::parse(&format!("{concept}\n{view}"));
         assert_eq!(forms.unwrap().len(), 2);
+    }
+
+    #[dialog_common::test]
+    fn it_says_the_concept_a_page_finds_a_view_by() {
+        let concept = view_concept(":app.todo/item", "ui");
+        let line = "(concept :todo-item-view/ui :the app.todo.item.view/ui :as {:html any})";
+        let short = ":todo-item-view/ui".to_owned();
+        assert_eq!(concept, Some((short, line.to_owned())));
+        assert_eq!(dialog_notation::parse(line).unwrap().len(), 1);
+        for short in ["todo/item", "item", ""] {
+            assert_eq!(view_concept(short, "ui"), None, "{short} is no attribute");
+        }
     }
 }

@@ -11,7 +11,8 @@ The library's `prose-editor` receives the versioned document as its text child.
 ```clj
 (concept :prose/content :the io.gozala.prose/content :as text)
 (concept :prose/edit :the xyz.tonk.prose/edit :as {:subject entity :content text})
-(view/html (?doc :prose-view/ui
+(concept :prose/editor :the io.gozala.prose.content.view/editor :as {:html any})
+(view/html (?doc :prose/editor
             [:prose-editor {:placeholder "Write something…"
                             :onchange (:prose/edit! {:subject ?doc :content .detail.content})}
              ?content])

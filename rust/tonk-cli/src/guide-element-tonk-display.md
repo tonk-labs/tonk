@@ -9,8 +9,10 @@ display needs a branch context.
 ```clj
 (concept :book/author :the demo.book/author :as entity)
 (concept :author/name :the demo.author/name :as text)
+(concept :author/label :the demo.author.name.view/label :as {:html any})
 (view/html (?author :author/label [:span ?name])
   (?author :author/name ?name))
+(concept :book/byline :the demo.book.author.view/ui :as {:html any})
 (view/html (?book :book/byline [:p "By " ?label])
   (?book :book/author ?author)
   (?author :author/label {:html ?label}))
@@ -24,7 +26,8 @@ the label in the parent. To collect several labels use a spread as in
 
 ```clj
 (concept :site/concept :the xyz.tonk.site/concept :as entity)
-(view/html (?site :site-view/ui [:tonk-display {:entity ?site :model ?model}])
+(concept :site/shown :the xyz.tonk.site.concept.view/ui :as {:html any})
+(view/html (?site :site/shown [:tonk-display {:entity ?site :model ?model}])
   (?site :site/concept ?model :in :session))
 ```
 
@@ -37,7 +40,8 @@ The host must know the model and have an implementation of the element.
 (concept :site/repo :the xyz.tonk.site/repo :as text)
 (concept :site/branch :the xyz.tonk.site/branch :as text)
 (concept :site/replica :the xyz.tonk.site/replica :as entity)
-(view/html (?site :space-route-view/ui
+(concept :site/space :the xyz.tonk.site.replica.view/ui :as {:html any})
+(view/html (?site :site/space
             [:tonk-display {:with [?branch "@" ?repo] :entity ?replica :model :xyz.tonk/space}])
   (?site :site/repo ?repo :in :session)
   (?site :site/branch ?branch :in :session)

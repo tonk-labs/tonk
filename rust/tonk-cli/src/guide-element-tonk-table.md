@@ -10,6 +10,8 @@ The element's **text content** is the workbook. Bare CSV is the easy
 seed; formulas ride as `=…` cell text:
 
 ```clj
+(concept :sheet/name :the demo.sheet/name :as text)
+(concept :sheet/preview :the demo.sheet.name.view/ui :as {:html any})
 (view/html (app:sheet :sheet/preview [:tonk-table "Item,Qty,Total\nWidget,2,=B2*10"]))
 ```
 
@@ -33,6 +35,7 @@ the full table component for a live workbook.
 (concept :table/name :the xyz.tonk.table/name :as text)
 (concept :table/create-sheet :the xyz.tonk.table/create-sheet
   :as {:table entity :name text :order text :time natural})
+(concept :table/grid :the xyz.tonk.table.name.view/ui :as {:html any})
 (view/html (?table :table/grid
             [:tonk-table {:subject ?table
                           :oncreatesheet (:table/create-sheet! {:table ?table
