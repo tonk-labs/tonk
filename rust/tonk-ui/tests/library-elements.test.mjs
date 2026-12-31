@@ -28,6 +28,15 @@ test('every event the pages wait for is one that something sends', () => {
   assert.deepEqual(unsent, []);
 });
 
+// A command of another name is refused, and the control looks as if it waits.
+test('every command a script names is one the library has', () => {
+  const library = ['core.clj', 'profile.clj', 'notebook.clj', 'table.clj', 'version-control.clj', 'tree-inspector.clj']
+    .map(read).join('\n');
+  const named = methods.flatMap(({ source }) => [...source.matchAll(/'(:[a-z.-]+\/[a-z-]+)'/g)].map(([, name]) => name));
+  assert.ok(named.includes(':tonk/new-agent-invite'), 'the names are found');
+  assert.deepEqual([...new Set(named)].filter((name) => !library.includes(`(concept ${name} :the `)), []);
+});
+
 // The element runtime refuses a method whose camelCased name an HTMLElement
 // already has, so a call to it reaches the DOM's own member instead: a
 // `remove` method left `self.remove(...)` detaching the element. Node has no

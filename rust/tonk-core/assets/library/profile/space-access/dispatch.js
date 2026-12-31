@@ -5,7 +5,7 @@ async (self, session, verb) => {
   let busy = false;
   if (session !== self._session) return;
   const command = { publish: ':space/publish', unpublish: ':space/unpublish',
-    'enable-sync': ':tonk/enable-sync', 'agent-handoff': ':space/new-agent-invite' }[verb];
+    'enable-sync': ':tonk/enable-sync', 'agent-handoff': ':tonk/new-agent-invite' }[verb];
   await window.tonk.invoke(command, { space: session.subject, time: Date.now() }, tool ? { this: run, follow: true } : {});
   const deadline = Date.now() + 60000;
   while (session === self._session && Date.now() < deadline) {
