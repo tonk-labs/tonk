@@ -3701,6 +3701,8 @@ pub mod tests {
                 .expect("acquire")
                 .handle()
                 .clone();
+            let disowned = tonk_migration::helpers::disown(&handle, &guard.operator).await;
+            disowned.expect("nothing says that it is of this release");
             handle
                 .rekey_storage(0)
                 .perform(&guard.operator)
