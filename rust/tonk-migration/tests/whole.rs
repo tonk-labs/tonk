@@ -3184,6 +3184,97 @@ async fn it_moves_a_shared_space_on_one_device_alone() -> Result<()> {
     Ok(())
 }
 
+/// Two devices move a space at once, each with a definition that it has not sent
+/// and whose name comes to that of the other's. The one whose push is taken has
+/// the name, whichever of the two that is, and what is written with it on 0.6
+/// before the other one tries again reads what it did.
+#[tokio::test]
+async fn it_gives_a_name_to_the_device_whose_move_is_taken() -> Result<()> {
+    let [one, two] = ["space:one", "space:two"];
+    for first in [true, false] {
+        let garden = Garden::open().await?;
+        let session = &garden.session;
+        let shared = garden.branch("shared").await?;
+        let [a, b] = [garden.device("a").await?, garden.device("b").await?];
+        for device in [&a, &b] {
+            brings_from(&garden, "fields", device, &planted()).await?;
+        }
+        let head = a.revision().context("a head")?;
+        shared.reset(head).perform(session).await?;
+        let pull = async |device: &Branch| -> Result<()> {
+            let pull = device.pull(Download::QueriedRanges);
+            pull.perform(session).await?;
+            device.refresh(session).await?;
+            Ok(())
+        };
+        for device in [&a, &b] {
+            device.set_upstream(&shared).perform(session).await?;
+            pull(device).await?;
+        }
+        brings_from(&garden, "of-a", &a, &defined(one, "id:petName", STRAY)).await?;
+        brings_from(&garden, "of-b", &b, &defined(two, "id:pet-name", POT)).await?;
+
+        let analyzer = fresh()?;
+        let libraries = libraries(LIBRARY);
+        let install = Install {
+            libraries: &libraries,
+            withdraw: &[],
+            record: &|_, _| Vec::new(),
+        };
+        let moves = async |device: &Branch| {
+            Box::pin(migrate_and_push(device, &install, &analyzer, session)).await
+        };
+        let (wins, other, row, theirs) = match first {
+            true => (&a, &b, "plant:1", "pot:1"),
+            false => (&b, &a, "pot:1", "plant:1"),
+        };
+        moves(wins).await?.context("a report")?;
+        let refused = moves(other).await;
+        let is_refused = matches!(
+            refused,
+            Err(MigrationError::Sync(SyncError::Push(
+                PushError::NonFastForward { .. }
+            )))
+        );
+        assert!(is_refused, "{refused:?}");
+        other.refresh(session).await?;
+        wins.refresh(session).await?;
+        garden.says(wins, SEES).await?;
+        wins.push().perform(session).await?;
+
+        pull(other).await?;
+        moves(other).await?.context("a report")?;
+        pull(wins).await?;
+        let (has, longer) = match first {
+            true => (one, two),
+            false => (two, one),
+        };
+        let later = garden.became(wins, longer).await?;
+        assert!(later.starts_with("xyz.my.late/pet-name-"), "{later}");
+        let later = later.trim_start_matches("xyz.my.");
+        for device in [&a, &b, &shared] {
+            device.refresh(session).await?;
+            assert_eq!(standing(device, session).await?, Standing::Current);
+            assert_eq!(garden.became(device, has).await?, "xyz.my.late/pet-name");
+            assert_eq!(
+                garden.became(device, longer).await?,
+                format!("xyz.my.{later}")
+            );
+            let seen = garden.says(device, "(select (?z :my/seen ?r))").await?;
+            assert_eq!(seen, [format!("({row} :my/seen \"yes\")")]);
+            for (name, row) in [("late/pet-name", row), (later, theirs)] {
+                let read = format!("(select (?z :{name} ?r))");
+                let read = garden.says(device, &read).await?;
+                assert!(read.len() == 1 && read[0].contains(row), "{name}: {read:?}");
+            }
+        }
+        let tree = |device: &Branch| device.revision().map(|head| head.tree);
+        assert_eq!(tree(&a), tree(&b));
+        assert_eq!(tree(&a), tree(&shared));
+    }
+    Ok(())
+}
+
 /// A space that was converted is asked once on a device. After that an
 /// opening and a pull of a plain edit read no definition, in a round trip at
 /// most for each level of the tree. That is one beside the head's root, but
