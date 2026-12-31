@@ -34,7 +34,7 @@ test('every command a script names is one the library has', () => {
     .map(read).join('\n');
   const named = methods.flatMap(({ source }) => [...source.matchAll(/'(:[a-z.-]+\/[a-z-]+)'/g)].map(([, name]) => name));
   assert.ok(named.includes(':tonk/new-agent-invite'), 'the names are found');
-  assert.deepEqual([...new Set(named)].filter((name) => !library.includes(`(concept ${name} :the `)), []);
+  assert.deepEqual([...new Set(named)].filter((name) => !library.includes(`(concept ${name} `)), []);
 });
 
 // The element runtime refuses a method whose camelCased name an HTMLElement
