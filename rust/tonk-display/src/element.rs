@@ -1408,6 +1408,34 @@ mod tests {
         assert!(watch.is_connected());
     }
 
+    /// An element that shows nothing of its own yet is a row all the same,
+    /// with the watch of its definition beside it or without.
+    #[dialog_common::test]
+    async fn it_is_not_empty_while_it_draws_an_element_with_nothing_in_it() {
+        let host = Host::new();
+        let display = host
+            .display(
+                "<tonk-display model='app.todo/item'>\
+                 <b slot='empty' hidden>none yet</b></tonk-display>",
+            )
+            .await;
+        let ops = [element(0, "p", json!([]), json!([])), place(0, None)];
+        draw(&display, begin("1", &ops)).await;
+        assert_eq!(state_of(&display), "ready");
+        let watch = host.document.create_element("tonk-element-watch").unwrap();
+        let root = display.query_selector(":scope > tonk-view").unwrap();
+        root.unwrap().append_child(&watch).unwrap();
+
+        let set = json!({ "Set": { "id": 0, "node": { "Element": {
+            "tag": "p", "namespace": "Html", "attributes": [["class", "wait"]], "events": [],
+        } } } });
+        draw(&display, json!({ "nonce": "1", "from": 3, "ops": [set] })).await;
+        assert!(display.query_selector("p.wait").unwrap().is_some());
+        assert_eq!(state_of(&display), "ready");
+        let slot = display.query_selector("b").unwrap().unwrap();
+        assert!(slot.has_attribute("hidden"));
+    }
+
     #[dialog_common::test]
     async fn it_says_what_is_missing_and_draws_once_it_comes() {
         let host = Host::new();
