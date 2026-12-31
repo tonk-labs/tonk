@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use base58::ToBase58 as _;
-use dialog_corpus::{Composite, Value as Stored};
+use dialog_corpus::{Composite, Relation, Value as Stored};
 use dialog_query::ConceptDescriptor;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -984,7 +984,8 @@ fn sum(name: &str) -> String {
 /// Whether `given`, the full name that an earlier run gave a definition, is one
 /// that a run gives it for `name`: `made`, or that in a domain above or below,
 /// where its fields were others then. `called` is what tells it from another.
-/// Anybody can write one, so no other is taken.
+/// Anybody can write one, so no other is taken, and none that is no relation or
+/// that the notation does not read.
 fn is_of(given: &str, name: &str, made: &str, called: &str) -> bool {
     let (Some((domain, own)), Some((now, _))) = (given.split_once('/'), made.split_once('/'))
     else {
@@ -994,6 +995,14 @@ fn is_of(given: &str, name: &str, made: &str, called: &str) -> bool {
         let rest = one.strip_prefix(other);
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
     };
+    let read = |part: &str| {
+        let spelled = |letter: char| letter.is_ascii_alphanumeric() || "-_".contains(letter);
+        part.starts_with(|first: char| first.is_ascii_alphabetic()) && part.chars().all(spelled)
+    };
+    let reads = within(now, domain) || domain.split('.').all(read);
+    if !reads || !domain.contains('.') || given.parse::<Relation>().is_err() {
+        return false;
+    }
     let name = plain(name);
     let mut words = name.split(['/', '.', ':']).filter(|word| !word.is_empty());
     let Some(rest) = words.next_back().and_then(|last| own.strip_prefix(last)) else {

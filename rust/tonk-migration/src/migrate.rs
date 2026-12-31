@@ -528,12 +528,14 @@ async fn gone<E: Reader>(
 /// declaration. A concept that such a rule reads stays as it is. One that
 /// is called otherwise now stays without its declaration, so that a new read of
 /// the name is refused: it would give the rows of the other one that had it too.
-/// Which of the two such a rule was written for is not told, so it reads both. The report
-/// says of each concept and command that stays which rules keep it.
+/// Which of the two such a rule was written for is not told, so it reads both. A
+/// drawing by the name before is drawn no more. The report says of each concept
+/// and command that stays which rules keep it, and of all that is called
+/// otherwise which were written with the name before.
 async fn needed_still<E: Reader>(
     branch: &Branch,
     gone: &BTreeSet<Mark>,
-    renamed: &BTreeMap<&Mark, &str>,
+    renamed: &BTreeMap<&Mark, String>,
     known: &BTreeSet<Mark>,
     leaving: &BTreeSet<String>,
     env: &E,
@@ -562,7 +564,7 @@ async fn needed_still<E: Reader>(
     let derives = pairs(derives);
     let reads = [pairs(on), pairs(reads)].concat();
     for mark in all {
-        let now = renamed.get(mark).copied();
+        let now = renamed.get(mark).map(String::as_str);
         let of = || known.iter().filter(runs).filter(|run| run.of == mark.of);
         let made = of().filter(|run| run.is_of(mark)).filter_map(Mark::this);
         let made: BTreeSet<String> = made.collect();
@@ -590,12 +592,14 @@ async fn needed_still<E: Reader>(
         let (read, concluded) = (held(&reads), held(&derives));
         if !read.is_empty() || !concluded.is_empty() {
             let whole = !read.is_empty() && mark.part().is_none();
-            if mark.part().is_none() {
+            if mark.part().is_none() || now.is_some() {
                 let address = mark.of.to_string();
                 // A command is declared, and no rule concludes it.
-                let of = match made.iter().any(|this| this.starts_with("rule:")) {
-                    true => Origin::Concept(address),
-                    false => Origin::Command(address),
+                let ruled = made.iter().any(|this| this.starts_with("rule:"));
+                let of = match (mark.part(), ruled) {
+                    (Some(facet), _) => Origin::View(address, facet.to_string()),
+                    (None, true) => Origin::Concept(address),
+                    (None, false) => Origin::Command(address),
                 };
                 let concludes = |rule: &String| {
                     let of = derives.iter().filter(|(by, _)| by == rule);
@@ -604,7 +608,11 @@ async fn needed_still<E: Reader>(
                 };
                 let by = read.union(&concluded);
                 let by = by.map(|rule| (rule.clone(), concludes(rule))).collect();
-                let called = names.iter().map(|name| format!(":{name}"));
+                let drawn = relations.iter().filter(|_| mark.part().is_some());
+                let drawn = drawn.filter_map(|on| on.strip_prefix("on:"));
+                let drawn = drawn.filter(|name| name.contains(".view/"));
+                let called = names.iter().copied().chain(drawn);
+                let called = called.map(|name| format!(":{name}"));
                 let called = called.collect::<Vec<_>>().join(", ");
                 let now = now.map(|now| format!(":{now}"));
                 let became = Err(Kept::Needed { called, now, by });
@@ -621,6 +629,11 @@ async fn needed_still<E: Reader>(
     Ok((needed, told))
 }
 
+/// The full name that the text of a view's facet declares.
+fn declares(text: &str) -> Option<&str> {
+    text.split_once(" :the ")?.1.split(' ').next()
+}
+
 /// Whether `outcome` has a name now, of `names` for a concept or a command, that
 /// no earlier run gave it, though one gave it another: two devices that moved
 /// apart gave one name to two definitions.
@@ -633,11 +646,7 @@ fn renames(outcome: &Outcome, names: &BTreeMap<String, String>, marks: &BTreeSet
             let name = names.get(address).map(|name| name.trim_start_matches(':'));
             (Says::Became, name.map(ToString::to_string))
         }
-        Origin::View(..) => {
-            let declared = converted.text.split_once(" :the ");
-            let name = declared.and_then(|(_, rest)| rest.split(' ').next());
-            (Says::Runs, name.and_then(drawing))
-        }
+        Origin::View(..) => (Says::Runs, declares(&converted.text).and_then(drawing)),
         _ => return false,
     };
     let (Some(of), Some(now)) = (Mark::on(&outcome.of, says, |part| part.into()), now) else {
@@ -1359,17 +1368,34 @@ async fn superseded<E: MigrateEnv + Reader>(
     let gone = gone.map_err(MigrationError::Read)?;
     // One whose name of 0.5 leads to another now is that one: an edit.
     let led: BTreeSet<&str> = held.names.values().map(String::as_str).collect();
+    let drawn = outcomes.iter().filter_map(|outcome| match &outcome.of {
+        Origin::View(address, facet) => {
+            let name = declares(&outcome.result.as_ref().ok()?.text)?;
+            Some(((address.as_str(), facet.as_str()), name))
+        }
+        _ => None,
+    });
+    let drawn: BTreeMap<(&str, &str), &str> = drawn.collect();
     let renamed = outdated.iter().filter_map(|mark| {
         let of = mark.of.as_str();
+        if let Some(facet) = mark.part() {
+            let name = drawn.get(&(of, facet)).filter(|_| led.contains(of))?;
+            let now = drawing(name)?;
+            let mut declared = known.iter().filter(|run| run.is_of(mark));
+            let other = declared.any(|run| {
+                let this = run.this();
+                this.is_some_and(|this| this.starts_with("concept:") && this != now)
+            });
+            return other.then(|| (*mark, name.to_string()));
+        }
         let name = names.get(of).filter(|_| led.contains(of))?;
         let name = name.trim_start_matches(':');
         let other = |was: &Mark| {
             (&was.of, was.says) == (&mark.of, Says::Became) && was.said.as_str() != name
         };
-        let concept = mark.part().is_none() && known.iter().any(other);
-        concept.then_some((*mark, name))
+        known.iter().any(other).then(|| (*mark, name.to_string()))
     });
-    let renamed: BTreeMap<&Mark, &str> = renamed.collect();
+    let renamed: BTreeMap<&Mark, String> = renamed.collect();
     outdated.extend(&gone);
     // Another route may lead there still.
     let leads = outcomes.iter().filter_map(|of| {

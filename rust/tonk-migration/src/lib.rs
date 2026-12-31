@@ -330,16 +330,15 @@ pub enum Kept {
         /// What was kept.
         origin: Origin,
     },
-    /// It was removed on 0.5, on a device that had not sent that, or it has
-    /// another name now, since two devices gave one name to two definitions
-    /// apart. A rule that somebody wrote on 0.6 since rests on it, so it stays
-    /// as 0.6 has it.
+    /// A rule that somebody wrote on 0.6 rests on it. It was removed on 0.5, on
+    /// a device that had not sent that, and stays as 0.6 has it for that rule. Or
+    /// it has another name now, and the rule was written with the one before.
     Needed {
         /// What it is called there: `:xyz.late.plant/gone`.
         called: String,
         /// What it is called now, where it was not removed.
         now: Option<String>,
-        /// Each rule that keeps it, by its address, with what it concludes.
+        /// Each such rule, by its address, with what it concludes.
         by: BTreeMap<String, Vec<String>>,
     },
     /// Its text is no text of 0.6 beside what else the space holds.
@@ -392,12 +391,13 @@ impl fmt::Display for Kept {
             Kept::Needs { origin } => write!(f, "it needs {origin}, which is kept as it was"),
             Kept::Needed { called, now, by } => {
                 match now {
-                    None => write!(f, "{called} was removed")?,
-                    Some(now) => {
-                        write!(f, "{called} is {now} now, for another was given that name")?
-                    }
+                    None => write!(f, "{called} was removed, and stays for what needs it: ")?,
+                    Some(now) => write!(
+                        f,
+                        "{called} is called {now} now, and this was written with the name \
+                         before: "
+                    )?,
                 }
-                write!(f, ", and stays for what needs it: ")?;
                 for (at, (rule, concludes)) in by.iter().enumerate() {
                     let and = if at > 0 { ", " } else { "" };
                     write!(f, "{and}{rule}")?;
