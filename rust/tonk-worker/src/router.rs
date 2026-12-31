@@ -223,6 +223,8 @@ mod trial;
 mod released;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod still_sent;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod untouched;
 
 mod command;

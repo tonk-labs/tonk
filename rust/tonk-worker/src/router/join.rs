@@ -586,6 +586,7 @@ pub(crate) async fn join_invite(tonk: &TonkState, url: &str) -> Result<JoinOutco
     let prepared = prepare_join(tonk, url).await?;
     let prepared_at = web_time::Instant::now();
     let outcome = perform_join(tonk, prepared).await?;
+    tonk.sync_queue.readmit(&outcome.key);
     log!(
         "join: prepared {}ms, performed {}ms",
         prepared_at.duration_since(started).as_millis(),
