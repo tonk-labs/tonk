@@ -6,7 +6,8 @@
 # they stand they are hundreds of requests, one after another, before a new
 # person sees anything. So the served `core.clj` and `profile.clj` hold all
 # their documents, and every served document holds what it includes. What was
-# put in is not served beside it.
+# put in is not served beside it. The style sheets of the views are one file,
+# `every-view.css`, for the same reason.
 #
 # The result is byte for byte what `tonk_library::include` makes of the same
 # documents, which the tool and the native worker do for themselves: a test in
@@ -47,6 +48,13 @@ join core.clj $SPACE
 join profile.clj $PROFILE
 # shellcheck disable=SC2086
 rm $PATHS $SPACE $PROFILE
+
+# The later sheet sets values over the one before it.
+VIEWS="gooey/in-browser/hub.css profile-views.css views.css"
+# shellcheck disable=SC2086
+cat $VIEWS > every-view.css
+# shellcheck disable=SC2086
+rm $VIEWS
 
 INCLUDED=$(mktemp)
 trap 'rm -f "$INCLUDED" "$WHOLE"' EXIT

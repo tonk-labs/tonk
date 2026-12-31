@@ -155,6 +155,18 @@ mod tests {
             std::fs::create_dir_all(file.parent().unwrap())?;
             std::fs::write(file, bytes)?;
         }
+        // The sheets of the views are served, and no library names them.
+        macro_rules! sheets {
+            ($($sheet:literal),*) => {
+                [$(($sheet, include_str!(concat!("../../tonk-core/assets/library/", $sheet)))),*]
+            };
+        }
+        let sheets = sheets!["gooey/in-browser/hub.css", "profile-views.css", "views.css"];
+        for (sheet, text) in sheets {
+            let file = served.join(sheet);
+            std::fs::create_dir_all(file.parent().unwrap())?;
+            std::fs::write(file, text)?;
+        }
         let script = include_str!("../../tonk-ui/scripts/whole-library.sh");
         let mut command = std::process::Command::new("sh");
         let ran = command
@@ -176,6 +188,11 @@ mod tests {
             let whole = include(&files.join("\n"), &root(), &Bundled).await;
             let written = std::fs::read_to_string(served.join(path))?;
             assert!(written == whole.unwrap().text, "{path}");
+        }
+        let joined = sheets.map(|(_, text)| text).concat();
+        assert!(std::fs::read_to_string(served.join("every-view.css"))? == joined);
+        for (sheet, _) in sheets {
+            assert!(!served.join(sheet).exists(), "{sheet} is served twice");
         }
         std::fs::remove_dir_all(served)?;
         Ok(())
