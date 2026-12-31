@@ -4367,7 +4367,10 @@ pub(crate) mod tests {
             .await?;
         enter_guest(&driver).await?;
         // The dialog opens itself on arrival; its field is usable once shown.
-        wait_for_displayed(&driver, "space-create[autoopen] input[name=name]")
+        // A key pressed while it still opens is refused, a click waits.
+        let name = "space-create[autoopen] input[name=name]";
+        click(&driver, name).await?;
+        element(&driver, name)
             .await?
             .send_keys("Not seeded")
             .await?;
@@ -4396,7 +4399,8 @@ pub(crate) mod tests {
             .goto(env.tonk_web.join(&format!("seed/{source}"))?.as_str())
             .await?;
         enter_guest(&driver).await?;
-        let name = wait_for_displayed(&driver, "space-create[autoopen] input[name=name]").await?;
+        click(&driver, name).await?;
+        let name = element(&driver, name).await?;
         wait_for_text_containing(
             &driver,
             "space-create[autoopen] .space-create-help",
@@ -5672,8 +5676,9 @@ pub(crate) mod tests {
     async fn await_url_containing(driver: &WebDriver, fragment: &str) -> Result<()> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
-            let url = driver.current_url().await?;
-            if url.as_str().contains(fragment) {
+            // A link names a space with its colons escaped, or as they are.
+            let url = driver.current_url().await?.as_str().replace("%3A", ":");
+            if url.contains(fragment) {
                 return Ok(());
             }
             if tokio::time::Instant::now() >= deadline {
@@ -7306,7 +7311,10 @@ pub(crate) mod tests {
             driver.find_all(By::Css(".hub-row")).await?.is_empty(),
             "an empty Hub roster must not render a space row"
         );
-        let second_stack = element(&driver, ".hub-rows").await?.text().await?;
+        let second_stack = element(&driver, "[data-spaces-sheet]")
+            .await?
+            .text()
+            .await?;
         assert!(
             !second_stack.contains("First Garden"),
             "the second account's Hub must omit the first account's space"
