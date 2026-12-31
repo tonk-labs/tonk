@@ -15,7 +15,8 @@
     self.text('[data-agent-host]', host);
     self.text('[data-agent-returning]', `The agent is connected. Taking you back to ${client}.`);
     const name = self.querySelector('[data-agent-name]');
-    if (name && !name.value) name.value = client;
+    const kept = self.agentKept();
+    if (name && !name.value) name.value = kept?.name || client;
     const loopback = host === 'localhost' || host === '[::1]' || /^127\./.test(host);
     const warning = self.querySelector('[data-agent-warning]');
     if (warning) {
@@ -26,6 +27,8 @@
     const next = self.querySelector('[data-agent-next]');
     if (next) next.disabled = false;
     self.agentSpaces(described?.spaces);
+    // Only with the agent they chose: the next step doesn't name it.
+    if (kept?.step === 'spaces' && self.agentChosen() === kept.agent) self.agentStep('spaces');
   }, (error) => {
     if (error.status === 404 || error.status === 410) {
       self.agentError('Nothing was granted. Start connecting again from your app.', 'this request expired');

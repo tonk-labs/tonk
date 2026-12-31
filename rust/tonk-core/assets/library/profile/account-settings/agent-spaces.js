@@ -17,7 +17,7 @@ async (self, listed, attempt = 0) => {
   const shareHelp = self.querySelector('[data-agent-share-help]');
   if (shareHelp) shareHelp.hidden = !rows.some(row => row.synced);
   rows.sort((a, b) => a.label.localeCompare(b.label));
-  const chosen = new Map([...list.querySelectorAll('[data-key]')].map((row) => [row.dataset.key, row.querySelector('input:checked')?.dataset.access]));
+  const chosen = new Map([...(self.agentKept()?.spaces ?? []), ...[...list.querySelectorAll('[data-key]')].map((row) => [row.dataset.key, row.querySelector('input:checked')?.dataset.access])]);
   list.replaceChildren();
   if (!rows.length) {
     const empty = document.createElement('li');

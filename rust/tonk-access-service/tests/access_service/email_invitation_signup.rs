@@ -109,8 +109,8 @@ impl Pending {
             )))
             .await?;
         ensure!(
-            claim.invocation.audience().as_str() == env.service_did,
-            "wrong service"
+            claim.invocation.audience() == claim.subject(),
+            "wrong audience"
         );
         ensure!(
             claim.command().0 == ["invitation", "claim"],
@@ -259,7 +259,6 @@ async fn leave_invitation(email: &str) -> Result<(Pending, Did, Did, Did)> {
 }
 
 async fn claim_request(
-    env: &AccessServiceAddress,
     pending: &Pending,
     signer: &Ed25519Signer,
     root: &Did,
@@ -267,7 +266,7 @@ async fn claim_request(
 ) -> Result<Vec<u8>> {
     let invocation = InvocationBuilder::new()
         .issuer(Signer::from(signer.clone()))
-        .audience(&env.service_did.parse::<Did>()?)
+        .audience(root)
         .subject(root)
         .command(vec!["invitation".into(), "claim".into()])
         .expiration(Timestamp::five_minutes_from_now())
@@ -295,7 +294,7 @@ async fn read_request(
 ) -> Result<reqwest::Response> {
     let invocation = InvocationBuilder::new()
         .issuer(Signer::from(holder.clone()))
-        .audience(&env.service_did.parse::<Did>()?)
+        .audience(chain.subject().unwrap())
         .subject(chain.subject().unwrap())
         .command(vec![
             "use".into(),
@@ -352,7 +351,7 @@ async fn signup_completes_an_offline_invitation_without_losing_bob(
     let mallory = Ed25519Signer::generate().await?;
     env.activate_customer(&mallory, "mallory@example.com")
         .await?;
-    let wrong = claim_request(&env, &pending, &mallory, &mallory.did(), None).await?;
+    let wrong = claim_request(&pending, &mallory, &mallory.did(), None).await?;
     refused(
         pending.complete(&env, &wrong, now()).await,
         "email is not confirmed (404)",
@@ -360,7 +359,7 @@ async fn signup_completes_an_offline_invitation_without_losing_bob(
     assert!(pending.completed.is_none());
     env.enroll_customer(&carol, email).await?;
     assert_eq!(lookup(&env, email).await?.0, 202);
-    let claim = claim_request(&env, &pending, &carol, &carol.did(), None).await?;
+    let claim = claim_request(&pending, &carol, &carol.did(), None).await?;
     refused(
         pending.complete(&env, &claim, now()).await,
         "email is not confirmed (202)",
@@ -371,7 +370,7 @@ async fn signup_completes_an_offline_invitation_without_losing_bob(
         pending.complete(&env, &wrong, now()).await,
         "confirmed email belongs to another account",
     );
-    let forged = claim_request(&env, &pending, &mallory, &carol.did(), None).await?;
+    let forged = claim_request(&pending, &mallory, &carol.did(), None).await?;
     assert!(pending.complete(&env, &forged, now()).await.is_err());
     let mut changed = pending.clone();
     changed.email = "mallory@example.com".into();
@@ -401,8 +400,7 @@ async fn signup_completes_an_offline_invitation_without_losing_bob(
             .try_build()
             .await?,
     );
-    let device_claim =
-        claim_request(&env, &pending, &device, &carol.did(), Some(&identity)).await?;
+    let device_claim = claim_request(&pending, &device, &carol.did(), Some(&identity)).await?;
     let delivery = pending.complete(&env, &device_claim, now()).await?;
     assert_eq!(delivery.validate(&carol.did(), &locator).await?, bob);
     assert_ne!(bob, alice);
@@ -419,7 +417,7 @@ async fn signup_completes_an_offline_invitation_without_losing_bob(
     assert!(substituted.validate(&carol.did(), &locator).await.is_err());
 
     let (mut other, _, _, _) = leave_invitation(email).await?;
-    let other_request = claim_request(&env, &other, &carol, &carol.did(), None).await?;
+    let other_request = claim_request(&other, &carol, &carol.did(), None).await?;
     refused(
         restored.complete(&env, &other_request, now()).await,
         "wrong invitation",

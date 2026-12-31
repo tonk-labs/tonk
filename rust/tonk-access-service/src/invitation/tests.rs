@@ -109,9 +109,22 @@ impl Fixture {
         operation: &str,
         args: Vec<(&str, String)>,
     ) -> Result<Value, InvitationError> {
+        self.request_to(actor, root, root, proof, operation, args)
+            .await
+    }
+    /// [`Self::request`] with an audience that need not be the subject.
+    async fn request_to(
+        &self,
+        actor: &Ed25519Signer,
+        root: &Did,
+        audience: &Did,
+        proof: Option<&DelegationChain>,
+        operation: &str,
+        args: Vec<(&str, String)>,
+    ) -> Result<Value, InvitationError> {
         let call = InvocationBuilder::new()
             .issuer(Signer::from(actor.clone()))
-            .audience(&self.service.did())
+            .audience(audience)
             .subject(root)
             .command(vec!["email-invitation".into(), operation.into()])
             .expiration(self.expiration())
@@ -209,6 +222,78 @@ async fn it_dates_invocations_from_the_fixture_clock() {
     f.prepare(&"e".repeat(64), "carol@example.com")
         .await
         .unwrap();
+}
+
+/// Tabs still running a release from before the audience had to be the
+/// subject address the service, and keep working.
+#[dialog_common::test]
+async fn it_serves_a_client_that_still_addresses_the_service() {
+    let f = Fixture::new().await;
+    f.enroll(&f.carol, "carol@example.com", true).await;
+    let service = f.service.did();
+    let id = "a1".repeat(32);
+    let prepared = f
+        .request_to(
+            &f.sender,
+            &f.sender.did(),
+            &service,
+            None,
+            "prepare",
+            vec![
+                ("invitation", id.clone()),
+                ("email", "carol@example.com".into()),
+                ("space", f.space.did().to_string()),
+            ],
+        )
+        .await
+        .unwrap();
+    let recipient = prepared["recipientRoot"].as_str().unwrap().parse().unwrap();
+    let original = f.original(&id, &recipient).await;
+    f.request_to(
+        &f.sender,
+        &f.sender.did(),
+        &service,
+        None,
+        "send",
+        vec![("invitation", id.clone()), ("original", original)],
+    )
+    .await
+    .unwrap();
+    f.request_to(
+        &f.carol,
+        &f.carol.did(),
+        &service,
+        None,
+        "claim",
+        vec![("invitation", id)],
+    )
+    .await
+    .unwrap();
+}
+
+#[dialog_common::test]
+async fn it_refuses_an_audience_that_is_neither_the_subject_nor_the_service() {
+    let f = Fixture::new().await;
+    let id = "a2".repeat(32);
+    for audience in [f.mallory.did(), f.space.did()] {
+        assert!(matches!(
+            f.request_to(
+                &f.sender,
+                &f.sender.did(),
+                &audience,
+                None,
+                "prepare",
+                vec![
+                    ("invitation", id.clone()),
+                    ("email", "carol@example.com".into()),
+                    ("space", f.space.did().to_string()),
+                ],
+            )
+            .await,
+            Err(InvitationError::Forbidden(Refusal::Audience))
+        ));
+    }
+    assert!(f.store.invitation(&id).await.unwrap().is_none());
 }
 
 #[dialog_common::test]
@@ -411,7 +496,7 @@ async fn lost_transport_acknowledgement_retries_the_same_delivery_once() {
         .await;
     let invocation = InvocationBuilder::new()
         .issuer(Signer::from(f.sender.clone()))
-        .audience(&f.service.did())
+        .audience(&f.sender.did())
         .subject(&f.sender.did())
         .command(vec!["email-invitation".into(), "send".into()])
         .expiration(f.expiration())

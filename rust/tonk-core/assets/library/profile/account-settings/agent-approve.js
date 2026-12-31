@@ -8,6 +8,7 @@
     .filter((space) => ['read', 'write', 'share'].includes(space.access));
   self.querySelector('[data-agent-cancelled]').hidden = true;
   self._agentAsked = request;
+  delete window.__tonkAgentAnswers;
   self._agentReusing = Boolean(agent);
   self._agentSpaces = spaces.length;
   self.agentStep('working');

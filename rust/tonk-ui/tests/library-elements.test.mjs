@@ -636,3 +636,51 @@ test('Members retries a delayed scoped join while idle and stops after it appear
   assert.equal(pulls, 1);
   assert.equal(timers.length, 0);
 });
+
+// While a request waits, the personal link row reads its status again every
+// 100 ms or so. A press that lands during such a read used to do nothing.
+test('a press during a personal link status read runs once the read is done', async () => {
+  const method = (name) => Function(`return (${methodSource('personal-link', name)})`)();
+  const data = { state: 'ready', scope: 'Write', pending: 1, issued: 0, generation: 1, url: 'https://tonk.example/join#x' };
+  let answer;
+  const reading = new Promise((resolve) => { answer = resolve; });
+  const api = async (path) => {
+    if (path === '/api/profiles') return { active: 'main' };
+    if (path.endsWith('/transact')) return null;
+    await reading;
+    return [{ fields: { answer: JSON.stringify(data) } }];
+  };
+  let press;
+  const button = (personal) => {
+    const element = { dataset: { personal }, click: () => press({ target: element }), focus() {} };
+    element.closest = () => element;
+    return element;
+  };
+  const state = { session: { api, account: 'did:key:account', subject: 'did:key:space' }, data };
+  const self = {
+    addEventListener: (_, handler) => { press = handler; },
+    refreshLink() {},
+    schedule() {},
+    paint() {},
+    notice() {},
+    querySelector: (selector) => {
+      const name = selector.match(/^\[data-personal="(\w+)"\]$/)?.[1];
+      return name ? button(name) : button('cancel');
+    },
+    querySelectorAll: () => [],
+    _state: state,
+  };
+  const before = globalThis.document;
+  globalThis.document = { hidden: false };
+  try {
+    method('connected')(self);
+    const read = method('update-link')(self, 'sync');
+    button('rotate').click();
+    assert.ok(!state.panel, 'the counts being read may change, so nothing is asked yet');
+    answer();
+    await read;
+    assert.equal(state.panel, 'rotate', 'the row asks to confirm the replacement');
+  } finally {
+    globalThis.document = before;
+  }
+});

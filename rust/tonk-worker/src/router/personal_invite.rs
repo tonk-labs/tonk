@@ -55,18 +55,11 @@ async fn run(env: &CommandEnv, command: &PersonalInvite) -> Result<Value> {
     let tonk = env.state().read().await.clone();
     let origin = email_invitation::origin(&tonk).await?;
     let endpoint = super::customer::ucan_endpoint(&origin)?;
-    let config: tonk_worker_api::DeploymentConfig =
-        serde_json::from_slice(&http::get(&origin.join(".well-known/tonk")?).await?.body)?;
-    let service = config
-        .service_did
-        .ok_or_else(|| anyhow::anyhow!("missing service"))?
-        .parse()?;
     let signer = tonk.profile.credential().signer().clone();
     let device = Device {
         account: &root.root_did,
         signer: &signer,
         identity: Some(&root.delegation),
-        service: &service,
     };
     let operation: Operation = serde_json::from_str(&command.request)?;
     let (slot, action) = match operation {

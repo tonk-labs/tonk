@@ -305,6 +305,8 @@
 (assert (tonk:element/account-settings :element/method {"agent-choices" "@include ./profile/account-settings/agent-choices.js"}))
 (assert (tonk:element/account-settings :element/method {"agent-pick" "@include ./profile/account-settings/agent-pick.js"}))
 (assert (tonk:element/account-settings :element/method {"agent-chosen" "@include ./profile/account-settings/agent-chosen.js"}))
+(assert (tonk:element/account-settings :element/method {"agent-keep" "@include ./profile/account-settings/agent-keep.js"}))
+(assert (tonk:element/account-settings :element/method {"agent-kept" "@include ./profile/account-settings/agent-kept.js"}))
 (assert (tonk:element/account-settings :element/method {"agent-next" "@include ./profile/account-settings/agent-next.js"}))
 (assert (tonk:element/account-settings :element/method {"agent-spaces" "@include ./profile/account-settings/agent-spaces.js"}))
 (assert (tonk:element/account-settings :element/method {"agent-count" "@include ./profile/account-settings/agent-count.js"}))

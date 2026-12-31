@@ -6,9 +6,11 @@ async (self, action) => {
   state.busy = true;
   clearTimeout(self._timer);
   // A pending admission may change the reviewed counts. Do not show
-  // a confirmation against a snapshot that is being replaced.
+  // a confirmation against a snapshot that is being replaced: a press
+  // meanwhile waits for the new one, since a disabled button would
+  // lose it.
+  state.next = null;
   if (background) {
-    for (const button of self.querySelectorAll('[data-personal]')) button.disabled = true;
     if (state.data.pending) self.notice('Confirming access…');
   } else {
     state.panel = '';
@@ -50,8 +52,8 @@ async (self, action) => {
   } finally {
     state.busy = false;
     if (self._state === state) {
-      for (const button of self.querySelectorAll('[data-personal]')) button.disabled = false;
       self.schedule();
+      if (state.next) self.querySelector(`[data-personal="${state.next}"]`)?.click();
     }
   }
 }

@@ -16,6 +16,7 @@
   else if (state === 'refused') {
     self._agentAsked = null;
     self.agentStep('spaces');
+    self.agentKeep();
     self.querySelector('[data-agent-cancelled]').hidden = false;
   }
   else if (state === 'failed') {

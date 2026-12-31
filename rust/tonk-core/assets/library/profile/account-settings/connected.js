@@ -85,6 +85,7 @@
       self.agentNext();
     } else if (hit('[data-agent-back]')) {
       self.agentStep('agent');
+      self.agentKeep();
     } else if (hit('[data-agent-close]')) {
       window.tonk?.navigate?.('/');
     }
@@ -96,10 +97,12 @@
   self.addEventListener('change', (event) => {
     if (event.target.matches?.('[data-agent-key]')) self.agentPick();
     if (event.target.matches?.('[data-agent-spaces] input')) self.agentCount();
+    if (event.target.closest?.('[data-agent-approval]')) self.agentKeep();
     if (event.target.matches?.('[data-settings-name]')) event.target.form?.requestSubmit();
   });
   // The name's error clears as it is typed.
   self.addEventListener('input', (event) => {
+    if (event.target.matches?.('[data-agent-name]')) self.agentKeep();
     if (!event.target.matches?.('[data-settings-name]')) return;
     event.target.removeAttribute('aria-invalid');
     const error = event.target.form?.querySelector('[data-profile-rename-error]');

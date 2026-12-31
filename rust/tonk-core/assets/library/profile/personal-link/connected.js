@@ -4,7 +4,8 @@
     self.addEventListener('click', async event => {
       const action = event.target.closest('[data-personal]')?.dataset.personal;
       const state = self._state;
-      if (!action || !state || state.busy) return;
+      if (!action || !state) return;
+      if (state.busy) { state.next = action; return; }
       if (action === 'copy') {
         try {
           await navigator.clipboard.writeText(state.data.url);
