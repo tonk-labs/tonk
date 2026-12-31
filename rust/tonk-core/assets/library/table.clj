@@ -19,54 +19,39 @@
 ; Attributes: a claim each, its relation and type, and the attribute it is
 ; kept as. One value an entity, its newest claim.
 
-; The workbook's display name.
-(concept :table/name :the xyz.tonk.table/name :as text)
+(concept :table/name @description "The workbook's display name." :the xyz.tonk.table/name :as text)
 
 ; A workbook. A cell that asks for this is shown each as its grid, where
 ; `:table/name` is a plain fact and shown as text.
-(concept :tonk/table :the xyz.tonk/table :as {:name text})
+(concept :tonk/table @description "A workbook." :the xyz.tonk/table :as {:name text})
 (rule (deduce (?table :tonk/table {:name ?name})) (?table :table/name ?name))
 
-; The workbook a sheet belongs to.
-(concept :sheet/table :the xyz.tonk.table.sheet/table :as entity)
+(concept :sheet/table @description "The workbook a sheet belongs to." :the xyz.tonk.table.sheet/table :as entity)
 
-; The sheet's display name.
-(concept :sheet/name :the xyz.tonk.table.sheet/name :as text)
+(concept :sheet/name @description "The sheet's display name." :the xyz.tonk.table.sheet/name :as text)
 
-; Lexicographic key ordering sheets in the tab strip.
-(concept :sheet/order :the xyz.tonk.table.sheet/order :as text)
+(concept :sheet/order @description "Lexicographic key ordering sheets in the tab strip." :the xyz.tonk.table.sheet/order :as text)
 
-; The sheet a cell belongs to.
-(concept :cell/sheet :the xyz.tonk.table.cell/sheet :as entity)
+(concept :cell/sheet @description "The sheet a cell belongs to." :the xyz.tonk.table.cell/sheet :as entity)
 
-; The cell's A1-style address ("B2").
-(concept :cell/at :the xyz.tonk.table.cell/at :as text)
+(concept :cell/at @description "The cell's A1-style address (\"B2\")." :the xyz.tonk.table.cell/at :as text)
 
-; The cell's raw user input, a formula ("=B2*C2") or a literal ("3.5",
-; "Widget"). Never the computed value: values are derived by the engine on
-; every replica.
-(concept :cell/content :the xyz.tonk.table.cell/content :as text)
+; Never the computed value: values are derived by the engine on every replica.
+(concept :cell/content @description "The cell's raw user input, a formula (\"=B2*C2\") or a literal (\"3.5\", \"Widget\")." :the xyz.tonk.table.cell/content :as text)
 
-; Optional style JSON (font/fill/format), absent when plain.
-(concept :cell/style :the xyz.tonk.table.cell/style :as text)
+(concept :cell/style @description "Optional style JSON (font/fill/format), absent when plain." :the xyz.tonk.table.cell/style :as text)
 
-; The sheet a sized column belongs to.
-(concept :column/sheet :the xyz.tonk.table.column/sheet :as entity)
+(concept :column/sheet @description "The sheet a sized column belongs to." :the xyz.tonk.table.column/sheet :as entity)
 
-; The column's letters ("B").
-(concept :column/at :the xyz.tonk.table.column/at :as text)
+(concept :column/at @description "The column's letters (\"B\")." :the xyz.tonk.table.column/at :as text)
 
-; The column's width in px, as decimal text.
-(concept :column/width :the xyz.tonk.table.column/width :as text)
+(concept :column/width @description "The column's width in px, as decimal text." :the xyz.tonk.table.column/width :as text)
 
-; The sheet a sized row belongs to.
-(concept :row/sheet :the xyz.tonk.table.row/sheet :as entity)
+(concept :row/sheet @description "The sheet a sized row belongs to." :the xyz.tonk.table.row/sheet :as entity)
 
-; The row's 1-based number, as text ("2").
-(concept :row/at :the xyz.tonk.table.row/at :as text)
+(concept :row/at @description "The row's 1-based number, as text (\"2\")." :the xyz.tonk.table.row/at :as text)
 
-; The row's height in px, as decimal text.
-(concept :row/height :the xyz.tonk.table.row/height :as text)
+(concept :row/height @description "The row's height in px, as decimal text." :the xyz.tonk.table.row/height :as text)
 
 ; Concepts: each a record of its fields. One field's own fact (a sheet's name, a
 ; cell's content, a column's width) is written and read through its claim above.
@@ -102,41 +87,37 @@
 
 ; Create a sheet in workbook `table`, named `name`, at tab-strip order
 ; `order` (computed by the element).
-(concept :table/create-sheet :the xyz.tonk.table/create-sheet
+(concept :table/create-sheet @description "Create a sheet in a workbook." :the xyz.tonk.table/create-sheet
   :as {:table entity :name text :order text :time natural})
 
-; Rename `sheet` to `name`.
-(concept :table/rename-sheet :the xyz.tonk.table/rename-sheet
+(concept :table/rename-sheet @description "Rename a sheet." :the xyz.tonk.table/rename-sheet
   :as {:sheet entity :name text})
 
 ; Set a previously-empty cell (mints its claim): its sheet, its A1-style
 ; address and its raw input.
-(concept :table/create-cell :the xyz.tonk.table/create-cell
+(concept :table/create-cell @description "Fill an empty cell of a sheet." :the xyz.tonk.table/create-cell
   :as {:sheet entity :at text :content text :time natural})
 
-; Replace `cell`'s raw input.
-(concept :table/edit-cell :the xyz.tonk.table/edit-cell
+(concept :table/edit-cell @description "Replace what a cell holds." :the xyz.tonk.table/edit-cell
   :as {:cell entity :content text})
 
 ; Empty `cell` (retracts it from the sheet).
-(concept :table/clear-cell :the xyz.tonk.table/clear-cell :as {:cell entity})
+(concept :table/clear-cell @description "Empty a cell." :the xyz.tonk.table/clear-cell :as {:cell entity})
 
 ; Size a previously-default column (mints its claim): its sheet, its
 ; letters and its width in px, as decimal text.
-(concept :table/create-column :the xyz.tonk.table/create-column
+(concept :table/create-column @description "Give a column a width." :the xyz.tonk.table/create-column
   :as {:sheet entity :at text :width text :time natural})
 
-; Change `column`'s width.
-(concept :table/resize-column :the xyz.tonk.table/resize-column
+(concept :table/resize-column @description "Change a column's width." :the xyz.tonk.table/resize-column
   :as {:column entity :width text})
 
 ; Size a previously-default row (mints its claim): its sheet, its number
 ; and its height in px, as decimal text.
-(concept :table/create-row :the xyz.tonk.table/create-row
+(concept :table/create-row @description "Give a row a height." :the xyz.tonk.table/create-row
   :as {:sheet entity :at text :height text :time natural})
 
-; Change `row`'s height.
-(concept :table/resize-row :the xyz.tonk.table/resize-row
+(concept :table/resize-row @description "Change a row's height." :the xyz.tonk.table/resize-row
   :as {:row entity :height text})
 
 ; Rules.
@@ -245,8 +226,7 @@
 ; dispatches each on the row it acts on. Only creating a sheet stays on
 ; the table, which it sends as `?t`.
 
-; One sheet's row.
-(concept :table/sheet-row :the xyz.tonk.table.view/sheet-row :as {:html any})
+(concept :table/sheet-row @description "One sheet's row." :the xyz.tonk.table.view/sheet-row :as {:html any})
 
 (view/html (?s :table/sheet-row ?row)
   (?s :sheet/table ?table :sheet/name ?name :sheet/order ?order)
@@ -269,8 +249,7 @@
                                                    :height .detail.rowHeight
                                                    :time .detail.time})}]))
 
-; One cell's row.
-(concept :table/cell-row :the xyz.tonk.table.view/cell-row :as {:html any})
+(concept :table/cell-row @description "One cell's row." :the xyz.tonk.table.view/cell-row :as {:html any})
 
 (view/html (?c :table/cell-row ?row)
   (?c :cell/sheet ?sheet :cell/at ?at :cell/content ?content)
@@ -284,8 +263,7 @@
                  :oneditcell (:table/edit-cell! {:cell ?c :content .detail.editContent})
                  :onclearcell (:table/clear-cell! {:cell ?c})}]))
 
-; One sized column's row.
-(concept :table/column-row :the xyz.tonk.table.view/column-row :as {:html any})
+(concept :table/column-row @description "One sized column's row." :the xyz.tonk.table.view/column-row :as {:html any})
 
 (view/html (?k :table/column-row ?row)
   (?k :column/sheet ?sheet :column/at ?at :column/width ?width)
@@ -296,8 +274,7 @@
                  :data-width ?width
                  :onresizecolumn (:table/resize-column! {:column ?k :width .detail.resizeWidth})}]))
 
-; One sized row's row.
-(concept :table/rowsize-row :the xyz.tonk.table.view/rowsize-row :as {:html any})
+(concept :table/rowsize-row @description "One sized row's row." :the xyz.tonk.table.view/rowsize-row :as {:html any})
 
 (view/html (?r :table/rowsize-row ?row)
   (?r :row/sheet ?sheet :row/at ?at :row/height ?height)

@@ -741,10 +741,13 @@ async fn it_gives_each_member_a_spoken_command_needs_a_role() {
         for command in &spoken {
             let relation = command.trim_start_matches("(:");
             let mut concepts = declared.values().flatten();
-            let claim = &concepts
+            let concept = concepts
                 .find(|concept| concept.claim.the == *relation)
-                .unwrap_or_else(|| panic!("{relation} is declared"))
-                .claim;
+                .unwrap_or_else(|| panic!("{relation} is declared"));
+            let claim = &concept.claim;
+            // What the editor says of it. The profile's are not written by hand.
+            let described = concept.description.is_some() || files == tonk_library::PROFILE;
+            assert!(described, "what {relation} is for");
             let Type::Record(members) = &claim.value else {
                 panic!("{relation} has members");
             };

@@ -1122,7 +1122,11 @@ pub(crate) mod tests {
                     continue;
                 }
                 for form in parse(text).unwrap_or_else(|error| panic!("{path}: {error}")) {
-                    if let Ok(claim) = Claim::read(&form) {
+                    let bare = match &form {
+                        Syntax::Said(form, _) => &**form,
+                        form => form,
+                    };
+                    if let Ok(claim) = Claim::read(bare) {
                         library.declares.push((path.to_string(), claim));
                     }
                     library.walk(&form, path, false);

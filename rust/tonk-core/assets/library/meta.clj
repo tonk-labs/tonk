@@ -7,36 +7,30 @@
 
 ; A serialized `SiteAddress` a peer is reachable at. Zero or more, on the entity
 ; that `:held/profile` names.
-(concept :peer/address :the tonk.dialog.peer/address :as bytes)
+(concept :peer/address @description "A serialized `SiteAddress` a peer is reachable at." :the tonk.dialog.peer/address :as bytes)
 
-; The repository this replica is a view of.
-(concept :held/subject :the xyz.tonk.replica/subject :as entity)
+(concept :held/subject @description "The repository this replica is a view of." :the xyz.tonk.replica/subject :as entity)
 
-; The peer holding it.
-(concept :held/profile :the xyz.tonk.replica/profile :as entity)
+(concept :held/profile @description "The peer holding it." :the xyz.tonk.replica/profile :as entity)
 
-; A peer's copy of a repository, derived from its profile and subject.
-(concept :meta/replica :the xyz.tonk.meta/replica :as {:subject entity :profile entity})
+(concept :meta/replica @description "A peer's copy of a repository, derived from its profile and subject." :the xyz.tonk.meta/replica :as {:subject entity :profile entity})
 (rule (deduce (?this :meta/replica {:subject ?subject :profile ?profile}))
   (?this :held/subject ?subject)
   (?this :held/profile ?profile))
 
-; The branch's name on this replica.
-(concept :track/name :the xyz.tonk.branch/name :as text)
+(concept :track/name @description "The branch's name on this replica." :the xyz.tonk.branch/name :as text)
 
-; The replica this branch lives on.
-(concept :track/replica :the xyz.tonk.branch/replica :as entity)
+(concept :track/replica @description "The replica this branch lives on." :the xyz.tonk.branch/replica :as entity)
 
 ; A branch of a repository on this device, derived from its replica and name.
 ; Its revision is dialog's own fact, in the session.
-(concept :meta/branch :the xyz.tonk.meta/branch :as {:name text :replica entity :revision entity})
+(concept :meta/branch @description "A branch of a repository on this device, derived from its replica and name." :the xyz.tonk.meta/branch :as {:name text :replica entity :revision entity})
 (rule (deduce (?this :meta/branch {:name ?name :replica ?replica :revision ?revision}))
   (?this :track/name ?name)
   (?this :track/replica ?replica)
   (?this :branch/revision ?revision :in :session))
 
-; The branch a local branch follows.
-(concept :branch/upstream :the tonk.dialog.branch/upstream :as entity)
+(concept :branch/upstream @description "The branch a local branch follows." :the tonk.dialog.branch/upstream :as entity)
 
-; The branch a replica is on. One value: a second replaces the first.
-(concept :replica/active-branch :the tonk.dialog.replica/active-branch :as entity)
+; One value: a second replaces the first.
+(concept :replica/active-branch @description "The branch a replica is on." :the tonk.dialog.replica/active-branch :as entity)
