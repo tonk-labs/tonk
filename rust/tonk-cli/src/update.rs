@@ -248,7 +248,19 @@ fn check_permitted() -> bool {
     if crate::invocation::var_os(NO_CHECK_ENV).is_some() {
         return false;
     }
-    true
+    let installed = running_binary().is_ok_and(|binary| {
+        receipt::load().is_some_and(|receipt| receipt.install_dir == target_dir(&binary))
+    });
+    follows_releases(env!("CARGO_PKG_VERSION"), installed)
+}
+
+/// Whether a copy at `version` is one that releases are newer than: a
+/// released version, or a prerelease that a receipt says was `installed`.
+///
+/// Any other prerelease was built from a branch. The latest release can be
+/// older than it, and may not read what it wrote.
+fn follows_releases(version: &str, installed: bool) -> bool {
+    installed || semver::Version::parse(version).is_ok_and(|version| version.pre.is_empty())
 }
 
 /// Resolve the release channel for the running copy, failing safely
@@ -373,6 +385,13 @@ mod tests {
     fn it_treats_a_prerelease_as_older_than_its_release() {
         assert!(is_newer("0.4.1-rc.1", "0.4.1"));
         assert!(!is_newer("0.4.1", "0.4.1-rc.1"));
+    }
+
+    #[dialog_common::test]
+    fn it_offers_no_release_to_a_copy_built_from_a_branch() {
+        assert!(!follows_releases("0.6.16-rc.1", false));
+        assert!(follows_releases("0.6.16-rc.1", true));
+        assert!(follows_releases("0.9.5", false));
     }
 
     #[dialog_common::test]
