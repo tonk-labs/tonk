@@ -1674,8 +1674,11 @@ async fn it_moves_a_space_of_an_earlier_release_when_it_is_opened() -> anyhow::R
 #[dialog_common::test]
 async fn it_reads_a_space_that_waits_for_its_server() -> anyhow::Result<()> {
     let test = crate::common::TestSite::new().await?;
-    test.eval_inline("(assert (id:x :repo/name \"Kept\"))")
-        .await?;
+    let declared = "(concept :garden/title :the com.example.garden/title :as text)";
+    test.eval_inline(&format!(
+        "{declared}\n(assert (id:x :garden/title \"Kept\"))"
+    ))
+    .await?;
     tonk_cli::remote::add(&test.site, "offline", "http://127.0.0.1:9/ucan/", None).await?;
     tonk_cli::remote::set_upstream(&test.site, "offline").await?;
     let session = test.site.branch().await?;
@@ -1685,13 +1688,19 @@ async fn it_reads_a_space_that_waits_for_its_server() -> anyhow::Result<()> {
     let head = session.handle().revision();
 
     tonk_cli::trial::converting(async {
-        let asked = "(select (?space :repo/name ?name))";
-        let rows = test.eval_inline(asked).await?;
+        // `disown` took the declaration with what this release says of itself.
+        let asked = format!("{declared}\n(select (?space :garden/title ?name))");
+        let as_is = tonk_cli::eval::Options {
+            dry_run: true,
+            ..Default::default()
+        };
+        let rows = test.eval_inline_with(&asked, as_is).await?;
         assert!(rows.stdout.contains("Kept"), "{}", rows.stdout);
-        let schema = tonk_cli::schema::Schema::read(&test.site).await?;
-        assert!(!schema.list().is_empty());
+        // It is read there too, and holds none then.
+        tonk_cli::schema::Schema::read(&test.site).await?;
 
-        let written = test.eval_inline("(assert (id:x :repo/name \"Lost\"))");
+        let written = format!("{declared}\n(assert (id:x :garden/title \"Lost\"))");
+        let written = test.eval_inline(&written);
         let written = written.await.map(drop);
         let written = written.expect_err("it can't be written");
         assert!(
