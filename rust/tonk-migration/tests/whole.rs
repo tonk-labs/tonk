@@ -25,8 +25,9 @@ use dialog_varsig::Principal as _;
 use futures_util::{FutureExt as _, TryStreamExt as _};
 use tempfile::TempDir;
 use tonk_migration::{
-    Changed, Entry, Install, Kept, Library, MigrationError, Note, Origin, Report, Standing, beside,
-    changed, is_document, migrate, migrate_and_push, needed, standing, yielding,
+    Changed, Entry, Install, Kept, Library, MigrationError, Note, Origin, Outcome, Report,
+    Standing, beside, changed, convert, is_document, migrate, migrate_and_push, moved, needed,
+    space, standing, yielding,
 };
 
 const GARDEN: &[u8] = include_bytes!("stores/garden.json.zst");
@@ -1174,6 +1175,872 @@ async fn it_names_a_definition_by_what_is_stored_alone() -> Result<()> {
     Ok(())
 }
 
+/// What the converter calls each definition of the packed spaces, and tonk's own
+/// library, is what `stores/names.txt` says.
+///
+/// Once 0.6.0 is released, no line of that file may change or go. A device that
+/// moves later, with a later converter, would give a definition another name
+/// than the devices that moved before, and the space would hold it twice. Lines
+/// may only be added: for a space packed since, or for what is new in the
+/// library.
+///
+/// Where tonk's library gives up a relation or a name, leave it in
+/// `src/library.json`, so that it stays reserved: without it a person's
+/// `…-own` would lose its ending on the devices that move later.
+#[tokio::test]
+async fn it_calls_everything_what_it_always_did() -> Result<()> {
+    let mut made = BTreeSet::new();
+    let spaces = [GARDEN, RANKED, EARLIER, OWN, LATE, UNSENT, UPLOAD, CHANGED];
+    for packed in spaces {
+        let garden = Garden::of(packed).await?;
+        let main = garden.branch("main").await?;
+        let space = space(&main, &garden.session).await;
+        let space = space.map_err(anyhow::Error::from_boxed)?;
+        for (address, name) in moved(&space) {
+            made.insert(format!("{address} {name}"));
+        }
+        for Outcome { of, result } in convert(&space) {
+            let Ok(converted) = result else { continue };
+            for (at, _) in converted.text.match_indices(" :the ") {
+                let name = converted.text[at + 6..].split([' ', ')']).next();
+                let name = name.context("a name")?;
+                made.insert(format!("{of}: {name}"));
+            }
+        }
+    }
+    // The name and the type of a relation, the name in 0.6 of a concept of
+    // 0.5's, and the names that a space's own may not have.
+    let library: serde_json::Value = serde_json::from_str(include_str!("../src/library.json"))?;
+    let object = |part: &str| library[part].as_object().context("a part of the library");
+    for (relation, said) in object("relations")? {
+        made.insert(format!("library relation {relation} {}", said[1]));
+    }
+    for (name, said) in object("concepts")? {
+        made.insert(format!("library concept {name} {}", said["full"]));
+    }
+    for full in object("taken")?.values() {
+        made.insert(format!("library has {full}"));
+    }
+    let held = include_str!("stores/names.txt").lines();
+    let held: BTreeSet<String> = held.map(ToString::to_string).collect();
+    let changed: Vec<_> = held.difference(&made).collect();
+    assert!(
+        changed.is_empty(),
+        "these have another name now, which must not be: {changed:#?}"
+    );
+    let new: Vec<_> = made.difference(&held).collect();
+    assert!(new.is_empty(), "add these to stores/names.txt: {new:#?}");
+    Ok(())
+}
+
+/// Two definitions whose names come to one in 0.6, where one device moves
+/// before the other's reaches it: each has the same name on both in the end,
+/// and each is read by it.
+#[tokio::test]
+async fn it_tells_apart_two_names_that_meet_later() -> Result<()> {
+    let own = |of: &'static str, name: &'static str, field: &'static str| {
+        [
+            ("db.meta/concept", of, entity(of)),
+            ("db.concept.with/name", of, entity(field)),
+            ("db.name/referent", name, entity(of)),
+        ]
+    };
+    const OTHER: &str = "the:7mXyzPLantOther111111111111111111111111111111";
+    let text = |text: &str| Value::String(text.into());
+    // One domain, so that nothing but the name tells them apart.
+    let mut rows = field(STRAY, "xyz.late/plant");
+    rows.extend(field(OTHER, "xyz.late/pot"));
+    rows.extend(own("space:one", "id:petName", STRAY));
+    rows.push(("xyz.late/plant", "plant:1", text("Fern")));
+    rows.push(("xyz.late/pot", "pot:1", text("Clay")));
+    let late = own("space:two", "id:pet-name", OTHER);
+
+    for (first, both) in [(true, false), (false, false), (true, true), (false, true)] {
+        let garden = Garden::open().await?;
+        let [has, lacks] = [garden.device("has").await?, garden.device("lacks").await?];
+        for device in [&has, &lacks] {
+            brings_from(&garden, "shared", device, &rows).await?;
+        }
+        brings_from(&garden, "own", &has, &late).await?;
+        let (one, two) = match first {
+            true => (&has, &lacks),
+            false => (&lacks, &has),
+        };
+        garden.migrate(one, LIBRARY).await?.context("a report")?;
+        if both {
+            garden.migrate(two, LIBRARY).await?.context("a report")?;
+        }
+        for _ in 0..2 {
+            garden.pull(two, one).await?;
+            garden.migrate(two, LIBRARY).await?;
+            garden.pull(one, two).await?;
+            garden.migrate(one, LIBRARY).await?;
+        }
+        let mut ended: Vec<BTreeSet<String>> = Vec::new();
+        for device in [one, two] {
+            let became = garden.facts(device, "xyz.tonk.migration/became").await?;
+            let became = became.into_iter().filter(|name| name.starts_with("space:"));
+            let became: BTreeSet<String> = became.collect();
+            assert_eq!(became.len(), 2, "{first} {both} {became:?}");
+            assert!(!needed(device, &garden.session).await?, "{first} {both}");
+            let mut read = Vec::new();
+            for name in &became {
+                let (_, name) = name.split_once("\"").context("a name")?;
+                let name = name.trim_end_matches("\")");
+                let name = name.trim_start_matches("xyz.");
+                read.extend(
+                    garden
+                        .says(device, &format!("(select (?this :{name} ?is))"))
+                        .await?,
+                );
+            }
+            assert_eq!(read.len(), 2, "{first} {both} {read:?}");
+            ended.push(became);
+        }
+        assert_eq!(ended[0], ended[1], "{first} {both}");
+    }
+    Ok(())
+}
+
+/// The same of two commands, and of two facets of one view, by all that is
+/// installed: in the end each device has the same, as much as one that held both
+/// when it moved, so nothing stands under a name that is outdated.
+#[tokio::test]
+async fn it_tells_apart_two_commands_and_two_facets_that_meet_later() -> Result<()> {
+    const OTHER: &str = "the:7mXyzPLantOther111111111111111111111111111111";
+    let text = |text: &str| Value::String(text.into());
+    let command = |of: &'static str, name: &'static str, field: &'static str| {
+        vec![
+            ("db.meta/concept", of, entity(of)),
+            ("db.concept.with/name", of, entity(field)),
+            ("dialog.concept/transient", of, Value::Boolean(true)),
+            ("db.name/referent", name, entity(of)),
+        ]
+    };
+    let mut fields = field(STRAY, "xyz.late/plant");
+    fields.extend(field(OTHER, "xyz.late/pot"));
+    let mut viewed = fields.clone();
+    viewed.extend([
+        ("db.meta/concept", "space:zoo", entity("space:zoo")),
+        ("db.concept.with/name", "space:zoo", entity(STRAY)),
+        ("db.name/referent", "id:late", entity("space:zoo")),
+        ("xyz.tonk.view/myView", "space:zoo", text("<b>{name}</b>")),
+    ]);
+    let first = "concept:Bkcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ";
+    let second = "concept:9kcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ";
+    let commands = [fields, command(first, "id:petName", STRAY)].concat();
+    let facet = vec![("xyz.tonk.view/my-view", "space:zoo", text("<i>{name}</i>"))];
+    let cases = [
+        ("commands", commands, command(second, "id:pet-name", OTHER)),
+        ("facets", viewed, facet),
+    ];
+    let installed = async |garden: &Garden, device: &Branch| -> Result<BTreeSet<String>> {
+        let mut all = BTreeSet::new();
+        // A rule that was uninstalled leaves its body, and nothing leads to it.
+        for the in ["dialog.rule/derives", "dialog.concept/value"] {
+            let facts = garden.facts(device, the).await?;
+            all.extend(facts.into_iter().map(|fact| format!("{the} {fact}")));
+        }
+        Ok(all)
+    };
+    let mut wrong = Vec::new();
+    for (case, rows, late) in &cases {
+        let garden = Garden::open().await?;
+        let whole = garden.device("whole").await?;
+        brings(&garden, &whole, &[rows.clone(), late.clone()].concat()).await?;
+        garden.migrate(&whole, LIBRARY).await?.context("a report")?;
+        let whole = installed(&garden, &whole).await?;
+        let ours = whole.iter().filter(|one| one.contains("late")).count();
+        assert!(ours >= 2, "{case}: {whole:#?}");
+        for (first, both) in [(true, false), (false, false), (true, true), (false, true)] {
+            let garden = Garden::open().await?;
+            let [has, lacks] = [garden.device("has").await?, garden.device("lacks").await?];
+            for device in [&has, &lacks] {
+                brings_from(&garden, "shared", device, rows).await?;
+            }
+            brings_from(&garden, "own", &has, late).await?;
+            let (one, two) = match first {
+                true => (&has, &lacks),
+                false => (&lacks, &has),
+            };
+            garden.migrate(one, LIBRARY).await?.context("a report")?;
+            if both {
+                garden.migrate(two, LIBRARY).await?.context("a report")?;
+            }
+            for _ in 0..2 {
+                garden.pull(two, one).await?;
+                garden.migrate(two, LIBRARY).await?;
+                garden.pull(one, two).await?;
+                garden.migrate(one, LIBRARY).await?;
+            }
+            let other = installed(&garden, two).await?;
+            for device in [one, two] {
+                let has = installed(&garden, device).await?;
+                let differ: Vec<_> = has.symmetric_difference(&other).cloned().collect();
+                let late =
+                    |all: &BTreeSet<String>| all.iter().filter(|one| one.contains("late")).count();
+                if !differ.is_empty()
+                    || late(&has) != ours
+                    || needed(device, &garden.session).await?
+                {
+                    let name = device.name().to_string();
+                    let of_late = has.into_iter().filter(|one| one.contains("late"));
+                    let of_late: Vec<String> =
+                        of_late.map(|one| one.chars().take(160).collect()).collect();
+                    wrong.push((case, first, both, name, differ, of_late));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+/// Rows of a concept of 0.5 with the field `name`, called `id:…`.
+fn defined(
+    of: &'static str,
+    name: &'static str,
+    field: &'static str,
+) -> Vec<(&'static str, &'static str, Value)> {
+    vec![
+        ("db.meta/concept", of, entity(of)),
+        ("db.concept.with/name", of, entity(field)),
+        ("db.name/referent", name, entity(of)),
+    ]
+}
+
+/// The definition of another field than [`STRAY`].
+const POT: &str = "the:7mXyzPLantOther111111111111111111111111111111";
+
+/// A plant and a pot, with their fields in one domain, so that nothing but the
+/// name tells their concepts apart.
+fn planted() -> Vec<(&'static str, &'static str, Value)> {
+    let mut rows = field(STRAY, "xyz.my.late/plant");
+    rows.extend(field(POT, "xyz.my.late/pot"));
+    rows.push(("xyz.my.late/plant", "plant:1", Value::String("Fern".into())));
+    rows.push(("xyz.my.late/pot", "pot:1", Value::String("Clay".into())));
+    rows
+}
+
+impl Garden {
+    /// Takes `rows` back on `branch`, as 0.5 does on a device of its own.
+    async fn takes(&self, branch: &Branch, by: &str, rows: &[(&str, &str, Value)]) -> Result<()> {
+        let far = self.branch(by).await?;
+        // A peer of a space that has not moved writes without having it whole.
+        if !branch.needs_migration(&self.session).await? {
+            self.pull(&far, branch).await?;
+        }
+        let mut transaction = far.transaction();
+        for (the, of, is) in rows {
+            transaction = transaction.retract(Said(Fact {
+                the: the.parse()?,
+                of: of.parse()?,
+                is: is.clone(),
+            }));
+        }
+        let batch = transaction.commit().perform(&self.session).await?;
+        batch.publish().perform(&self.session).await?;
+        far.refresh(&self.session).await?;
+        self.pull(branch, &far).await
+    }
+
+    /// The name in 0.6 that `of` has on `branch`, without its `:`.
+    async fn became(&self, branch: &Branch, of: &str) -> Result<String> {
+        let of = of.parse()?;
+        let facts = Selector::new()
+            .the("xyz.tonk.migration/became".parse()?)
+            .of(of);
+        let facts = branch.claims().select(facts).to_owned();
+        let facts: Vec<Fact> = facts.perform(&self.session).await?.try_collect().await?;
+        match &facts[..] {
+            [
+                Fact {
+                    is: Value::String(name),
+                    ..
+                },
+            ] => Ok(name.clone()),
+            _ => anyhow::bail!("not one name: {facts:?}"),
+        }
+    }
+}
+
+/// A rule of 0.6 that reads what is called `:late/pet-name`.
+const SEES: &str = "(concept :my/seen :the xyz.my/seen :as text)
+     (rule (deduce (?z :my/seen \"yes\")) (?z :late/pet-name _))";
+
+/// A name that a run gave a definition stays with it, whatever comes from a
+/// device of 0.5 after, and what a person wrote on 0.6 with that name reads what
+/// it did. The one that came later has the longer name, and keeps that where the
+/// first one goes.
+#[tokio::test]
+async fn it_leaves_a_name_with_the_definition_it_was_given_to() -> Result<()> {
+    let pairs = [
+        ("id:petName", "id:pet-name"),
+        ("id:pet-name", "id:petName"),
+        // Both are written as 0.6 writes a name.
+        ("id:pet-name", "id:late/pet-name"),
+        ("id:late/pet-name", "id:pet-name"),
+    ];
+    let addresses = [
+        ("space:one", "space:two"),
+        (
+            "concept:Bkcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ",
+            "concept:9kcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ",
+        ),
+    ];
+    for ((first, second), (one, two)) in pairs
+        .into_iter()
+        .flat_map(|pair| addresses.map(|addresses| (pair, addresses)))
+    {
+        // Whether the second device pulls before it moves, or sends it unmoved.
+        for moves in [true, false] {
+            let case = format!("{first} {second} {one} {moves}");
+            let garden = Garden::open().await?;
+            let [a, b] = [garden.device("a").await?, garden.device("b").await?];
+            let old = defined(one, first, STRAY);
+            let rows = [planted(), old.clone()].concat();
+            for device in [&a, &b] {
+                brings_from(&garden, "shared", device, &rows).await?;
+            }
+            brings_from(&garden, "own", &b, &defined(two, second, POT)).await?;
+            garden.migrate(&a, LIBRARY).await?.context("a report")?;
+            garden.says(&a, SEES).await?;
+            if moves {
+                garden.pull(&b, &a).await?;
+                garden.migrate(&b, LIBRARY).await?.context("a report")?;
+            }
+            for _ in 0..2 {
+                garden.pull(&a, &b).await?;
+                garden.migrate(&a, LIBRARY).await?;
+                garden.pull(&b, &a).await?;
+                garden.migrate(&b, LIBRARY).await?;
+            }
+            let later = garden.became(&a, two).await?;
+            assert!(
+                later.starts_with("xyz.my.late/pet-name-"),
+                "{case}: {later}"
+            );
+            let later = later.trim_start_matches("xyz.my.").to_string();
+            let sees = "(concept :my/pots :the xyz.my/pots :as text)
+                 (rule (deduce (?z :my/pots \"yes\")) (?z :LATER _))";
+            garden.says(&a, &sees.replace("LATER", &later)).await?;
+            garden.pull(&b, &a).await?;
+            for device in [&a, &b] {
+                assert_eq!(
+                    garden.became(device, one).await?,
+                    "xyz.my.late/pet-name",
+                    "{case}"
+                );
+                let seen = garden.says(device, "(select (?z :my/seen ?r))").await?;
+                assert_eq!(seen, [r#"(plant:1 :my/seen "yes")"#], "{case}");
+                let read = garden
+                    .says(device, "(select (?z :late/pet-name ?r))")
+                    .await?;
+                assert_eq!(
+                    read,
+                    [r#"(plant:1 :late/pet-name {:name "Fern"})"#],
+                    "{case}"
+                );
+                assert!(!needed(device, &garden.session).await?, "{case}");
+            }
+
+            // The first is removed on 0.5.
+            garden.takes(&b, "far", &old).await?;
+            for _ in 0..2 {
+                garden.migrate(&b, LIBRARY).await?;
+                garden.pull(&a, &b).await?;
+                garden.migrate(&a, LIBRARY).await?;
+                garden.pull(&b, &a).await?;
+            }
+            for device in [&a, &b] {
+                assert_eq!(
+                    garden.became(device, two).await?,
+                    format!("xyz.my.{later}"),
+                    "{case}"
+                );
+                let seen = garden.says(device, "(select (?z :my/pots ?r))").await?;
+                assert_eq!(seen, [r#"(pot:1 :my/pots "yes")"#], "{case}");
+                assert!(!needed(device, &garden.session).await?, "{case}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Where two devices moved a space without seeing each other, each may have given
+/// one name to another definition. Neither has it then, and a read of the name is
+/// refused: it never gives the rows of the other. A rule of 0.6 that was written
+/// with it goes on, over the rows of both, as nothing says which one it meant,
+/// and the report names it for each.
+#[tokio::test]
+async fn it_leaves_no_name_to_two_that_were_given_it_apart() -> Result<()> {
+    let [one, two] = ["space:one", "space:two"];
+    let pairs = [("id:petName", "id:pet-name"), ("id:pet-name", "id:petName")];
+    let cases = pairs
+        .into_iter()
+        .flat_map(|pair| [(pair, true), (pair, false)]);
+    for ((first, second), reads) in cases {
+        let case = format!("{first} {reads}");
+        let garden = Garden::open().await?;
+        let [a, b] = [garden.device("a").await?, garden.device("b").await?];
+        for device in [&a, &b] {
+            brings_from(&garden, "shared", device, &planted()).await?;
+        }
+        brings_from(&garden, "of-a", &a, &defined(one, first, STRAY)).await?;
+        brings_from(&garden, "of-b", &b, &defined(two, second, POT)).await?;
+        for device in [&a, &b] {
+            garden.migrate(device, LIBRARY).await?.context("a report")?;
+        }
+        if reads {
+            garden.says(&a, SEES).await?;
+        }
+        garden.pull(&b, &a).await?;
+        let report = garden.migrate(&b, LIBRARY).await?.context("a report")?;
+        let told = report
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.became {
+                Err(kept @ Kept::Needed { .. }) => Some((entry.of.clone(), kept.to_string())),
+                _ => None,
+            });
+        let told: Vec<_> = told.collect();
+        let noted = report.entries.iter().filter(|entry| {
+            let notes = entry.became.iter().flatten();
+            notes
+                .filter(|note| note.to_string().contains("would have too"))
+                .count()
+                == 1
+        });
+        assert_eq!(noted.count(), 2, "{case}");
+        garden.pull(&a, &b).await?;
+        garden.migrate(&a, LIBRARY).await?;
+        garden.pull(&b, &a).await?;
+        // A third one that comes later has it no more than they do.
+        let third = defined("space:three", "id:pet_name", POT);
+        brings_from(&garden, "of-c", &b, &third).await?;
+        for _ in 0..2 {
+            garden.migrate(&b, LIBRARY).await?;
+            garden.pull(&a, &b).await?;
+            garden.migrate(&a, LIBRARY).await?;
+            garden.pull(&b, &a).await?;
+        }
+        for device in [&a, &b] {
+            for (of, row) in [(one, "Fern"), (two, "Clay"), ("space:three", "Clay")] {
+                let name = garden.became(device, of).await?;
+                assert!(name.starts_with("xyz.my.late/pet-name-"), "{case}: {name}");
+                let name = name.trim_start_matches("xyz.my.");
+                let read = format!("(select (?z :{name} ?r))");
+                let read = garden.says(device, &read).await?;
+                assert!(read.len() == 1 && read[0].contains(row), "{case}: {read:?}");
+            }
+            let read = garden.says(device, "(select (?z :late/pet-name ?r))").await;
+            let refused = read.expect_err("a refusal").to_string();
+            assert!(refused.contains("no concept declares"), "{case}: {refused}");
+            if reads {
+                let seen = garden.says(device, "(select (?z :my/seen ?r))").await?;
+                let both = [r#"(plant:1 :my/seen "yes")"#, r#"(pot:1 :my/seen "yes")"#];
+                assert_eq!(seen, both, "{case}");
+            }
+            assert!(!needed(device, &garden.session).await?, "{case}");
+        }
+        assert_eq!(told.len(), if reads { 2 } else { 0 }, "{case}: {told:?}");
+        for ((of, said), address) in told.iter().zip([one, two]) {
+            assert_eq!(*of, Origin::Concept(address.into()));
+            assert!(
+                said.starts_with(":xyz.my.late/pet-name is called :xyz.my.late/pet-name-"),
+                "{said}"
+            );
+            assert!(said.contains(" of :xyz.my/seen"), "{said}");
+        }
+    }
+    Ok(())
+}
+
+/// The same of two facets: what a person drew on 0.6 by the name that both were
+/// given draws no more, and the report says so of each.
+#[tokio::test]
+async fn it_says_what_was_drawn_by_a_name_that_two_facets_were_given_apart() -> Result<()> {
+    let text = |text: &str| Value::String(text.into());
+    let garden = Garden::open().await?;
+    let [a, b] = [garden.device("a").await?, garden.device("b").await?];
+    let mut rows = planted();
+    rows.extend(defined("space:zoo", "id:zoo", STRAY));
+    for device in [&a, &b] {
+        brings_from(&garden, "shared", device, &rows).await?;
+    }
+    let facets = [("myView", "<b>{name}</b>"), ("my-view", "<i>{name}</i>")];
+    for (device, (facet, drawn)) in [&a, &b].into_iter().zip(facets) {
+        let the = format!("xyz.tonk.view/{facet}");
+        brings_from(&garden, facet, device, &[(&the, "space:zoo", text(drawn))]).await?;
+        garden.migrate(device, LIBRARY).await?.context("a report")?;
+    }
+    let mine = "(view/html (?this :zoo-view/my-view ?view) (?this :late/zoo {:name ?name}) \
+                (?view = [:h1 ?name]))";
+    let rules = garden.facts(&a, "dialog.rule/derives").await?;
+    garden.says(&a, mine).await?;
+    let mut added = garden.facts(&a, "dialog.rule/derives").await?;
+    added.retain(|rule| !rules.contains(rule) && rule.contains(".zoo.view/my-view"));
+    let added = added.first().context("a rule")?;
+    let (rule, _) = added.split_once(' ').context("a rule")?;
+
+    garden.pull(&b, &a).await?;
+    let report = garden.migrate(&b, LIBRARY).await?.context("a report")?;
+    let told = report
+        .entries
+        .iter()
+        .filter_map(|entry| match &entry.became {
+            Err(kept @ Kept::Needed { .. }) => Some((entry.of.clone(), kept.to_string())),
+            _ => None,
+        });
+    let told: Vec<_> = told.collect();
+    assert_eq!(told.len(), 2, "{told:?}");
+    for (facet, _) in facets {
+        let of = Origin::View("space:zoo".into(), facet.into());
+        let said = told.iter().find(|(told, _)| *told == of);
+        let (_, said) = said.context("the facet")?;
+        assert!(said.contains(".zoo.view/my-view is called :"), "{said}");
+        assert!(said.contains(rule), "{said}");
+    }
+    garden.pull(&a, &b).await?;
+    garden.migrate(&a, LIBRARY).await?;
+    for device in [&a, &b] {
+        let read = garden
+            .says(device, "(select (?p :zoo-view/my-view ?drawn))")
+            .await;
+        let refused = read.expect_err("a refusal").to_string();
+        assert!(refused.contains("no concept declares"), "{refused}");
+        assert!(!needed(device, &garden.session).await?);
+    }
+    Ok(())
+}
+
+/// The same of two commands: a rule that a person wrote on 0.6 for the name that
+/// both were given is run no more, as nothing can be sent by that name, and the
+/// report says so of each.
+#[tokio::test]
+async fn it_says_what_answered_a_name_that_two_commands_were_given_apart() -> Result<()> {
+    let garden = Garden::open().await?;
+    let [a, b] = [garden.device("a").await?, garden.device("b").await?];
+    let [one, two] = ["space:one", "space:two"];
+    for (device, by, of, name, field) in [
+        (&a, "of-a", one, "id:petName", STRAY),
+        (&b, "of-b", two, "id:pet-name", POT),
+    ] {
+        brings_from(&garden, "shared", device, &planted()).await?;
+        let mut rows = defined(of, name, field);
+        rows.push(("dialog.concept/transient", of, Value::Boolean(true)));
+        brings_from(&garden, by, device, &rows).await?;
+        garden.migrate(device, LIBRARY).await?.context("a report")?;
+    }
+    let mine = "(concept :my/seen :the xyz.my/seen :as text)
+                (rule (?t :late/pet-name! {:name ?name}) (assert (?t :my/seen ?name)))";
+    garden.says(&a, mine).await?;
+    let sent = r#"(assert (sent:1 :late/pet-name! {:name "Fern"}))"#;
+    garden.says(&a, sent).await?;
+    let seen = "(select (?z :my/seen ?r))";
+    assert_eq!(
+        garden.says(&a, seen).await?,
+        [r#"(sent:1 :my/seen "Fern")"#]
+    );
+    let induced = garden.facts(&a, "dialog.rule/induces").await?;
+    let mut induced = induced.iter().filter(|rule| rule.contains("xyz.my/seen"));
+    let rule = induced.next().and_then(|rule| rule.split_once(' '));
+    let (rule, _) = rule.context("a rule")?;
+
+    garden.pull(&b, &a).await?;
+    let report = garden.migrate(&b, LIBRARY).await?.context("a report")?;
+    let told = report
+        .entries
+        .iter()
+        .filter_map(|entry| match &entry.became {
+            Err(kept @ Kept::Needed { .. }) => Some((entry.of.clone(), kept.to_string())),
+            _ => None,
+        });
+    let told: Vec<_> = told.collect();
+    assert_eq!(told.len(), 2, "{told:?}");
+    for of in [one, two] {
+        let of = Origin::Command(of.into());
+        let said = told.iter().find(|(told, _)| *told == of);
+        let (_, said) = said.context("the command")?;
+        assert!(
+            said.starts_with(":xyz.my.late/pet-name is called :"),
+            "{said}"
+        );
+        assert!(said.contains(rule), "{said}");
+    }
+    garden.pull(&a, &b).await?;
+    garden.migrate(&a, LIBRARY).await?;
+    for device in [&a, &b] {
+        garden.says(device, sent).await.expect_err("a refusal");
+        assert!(!needed(device, &garden.session).await?);
+    }
+    Ok(())
+}
+
+/// Anybody who can write to a space can write the mark of a name. One that no
+/// run gives is passed over, and the concept has the name that it has without.
+/// The report says so of what is no name at all.
+#[tokio::test]
+async fn it_passes_over_a_name_that_no_run_gives() -> Result<()> {
+    let long = format!("xyz.my.late.{}/pet-name", "a".repeat(80));
+    let names = [
+        "xyz/pet-name",
+        "xyz.my.late../pet-name",
+        "xyz.my.late.A B/pet-name",
+        "xyz.my.late.a)b/pet-name",
+        "xyz.my.late.1/pet-name",
+        long.as_str(),
+        "xyz.my.late.Ab/pet-name",
+        "xyz.my.late.a_b/pet-name",
+        "xyz.my.late.a-/pet-name",
+        "xyz.my.late.a--b/pet-name",
+        "app.other/pet-name",
+        "xyz.my.late/other",
+        "pet-name",
+        "",
+    ];
+    for (at, name) in names.into_iter().enumerate() {
+        // Two are names, though not of this concept.
+        let is_none = !["app.other/pet-name", "xyz.my.late/other"].contains(&name);
+        for before in [true, false] {
+            let case = format!("{at} {name:?} {before}");
+            let garden = Garden::open().await?;
+            let a = garden.device("a").await?;
+            let rows = [planted(), defined("space:one", "id:petName", STRAY)].concat();
+            brings_from(&garden, "shared", &a, &rows).await?;
+            let forged = Value::String(name.into());
+            let forged = [("xyz.tonk.migration/became", "space:one", forged)];
+            if before {
+                brings_from(&garden, "peer", &a, &forged).await?;
+            }
+            let report = garden.migrate(&a, LIBRARY).await?.context("a report")?;
+            let of = Origin::Concept("space:one".into());
+            let entry = report.entries.iter().find(|entry| entry.of == of);
+            let notes = entry.context("the concept")?.became.iter().flatten();
+            let told = notes.filter(|note| matches!(note, Note::Passed { .. }));
+            assert_eq!(told.count(), usize::from(before && is_none), "{case}");
+            if !before {
+                brings_from(&garden, "peer", &a, &forged).await?;
+                garden.migrate(&a, LIBRARY).await?;
+            }
+            let read = garden.says(&a, "(select (?z :late/pet-name ?r))").await?;
+            let row = r#"(plant:1 :late/pet-name {:name "Fern"})"#;
+            assert_eq!(read, [row], "{case}");
+            assert!(!needed(&a, &garden.session).await?, "{case}");
+        }
+    }
+    Ok(())
+}
+
+/// So is one that leaves no room for the names of its views, and one that the
+/// view of another has. For a command it is as for a concept.
+#[tokio::test]
+async fn it_passes_over_a_name_that_its_views_cannot_have() -> Result<()> {
+    let text = |text: &str| Value::String(text.into());
+    let long = |count: usize| -> Vec<String> {
+        let long = |at| format!("xyz.my.late.{}{at:04}/zoo", "a".repeat(40));
+        (0..count).map(long).collect()
+    };
+    let one = |name: &str| vec![name.to_string()];
+    let cases = [
+        ("space:zoo", long(1)),
+        ("space:zoo", long(2)),
+        ("space:zoo", long(1000)),
+        ("space:view", one("xyz.my.late.zoo.view/my-view")),
+        ("space:one", one("xyz.my.late.Ab/pet-name")),
+        ("space:one", one("xyz.my.late.a--b/pet-name")),
+    ];
+    for (of, names) in cases {
+        let name = format!("{} of {}", names[0], names.len());
+        let garden = Garden::open().await?;
+        let a = garden.device("a").await?;
+        let mut rows = planted();
+        rows.extend(defined("space:zoo", "id:zoo", STRAY));
+        rows.extend(defined("space:view", "id:my-view", STRAY));
+        rows.extend(defined("space:one", "id:petName", STRAY));
+        rows.push((
+            "dialog.concept/transient",
+            "space:one",
+            Value::Boolean(true),
+        ));
+        rows.push(("xyz.tonk.view/myView", "space:zoo", text("<b>{name}</b>")));
+        rows.push(("xyz.tonk.view/ui", "space:zoo", text("<i>{name}</i>")));
+        brings_from(&garden, "shared", &a, &rows).await?;
+        let forged = names.iter();
+        let forged = forged.map(|name| ("xyz.tonk.migration/became", of, text(name)));
+        let forged: Vec<_> = forged.collect();
+        brings_from(&garden, "peer", &a, &forged).await?;
+        let report = garden.migrate(&a, LIBRARY).await?.context("a report")?;
+        for of in [
+            Origin::Concept("space:zoo".into()),
+            Origin::Concept("space:view".into()),
+            Origin::Command("space:one".into()),
+            Origin::View("space:zoo".into(), "myView".into()),
+            Origin::View("space:zoo".into(), "ui".into()),
+        ] {
+            let entry = report.entries.iter().find(|entry| entry.of == of);
+            let became = &entry.context("an entry")?.became;
+            assert!(became.is_ok(), "{name}: {of:?} {became:?}");
+        }
+        let entries = report.entries.iter().filter(|entry| {
+            let mut notes = entry.became.iter().flatten();
+            notes.any(|note| matches!(note, Note::Passed { said } if names.contains(said)))
+        });
+        assert_eq!(entries.count(), 1, "{name}");
+        let read = "(select (plant:1 :zoo-view/my-view ?drawn))";
+        let read = garden.says(&a, read).await?;
+        assert!(
+            read.len() == 1 && read[0].contains("[:b "),
+            "{name}: {read:?}"
+        );
+        garden
+            .says(&a, r#"(assert (sent:1 :late/pet-name! {:name "Fern"}))"#)
+            .await?;
+        assert!(!needed(&a, &garden.session).await?, "{name}");
+        assert!(garden.migrate(&a, LIBRARY).await?.is_none(), "{name}");
+    }
+    Ok(())
+}
+
+/// A definition is what its name of 0.5 leads to: one that is edited there after
+/// the move, and so has another address, has the name on. What a person wrote on
+/// 0.6 with that name reads the edited one, and one that came beside it and is
+/// spelled otherwise has the longer name.
+#[tokio::test]
+async fn it_leaves_a_name_with_what_was_edited() -> Result<()> {
+    let one = "concept:Bkcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ";
+    let edited = "concept:9kcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ";
+    let beside = "concept:8kcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ";
+    for other in [false, true] {
+        let garden = Garden::open().await?;
+        let [a, b] = [garden.device("a").await?, garden.device("b").await?];
+        let rows = [planted(), defined(one, "id:pet-name", STRAY)].concat();
+        for device in [&a, &b] {
+            brings_from(&garden, "shared", device, &rows).await?;
+        }
+        garden.migrate(&a, LIBRARY).await?.context("a report")?;
+        garden.says(&a, SEES).await?;
+        // The edit is the later one: its device has written before.
+        for at in ["1", "2", "3", "4"] {
+            let note = ("app.example/title", "id:far", Value::String(at.into()));
+            brings(&garden, &b, &[note]).await?;
+        }
+        // On 0.5 it is given a field that may be missing.
+        garden
+            .takes(
+                &b,
+                "far",
+                &[("db.name/referent", "id:pet-name", entity(one))],
+            )
+            .await?;
+        let mut rows = defined(edited, "id:pet-name", STRAY);
+        rows.push(("db.concept.with/pot", edited, entity(POT)));
+        rows.push(("db.concept.optional/pot", edited, Value::Boolean(true)));
+        rows.push(("xyz.my.late/plant", "plant:2", Value::String("Moss".into())));
+        if other {
+            rows.extend(defined(beside, "id:petName", POT));
+        }
+        brings_from(&garden, "far", &b, &rows).await?;
+        for _ in 0..2 {
+            garden.pull(&b, &a).await?;
+            garden.migrate(&b, LIBRARY).await?;
+            garden.pull(&a, &b).await?;
+            garden.migrate(&a, LIBRARY).await?;
+        }
+        for device in [&a, &b] {
+            assert_eq!(garden.became(device, edited).await?, "xyz.my.late/pet-name");
+            if other {
+                let beside = garden.became(device, beside).await?;
+                assert!(beside.starts_with("xyz.my.late/pet-name-"), "{beside}");
+            }
+            let seen = garden.says(device, "(select (?z :my/seen ?r))").await?;
+            let both = [r#"(plant:1 :my/seen "yes")"#, r#"(plant:2 :my/seen "yes")"#];
+            assert_eq!(seen, both, "{other}");
+            let read = garden
+                .says(device, "(select (?z :late/pet-name ?r))")
+                .await?;
+            assert_eq!(read.len(), 2, "{read:?}");
+            assert!(!needed(device, &garden.session).await?, "{other}");
+        }
+    }
+    Ok(())
+}
+
+/// The facets of a view and the commands keep what they were given as well.
+#[tokio::test]
+async fn it_leaves_a_name_with_the_facet_and_the_command_it_was_given_to() -> Result<()> {
+    let text = |text: &str| Value::String(text.into());
+    let command = |of: &'static str, name: &'static str, field: &'static str| {
+        let mut rows = defined(of, name, field);
+        rows.push(("dialog.concept/transient", of, Value::Boolean(true)));
+        rows
+    };
+    let [one, two] = [
+        "concept:Bkcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ",
+        "concept:9kcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ",
+    ];
+    for (first, second) in [("myView", "my-view"), ("my-view", "myView")] {
+        let garden = Garden::open().await?;
+        let [a, b] = [garden.device("a").await?, garden.device("b").await?];
+        let relations = [first, second].map(|facet| format!("xyz.tonk.view/{facet}"));
+        let commands = match first {
+            "myView" => ["id:petName", "id:pet-name"],
+            _ => ["id:pet-name", "id:petName"],
+        };
+        let mut rows = planted();
+        rows.extend(defined("space:zoo", "id:zoo", STRAY));
+        rows.extend(command(one, commands[0], STRAY));
+        let mut late = command(two, commands[1], POT);
+        rows.push((&relations[0], "space:zoo", text("<b>{name}</b>")));
+        late.push((&relations[1], "space:zoo", text("<i>{name}</i>")));
+        for device in [&a, &b] {
+            brings_from(&garden, "shared", device, &rows).await?;
+        }
+        brings_from(&garden, "own", &b, &late).await?;
+        garden.migrate(&a, LIBRARY).await?.context("a report")?;
+        for _ in 0..2 {
+            garden.pull(&b, &a).await?;
+            garden.migrate(&b, LIBRARY).await?;
+            garden.pull(&a, &b).await?;
+            garden.migrate(&a, LIBRARY).await?;
+        }
+        // The first facet goes, and the other one keeps its longer name.
+        for gone in [false, true] {
+            if gone {
+                let old = [(relations[0].as_str(), "space:zoo", text("<b>{name}</b>"))];
+                garden.takes(&b, "far", &old).await?;
+                for _ in 0..2 {
+                    garden.migrate(&b, LIBRARY).await?;
+                    garden.pull(&a, &b).await?;
+                    garden.migrate(&a, LIBRARY).await?;
+                    garden.pull(&b, &a).await?;
+                }
+            }
+            for device in [&a, &b] {
+                assert_eq!(garden.became(device, one).await?, "xyz.my.late/pet-name");
+                let later = garden.became(device, two).await?;
+                assert!(later.starts_with("xyz.my.late/pet-name-"), "{later}");
+                let drawn = garden.facts(device, "dialog.rule/derives").await?;
+                let drawn = drawn
+                    .iter()
+                    .filter(|rule| rule.contains(".zoo.view/my-view"));
+                let drawn = drawn.filter(|rule| !rule.contains("my-view-"));
+                assert_eq!(drawn.count(), usize::from(!gone), "{first} {gone}");
+                if !gone {
+                    let read = "(select (plant:1 :zoo-view/my-view ?drawn))";
+                    let read = garden.says(device, read).await?;
+                    assert!(
+                        read.len() == 1 && read[0].contains("[:b "),
+                        "{first}: {read:?}"
+                    );
+                }
+                assert!(!needed(device, &garden.session).await?, "{first} {gone}");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A device still on 0.5 brings a fact after the space was converted. The
 /// conversion runs again, and puts back nothing a person took away since.
 #[tokio::test]
@@ -2228,6 +3095,18 @@ async fn it_keeps_the_path_a_person_gave_a_route_of_tonk() -> Result<()> {
         is: Value::String("/my-own".into()),
         ..was.clone()
     };
+    // Of two that stand it is the later that counts, and this one was made after
+    // all that tonk had written.
+    for at in 0..12 {
+        let note = Said(Fact {
+            the: "xyz.late/note".parse()?,
+            of: "late:note".parse()?,
+            is: Value::String(format!("{at}")),
+        });
+        let batch = far.transaction().assert(note).commit().perform(session);
+        batch.await?.publish().perform(session).await?;
+        far.refresh(session).await?;
+    }
     let transaction = far.transaction().retract(Said(was.clone()));
     let transaction = transaction.assert(Said(own));
     let batch = transaction.commit().perform(session).await?;
@@ -2300,7 +3179,33 @@ async fn it_keeps_what_a_later_rule_needs_of_what_was_removed() -> Result<()> {
         garden.says(&sent, text).await?;
     }
     garden.pull(&unsent, &sent).await?;
-    garden.migrate(&unsent, LIBRARY).await?;
+    let report = garden
+        .migrate(&unsent, LIBRARY)
+        .await?
+        .context("a report")?;
+    // It says of the concept that it stays, and for which rule.
+    let concluded = garden.facts(&unsent, "dialog.rule/derives").await?;
+    let rule = concluded.iter().find(|rule| rule.contains("xyz.my/seen"));
+    let (rule, _) = rule
+        .and_then(|rule| rule.split_once(' '))
+        .context("a rule")?;
+    let told = report
+        .entries
+        .iter()
+        .filter_map(|entry| match &entry.became {
+            Err(kept @ Kept::Needed { .. }) => Some((entry.of.clone(), kept.to_string())),
+            _ => None,
+        });
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [(
+            Origin::Concept(read.into()),
+            format!(
+                ":xyz.late.plant.zoo/gone was removed, and stays for what needs it: \
+                 {rule} of :xyz.my/seen"
+            )
+        )]
+    );
     garden.pull(&sent, &unsent).await?;
     garden.migrate(&sent, LIBRARY).await?;
     for device in [&sent, &unsent] {
@@ -2522,6 +3427,97 @@ async fn it_moves_a_shared_space_on_one_device_alone() -> Result<()> {
     let tree = |device: &Branch| device.revision().map(|head| head.tree);
     assert_eq!(tree(&main), tree(&other));
     assert_eq!(tree(&main), tree(&shared));
+    Ok(())
+}
+
+/// Two devices move a space at once, each with a definition that it has not sent
+/// and whose name comes to that of the other's. The one whose push is taken has
+/// the name, whichever of the two that is, and what is written with it on 0.6
+/// before the other one tries again reads what it did.
+#[tokio::test]
+async fn it_gives_a_name_to_the_device_whose_move_is_taken() -> Result<()> {
+    let [one, two] = ["space:one", "space:two"];
+    for first in [true, false] {
+        let garden = Garden::open().await?;
+        let session = &garden.session;
+        let shared = garden.branch("shared").await?;
+        let [a, b] = [garden.device("a").await?, garden.device("b").await?];
+        for device in [&a, &b] {
+            brings_from(&garden, "fields", device, &planted()).await?;
+        }
+        let head = a.revision().context("a head")?;
+        shared.reset(head).perform(session).await?;
+        let pull = async |device: &Branch| -> Result<()> {
+            let pull = device.pull(Download::QueriedRanges);
+            pull.perform(session).await?;
+            device.refresh(session).await?;
+            Ok(())
+        };
+        for device in [&a, &b] {
+            device.set_upstream(&shared).perform(session).await?;
+            pull(device).await?;
+        }
+        brings_from(&garden, "of-a", &a, &defined(one, "id:petName", STRAY)).await?;
+        brings_from(&garden, "of-b", &b, &defined(two, "id:pet-name", POT)).await?;
+
+        let analyzer = fresh()?;
+        let libraries = libraries(LIBRARY);
+        let install = Install {
+            libraries: &libraries,
+            withdraw: &[],
+            record: &|_, _| Vec::new(),
+        };
+        let moves = async |device: &Branch| {
+            Box::pin(migrate_and_push(device, &install, &analyzer, session)).await
+        };
+        let (wins, other, row, theirs) = match first {
+            true => (&a, &b, "plant:1", "pot:1"),
+            false => (&b, &a, "pot:1", "plant:1"),
+        };
+        moves(wins).await?.context("a report")?;
+        let refused = moves(other).await;
+        let is_refused = matches!(
+            refused,
+            Err(MigrationError::Sync(SyncError::Push(
+                PushError::NonFastForward { .. }
+            )))
+        );
+        assert!(is_refused, "{refused:?}");
+        other.refresh(session).await?;
+        wins.refresh(session).await?;
+        garden.says(wins, SEES).await?;
+        wins.push().perform(session).await?;
+
+        pull(other).await?;
+        moves(other).await?.context("a report")?;
+        pull(wins).await?;
+        let (has, longer) = match first {
+            true => (one, two),
+            false => (two, one),
+        };
+        let later = garden.became(wins, longer).await?;
+        assert!(later.starts_with("xyz.my.late/pet-name-"), "{later}");
+        let later = later.trim_start_matches("xyz.my.");
+        for device in [&a, &b, &shared] {
+            device.refresh(session).await?;
+            assert_eq!(standing(device, session).await?, Standing::Current);
+            assert_eq!(garden.became(device, has).await?, "xyz.my.late/pet-name");
+            assert_eq!(
+                garden.became(device, longer).await?,
+                format!("xyz.my.{later}")
+            );
+            let seen = garden.says(device, "(select (?z :my/seen ?r))").await?;
+            assert_eq!(seen, [format!("({row} :my/seen \"yes\")")]);
+            for (name, row) in [("late/pet-name", row), (later, theirs)] {
+                let read = format!("(select (?z :{name} ?r))");
+                let read = garden.says(device, &read).await?;
+                assert!(read.len() == 1 && read[0].contains(row), "{name}: {read:?}");
+            }
+        }
+        let tree = |device: &Branch| device.revision().map(|head| head.tree);
+        assert_eq!(tree(&a), tree(&b));
+        assert_eq!(tree(&a), tree(&shared));
+    }
     Ok(())
 }
 

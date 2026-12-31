@@ -1,6 +1,6 @@
 //! What the concepts, commands and rules of a space become.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 use tonk_migration::{Attribute, Concept, Kept, Origin, Rule, Space, convert, moved};
@@ -231,5 +231,68 @@ fn it_leaves_the_names_of_tonks_pages_to_the_library() {
         let own = format!(":xyz.tonk/{name}-own");
         assert_eq!(moved(&space)["concept:own"], own);
         assert!(text(&space).contains(&format!(" :the {} ", &own[1..])));
+    }
+}
+
+/// Names that 0.5 told apart and that the letters of a relation do not: each
+/// definition has one of its own, the one that is written so already keeps it,
+/// and the report says it of every other.
+#[test]
+fn it_gives_each_definition_a_name_of_its_own() {
+    let alike = [
+        ["pet-name", "petName", "PetName", "pet_name", "pet name"].as_slice(),
+        &["shop/pet", "shop.pet"],
+        // The end of the fields' domain says the start of the name again.
+        &["cat", "pets/cat"],
+        &["n1a", "1a"],
+    ];
+    for names in alike {
+        for command in [false, true] {
+            let mut space = Space::default();
+            let id = "xyz.shop.pets/called".to_string();
+            let attribute = Attribute {
+                id,
+                kind: "text:".into(),
+                ..Attribute::default()
+            };
+            space.attributes.insert("the:called".into(), attribute);
+            for (at, name) in names.iter().enumerate() {
+                let address = format!("concept:{at}");
+                let concept = Concept {
+                    // One name may be a concept's and another a command's.
+                    command: command && at > 0,
+                    fields: BTreeMap::from([("called".into(), "the:called".into())]),
+                    ..Concept::default()
+                };
+                space.concepts.insert(address.clone(), concept);
+                space.names.insert(name.to_string(), address);
+            }
+            let moved = moved(&space);
+            let mut made: Vec<&String> = names
+                .iter()
+                .map(|name| &moved[&space.names[*name]])
+                .collect();
+            let first = made[0].clone();
+            assert!(
+                made[1..]
+                    .iter()
+                    .all(|name| name.starts_with(&format!("{first}-"))),
+                "{made:?}"
+            );
+            made.sort();
+            made.dedup();
+            assert_eq!(made.len(), names.len(), "{made:?}");
+
+            let notes = convert(&space).into_iter();
+            let notes = notes.flat_map(|outcome| outcome.result.expect("a text").notes);
+            let told: BTreeSet<String> = notes.map(|note| note.to_string()).collect();
+            // It says which is which, by the names that a person knows.
+            let by = names[0];
+            let tells = names[1..].iter().map(|called| {
+                let now = &moved[&space.names[*called]];
+                format!("the name {first}, which `{by}` has: `{called}` is {now}")
+            });
+            assert_eq!(told, tells.collect());
+        }
     }
 }

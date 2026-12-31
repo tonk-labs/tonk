@@ -426,3 +426,43 @@ fn it_draws_the_home_of_a_space() {
     let home = "\n  (id:tonk/space :name/referent ?home-of-space)";
     assert!(text.contains(home), "{text}");
 }
+
+/// Facets that 0.5 told apart and that the letters of a relation do not: each
+/// draws under a name of its own, and the report says which is which.
+#[test]
+fn it_gives_each_facet_a_name_of_its_own() {
+    let mut space = doors("my-view", "<p>{name}</p>");
+    let view = space.views.get_mut("concept:door").expect("the view");
+    let facets = [("myView", "<b>{name}</b>"), ("my_view", "<i>{name}</i>")];
+    for (facet, drawn) in facets {
+        view.facets.insert(facet.into(), drawn.into());
+    }
+    let views = convert(&space).into_iter().filter_map(|outcome| {
+        let Origin::View(_, facet) = outcome.of else {
+            return None;
+        };
+        let converted = outcome.result.expect("a text");
+        let (_, declared) = converted.text.split_once(" :the ").expect("a claim");
+        let name = declared.split(' ').next().expect("a name").to_string();
+        Some((facet, (name, converted)))
+    });
+    let views: BTreeMap<String, (String, Converted)> = views.collect();
+    let (name, plain) = &views["my-view"];
+    assert!(name.ends_with(".view/my-view"), "{name}");
+    assert_eq!(plain.notes, []);
+    let mut names = BTreeSet::from([name]);
+    for (facet, drawn) in facets {
+        let (now, converted) = &views[facet];
+        assert!(now.starts_with(&format!("{name}-")), "{now}");
+        assert!(names.insert(now), "{now}");
+        let element = &drawn[1..2];
+        assert!(
+            converted.text.contains(&format!("[:{element}")),
+            "{}",
+            converted.text
+        );
+        let notes: Vec<String> = converted.notes.iter().map(ToString::to_string).collect();
+        let says = format!("the name :{name}, which `my-view` has: `{facet}` is :{now}");
+        assert_eq!(notes, [says]);
+    }
+}

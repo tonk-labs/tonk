@@ -363,11 +363,36 @@ pub async fn space<E: Reader>(branch: &Branch, env: &E) -> Result<Space, ReadErr
     let mut space = gathered(settled.into_iter().flatten());
     // What an earlier run found a name to mean stands.
     for Fact { the, of, is } in facts(branch, DOMAIN, env).await? {
-        if let ("named", Value::String(name)) = (the.name().to_string().as_str(), is) {
-            space.names.insert(name, of.to_string());
+        let Value::String(said) = is else {
+            continue;
+        };
+        let of = of.to_string();
+        match the.name().to_string().as_str() {
+            "named" => {
+                space.names.insert(said, of);
+            }
+            "became" => {
+                space.given.entry(of).or_default().insert(said);
+            }
+            "runs" => {
+                if let Some((facet, declared)) = declared(&said) {
+                    let facets = space.declared.entry(of).or_default();
+                    let facet = facets.entry(facet.to_string()).or_default();
+                    facet.insert(declared.to_string());
+                }
+            }
+            _ => {}
         }
     }
     Ok(space)
+}
+
+/// The facet and the declaration that a mark of what a view runs as says:
+/// `myView: <sum> concept:…`.
+fn declared(said: &str) -> Option<(&str, &str)> {
+    let (facet, runs) = said.rsplit_once(": ")?;
+    let (_, this) = runs.split_once(' ')?;
+    this.starts_with("concept:").then_some((facet, this))
 }
 
 fn gathered(facts: impl Iterator<Item = Fact>) -> Space {

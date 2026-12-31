@@ -76,6 +76,13 @@ pub struct Space {
     /// Every entity with `xyz.tonk.route/path` and `xyz.tonk.route/concept`,
     /// by its address.
     pub routes: BTreeMap<String, Route>,
+    /// The full name in 0.6 that earlier runs gave a concept or a command, by
+    /// its address: several where devices gave one apart. It keeps it for as
+    /// long as its name of 0.5 leads to it, whatever comes beside it.
+    pub given: BTreeMap<String, BTreeSet<String>>,
+    /// The declarations that earlier runs made for a view, by the address of
+    /// its concept and the facet. Each is of one relation, so it tells the name.
+    pub declared: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
 }
 
 /// A concept or a command.
@@ -272,6 +279,28 @@ pub enum Note {
         /// What the changed command is called.
         command: String,
     },
+    /// The name it would have in 0.6. Another definition has it, which 0.5
+    /// told from this one: `cat` beside `pets/cat`.
+    Name {
+        /// What this one was called in 0.5: `pets/cat`.
+        called: String,
+        /// What it is called now: `:xyz.shop.pets/cat-` and eight letters.
+        now: String,
+        /// The name it goes without: `:xyz.shop.pets/cat`.
+        name: String,
+        /// What the one that has it was called: `cat`.
+        by: String,
+        /// Whether that one has it. Where devices that did not see each other
+        /// gave it to both, neither has it.
+        has: bool,
+    },
+    /// A name that the space says an earlier run gave it, and that 0.6 refuses
+    /// for it or for one of its views. It counts for nothing: any device can
+    /// write one.
+    Passed {
+        /// What it says, as far as that is short.
+        said: String,
+    },
 }
 
 /// Why something has no text. It stays stored as it is.
@@ -308,6 +337,17 @@ pub enum Kept {
         /// What was kept.
         origin: Origin,
     },
+    /// A rule that somebody wrote on 0.6 rests on it. It was removed on 0.5, on
+    /// a device that had not sent that, and stays as 0.6 has it for that rule. Or
+    /// it has another name now, and the rule was written with the one before.
+    Needed {
+        /// What it is called there: `:xyz.late.plant/gone`.
+        called: String,
+        /// What it is called now, where it was not removed.
+        now: Option<String>,
+        /// Each such rule, by its address, with what it concludes.
+        by: BTreeMap<String, Vec<String>>,
+    },
     /// Its text is no text of 0.6 beside what else the space holds.
     Refused {
         /// What the check says.
@@ -321,7 +361,23 @@ impl fmt::Display for Note {
             Note::Style(None) => write!(f, "the style written in it"),
             Note::Style(Some(name)) => write!(f, "the style {name}"),
             Note::Font(name) => write!(f, "the font {name}"),
+            Note::Name {
+                called,
+                now,
+                name,
+                by,
+                has,
+            } => {
+                let has = if *has { "has" } else { "would have too" };
+                write!(
+                    f,
+                    "the name {name}, which `{by}` {has}: `{called}` is {now}"
+                )
+            }
             Note::Attribute { element, name } => write!(f, "{name} of {element}"),
+            Note::Passed { said } => {
+                write!(f, "the name {said:?} given to it before, which 0.6 refuses")
+            }
             Note::Earlier { rule, command } => {
                 write!(f, "an answer to {command} as it is now, by the rule {rule}")
             }
@@ -343,6 +399,24 @@ impl fmt::Display for Kept {
                 )
             }
             Kept::Needs { origin } => write!(f, "it needs {origin}, which is kept as it was"),
+            Kept::Needed { called, now, by } => {
+                match now {
+                    None => write!(f, "{called} was removed, and stays for what needs it: ")?,
+                    Some(now) => write!(
+                        f,
+                        "{called} is called {now} now, and this was written with the name \
+                         before: "
+                    )?,
+                }
+                for (at, (rule, concludes)) in by.iter().enumerate() {
+                    let and = if at > 0 { ", " } else { "" };
+                    write!(f, "{and}{rule}")?;
+                    if !concludes.is_empty() {
+                        write!(f, " of {}", concludes.join(" and "))?;
+                    }
+                }
+                Ok(())
+            }
             Kept::Refused { said } => write!(f, "refused: {said}"),
         }
     }
@@ -389,6 +463,10 @@ pub fn moved(space: &Space) -> BTreeMap<String, String> {
 ///
 /// A field that no concept has is kept: 0.6 defines a field with its concept.
 ///
+/// A definition keeps the name that an earlier run gave it, but where a view
+/// that came later would have too long a name under that one and not under the
+/// one it would be given now: it takes that, and its notes say so.
+///
 /// A rule that reads no command is not here: Dialog's own migration moves
 /// it as it is stored. One that names a definition as a value, a shortcut for
 /// a command, is: what it names has another address in 0.6, `:xyz.pets/feed`.
@@ -405,6 +483,19 @@ pub fn convert(space: &Space) -> Vec<Outcome> {
     let space = &space;
     let mut out = concept::outcomes(space, &names, &naming);
     out.extend(view::outcomes(space, &names));
+    for outcome in &mut out {
+        let of = match &outcome.of {
+            Origin::Concept(of) | Origin::Command(of) => (of.clone(), None),
+            Origin::View(of, facet) => (of.clone(), Some(facet.clone())),
+            _ => continue,
+        };
+        if let (Ok(converted), Some(note)) = (&mut outcome.result, names.beside.get(&of)) {
+            converted.notes.push(note.clone());
+        }
+        if let (Ok(converted), (address, None)) = (&mut outcome.result, &of) {
+            converted.notes.extend(names.passed(space, address));
+        }
+    }
     out.extend(cell::outcomes(space, &names));
     out.extend(route::outcomes(space, &names));
     let fields: BTreeSet<&String> = space
