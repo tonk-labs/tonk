@@ -1376,6 +1376,44 @@ async fn it_asks_before_a_paused_space_is_sent() -> Result<()> {
     Ok(())
 }
 
+/// The libraries of a program whose person asks for the move just after it was
+/// refused for the first time.
+#[derive(Default)]
+struct AskedMeanwhile(std::sync::atomic::AtomicBool);
+
+#[async_trait::async_trait]
+impl Libraries for AskedMeanwhile {
+    async fn text(&self, source: &str) -> Result<String, String> {
+        Bundled.text(source).await
+    }
+
+    fn converts(&self, _: &Asked) -> bool {
+        self.0.swap(true, std::sync::atomic::Ordering::AcqRel)
+    }
+}
+
+/// Who asks for the move while a try that began before is still ending has it
+/// made, and isn't told what that try met.
+#[tokio::test]
+async fn it_moves_for_who_asks_while_a_refused_try_ends() -> Result<()> {
+    let garden = Garden::open().await?;
+    let reactor = garden.reactor_with(Arc::new(AskedMeanwhile::default()));
+    let reactor = reactor.await?;
+    let opened = || reactor.repository("garden").branch("main");
+    let (before, asked) = (opened(), opened());
+    let (refused, moved) = tokio::join!(
+        before.migrate_once(&garden.session),
+        asked.migrate_once(&garden.session)
+    );
+    assert!(
+        matches!(refused, Err(ReactorError::Held { .. })),
+        "{refused:?}"
+    );
+    assert!(moved?.is_some());
+    assert!(!opened().migration_pending(&garden.session).await?);
+    Ok(())
+}
+
 /// A program that was not told to moves nothing, whatever it opens: it
 /// answers why before it asks a server, and the space stays byte for byte.
 #[tokio::test]

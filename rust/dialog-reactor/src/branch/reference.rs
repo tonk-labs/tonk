@@ -219,9 +219,21 @@ impl<'a> BranchReference<'a> {
         }
         let _moving = state.moving().lock().await;
         if state.migration_claimed() {
-            // Whoever held the lock tried, and the move still waits.
-            let waits = state.waiting().map(|waits| waits.error(&state.branch));
-            return waits.map_or(Ok(None), Err);
+            // Whoever held the lock tried, and may have begun before the
+            // person answered what the move waits for.
+            let answered = match state.waiting() {
+                Some(Waiting::Person) => {
+                    moving::may_move(&state.branch, self.reactor().libraries(), env).await?;
+                    true
+                }
+                Some(Waiting::Paused) => state.sends_paused(),
+                _ => false,
+            };
+            if !answered {
+                let waits = state.waiting().map(|waits| waits.error(&state.branch));
+                return waits.map_or(Ok(None), Err);
+            }
+            state.retry_migration();
         }
         if !moving::is_shut(&state.branch, env).await? {
             return Ok(None);
