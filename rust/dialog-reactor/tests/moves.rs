@@ -644,6 +644,44 @@ async fn it_waits_where_its_server_is_lost_before_it_took_the_move() -> Result<(
     Ok(())
 }
 
+/// A space whose server could not be reached stays as it is for everyone who
+/// opens it: a read doesn't try again. A pull that reaches the server does,
+/// without a new worker, and what the person saves next goes through.
+#[tokio::test]
+async fn it_moves_once_a_pull_reaches_its_server() -> Result<()> {
+    let garden = Garden::open().await?;
+    let service = UcanServer::start(1 << 24).await?;
+    let gate = Gate::before(&service).await?;
+    let before = garden.serve("main", &gate.endpoint).await?.revision();
+    gate.is(Gate::CLOSED);
+
+    let reactor = garden.reactor().await?;
+    let opened = || reactor.repository("garden").branch("main");
+    let waits = |refused: &Result<Option<Report>, ReactorError>| {
+        matches!(refused, Err(ReactorError::Waits { refused: false, .. }))
+    };
+    let refused = opened().migrate_once(&garden.session).await;
+    assert!(waits(&refused), "{refused:?}");
+
+    gate.is(Gate::OPEN);
+    opened().migrate_once(&garden.session).await?;
+    let branch = garden.branch("main").await?;
+    assert_eq!(branch.revision(), before, "a read tries it again");
+
+    let pull = opened().pull(Download::MinimalRanges);
+    pull.perform(&garden.session).await?;
+    let moved = opened().migrate_once(&garden.session).await?;
+    assert!(moved.is_some(), "the pull has it tried again");
+    let late = text("xyz.pets.pet/name", "id:late", "Late")?;
+    let save = opened().transaction().assert(late).commit();
+    save.perform(&garden.session).await?;
+    let branch = garden.branch("main").await?;
+    assert!(!branch.needs_migration(&garden.session).await?);
+    let names = garden.facts(&branch, "xyz.pets.pet/name").await?;
+    assert!(names.contains(&("id:late".to_owned(), "Late".to_owned())));
+    Ok(())
+}
+
 /// An account that was never confirmed is served nothing, and no other device
 /// of it was: what it holds moves without its server, for it has to open to be
 /// confirmed. What is there is sent once it is.
