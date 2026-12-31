@@ -313,7 +313,7 @@ impl dialog_capability::Provider<tonk_schema::command::CreateBranch> for crate::
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use ::axum::Router;
     use ::axum::body::Body;
     use ::axum::http::{Request, StatusCode};
@@ -600,14 +600,22 @@ mod tests {
         site: &str,
         field: &str,
     ) -> Option<String> {
+        site_field(app, &format!("profile:tonk/branch/{branch}"), site, field).await
+    }
+
+    /// The `xyz.tonk.site/{field}` text the branch `at` holds for `site`.
+    pub(crate) async fn site_field(
+        app: &Router,
+        at: &str,
+        site: &str,
+        field: &str,
+    ) -> Option<String> {
         let query = format!(
             r#"{{"predicate":{{"with":{{"{field}":{{"the":"xyz.tonk.site/{field}","as":"Text","cardinality":"one"}}}}}},"terms":{{"this":"{site}","{field}":{{"?":{{"name":"{field}"}}}}}}}}"#
         );
         let mut request = Request::builder()
             .method("POST")
-            .uri(format!(
-                "/api/repository/profile:tonk/branch/{branch}/query"
-            ))
+            .uri(format!("/api/repository/{at}/query"))
             .header("content-type", "application/json")
             .body(Body::from(query))
             .unwrap();

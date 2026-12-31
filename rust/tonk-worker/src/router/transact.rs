@@ -160,6 +160,9 @@ pub async fn transact(
     Ok(response)
 }
 
+/// The command by which a page says which address it opens.
+const LOAD: &str = ":tonk/load";
+
 /// Send the command a page named, as the document that sends it
 /// ([`tonk_document::invoke`]): checked, landed and answered as a document is
 /// that a person writes, so what a page may send is said in one place.
@@ -188,10 +191,16 @@ async fn send(
             false => tonk_state.reactor.repository(&path.repo),
         };
         let env = &tonk_state.operator;
+        // A branch that shows a space while it waits takes no commit, and has
+        // to be told which page a tab opens: the stamp goes in the session, so
+        // it is sent past the branch, as to one that nobody has made.
+        let opens =
+            invocation.command == LOAD && repository.branch(&path.branch).may_write().is_err();
         // A branch nobody has made yet has no library that declares a command,
         // nor anything a commit should make: `:tonk/load` reaches one of a tab
         // that opens `/space/{branch}@{did}`, or a space not yet here.
         let session = match repository.branch(&path.branch).acquire(env).await {
+            Ok(_) if opens => None,
             Ok(session) if session.handle().revision().is_some() => {
                 // The library that declares the command comes with the move of
                 // a space an earlier release wrote. So a command waits for it,
@@ -684,7 +693,7 @@ pub(crate) mod tests {
     }
 
     /// What `/transact` answers the tab `tab-7`, which sends `body` to `at`.
-    async fn transact(state: &AppState, at: &str, body: Json) -> (StatusCode, String) {
+    pub(crate) async fn transact(state: &AppState, at: &str, body: Json) -> (StatusCode, String) {
         let (app, _lsp) = crate::api_router_from_state(state.clone());
         let mut request = Request::builder()
             .method("POST")
