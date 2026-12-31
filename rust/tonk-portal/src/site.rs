@@ -56,7 +56,7 @@ pub(crate) struct TonkSite {
     inner: StateCell,
     /// The self-heal subscription on this site's own `:tonk/site` stamp.
     /// Held for the element's lifetime; its `Drop` cancels upstream.
-    heal: Rc<RefCell<Option<Subscription>>>,
+    heal: Slot,
     /// Whether a resolve pass is already queued for this turn, and why.
     /// The renderer writes `with`, `allow` and `path` one `setAttribute` at
     /// a time; each fires a callback, and they all coalesce into the one
@@ -67,6 +67,17 @@ pub(crate) struct TonkSite {
     /// is counted as a remount rather than a first mount.
     connected_before: bool,
 }
+
+/// What a site watches. Dropping a subscription cancels it.
+#[derive(Default)]
+struct Watches {
+    /// Its stamp on the branch it names.
+    stamp: Option<Subscription>,
+    /// Its stamp on the branch that is read meanwhile ([`READS_ATTR`]).
+    aside: Option<Subscription>,
+}
+
+type Slot = Rc<RefCell<Watches>>;
 
 /// Why `<tonk-site>` is resolving its route, so a guest frame it builds is
 /// counted under the cause that made it build one.
@@ -125,10 +136,11 @@ impl CustomElement for TonkSite {
         // its probe with it: a probe left behind would read as "already
         // watching" when the element is reconnected, and the heal would
         // never subscribe again.
-        self.heal.borrow_mut().take();
+        self.heal.take();
         if let Ok(Some(probe)) = this.query_selector(":scope > [data-site-heal]") {
             probe.remove();
         }
+        stop_reading(this);
     }
 
     fn attribute_changed_callback(
@@ -312,6 +324,10 @@ fn resolve_and_render(this: &HtmlElement, cell: StateCell, trigger: Trigger) {
         Ok(None) => return,
         Err(message) => return render_site_error(&host, &message),
     };
+    let (with, allow) = match aside(&host) {
+        Some(aside) => read_from(&with, allow, aside),
+        None => (with, allow),
+    };
     // Clear a previous pass's visible error (a re-stamp can heal a
     // malformed site) so the error text never lingers next to the iframe.
     if host.get_attribute("data-state").as_deref() == Some("malformed") {
@@ -395,7 +411,7 @@ fn resolve_and_render(this: &HtmlElement, cell: StateCell, trigger: Trigger) {
         // A claim the worker could not take once (a restarting worker, a
         // dropped port) gets one more try a second later. A second failure
         // is shown: without the stamp the guest would wait forever.
-        let target: Element = host.clone().into();
+        let target = claimant(&host);
         let Err(error) = tonk_host::consumer::claim(&target, &request).await else {
             return;
         };
@@ -419,6 +435,110 @@ fn resolve_and_render(this: &HtmlElement, cell: StateCell, trigger: Trigger) {
 /// Marks a site whose branch an earlier release wrote, until it is moved to
 /// this one's format: the self-heal's stream says so.
 const MOVING_ATTR: &str = "data-site-moving";
+
+/// Where a site reads from while its space waits to be moved: the `with` this
+/// is meant for, and the location of the branch that shows what is here. The
+/// self-heal's stream names it, and the site returns to its own branch as soon
+/// as that answers.
+const READS_ATTR: &str = "data-site-reads";
+
+/// The branch `host` reads from in place of the one it names, if it does.
+fn aside(host: &Element) -> Option<Location> {
+    let reads = host.get_attribute(READS_ATTR)?;
+    let (with, aside) = reads.split_once(' ')?;
+    if host.get_attribute("with").as_deref() != Some(with) {
+        return None;
+    }
+    aside.parse().ok()
+}
+
+/// What a guest of `with` that may reach `allow` reads at `aside` and may
+/// reach there: that in place of `with`, and nothing more.
+fn read_from(with: &Location, allow: Allow, aside: Location) -> (Location, Allow) {
+    let allow = match allow {
+        Allow::Any => Allow::Any,
+        Allow::Only(locations) => {
+            let reached = locations
+                .into_iter()
+                .map(|location| match location.same_reach(with) {
+                    true => aside.clone(),
+                    false => location,
+                });
+            Allow::Only(reached.collect())
+        }
+    };
+    (aside, allow)
+}
+
+/// The element that claims for the site: it routes by its own `with`.
+pub(crate) fn claimant(host: &Element) -> Element {
+    let reader = aside(host).and_then(|_| {
+        let reader = host.query_selector(":scope > [data-site-reader]");
+        reader.ok().flatten()
+    });
+    reader.unwrap_or_else(|| host.clone())
+}
+
+/// Have the site show the branch `name` of its space until its own answers.
+fn start_reading(host: &HtmlElement, cell: &StateCell, slot: &Slot, name: &str) {
+    let Some(with) = host.get_attribute("with") else {
+        return;
+    };
+    let Ok(own) = with.parse::<Location>() else {
+        return;
+    };
+    let mut location = own;
+    location.branch = Some(name.to_owned());
+    if aside(host).as_ref() == Some(&location) {
+        return;
+    }
+    stop_reading(host);
+    let document = window().and_then(|window| window.document());
+    let Some(Ok(reader)) = document.map(|document| document.create_element("span")) else {
+        return;
+    };
+    let at = location.to_string();
+    let _ = reader.set_attribute("hidden", "");
+    let _ = reader.set_attribute("data-site-reader", "");
+    let _ = reader.set_attribute("with", &at);
+    let _ = host.append_child(&reader);
+    let _ = host.set_attribute(READS_ATTR, &format!("{with} {at}"));
+    resolve_and_render(host, cell.clone(), Trigger::Navigation);
+
+    // Its stamp is lost with the worker as any is.
+    let host_for_frame = host.clone();
+    let reset: Closure<dyn FnMut(JsValue, JsValue)> =
+        Closure::new(move |payload: JsValue, _opts: JsValue| {
+            if js_sys::Array::from(&payload).length() == 0 {
+                heal_claim(&host_for_frame);
+            }
+        });
+    let _ = js_sys::Reflect::set(&reader, &"reset".into(), &reset.into_js_value());
+    let Some(body) = heal_query(&site_entity(host)) else {
+        return;
+    };
+    let slot = slot.clone();
+    spawn_local(async move {
+        let tag = JsValue::from_str("site-reader");
+        match consumer::subscribe_claimed(&reader, &body, Some(&tag)).await {
+            Ok(subscription) if reader.is_connected() => {
+                slot.borrow_mut().aside = Some(subscription);
+            }
+            Ok(_) => {}
+            Err(error) => tonk_common::log!("tonk-site: reader subscribe failed: {error:?}"),
+        }
+    });
+}
+
+/// Return to the branch the site names. `false` where it is there already.
+fn stop_reading(host: &HtmlElement) -> bool {
+    let read = host.has_attribute(READS_ATTR);
+    let _ = host.remove_attribute(READS_ATTR);
+    if let Ok(Some(reader)) = host.query_selector(":scope > [data-site-reader]") {
+        reader.remove();
+    }
+    read
+}
 
 /// How long a failed `:tonk/load` claim waits before its one retry.
 const CLAIM_RETRY_MS: i32 = 1_000;
@@ -446,7 +566,7 @@ const CLAIM_RETRY_MS: i32 = 1_000;
 /// Deferred a microtask: inside a render pass this callback can be
 /// delivered after the element was detached again (the reaction-queue
 /// hazard), and the dispatch must come from a connected tree.
-fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Rc<RefCell<Option<Subscription>>>) {
+fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Slot) {
     let host = this.clone();
     spawn_local(async move {
         let _ = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&JsValue::UNDEFINED))
@@ -473,8 +593,11 @@ fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Rc<RefCell<Optio
                 return;
             }
             existing.remove();
-            // Dropping the subscription cancels the old branch's watch.
-            slot.borrow_mut().take();
+            // Dropping the subscriptions cancels the old branch's watch.
+            slot.take();
+            if aside(&host).is_none() {
+                stop_reading(&host);
+            }
         }
         let Some(document) = window().and_then(|w| w.document()) else {
             return;
@@ -489,10 +612,19 @@ fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Rc<RefCell<Optio
 
         let site = site_entity(&host);
         let (host_for_frame, cell_for_frame) = (host.clone(), cell.clone());
+        let slot_for_frame = slot.clone();
         let reset: Closure<dyn FnMut(JsValue, JsValue)> =
             Closure::wrap(Box::new(move |payload: JsValue, _opts: JsValue| {
                 let _ = host_for_frame.remove_attribute(MOVING_ATTR);
                 let stamped = js_sys::Array::from(&payload).length() != 0;
+                if stop_reading(&host_for_frame) {
+                    // It is moved: what the space itself holds is shown, in
+                    // the place of what was here before.
+                    slot_for_frame.borrow_mut().aside = None;
+                    boot::remove_failure(&host_for_frame);
+                    let cell = cell_for_frame.clone();
+                    return resolve_and_render(&host_for_frame, cell, Trigger::Navigation);
+                }
                 boot::answered(&host_for_frame, &cell_for_frame, stamped);
                 if !stamped {
                     heal_claim(&host_for_frame);
@@ -510,8 +642,19 @@ fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Rc<RefCell<Optio
                     Some("pending") => heal_claim(&host_for_notice),
                     control => {
                         let _ = host_for_notice.set_attribute(MOVING_ATTR, "");
-                        match control.and_then(waits::of) {
-                            Some(waits) => {
+                        let reads = js_sys::Reflect::get(&payload, &"reads".into()).ok();
+                        let reads = reads.and_then(|reads| reads.as_string());
+                        match (control.and_then(waits::of), reads) {
+                            (Some(waits), Some(reads)) => {
+                                boot::answered(&host_for_notice, &cell, true);
+                                start_reading(&host_for_notice, &cell, &slot_for_notice, &reads);
+                                let (host, cell) = (host_for_notice.clone(), cell.clone());
+                                let slot = slot_for_notice.clone();
+                                boot::read(&host_for_notice, waits, move || {
+                                    watch_again(&host, cell.clone(), slot.clone());
+                                });
+                            }
+                            (Some(waits), None) => {
                                 let (host, cell) = (host_for_notice.clone(), cell.clone());
                                 let slot = slot_for_notice.clone();
                                 boot::wait(&host_for_notice, &cell.clone(), waits, move || {
@@ -519,7 +662,7 @@ fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Rc<RefCell<Optio
                                 });
                             }
                             // It is being moved now, which the guest says.
-                            None => boot::answered(&host_for_notice, &cell, true),
+                            (None, _) => boot::answered(&host_for_notice, &cell, true),
                         }
                     }
                 }
@@ -535,7 +678,9 @@ fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Rc<RefCell<Optio
         match consumer::subscribe_claimed(&probe, &body, Some(&tag)).await {
             // A probe replaced while its subscribe was in flight drops the
             // late subscription rather than overwrite its successor's.
-            Ok(subscription) if probe.is_connected() => *slot.borrow_mut() = Some(subscription),
+            Ok(subscription) if probe.is_connected() => {
+                slot.borrow_mut().stamp = Some(subscription);
+            }
             Ok(_) => {}
             Err(error) => {
                 tonk_common::log!("tonk-site: heal subscribe failed: {error:?}");
@@ -546,11 +691,11 @@ fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Rc<RefCell<Optio
 
 /// Watch the site's stamp by a new stream. The worker that waits to move the
 /// branch tries at once for it, and it says anew what is waited for.
-fn watch_again(host: &HtmlElement, cell: StateCell, slot: Rc<RefCell<Option<Subscription>>>) {
+fn watch_again(host: &HtmlElement, cell: StateCell, slot: Slot) {
     if let Ok(Some(probe)) = host.query_selector(":scope > [data-site-heal]") {
         probe.remove();
     }
-    slot.borrow_mut().take();
+    slot.borrow_mut().stamp = None;
     install_self_heal(host, cell, slot);
 }
 
@@ -575,7 +720,7 @@ fn heal_claim(host: &Element) {
     };
     let site = site_entity(&html_host);
     let request = load_claim(&site, &path);
-    let host = host.clone();
+    let host = claimant(host);
     spawn_local(async move {
         if let Err(error) = consumer::claim(&host, &request).await {
             tonk_common::log!("tonk-site: heal claim failed for {path}: {error:?}");
@@ -835,7 +980,7 @@ mod tests {
         let _ = host.set_attribute("with", "main@did:key:zSpace");
         fake.container.append_child(&host).expect("attach site");
 
-        let slot = Rc::new(RefCell::new(None));
+        let slot = Slot::default();
         install_self_heal(&host, StateCell::default(), slot.clone());
         flush().await;
         assert_eq!(
@@ -843,7 +988,7 @@ mod tests {
             Some("site-heal"),
             "the heal subscription opens once the site connects"
         );
-        assert!(slot.borrow().is_some());
+        assert!(slot.borrow().stamp.is_some());
 
         let probe = host
             .query_selector("[data-site-heal]")
@@ -1067,12 +1212,74 @@ mod tests {
         flush().await;
         assert!(!first.is_connected() && probe().is_connected());
         // The new stream says anew what is waited for.
-        waits_for("waits-for-access");
-        button(waits::ALONE).click();
+        waits_for("waits-to-send");
+        button(waits::SEND).click();
         flush().await;
-        assert_eq!(chosen.borrow().last().unwrap(), "alone");
+        assert_eq!(chosen.borrow().last().unwrap(), "send");
         let said = notice().unwrap().text_content().unwrap();
         assert!(said.contains("a rule does not read"), "{said}");
+        fake.container.remove();
+    }
+
+    /// While its space waits, a site shows what is here from the branch the
+    /// stream names, says above it why it can't be changed, and lets its guest
+    /// reach that branch in place of its own. It returns by itself.
+    #[dialog_common::test]
+    async fn it_shows_what_is_here_while_its_space_waits() {
+        register();
+        let fake = FakeHost::install();
+        let host = site("main@did:key:zReader");
+        let allow = "main@did:key:zReader main@did:key:zOther";
+        host.set_attribute("allow", allow).unwrap();
+        fake.container.append_child(&host).expect("attach site");
+        flush().await;
+        let probe = |name: &str| host.query_selector(&format!(":scope > [{name}]")).unwrap();
+        let hears = |method: &str, payload: &JsValue| {
+            let probe = probe("data-site-heal").expect("the site watches its stamp");
+            let method: Function = Reflect::get(&probe, &method.into()).unwrap().into();
+            method.call2(&probe, payload, &JsValue::NULL).unwrap();
+        };
+        let frame = || host.query_selector("iframe").unwrap().unwrap();
+        let own = frame();
+
+        let said = Object::new();
+        Reflect::set(&said, &"control".into(), &"waits-for-access".into()).unwrap();
+        Reflect::set(&said, &"reads".into(), &"tonk-reading-1".into()).unwrap();
+        for _ in 0..2 {
+            hears("notice", &said);
+            flush().await;
+        }
+        // One that is taken down is gone a moment later.
+        boot::sleep(200).await;
+        let aside: Location = "tonk-reading-1@did:key:zReader".parse().unwrap();
+        assert_eq!(super::aside(&host), Some(aside.clone()));
+        let reader = probe("data-site-reader").expect("it claims there");
+        assert_eq!(reader.get_attribute("with"), Some(aside.to_string()));
+        assert_eq!(claimant(&host), reader);
+        let shown = frame();
+        assert_ne!(shown, own, "the guest is another branch's");
+        let says = probe("data-site-failure").expect("it says why");
+        let text = says.text_content().unwrap();
+        assert!(text.contains(waits::NO_ACCESS.reading), "{text}");
+        assert!(says.next_element_sibling().is_some());
+
+        let (with, reach) = read_from(
+            &"main@did:key:zReader".parse().unwrap(),
+            allow.parse().unwrap(),
+            aside.clone(),
+        );
+        assert_eq!(with, aside);
+        assert!(reach.permits(&aside));
+        assert!(reach.permits(&"main@did:key:zOther".parse().unwrap()));
+        assert!(!reach.permits(&"main@did:key:zReader".parse().unwrap()));
+
+        hears("reset", &js_sys::Array::new().into());
+        flush().await;
+        assert_eq!(super::aside(&host), None);
+        assert!(probe("data-site-reader").is_none() && probe("data-site-failure").is_none());
+        boot::sleep(200).await;
+        assert_ne!(frame(), shown);
+        assert_eq!(claimant(&host), *host.unchecked_ref::<Element>());
         fake.container.remove();
     }
 

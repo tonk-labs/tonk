@@ -8,7 +8,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use dialog_corpus::{Entity, Statement};
 use dialog_query::ConceptQuery;
-use dialog_repository::{Branch, CommitError, Ephemeral, Stack, session_layer};
+use dialog_repository::{Branch, CommitError, Ephemeral, Revision, Stack, session_layer};
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
@@ -24,6 +24,8 @@ pub enum Waiting {
     Server,
     /// A proof that this device may read the space.
     Proof,
+    /// Its person, who paused it and is asked whether it may send once.
+    Paused,
     /// Its person, who has to ask for it ([`crate::trial`]).
     Person,
     /// An update of tonk: a later release moved what its server holds.
@@ -37,6 +39,7 @@ impl Waiting {
         match error {
             ReactorError::Waits { refused: true, .. } => Some(Self::Proof),
             ReactorError::Waits { .. } => Some(Self::Server),
+            ReactorError::Paused => Some(Self::Paused),
             ReactorError::Held { .. } => Some(Self::Person),
             ReactorError::NewerFormat { source, .. } => Newer::of(source).map(Self::Update),
             _ => None,
@@ -57,6 +60,7 @@ impl Waiting {
                 let reason = crate::trial::refusal();
                 return ReactorError::Held { reason };
             }
+            Self::Paused => return ReactorError::Paused,
             Self::Proof => true,
             Self::Server => false,
         };
@@ -130,8 +134,13 @@ pub struct BranchState {
     migration_failed: std::sync::atomic::AtomicBool,
     /// What the move waited for the last time it was tried.
     waiting: Mutex<Option<Waiting>>,
-    /// Whether a person chose to have it moved without its server.
-    alone: std::sync::atomic::AtomicBool,
+    /// Whether a person let it send its move though they paused it.
+    sends_paused: std::sync::atomic::AtomicBool,
+    /// The head no branch to read from could be made of, and why
+    /// ([`BranchReference::read_aside`]).
+    ///
+    /// [`BranchReference::read_aside`]: crate::BranchReference::read_aside
+    missed_aside: Mutex<Option<(Revision, String)>>,
     /// How often something was brought to this branch, by which what an
     /// earlier release wrote can have come late.
     arrivals: std::sync::atomic::AtomicU64,
@@ -187,7 +196,8 @@ impl BranchState {
             migration_claimed: std::sync::atomic::AtomicBool::new(false),
             migration_failed: std::sync::atomic::AtomicBool::new(false),
             waiting: Mutex::new(None),
-            alone: std::sync::atomic::AtomicBool::new(false),
+            sends_paused: std::sync::atomic::AtomicBool::new(false),
+            missed_aside: Mutex::new(None),
             arrivals: std::sync::atomic::AtomicU64::new(1),
             looked: std::sync::atomic::AtomicU64::new(0),
             look_failed: std::sync::atomic::AtomicBool::new(false),
@@ -236,19 +246,30 @@ impl BranchState {
         }
     }
 
-    /// Have the next try move the branch without its server, as a person may
-    /// choose where that has no proof for this device
-    /// ([`ReactorError::Waits`](crate::ReactorError::Waits)). What the server
-    /// holds is joined after it, once there is access.
-    pub fn move_alone(&self) {
-        self.alone.store(true, std::sync::atomic::Ordering::Release);
+    /// Have the next try move the branch and send that, though its person
+    /// paused it ([`ReactorError::Paused`](crate::ReactorError::Paused)): they
+    /// said so. It stays paused.
+    pub fn send_paused(&self) {
+        self.sends_paused
+            .store(true, std::sync::atomic::Ordering::Release);
         self.retry_migration();
         self.hurry();
     }
 
-    /// Whether the branch is to move without its server.
-    pub(crate) fn moves_alone(&self) -> bool {
-        self.alone.load(std::sync::atomic::Ordering::Acquire)
+    /// Whether the branch is to send its move though it is paused.
+    pub(crate) fn sends_paused(&self) -> bool {
+        self.sends_paused.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// The head no branch to read from could be made of, and why.
+    pub(crate) fn missed_aside(&self) -> Option<(Revision, String)> {
+        self.missed_aside.lock().clone()
+    }
+
+    /// Keep that no branch to read from could be made, or that it may be tried
+    /// again.
+    pub(crate) fn miss_aside(&self, missed: Option<(Revision, String)>) {
+        *self.missed_aside.lock() = missed;
     }
 
     /// What the move waited for the last time it was tried, until it is made.

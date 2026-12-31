@@ -81,8 +81,8 @@ pub mod events {
 pub enum Move {
     /// To convert what an earlier release wrote.
     Convert,
-    /// To move it without its server, which has no proof for this device.
-    Alone,
+    /// To send the move once though the space is paused.
+    Send,
 }
 
 // Wasm-only — the installed host, transport, and event-dispatch

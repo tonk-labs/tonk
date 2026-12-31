@@ -356,16 +356,41 @@ impl TonkSite {
         Ok(session)
     }
 
+    /// Acquire the branch `name` to read it, and to write nothing. While it
+    /// can't be moved to this release that is the branch which shows what is
+    /// here ([`dialog_reactor::BranchReference::read_aside`]), and why is said
+    /// on the standard error.
+    pub async fn named_branch_to_read(&self, name: &str) -> Result<BranchSession, ReactorError> {
+        let waits = match self.named_branch(name).await {
+            Err(error @ ReactorError::Waits { .. }) => error,
+            opened => return opened,
+        };
+        let space = self.reactor.repository(REPO_NAME);
+        let Ok(Some(aside)) = space.branch(name).read_aside(&self.operator).await else {
+            return Err(waits);
+        };
+        eprintln!("this can only be read here for now: {waits}");
+        space.branch(&aside).acquire(&self.operator).await
+    }
+
+    /// Acquire the site's active branch to read it, as
+    /// [`Self::named_branch_to_read`] does.
+    pub async fn branch_to_read(&self) -> Result<BranchSession, ReactorError> {
+        self.named_branch_to_read(&self.active().await?).await
+    }
+
+    async fn active(&self) -> Result<String, ReactorError> {
+        let active = crate::branches::active_name(self).await;
+        active.map_err(|error| ReactorError::BranchNotFound {
+            repo: REPO_NAME.to_owned(),
+            branch: "active".to_owned(),
+            reason: error.to_string(),
+        })
+    }
+
     /// Acquire the site's active branch, as [`Self::named_branch`] does.
     pub async fn branch(&self) -> Result<BranchSession, ReactorError> {
-        let name = crate::branches::active_name(self).await.map_err(|error| {
-            ReactorError::BranchNotFound {
-                repo: REPO_NAME.to_owned(),
-                branch: "active".to_owned(),
-                reason: error.to_string(),
-            }
-        })?;
-        self.named_branch(&name).await
+        self.named_branch(&self.active().await?).await
     }
 }
 

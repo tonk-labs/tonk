@@ -1435,7 +1435,7 @@ fn handle_evaluate(host: &Element, port: &MessagePort, data: &JsValue) {
         .ok()
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let host = host.clone();
+    let host = crate::site::claimant(host);
     let port = port.clone();
     spawn_local(async move {
         match host_consumer::evaluate(&host, &document, transact).await {
@@ -3213,7 +3213,7 @@ mod tests {
     fn it_lets_no_page_of_a_space_have_it_converted() {
         for path in [
             "/api/repository/did:key:zSpace/branch/main/move/convert",
-            "/api/repository/did:key:zSpace/branch/main/query/../move/alone?x",
+            "/api/repository/did:key:zSpace/branch/main/query/../move/send?x",
             "/api/repository/did:key:zSpace/branch/main\\move\\convert",
         ] {
             assert!(chooses_a_move(&relayed_path(path).unwrap()), "{path}");

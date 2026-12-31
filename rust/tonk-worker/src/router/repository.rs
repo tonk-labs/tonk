@@ -2985,9 +2985,42 @@ async fn report_space_removal(
 /// The self-replica (subject == profile) is refused: its row is hidden
 /// chrome in the Hub, and deleting the profile's own storage would take
 /// every space with it.
+///
+/// A space that still waits for the move to this release, and has a server,
+/// keeps its storage: what was written there and not sent can't have been sent
+/// by this release. Whoever joins it again here finds it, and it goes with the
+/// move.
 pub(crate) async fn remove_space_inner(
     state: &AppState,
     subject: &Did,
+) -> Result<(), RepositoryError> {
+    remove(state, subject, true).await
+}
+
+/// Remove a space as [`remove_space_inner`] does, with whatever is in it.
+pub(crate) async fn erase_space(state: &AppState, subject: &Did) -> Result<(), RepositoryError> {
+    remove(state, subject, false).await
+}
+
+/// Whether `subject` has a server and waits to be moved to this release. One
+/// that can't be read is taken for such a space.
+async fn waits_to_be_moved(tonk: &TonkState, subject: &Did) -> bool {
+    let repository = tonk.reactor.repository(subject.repo_key());
+    let branch = repository.branch(CONTENT_BRANCH);
+    let pending = branch.migration_pending(&tonk.operator).await;
+    if !pending.unwrap_or(true) {
+        return false;
+    }
+    let opened = branch.acquire(&tonk.operator).await;
+    opened.map_or(true, |opened| {
+        opened.handle().upstreams().iter().next().is_some()
+    })
+}
+
+async fn remove(
+    state: &AppState,
+    subject: &Did,
+    keeps_unsent: bool,
 ) -> Result<(), RepositoryError> {
     // Syncs hold no guard over the state across their round trips, so the
     // write guards below no longer wait for one of this space to finish.
@@ -2996,6 +3029,10 @@ pub(crate) async fn remove_space_inner(
     // is gone. Only this space's syncs wait; nothing else does.
     let gate = state.read().await.sync_queue.gate(subject.repo_key());
     let _closed = gate.write().await;
+    let kept = keeps_unsent && {
+        let tonk = state.read().await;
+        waits_to_be_moved(&tonk, subject).await
+    };
     {
         let tonk = state.write().await;
         if let Err(error) = require_real_space(&tonk, subject).await
@@ -3039,7 +3076,12 @@ pub(crate) async fn remove_space_inner(
             }
         }
     };
-    if other_profiles {
+    if kept {
+        log!(
+            "keeping storage for '{}': what was not sent may be in it",
+            subject.repo_key()
+        );
+    } else if other_profiles {
         log!(
             "keeping storage for '{}': another profile on this browser may replicate it",
             subject.repo_key()
@@ -9666,6 +9708,22 @@ mod tests {
         super::remove_space_inner(&state, &subject)
             .await
             .expect("a repeated remove is a no-op, not an error");
+    }
+
+    /// What was written to a space and not sent is not thrown away with it
+    /// while the space waits for its move. One without a server, which could
+    /// have sent nothing, goes as before.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn it_keeps_what_a_waiting_space_has_not_sent() {
+        use crate::router::transact::tests::{serve_out_of_reach, space_of_an_earlier_release};
+
+        let state = crate::router::command::tests::native::test_state().await;
+        let space = space_of_an_earlier_release(&state).await;
+        let waits = async || super::waits_to_be_moved(&*state.read().await, &space).await;
+        assert!(!waits().await, "it has no server");
+        serve_out_of_reach(&state, &space).await;
+        assert!(waits().await);
     }
 
     /// The self-replica (subject == profile) is refused: deleting the

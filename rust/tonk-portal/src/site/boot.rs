@@ -138,18 +138,33 @@ pub(super) fn wait(
         return;
     };
     let _ = notice.set_attribute("role", "status");
+    let cell = cell.clone();
+    let failed = move |host: &HtmlElement, message: &str| fail(host, &cell, message);
+    add_choices(host, &notice, waits, ask, failed);
+}
+
+/// Add to `notice` the buttons for what a person can do about what the space
+/// waits for. `ask` has the worker try again, and `failed` says why a move
+/// they chose was not made.
+fn add_choices(
+    host: &HtmlElement,
+    notice: &Element,
+    waits: &'static Waits,
+    ask: impl Fn() + Clone + 'static,
+    failed: impl Fn(&HtmlElement, &str) + Clone + 'static,
+) {
     for &(label, choice) in waits.choices {
         let Some(choice) = choice else {
             let (ask, shown) = (ask.clone(), notice.clone());
-            add_button(&notice, label, move || {
+            add_button(notice, label, move || {
                 set_busy(&shown);
                 ask();
             });
             continue;
         };
-        let (host, cell, shown) = (host.clone(), cell.clone(), notice.clone());
-        add_button(&notice, label, move || {
-            let (host, cell, shown) = (host.clone(), cell.clone(), shown.clone());
+        let (host, failed, shown) = (host.clone(), failed.clone(), notice.clone());
+        add_button(notice, label, move || {
+            let (host, failed) = (host.clone(), failed.clone());
             // One press is enough, and the move takes a moment. The stream
             // says when it is made.
             set_busy(&shown);
@@ -157,12 +172,28 @@ pub(super) fn wait(
                 if let Err(error) = consumer::move_space(&host, choice).await {
                     tonk_common::log!("tonk-site: the space was not moved: {error:?}");
                     if host.is_connected() {
-                        fail(&host, &cell, &format!("{NOT_MOVED}: {}", error.message));
+                        failed(&host, &format!("{NOT_MOVED}: {}", error.message));
                     }
                 }
             });
         });
     }
+}
+
+/// Say above the guest, which shows what is here, why it can't be changed and
+/// what a person can do about it. `ask` has the worker try again.
+pub(super) fn read(host: &HtmlElement, waits: &'static Waits, ask: impl Fn() + Clone + 'static) {
+    remove_failure(host);
+    let Some(notice) = notice(Some(waits.title), waits.reading) else {
+        return;
+    };
+    let _ = notice.set_attribute("role", "status");
+    add_choices(host, &notice, waits, ask, |host, message| {
+        if let Ok(Some(text)) = host.query_selector(&format!(":scope > [{FAILURE_ATTR}] > p")) {
+            text.set_text_content(Some(message));
+        }
+    });
+    let _ = host.insert_before(&notice, host.first_child().as_ref());
 }
 
 /// The branch behind `host` answers again: what was said of its wait goes,
@@ -265,7 +296,7 @@ fn notice(title: Option<&str>, message: &str) -> Option<Element> {
     Some(notice)
 }
 
-fn remove_failure(host: &HtmlElement) {
+pub(super) fn remove_failure(host: &HtmlElement) {
     if let Ok(Some(notice)) = host.query_selector(&format!(":scope > [{FAILURE_ATTR}]")) {
         notice.remove();
     }

@@ -84,7 +84,7 @@ async fn entries(
     entity: &Entity,
     field: &str,
 ) -> Result<BTreeMap<String, String>> {
-    let session = site.branch().await?;
+    let session = site.branch_to_read().await?;
     let claims: Vec<dialog_query::Claim> = session
         .handle()
         .query()

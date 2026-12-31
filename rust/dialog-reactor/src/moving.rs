@@ -11,15 +11,16 @@ use std::collections::HashSet;
 use std::pin::Pin;
 
 use async_trait::async_trait;
-use dialog_capability::access::AuthorizeError;
 use dialog_common::{ConditionalSend, ConditionalSync};
 use dialog_corpus::{DialogCorpusError, Entity, Fact, Instruction, Relation, Selector, Value};
 use dialog_notation::Analyzer;
-use dialog_repository::{Branch, CommitError, Download};
+use dialog_repository::{Branch, CommitError, Download, PushError, Revision, SyncError};
 use futures_util::StreamExt as _;
-use tonk_migration::{Install, Library, MigrationError, Report, is_unconverted, migrate, needed};
+use tonk_migration::{
+    Install, Library, MigrationError, Report, is_unconverted, migrate, migrate_and_push, needed,
+};
 
-use crate::env::{CommitProvider, PullProvider, SelectProvider};
+use crate::env::{CommitProvider, PullProvider, PushProvider, SelectProvider};
 use crate::error::ReactorError;
 use crate::installs::{self, Installed};
 
@@ -35,6 +36,13 @@ pub trait Libraries: ConditionalSend + ConditionalSync {
     /// space `subject` to be moved (see [`crate::trial`]). Whoever carries
     /// the libraries has to answer it.
     fn converts(&self, subject: &Did) -> bool;
+
+    /// Whether whoever carries the libraries can ask a person whether a
+    /// branch they paused may send its move ([`ReactorError::Paused`]). It
+    /// is not sent before they said so then.
+    fn asks_before_sending(&self) -> bool {
+        false
+    }
 }
 
 /// The library in this binary: what a program without an origin to read it
@@ -83,8 +91,8 @@ impl Libraries for NoLibraries {
 }
 
 /// What moving a branch asks of its environment.
-pub trait MoveProvider: SelectProvider + CommitProvider + PullProvider {}
-impl<T: SelectProvider + CommitProvider + PullProvider> MoveProvider for T {}
+pub trait MoveProvider: SelectProvider + CommitProvider + PullProvider + PushProvider {}
+impl<T: SelectProvider + CommitProvider + PullProvider + PushProvider> MoveProvider for T {}
 
 /// Whether `branch` can neither be read nor written by this release before it
 /// is moved. The device's own records and the head's root say it.
@@ -155,7 +163,7 @@ fn unasked(error: MigrationError) -> ReactorError {
     }
 }
 
-fn failed(error: impl std::fmt::Display) -> ReactorError {
+pub(crate) fn failed(error: impl std::fmt::Display) -> ReactorError {
     ReactorError::Upgrade {
         reason: error.to_string(),
     }
@@ -166,13 +174,44 @@ fn failed(error: impl std::fmt::Display) -> ReactorError {
 const ATTEMPTS: usize = 4;
 
 /// Move `branch`, if it has to be, with the libraries read from `libraries`.
-/// Nothing is pulled: see [`catch_up`].
+/// Nothing is pulled and nothing sent: see [`catch_up`] and
+/// [`relocate_and_send`].
 pub(crate) fn relocate<'a, Env: MoveProvider>(
     branch: &'a Branch,
     libraries: &'a dyn Libraries,
     env: &'a Env,
 ) -> Moving<'a> {
-    Box::pin(run(branch, libraries, env))
+    Box::pin(run(branch, libraries, false, env))
+}
+
+/// [`relocate`] for a branch with an upstream, which has to take the move
+/// before the branch has it: of the devices that share a space one moves it,
+/// and the others take that. Where the upstream went on since the pull it is
+/// refused, and nothing is written here ([`is_overtaken`]).
+pub(crate) fn relocate_and_send<'a, Env: MoveProvider>(
+    branch: &'a Branch,
+    libraries: &'a dyn Libraries,
+    env: &'a Env,
+) -> Moving<'a> {
+    Box::pin(run(branch, libraries, true, env))
+}
+
+/// How often a move that has to be sent begins again with a pull, where
+/// another device was first.
+pub(crate) const ROUNDS: usize = 4;
+
+/// Whether a move was refused as its upstream went on since the pull.
+pub(crate) fn is_overtaken(error: &ReactorError) -> bool {
+    matches!(error, ReactorError::Push(PushError::NonFastForward { .. }))
+}
+
+/// What a move that failed for good means for `branch`: one the server did not
+/// take waits, as a pull before it does.
+pub(crate) fn unsent(branch: &Branch, error: ReactorError) -> ReactorError {
+    if !matches!(error, ReactorError::Push(_) | ReactorError::Pull(_)) {
+        return error;
+    }
+    waits(branch, error)
 }
 
 /// A move under way. A type of its own, for what it borrows is known to it
@@ -188,6 +227,7 @@ pub(crate) type Moving<'a> =
 async fn run<Env: MoveProvider>(
     branch: &Branch,
     libraries: &dyn Libraries,
+    send: bool,
     env: &Env,
 ) -> Result<Option<Report>, ReactorError> {
     for attempt in 1.. {
@@ -205,8 +245,11 @@ async fn run<Env: MoveProvider>(
             withdraw: &install.withdraw,
             record: &record,
         };
-        let moved = migrate(branch, &replacing, &analyzer, env);
-        match moved.await {
+        let moved = match send {
+            true => Box::pin(migrate_and_push(branch, &replacing, &analyzer, env)).await,
+            false => Box::pin(migrate(branch, &replacing, &analyzer, env)).await,
+        };
+        match moved {
             Ok(report) => return Ok(report),
             // Another tab, or a sync, moved the head: what it published is
             // asked again.
@@ -216,6 +259,8 @@ async fn run<Env: MoveProvider>(
                 branch.refresh(env).await.map_err(failed)?;
             }
             Err(MigrationError::Commit(error)) => return Err(error.into()),
+            Err(MigrationError::Sync(SyncError::Push(error))) => return Err(error.into()),
+            Err(MigrationError::Sync(SyncError::Pull(error))) => return Err(error.into()),
             Err(error) => return Err(failed(error)),
         }
     }
@@ -461,7 +506,8 @@ impl<'a> Shipped<'a> {
 }
 
 /// Bring `branch` up to where its upstream stands, before it moves, and send
-/// nothing. A rule another device deleted, or an edit it made, is then here
+/// nothing. Whether the move that follows is to be sent
+/// ([`relocate_and_send`]). A rule another device deleted, or an edit it made, is then here
 /// and not brought back or written over by a move made without it.
 ///
 /// A branch with no upstream has nobody to agree with. Nor has one this
@@ -475,37 +521,74 @@ pub(crate) async fn catch_up<Env: MoveProvider>(
     branch: &Branch,
     download: Download,
     env: &Env,
-) -> Result<(), ReactorError> {
+) -> Result<bool, ReactorError> {
     if tonk_account::peer::upstream(branch).is_none() {
-        return Ok(());
+        return Ok(false);
     }
     let pulled = async {
         let prepared = branch.pull(download).prepare(env).await?;
         prepared.commit(env).await
     };
     match pulled.await {
-        Ok(_) => Ok(()),
-        Err(error) => waits(branch, error.into()),
+        Ok(_) => Ok(true),
+        Err(error) => Err(waits(branch, error.into())),
     }
 }
 
-/// What a pull before a move that failed with `error` means for the move.
-pub(crate) fn waits(branch: &Branch, error: ReactorError) -> Result<(), ReactorError> {
+/// What a move means for `branch` whose pull or push failed with `error`: it
+/// waits, also where this device's access was revoked. Moved alone it could
+/// not be joined with what the others moved once there is access again. What
+/// is there is read from a line of its own meanwhile.
+pub(crate) fn waits(branch: &Branch, error: ReactorError) -> ReactorError {
     if let Some(newer) = Newer::of(&error) {
-        return Err(newer.error(branch));
+        return newer.error(branch);
     }
-    let refusal = crate::refusal::authorization_reason(&error);
-    if matches!(refusal, Some(AuthorizeError::Revoked { .. })) {
-        dialog_common::log!(
-            "'{}' moves by itself: this device's access was revoked ({error})",
-            branch.name()
-        );
-        return Ok(());
-    }
-    Err(ReactorError::Waits {
-        refused: refusal.is_some(),
+    ReactorError::Waits {
+        refused: crate::refusal::authorization_reason(&error).is_some(),
         reason: error.to_string(),
-    })
+    }
+}
+
+/// Whether this device's person paused `branch`. The preference is a fact of
+/// theirs on it, which an earlier release wrote as this one does.
+pub(crate) async fn is_paused<Env: MoveProvider>(
+    branch: &Branch,
+    peer: &Did,
+    env: &Env,
+) -> Result<bool, ReactorError> {
+    let replica = tonk_schema::Replica::new(peer.clone(), branch.of().clone());
+    let enabled = Selector::new()
+        .the(
+            "xyz.tonk.sync/enabled"
+                .parse::<Relation>()
+                .expect("a relation"),
+        )
+        .of(replica.this().clone());
+    let enabled = branch.claims().select(enabled).to_owned();
+    let mut enabled = Box::pin(enabled.perform(env).await.map_err(failed)?);
+    while let Some(fact) = enabled.next().await {
+        if fact.map_err(failed)?.is == Value::Boolean(false) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What the name of a branch to read from begins with.
+const ASIDE: &str = "tonk-reading-";
+
+/// The branch that shows what a space holds at `revision` while the space
+/// can't be moved. Each head has one of its own, so that none is ever written
+/// again, and another run of tonk finds the one it made.
+pub(crate) fn aside(revision: &Revision) -> String {
+    let revision = blake3::hash(format!("{revision:?}").as_bytes()).to_hex();
+    format!("{ASIDE}{}", &revision[..16])
+}
+
+/// Whether the branch `name` is one to read from only.
+pub(crate) fn is_aside(name: &str) -> bool {
+    name.strip_prefix(ASIDE)
+        .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 #[cfg(test)]

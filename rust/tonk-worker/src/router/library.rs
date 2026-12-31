@@ -165,6 +165,10 @@ impl dialog_reactor::Libraries for Shipped {
         let asked = std::env::var_os(dialog_reactor::trial::CONVERT);
         dialog_reactor::trial::converts(asked.as_deref()) || CONVERTING.lock().contains(subject)
     }
+
+    fn asks_before_sending(&self) -> bool {
+        true
+    }
 }
 
 /// The spaces a person asked to have converted, on the space's page. Until

@@ -9,9 +9,10 @@ use std::sync::Arc;
 
 use dialog_query::ConceptQuery;
 
+use dialog_capability::Principal as _;
 use dialog_common::ConditionalSend;
 use dialog_corpus::Exporter;
-use dialog_repository::{Download, Importer};
+use dialog_repository::{Download, Importer, Revision};
 
 use crate::env::{BranchOpenProvider, LoadProvider, SettleProvider};
 use crate::error::ReactorError;
@@ -62,10 +63,20 @@ where
         return Ok(moving::late(branch, moved));
     }
     moving::may_move(branch, libraries, env).await?;
-    if moving::is_earlier(branch, env).await? {
-        moving::catch_up(branch, Download::Operational, env).await?;
+    // See `migrate_once` for one that was brought back in an earlier layout.
+    if !moving::is_earlier(branch, env).await? {
+        return moving::relocate(branch, libraries, env).await;
     }
-    moving::relocate(branch, libraries, env).await
+    for round in 1.. {
+        if !moving::catch_up(branch, Download::Operational, env).await? {
+            return moving::relocate(branch, libraries, env).await;
+        }
+        match moving::relocate_and_send(branch, libraries, env).await {
+            Err(error) if round < moving::ROUNDS && moving::is_overtaken(&error) => {}
+            moved => return moved.map_err(|error| moving::unsent(branch, error)),
+        }
+    }
+    unreachable!("the last round returns")
 }
 
 /// The move, as the [`Upgrade`] a profile is opened with: before anything
@@ -345,15 +356,127 @@ impl<'a> BranchReference<'a> {
         Env: LoadProvider + BranchOpenProvider + MoveProvider + SettleProvider,
     {
         let branch = &state.branch;
-        moving::may_move(branch, self.reactor().libraries(), env).await?;
-        if tonk_account::peer::upstream(branch).is_some() && !state.moves_alone() {
-            match self.pull(Download::QueriedRanges).perform(env).await {
-                Ok(_) => {}
-                Err(error) => moving::waits(branch, error)?,
+        let libraries = self.reactor().libraries();
+        moving::may_move(branch, libraries, env).await?;
+        let shared = tonk_account::peer::upstream(branch).is_some();
+        let asks = shared && libraries.asks_before_sending() && !state.sends_paused();
+        if asks && moving::is_paused(branch, &self.reactor().profile().did(), env).await? {
+            return Err(ReactorError::Paused);
+        }
+        for round in 1.. {
+            if shared {
+                let pulled = self.pull(Download::QueriedRanges).perform(env).await;
+                pulled.map_err(|error| moving::waits(branch, error))?;
+                state.miss_aside(None);
+            }
+            let _transacting = state.transactor().lock().await;
+            if !shared {
+                return moving::relocate(branch, libraries, env).await;
+            }
+            match moving::relocate_and_send(branch, libraries, env).await {
+                Err(error) if round < moving::ROUNDS && moving::is_overtaken(&error) => {}
+                moved => return moved.map_err(|error| moving::unsent(branch, error)),
             }
         }
-        let _transacting = state.transactor().lock().await;
-        moving::relocate(branch, self.reactor().libraries(), env).await
+        unreachable!("the last round returns")
+    }
+
+    /// Refuse a write to a branch that is there to be read only
+    /// ([`read_aside`](Self::read_aside)). Every commit through the reactor
+    /// asks this; who commits to the branch by its handle asks it itself.
+    ///
+    /// # Errors
+    ///
+    /// [`ReactorError::ReadOnly`].
+    pub fn may_write(&self) -> Result<(), ReactorError> {
+        match moving::is_aside(self.name) {
+            true => Err(ReactorError::ReadOnly),
+            false => Ok(()),
+        }
+    }
+
+    /// The branch to read what is here from, while this one waits for its
+    /// server, for access to it, or for its person to let it send: `None`
+    /// where it waits for none of these.
+    ///
+    /// It is made of what this device holds, and moved by itself. It has no
+    /// upstream and takes no commit, and this branch stays as it was: what it
+    /// has not sent is moved and sent with it once it can be.
+    ///
+    /// The whole branch has to be here, as the move lays its tree out anew:
+    /// what this device never read is fetched first where the server gives
+    /// it. A device that is refused and holds a part can't be shown it.
+    ///
+    /// # Errors
+    ///
+    /// Why it was not made. It is not tried again for the same head before
+    /// the server has answered a pull.
+    pub async fn read_aside<Env>(&self, env: &Env) -> Result<Option<String>, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
+    {
+        let session = self.acquire(env).await?;
+        let state = &session.state;
+        let _moving = state.moving().lock().await;
+        let fetches = match state.waiting() {
+            Some(Waiting::Proof | Waiting::Paused) => true,
+            Some(Waiting::Server) => false,
+            _ => return Ok(None),
+        };
+        let Some(head) = state.branch.revision() else {
+            return Ok(None);
+        };
+        if let Some((missed, reason)) = state.missed_aside()
+            && missed == head
+        {
+            return Err(ReactorError::Upgrade { reason });
+        }
+        let made = self.make_aside(state, &head, fetches, env).await;
+        if let Err(error) = &made {
+            state.miss_aside(Some((head, error.to_string())));
+        }
+        made.map(Some)
+    }
+
+    async fn make_aside<Env>(
+        &self,
+        state: &BranchState,
+        head: &Revision,
+        fetches: bool,
+        env: &Env,
+    ) -> Result<String, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
+    {
+        let name = moving::aside(head);
+        let repository = self.repository.acquire(env).await?;
+        let open = repository.repository().branch(name.as_str()).open();
+        let aside = open
+            .perform(env)
+            .await
+            .map_err(|error| ReactorError::unopened(self.repository.name(), &name, error))?;
+        if aside.revision().is_some() && !moving::is_shut(&aside, env).await? {
+            return Ok(name);
+        }
+        if fetches
+            && let Err(error) = state
+                .branch
+                .download(Download::Everything)
+                .perform(env)
+                .await
+        {
+            dialog_common::log!(
+                "'{}' is shown from what is here: {error}",
+                state.branch.name()
+            );
+        }
+        aside
+            .reset(head.clone())
+            .perform(env)
+            .await
+            .map_err(moving::failed)?;
+        moving::relocate(&aside, self.reactor().libraries(), env).await?;
+        Ok(name)
     }
 
     /// Whether [`migrate_once`](Self::migrate_once) would move anything, or is

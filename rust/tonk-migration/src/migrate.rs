@@ -10,8 +10,8 @@ use dialog_notation::{
     Analyzer, ApplyError, Checked, Declaration, Did, DocumentReport, FormReport, check, stage,
 };
 use dialog_repository::{
-    Branch, CommitError, MigrateEnv, Migrated, Migration, Repository, StoredRule, Transaction,
-    TransactionBatch, Upstream,
+    Branch, CommitError, MigrateEnv, Migrated, Migration, Repository, StoredRule, SyncEnv,
+    SyncError, Transaction, TransactionBatch, Upstream,
 };
 use futures_util::future::{try_join, try_join3, try_join5};
 use sha2_0_10::{Digest as _, Sha256};
@@ -53,6 +53,9 @@ pub enum MigrationError {
     /// Dialog did not migrate or commit.
     #[error(transparent)]
     Commit(#[from] CommitError),
+    /// Dialog did not push what it migrated ([`migrate_and_push`]).
+    #[error(transparent)]
+    Sync(#[from] SyncError),
 }
 
 /// What became of one thing a person's space held.
@@ -556,6 +559,47 @@ pub async fn migrate<E: MigrateEnv + Reader>(
     analyzer: &Analyzer,
     env: &E,
 ) -> Result<Option<Report>, MigrationError> {
+    let Some((entries, batch)) = Box::pin(chain(branch, install, analyzer, false, env)).await?
+    else {
+        return Ok(None);
+    };
+    let migrated = Box::pin(batch.migrate().perform(env)).await?;
+    Ok(Some(Report { entries, migrated }))
+}
+
+/// [`migrate`] for a branch that has a remote: `branch` goes forward only once
+/// the remote took all of it, so no other device holds a move of its own beside
+/// this one. Nothing is left to push then.
+///
+/// Pull before this. Where another device was first the remote refuses it,
+/// [`PushError::NonFastForward`] under [`MigrationError::Sync`], and the branch
+/// is as it was, as it is after every other error: pull, and call this again.
+/// `None` where there is nothing to bring over, and nothing is pushed then.
+///
+/// [`PushError::NonFastForward`]: dialog_repository::PushError::NonFastForward
+pub async fn migrate_and_push<E: SyncEnv + Reader>(
+    branch: &Branch,
+    install: &Install<'_>,
+    analyzer: &Analyzer,
+    env: &E,
+) -> Result<Option<Report>, MigrationError> {
+    let Some((entries, batch)) = Box::pin(chain(branch, install, analyzer, true, env)).await?
+    else {
+        return Ok(None);
+    };
+    let migrated = Box::pin(batch.migrate().push(branch).perform(env)).await?;
+    Ok(Some(Report { entries, migrated }))
+}
+
+/// All that a run writes, in one chain that has not moved the branch yet, begun
+/// to be pushed where `to_push` says so.
+async fn chain<E: MigrateEnv + Reader>(
+    branch: &Branch,
+    install: &Install<'_>,
+    analyzer: &Analyzer,
+    to_push: bool,
+    env: &E,
+) -> Result<Option<(Vec<Entry>, TransactionBatch)>, MigrationError> {
     if !needed(branch, env).await? {
         return Ok(None);
     }
@@ -617,7 +661,11 @@ pub async fn migrate<E: MigrateEnv + Reader>(
         .map_err(MigrationError::Read)?;
     let mut outcomes = convert(&held);
     loop {
-        let Some(begun) = Box::pin(branch.migration().perform(env)).await? else {
+        let begin = match to_push {
+            true => branch.migration().to_push(),
+            false => branch.migration(),
+        };
+        let Some(begun) = Box::pin(begin.perform(env)).await? else {
             return Ok(None);
         };
         let attempt = attempt(
@@ -625,7 +673,7 @@ pub async fn migrate<E: MigrateEnv + Reader>(
             analyzer, env, again,
         );
         match Box::pin(attempt).await? {
-            Attempt::Done(report) => return Ok(Some(*report)),
+            Attempt::Done(entries, batch) => return Ok(Some((entries, *batch))),
             // The chain went with the text that was refused. What rests on
             // that text is refused by the check, the next time round.
             Attempt::Refused(refused) => {
@@ -638,7 +686,8 @@ pub async fn migrate<E: MigrateEnv + Reader>(
 }
 
 enum Attempt {
-    Done(Box<Report>),
+    /// What became of each thing, and the chain with all of it.
+    Done(Vec<Entry>, Box<TransactionBatch>),
     /// The outcomes at these places are not written, each with why.
     Refused(Vec<(usize, String)>),
 }
@@ -1041,8 +1090,7 @@ async fn attempt<E: MigrateEnv + Reader>(
     }
     transaction = transaction.assert(Ran);
     let batch = Box::pin(transaction.commit().perform(env)).await?;
-    let migrated = Box::pin(batch.migrate().perform(env)).await?;
-    Ok(Attempt::Done(Box::new(Report { entries, migrated })))
+    Ok(Attempt::Done(entries, Box::new(batch)))
 }
 
 /// Whether `of` is a route of the library's own.

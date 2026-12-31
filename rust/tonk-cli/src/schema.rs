@@ -93,7 +93,7 @@ pub struct Schema {
 impl Schema {
     /// What the active branch of `site` holds.
     pub async fn read(site: &TonkSite) -> Result<Schema> {
-        let session = site.branch().await?;
+        let session = site.branch_to_read().await?;
         let stack = session.state.stack();
         let source: Relation = "dialog.rule/source".parse().context("a name of dialog's")?;
         let memory: Entity = MEMORY.parse().context("a layer of dialog's")?;
@@ -397,7 +397,7 @@ pub(crate) async fn name_claims_by_entity(site: &TonkSite) -> Result<HashMap<Ent
         .parse()
         .context("db.name/referent should be a valid attribute URI")?;
     let the_term: attribute::Relation = name_attr.into();
-    let session = site.branch().await?;
+    let session = site.branch_to_read().await?;
     let claims: Vec<dialog_query::Claim> = session
         .handle()
         .query()

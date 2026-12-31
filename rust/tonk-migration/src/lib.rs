@@ -34,7 +34,7 @@ use serde_json::Value;
 
 pub use migrate::{
     Changed, Entry, Install, Library, MigrationError, Report, Standing, beside, changed,
-    is_earlier, is_unconverted, migrate, needed, standing,
+    is_earlier, is_unconverted, migrate, migrate_and_push, needed, standing,
 };
 pub use seed::{is_document, yielding};
 pub use store::{ReadError, space};

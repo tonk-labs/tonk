@@ -2502,7 +2502,14 @@ impl TonkServiceWorker {
         future_to_promise(async move {
             if offline {
                 crate::router::mark_offline(&state).await;
-            } else if scheduler.may_drain(js_sys::Date::now(), pending_local_work(&state).await) {
+                return Ok(JsValue::UNDEFINED);
+            }
+            // A space that waits for its server to be moved is tried now, and
+            // not when the time between two tries is over.
+            for branch in state.read().await.reactor.cached_branch_states() {
+                branch.hurry();
+            }
+            if scheduler.may_drain(js_sys::Date::now(), pending_local_work(&state).await) {
                 scheduler.begin_drain();
                 crate::router::drain_sync(&state).await;
                 scheduler.end_drain(js_sys::Date::now());

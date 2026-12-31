@@ -15,33 +15,67 @@ pub struct Waits {
     pub title: &'static str,
     /// Its explanation.
     pub message: &'static str,
+    /// Its explanation where what is here is shown beside it, to be read.
+    pub reading: &'static str,
     /// Its buttons, each with the move it chooses, or with none for asking
     /// the worker again.
     pub choices: &'static [(&'static str, Option<Move>)],
 }
 
-/// What the button says that goes on without the server.
-pub const ALONE: &str = "Update without the server";
+/// What the button says that sends the move of a paused space.
+pub const SEND: &str = "Update and send once";
 
 /// The space has to be pulled before it is moved, and its server can't be
 /// reached. What is said of the data holds: the worker writes nothing before.
 pub const NO_SERVER: Waits = Waits {
     icon: "plug",
     title: "This space has to connect once to finish an update",
-    message: "Nothing is lost: everything in it is on this device, with the changes you have \
-              not sent yet. It goes on by itself once you are connected.",
+    message: "Connect once and it goes on by itself. Everything you wrote is still on this \
+              device and will be sent. The space can't be shown before that, as not all of it \
+              is on this device.",
+    reading: "You can read it now. A change can't be saved until it has connected once, as an \
+              update has to be finished first. It goes on by itself once you are connected, and \
+              nothing you have not sent is lost.",
     choices: &[("Try again", None)],
 };
 
-/// The same where this device has no proof yet that it may read the space.
+/// The server doesn't let this device send the update: its access ended, or it
+/// may only read, or it isn't signed in.
 pub const NO_ACCESS: Waits = Waits {
     icon: "lock",
-    title: "This space has to connect once to finish an update",
-    message: "Nothing is lost: everything in it is on this device, with the changes you have \
-              not sent yet. This device has no access to the space's server yet. Signing in may \
-              be needed. You can also update without the server: what others changed meanwhile is \
-              added once there is access.",
-    choices: &[("Try again", None), (ALONE, Some(Move::Alone))],
+    title: "You have no access to change this space",
+    message: "The space needs an update, and this device can't make it: your access has ended, \
+              or lets you only read, or you are not signed in. Sign in, or ask the space's \
+              owner for access. What you wrote and had not sent is kept on this device, and is \
+              sent once you have access again. The space can't be shown before that, as not all \
+              of it is on this device.",
+    reading: "You can read it now, as it was when this device last connected. Your access has \
+              ended, or lets you only read, or you are not signed in. To change it, sign in, or \
+              ask the space's owner for access. What you wrote and had not sent is kept on this \
+              device, and is sent once you have access again.",
+    choices: &[("Try again", None)],
+};
+
+/// The space can be read here while it waits, once all of it is on this device.
+pub const FETCHING: Waits = Waits {
+    icon: "download",
+    title: "This space is being fetched",
+    message: "All of it has to be on this device once before it can be shown. With a large space \
+              that takes a while.",
+    reading: "",
+    choices: &[],
+};
+
+/// The person paused the space, and its update has to be sent.
+pub const PAUSED: Waits = Waits {
+    icon: "pause",
+    title: "This space is paused, and has an update to finish",
+    message: "To finish it the space has to send once, with everything you changed and have not \
+              sent yet. It stays paused after that.",
+    reading: "You can read it now. To change it, its update has to be finished, and for that the \
+              space has to send once, with everything you changed and have not sent yet. It \
+              stays paused after that.",
+    choices: &[(SEND, Some(Move::Send))],
 };
 
 /// This build is a trial, which moves only what a person asks it to.
@@ -51,6 +85,7 @@ pub const EARLIER_RELEASE: Waits = Waits {
     message: "This is a trial of the next version. It has changed nothing here, and shows \
               nothing until the space is converted. That is for good, and once it is sent, for \
               everyone it is shared with. Try it on a copy first.",
+    reading: "",
     choices: &[("Convert this space", Some(Move::Convert))],
 };
 
@@ -62,6 +97,7 @@ pub const OUTDATED: Waits = Waits {
     title: "This app needs an update",
     message: "A newer version of tonk moved this space. Nothing is lost: everything in it is on \
               this device, with the changes you have not sent yet. Update the app to open it.",
+    reading: "",
     choices: &[],
 };
 
@@ -84,6 +120,8 @@ pub fn of(control: &str) -> Option<&'static Waits> {
     match control {
         "waits-for-connection" => Some(&NO_SERVER),
         "waits-for-access" => Some(&NO_ACCESS),
+        "waits-to-send" => Some(&PAUSED),
+        "fetches-to-read" => Some(&FETCHING),
         "earlier-release" => Some(&EARLIER_RELEASE),
         "update-needed" => Some(&OUTDATED),
         _ => None,
