@@ -1577,7 +1577,7 @@ async fn move_content(
     let session = content.acquire(&tonk.operator).await;
     let session = session.map_err(|error| failed("open", error.to_string()))?;
     session.state.retry_migration();
-    match content.migrate_once(&tonk.operator).await {
+    match super::query::move_once(tonk, content).await {
         Ok(_) => {}
         Err(ReactorError::Held { .. }) => return Ok(false),
         Err(error @ ReactorError::NewerFormat { .. }) => return Err(classify_pull(&error)),

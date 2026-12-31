@@ -180,10 +180,8 @@ async fn first_text(
 /// fact into the branch directly, not through the reactor, and a commit
 /// into a branch an earlier release wrote is refused.
 async fn migrate_once(tonk: &TonkState, repo: &str, branch: &str) -> Result<(), TonkWorkerError> {
-    tonk.reactor
-        .repository(repo)
-        .branch(branch)
-        .migrate_once(&tonk.operator)
+    let branch_of = tonk.reactor.repository(repo).branch(branch);
+    super::query::move_once(tonk, branch_of)
         .await
         .map(|_| ())
         .map_err(|error| {

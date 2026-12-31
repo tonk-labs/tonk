@@ -1171,8 +1171,8 @@ async fn it_answers_code_editor_language_requests_from_installed_components() {
 
 /// "inst" means only install, so the palette lists the components it can
 /// install rather than waiting at "install (component)": each listed, none
-/// run as it stands, and the one picked before, as the profile remembers
-/// it, first.
+/// run as it stands, each one that installs, and the one picked before, as
+/// the profile remembers it, first.
 #[dialog_common::test]
 async fn it_lists_the_components_install_can_take() {
     let (app, _state, _lsp) = api_router_with_state(test_state().await);
@@ -1206,6 +1206,12 @@ async fn it_lists_the_components_install_can_take() {
             field(row, "completion"),
             &json!(format!("install {label}")),
             "{row:?}"
+        );
+        let entities: Vec<String> =
+            serde_json::from_str(field(row, "entities").as_str().unwrap()).unwrap();
+        assert!(
+            super::library::component_url(&entities[0]).is_some(),
+            "what is listed can be installed: {text}"
         );
     }
 

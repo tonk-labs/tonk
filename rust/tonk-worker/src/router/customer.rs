@@ -785,7 +785,7 @@ pub(crate) async fn retract_space_provider(
     // The retraction below commits through the session's handle, not the
     // reactor's commit, so the once-per-process move of a branch an
     // earlier release wrote runs here.
-    if let Err(error) = reference.migrate_once(&state.operator).await {
+    if let Err(error) = super::query::move_once(state, reference).await {
         log!("space provider for {consumer} not retracted: {error}");
         return;
     }

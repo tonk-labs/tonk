@@ -43,6 +43,8 @@ impl<'a, I: Importer + Unpin + ConditionalSend> Import<'a, I> {
             .perform(env)
             .await
             .map_err(ImportError::Commit)?;
+        // It may have brought what an earlier release exported.
+        cached.state.reopen_migration();
         cached.poll(env).await;
         Ok(imported)
     }

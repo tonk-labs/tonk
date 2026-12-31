@@ -4618,13 +4618,8 @@ pub(crate) async fn upgrade_seed(tonk: &TonkState, key: &str) -> Result<bool, Re
     // process, as every read and commit through the reactor does. Its record
     // of what is installed is read after that, for the move changes it.
     let (key, _) = content_session(tonk, key).await?;
-    if let Err(error) = tonk
-        .reactor
-        .repository(&key)
-        .branch(CONTENT_BRANCH)
-        .migrate_once(&tonk.operator)
-        .await
-    {
+    let content = tonk.reactor.repository(&key).branch(CONTENT_BRANCH);
+    if let Err(error) = super::query::move_once(tonk, content).await {
         log!("seed upgrade: migrating '{key}' failed: {error}");
     }
     let Some((key, session, current)) = installed_seed(tonk, &key).await? else {
@@ -4824,7 +4819,10 @@ pub(super) async fn install_seed(
     let mut attempt = 0;
     loop {
         let uninstall = uninstall_claims(tonk, session, &installs, &in_lineage, &subject).await?;
-        let beside = given_way(tonk, session, &install).await?;
+        // Asked of the space as it stands, before the last install is taken
+        // back: after that, what it wrote reads as taken away.
+        let install = without_theirs(tonk, session, &source, &install).await?;
+        let beside = given_way(tonk, session, &source, &install).await?;
         let record = |installed: &dialog_corpus::history::Version| {
             installs::record(&shipped, &source, &prior, installed)
         };
@@ -4897,9 +4895,11 @@ pub(super) async fn install_fresh_from(
     // The install commits through the session's handle, not the reactor's
     // commit, so the once-per-process move of a branch an earlier release
     // wrote runs here.
-    reference.migrate_once(&tonk.operator).await.map_err(|e| {
-        RepositoryError::Internal(format!("migrate '{key}' branch '{branch}': {e}"))
-    })?;
+    super::query::move_once(tonk, reference)
+        .await
+        .map_err(|e| {
+            RepositoryError::Internal(format!("migrate '{key}' branch '{branch}': {e}"))
+        })?;
     let session = reference
         .acquire(&tonk.operator)
         .await
@@ -4908,7 +4908,8 @@ pub(super) async fn install_fresh_from(
     let record = |installed: &dialog_corpus::history::Version| {
         installs::record(&seed, source, SEED_NONE, installed)
     };
-    let beside = given_way(tonk, &session, &install).await?;
+    let install = without_theirs(tonk, &session, source, &install).await?;
+    let beside = given_way(tonk, &session, source, &install).await?;
     let mut attempt = 0;
     while let Err(error) =
         stage_reinstall(tonk, &session, &[], &install, &beside, &record, own).await
@@ -4919,14 +4920,30 @@ pub(super) async fn install_fresh_from(
     Ok(())
 }
 
-/// Of what `install` stores, what gives way to the space's own views (see
-/// [`installs::given_way`]).
+/// `install`, of the library at `source`, without the data that the space has
+/// made its own ([`installs::yielding`]).
+async fn without_theirs(
+    tonk: &TonkState,
+    session: &crate::reactor::BranchSession,
+    source: &str,
+    install: &Says,
+) -> Result<Says, RepositoryError> {
+    let theirs = installs::yielding(session.handle(), source, &install.facts, &tonk.operator);
+    let theirs = theirs.await.map_err(RepositoryError::Internal)?;
+    let mut install = install.clone();
+    install.facts.retain(|fact| !theirs.contains(fact));
+    Ok(install)
+}
+
+/// Of what `install`, of the library at `source`, stores, what gives way to
+/// the space's own views (see [`installs::given_way`]).
 async fn given_way(
     tonk: &TonkState,
     session: &crate::reactor::BranchSession,
+    source: &str,
     install: &Says,
 ) -> Result<Vec<Fact>, RepositoryError> {
-    installs::given_way(session.handle(), &install.facts, &tonk.operator)
+    installs::given_way(session.handle(), source, &install.facts, &tonk.operator)
         .await
         .map_err(RepositoryError::Internal)
 }
@@ -5056,6 +5073,9 @@ fn with_library<Line: dialog_repository::Line>(
 /// declares what it uses of core again (the same concepts, the same
 /// attributes), and a fact has no owner: reverting one library's copy would
 /// take it from the library still relying on it.
+///
+/// So does a document an install brought, a notebook or a table: it is the
+/// space's own from then on ([`installs::is_document`]).
 async fn uninstall_claims(
     tonk: &TonkState,
     session: &crate::reactor::BranchSession,
@@ -5090,6 +5110,16 @@ async fn uninstall_claims(
     for version in &versions {
         for claim in assertions_at_version(tonk, session, version).await? {
             if &claim.of == subject || claim.the.as_str().starts_with(SEED_RECORD_PREFIX) {
+                continue;
+            }
+            // A document that a library brought is the space's from then on,
+            // and the next install writes none over it.
+            let fact = Fact {
+                the: claim.the.clone(),
+                of: claim.of.clone(),
+                is: claim.is.clone(),
+            };
+            if installs::is_document(&fact) {
                 continue;
             }
             if seen.insert(claim_identity(&claim)) {
@@ -6929,9 +6959,11 @@ async fn reconcile_prepared_profile_library(
     // commit, so a branch an earlier release wrote is moved here. The move
     // puts the library in and records it, so it comes before what asks which
     // one is installed.
-    branch.migrate_once(&tonk.operator).await.map_err(|error| {
-        RepositoryError::Internal(format!("migrate the profile's branch: {error}"))
-    })?;
+    super::query::move_once(tonk, branch)
+        .await
+        .map_err(|error| {
+            RepositoryError::Internal(format!("migrate the profile's branch: {error}"))
+        })?;
     let session = branch.acquire(&tonk.operator).await.map_err(|error| {
         RepositoryError::Internal(format!("open profile branch for reconciliation: {error}"))
     })?;
@@ -6956,7 +6988,7 @@ async fn reconcile_prepared_profile_library(
     let mut attempt = 0;
     let (revision, complete_provenance) = loop {
         let current = current_profile_library_retractions(tonk, &session).await?;
-        let beside = given_way(tonk, &session, install).await?;
+        let beside = given_way(tonk, &session, library::PROFILE, install).await?;
         let prior = current.running.unwrap_or_else(|| SEED_NONE.to_owned());
         let record = |minted: &dialog_corpus::history::Version| {
             installs::record(&target, library::PROFILE, &prior, minted)

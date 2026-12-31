@@ -321,7 +321,7 @@ async fn it_leaves_a_changed_view_to_draw_through_an_upgrade() -> Result<()> {
     let core = core.map_err(anyhow::Error::msg)?;
     let shipped = installs::written(&branch, &core[0].version, env).await;
     let shipped = shipped.map_err(anyhow::Error::msg)?;
-    let beside = installs::given_way(&branch, &shipped, env).await;
+    let beside = installs::given_way(&branch, installs::SPACE, &shipped, env).await;
     let beside = beside.map_err(anyhow::Error::msg)?;
     assert!(!beside.is_empty());
 
@@ -724,18 +724,32 @@ async fn it_syncs_nothing_that_waits_for_its_person() -> Result<()> {
     Ok(())
 }
 
-/// A field as 0.5 stored it, as a device or an import writes it: past what
-/// checks a document.
-async fn bring_a_field(garden: &Garden, branch: &Branch) -> Result<()> {
+/// A field as 0.5 stored it.
+fn a_field() -> Result<Vec<Fact>> {
     let of = "the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy";
-    let mut brought = branch.transaction();
-    brought = brought.assert(text("db.attribute/id", of, "xyz.late.plant/name")?);
-    for (the, is) in [("db.attribute/as", "text:"), ("db.attribute/pick", "last:")] {
-        brought = brought.assert(Raw(Fact {
+    let said = [
+        (
+            "db.attribute/id",
+            Value::String("xyz.late.plant/name".into()),
+        ),
+        ("db.attribute/as", Value::Entity("text:".parse()?)),
+        ("db.attribute/pick", Value::Entity("last:".parse()?)),
+    ];
+    let said = said.into_iter().map(|(the, is)| {
+        Ok(Fact {
             the: the.parse()?,
             of: of.parse()?,
-            is: Value::Entity(is.parse()?),
-        }));
+            is,
+        })
+    });
+    said.collect()
+}
+
+/// [`a_field`], as a device writes it: past what checks a document.
+async fn bring_a_field(garden: &Garden, branch: &Branch) -> Result<()> {
+    let mut brought = branch.transaction();
+    for fact in a_field()? {
+        brought = brought.assert(Raw(fact));
     }
     let brought = brought.commit().perform(&garden.session).await?;
     brought.publish().perform(&garden.session).await?;
@@ -781,6 +795,29 @@ async fn it_stays_open_with_what_a_peer_brings_late() -> Result<()> {
     let save = main().transaction();
     let save = save.assert(text("xyz.pets.pet/name", "pet:late", "Rex")?);
     save.commit().perform(env).await?;
+    Ok(())
+}
+
+/// An import can bring one as well, to a space that has said already that it
+/// has nothing to move.
+#[tokio::test]
+async fn it_looks_again_after_an_import() -> Result<()> {
+    let garden = Garden::open().await?;
+    let env = &garden.session;
+    let reactor = garden.reactor().await?;
+    let main = || reactor.repository("garden").branch("main");
+    main().migrate_once(env).await?.context("a move")?;
+    assert!(main().migrate_once(env).await?.is_none());
+
+    let rows = futures_util::stream::iter(a_field()?.into_iter().map(Ok));
+    let imported = main().import(rows).perform(env).await;
+    let imported = imported.map_err(|error| anyhow::anyhow!("{error}"))?;
+    assert!(imported.left_out.is_empty(), "{:?}", imported.left_out);
+
+    let report = main().migrate_once(env).await?.context("a report")?;
+    let refused = report.entries.iter();
+    let refused = refused.filter(|entry| entry.became == Err(Kept::Unused));
+    assert_eq!(refused.count(), 1);
     Ok(())
 }
 

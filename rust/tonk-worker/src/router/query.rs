@@ -116,6 +116,32 @@ fn request_client(request: &Request) -> Option<String> {
         .filter(|id| !id.is_empty())
 }
 
+/// Move what an earlier release wrote on `branch`
+/// ([`crate::reactor::BranchReference::migrate_once`]), and have the background
+/// sync push it. A move is no commit of a route, which would say so, and a
+/// space followed at its server is synced only when something says it changed:
+/// it would stay as it was for everyone else until its next edit.
+pub(super) async fn move_once(
+    tonk: &crate::worker::TonkState,
+    branch: crate::reactor::BranchReference<'_>,
+) -> Result<Option<dialog_reactor::Report>, ReactorError> {
+    let moved = branch.migrate_once(&tonk.operator).await?;
+    if moved.is_some() {
+        let repository = branch.repository;
+        let key = match repository.is_profile() {
+            false => Some(repository.name().to_owned()),
+            true => super::account_state::require_ready_account_state(tonk)
+                .await
+                .ok()
+                .map(|account| account.key),
+        };
+        if let Some(key) = key {
+            tonk.sync_queue.mark_dirty(&key, super::sync::now_millis());
+        }
+    }
+    Ok(moved)
+}
+
 /// Move what an earlier release stored on `branch` to the shape this one
 /// reads and writes, the first time this worker opens the branch (see
 /// [`crate::reactor::BranchReference::migrate_once`]). What moved is logged;
@@ -125,7 +151,7 @@ pub(super) async fn migrate_while_opening(
     tonk: &crate::worker::TonkState,
     branch: crate::reactor::BranchReference<'_>,
 ) -> Result<(), ReactorError> {
-    match branch.migrate_once(&tonk.operator).await {
+    match move_once(tonk, branch).await {
         Ok(Some(upgraded)) => {
             let name = branch.repository.name();
             let rules = &upgraded.migrated.rules;
@@ -361,7 +387,7 @@ pub(crate) async fn choose_move(
         Choice::Alone => session.state.move_alone(),
     }
     session.state.retry_migration();
-    let moved = branch.migrate_once(&tonk.operator).await;
+    let moved = move_once(&tonk, branch).await;
     // Whether it was made or waits for something else now, who waits is told.
     session.state.hurry();
     moved.map_err(reactor_to_error)?;

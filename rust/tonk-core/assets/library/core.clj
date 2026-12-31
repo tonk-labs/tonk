@@ -886,8 +886,6 @@
 
 (assert (tonk:library/code-editor :component/name "code-editor"))
 
-(assert (tonk:library/issue :component/name "issue"))
-
 (assert (tonk:library/meta :component/name "meta"))
 
 (assert (tonk:library/notebook :component/name "notebook"))
@@ -897,8 +895,6 @@
 (assert (tonk:library/table :component/name "table"))
 
 (assert (tonk:library/tree-inspector :component/name "tree-inspector"))
-
-(assert (tonk:library/tasks :component/name "tasks"))
 
 (assert (tonk:library/version-control :component/name "version-control"))
 
