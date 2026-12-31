@@ -463,6 +463,10 @@ pub fn moved(space: &Space) -> BTreeMap<String, String> {
 ///
 /// A field that no concept has is kept: 0.6 defines a field with its concept.
 ///
+/// A definition keeps the name that an earlier run gave it, but where a view
+/// that came later would have too long a name under that one and not under the
+/// one it would be given now: it takes that, and its notes say so.
+///
 /// A rule that reads no command is not here: Dialog's own migration moves
 /// it as it is stored. One that names a definition as a value, a shortcut for
 /// a command, is: what it names has another address in 0.6, `:xyz.pets/feed`.
