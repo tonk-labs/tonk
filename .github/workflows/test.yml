@@ -8,6 +8,12 @@ on:
         type: string
         required: true
   workflow_dispatch:
+    inputs:
+      build:
+        description: 'The build the browser tests drive. A release signs in through another tonk, which a trial refuses. Nothing is published.'
+        type: choice
+        options: [trial, release]
+        default: trial
   pull_request:
   push:
     branches:
@@ -18,7 +24,11 @@ name: 'Test'
 
 env:
   CI_SUFFIX: ${{ github.event_name == 'pull_request' && '-ci' || '' }}
-  UI_PACKAGE: ${{ github.event_name == 'pull_request' && 'tonk-ui-ci' || 'tonk-ui' }}
+  # What a push to `main` or a tag publishes is a release, so the browser tests
+  # drive one there. In a pull request they drive the trial its preview is; a
+  # run started by hand drives either, on any branch.
+  UI_PACKAGE: ${{ (github.event_name == 'push' || inputs.build == 'release') && 'tonk-ui-release' || 'tonk-ui-ci' }}
+  CLI_PACKAGE: ${{ (github.event_name == 'push' || inputs.build == 'release') && 'tonk-cli-release' || 'tonk-cli-ci' }}
 
 concurrency:
   group: tests-${{ github.workflow }}-${{ inputs.version != '' && github.run_id || github.ref }}
@@ -174,8 +184,8 @@ jobs:
       - name: 'Build the CLI the shards drive'
         shell: bash
         run: |
-          time nix build --accept-flake-config --print-build-logs --no-link ".#tonk-cli$CI_SUFFIX"
-          cli="$(nix eval --raw ".#tonk-cli$CI_SUFFIX.outPath")"
+          time nix build --accept-flake-config --print-build-logs --no-link ".#$CLI_PACKAGE"
+          cli="$(nix eval --raw ".#$CLI_PACKAGE.outPath")"
           mkdir -p e2e-cli
           mapfile -t closure < <(nix-store --query --requisites "$cli")
           nix-store --export "${closure[@]}" | gzip -1 > e2e-cli/closure.nar.gz
@@ -285,6 +295,7 @@ jobs:
         shell: bash
         env:
           TONK_E2E_DIAGNOSTICS_DIR: '${{ runner.temp }}/tonk-e2e-diagnostics'
+          TONK_BUILD: ${{ (github.event_name == 'push' || inputs.build == 'release') && 'release' || 'trial' }}
         run: |
           time nix develop --accept-flake-config .#ci --command test:e2e \
             --partition 'count:${{ matrix.shard }}/8'

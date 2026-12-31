@@ -9677,14 +9677,38 @@ pub(crate) mod tests {
         }
     }
 
-    /// Sign the sibling deployment in through `home`, the way a person
-    /// does: Option on its "add an account", name `home` in the dialog that
-    /// asks which Tonk, approve on `home` with its passkey, and come back to
-    /// the sibling's Hub. Reports the pane's status and the browser log when
-    /// the sibling never comes back signed in.
-    async fn sign_in_through(driver: &WebDriver, env: &TestEnvironment, home: &str) -> Result<()> {
+    /// Whether the build under test is a release, as whoever chose it says in
+    /// `TONK_BUILD`. A build that is not what is said of it fails the tests
+    /// that ask.
+    fn released() -> bool {
+        std::env::var("TONK_BUILD").as_deref() == Ok("release")
+    }
+
+    /// A trial signs nobody in through another deployment: the account is a
+    /// real one there, and a trial reaches no service but its own. It says so
+    /// where it was asked, and the page stays where it is.
+    async fn a_trial_refuses(env: &TestEnvironment) -> Result<()> {
+        let driver = driver_with_prf(env).await?;
+        let home = env.tonk_web.origin().ascii_serialization();
+        ask_to_sign_in_through(&driver, env, &home).await?;
+        wait_for_text_containing(&driver, "#tonk-register", "This is a trial of Tonk").await?;
+        assert_eq!(
+            driver.current_url().await?.origin(),
+            env.sibling_web().origin(),
+            "the page left for the other deployment"
+        );
+        driver.quit().await?;
+        Ok(())
+    }
+
+    /// Ask the sibling deployment for a sign-in through `home`: Option on
+    /// its "add an account", and `home` in the dialog that asks which Tonk.
+    async fn ask_to_sign_in_through(
+        driver: &WebDriver,
+        env: &TestEnvironment,
+        home: &str,
+    ) -> Result<()> {
         let here = env.sibling_web();
-        let here_origin = here.origin().ascii_serialization();
         // Option on "add an account" asks which Tonk holds the account.
         goto(driver, here.as_str()).await?;
         enter_hub(driver).await?;
@@ -9707,6 +9731,17 @@ pub(crate) mod tests {
         let field = wait_for_displayed(driver, "#tonk-register #tonk-register-via").await?;
         field.send_keys(home).await?;
         click(driver, "#tonk-register #tonk-register-action").await?;
+        Ok(())
+    }
+
+    /// Sign the sibling deployment in through `home`, the way a person
+    /// does: Option on its "add an account", name `home` in the dialog that
+    /// asks which Tonk, approve on `home` with its passkey, and come back to
+    /// the sibling's Hub. Reports the pane's status and the browser log when
+    /// the sibling never comes back signed in.
+    async fn sign_in_through(driver: &WebDriver, env: &TestEnvironment, home: &str) -> Result<()> {
+        let here_origin = env.sibling_web().origin().ascii_serialization();
+        ask_to_sign_in_through(driver, env, home).await?;
 
         // The deployment holding the account presents the connection approval.
         await_url_containing(driver, &format!("{home}/settings/link?")).await?;
@@ -9829,6 +9864,9 @@ pub(crate) mod tests {
         const NAME: &str = "Via";
         const SPACE: &str = "Made elsewhere";
 
+        if !released() {
+            return a_trial_refuses(&env).await;
+        }
         let driver = driver_with_prf(&env).await?;
         sign_up(&driver, &env, EMAIL).await?;
         let home = env.tonk_web.origin().ascii_serialization();
@@ -9937,6 +9975,9 @@ pub(crate) mod tests {
         const AT_HOME: &str = "Made at home";
         const BEFORE: &str = "Made before signing in";
 
+        if !released() {
+            return a_trial_refuses(&env).await;
+        }
         let driver = driver_with_prf(&env).await?;
         sign_up(&driver, &env, EMAIL).await?;
         let home = env.tonk_web.origin().ascii_serialization();
@@ -10033,6 +10074,9 @@ pub(crate) mod tests {
         const KEPT: &str = "Kept by the account";
         const MADE: &str = "Made while signed out";
 
+        if !released() {
+            return a_trial_refuses(&env).await;
+        }
         let driver = driver_with_prf(&env).await?;
         sign_up(&driver, &env, EMAIL).await?;
         let home = env.tonk_web.origin().ascii_serialization();
