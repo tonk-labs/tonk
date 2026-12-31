@@ -253,30 +253,78 @@ async fn it_leaves_the_profile_of_an_earlier_release_that_defines_nothing() -> R
     Ok(())
 }
 
-/// Forgetting it is asked for by name, and says nothing of what would stand in
-/// its place: a profile the earlier release cannot open.
+/// The profile tonk 0.9.5 makes in the home `at`, and the directory it is in.
+fn earlier_home(at: &Path) -> Result<PathBuf> {
+    let of_dialog = if cfg!(target_os = "macos") {
+        "Library/Application Support/dialog"
+    } else {
+        ".local/share/dialog"
+    };
+    let home = at.join(of_dialog);
+    unpack(PROFILE, &home)?;
+    Ok(home)
+}
+
+/// What `tonk identity` with `args` says and whether it succeeds, with the
+/// switch set or not.
+fn identity(home: &Path, args: &[&str], asked: bool) -> Result<(bool, String)> {
+    let args = [&["identity"], args].concat();
+    let mut run = crate::cli_space::tonk_cmd(home, &args, &[]);
+    run.env_remove("XDG_DATA_HOME");
+    run.env_remove(dialog_reactor::trial::CONVERT);
+    if asked {
+        run.env(dialog_reactor::trial::CONVERT, "1");
+    }
+    let run = run.output()?;
+    let said = [run.stdout, run.stderr].concat();
+    Ok((run.status.success(), String::from_utf8(said)?))
+}
+
+/// The refusal doesn't name the switch, which set before the same command would
+/// have this profile replaced.
 #[dialog_common::test]
 fn it_does_not_reset_the_profile_of_an_earlier_release() -> Result<()> {
     if dialog_reactor::trial::BUILD == dialog_reactor::trial::Build::Release {
         return Ok(());
     }
     let tmp = tempfile::tempdir()?;
-    let of_dialog = if cfg!(target_os = "macos") {
-        "Library/Application Support/dialog"
-    } else {
-        ".local/share/dialog"
-    };
-    let home = tmp.path().join(of_dialog);
-    unpack(PROFILE, &home)?;
+    let home = earlier_home(tmp.path())?;
     let kept = files(&home)?;
-    let run = crate::cli_space::tonk_cmd(tmp.path(), &["identity", "--reset"], &[])
-        .env_remove("XDG_DATA_HOME")
-        .env_remove(dialog_reactor::trial::CONVERT)
-        .output()?;
-    assert!(!run.status.success());
-    let said = String::from_utf8_lossy(&run.stderr);
-    assert!(said.contains(dialog_reactor::trial::CONVERT), "{said}");
+    let (reset, said) = identity(tmp.path(), &["--reset"], false)?;
+    assert!(!reset, "{said}");
+    assert!(said.contains("`tonk identity` without `--reset`"), "{said}");
+    assert!(!said.contains(dialog_reactor::trial::CONVERT), "{said}");
     assert!(files(&home)? == kept, "nothing was written into it");
+    Ok(())
+}
+
+/// Whoever resets it all the same can go back: its key is the only thing that
+/// makes it this profile, and nothing else holds it.
+#[dialog_common::test]
+fn it_keeps_the_key_of_a_profile_that_is_reset() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = earlier_home(tmp.path())?;
+    let key = tonk_account::peer::kept_key_path(&home, tonk_cli::site::PROFILE_NAME);
+    let held = fs::read(&key)?;
+    let aside = |n| key.with_file_name(format!("tonk-before-reset-{n}"));
+
+    let (reset, second) = identity(tmp.path(), &["--reset"], true)?;
+    assert!(reset, "{second}");
+    assert!(second.contains(&format!("kept: {}", aside(1).display())));
+    assert_eq!(fs::read(aside(1))?, held);
+    let next = fs::read(&key)?;
+    assert_ne!(next, held);
+
+    let (reset, third) = identity(tmp.path(), &["--reset"], true)?;
+    assert!(reset, "{third}");
+    assert_eq!(fs::read(aside(1))?, held, "the first is kept too");
+    assert_eq!(fs::read(aside(2))?, next);
+
+    fs::rename(aside(1), &key)?;
+    let (opened, first) = identity(tmp.path(), &[], true)?;
+    assert!(opened, "{first}");
+    assert!(first.contains("did:key:") && !second.contains(first.trim()));
+    assert_eq!(fs::read(&key)?, held);
     Ok(())
 }
 

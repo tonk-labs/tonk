@@ -52,25 +52,40 @@ impl Libraries for Shipped {
     }
 }
 
-/// [`admit`] of the profile at `location`. Its space is kept under its DID,
-/// and only one of long ago under its name.
+/// [`admit`] of the profile at `location`.
 pub async fn admit_profile(location: &Location) -> Result<()> {
     if refusal().is_none() {
         return Ok(());
     }
+    admit(&home_of(location).await?).await
+}
+
+/// Whether the profile at `location` is one of an earlier release that this
+/// program was not asked to move.
+pub(crate) async fn holds_profile(location: &Location) -> Result<bool> {
+    Ok(refusal().is_some() && is_earlier(&home_of(location).await?).await?)
+}
+
+/// Where the space of the profile at `location` is: it is kept under its DID,
+/// and only one of long ago under its name.
+async fn home_of(location: &Location) -> Result<Location> {
     let storage = Storage::<NativeSpace>::default();
     let home = tonk_account::peer::find_home(location, &location.directory, &storage);
-    let home = home.await.context("failed to look for the profile")?;
-    admit(&home).await
+    home.await.context("failed to look for the profile")
 }
 
 /// Refuse to open what is stored at `location` where an earlier release wrote
 /// it, and move nothing of it: opening it is already a write, as its keys
 /// leave it then.
 pub async fn admit(location: &Location) -> Result<()> {
-    let Some(refusal) = refusal() else {
-        return Ok(());
-    };
+    match refusal() {
+        Some(refusal) if is_earlier(location).await? => Err(anyhow::Error::msg(refusal)),
+        _ => Ok(()),
+    }
+}
+
+/// Whether an earlier release wrote what is stored at `location`.
+async fn is_earlier(location: &Location) -> Result<bool> {
     let storage = Storage::<NativeSpace>::default();
     let stored = Subject::from(did!("local:storage"))
         .attenuate(storage_fx::Storage)
@@ -80,7 +95,7 @@ pub async fn admit(location: &Location) -> Result<()> {
         .await;
     let credential = match stored {
         Ok(credential) => credential,
-        Err(storage_fx::StorageError::NotFound(_)) => return Ok(()),
+        Err(storage_fx::StorageError::NotFound(_)) => return Ok(false),
         Err(error) => return Err(error).context("failed to look at what is stored"),
     };
 
@@ -101,7 +116,9 @@ pub async fn admit(location: &Location) -> Result<()> {
     let space = Repository::from(credential);
     for name in [MAIN_BRANCH, ACCESS_BRANCH] {
         let branch = space.branch(name).open().perform(&peer).await?;
-        anyhow::ensure!(!branch.needs_migration(&peer).await?, refusal);
+        if branch.needs_migration(&peer).await? {
+            return Ok(true);
+        }
     }
-    Ok(())
+    Ok(false)
 }
