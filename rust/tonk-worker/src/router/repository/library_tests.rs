@@ -685,8 +685,8 @@ async fn it_leaves_a_starting_text_to_the_space() {
     }
 }
 
-/// A view of the library that a person wrote anew is the one that draws, and
-/// stays the only one through an upgrade that ships its own again.
+/// A view that a person put in the place of the library's is the one that
+/// draws, and stays the only one through an upgrade that ships its own again.
 #[dialog_common::test]
 async fn an_upgrade_leaves_a_view_a_person_changed() {
     const NOTEBOOK: &str = "/library/notebook.clj";
@@ -712,7 +712,12 @@ async fn an_upgrade_leaves_a_view_a_person_changed() {
         rules.map(|rule| rule.of).collect::<Vec<_>>()
     };
     let theirs = drawn().await;
-    space.write(VIEW).await;
+    assert_eq!(theirs.len(), 1, "{theirs:?}");
+    // Two rules for one view are drawn beside each other: the person takes the
+    // library's out as they write theirs.
+    space
+        .write(&format!("(uninstall {})\n{VIEW}", theirs[0]))
+        .await;
     let mine = drawn().await;
     assert_eq!(mine.len(), 1, "{mine:?}");
     assert_ne!(mine, theirs);

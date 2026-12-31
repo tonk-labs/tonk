@@ -275,6 +275,44 @@ async fn it_updates_the_library_of_a_space_it_moved() {
     library::convert(main.of());
 
     let earlier = stored_of(&service.address, &key).await;
+    tonk.sync_queue.forget(&key);
+    let updated = upgrade_seed(&tonk, &key).await;
+    assert!(!updated.expect("the move brought this library"));
+    // With no edit after it, the move is what the next sync pushes, also for
+    // a space followed at its server, which no sweep looks at.
+    assert!(tonk.sync_queue.is_dirty(&key));
+    tonk.sync_queue.watched(&key);
+    // A drain gives way to one that is running, which can be another test's.
+    while tonk.sync_queue.is_dirty(&key) {
+        drain_sync(&state).await;
+        tokio::task::yield_now().await;
+    }
+    assert_ne!(stored_of(&service.address, &garden).await, grown);
+    let moved = stands(&asked, &key).await;
+    // `meta` is moved by what writes it next.
+    assert!(!moved[0].0 && !moved[2].0, "{moved:?}");
+    assert_ne!(service.address.stored().await.unwrap(), stored);
+    service.stop().await.unwrap();
+}
+
+/// The first look at the library of a space 0.9.5 wrote moves the space, and
+/// goes by what the move recorded, not by the library that stood before. The
+/// library of the next release then takes its place, once.
+#[dialog_common::test]
+async fn it_updates_the_library_of_a_space_it_moved() {
+    use super::repository::{install_seed, upgrade_seed};
+    use dialog_reactor::installs;
+
+    let (state, service, _, _) = founder().await;
+    let key = garden(&state, &service.address.ucan_endpoint()).await;
+    let state = started_again(&state).await.expect("the worker starts");
+    let tonk = state.read().await.clone();
+    let session = &sessions(&tonk, &key).await[0];
+    let main = session.handle();
+    library::convert(main.of());
+
+    let earlier = stored_of(&service.address, &key).await;
+    tonk.sync_queue.forget(&key);
     let updated = upgrade_seed(&tonk, &key).await;
     assert!(!updated.expect("the move brought this library"));
     // With no edit after it, the move is what the next sync pushes, also for
@@ -282,6 +320,11 @@ async fn it_updates_the_library_of_a_space_it_moved() {
     assert!(tonk.sync_queue.is_dirty(&key));
     tonk.sync_queue.watched(&key);
     drain_sync(&state).await;
+    eprintln!(
+        tonk.sync_queue.is_dirty(&key),
+        tonk.sync_queue.is_held(&key, "main"),
+        sync_repository(&state, &key).await
+    );
     assert_ne!(stored_of(&service.address, &key).await, earlier);
     assert!(!main.needs_migration(&tonk.operator).await.unwrap());
     let installed = async || installs::installed(main, &tonk.operator).await.unwrap();

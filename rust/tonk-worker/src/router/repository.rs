@@ -4935,8 +4935,8 @@ async fn without_theirs(
     Ok(install)
 }
 
-/// Of what `install`, of the library at `source`, stores, what gives way to the space's own views (see
-/// [`installs::given_way`]).
+/// Of what `install`, of the library at `source`, stores, what gives way to
+/// the space's own views (see [`installs::given_way`]).
 async fn given_way(
     tonk: &TonkState,
     session: &crate::reactor::BranchSession,
