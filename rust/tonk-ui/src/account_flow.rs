@@ -7103,16 +7103,25 @@ pub(crate) mod tests {
             after["status"], 404,
             "a deleted account leaves nothing to plan against: {after}"
         );
-        // The retired profile held no joined spaces, so it was forgotten
-        // rather than left behind as a ghost local workspace.
-        let profiles = get_json(&driver, "/api/profiles").await?;
-        assert_eq!(
-            successful_body("list profiles after deletion", &profiles)["profiles"]
+        // The retired profile held no joined spaces, so it is forgotten
+        // rather than left behind as a ghost local workspace. The Hub offers
+        // an account as soon as the old one's data is gone, and the fresh
+        // profile is started and moved onto after that.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let profiles = get_json(&driver, "/api/profiles").await?;
+            let left = successful_body("list profiles after deletion", &profiles)["profiles"]
                 .as_array()
-                .map(Vec::len),
-            Some(1),
-            "only the fresh profile remains: {profiles}"
-        );
+                .map(Vec::len);
+            if left == Some(1) {
+                break;
+            }
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                "only the fresh profile remains: {profiles}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
 
         // The released email creates a genuinely new account on the
         // fresh profile.
