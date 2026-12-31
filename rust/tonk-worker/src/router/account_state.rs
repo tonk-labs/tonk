@@ -736,8 +736,8 @@ async fn take_over_account(
     session: &dialog_reactor::BranchSession,
 ) -> Result<(), TonkWorkerError> {
     // The branch follows the account's replica at the peer serving it.
-    let remote = match tonk_account::peer::upstream(session.handle()) {
-        Some(Upstream::Remote { remote, .. }) => remote,
+    let (remote, met) = match tonk_account::peer::upstream(session.handle()) {
+        Some(Upstream::Remote { remote, tree, .. }) => (remote, tree.is_some()),
         _ => {
             return Err(TonkWorkerError::Internal(
                 "the profile branch follows no account remote".to_string(),
@@ -758,7 +758,12 @@ async fn take_over_account(
             // The account has content, so it has a library: this
             // device's own installation must not ride the merge (see
             // `retract_local_profile_library`).
-            retract_library_before_first_contact(tonk).await;
+            // One that has synced with the account holds what both agreed on,
+            // as after the move of what an earlier release wrote. The pull
+            // brings nothing of that back.
+            if !met {
+                retract_library_before_first_contact(tonk).await;
+            }
             // Adopt the head and materialize the OPERATIONAL regions:
             // the entity/attribute/value indexes and the blob index.
             // That is every fact the branch holds — every delegation
@@ -807,7 +812,9 @@ async fn take_over_account(
                     may_take_account(tonk, session.handle(), &head)?;
                     // Another device won the genesis race, and its
                     // content carries its library.
-                    retract_library_before_first_contact(tonk).await;
+                    if !met {
+                        retract_library_before_first_contact(tonk).await;
+                    }
                     session
                         .handle()
                         .pull(dialog_repository::Download::Everything)
@@ -2672,6 +2679,24 @@ pub(crate) mod tests {
         String,
     ) {
         linked_account_state(passkey, true).await
+    }
+
+    /// A branch that has synced with its account keeps the library both hold
+    /// when the account is taken over again, as the first sweep does after
+    /// the move of what an earlier release wrote. Withdrawn, it would be gone
+    /// until the sweep installs it anew: the pull brings nothing back.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[dialog_common::test]
+    async fn it_keeps_the_library_of_an_account_it_has_synced_with() {
+        let (tonk, service, _root, _remote) = ready_account_state(None).await;
+        let (_, swept) = ensure_account_state_swept(&tonk).await;
+        swept.expect("the account has the library");
+
+        let taken = hydrate_untrusted(&tonk).await;
+        taken.expect("the account is taken over again");
+        let held = super::super::repository::retract_local_profile_library(&tonk).await;
+        assert_ne!(held.expect("it reads").installations, 0);
+        service.stop().await.unwrap();
     }
 
     /// [`ready_account_state`] against an access service started with
