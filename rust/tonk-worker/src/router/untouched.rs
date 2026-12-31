@@ -267,6 +267,74 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
     service.stop().await.unwrap();
 }
 
+/// Every file below `at`, with what it holds.
+fn files(at: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(at).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            let held = std::fs::read(&path).unwrap();
+            found.insert(path, held);
+        }
+    }
+    found
+}
+
+/// The directory that the installation of `state` stores in.
+async fn stored_in(state: &AppState) -> std::path::PathBuf {
+    let tonk = state.read().await.clone();
+    let at = tonk.registry.space_location(&tonk.profile_name).directory;
+    let dialog_effects::storage::Directory::At(spaces) = at else {
+        panic!("a native worker stores in a directory");
+    };
+    std::path::Path::new(&spaces).parent().unwrap().to_owned()
+}
+
+/// A page that failed is loaded again, and the worker starts once more each
+/// time. A trial starts on the profile of an earlier release at none of them,
+/// and writes nothing: with an account whose server answers or is out of
+/// reach, and with no account.
+#[dialog_common::test]
+async fn a_trial_starts_on_the_profile_of_an_earlier_release_at_no_try() {
+    let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
+    let never = async |state: &AppState| {
+        let at = stored_in(state).await;
+        let held = files(&at);
+        assert!(!held.is_empty());
+        for start in 1..=3 {
+            let refused = started_again(state).await.err();
+            let refused = refused.expect("a worker does not start on it").to_string();
+            assert!(
+                refused.contains("this build is a trial"),
+                "{start}: {refused}"
+            );
+            assert!(files(&at) == held, "start {start} wrote something");
+        }
+    };
+
+    let (state, service, key, _) = founder().await;
+    let state = started_again(&state).await.expect("the worker starts");
+    let tonk = state.read().await.clone();
+    let (_, swept) = super::account_state::ensure_account_state_swept(&tonk).await;
+    swept.expect("the account follows its server");
+    lay_out_earlier(&state, &key, 2..3).await;
+    let stored = service.address.stored().await.unwrap();
+    never(&state).await;
+    let answers = service.address.ucan_endpoint();
+    follow(&state, &key, &answers, "http://127.0.0.1:9").await;
+    never(&state).await;
+    assert_eq!(service.address.stored().await.unwrap(), stored);
+    service.stop().await.unwrap();
+
+    let alone = super::command::tests::native::test_state().await;
+    let key = create_space_inner(&alone, "Alone", None).await.unwrap();
+    let alone = started_again(&alone).await.expect("the worker starts");
+    lay_out_earlier(&alone, &key, 2..3).await;
+    never(&alone).await;
+}
+
 /// The first look at the library of a space 0.9.5 wrote moves the space, and
 /// goes by what the move recorded, not by the library that stood before. The
 /// library of the next release then takes its place, once.

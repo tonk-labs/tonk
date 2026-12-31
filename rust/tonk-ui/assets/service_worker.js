@@ -1001,9 +1001,11 @@ async function startWorkerWasm() {
 async function activateWorker() {
     if (tonkServiceWorkerResolves == null) {
         const now = Date.now();
+        // What a trial found is still there at the next try, which could fail
+        // for another reason, such as the network, and hide it.
         if (
             workerHealth.state === "failed" &&
-            now - workerHealth.lastAttemptAt < INIT_RETRY_HOLDOFF_MS
+            (foundEarlierTonk() || now - workerHealth.lastAttemptAt < INIT_RETRY_HOLDOFF_MS)
         ) {
             throw new Error(`worker initialization failed: ${workerHealth.error}`);
         }
@@ -1693,6 +1695,12 @@ async function routeFetch(event, path) {
 // stored: `refusal` in `dialog-reactor/src/trial.rs`.
 const TRIAL_REFUSAL = "this build is a trial";
 
+/// Whether this worker didn't start as it is a trial and found what an earlier
+/// Tonk stored.
+function foundEarlierTonk() {
+    return String(workerHealth.error).includes(TRIAL_REFUSAL);
+}
+
 /// The page of a trial in a browser that used Tonk at this address before.
 /// It isn't a fault, and trying again changes nothing.
 function trialPage() {
@@ -1718,8 +1726,8 @@ function trialPage() {
 }
 
 function failurePage() {
+    if (foundEarlierTonk()) return trialPage();
     const detail = String(workerHealth.error || "unknown error");
-    if (detail.includes(TRIAL_REFUSAL)) return trialPage();
     // Dialog's refusal of a head in a newer format: this browser's data was
     // moved by a newer version of tonk (one a rolled back deploy replaced).
     // Trying again with this one cannot succeed. `says_newer_format` in
