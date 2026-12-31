@@ -3977,7 +3977,11 @@ pub(super) async fn enable_sync_inner(
     // round trips, and a guard held across them keeps a queued writer, and
     // every request behind it, waiting on the service.
     let tonk = state.read().await.clone();
-    enable_sync_for_repository(&tonk, key, remote, true).await
+    enable_sync_for_repository(&tonk, key, remote, true).await?;
+    // All it holds is on this device alone until it is sent, and no commit
+    // follows that would have it sent.
+    tonk.sync_queue.mark_dirty(key, super::sync::now_millis());
+    Ok(())
 }
 
 /// [`enable_sync_inner`] for a space just created: creating it
