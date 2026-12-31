@@ -59,6 +59,9 @@ pub mod events {
     /// Have the worker move what an earlier release wrote: `detail.choice`
     /// says how. A person's choice, never the page's.
     pub const MOVE: &str = "tonk-move";
+    /// Leave the account, as a person chose where it waits. No operation: the
+    /// page serves it and no bridge carries it, so no guest can sign out.
+    pub const SIGN_OUT: &str = "tonk-sign-out";
     /// Leave events of a drawn view to be sent should the page go before it
     /// sends them: `detail.events`, in place of what `detail.key` left before.
     pub const LEAVE: &str = "tonk-leave";

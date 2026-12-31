@@ -199,6 +199,13 @@ pub async fn move_space(consumer: &Element, choice: Move) -> Result<(), ErrorDet
     moved.map(|_| ()).map_err(|e| js_to_error(&e))
 }
 
+/// Leave the account this page is signed in to. The page loads anew after it.
+pub async fn sign_out(consumer: &Element) -> Result<(), ErrorDetail> {
+    let left = dispatch_one_shot(consumer, events::SIGN_OUT, &Object::new())?;
+    let left = JsFuture::from(left).await;
+    left.map(|_| ()).map_err(|e| js_to_error(&e))
+}
+
 /// Leave `events` of the view `consumer` draws to be posted should the page go
 /// before it sends them, in place of what `key` left before. None take it back.
 pub fn leave(consumer: &Element, key: &str, events: &[JsValue]) {
