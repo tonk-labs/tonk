@@ -96,6 +96,7 @@ tracing-subscriber = { workspace = true }
 tracing-log = { workspace = true }
 
 [dev-dependencies]
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 anyhow = { workspace = true }
 dialog-common = { workspace = true, features = ["helpers"] }
 dialog-peer = { workspace = true, features = ["helpers"] }

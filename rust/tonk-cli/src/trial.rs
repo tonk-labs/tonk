@@ -1,8 +1,9 @@
 //! The trial's refusal ([`dialog_reactor::trial`]) as this program asks it.
 //!
-//! [`admit`] is asked before a profile or a space is opened, for opening one
-//! is a write already, and [`Shipped`] wherever a branch would be moved: one
-//! that is joined by its link is written by an earlier release too.
+//! [`admit`] is asked before a space is opened and [`admit_profile`] before a
+//! profile is, for opening one is a write already, and [`Shipped`] wherever a
+//! branch would be moved: one that is joined by its link is written by an
+//! earlier release too.
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
@@ -45,6 +46,18 @@ impl Libraries for Shipped {
     fn converts(&self, _: &Did) -> bool {
         refusal().is_none()
     }
+}
+
+/// [`admit`] of the profile at `location`. Its space is kept under its DID,
+/// and only one of long ago under its name.
+pub async fn admit_profile(location: &Location) -> Result<()> {
+    if refusal().is_none() {
+        return Ok(());
+    }
+    let storage = Storage::<NativeSpace>::default();
+    let home = tonk_account::peer::find_home(location, &location.directory, &storage);
+    let home = home.await.context("failed to look for the profile")?;
+    admit(&home).await
 }
 
 /// Refuse to open what is stored at `location` where an earlier release wrote
