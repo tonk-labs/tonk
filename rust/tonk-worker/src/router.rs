@@ -1746,11 +1746,11 @@ pub mod tests {
         // `/transact` detaches command dispatch after committing the transient.
         // Wait until its durable invitation lands, then inspect the already-open
         // stream. Absence after minting completed is the regression.
-        for _ in 0..50 {
+        for _ in 0..100 {
             if !content_invitations(&state, &repo).await.is_empty() {
                 break;
             }
-            wasm_yield().await;
+            crate::sleep(web_time::Duration::from_millis(50)).await;
         }
         assert_eq!(
             content_invitations(&state, &repo).await.len(),
@@ -1758,12 +1758,12 @@ pub mod tests {
             "enable-sync should finish minting the invitation",
         );
         let mut delta = None;
-        for _ in 0..10 {
+        for _ in 0..100 {
             if let Some(ready) = read_sse_frame(&mut body).now_or_never() {
                 delta = Some(ready);
                 break;
             }
-            wasm_yield().await;
+            crate::sleep(web_time::Duration::from_millis(50)).await;
         }
         let delta = delta.expect("enable-sync mint should broadcast its link");
         // An ordinary mint on a quiet handle broadcasts an incremental

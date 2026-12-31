@@ -860,25 +860,35 @@ async fn hold_stands(state: &AppState, repo: &str, branch: &str) -> bool {
 /// ran. That work runs [`unless_swapped`] instead, and gives its guard up
 /// once a swap begins: the state it reconciles is being replaced, and the
 /// same branch is reconciled again by whichever state next holds it.
+///
+/// It outlives the state, as the one drain at a time does (see
+/// [`drain_sync`]), so that is held here too.
 #[derive(Clone)]
-pub(crate) struct ProfileSwaps(std::sync::Arc<tokio::sync::watch::Sender<u64>>);
+pub(crate) struct ProfileSwaps {
+    begun: std::sync::Arc<tokio::sync::watch::Sender<u64>>,
+    draining: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
 
 impl Default for ProfileSwaps {
     fn default() -> Self {
-        Self(std::sync::Arc::new(tokio::sync::watch::channel(0).0))
+        Self {
+            begun: std::sync::Arc::new(tokio::sync::watch::channel(0).0),
+            draining: Default::default(),
+        }
     }
 }
 
 impl ProfileSwaps {
     /// Tell the work running [`unless_swapped`] that a swap is waiting.
     pub(crate) fn begin(&self) {
-        self.0.send_modify(|swaps| *swaps = swaps.wrapping_add(1));
+        self.begun
+            .send_modify(|swaps| *swaps = swaps.wrapping_add(1));
     }
 
     /// How many swaps have begun: a sweep that sees it move is working
     /// for a state that is gone, and stops rather than queue more for it.
     pub(crate) fn begun(&self) -> u64 {
-        *self.0.borrow()
+        *self.begun.borrow()
     }
 }
 
@@ -893,7 +903,7 @@ pub(crate) async fn unless_swapped<T>(
 ) -> Option<T> {
     use futures_util::future::{Either, select};
 
-    let mut swaps = state.read().await.profile_swaps.0.subscribe();
+    let mut swaps = state.read().await.profile_swaps.begun.subscribe();
     let swapped = async move {
         // The sender lives as long as any state does; a closed channel
         // announces nothing, so the work runs to its end.
@@ -2246,9 +2256,10 @@ pub async fn drain_sync(state: &AppState) {
     // One drain at a time, and concurrent triggers coalesce instead of
     // queueing: a keepalive beat arriving while a transact-triggered
     // drain runs would only repeat the same sweep. Whatever this beat
-    // would have pushed, the next one covers.
-    static DRAINING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let Ok(_draining) = DRAINING.try_lock() else {
+    // would have pushed, the next one covers. Of this profile only: another
+    // in the same process has spaces of its own to send.
+    let swaps = state.read().await.profile_swaps.clone();
+    let Ok(_draining) = swaps.draining.try_lock() else {
         return;
     };
 
@@ -2267,7 +2278,6 @@ pub async fn drain_sync(state: &AppState) {
     let now = current_millis();
     // Kept before anything is asked: a profile switch from here on makes the
     // names below those of a state that is gone.
-    let swaps = state.read().await.profile_swaps.clone();
     let began = swaps.begun();
     let pending = {
         let tonk = state.read().await;

@@ -35,7 +35,7 @@ async fn unsent(state: &AppState, key: &str) -> bool {
 }
 
 /// Drain until what `service` stores of `key` is no longer `before`. A
-/// drain gives way to one that is running, which can be another test's.
+/// drain gives way to one that is running.
 async fn drains_beyond(
     state: &AppState,
     service: &AccessServiceAddress,
