@@ -15,7 +15,8 @@ use dialog_capability::Subject;
 use dialog_corpus::history::Version;
 use dialog_corpus::{Cardinality, Entity, Fact, Instruction, Selector, Statement, Update, Value};
 use dialog_effects::storage::{Directory, Location};
-use dialog_notation::{Analyzer, answer, apply, check_on};
+use dialog_notation::phase::Claim;
+use dialog_notation::{Analyzer, Syntax, answer, apply, check_on, parse};
 use dialog_peer::helpers::{test_grant, test_state, test_system};
 use dialog_peer::{OpenCredential, Peer, Session};
 use dialog_repository::helpers::{Counting, Order};
@@ -1240,27 +1241,31 @@ async fn it_calls_everything_what_it_always_did() -> Result<()> {
 fn it_reserves_every_name_of_the_library() -> Result<()> {
     let library: serde_json::Value = serde_json::from_str(include_str!("../src/library.json"))?;
     let taken = library["taken"].as_object().context("the names")?;
-    let (mut declared, mut missing) = (0, BTreeSet::new());
+    let (mut written, mut declared, mut missing) = (0, 0, BTreeSet::new());
     for (path, text) in tonk_library::files().filter(|(path, _)| path.ends_with(".clj")) {
-        let lines = text
-            .lines()
-            .filter(|line| !line.trim_start().starts_with(';'));
-        let words: Vec<&str> = lines.flat_map(str::split_ascii_whitespace).collect();
-        for said in words.windows(4) {
-            let [form, short, ":the", full] = said else {
-                continue;
+        let lines = text.lines();
+        written += lines.filter(|line| line.starts_with("(concept ")).count();
+        for form in parse(text).with_context(|| path.to_owned())? {
+            // One with a description is the form within what is said of it.
+            let form = match form {
+                Syntax::Said(form, _) => *form,
+                form => form,
             };
-            if !form.ends_with("(concept") {
+            let concept = matches!(&form, Syntax::Application(head, _)
+                if matches!(&**head, Syntax::Reference(name) if name == "concept"));
+            if !concept {
                 continue;
             }
+            let claim = Claim::read(&form)
+                .map_err(|(_, error)| error)
+                .with_context(|| format!("{path}: {form}"))?;
             declared += 1;
-            let short = short.trim_start_matches(':');
-            if !taken.contains_key(short) {
-                missing.insert(format!("{path}: {short} {full}"));
+            if !taken.contains_key(&claim.name) {
+                missing.insert(format!("{path}: {} {}", claim.name, claim.the));
             }
         }
     }
-    assert!(declared > 200, "{declared}");
+    assert_eq!(declared, written, "each declaration is read");
     assert!(
         missing.is_empty(),
         "add these to `taken` in src/library.json, and to stores/names.txt: {missing:#?}"
