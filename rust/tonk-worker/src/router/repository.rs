@@ -9948,7 +9948,7 @@ mod tests {
         let space = space_of_an_earlier_release(&state).await;
         let waits = async || super::waits_to_be_moved(&*state.read().await, &space).await;
         assert!(!waits().await, "it has no server");
-        serve_out_of_reach(&state, &space).await;
+        serve_out_of_reach(&state, &space, "main").await;
         assert!(waits().await);
         let kept = super::remove_space_inner(&state, &space).await;
         assert!(kept.expect("it is removed"), "it is said to be kept");

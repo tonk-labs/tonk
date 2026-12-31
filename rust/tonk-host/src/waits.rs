@@ -97,7 +97,9 @@ pub const ACCOUNT_NO_SERVER: Waits = Waits {
               you have not sent yet. It goes on by itself once you are connected. You can also \
               sign out and use Tonk without this account: what is here stays on this device, and \
               is back when you sign in again.",
-    reading: "",
+    reading: "You can open your spaces and read them now. Making, joining, renaming or removing one \
+              has to wait until Tonk has connected once, as an update has to be finished first. \
+              It goes on by itself once you are connected, and nothing you have not sent is lost.",
     choices: NO_SERVER.choices,
     signs_out: true,
 };
@@ -110,7 +112,9 @@ pub const ACCOUNT_NO_ACCESS: Waits = Waits {
               you have not sent yet. The server does not let this device read your account now. \
               It goes on by itself once there is access. Sign out and in again to ask for access: \
               what is here stays on this device, and is back then.",
-    reading: "",
+    reading: "You can open your spaces and read them now, as they were when this device last \
+              connected. The server does not let this device read your account now. Sign out and in \
+              again to ask for access: what is here stays on this device, and is back then.",
     choices: NO_ACCESS.choices,
     signs_out: true,
 };

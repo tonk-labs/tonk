@@ -429,7 +429,7 @@ async fn tell(
 ) {
     let shows = matches!(waits, Waiting::Server | Waiting::Proof | Waiting::Paused);
     let reads = match target {
-        QueryTarget::Space { .. } if shows => {
+        _ if shows => {
             let tonk = state.read().await.clone();
             let aside = target.branch(&tonk);
             let mut aside = std::pin::pin!(aside.read_aside(&tonk.operator));
@@ -448,10 +448,19 @@ async fn tell(
                     aside.await
                 }
             };
-            aside.unwrap_or_else(|error| {
+            let aside = aside.unwrap_or_else(|error| {
                 tonk_common::log!("what is here is not shown while it waits: {error}");
                 None
-            })
+            });
+            // Whether someone is signed in is said in the session of a branch,
+            // which the one to read from does not share.
+            let named = told.as_ref().and_then(|(_, reads)| reads.as_ref());
+            if let (QueryTarget::Profile { .. }, Some(aside)) = (target, &aside)
+                && named != Some(aside)
+            {
+                super::account::publish_link_on(&tonk, aside).await;
+            }
+            aside
         }
         _ => None,
     };
@@ -1198,7 +1207,7 @@ mod tests {
         let space = space_of_an_earlier_release(&state).await;
         let repo = space.to_string();
         crate::router::library::convert_space(&space);
-        crate::router::transact::tests::serve_out_of_reach(&state, &space).await;
+        crate::router::transact::tests::serve_out_of_reach(&state, &space, "main").await;
         let target = QueryTarget::Space {
             repo: repo.clone(),
             branch: "main".to_owned(),
@@ -1270,6 +1279,107 @@ mod tests {
                 "{refused:?}"
             );
         }
+    }
+
+    /// An account whose server is out of reach is read from a branch beside
+    /// it as well. That one says who is signed in, a page of the account opens
+    /// there as one of the profile's, and nothing is written to either.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn it_names_a_branch_to_read_while_the_account_waits() {
+        use crate::router::transact::tests::{serve_out_of_reach, transact};
+        use dialog_query::{Output as _, Query, Term};
+        use tonk_schema::AccountLink;
+
+        let state = crate::router::command::tests::native::test_state().await;
+        let (profile, active) = {
+            let tonk = state.read().await;
+            (tonk.profile.did(), tonk.active_branch.clone())
+        };
+        {
+            let tonk = state.read().await;
+            let root = dialog_credentials::Ed25519Signer::generate().await;
+            let grant = tonk_identity::delegation::mint_device_delegation(root.unwrap(), &profile);
+            let root = tonk_worker_api::SaveRootRequest {
+                credential_id: "test".to_owned(),
+                delegation_hex: hex::encode(grant.await.unwrap().to_bytes().unwrap()),
+                passkey: None,
+                encryption_key: None,
+            };
+            let kept = crate::router::identity::persist_root(&tonk, root).await;
+            kept.expect("the account's grant is kept");
+            let attached = crate::router::account::attach_test_account(&tonk).await;
+            attached.expect("somebody is signed in");
+        }
+        serve_out_of_reach(&state, &profile, &active).await;
+        {
+            let tonk = state.read().await;
+            let main = tonk.reactor.profile_repository().branch(&active);
+            let session = main.acquire(&tonk.operator).await.expect("it opens");
+            let handle = session.handle();
+            let disowned = tonk_migration::helpers::disown(handle, &tonk.operator).await;
+            disowned.expect("nothing says that it is of this release");
+            let earlier = handle.rekey_storage(0).perform(&tonk.operator).await;
+            earlier.expect("it is laid out the earlier way");
+        }
+        crate::router::library::convert_space(&profile);
+
+        let target = QueryTarget::Profile {
+            branch: active.clone(),
+        };
+        let (page, mut frames) = tokio::sync::mpsc::unbounded_channel();
+        let waits = {
+            let state = state.clone();
+            tokio::spawn(async move { move_when_reached(&state, &target, &page).await })
+        };
+        let mut said = serde_json::Value::Null;
+        while said["reads"].is_null() {
+            let frame = frames.recv().await.expect("it says what it waits for");
+            said = serde_json::from_slice(&frame).expect("a frame is JSON");
+        }
+        let aside = said["reads"].as_str().expect("a name").to_owned();
+        drop(frames);
+        waits.await.expect("it ends").expect("the page is gone");
+
+        let heads = async || {
+            let tonk = state.read().await;
+            let mut heads = Vec::new();
+            for name in [&active, &aside] {
+                let branch = tonk.reactor.profile_repository().branch(name);
+                let session = branch.acquire(&tonk.operator).await.expect("it opens");
+                heads.push(session.handle().revision());
+            }
+            heads
+        };
+        let before = heads().await;
+        let key = {
+            let tonk = state.read().await;
+            let branch = tonk.reactor.profile_repository().branch(&aside);
+            let session = branch.acquire(&tonk.operator).await.expect("it opens");
+            let rows = session.state.stack().query();
+            let rows = rows.select(Query::<AccountLink> {
+                this: Term::var("this"),
+                account: Term::var("account"),
+            });
+            let rows: Vec<AccountLink> = rows.perform(&tonk.operator).try_vec().await.unwrap();
+            assert_eq!(rows.len(), 1, "it says that somebody is signed in");
+            tonk.reactor.profile_key().to_owned()
+        };
+
+        let at = format!("{key}/branch/{aside}");
+        let load = serde_json::json!({ "invoke": {
+            "command": ":tonk/load", "record": { "path": "/" }, "this": "site:reader"
+        } });
+        let (status, answer) = transact(&state, &at, load).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{answer}");
+        let (app, _lsp) = crate::api_router_from_state(state.clone());
+        let field = async |name| {
+            crate::router::branch::tests::site_field(&app, &at, "site:reader", name).await
+        };
+        assert_eq!(field("path").await, Some("/".to_owned()));
+        let repo = field("repo").await.expect("it says whose it is");
+        assert!(repo.starts_with("profile:"), "{repo}");
+        assert_eq!(heads().await, before, "nothing was committed");
     }
 
     /// The first read of a branch laid out the way an earlier dialog release

@@ -321,6 +321,18 @@ pub(super) fn remove_failure(host: &HtmlElement) {
     }
 }
 
+/// Hide the word above the guest, or show it again.
+pub(super) fn hide_failure(host: &Element, hides: bool) {
+    if let Ok(Some(notice)) = host.query_selector(&format!(":scope > [{FAILURE_ATTR}]")) {
+        let _ = notice.toggle_attribute_with_force("hidden", hides);
+        // Its own style would show it.
+        if let Some(notice) = notice.dyn_ref::<HtmlElement>() {
+            let display = if hides { "none" } else { "flex" };
+            let _ = notice.style().set_property("display", display);
+        }
+    }
+}
+
 fn current_frame(cell: &StateCell) -> Option<Element> {
     let state = cell.borrow().clone()?;
     let frame = state.borrow().iframe.clone()?;

@@ -844,10 +844,12 @@ impl dialog_capability::Provider<tonk_schema::command::Load> for crate::router::
         let site = command.this.to_string();
         let path = command.path;
         // An empty `origin.repo` means the commit landed on the profile
-        // branch (the profile is outside the named-repo namespace).
+        // branch (the profile is outside the named-repo namespace). A load
+        // that was relayed names the branch it was sent for, the profile's
+        // by its key.
         let repo = self.origin().repo.clone();
         let branch = self.origin().branch.clone();
-        let profile = repo.is_empty();
+        let profile = repo.is_empty() || super::names_profile(self.state(), &repo).await;
         // The site entity here is page-minted (`site:<uuid>`), so the
         // commit's origin is what names the client the stamp serves.
         // An absent client leaves the site unregistered — its facts then

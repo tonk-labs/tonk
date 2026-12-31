@@ -173,6 +173,7 @@ impl CustomElement for TonkSite {
             _ => false,
         };
         if re_route {
+            leave_word_to_space(this);
             self.schedule(this, Trigger::Navigation);
         }
     }
@@ -519,6 +520,25 @@ fn start_reading(host: &HtmlElement, cell: &StateCell, slot: &Slot, name: &str) 
     });
 }
 
+/// Whether the site is the account's and opens the page of a space.
+fn opens_space(host: &Element) -> bool {
+    let of_account = host
+        .get_attribute("with")
+        .and_then(|with| with.parse::<Location>().ok())
+        .is_some_and(|with| with.profile());
+    let path = host.get_attribute("path").unwrap_or_default();
+    of_account && path.trim_start_matches('/').starts_with("space/")
+}
+
+/// While the account is read from, its page of a space doesn't say what the
+/// account waits for: the space says what it waits for itself, and one that
+/// waits for nothing can be written to.
+fn leave_word_to_space(host: &Element) {
+    if host.has_attribute(READS_ATTR) {
+        boot::hide_failure(host, opens_space(host));
+    }
+}
+
 /// Return to the branch the site names. `false` where it is there already.
 fn stop_reading(host: &HtmlElement) -> bool {
     let read = host.has_attribute(READS_ATTR);
@@ -647,6 +667,7 @@ fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Slot) {
                                 boot::read(&host_for_notice, waits, move || {
                                     watch_again(&host, cell.clone(), slot.clone());
                                 });
+                                leave_word_to_space(&host_for_notice);
                             }
                             (Some(waits), None) => {
                                 let (host, cell) = (host_for_notice.clone(), cell.clone());
@@ -1274,6 +1295,47 @@ mod tests {
         boot::sleep(200).await;
         assert_ne!(frame(), shown);
         assert_eq!(claimant(&host), *host.unchecked_ref::<Element>());
+        fake.container.remove();
+    }
+
+    /// While the account waits and is read from, its list of spaces says so,
+    /// and its page of a space leaves that to the space.
+    #[dialog_common::test]
+    async fn it_leaves_the_word_to_the_space_it_opens() {
+        register();
+        let fake = FakeHost::install();
+        let host = site("main@profile:tonk");
+        host.set_attribute("path", "/").unwrap();
+        fake.container.append_child(&host).expect("attach site");
+        flush().await;
+        let probe = host.query_selector(":scope > [data-site-heal]").unwrap();
+        let probe: JsValue = probe.expect("the site watches its stamp").into();
+        let said = Object::new();
+        Reflect::set(&said, &"control".into(), &"waits-for-connection".into()).unwrap();
+        Reflect::set(&said, &"reads".into(), &"tonk-reading-1".into()).unwrap();
+        let notice: Function = Reflect::get(&probe, &"notice".into()).unwrap().into();
+        let hears = || {
+            notice.call2(&probe, &said, &JsValue::NULL).unwrap();
+        };
+        let says = || {
+            let notice = host.query_selector(":scope > [data-site-failure]").unwrap();
+            let notice = notice.expect("it is said");
+            let text = notice.text_content().unwrap();
+            assert!(text.contains(waits::ACCOUNT_NO_SERVER.reading), "{text}");
+            !notice.has_attribute("hidden")
+        };
+        hears();
+        flush().await;
+        assert!(says());
+        host.set_attribute("path", "/space/did:key:zOther").unwrap();
+        flush().await;
+        assert!(!says(), "the page of a space");
+        hears();
+        flush().await;
+        assert!(!says(), "said again there");
+        host.set_attribute("path", "/").unwrap();
+        flush().await;
+        assert!(says(), "the list again");
         fake.container.remove();
     }
 

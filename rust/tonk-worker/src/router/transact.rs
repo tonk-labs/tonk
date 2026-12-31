@@ -815,17 +815,21 @@ pub(crate) mod tests {
         space
     }
 
-    /// Name a server for `space`'s branch that nothing answers at.
+    /// Name a server for `space`'s branch `name` that nothing answers at.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub(crate) async fn serve_out_of_reach(state: &AppState, space: &dialog_varsig::Did) {
+    pub(crate) async fn serve_out_of_reach(
+        state: &AppState,
+        space: &dialog_varsig::Did,
+        name: &str,
+    ) {
         let tonk = state.read().await;
         let key = space.to_string();
-        let main = tonk.reactor.repository(&key).branch("main");
+        let main = tonk.reactor.repository(&key).branch(name);
         let main = main.acquire(&tonk.operator).await.expect("it opens");
         let address = dialog_remote_ucan::UcanAddress::new("http://127.0.0.1:9");
         let address = dialog_repository::SiteAddress::Ucan(address);
         let there = tonk_account::peer::connect(address, space.clone(), &tonk.operator).await;
-        let there = there.expect("it connects").branch("main").open();
+        let there = there.expect("it connects").branch(name).open();
         let there = there.perform(&tonk.operator).await.expect("it is named");
         let served = main.handle().set_upstream(there).perform(&tonk.operator);
         served.await.expect("it is synced there");

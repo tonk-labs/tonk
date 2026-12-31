@@ -532,9 +532,11 @@ impl<'a> BranchReference<'a> {
     /// upstream and takes no commit, and this branch stays as it was: what it
     /// has not sent is moved and sent with it once it can be.
     ///
-    /// The whole branch has to be here, as the move lays its tree out anew:
-    /// what this device never read is fetched first where the server gives
-    /// it. A device that is refused and holds a part can't be shown it.
+    /// What this device never read is fetched first where the server gives it.
+    /// Where it doesn't, the move needs only the parts of the tree it writes
+    /// to, so a device that holds a part is shown that part, unless one of
+    /// those is what is away. A tree laid out before dialog 0.3 is written
+    /// anew and has to be here whole.
     ///
     /// # Errors
     ///

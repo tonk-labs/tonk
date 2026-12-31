@@ -1166,9 +1166,9 @@ async fn it_shows_a_reader_what_a_writer_has_still_to_move() -> Result<()> {
     Ok(())
 }
 
-/// Converting lays the whole tree out anew, so a device that holds what it
-/// read and no more, and is refused the rest, can't be shown it by this
-/// release. It is told so, and the space stays as it was.
+/// A tree laid out before dialog 0.3 is written anew as a whole, so a device
+/// that holds what it read of one and no more, and is refused the rest, can't
+/// be shown it by this release. It is told so, and the space stays as it was.
 #[tokio::test]
 async fn it_leaves_a_space_that_is_here_in_part_as_it_is() -> Result<()> {
     let garden = Garden::open().await?;

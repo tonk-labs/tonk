@@ -177,10 +177,9 @@ async fn linked(state: &crate::worker::TonkState) -> bool {
 /// that links on top of this fixture is then an upgrade — the same account
 /// gaining its descriptor — rather than a second account arriving, which
 /// `persist_link` refuses.
-#[cfg(all(
-    any(test, feature = "helpers"),
-    target_arch = "wasm32",
-    target_os = "unknown"
+#[cfg(any(
+    test,
+    all(feature = "helpers", target_arch = "wasm32", target_os = "unknown")
 ))]
 pub(crate) async fn attach_test_account(
     state: &crate::worker::TonkState,
@@ -346,14 +345,21 @@ pub(crate) async fn persist_link(
 /// only tell a linked branch by this row: asserted while a link exists,
 /// retracted otherwise, and re-published whenever a state boots.
 pub(crate) async fn publish_link(state: &crate::worker::TonkState) {
-    let Some(branch) = write_link_row(state).await else {
+    publish_link_on(state, &state.active_branch).await;
+}
+
+/// [`publish_link`] on the branch `name` of the profile: the active one, or
+/// the one that shows what is here of it while it waits for its server.
+pub(crate) async fn publish_link_on(state: &crate::worker::TonkState, name: &str) {
+    let Some(branch) = write_link_row(state, name).await else {
         return;
     };
     state.reactor.schedule_poll(branch);
     state.reactor.run_scheduled_polls(&state.operator).await;
 }
 
-/// Assert or retract the link row, answering the branch it went on.
+/// Assert or retract the link row on the branch `name` of the profile,
+/// answering that branch.
 ///
 /// Writing the row bumps the branch's overlay epoch, so the poll that
 /// delivers it re-evaluates every subscription on the branch, and some
@@ -361,6 +367,7 @@ pub(crate) async fn publish_link(state: &crate::worker::TonkState) {
 /// now; a caller about to replace the state leaves it.
 async fn write_link_row(
     state: &crate::worker::TonkState,
+    name: &str,
 ) -> Option<std::sync::Arc<dialog_reactor::BranchState>> {
     use tonk_schema::{AccountLink, prelude::DidExt as _};
 
@@ -369,13 +376,13 @@ async fn write_link_row(
     let main = match state
         .reactor
         .profile_repository()
-        .branch(&state.active_branch)
+        .branch(name)
         .acquire(&state.operator)
         .await
     {
         Ok(main) => main,
         Err(error) => {
-            log!("account link row: open the active branch: {error}");
+            log!("account link row: open {name}: {error}");
             return None;
         }
     };
@@ -494,7 +501,7 @@ pub(crate) async fn disconnect(
     // row. On a real account that poll re-evaluated every subscription on
     // the branch, and held a sign-out for half a minute.
     timing.next("retract-link-row");
-    let _ = write_link_row(state).await;
+    let _ = write_link_row(state, &state.active_branch).await;
     timing.next("read-status");
     status(state).await
 }

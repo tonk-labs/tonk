@@ -972,12 +972,22 @@ fn report_effect(origin: &CommandOrigin, report: &EffectReport) {
 /// provider; the provider takes the origin from the tick
 /// ([`CommandOrigin::of_tick`]), so it acts on the branch the command
 /// was sent for.
+///
+/// The stack is the account's, or, while the account waits to be moved to this
+/// release and its own can take nothing, that of the branch the profile keeps
+/// for itself.
 pub async fn relay_commands(state: &AppState, origin: CommandOrigin, commands: Changes) {
     let profile = {
         let tonk = state.read().await;
+        let account = tonk.reactor.profile_repository();
+        let account = account.branch(&tonk.active_branch);
+        let waits = account.migration_pending(&tonk.operator).await;
         CommandOrigin {
             repo: String::new(),
-            branch: tonk.active_branch.clone(),
+            branch: match waits.unwrap_or(false) {
+                true => super::repository::META_BRANCH.to_owned(),
+                false => tonk.active_branch.clone(),
+            },
             client: origin.client.clone(),
         }
     };
