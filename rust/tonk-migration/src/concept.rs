@@ -202,7 +202,8 @@ fn declare(names: &Names, relation: &str, declared: &mut BTreeSet<String>) -> St
         text += &format!(
             "(concept :{short}-{word} :the {beside}/{word} :as {kind})\n\
              (rule (deduce (?this :{short}-{word} ?value))\n  \
-             (?this :{short}* ({word} ?value) :in _))\n"
+             (?this :{short}* ?value/any :in _)\n  \
+             (?value = ({word} ?value/any)))\n"
         );
     }
     if claim.among.is_empty() {
@@ -791,11 +792,11 @@ fn read(premise: &Value, names: &Names, variables: &mut Variables) -> Result<Vec
         // The greatest is picked, and then asked whether it is this one.
         if matches!(pick, Pick::Max | Pick::Min) && !value.starts_with(['?', '_', '(']) {
             let picked = variables.fresh(word(relation));
-            forms.push(claim.read(&this, pick, &picked, layer));
+            forms.extend(claim.forms(&this, pick, &picked, layer));
             forms.push(format!("({picked} = {value})"));
             continue;
         }
-        forms.push(claim.read(&this, pick, &value, layer));
+        forms.extend(claim.forms(&this, pick, &value, layer));
     }
     Ok(forms)
 }
