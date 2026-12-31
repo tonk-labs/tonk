@@ -689,7 +689,8 @@ pub(crate) mod tests {
     /// from. Facts that don't read are passed over for the text the worker is
     /// served, as every worker before them did, and the version is made that
     /// of `held` in place of `shipped`, so each generation installs its own
-    /// library under its own version.
+    /// library under its own version. It is made a minute earlier too, for only
+    /// a later library takes the place of another.
     fn hold_library_text(path: &Path, shipped: &str, held: &str) -> Result<()> {
         // `tonk_library_facts::rows::Rows` as DAG-CBOR: two fields, `facts`
         // the first.
@@ -723,6 +724,21 @@ pub(crate) mod tests {
             versions == 1,
             "the worker names the version of its profile library {versions} times"
         );
+        // `made:` and the seconds since 1970 (`tonk_library::made`).
+        let made: Vec<_> = worker
+            .windows(15)
+            .filter(|at| at.starts_with(b"made:") && at[5..].iter().all(u8::is_ascii_digit))
+            .map(<[u8]>::to_vec)
+            .collect();
+        let [made] = &made[..] else {
+            anyhow::bail!(
+                "the worker says {} times when its library was made",
+                made.len()
+            );
+        };
+        let seconds: u64 = std::str::from_utf8(&made[5..])?.parse()?;
+        let earlier = format!("made:{}", seconds - 60);
+        ensure!(replace(&mut worker, made, earlier.as_bytes()) == 1);
         std::fs::write(path, worker).with_context(|| format!("write {}", path.display()))
     }
 

@@ -69,7 +69,8 @@ fn main() {
              that has one"
         );
     }
-    std::fs::write(out.join("made.rs"), format!("{made:?}\n")).expect("OUT_DIR is writable");
+    let made = made.map(|made| made.to_string()).unwrap_or_default();
+    std::fs::write(out.join("made.rs"), format!("\"made:{made}\"\n")).expect("OUT_DIR is writable");
 }
 
 /// When the library in `directory` was made, in seconds since 1970: the time

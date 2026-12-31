@@ -473,7 +473,7 @@ pub fn seed(text: &str) -> String {
 /// When the library that this build has for `source` was made, in seconds since
 /// 1970. One from a person's own address has no such number.
 pub fn made(source: &str) -> Option<u64> {
-    is_shipped(source).then_some(tonk_library::MADE).flatten()
+    is_shipped(source).then_some(tonk_library::made()).flatten()
 }
 
 /// What becomes of a library that is offered to a branch.

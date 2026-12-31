@@ -974,7 +974,7 @@ async fn two_devices_on_different_builds_settle_on_the_later_library() {
 #[dialog_common::test]
 async fn an_older_worker_leaves_a_later_library_alone() {
     const NOTEBOOK: &str = "/library/notebook.clj";
-    let ships = tonk_library::MADE.unwrap_or(1_700_000_000);
+    let ships = tonk_library::made().unwrap_or(1_700_000_000);
     let tonk = test_state().await;
     let shipped_space = library::document(library::SPACE).await.unwrap();
     let theirs = format!("{shipped_space}\n; a later release\n");
@@ -998,7 +998,7 @@ async fn an_older_worker_leaves_a_later_library_alone() {
     let head = session.handle().revision();
     // What a page is told that opens after it was found.
     let told = || tonk.seed_upgrades.later();
-    if tonk_library::MADE.is_some() {
+    if tonk_library::made().is_some() {
         let found = BTreeSet::from([Some(space.key().to_owned())]);
         assert!(!upgrade_seed(&tonk, space.key()).await.unwrap());
         assert_eq!(told(), found);

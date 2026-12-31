@@ -52,7 +52,16 @@ const RELATIONS: &[&str] = include!(concat!(env!("OUT_DIR"), "/relations.rs"));
 /// was built from, or of the build while it is worked on. The hash of a library
 /// says whether two are the same, and this which of them is later. `None` where
 /// the build could not tell.
-pub const MADE: Option<u64> = include!(concat!(env!("OUT_DIR"), "/made.rs"));
+///
+/// Its digits stay in the binary as they are, where the test of an upgrade
+/// makes the worker of the same build one that holds an earlier library.
+pub fn made() -> Option<u64> {
+    let made: &str = include!(concat!(env!("OUT_DIR"), "/made.rs"));
+    std::hint::black_box(made)
+        .strip_prefix("made:")?
+        .parse()
+        .ok()
+}
 
 /// Every document and script of the library, by its path relative to [`ROOT`]
 /// and as written.

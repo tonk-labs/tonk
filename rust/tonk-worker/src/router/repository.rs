@@ -4022,7 +4022,7 @@ async fn seed_and_initialize(
 #[derive(Clone)]
 pub(super) struct Offer {
     edition: library::Edition,
-    /// When it was made (see [`tonk_library::MADE`]).
+    /// When it was made (see [`tonk_library::made`]).
     made: Option<u64>,
     /// A person asked for this one, whatever stands.
     asked: bool,
@@ -4396,7 +4396,7 @@ pub(super) async fn tell_of_later_library(tonk: &TonkState, key: &str) {
 
 /// [`tell_of_later_library`], and whether there is one.
 async fn later_library(tonk: &TonkState, key: &str) -> Result<bool, String> {
-    let Some(made) = tonk_library::MADE else {
+    let Some(made) = tonk_library::made() else {
         return Ok(false);
     };
     let (key, session) = content_session(tonk, key)
