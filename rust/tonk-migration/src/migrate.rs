@@ -29,6 +29,9 @@ use crate::{
     Attribute, Cell, Converted, Kept, Note, Origin, Outcome, Space, cell, convert, declared, moved,
 };
 
+/// The path of a route of 0.5.
+const ROUTE_PATH: &str = "xyz.tonk.route/path";
+
 /// What the migration says of what it met, on the entity it met: see [`Mark`].
 pub(crate) const DOMAIN: &str = "xyz.tonk.migration";
 
@@ -453,10 +456,13 @@ fn outdated<'a>(
 /// was removed since: on 0.5, by a person whose device had not sent it. A run
 /// takes away none of these, as it does a rule.
 ///
-/// Of a route it is one that still opens its page, by what
-/// `branch` holds, which is read only where there may be any. What tonk's own
-/// library had is its own to say, and a person's change of one of its drawings
-/// stays: nothing would draw there until the next library.
+/// Of a route it is one that still opens its page, by what `branch` holds,
+/// which is read only where there may be any, and whose path of 0.5 is gone. Its
+/// path alone tells: a move withdraws where tonk's own leads and leaves the path
+/// that a person gave it, and of any other it says anew where it leads. What
+/// tonk's own library had is its own to say, a route at one of its paths too,
+/// and a person's change of one of its drawings stays: nothing would draw there
+/// until the next library.
 async fn gone<E: Reader>(
     branch: &Branch,
     held: &Space,
@@ -499,10 +505,81 @@ async fn gone<E: Reader>(
             fact.the == relation(route::DOMAIN, route::PATH) && !library.contains(&fact.is)
         });
         let opens: BTreeSet<String> = paths.map(|fact| opened(&fact.of, &fact.is)).collect();
-        let routes = routes.into_iter().filter(|mark| opens.contains(&mark.said));
-        gone.extend(routes.cloned());
+        routes.retain(|mark| opens.contains(&mark.said));
+    }
+    if !routes.is_empty() {
+        let paths = valued(branch, ROUTE_PATH, env).await?.into_iter();
+        let paths: BTreeSet<Entity> = paths.map(|fact| fact.of).collect();
+        let routes = routes.into_iter();
+        gone.extend(routes.filter(|mark| !paths.contains(&mark.of)).cloned());
     }
     Ok(gone)
+}
+
+/// What of the things in `gone` a rule still needs that stays: one that
+/// somebody wrote on 0.6, say, on a device that did not know of the removal
+/// (`known` are all marks, and the rules in `leaving` go).
+///
+/// What draws in a view, or concludes a concept, goes on doing so under its
+/// declaration. A concept that such a rule reads stays as it is.
+async fn needed_still<E: Reader>(
+    branch: &Branch,
+    gone: &BTreeSet<Mark>,
+    known: &BTreeSet<Mark>,
+    leaving: &BTreeSet<String>,
+    env: &E,
+) -> Result<BTreeSet<String>, ReadError> {
+    let mut needed = BTreeSet::new();
+    let runs = |mark: &&Mark| mark.says == Says::Runs;
+    if !gone
+        .iter()
+        .any(|mark| known.iter().filter(runs).any(|run| run.of == mark.of))
+    {
+        return Ok(needed);
+    }
+    let [derives, on, reads] = ["derives", "on", "reads"].map(|name| {
+        let the = format!("dialog.rule/{name}");
+        async move { valued(branch, &the, env).await }
+    });
+    let (derives, on, reads) = try_join3(derives, on, reads).await?;
+    let pairs = |facts: Vec<Fact>| -> Vec<(String, String)> {
+        let pairs = facts.into_iter().filter_map(|fact| match fact.is {
+            Value::Entity(relation) => Some((fact.of.to_string(), relation.to_string())),
+            _ => None,
+        });
+        pairs.collect()
+    };
+    let derives = pairs(derives);
+    let reads = [pairs(on), pairs(reads)].concat();
+    for mark in gone {
+        let of = || known.iter().filter(runs).filter(|run| run.of == mark.of);
+        let made = of().filter(|run| run.is_of(mark)).filter_map(Mark::this);
+        let made: BTreeSet<String> = made.collect();
+        // The views of a concept that is gone do not hold it.
+        let own: BTreeSet<String> = match mark.part() {
+            Some(_) => made.clone(),
+            None => of().filter_map(Mark::this).collect(),
+        };
+        let names = known.iter().filter(|name| {
+            mark.part().is_none() && name.of == mark.of && name.says == Says::Became
+        });
+        let mut relations: BTreeSet<String> =
+            names.map(|name| format!("on:{}", name.said)).collect();
+        let concluded = derives.iter().filter(|(rule, _)| made.contains(rule));
+        relations.extend(concluded.map(|(_, relation)| relation.clone()));
+        let held = |by: &[(String, String)]| {
+            by.iter().any(|(rule, relation)| {
+                relations.contains(relation) && !own.contains(rule) && !leaving.contains(rule)
+            })
+        };
+        let read = held(&reads);
+        if read || held(&derives) {
+            let whole = read && mark.part().is_none();
+            let made = made.into_iter();
+            needed.extend(made.filter(|this| whole || !this.starts_with("rule:")));
+        }
+    }
+    Ok(needed)
 }
 
 /// The mark of the text that an earlier run made of `of`.
@@ -1226,13 +1303,7 @@ async fn superseded<E: MigrateEnv + Reader>(
             transaction = transaction.retract(PagePath { page, path: is });
         }
     }
-    let ran = |mark: &&Mark| {
-        let of = |of: &&Mark| {
-            let this = mark.said.strip_prefix(&of.said);
-            of.of == mark.of && this.is_some_and(|this| this.starts_with(' '))
-        };
-        mark.says == Says::Runs && !mark.stays() && outdated.iter().any(of)
-    };
+    let ran = |mark: &&Mark| outdated.iter().any(|of| mark.is_of(of));
     let runs = known.iter().filter(|mark| mark.says == Says::Runs);
     let (ran, stands): (Vec<&Mark>, Vec<&Mark>) = runs.partition(ran);
     // What something else is made of as well stays, and the library.
@@ -1245,8 +1316,11 @@ async fn superseded<E: MigrateEnv + Reader>(
             stands.extend(installed(&did).map(|(_, this)| this.to_string()));
         }
     }
-    let gone: BTreeSet<String> = ran.iter().filter_map(|mark| mark.this()).collect();
-    for this in gone.difference(&stands) {
+    let leaving: BTreeSet<String> = ran.iter().filter_map(|mark| mark.this()).collect();
+    let leaving: BTreeSet<String> = leaving.difference(&stands).cloned().collect();
+    let needed = needed_still(branch, &gone, &known, &leaving, env).await;
+    let needed = needed.map_err(MigrationError::Read)?;
+    for this in leaving.difference(&needed) {
         // One may have been uninstalled since.
         let text = format!("(uninstall {this})");
         let checked = Box::pin(check(analyzer, branch, &text, env)).await?;
@@ -1472,6 +1546,15 @@ impl Mark {
     /// Whether [`Self::with`] made it.
     fn stays(&self) -> bool {
         self.said.contains(" with ")
+    }
+
+    /// Whether this is of what goes with the text that `converted` marks.
+    fn is_of(&self, converted: &Self) -> bool {
+        let this = self.said.strip_prefix(&converted.said);
+        self.says == Says::Runs
+            && !self.stays()
+            && self.of == converted.of
+            && this.is_some_and(|this| this.starts_with(' '))
     }
 
     /// The address of what a mark that [`Self::runs`] made is of.
