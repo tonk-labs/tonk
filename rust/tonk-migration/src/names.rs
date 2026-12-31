@@ -6,6 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use base58::ToBase58 as _;
+use dialog_corpus::{Composite, Value as Stored};
 use dialog_query::ConceptDescriptor;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -159,6 +161,8 @@ pub(crate) struct Record {
     pub short: String,
     /// `xyz.tonk/todo`.
     pub full: String,
+    /// What it was called in 0.5, or its address where it had no name: `todo`.
+    pub called: String,
     pub fields: BTreeMap<String, Field>,
     /// The fields the library's record of this name holds, where it is the
     /// library's.
@@ -218,9 +222,10 @@ pub(crate) struct Names {
     pub beside: BTreeMap<(String, Option<String>), Note>,
 }
 
-/// One of those that would have one name: whether it is a person's, whether it
-/// is written otherwise than 0.6 does, and which it is. The first keeps the name.
-type Alike = (bool, bool, (String, String));
+/// One of those that would have one name: whether it is a person's, whether no
+/// earlier run gave it that, whether it is written otherwise than 0.6 does, and
+/// which it is. The first has the name.
+type Alike = (bool, bool, bool, (String, String));
 
 impl Names {
     pub fn of(space: &Space) -> Self {
@@ -286,6 +291,7 @@ impl Names {
             };
         }
         names.apart(space);
+        names.say_beside(space);
         let sent: BTreeSet<String> = names
             .commands
             .values()
@@ -403,7 +409,7 @@ impl Names {
                 );
             }
         }
-        names.views_apart();
+        names.views_apart(space);
         names.part(&taken);
         names.known = library.keys().cloned().collect();
         for (address, command) in &names.commands {
@@ -423,28 +429,32 @@ impl Names {
     /// from `pet-name`, and `pets/pet` from `pets.pet`, which come to one name in
     /// the letters that a relation has: see [`plain`] and [`full`].
     ///
-    /// It stays with the library's, then with the one that is written so
-    /// already, then with the first by name. Another has the sum of what it was
-    /// called at its end, which is the same on every device.
+    /// It stays with the library's, then with the one that an earlier run gave it
+    /// to, then with the one that is written so already, then with the first by
+    /// name. Another has the sum of what it was called at its end, which is the
+    /// same on every device, and keeps that where the first one goes: see
+    /// [`first`].
     fn apart(&mut self, space: &Space) {
-        let mut called: BTreeMap<&str, &str> = BTreeMap::new();
-        for (name, address) in space.names.iter().filter(|(name, _)| *name != HOME) {
-            called.entry(address).or_insert(name);
-        }
         let mut alike: BTreeMap<String, Vec<Alike>> = BTreeMap::new();
         for (address, record) in self.concepts.iter().chain(&self.commands) {
             if let Ok(record) = record {
-                let name = called.get(address.as_str()).copied();
-                let name = name.unwrap_or(address).to_string();
+                let name = record.called.clone();
                 let library = space.library.contains(address);
-                let one = (!library, !is_plain(&name), (name, address.clone()));
+                let given = space.given.get(address);
+                let given = given.is_some_and(|given| given.contains(&record.full));
+                let one = (!library, !given, !is_plain(&name), (name, address.clone()));
                 alike.entry(record.full.clone()).or_default().push(one);
             }
         }
+        let records = self.concepts.values().chain(self.commands.values());
+        let ended = records
+            .flatten()
+            .filter_map(|of| without(&of.full, &of.called));
+        let ended: BTreeSet<String> = ended.map(ToString::to_string).collect();
         for (full, mut alike) in alike {
             alike.sort();
-            let by = alike[0].2.0.clone();
-            for (own, _, (name, address)) in alike.into_iter().skip(1) {
+            let first = first(&alike, ended.contains(&full));
+            for (own, _, _, (name, address)) in alike.into_iter().skip(first) {
                 let concepts = self.concepts.get_mut(&address);
                 let Some(Ok(record)) = concepts.or(self.commands.get_mut(&address)) else {
                     continue;
@@ -453,42 +463,78 @@ impl Names {
                 if own {
                     record.full = format!("{full}-{}", sum(&name));
                     record.short = tail(&record.full, 1);
-                    let note = Note::Name {
-                        called: name,
-                        now: format!(":{}", record.full),
-                        name: format!(":{full}"),
-                        by: by.clone(),
-                    };
-                    self.beside.insert((address, None), note);
                 }
             }
         }
     }
 
+    /// Say of each concept and command whose name ends in the sum of what it was
+    /// called which other has the name without that, where there is one still.
+    fn say_beside(&mut self, space: &Space) {
+        let records = self.concepts.iter().chain(&self.commands);
+        let records = records.filter_map(|(of, record)| Some((of, record.as_ref().ok()?)));
+        let records: Vec<_> = records.collect();
+        let has: BTreeMap<&str, &str> = records
+            .iter()
+            .map(|(_, record)| (record.full.as_str(), record.called.as_str()))
+            .collect();
+        let own = records
+            .iter()
+            .filter(|(of, _)| !space.library.contains(*of));
+        let notes = own.filter_map(|(of, record)| {
+            let note = beside(&record.full, &record.called, &has)?;
+            Some((((*of).clone(), None), note))
+        });
+        let notes: Vec<_> = notes.collect();
+        self.beside.extend(notes);
+    }
+
     /// The same for the facets of each view: `myView` beside `my-view`.
-    fn views_apart(&mut self) {
+    fn views_apart(&mut self, space: &Space) {
+        // By what an earlier run declared for it: a relation of its own.
+        let given = |(of, facet): &(String, String), long: &str| {
+            let declared = space.declared.get(of).and_then(|of| of.get(facet));
+            declared.is_some_and(|declared| {
+                drawing(long).is_some_and(|drawing| declared.contains(&drawing))
+            })
+        };
         let mut alike: BTreeMap<String, Vec<Alike>> = BTreeMap::new();
-        for (of, claim) in &self.views {
-            let one = (!self.changed.contains(of), !is_plain(&of.1), of.clone());
+        for (of, claim) in &mut self.views {
+            let own = !self.changed.contains(of);
+            let ended = format!("{}-{}", claim.long, sum(&of.1));
+            if own && given(of, &ended) {
+                claim.long = ended;
+                claim.short = tail(&claim.long, 2);
+            }
+            let one = (own, !given(of, &claim.long), !is_plain(&of.1), of.clone());
             alike.entry(claim.long.clone()).or_default().push(one);
         }
+        let ended = self.views.iter();
+        let ended = ended.filter_map(|((_, facet), claim)| without(&claim.long, facet));
+        let ended: BTreeSet<String> = ended.map(ToString::to_string).collect();
         for (long, mut alike) in alike {
             alike.sort();
-            let by = alike[0].2.1.clone();
-            for (own, _, of) in alike.into_iter().skip(1) {
+            let first = first(&alike, ended.contains(&long));
+            for (own, _, _, of) in alike.into_iter().skip(first) {
                 if let Some(claim) = self.views.get_mut(&of).filter(|_| own) {
                     claim.long = format!("{long}-{}", sum(&of.1));
                     claim.short = tail(&claim.long, 2);
-                    let note = Note::Name {
-                        called: of.1.clone(),
-                        now: format!(":{}", claim.long),
-                        name: format!(":{long}"),
-                        by: by.clone(),
-                    };
-                    self.beside.insert((of.0, Some(of.1)), note);
                 }
             }
         }
+        let has = self.views.iter();
+        let has: BTreeMap<&str, &str> = has
+            .map(|((_, facet), claim)| (claim.long.as_str(), facet.as_str()))
+            .collect();
+        let own = self
+            .views
+            .iter()
+            .filter(|(of, _)| !self.changed.contains(*of));
+        let notes = own.filter_map(|((of, facet), claim)| {
+            let note = beside(&claim.long, facet, &has)?;
+            Some(((of.clone(), Some(facet.clone())), note))
+        });
+        self.beside.extend(notes);
     }
 
     /// Say of each field of a person's own command that takes an uploaded
@@ -874,22 +920,42 @@ fn record(space: &Space, address: &str, concept: &Concept) -> Result<Record, Kep
             },
         );
     }
+    // The library says itself what its own are called.
+    let given = space.given.get(address);
+    let given = given.filter(|_| !space.library.contains(address));
+    let given: BTreeSet<&String> = given.into_iter().flatten().collect();
     let called = space.names.iter().filter(|(_, entity)| *entity == address);
     let mut called: Vec<&String> = called.map(|(name, _)| name).collect();
     // That it is the space's home is no name of its own where it has one.
     called.sort_by_key(|name| *name == HOME);
-    let name = called
-        .first()
-        .map(|name| (*name).clone())
-        .unwrap_or_else(|| {
-            // One that a person chose may begin as another does.
-            let hash = match hashed(address) || space.library.contains(address) {
-                true => address.rsplit(':').next().unwrap_or(address).to_lowercase(),
-                false => sum(address),
-            };
-            format!("concept-{}", hash.chars().take(8).collect::<String>())
-        });
-    let full = full(&name, &fields);
+    // One without a name is told from another by its address.
+    let mut candidates: Vec<(String, String)> = called
+        .into_iter()
+        .map(|name| (name.clone(), name.clone()))
+        .collect();
+    if candidates.is_empty() {
+        // One that a person chose may begin as another does.
+        let hash = match hashed(address) || space.library.contains(address) {
+            true => address.rsplit(':').next().unwrap_or(address).to_lowercase(),
+            false => sum(address),
+        };
+        let name = format!("concept-{}", hash.chars().take(8).collect::<String>());
+        candidates.push((name, address.to_string()));
+    }
+    // An earlier run may have named it when it was called less, and of several
+    // names that it was given, the one that tells it from another is first.
+    let kept = candidates.iter().find_map(|(name, called)| {
+        let made = full(name, &fields);
+        let given = given
+            .iter()
+            .filter(|given| is_of(given, name, &made, called));
+        let kept = given.min_by_key(|given| !given.ends_with(&sum(called)))?;
+        Some((kept.to_string(), called.clone()))
+    });
+    let (full, called) = kept.unwrap_or_else(|| {
+        let (name, called) = candidates.swap_remove(0);
+        (full(&name, &fields), called)
+    });
     // Where an attribute has the name, the concept takes another.
     let full = match space.attributes.values().any(|held| held.id == full) {
         true => format!("{full}-record"),
@@ -898,6 +964,7 @@ fn record(space: &Space, address: &str, concept: &Concept) -> Result<Record, Kep
     Ok(Record {
         short: tail(&full, 1),
         full,
+        called,
         fields,
         held: None,
     })
@@ -913,6 +980,88 @@ fn sum(name: &str) -> String {
     let sum = Sha256::digest(name.as_bytes());
     sum[..4].iter().map(|byte| format!("{byte:02x}")).collect()
 }
+
+/// Whether `given`, the full name that an earlier run gave a definition, is one
+/// that a run gives it for `name`: `made`, or that in a domain above or below,
+/// where its fields were others then. `called` is what tells it from another.
+/// Anybody can write one, so no other is taken.
+fn is_of(given: &str, name: &str, made: &str, called: &str) -> bool {
+    let (Some((domain, own)), Some((now, _))) = (given.split_once('/'), made.split_once('/'))
+    else {
+        return false;
+    };
+    let within = |one: &str, other: &str| {
+        let rest = one.strip_prefix(other);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    };
+    let name = plain(name);
+    let mut words = name.split(['/', '.', ':']).filter(|word| !word.is_empty());
+    let Some(rest) = words.next_back().and_then(|last| own.strip_prefix(last)) else {
+        return false;
+    };
+    let ended = format!("-{}", sum(called));
+    let rest = rest.strip_suffix(ended.as_str()).unwrap_or(rest);
+    (within(domain, now) || within(now, domain) || domain == NOWHERE)
+        && matches!(rest, "" | "-record" | "-own")
+}
+
+/// How many of `alike`, which are in order, have the name that all would have:
+/// the first, or none. It is none where devices that did not see each other gave
+/// it to several, since a read of it would give the rows of both, and where one
+/// has `ended` in the sum of what it was called, and it was the name of another
+/// that has gone or that shared it.
+fn first(alike: &[Alike], ended: bool) -> usize {
+    let given = alike.iter().filter(|(_, new, ..)| !new).count();
+    match alike.first() {
+        Some((true, new, ..)) if given > 1 || ended && *new => 0,
+        _ => 1,
+    }
+}
+
+/// The name that one which was `called` so would have by itself, where `now`
+/// ends in the sum of that.
+fn without<'a>(now: &'a str, called: &str) -> Option<&'a str> {
+    now.strip_suffix(&format!("-{}", sum(called)))
+}
+
+/// What is said of one that was `called` so and has the name `now`, which ends
+/// in the sum of it, where one of `has` has the name without that, or would.
+fn beside(now: &str, called: &str, has: &BTreeMap<&str, &str>) -> Option<Note> {
+    let name = without(now, called)?;
+    let would = || {
+        let mut others = has.iter().filter(|(other, _)| **other != now);
+        others.find_map(|(other, called)| (without(other, called) == Some(name)).then_some(called))
+    };
+    let (by, has) = match has.get(name) {
+        Some(by) => (by, true),
+        None => (would()?, false),
+    };
+    Some(Note::Name {
+        called: called.to_string(),
+        now: format!(":{now}"),
+        name: format!(":{name}"),
+        by: by.to_string(),
+        has,
+    })
+}
+
+/// The entity that the declaration of the drawing `long`, `{:html any}`, is
+/// stored as: the notation's reference of its relation and its type.
+pub(crate) fn drawing(long: &str) -> Option<String> {
+    let text = |text: &str| Stored::String(text.to_string());
+    let map = |entries: Vec<(Stored, Stored)>| Composite::map(entries).map(Stored::Composite);
+    let html = map(vec![(text("html"), text("any"))]).ok()?;
+    let kind = map(vec![(text("record"), html)]).ok()?;
+    let the = Stored::Symbol(long.parse().ok()?);
+    let claim = map(vec![(text("the"), the), (text("type"), kind)]).ok()?;
+    Some(format!(
+        "concept:{}",
+        claim.reference().as_bytes().to_base58()
+    ))
+}
+
+/// The domain of one whose fields have none in common.
+const NOWHERE: &str = "xyz.tonk.space";
 
 /// The full name of a concept called `name`: its fields' common domain,
 /// without the end that says the name again.
@@ -948,7 +1097,7 @@ fn full(name: &str, fields: &BTreeMap<String, Field>) -> String {
     // `dialog.` and `db.` are the database's own to write, and `dom.event.` says
     // where a command's field is read, not whose it is.
     if domain.len() < 2 || matches!(domain[0], "dialog" | "db") || domain[..2] == ["dom", "event"] {
-        domain = vec!["xyz", "tonk", "space"];
+        domain = NOWHERE.split('.').collect();
     }
     let (last, before) = words.split_last().unwrap_or((&"concept", &[]));
     domain.extend(before);

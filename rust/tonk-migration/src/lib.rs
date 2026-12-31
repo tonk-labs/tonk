@@ -76,6 +76,13 @@ pub struct Space {
     /// Every entity with `xyz.tonk.route/path` and `xyz.tonk.route/concept`,
     /// by its address.
     pub routes: BTreeMap<String, Route>,
+    /// The full name in 0.6 that earlier runs gave a concept or a command, by
+    /// its address: several where devices gave one apart. It keeps it for as
+    /// long as its name of 0.5 leads to it, whatever comes beside it.
+    pub given: BTreeMap<String, BTreeSet<String>>,
+    /// The declarations that earlier runs made for a view, by the address of
+    /// its concept and the facet. Each is of one relation, so it tells the name.
+    pub declared: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
 }
 
 /// A concept or a command.
@@ -283,6 +290,9 @@ pub enum Note {
         name: String,
         /// What the one that has it was called: `cat`.
         by: String,
+        /// Whether that one has it. Where devices that did not see each other
+        /// gave it to both, neither has it.
+        has: bool,
     },
 }
 
@@ -320,11 +330,15 @@ pub enum Kept {
         /// What was kept.
         origin: Origin,
     },
-    /// It was removed on 0.5, on a device that had not sent that, and a rule
-    /// that somebody wrote on 0.6 since rests on it. It stays as 0.6 has it.
+    /// It was removed on 0.5, on a device that had not sent that, or it has
+    /// another name now, since two devices gave one name to two definitions
+    /// apart. A rule that somebody wrote on 0.6 since rests on it, so it stays
+    /// as 0.6 has it.
     Needed {
-        /// What it is called: `:xyz.late.plant/gone`.
+        /// What it is called there: `:xyz.late.plant/gone`.
         called: String,
+        /// What it is called now, where it was not removed.
+        now: Option<String>,
         /// Each rule that keeps it, by its address, with what it concludes.
         by: BTreeMap<String, Vec<String>>,
     },
@@ -346,7 +360,14 @@ impl fmt::Display for Note {
                 now,
                 name,
                 by,
-            } => write!(f, "the name {name}, which `{by}` has: `{called}` is {now}"),
+                has,
+            } => {
+                let has = if *has { "has" } else { "would have too" };
+                write!(
+                    f,
+                    "the name {name}, which `{by}` {has}: `{called}` is {now}"
+                )
+            }
             Note::Attribute { element, name } => write!(f, "{name} of {element}"),
             Note::Earlier { rule, command } => {
                 write!(f, "an answer to {command} as it is now, by the rule {rule}")
@@ -369,8 +390,14 @@ impl fmt::Display for Kept {
                 )
             }
             Kept::Needs { origin } => write!(f, "it needs {origin}, which is kept as it was"),
-            Kept::Needed { called, by } => {
-                write!(f, "{called} was removed, and stays for what needs it: ")?;
+            Kept::Needed { called, now, by } => {
+                match now {
+                    None => write!(f, "{called} was removed")?,
+                    Some(now) => {
+                        write!(f, "{called} is {now} now, for another was given that name")?
+                    }
+                }
+                write!(f, ", and stays for what needs it: ")?;
                 for (at, (rule, concludes)) in by.iter().enumerate() {
                     let and = if at > 0 { ", " } else { "" };
                     write!(f, "{and}{rule}")?;

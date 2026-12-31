@@ -5508,6 +5508,7 @@ name = "tonk-migration"
 version = "0.6.16-rc.1"
 dependencies = [
  "anyhow",
+ "base58",
  "dialog-capability",
  "dialog-common",
  "dialog-corpus",

@@ -10,6 +10,7 @@ edition.workspace = true
 helpers = ["dialog-repository/helpers"]
 
 [dependencies]
+base58 = { workspace = true }
 dialog-corpus = { workspace = true }
 dialog-notation = { workspace = true, features = ["repository"] }
 dialog-query = { workspace = true }

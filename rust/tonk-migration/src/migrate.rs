@@ -17,7 +17,7 @@ use futures_util::future::{try_join, try_join3, try_join5};
 use sha2_0_10::{Digest as _, Sha256};
 
 use crate::asked;
-use crate::names::{HOME, hashed};
+use crate::names::{HOME, drawing, hashed};
 use crate::route;
 use crate::seed::{self, is_document};
 use crate::store::{
@@ -295,7 +295,7 @@ pub async fn standing<E: MigrateEnv + Reader>(
         if !all.all(|outcome| {
             matches!(outcome.of, Origin::Cell(_))
                 || routed(&held, &outcome.of)
-                || settled(outcome, &marks) && outdated(outcome, &names, &marks).is_empty()
+                || settled(outcome, &names, &marks) && outdated(outcome, &names, &marks).is_empty()
         }) {
             return Ok(Standing::Late);
         }
@@ -378,10 +378,10 @@ fn has_run(marks: &[Fact]) -> bool {
 }
 
 /// Whether an earlier run has said what became of `outcome`.
-fn settled(outcome: &Outcome, marks: &BTreeSet<Mark>) -> bool {
+fn settled(outcome: &Outcome, names: &BTreeMap<String, String>, marks: &BTreeSet<Mark>) -> bool {
     match &outcome.result {
         // What a run made of it stands.
-        _ if before(&outcome.of, marks).is_some() => true,
+        _ if before(&outcome.of, marks).is_some() && !renames(outcome, names, marks) => true,
         Ok(_) => {
             // The check refused its text then, which is not asked again.
             let refused = Kept::Refused {
@@ -473,6 +473,8 @@ async fn gone<E: Reader>(
         let mut changed = marks.iter().filter(|mark| mark.says == Says::Changed);
         changed.any(|mark| mark.of == of.of)
     };
+    let named = marks.iter().filter(|mark| mark.says == Says::Became);
+    let named: BTreeSet<&Entity> = named.map(|mark| &mark.of).collect();
     let converted = marks.iter().filter(|mark| mark.says == Says::Converted);
     let (mut gone, mut routes) = (BTreeSet::new(), Vec::new());
     for mark in converted {
@@ -487,7 +489,8 @@ async fn gone<E: Reader>(
                     gone.insert(mark.clone());
                 }
             }
-            None if of.starts_with("concept:") => {
+            // One at an address that a person chose is known by its name.
+            None if of.starts_with("concept:") || named.contains(&mark.of) => {
                 if !held.concepts.contains_key(of) && !held.library.contains(of) {
                     gone.insert(mark.clone());
                 }
@@ -516,24 +519,30 @@ async fn gone<E: Reader>(
     Ok(gone)
 }
 
-/// What of the things in `gone` a rule still needs that stays: one that
+/// What of the things in `gone`, and of those that were called otherwise, by
+/// `renamed`, a rule still needs that stays: one that
 /// somebody wrote on 0.6, say, on a device that did not know of the removal
 /// (`known` are all marks, and the rules in `leaving` go).
 ///
 /// What draws in a view, or concludes a concept, goes on doing so under its
-/// declaration. A concept that such a rule reads stays as it is. The report
+/// declaration. A concept that such a rule reads stays as it is. One that
+/// is called otherwise now stays without its declaration, so that a new read of
+/// the name is refused: it would give the rows of the other one that had it too.
+/// Which of the two such a rule was written for is not told, so it reads both. The report
 /// says of each concept and command that stays which rules keep it.
 async fn needed_still<E: Reader>(
     branch: &Branch,
     gone: &BTreeSet<Mark>,
+    renamed: &BTreeMap<&Mark, &str>,
     known: &BTreeSet<Mark>,
     leaving: &BTreeSet<String>,
     env: &E,
 ) -> Result<(BTreeSet<String>, Vec<Entry>), ReadError> {
     let (mut needed, mut told) = (BTreeSet::new(), Vec::new());
     let runs = |mark: &&Mark| mark.says == Says::Runs;
-    if !gone
-        .iter()
+    let all = gone.iter().chain(renamed.keys().copied());
+    if !all
+        .clone()
         .any(|mark| known.iter().filter(runs).any(|run| run.of == mark.of))
     {
         return Ok((needed, told));
@@ -552,7 +561,8 @@ async fn needed_still<E: Reader>(
     };
     let derives = pairs(derives);
     let reads = [pairs(on), pairs(reads)].concat();
-    for mark in gone {
+    for mark in all {
+        let now = renamed.get(mark).copied();
         let of = || known.iter().filter(runs).filter(|run| run.of == mark.of);
         let made = of().filter(|run| run.is_of(mark)).filter_map(Mark::this);
         let made: BTreeSet<String> = made.collect();
@@ -562,13 +572,15 @@ async fn needed_still<E: Reader>(
             None => of().filter_map(Mark::this).collect(),
         };
         let names = known.iter().filter(|name| {
-            mark.part().is_none() && name.of == mark.of && name.says == Says::Became
+            (mark.part().is_none() && name.of == mark.of && name.says == Says::Became)
+                && Some(name.said.as_str()) != now
         });
         let names: Vec<&str> = names.map(|name| name.said.as_str()).collect();
         let mut relations: BTreeSet<String> =
             names.iter().map(|name| format!("on:{name}")).collect();
         let concluded = derives.iter().filter(|(rule, _)| made.contains(rule));
         relations.extend(concluded.map(|(_, relation)| relation.clone()));
+        relations.retain(|relation| relation.strip_prefix("on:") != now || now.is_none());
         let held = |by: &[(String, String)]| -> BTreeSet<String> {
             let by = by.iter().filter(|(rule, relation)| {
                 relations.contains(relation) && !own.contains(rule) && !leaving.contains(rule)
@@ -594,14 +606,52 @@ async fn needed_still<E: Reader>(
                 let by = by.map(|rule| (rule.clone(), concludes(rule))).collect();
                 let called = names.iter().map(|name| format!(":{name}"));
                 let called = called.collect::<Vec<_>>().join(", ");
-                let became = Err(Kept::Needed { called, by });
+                let now = now.map(|now| format!(":{now}"));
+                let became = Err(Kept::Needed { called, now, by });
                 told.push(Entry { of, became });
             }
             let made = made.into_iter();
-            needed.extend(made.filter(|this| whole || !this.starts_with("rule:")));
+            needed.extend(made.filter(|this| match (now, this.starts_with("rule:")) {
+                // Its rows go on under the name, and the name is refused.
+                (Some(_), rule) => rule && whole,
+                (None, rule) => whole || !rule,
+            }));
         }
     }
     Ok((needed, told))
+}
+
+/// Whether `outcome` has a name now, of `names` for a concept or a command, that
+/// no earlier run gave it, though one gave it another: two devices that moved
+/// apart gave one name to two definitions.
+fn renames(outcome: &Outcome, names: &BTreeMap<String, String>, marks: &BTreeSet<Mark>) -> bool {
+    let Ok(converted) = &outcome.result else {
+        return false;
+    };
+    let (says, now) = match &outcome.of {
+        Origin::Concept(address) | Origin::Command(address) => {
+            let name = names.get(address).map(|name| name.trim_start_matches(':'));
+            (Says::Became, name.map(ToString::to_string))
+        }
+        Origin::View(..) => {
+            let declared = converted.text.split_once(" :the ");
+            let name = declared.and_then(|(_, rest)| rest.split(' ').next());
+            (Says::Runs, name.and_then(drawing))
+        }
+        _ => return false,
+    };
+    let (Some(of), Some(now)) = (Mark::on(&outcome.of, says, |part| part.into()), now) else {
+        return false;
+    };
+    let given = marks.iter().filter(|mark| {
+        (&mark.of, mark.says, mark.part()) == (&of.of, says, of.part()) && !mark.stays()
+    });
+    let given = given.filter_map(|mark| match says {
+        Says::Runs => mark.this().filter(|this| this.starts_with("concept:")),
+        _ => Some(mark.said.clone()),
+    });
+    let given: BTreeSet<String> = given.collect();
+    !given.is_empty() && !given.contains(&now)
 }
 
 /// The mark of the text that an earlier run made of `of`.
@@ -1092,7 +1142,8 @@ async fn attempt<E: MigrateEnv + Reader>(
         let mark = Mark::converted(&of, text);
         // One converted before is not written again: it may have been changed
         // or uninstalled since.
-        let held = before(&of, marks).filter(|_| !rewrite);
+        let anew = rewrite || renames(outcome, &became, marks);
+        let held = before(&of, marks).filter(|_| !anew);
         let again = held.is_some() || mark.as_ref().is_some_and(|mark| marks.contains(mark));
         let mark = held.or(mark);
         said.extend(mark);
@@ -1306,6 +1357,19 @@ async fn superseded<E: MigrateEnv + Reader>(
     let mut outdated: Vec<&Mark> = outdated.collect();
     let gone = Box::pin(gone(branch, held, marks, env)).await;
     let gone = gone.map_err(MigrationError::Read)?;
+    // One whose name of 0.5 leads to another now is that one: an edit.
+    let led: BTreeSet<&str> = held.names.values().map(String::as_str).collect();
+    let renamed = outdated.iter().filter_map(|mark| {
+        let of = mark.of.as_str();
+        let name = names.get(of).filter(|_| led.contains(of))?;
+        let name = name.trim_start_matches(':');
+        let other = |was: &Mark| {
+            (&was.of, was.says) == (&mark.of, Says::Became) && was.said.as_str() != name
+        };
+        let concept = mark.part().is_none() && known.iter().any(other);
+        concept.then_some((*mark, name))
+    });
+    let renamed: BTreeMap<&Mark, &str> = renamed.collect();
     outdated.extend(&gone);
     // Another route may lead there still.
     let leads = outcomes.iter().filter_map(|of| {
@@ -1342,7 +1406,7 @@ async fn superseded<E: MigrateEnv + Reader>(
     }
     let leaving: BTreeSet<String> = ran.iter().filter_map(|mark| mark.this()).collect();
     let leaving: BTreeSet<String> = leaving.difference(&stands).cloned().collect();
-    let needed = needed_still(branch, &gone, &known, &leaving, env).await;
+    let needed = needed_still(branch, &gone, &renamed, &known, &leaving, env).await;
     let (needed, told) = needed.map_err(MigrationError::Read)?;
     for this in leaving.difference(&needed) {
         // One may have been uninstalled since.
