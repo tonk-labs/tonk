@@ -7132,6 +7132,55 @@ pub(crate) mod tests {
             email
         );
 
+        // An account made after that one signs out starts empty: the deleted
+        // one's branch isn't listed or landed on again.
+        open_hub_settings(&driver, &env).await?;
+        click(&driver, "[data-sign-out-open]").await?;
+        driver.enter_default_frame().await?;
+        let before_sign_out = driver
+            .execute("return performance.timeOrigin", Vec::new())
+            .await?
+            .json()
+            .clone();
+        enter_hub(&driver).await?;
+        click(&driver, "[data-sign-out-submit]").await?;
+        wait_for_top_reload(&driver, &before_sign_out, "sign-out").await?;
+        let next = "next@example.com";
+        sign_up(&driver, &env, next).await?;
+        let profiles = get_json(&driver, "/api/profiles").await?;
+        assert_eq!(
+            successful_body("list profiles after the next account", &profiles)["profiles"]
+                .as_array()
+                .map(Vec::len),
+            Some(2),
+            "the two living accounts are listed: {profiles}"
+        );
+        let branch = active_branch(&driver).await?;
+        let emails = post_json(
+            &driver,
+            &format!("/api/repository/profile:tonk/branch/{branch}/query"),
+            serde_json::json!({
+                "predicate": { "with": {
+                    "email": {
+                        "the": "xyz.tonk.account/customer-email",
+                        "as": "Text", "cardinality": "one"
+                    }
+                } },
+                "terms": {
+                    "this": { "?": { "name": "this" } },
+                    "email": { "?": { "name": "email" } }
+                }
+            }),
+        )
+        .await?;
+        let emails: Vec<_> = successful_body("read the next account", &emails)
+            .as_array()
+            .context("the rows were not an array")?
+            .iter()
+            .map(|row| row["fields"]["email"].clone())
+            .collect();
+        assert_eq!(emails, [next], "an account holds its own address alone");
+
         driver.quit().await?;
         Ok(())
     }

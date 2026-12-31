@@ -1,6 +1,8 @@
 //! Profile route — reports the profile and the spaces (replicas)
 //! it owns.
 
+use std::collections::BTreeSet;
+
 use ::axum::{Json, extract::State};
 use dialog_corpus::Entity;
 use dialog_query::{Output as _, Query, Term};
@@ -59,15 +61,23 @@ pub(crate) async fn ensure_profile_meta_branch(tonk: &crate::worker::TonkState) 
     // Re-asserting is a no-op: cardinality-one supersedes with the same
     // value, so a boot after a switch does not drag the replica back to
     // where it started.
+    //
+    // Where the account on it was deleted it isn't recorded again. Unread, it
+    // is, and stays unlisted all the same (see `local_branches`).
     let content = MetaBranch::new(&replica, PROFILE_BRANCH);
-    let transaction = tonk
+    let retired = retired_branches(tonk)
+        .await
+        .is_ok_and(|retired| retired.contains(&content.this));
+    let mut transaction = tonk
         .reactor
         .profile_repository()
         .branch(super::repository::META_BRANCH)
         .transaction()
         .assert(replica.clone())
-        .assert(replica.branch(super::repository::META_BRANCH))
-        .assert(content.clone());
+        .assert(replica.branch(super::repository::META_BRANCH));
+    if !retired {
+        transaction = transaction.assert(content.clone());
+    }
 
     if let Err(error) = transaction.commit().perform(&tonk.operator).await {
         log!("profile meta branch not recorded: {error}");
@@ -79,6 +89,9 @@ pub(crate) async fn ensure_profile_meta_branch(tonk: &crate::worker::TonkState) 
     // dragging a profile that had switched back to its content branch.
     if active_branch(tonk).await.is_some() {
         return;
+    }
+    if retired {
+        return leave_account(tonk).await;
     }
     if let Err(error) = tonk
         .reactor
@@ -295,7 +308,39 @@ async fn upstream_replica(
     replicas.into_iter().next()
 }
 
-/// Every branch of this profile's replica but `meta`, as `(name, entity)`.
+/// The branches whose account was deleted. They keep their data, so nothing
+/// lists them, moves onto them or takes their names again.
+async fn retired_branches(
+    tonk: &crate::worker::TonkState,
+) -> Result<BTreeSet<Entity>, TonkWorkerError> {
+    use tonk_schema::RetiredBranch;
+
+    let unread = |error: String| {
+        TonkWorkerError::Internal(format!("the retired branches cannot be read: {error}"))
+    };
+    let session = tonk
+        .reactor
+        .profile_repository()
+        .branch(super::repository::META_BRANCH)
+        .acquire(&tonk.operator)
+        .await
+        .map_err(|error| unread(error.to_string()))?;
+    let rows: Vec<RetiredBranch> = session
+        .handle()
+        .query()
+        .select(Query::<RetiredBranch> {
+            this: Term::var("this"),
+            retired: Term::var("retired"),
+        })
+        .perform(&tonk.operator)
+        .try_vec()
+        .await
+        .map_err(|error| unread(format!("{error:?}")))?;
+    Ok(rows.into_iter().map(|row| row.this).collect())
+}
+
+/// Every branch of this profile's replica but `meta` and the retired ones, as
+/// `(name, entity)`.
 pub(crate) async fn local_branches(tonk: &crate::worker::TonkState) -> Vec<(String, Entity)> {
     use tonk_schema::Branch as MetaBranch;
 
@@ -322,9 +367,17 @@ pub(crate) async fn local_branches(tonk: &crate::worker::TonkState) -> Vec<(Stri
         .try_vec()
         .await
         .unwrap_or_default();
+    let retired = match retired_branches(tonk).await {
+        Ok(retired) => retired,
+        Err(error) => {
+            log!("no branch is listed: {error}");
+            return Vec::new();
+        }
+    };
     let mut branches: Vec<(String, Entity)> = branches
         .into_iter()
         .filter(|branch| branch.name.0 != super::repository::META_BRANCH)
+        .filter(|branch| !retired.contains(&branch.this))
         .map(|branch| (branch.name.0, branch.this))
         .collect();
     branches.sort();
@@ -435,25 +488,38 @@ pub(crate) async fn leave_account(tonk: &crate::worker::TonkState) {
         .await
         .unwrap_or_default();
 
+    let retired = match retired_branches(tonk).await {
+        Ok(retired) => retired,
+        Err(error) => {
+            log!("the active branch is unchanged: {error}");
+            return;
+        }
+    };
+
     // A local workspace is a branch of this replica that follows
     // nothing. `meta` itself is bookkeeping rather than a workspace, so
-    // it is never a landing place.
+    // it is never a landing place, and neither is a retired branch.
     let landing = branches.iter().find(|branch| {
         branch.name.0 != super::repository::META_BRANCH
+            && !retired.contains(&branch.this)
             && !followed.iter().any(|row| row.this == branch.this)
     });
 
     let target = match landing {
         Some(branch) => branch.clone(),
         // Every local branch is taken, so make another. The name only
-        // has to be unique on this replica; what makes it a workspace
-        // is that nothing is asserted about what it follows.
+        // has to be unique on this replica, a retired branch's included,
+        // whose data is still under it; what makes it a workspace is that
+        // nothing is asserted about what it follows.
         None => {
             let mut next = 2usize;
             loop {
                 let name = format!("{}-{next}", PROFILE_BRANCH);
-                if !branches.iter().any(|branch| branch.name.0 == name) {
-                    break MetaBranch::new(&replica, &name);
+                let target = MetaBranch::new(&replica, &name);
+                if !retired.contains(&target.this)
+                    && !branches.iter().any(|branch| branch.name.0 == name)
+                {
+                    break target;
                 }
                 next += 1;
             }
@@ -490,6 +556,31 @@ pub struct SpaceEntry {
     pub key: String,
     /// The space's identity DID.
     pub subject: Did,
+}
+
+/// Take a branch out of use, for good: its account was deleted, and nobody is
+/// to land on what it still holds.
+///
+/// Said before the branch is left, so that a device that stops in between
+/// still knows it. [`forget_branch`] then takes it off the list.
+pub(crate) async fn retire_branch(
+    tonk: &crate::worker::TonkState,
+    name: &str,
+) -> Result<(), TonkWorkerError> {
+    use tonk_schema::{Branch as MetaBranch, RetiredBranch};
+
+    let profile_did = tonk.profile.did();
+    let replica = Replica::new(profile_did.clone(), profile_did);
+    tonk.reactor
+        .profile_repository()
+        .branch(super::repository::META_BRANCH)
+        .transaction()
+        .assert(RetiredBranch::new(&MetaBranch::new(&replica, name)))
+        .commit()
+        .perform(&tonk.operator)
+        .await
+        .map(|_| ())
+        .map_err(|error| TonkWorkerError::Internal(format!("branch not retired: {error}")))
 }
 
 /// Forget a branch: retract its record and what it follows from

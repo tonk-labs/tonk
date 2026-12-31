@@ -484,6 +484,29 @@ impl BranchUpstream {
     }
 }
 
+/// A local branch that isn't listed or returned to any more, since the
+/// account it held was deleted.
+///
+/// Lives on `meta`, and stays there after the branch's own record is
+/// retracted.
+#[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RetiredBranch {
+    /// The local branch.
+    pub this: Entity,
+    /// Always `true`.
+    pub retired: crate::domain::tonk_branch::Retired,
+}
+
+impl RetiredBranch {
+    /// Record that `branch` isn't used any more.
+    pub fn new(branch: &Branch) -> Self {
+        Self {
+            this: branch.this.clone(),
+            retired: crate::domain::tonk_branch::Retired(true),
+        }
+    }
+}
+
 /// Which branch a replica is currently on.
 ///
 /// The one piece of branch bookkeeping dialog does not model: it says

@@ -160,6 +160,16 @@ pub mod tonk_branch {
     #[domain("tonk.dialog.branch")]
     #[pick(last)]
     pub struct Upstream(pub Entity);
+
+    /// This branch isn't used any more: its account was deleted.
+    ///
+    /// The branch keeps its data and may be recorded again, as `main` is
+    /// each time the profile is read, so what isn't to be listed or returned
+    /// to says so itself.
+    #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
+    #[domain("tonk.dialog.branch")]
+    #[pick(last)]
+    pub struct Retired(pub bool);
 }
 
 /// Attributes for the account-level space directory — one entry per

@@ -1272,6 +1272,76 @@ mod tests {
         );
     }
 
+    /// The branch of a deleted account isn't listed or landed on again, and
+    /// its name isn't taken again: not after the profile is read anew, not
+    /// when the accounts after it sign out, and not where one of those is
+    /// deleted too.
+    #[dialog_common::test]
+    async fn it_does_not_list_a_deleted_profile_again() {
+        use crate::router::account_deletion::leave_deleted;
+
+        async fn listed(state: &AppState) -> Vec<String> {
+            // Reading the profile records `main` anew.
+            let _ = crate::router::profile::get_profile(State(state.clone()))
+                .await
+                .unwrap();
+            let Json(response) = list(State(state.clone())).await.unwrap();
+            response
+                .profiles
+                .into_iter()
+                .map(|profile| profile.profile_name)
+                .collect()
+        }
+
+        let state = Arc::new(crate::StateLock::new(test_state().await));
+        let first = active(&state).await;
+        assert_eq!(first, crate::router::repository::PROFILE_BRANCH);
+
+        leave_deleted(&state, None, 0).await.unwrap();
+        let second = active(&state).await;
+        assert_ne!(second, first);
+        assert_eq!(listed(&state).await, [second.clone()]);
+
+        // The next account signs up, and out.
+        follow(&state, &fresh_root().await).await;
+        sign_out(&state, None).await.unwrap();
+        let third = active(&state).await;
+        assert!(![&first, &second].contains(&&third), "landed on {third}");
+        assert_eq!(listed(&state).await, [second.clone(), third.clone()]);
+
+        // One more signs up there and is deleted.
+        follow(&state, &fresh_root().await).await;
+        leave_deleted(&state, None, 0).await.unwrap();
+        let fourth = active(&state).await;
+        assert!(
+            ![&first, &second, &third].contains(&&fourth),
+            "landed on {fourth}"
+        );
+        assert_eq!(listed(&state).await, [second, fourth]);
+    }
+
+    /// Where spaces were joined through the deleted account, its branch
+    /// stays listed, so that they can still be reached.
+    #[dialog_common::test]
+    async fn it_keeps_a_deleted_profile_that_holds_joined_spaces() {
+        let state = Arc::new(crate::StateLock::new(test_state().await));
+        let first = active(&state).await;
+        follow(&state, &own_root(&state).await).await;
+
+        crate::router::account_deletion::leave_deleted(&state, None, 1)
+            .await
+            .unwrap();
+
+        assert_ne!(active(&state).await, first);
+        let Json(response) = list(State(state.clone())).await.unwrap();
+        assert!(
+            response
+                .profiles
+                .iter()
+                .any(|profile| profile.profile_name == first)
+        );
+    }
+
     #[dialog_common::test]
     async fn it_keeps_a_rootless_local_workspace_for_its_first_account() {
         let state = Arc::new(crate::StateLock::new(test_state_without_root().await));

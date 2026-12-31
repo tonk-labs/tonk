@@ -32,5 +32,9 @@
 
 (concept :branch/upstream @description "The branch a local branch follows." :the tonk.dialog.branch/upstream :as entity)
 
+; The branch keeps its data, and `main` is recorded again each time the profile
+; is read, so the mark stays when the branch's own record goes. One value.
+(concept :branch/retired @description "The account this branch held was deleted: it is not listed or returned to." :the tonk.dialog.branch/retired :as boolean)
+
 ; One value: a second replaces the first.
 (concept :replica/active-branch @description "The branch a replica is on." :the tonk.dialog.replica/active-branch :as entity)
