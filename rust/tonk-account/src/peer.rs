@@ -19,7 +19,7 @@ use dialog_peer::{
 use dialog_remote_ucan::UcanAddress;
 use dialog_repository::{
     ACCESS_BRANCH, AddAddressError, Branch, ConnectError, ConnectedBranch, ConnectedReplica,
-    HeldCaches, PeersEnv, Repository, ResolveEnv, SiteAddress, Upstream, contact,
+    HeldCaches, PeersEnv, Repository, ResolveEnv, ResolveError, SiteAddress, Upstream, contact,
 };
 use dialog_storage::provider::storage::{CredentialStore, Storage};
 use dialog_storage::resource::Resource;
@@ -109,9 +109,15 @@ where
             .at(directory)
             .perform(&credentials)
             .await
-            .map_err(|error| PeerError::Open(format!("failed to open the system key: {error}")))?,
+            .map_err(|error| unopened(format!("failed to open the system key: {error}")))?,
     };
     Ok((credentials.owned_by(system.did()), system))
+}
+
+/// Why a profile or its key did not open, where the error is of a type that
+/// [`PeerError::Open`] does not hold.
+fn unopened(reason: String) -> PeerError {
+    PeerError::Open(storage_fx::StorageError::Storage(reason))
 }
 
 /// Open the key of the profile at `location` from `credentials`: load it,
@@ -130,7 +136,6 @@ where
     S: PeerSpace + Resource<Location, Error: Display>,
     CredentialStore<S>: Provider<storage_fx::Load> + Provider<storage_fx::Create>,
 {
-    let failed = |error: String| PeerError::Open(error);
     match OpenCredential::load(location.name.clone())
         .at(location.directory.clone())
         .perform(credentials)
@@ -138,25 +143,27 @@ where
     {
         Ok(credential) => return Ok(credential),
         Err(dialog_peer::IdentityError::NotFound) => {}
-        Err(error) => return Err(failed(error.to_string())),
+        Err(error) => return Err(unopened(error.to_string())),
     }
 
     match credentials.adopt_from(storage, location).await {
         Ok(Credential::Signer(signer)) => return Ok(signer),
         Ok(Credential::Verifier(_)) | Err(storage_fx::StorageError::NotFound(_)) => {}
         Err(error) => {
-            return Err(failed(format!("failed to keep the profile's key: {error}")));
+            return Err(unopened(format!(
+                "failed to keep the profile's key: {error}"
+            )));
         }
     }
 
     if !create {
-        return Err(failed(format!("no profile key named {}", location.name)));
+        return Err(unopened(format!("no profile key named {}", location.name)));
     }
     OpenCredential::open(location.name.clone())
         .at(location.directory.clone())
         .perform(credentials)
         .await
-        .map_err(|error| failed(error.to_string()))
+        .map_err(|error| unopened(error.to_string()))
 }
 
 /// Open the peer a profile is: its key opened from `credentials` under the
@@ -300,7 +307,7 @@ where
     let moved = migrate_state(&peer, upgrade).await;
     match (onboard(&peer).await, moved) {
         (Ok(_), _) => Ok(peer),
-        (Err(error), Ok(())) => Err(PeerError::State(error.to_string())),
+        (Err(error), Ok(())) => Err(PeerError::State(ResolveError::Storage(error.to_string()))),
         (Err(error), Err(cause)) => Err(PeerError::Upgrade(format!("{cause}; {error}"))),
     }
 }
@@ -357,7 +364,7 @@ where
         Ok(key) => home(location, base, &key.did(), storage).await,
         // One from before keys were kept apart has its key in its space.
         Err(dialog_peer::IdentityError::NotFound) => Ok(location.clone()),
-        Err(error) => Err(PeerError::Open(error.to_string())),
+        Err(error) => Err(unopened(error.to_string())),
     }
 }
 
@@ -389,7 +396,7 @@ where
         Ok(_) | Err(storage_fx::StorageError::NotFound(_)) => {
             Ok(Location::new(base.clone(), profile.to_string()))
         }
-        Err(error) => Err(PeerError::Open(format!(
+        Err(error) => Err(unopened(format!(
             "failed to look for the profile's space: {error}"
         ))),
     }

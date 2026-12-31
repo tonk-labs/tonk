@@ -316,7 +316,11 @@ impl Registry {
             &legacy_sites(crate::router::repository::PROFILE_BRANCH),
         )
         .await
-        .map_err(|error| dialog_peer::PeerError::State(error.to_string()))?;
+        .map_err(|error| {
+            dialog_peer::PeerError::State(dialog_repository::ResolveError::Storage(
+                error.to_string(),
+            ))
+        })?;
         Ok(profile)
     }
 
