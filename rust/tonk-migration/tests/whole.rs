@@ -1087,6 +1087,93 @@ async fn it_converts_alike_on_two_devices() -> Result<()> {
     Ok(())
 }
 
+/// Two devices that have the same definitions of 0.5, and got them in another
+/// order and from another device, make the same of each: every rule, claim,
+/// name and mark is equal, entity by entity, before they meet and after. Among
+/// them are a command, a collection by key, and concepts that have no name,
+/// one of them at an address that a person chose (#2391).
+#[tokio::test]
+async fn it_names_a_definition_by_what_is_stored_alone() -> Result<()> {
+    const PLACE: &str = "the:7mXyzPLantPosition11111111111111111111111111";
+    const ASKED: &str = "the:7mXyzWaterPLant111111111111111111111111111111";
+    const WATER: &str = "concept:4aWaterCommand1111111111111111111111111111";
+    const UNNAMED: &str = "concept:Bkcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ";
+    let mut rows = field(STRAY, "xyz.late.plant/name");
+    rows.extend(field(PLACE, "xyz.late.bed/[position]"));
+    rows.extend(field(ASKED, "xyz.late.water/plant"));
+    for of in [
+        WATER,
+        UNNAMED,
+        "space:conservatory-one",
+        "space:conservatory-two",
+        "space:bed",
+    ] {
+        rows.push(("db.meta/concept", of, entity(of)));
+    }
+    rows.extend([
+        ("dialog.concept/transient", WATER, Value::Boolean(true)),
+        ("db.concept.with/plant", WATER, entity(ASKED)),
+        ("db.name/referent", "id:water", entity(WATER)),
+        ("db.concept.with/name", UNNAMED, entity(STRAY)),
+        (
+            "db.concept.with/name",
+            "space:conservatory-one",
+            entity(STRAY),
+        ),
+        (
+            "db.concept.with/name",
+            "space:conservatory-two",
+            entity(STRAY),
+        ),
+        ("db.concept.with/plants", "space:bed", entity(PLACE)),
+        ("db.concept.with/name", "space:bed", entity(STRAY)),
+        ("db.name/referent", "id:bed", entity("space:bed")),
+    ]);
+    let all = async |garden: &Garden, device: &Branch| -> Result<BTreeSet<String>> {
+        let mut all = BTreeSet::new();
+        for domain in [
+            "dialog.rule",
+            "dialog.concept",
+            "db.name",
+            "xyz.tonk.migration",
+        ] {
+            let facts = Selector::new().with_domain(&domain.parse()?);
+            let facts = device.claims().select(facts).to_owned();
+            let facts: Vec<Fact> = facts.perform(&garden.session).await?.try_collect().await?;
+            let facts = facts.iter();
+            all.extend(facts.map(|fact| format!("{} {} {:?}", fact.of, fact.the, fact.is)));
+        }
+        Ok(all)
+    };
+    let garden = Garden::open().await?;
+    let [a, b] = [garden.device("a").await?, garden.device("b").await?];
+    brings_from(&garden, "one", &a, &rows).await?;
+    // One row at a time, the last first.
+    for row in rows.iter().rev() {
+        brings_from(&garden, "other", &b, std::slice::from_ref(row)).await?;
+    }
+    for device in [&a, &b] {
+        garden.migrate(device, LIBRARY).await?.context("a report")?;
+    }
+    let (one, other) = (all(&garden, &a).await?, all(&garden, &b).await?);
+    let apart: Vec<_> = one.symmetric_difference(&other).collect();
+    assert!(apart.is_empty(), "{apart:#?}");
+    let became = garden.facts(&a, "xyz.tonk.migration/became").await?;
+    let names: Vec<_> = became.iter().filter_map(|of| of.split_once(' ')).collect();
+    let once: BTreeSet<_> = names.iter().map(|(_, name)| name).collect();
+    assert_eq!(once.len(), names.len(), "{became:#?}");
+
+    garden.pull(&a, &b).await?;
+    garden.pull(&b, &a).await?;
+    for device in [&a, &b] {
+        let held = all(&garden, device).await?;
+        let apart: Vec<_> = held.symmetric_difference(&one).collect();
+        assert!(apart.is_empty(), "{} {apart:#?}", device.name());
+        assert!(!needed(device, &garden.session).await?);
+    }
+    Ok(())
+}
+
 /// A device still on 0.5 brings a fact after the space was converted. The
 /// conversion runs again, and puts back nothing a person took away since.
 #[tokio::test]
