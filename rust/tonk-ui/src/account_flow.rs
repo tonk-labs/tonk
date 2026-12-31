@@ -5484,8 +5484,9 @@ pub(crate) mod tests {
         enter_hub(&owner)
             .await
             .context("old-writer scenario: mount owner Hub")?;
-        wait_for_text_without(&owner, "body", "no spaces yet").await?;
+        // The space first: a hub that hasn't drawn yet has no such text either.
         wait_for_text_containing(&owner, "body", SPACE).await?;
+        wait_for_text_without(&owner, "body", "no spaces yet").await?;
         owner.enter_default_frame().await?;
 
         successful_body(
@@ -5512,8 +5513,9 @@ pub(crate) mod tests {
         enter_hub(&owner)
             .await
             .context("old-writer scenario: mount owner Hub")?;
-        wait_for_text_without(&owner, "body", "no spaces yet").await?;
+        // The space first: a hub that hasn't drawn yet has no such text either.
         wait_for_text_containing(&owner, "body", SPACE).await?;
+        wait_for_text_without(&owner, "body", "no spaces yet").await?;
         owner.enter_default_frame().await?;
         await_account_name(&owner, NAME).await?;
 

@@ -711,7 +711,8 @@ pub(crate) mod tests {
         let mut worker = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
         ensure!(
             replace(&mut worker, FACTS, PASSED_OVER) > 0,
-            "the worker carries no facts of a library"
+            "the worker carries no facts of a library: a debug build reads the \
+             library from its server, so build with `trunk build --release` for this test"
         );
         let versions = replace(
             &mut worker,
