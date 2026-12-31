@@ -364,7 +364,7 @@ pub(crate) async fn publish_link_on(state: &crate::worker::TonkState, name: &str
 /// Writing the row bumps the branch's overlay epoch, so the poll that
 /// delivers it re-evaluates every subscription on the branch, and some
 /// await the network. [`publish_link`] runs that poll for the views open
-/// now; a caller about to replace the state leaves it.
+/// now.
 async fn write_link_row(
     state: &crate::worker::TonkState,
     name: &str,
@@ -495,13 +495,11 @@ pub(crate) async fn disconnect(
     // same passkey still short-circuits in place.
     timing.next("update-roster");
     super::profiles::upsert_active_entry(state, None).await;
-    // The row is retracted without the poll that would deliver it: the
-    // caller swaps the state next, which drops this branch's subscribers
-    // and reloads the page, and the state that boots publishes its own
-    // row. On a real account that poll re-evaluated every subscription on
-    // the branch, and held a sign-out for half a minute.
-    timing.next("retract-link-row");
-    let _ = write_link_row(state, &state.active_branch).await;
+    // The link row stays. Without it the hub offers "add an account" from
+    // the next write to this branch on, while the caller still talks to the
+    // service, and then the reload takes away what a person began there. The
+    // state the caller boots next has a row of its own; a caller that boots
+    // none says so with `publish_link`.
     timing.next("read-status");
     status(state).await
 }
@@ -588,8 +586,17 @@ mod link_row_tests {
         }
         assert_eq!(
             link_rows(&app, &branch).await,
+            1,
+            "the page keeps showing the account until it is reloaded",
+        );
+        {
+            let tonk = state.read().await;
+            super::publish_link(&tonk).await;
+        }
+        assert_eq!(
+            link_rows(&app, &branch).await,
             0,
-            "disconnecting retracts it, whatever account facts the branch keeps",
+            "no row for an account that is gone, whatever facts the branch keeps",
         );
 
         let request = {

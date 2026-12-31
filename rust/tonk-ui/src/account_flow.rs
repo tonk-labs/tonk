@@ -7032,6 +7032,34 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    /// Have this document note whether its hub offers "add an account". The
+    /// guest is gone with its page, so the note is kept by the page above it,
+    /// where a reload leaves it.
+    async fn note_an_early_offer(driver: &WebDriver) -> Result<()> {
+        driver.enter_default_frame().await?;
+        driver
+            .execute(
+                r#"addEventListener("message", event => {
+                    if (event.data === "tonk:test:early") sessionStorage.setItem(event.data, "1");
+                });"#,
+                Vec::new(),
+            )
+            .await?;
+        enter_hub(driver).await?;
+        driver
+            .execute(
+                r#"const look = () => {
+                    const trigger = document.querySelector("[data-account-trigger]");
+                    if (trigger?.innerText.includes("add an account")) parent.postMessage("tonk:test:early", "*");
+                    setTimeout(look, 10);
+                };
+                look();"#,
+                Vec::new(),
+            )
+            .await?;
+        Ok(())
+    }
+
     /// The full deletion stack under the button, the way a person runs
     /// it: the reviewed dialog on the Hub's settings page, the typed
     /// address, the acknowledgement, the passkey the worker asks for
@@ -7084,6 +7112,8 @@ pub(crate) mod tests {
         click(&driver, "[data-delete-account-open]").await?;
         wait_for_displayed(&driver, "[data-delete-ask] [data-delete-account-submit]").await?;
 
+        note_an_early_offer(&driver).await?;
+
         // The passkey is asked for on this click, with no card between.
         click(&driver, "[data-delete-account-submit]").await?;
 
@@ -7097,6 +7127,19 @@ pub(crate) mod tests {
         enter_hub(&driver).await?;
         wait_for_text_containing(&driver, "[data-account-trigger]", "add an account").await?;
         driver.enter_default_frame().await?;
+
+        // The page that asked shows the account until it is reloaded: what a
+        // person began on it there, the reload would take away.
+        let early = driver
+            .execute(
+                "return sessionStorage.getItem('tonk:test:early');",
+                Vec::new(),
+            )
+            .await?;
+        assert!(
+            early.json().is_null(),
+            "the old page offered an account before it was reloaded"
+        );
 
         // The profile is unlinked: the deletion plan is no longer
         // reviewable because there is no account to review.

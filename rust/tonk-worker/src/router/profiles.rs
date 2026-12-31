@@ -478,6 +478,22 @@ pub(crate) async fn sign_out(
     };
     let _transition = transition.lock().await;
 
+    let signed_out = swap_to_signed_out(state, source, &mut timing).await;
+    if signed_out.is_err() {
+        // No page is reloaded then, so the one that is open is told which
+        // account is left, if any.
+        let tonk = state.read().await.clone();
+        super::account::publish_link(&tonk).await;
+    }
+    signed_out
+}
+
+/// Disconnect the account and swap in the state of a signed-out workspace.
+async fn swap_to_signed_out(
+    state: &AppState,
+    source: Option<&super::ClientId>,
+    timing: &mut super::link_timing::LinkTiming,
+) -> Result<tonk_worker_api::AccountStatus, TonkWorkerError> {
     timing.next("state-lock");
     let (status, storage, name, profile, registry, profile_library) = {
         let tonk = state.read().await.clone();
