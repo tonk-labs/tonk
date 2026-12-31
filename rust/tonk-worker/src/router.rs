@@ -3668,9 +3668,9 @@ pub mod tests {
 
     /// A subscription to a branch laid out the way an earlier release wrote
     /// opens with the `upgrading` control frame, before anything else, so
-    /// the page can say an upgrade is taking place; the rows follow once
-    /// the branch is moved to this release's format, and a later request
-    /// finds nothing left to move.
+    /// the page can say an upgrade is taking place; the rows follow on the
+    /// same stream once the branch is moved to this release's format, and a
+    /// later request finds nothing left to move.
     #[dialog_common::test]
     async fn a_subscription_to_a_branch_an_earlier_release_wrote_opens_with_the_upgrading_frame() {
         use std::sync::Arc;
@@ -3715,6 +3715,18 @@ pub mod tests {
             serde_json::json!({ "control": "upgrading" }),
             "the stream opens with the upgrading notice"
         );
+        // A trial moves such a space only once its person asks for it.
+        assert_eq!(
+            read_sse_frame(&mut body).await["control"],
+            "earlier-release"
+        );
+        let mut asked = Request::post(format!("/api/repository/{repo}/branch/main/move/convert"))
+            .body(Body::empty())
+            .unwrap();
+        asked.extensions_mut().insert(super::OwnPage);
+        let answer = app.clone().oneshot(asked).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::NO_CONTENT);
+
         let snapshot = read_sse_frame(&mut body).await;
         let rows = snapshot["conclusions"]
             .as_array()
