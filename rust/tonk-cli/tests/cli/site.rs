@@ -1679,6 +1679,7 @@ async fn it_reads_a_space_that_waits_for_its_server() -> anyhow::Result<()> {
     tonk_cli::remote::add(&test.site, "offline", "http://127.0.0.1:9/ucan/", None).await?;
     tonk_cli::remote::set_upstream(&test.site, "offline").await?;
     let session = test.site.branch().await?;
+    tonk_migration::helpers::disown(session.handle(), &test.site.operator).await?;
     let earlier = session.handle().rekey_storage(0);
     earlier.perform(&test.site.operator).await?;
     let head = session.handle().revision();

@@ -1774,12 +1774,12 @@ async fn it_leaves_a_second_account_that_nobody_asked_to_move() -> Result<()> {
     let head = main.revision().context("a head")?;
     let second = garden.branch("second").await?;
     second.reset(head).perform(env).await?;
-    let second = garden.serve("second", "http://127.0.0.1:9").await?;
+    let other = main.of().clone();
+    let second = garden.follow("second", other, "http://127.0.0.1:9").await?;
     let head = second.revision();
     assert!(second.needs_migration(env).await?);
     let server = UcanServer::start(1 << 24).await?;
-    let first = main.of().clone();
-    garden.follow("main", first, &server.endpoint).await?;
+    garden.serve("main", &server.endpoint).await?;
     let reactor = garden.reactor().await?;
     let opened = reactor.repository("garden").branch("main");
     opened.migrate_once(env).await?.context("a move")?;
