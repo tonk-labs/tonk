@@ -706,7 +706,7 @@
 
           tests-web-release = buildTestArchive {
             name = "web-release";
-            profile = "release";
+            profile = "release-test";
             target = "wasm32-unknown-unknown";
             args = "--workspace --exclude tonk-cli --exclude tonk-agent-peer --exclude tonk-perf";
           };
