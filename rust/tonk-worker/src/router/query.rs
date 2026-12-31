@@ -121,25 +121,33 @@ fn request_client(request: &Request) -> Option<String> {
 /// sync push it. A move is no commit of a route, which would say so, and a
 /// space followed at its server is synced only when something says it changed:
 /// it would stay as it was for everyone else until its next edit.
+///
+/// What came late to a branch of this release waits for the background sync
+/// ([`convert_late`]): nothing a person waits for waits for that.
 pub(super) async fn move_once(
     tonk: &crate::worker::TonkState,
     branch: crate::reactor::BranchReference<'_>,
 ) -> Result<Option<dialog_reactor::Report>, ReactorError> {
     let moved = branch.migrate_once(&tonk.operator).await?;
     if moved.is_some() {
-        let repository = branch.repository;
-        let key = match repository.is_profile() {
-            false => Some(repository.name().to_owned()),
-            true => super::account_state::require_ready_account_state(tonk)
-                .await
-                .ok()
-                .map(|account| account.key),
-        };
-        if let Some(key) = key {
-            tonk.sync_queue.mark_dirty(&key, super::sync::now_millis());
-        }
+        send(tonk, branch).await;
     }
     Ok(moved)
+}
+
+/// Have the background sync push what a move wrote on `branch`.
+async fn send(tonk: &crate::worker::TonkState, branch: crate::reactor::BranchReference<'_>) {
+    let repository = branch.repository;
+    let key = match repository.is_profile() {
+        false => Some(repository.name().to_owned()),
+        true => super::account_state::require_ready_account_state(tonk)
+            .await
+            .ok()
+            .map(|account| account.key),
+    };
+    if let Some(key) = key {
+        tonk.sync_queue.mark_dirty(&key, super::sync::now_millis());
+    }
 }
 
 /// Move what an earlier release stored on `branch` to the shape this one
@@ -152,40 +160,72 @@ pub(super) async fn migrate_while_opening(
     branch: crate::reactor::BranchReference<'_>,
 ) -> Result<(), ReactorError> {
     match move_once(tonk, branch).await {
-        Ok(Some(upgraded)) => {
-            let name = branch.repository.name();
-            let rules = &upgraded.migrated.rules;
-            tonk_common::log!(
-                "moved '{name}' to this release: {} of its own definitions converted, \
-                 {} rule(s) installed again",
-                upgraded
-                    .entries
-                    .iter()
-                    .filter(|entry| entry.became.is_ok())
-                    .count(),
-                rules.reinstalled.len()
-            );
-            for entry in &upgraded.entries {
-                if let Err(kept) = &entry.became {
-                    tonk_common::log!("{:?} on '{name}' is kept as it was: {kept:?}", entry.of);
-                }
-            }
-            for (rule, reasons) in &rules.unmapped {
-                tonk_common::log!(
-                    "rule {rule} on '{name}' answers nothing until it is written again: \
-                     {reasons:?}"
-                );
-            }
-            for rule in &rules.undecodable {
-                tonk_common::log!("rule {rule} on '{name}' does not read and answers nothing");
+        Ok(moved) => {
+            if let Some(moved) = moved {
+                log_moved(branch.repository.name(), &moved);
             }
             Ok(())
         }
-        Ok(None) => Ok(()),
         Err(error) if is_absence(&error) => Ok(()),
         Err(error) => {
             tonk_common::log!("upgrade on '{}' failed: {error}", branch.repository.name());
             Err(error)
+        }
+    }
+}
+
+/// Say what became of what an earlier release wrote in the space `name`.
+fn log_moved(name: &str, moved: &dialog_reactor::Report) {
+    let rules = &moved.migrated.rules;
+    let converted = moved.entries.iter().filter(|entry| entry.became.is_ok());
+    tonk_common::log!(
+        "moved '{name}' to this release: {} of its own definitions converted, \
+         {} rule(s) installed again",
+        converted.count(),
+        rules.reinstalled.len()
+    );
+    for entry in &moved.entries {
+        if let Err(kept) = &entry.became {
+            tonk_common::log!("{:?} on '{name}' is kept as it was: {kept:?}", entry.of);
+        }
+    }
+    for (rule, reasons) in &rules.unmapped {
+        tonk_common::log!(
+            "rule {rule} on '{name}' answers nothing until it is written again: \
+             {reasons:?}"
+        );
+    }
+    for rule in &rules.undecodable {
+        tonk_common::log!("rule {rule} on '{name}' does not read and answers nothing");
+    }
+}
+
+/// Convert what an earlier release wrote and something brought late to the
+/// branches that are open ([`convert_late_on`]). The background sync runs it,
+/// so nothing a person waits for waits for it.
+pub(super) async fn convert_late(tonk: &crate::worker::TonkState) {
+    for (repo, name) in tonk.reactor.unlooked() {
+        convert_late_on(tonk, tonk.reactor.repository(&repo).branch(&name)).await;
+    }
+}
+
+/// Convert what came late to `branch`
+/// ([`crate::reactor::BranchReference::convert_late`]), say what became of it,
+/// and have it pushed and shown. A failure is only logged.
+pub(super) async fn convert_late_on(
+    tonk: &crate::worker::TonkState,
+    branch: crate::reactor::BranchReference<'_>,
+) {
+    let name = branch.repository.name();
+    match branch.convert_late(&tonk.operator).await {
+        Ok(Some(moved)) => {
+            log_moved(name, &moved);
+            send(tonk, branch).await;
+            tonk.reactor.run_scheduled_polls(&tonk.operator).await;
+        }
+        Ok(None) => {}
+        Err(error) => {
+            tonk_common::log!("what came late to '{name}' was not looked at: {error}");
         }
     }
 }
@@ -895,6 +935,151 @@ mod tests {
             Some("snapshot"),
             "the rows follow once it lifts: {frame}"
         );
+    }
+
+    /// A definition of an earlier release that lies in a branch of this one
+    /// keeps nobody waiting: the branch opens at once, and what became of the
+    /// definition is recorded by the next background sync.
+    ///
+    /// Native only, as its fixture is. The worker in a browser runs the same
+    /// code.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn an_opening_leaves_what_came_late_to_the_next_sync() {
+        use dialog_corpus::{Cardinality, Fact, Relation, Selector, Statement, Update, Value};
+        use futures_util::TryStreamExt as _;
+
+        struct Raw(Fact);
+        impl Statement for Raw {
+            fn assert(self, update: &mut impl Update) {
+                update.associate(self.0.the, self.0.of, self.0.is, Cardinality::One);
+            }
+            fn retract(self, update: &mut impl Update) {
+                update.dissociate(self.0.the, self.0.of, self.0.is);
+            }
+        }
+
+        let state = crate::router::command::tests::native::test_state().await;
+        let tonk = state.read().await;
+        let branch = tonk.reactor.profile_repository().branch("late");
+        let session = branch.acquire(&tonk.operator).await.expect("it opens");
+        let handle = session.handle().clone();
+        let mut brought = handle.transaction();
+        for (the, is) in [
+            (
+                "db.attribute/id",
+                Value::String("xyz.late.plant/name".into()),
+            ),
+            (
+                "db.attribute/as",
+                Value::Entity("text:".parse().expect("an address")),
+            ),
+            (
+                "db.attribute/pick",
+                Value::Entity("last:".parse().expect("an address")),
+            ),
+        ] {
+            brought = brought.assert(Raw(Fact {
+                the: the.parse().expect("a relation"),
+                of: "the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy"
+                    .parse()
+                    .expect("an address"),
+                is,
+            }));
+        }
+        let brought = brought.commit().perform(&tonk.operator).await;
+        let published = brought.expect("it commits").publish();
+        published.perform(&tonk.operator).await.expect("it lands");
+
+        let kept = async || {
+            handle.refresh(&tonk.operator).await.expect("it refreshes");
+            let kept: Relation = "xyz.tonk.migration/kept".parse().expect("a relation");
+            let kept = handle.claims().select(Selector::new().the(kept)).to_owned();
+            let kept = kept.perform(&tonk.operator).await.expect("it reads");
+            let kept: Vec<Fact> = kept.try_collect().await.expect("it reads");
+            kept.len()
+        };
+        migrate_while_opening(&tonk, branch)
+            .await
+            .expect("the branch opens");
+        assert_eq!(kept().await, 0, "the opening waited for what came late");
+        crate::router::drain_sync(&state).await;
+        assert_eq!(kept().await, 1);
+    }
+
+    /// An import converts what came late to its own branch and waits for no
+    /// other, whose definitions may have to come from a server.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn an_import_looks_through_no_other_space() {
+        use axum::extract::{Path, State};
+        use dialog_corpus::{Cardinality, Fact, Statement, Update, Value};
+
+        struct Raw(Fact);
+        impl Statement for Raw {
+            fn assert(self, update: &mut impl Update) {
+                update.associate(self.0.the, self.0.of, self.0.is, Cardinality::One);
+            }
+            fn retract(self, update: &mut impl Update) {
+                update.dissociate(self.0.the, self.0.of, self.0.is);
+            }
+        }
+
+        let state = crate::router::command::tests::native::test_state().await;
+        let made = crate::router::repository::put_repository(
+            State(state.clone()),
+            Path("target".to_owned()),
+            axum::http::HeaderMap::new(),
+            axum::body::Bytes::from("{}"),
+        );
+        let (_, made) = made.await.expect("a space");
+        let repo = made.0.name.clone();
+        {
+            let tonk = state.read().await;
+            let branch = tonk.reactor.profile_repository().branch("late");
+            let session = branch.acquire(&tonk.operator).await.expect("it opens");
+            let handle = session.handle().clone();
+            let mut brought = handle.transaction();
+            for (the, is) in [
+                (
+                    "db.attribute/id",
+                    Value::String("xyz.late.plant/name".into()),
+                ),
+                ("db.attribute/as", Value::Entity("text:".parse().unwrap())),
+                ("db.attribute/pick", Value::Entity("last:".parse().unwrap())),
+            ] {
+                brought = brought.assert(Raw(Fact {
+                    the: the.parse().unwrap(),
+                    of: "the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy"
+                        .parse()
+                        .unwrap(),
+                    is,
+                }));
+            }
+            let brought = brought.commit().perform(&tonk.operator).await;
+            brought
+                .unwrap()
+                .publish()
+                .perform(&tonk.operator)
+                .await
+                .unwrap();
+        }
+        let waiting = async || {
+            let tonk = state.read().await;
+            tonk.reactor
+                .unlooked()
+                .iter()
+                .any(|(_, branch)| branch == "late")
+        };
+        assert!(waiting().await);
+        let path = crate::router::evaluate::EvaluatePath {
+            repo,
+            branch: "main".to_owned(),
+        };
+        let csv = "the,of,as,is,cause\nxyz.pets.pet/name,pet:rex,text,Rex,\n";
+        let taken = crate::router::transfer::import(State(state.clone()), Path(path), csv.into());
+        let _ = taken.await.expect("it is taken");
+        assert!(waiting().await, "the import looked through another branch");
     }
 
     /// The first read of a branch laid out the way an earlier dialog release

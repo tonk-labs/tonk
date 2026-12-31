@@ -132,10 +132,16 @@ pub struct BranchState {
     waiting: Mutex<Option<Waiting>>,
     /// Whether a person chose to have it moved without its server.
     alone: std::sync::atomic::AtomicBool,
-    /// Whether this branch was found to hold nothing of an earlier release
-    /// beside its layout: asking reads every rule and definition, so the
-    /// answer is kept until a pull brings something else.
-    current: std::sync::atomic::AtomicBool,
+    /// How often something was brought to this branch, by which what an
+    /// earlier release wrote can have come late.
+    arrivals: std::sync::atomic::AtomicU64,
+    /// At which of those [`BranchReference::convert_late`] has looked: asking
+    /// reads every rule and definition, so it is asked once for each.
+    ///
+    /// [`BranchReference::convert_late`]: crate::BranchReference::convert_late
+    looked: std::sync::atomic::AtomicU64,
+    /// Whether the last look failed.
+    look_failed: std::sync::atomic::AtomicBool,
     /// Whether that migration is running now: claimed, found needed, and
     /// not yet finished. A page asking whether to show an upgrade notice
     /// reads it.
@@ -182,7 +188,9 @@ impl BranchState {
             migration_failed: std::sync::atomic::AtomicBool::new(false),
             waiting: Mutex::new(None),
             alone: std::sync::atomic::AtomicBool::new(false),
-            current: std::sync::atomic::AtomicBool::new(false),
+            arrivals: std::sync::atomic::AtomicU64::new(1),
+            looked: std::sync::atomic::AtomicU64::new(0),
+            look_failed: std::sync::atomic::AtomicBool::new(false),
             migrating: std::sync::atomic::AtomicBool::new(false),
             holds: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -270,22 +278,51 @@ impl BranchState {
         self.hurry.notified().await;
     }
 
-    /// Keep the answer that the branch holds nothing of an earlier release.
-    pub(crate) fn mark_current(&self) {
-        self.current
+    /// How often something was brought to the branch.
+    pub(crate) fn arrivals(&self) -> u64 {
+        self.arrivals.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Keep that everything up to `arrivals` was looked at for what came late
+    /// from an earlier release. What was brought meanwhile was not.
+    pub(crate) fn mark_looked(&self, arrivals: u64) {
+        self.looked
+            .fetch_max(arrivals, std::sync::atomic::Ordering::AcqRel);
+    }
+
+    /// Whether anything was brought to the branch that nobody has looked at
+    /// for what came late from an earlier release.
+    pub(crate) fn is_unlooked(&self) -> bool {
+        self.looked.load(std::sync::atomic::Ordering::Acquire) < self.arrivals()
+    }
+
+    /// Look again for what came late.
+    pub(crate) fn look_again(&self) {
+        self.arrivals
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
+    /// Mark the last look as failed.
+    pub(crate) fn fail_look(&self) {
+        self.look_failed
             .store(true, std::sync::atomic::Ordering::Release);
     }
 
-    /// Whether that answer is kept.
-    pub(crate) fn is_current(&self) -> bool {
-        self.current.load(std::sync::atomic::Ordering::Acquire)
+    /// Look again where the last look failed: a pull succeeded, so a server
+    /// that was out of reach may be there now.
+    pub(crate) fn retry_look(&self) {
+        if self
+            .look_failed
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            self.look_again();
+        }
     }
 
     /// Ask again: a pull or an import may have brought what an earlier release wrote.
     pub(crate) fn reopen_migration(&self) {
         *self.waiting.lock() = None;
-        self.current
-            .store(false, std::sync::atomic::Ordering::Release);
+        self.look_again();
         self.migration_claimed
             .store(false, std::sync::atomic::Ordering::Release);
     }

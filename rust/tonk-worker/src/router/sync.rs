@@ -2181,6 +2181,15 @@ pub async fn drain_sync(state: &AppState) {
     if swaps.begun() != began {
         return;
     }
+    let late = async {
+        // A clone, not a guard: the definitions can come over the network.
+        let tonk = state.read().await.clone();
+        super::query::convert_late(&tonk).await;
+    };
+    if unless_swapped(state, late).await.is_none() {
+        log!("drain_sync: what came late gave way to a profile switch");
+        return;
+    }
 
     // The account rides profile main, which no repository — and so no
     // reactor entry — represents in the pull population above. Sweep it

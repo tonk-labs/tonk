@@ -465,6 +465,21 @@ impl Reactor {
             .collect()
     }
 
+    /// The cached branches, each as the key of its repository and its name, to
+    /// which something was brought that nobody has looked through for what an
+    /// earlier release wrote ([`BranchReference::convert_late`]).
+    pub fn unlooked(&self) -> Vec<(String, String)> {
+        let mut unlooked = Vec::new();
+        for (repo, state) in self.repos.read().iter() {
+            for (branch, state) in state.branches().read().iter() {
+                if state.is_unlooked() {
+                    unlooked.push((repo.clone(), branch.clone()));
+                }
+            }
+        }
+        unlooked
+    }
+
     /// Borrow the cache map. Public so the chain handles
     /// (`RepositoryReference::acquire`, `BranchReference::acquire`)
     /// can run their lookup-and-open logic directly without

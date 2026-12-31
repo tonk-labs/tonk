@@ -330,6 +330,15 @@ pub async fn import(
         )));
     }
 
+    // What an earlier release wrote among it is converted here, before a sync
+    // sends it: a device that got it as it was would convert it as well, and
+    // bring back what a person takes away here meanwhile.
+    // On a copy, not a guard: the definitions can come over the network.
+    let tonk = tonk_state.clone();
+    drop(tonk_state);
+    let branch = tonk.reactor.repository(&path.repo).branch(&path.branch);
+    super::query::convert_late_on(&tonk, branch).await;
+
     // Announce the moved head on the branch channel so subscribed
     // UIs refresh their revision/sync badges, the same as
     // `evaluate`. The reactor already re-polled SSE subscriptions.
@@ -398,6 +407,26 @@ mod earlier_export_tests {
         let taken = import(State(state.clone()), Path(path()), converted.into()).await;
         assert!(taken.expect("it is taken").0.revision.is_some());
         assert!(rows(&state, &path()).await > before);
+
+        // What a person's own definition of 0.5 became is recorded by the time
+        // the import answers, before a sync can send the rows as they came.
+        let own = "the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy";
+        let csv = format!(
+            "the,of,as,is,cause\n\
+             db.attribute/id,{own},text,xyz.late.plant/name,\n\
+             db.attribute/as,{own},entity,text:,\n\
+             db.attribute/pick,{own},entity,last:,\n\
+             xyz.tonk.migration/ran,tonk:migration,text,0.6,\n"
+        );
+        let taken = import(State(state.clone()), Path(path()), csv.into()).await;
+        assert!(taken.expect("it is taken").0.revision.is_some());
+        let state = state.read().await;
+        let at = path();
+        let branch = state.reactor.repository(&at.repo).branch(&at.branch);
+        let csv = export_branch_csv(&state, branch).await;
+        let csv = csv.expect("the branch exports");
+        let kept = |line: &&str| line.starts_with("xyz.tonk.migration/kept") && line.contains(own);
+        assert_eq!(csv.lines().filter(kept).count(), 1, "{csv}");
     }
 }
 

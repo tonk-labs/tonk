@@ -733,3 +733,58 @@ async fn shipped_text(source: &str) -> String {
     let text = library::document(source).await.unwrap();
     format!("{text}\n; the next release\n")
 }
+
+/// What an upgrade converts on its way is pushed as a move is.
+#[dialog_common::test]
+async fn it_pushes_what_an_upgrade_converts() {
+    use dialog_corpus::{Cardinality, Fact, Statement, Update, Value};
+
+    struct Raw(Fact);
+    impl Statement for Raw {
+        fn assert(self, update: &mut impl Update) {
+            update.associate(self.0.the, self.0.of, self.0.is, Cardinality::One);
+        }
+        fn retract(self, update: &mut impl Update) {
+            update.dissociate(self.0.the, self.0.of, self.0.is);
+        }
+    }
+
+    let tonk = test_state().await;
+    let space = Branch::space(&tonk, &library("first", &[])).await;
+    let session = space.session().await;
+    let mut brought = session.handle().transaction();
+    for (the, is) in [
+        (
+            "db.attribute/id",
+            Value::String("xyz.late.plant/name".into()),
+        ),
+        ("db.attribute/as", Value::Entity("text:".parse().unwrap())),
+        ("db.attribute/pick", Value::Entity("last:".parse().unwrap())),
+    ] {
+        brought = brought.assert(Raw(Fact {
+            the: the.parse().unwrap(),
+            of: "the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy"
+                .parse()
+                .unwrap(),
+            is,
+        }));
+    }
+    let brought = brought.commit().perform(&tonk.operator).await;
+    brought
+        .unwrap()
+        .publish()
+        .perform(&tonk.operator)
+        .await
+        .unwrap();
+    tonk.sync_queue.forget(space.key());
+    let waits = || {
+        let unlooked = tonk.reactor.unlooked();
+        unlooked
+            .iter()
+            .any(|(repo, at)| repo == space.key() && at == CONTENT_BRANCH)
+    };
+    assert!(waits());
+    space.upgrade(&library("second", &[])).await;
+    assert!(!waits(), "the upgrade converted it");
+    assert!(tonk.sync_queue.is_dirty(space.key()), "nothing pushes it");
+}

@@ -143,6 +143,7 @@ impl<'a> Pull<'a> {
         // The upstream answered, so a migration that could not reach it
         // may finish now.
         cached.state.retry_migration();
+        cached.state.retry_look();
 
         // Re-poll subscriptions only if the tree moved. A `None` revision (a
         // no-op pull) or a merge that netted the same tree changes no query
