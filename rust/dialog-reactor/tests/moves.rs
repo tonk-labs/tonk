@@ -13,7 +13,7 @@ use std::{fs, io};
 
 use anyhow::{Context as _, Result};
 use base58::ToBase58 as _;
-use dialog_capability::access::AuthorizeError;
+use dialog_capability::access::{AuthorizeError, Recourse};
 use dialog_capability::identity::{Fields, READS_UP_TO};
 use dialog_capability::{Did, Subject};
 use dialog_corpus::{Cardinality, Changes, Fact, Relation, Selector, Statement, Update, Value};
@@ -486,7 +486,8 @@ async fn it_takes_the_move_of_a_device_that_was_first() -> Result<()> {
 }
 
 /// What stands before a server and lets nobody through while it is closed, or
-/// answers that the device's access was revoked.
+/// answers that the device's access was revoked, or that the account behind
+/// the space was never confirmed.
 #[derive(Clone)]
 struct Gate {
     endpoint: String,
@@ -497,6 +498,7 @@ impl Gate {
     const OPEN: u8 = 0;
     const CLOSED: u8 = 1;
     const REVOKED: u8 = 2;
+    const UNCONFIRMED: u8 = 3;
 
     fn is(&self, state: u8) {
         self.state.store(state, Ordering::SeqCst);
@@ -521,12 +523,19 @@ impl Gate {
     }
 
     async fn pass(mut asked: tokio::net::TcpStream, behind: String, state: Arc<AtomicU8>) {
-        if state.load(Ordering::SeqCst) == Self::REVOKED {
-            let reason = AuthorizeError::Revoked {
+        let answers = match state.load(Ordering::SeqCst) {
+            Self::REVOKED => Some(AuthorizeError::Revoked {
                 subject: test_system().await.did(),
                 certificate: None,
                 revocation: None,
-            };
+            }),
+            Self::UNCONFIRMED => Some(AuthorizeError::Declined {
+                recourse: Recourse::Retry,
+                reason: "the subject's own registration awaits email activation".into(),
+            }),
+            _ => None,
+        };
+        if let Some(reason) = answers {
             let body = serde_json::to_string(&reason).expect("a reason is written");
             let mut request = vec![0; 1 << 16];
             let _ = asked.read(&mut request).await;
@@ -585,6 +594,38 @@ async fn it_waits_where_its_server_is_lost_before_it_took_the_move() -> Result<(
     let state = opened().acquire(&garden.session).await?.state;
     state.retry_migration();
     assert!(opened().migrate_once(&garden.session).await?.is_some());
+    Ok(())
+}
+
+/// An account that was never confirmed is served nothing, and no other device
+/// of it was: what it holds moves without its server, for it has to open to be
+/// confirmed. What is there is sent once it is.
+#[tokio::test]
+async fn it_moves_alone_while_its_account_was_never_confirmed() -> Result<()> {
+    let garden = Garden::open().await?;
+    let service = UcanServer::start(1 << 24).await?;
+    let gate = Gate::before(&service).await?;
+    garden.serve("main", &gate.endpoint).await?;
+    gate.is(Gate::UNCONFIRMED);
+
+    let reactor = garden.reactor().await?;
+    let opened = || reactor.repository("garden").branch("main");
+    assert!(opened().migrate_once(&garden.session).await?.is_some());
+    let branch = garden.branch("main").await?;
+    assert!(!branch.needs_migration(&garden.session).await?);
+
+    gate.is(Gate::OPEN);
+    let branch = garden.branch("main").await?;
+    branch.push().perform(&garden.session).await?;
+    let names = "xyz.pets.pet/name";
+    let held = garden.facts(&branch, names).await?;
+    let device = garden.serve("device", &gate.endpoint).await?;
+    device
+        .pull(Download::MinimalRanges)
+        .perform(&garden.session)
+        .await?;
+    let device = garden.branch("device").await?;
+    assert_eq!(garden.facts(&device, names).await?, held);
     Ok(())
 }
 

@@ -4809,7 +4809,7 @@ mod approval_stall_diagnosis {
         )
         .await;
         assert!(
-            matches!(removed, Ok(Ok(()))),
+            matches!(removed, Ok(Ok(false))),
             "removing another space waited on this one's sync: {removed:?}"
         );
 
@@ -4835,7 +4835,7 @@ mod approval_stall_diagnosis {
         drop(sockets);
         let removed = tokio::time::timeout(Duration::from_secs(10), &mut removing).await;
         assert!(
-            matches!(removed, Ok(Ok(()))),
+            matches!(removed, Ok(Ok(false))),
             "the removal did not finish once the sync was gone: {removed:?}"
         );
     }

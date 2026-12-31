@@ -8,6 +8,7 @@
 //! and the argument shape from the same types, so the wire format has one
 //! definition.
 
+use dialog_capability::access::{AuthorizeError, Recourse};
 use dialog_capability::{Attenuate, Attenuation, Effect, Subject};
 use dialog_varsig::Did;
 use ipld_core::cid::Cid;
@@ -357,6 +358,20 @@ impl CustomerStatus {
             other => Err(format!("unknown customer status: {other}")),
         }
     }
+}
+
+/// Whether the service refused as whoever provides for the subject has yet to
+/// confirm their address. It holds nothing of the subject then: an active
+/// account doesn't become [`CustomerStatus::Registered`] again, and one that
+/// was deleted and enrolled anew was purged between the two.
+pub fn awaits_activation(refused: &AuthorizeError) -> bool {
+    matches!(
+        refused,
+        AuthorizeError::Declined {
+            recourse: Recourse::Retry,
+            reason,
+        } if reason.contains("awaits email activation")
+    )
 }
 
 /// The successful answer to a registration invocation.

@@ -2914,22 +2914,29 @@ impl dialog_capability::Provider<tonk_schema::command::RemoveSpace> for crate::r
                 );
             }
         }
-        if let Err(error) = remove_space_inner(self.state(), &subject).await {
-            log!("RemoveSpace '{}' failed: {}", subject, error);
-            report_space_removal(
-                self.state(),
-                &receipt,
-                "failed",
-                "Couldn't remove this space. Try again.",
-            )
-            .await;
-            Err(Failure::new("Couldn't remove this space. Try again."))
-        } else {
-            report_space_removal(self.state(), &receipt, "removed", "").await;
-            Done::with(subject.this())
+        match remove_space_inner(self.state(), &subject).await {
+            Err(error) => {
+                log!("RemoveSpace '{}' failed: {}", subject, error);
+                report_space_removal(
+                    self.state(),
+                    &receipt,
+                    "failed",
+                    "Couldn't remove this space. Try again.",
+                )
+                .await;
+                Err(Failure::new("Couldn't remove this space. Try again."))
+            }
+            Ok(kept) => {
+                let detail = if kept { KEPT_UNSENT } else { "" };
+                report_space_removal(self.state(), &receipt, "removed", detail).await;
+                Done::with(subject.this())
+            }
         }
     }
 }
+
+/// What a person is told of a space that was removed and whose storage stays.
+const KEPT_UNSENT: &str = "Anything you had not sent is kept on this device.";
 
 async fn report_space_removal(
     state: &AppState,
@@ -2989,17 +2996,17 @@ async fn report_space_removal(
 /// A space that still waits for the move to this release, and has a server,
 /// keeps its storage: what was written there and not sent can't have been sent
 /// by this release. Whoever joins it again here finds it, and it goes with the
-/// move.
+/// move. `true` where it was kept so, which the person is told.
 pub(crate) async fn remove_space_inner(
     state: &AppState,
     subject: &Did,
-) -> Result<(), RepositoryError> {
+) -> Result<bool, RepositoryError> {
     remove(state, subject, true).await
 }
 
 /// Remove a space as [`remove_space_inner`] does, with whatever is in it.
 pub(crate) async fn erase_space(state: &AppState, subject: &Did) -> Result<(), RepositoryError> {
-    remove(state, subject, false).await
+    remove(state, subject, false).await.map(drop)
 }
 
 /// Whether `subject` has a server and waits to be moved to this release. One
@@ -3021,7 +3028,7 @@ async fn remove(
     state: &AppState,
     subject: &Did,
     keeps_unsent: bool,
-) -> Result<(), RepositoryError> {
+) -> Result<bool, RepositoryError> {
     // Syncs hold no guard over the state across their round trips, so the
     // write guards below no longer wait for one of this space to finish.
     // Its gate does: closing it waits out every pull, push and sync of the
@@ -3101,7 +3108,7 @@ async fn remove(
         let _admission_mutation = tonk.admission.mutation(subject.repo_key());
         tonk.reactor.evict(subject.repo_key());
     }
-    Ok(())
+    Ok(kept)
 }
 
 async fn require_real_space(tonk: &TonkState, subject: &Did) -> Result<(), TonkWorkerError> {
@@ -9724,6 +9731,9 @@ mod tests {
         assert!(!waits().await, "it has no server");
         serve_out_of_reach(&state, &space).await;
         assert!(waits().await);
+        let kept = super::remove_space_inner(&state, &space).await;
+        assert!(kept.expect("it is removed"), "it is said to be kept");
+        assert!(waits().await, "whoever joins again finds it as it was");
     }
 
     /// The self-replica (subject == profile) is refused: deleting the
