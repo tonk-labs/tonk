@@ -24,13 +24,15 @@ use dialog_peer::helpers::{test_grant, test_state, test_system};
 use dialog_peer::{OpenCredential, Peer, Session};
 use dialog_reactor::trial::Converting;
 use dialog_reactor::{
-    BranchOpenProvider, Libraries, LoadProvider, MoveProvider, Reactor, ReactorError,
+    BranchOpenProvider, Libraries, LoadProvider, MoveProvider, Reactor, ReactorError, Report,
     RepositoryState, SettleProvider, Waiting, installs,
 };
 use dialog_remote_ucan::UcanAddress;
 use dialog_remote_ucan::helpers::UcanServer;
 use dialog_repository::helpers::{Counting, Failing, Order, arrive};
-use dialog_repository::{Branch, Download, Repository, RepositoryExt as _, SiteAddress};
+use dialog_repository::{
+    Branch, ConnectedBranch, Download, PushError, Repository, RepositoryExt as _, SiteAddress,
+};
 use dialog_storage::provider::storage::{CredentialStore, NativeSpace, Storage};
 use dialog_varsig::Principal as _;
 use futures_util::future::BoxFuture;
@@ -80,6 +82,26 @@ fn text(the: &str, of: &str, is: &str) -> Result<Raw> {
     }))
 }
 
+/// A server that answers every request with `reason`.
+async fn refusing(reason: &AuthorizeError) -> Result<String> {
+    let body = serde_json::to_string(reason)?;
+    let service = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", service.local_addr()?);
+    tokio::spawn(async move {
+        while let Ok((mut asked, _)) = service.accept().await {
+            let mut request = vec![0; 1 << 16];
+            let _ = asked.read(&mut request).await;
+            let length = body.len();
+            let answer = format!(
+                "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\n\
+                 content-length: {length}\r\nconnection: close\r\n\r\n{body}"
+            );
+            let _ = asked.write_all(answer.as_bytes()).await;
+        }
+    });
+    Ok(endpoint)
+}
+
 struct Garden {
     peer: Peer<NativeSpace>,
     session: Peer<NativeSpace, Session>,
@@ -87,6 +109,16 @@ struct Garden {
 }
 
 impl Garden {
+    /// What moving `main` comes to where its server answers every request
+    /// with `reason`.
+    async fn refused_with(&self, reason: &AuthorizeError) -> Result<Option<Report>, ReactorError> {
+        let endpoint = refusing(reason).await.expect("a server that refuses");
+        self.serve("main", &endpoint).await.expect("it is served");
+        let reactor = self.reactor().await.expect("a reactor");
+        let opened = reactor.repository("garden").branch("main");
+        opened.migrate_once(&self.session).await
+    }
+
     async fn open() -> Result<Self> {
         Self::of(GARDEN).await
     }
@@ -188,11 +220,26 @@ impl Garden {
     /// Have the branch `name` synced with `main` of `subject` there.
     async fn follow(&self, name: &str, subject: Did, endpoint: &str) -> Result<Branch> {
         let main = self.branch(name).await?;
-        let address = SiteAddress::Ucan(UcanAddress::new(endpoint));
-        let replica = tonk_account::peer::connect(address, subject, &self.session).await?;
-        let upstream = replica.branch("main").open().perform(&self.session).await?;
+        let upstream = self.served_at(subject, endpoint).await?;
         main.set_upstream(upstream).perform(&self.session).await?;
         Ok(main)
+    }
+
+    /// Have the branch `name` synced with the service at `endpoint` and no
+    /// longer with the one at `before`, as where one server answers otherwise
+    /// than before.
+    async fn serve_instead(&self, name: &str, before: &str, endpoint: &str) -> Result<Branch> {
+        let main = self.branch(name).await?;
+        let left = self.served_at(self.peer.did(), before).await?;
+        main.unset_upstream(left).perform(&self.session).await?;
+        self.serve(name, endpoint).await
+    }
+
+    /// `main` of `subject` at the service at `endpoint`.
+    async fn served_at(&self, subject: Did, endpoint: &str) -> Result<ConnectedBranch> {
+        let address = SiteAddress::Ucan(UcanAddress::new(endpoint));
+        let replica = tonk_account::peer::connect(address, subject, &self.session).await?;
+        Ok(replica.branch("main").open().perform(&self.session).await?)
     }
 
     async fn branch(&self, name: &str) -> Result<Branch> {
@@ -966,6 +1013,154 @@ async fn it_leaves_a_space_that_is_here_in_part_as_it_is() -> Result<()> {
     let still = garden.branch("main").await?;
     assert_eq!(still.revision(), main.revision());
     assert_eq!(garden.facts(&still, names).await?, pets);
+    Ok(())
+}
+
+/// What a person wrote on the earlier release and had not sent waits with the
+/// space while its server is away, and is there once it was moved, for the
+/// others too, beside what another device moved and sent meanwhile.
+#[tokio::test]
+async fn it_keeps_what_was_not_sent_before_the_update() -> Result<()> {
+    let names = "xyz.pets.pet/name";
+    let garden = Garden::open().await?;
+    // The released tonk wrote the last pet, which no other device has.
+    let written = garden.branch("main").await?;
+    let head = written.revision();
+    let before = garden.branch(BEFORE).await?;
+    let sent = garden.facts(&before, names).await?;
+    let unsent = garden.facts(&written, names).await?;
+    let unsent: BTreeSet<_> = unsent.difference(&sent).cloned().collect();
+    assert_eq!(unsent.len(), 1, "{unsent:?}");
+
+    let server = UcanServer::start(1 << 24).await?;
+    let reactor = garden.reactor().await?;
+    let opened = |name: &'static str| reactor.repository("garden").branch(name);
+    let reset = before.revision().context("a head")?;
+    let other = garden.branch("other").await?;
+    other.reset(reset).perform(&garden.session).await?;
+    opened("other").migrate_once(&garden.session).await?;
+    let other = garden.serve("other", &server.endpoint).await?;
+    other.push().perform(&garden.session).await?;
+
+    let nowhere = "http://127.0.0.1:9";
+    garden.serve("main", nowhere).await?;
+    let away = opened("main").migrate_once(&garden.session).await;
+    assert!(
+        matches!(away, Err(ReactorError::Waits { refused: false, .. })),
+        "{away:?}"
+    );
+    assert_eq!(garden.branch("main").await?.revision(), head);
+
+    garden
+        .serve_instead("main", nowhere, &server.endpoint)
+        .await?;
+    let again = garden.reactor().await?;
+    let again = again.repository("garden").branch("main");
+    again.migrate_once(&garden.session).await?;
+    let main = garden.branch("main").await?;
+    assert!(!main.needs_migration(&garden.session).await?);
+    assert!(garden.facts(&main, names).await?.is_superset(&unsent));
+    main.push().perform(&garden.session).await?;
+    other
+        .pull(Download::Everything)
+        .perform(&garden.session)
+        .await?;
+    let everywhere = garden.facts(&other, names).await?;
+    assert!(everywhere.is_superset(&unsent), "{everywhere:?}");
+    assert!(everywhere.is_superset(&sent), "{everywhere:?}");
+    Ok(())
+}
+
+/// An account confirmed right after its server said that it wasn't: the
+/// branch has moved by itself, and another device may have sent a head of its
+/// own by then. The first push does not write over it. It is taken in by a
+/// pull, and both have everything.
+#[tokio::test]
+async fn it_joins_what_was_sent_once_its_account_was_activated() -> Result<()> {
+    let names = "xyz.pets.pet/name";
+    let garden = Garden::open().await?;
+    let reason = AuthorizeError::Declined {
+        recourse: Recourse::Retry,
+        reason: "the subject's own registration awaits email activation".to_owned(),
+    };
+    let refuses = refusing(&reason).await?;
+    garden.serve("main", &refuses).await?;
+    let reactor = garden.reactor().await?;
+    let moved = reactor.repository("garden").branch("main");
+    assert!(moved.migrate_once(&garden.session).await?.is_some());
+
+    let server = UcanServer::start(1 << 24).await?;
+    let opened = || reactor.repository("garden").branch("other");
+    let before = garden.branch(BEFORE).await?.revision().context("a head")?;
+    let other = garden.branch("other").await?;
+    other.reset(before).perform(&garden.session).await?;
+    let saved = opened()
+        .transaction()
+        .assert(text(names, "id:second", "Second")?);
+    saved.commit().perform(&garden.session).await?;
+    let other = garden.serve("other", &server.endpoint).await?;
+    other.push().perform(&garden.session).await?;
+    let theirs = garden.facts(&other, names).await?;
+
+    let main = garden
+        .serve_instead("main", &refuses, &server.endpoint)
+        .await?;
+    let own = garden.facts(&main, names).await?;
+    let pushed = main.push().perform(&garden.session).await;
+    assert!(
+        matches!(pushed, Err(PushError::NonFastForward { .. })),
+        "{pushed:?}"
+    );
+    other
+        .pull(Download::Everything)
+        .perform(&garden.session)
+        .await?;
+    assert_eq!(
+        garden.facts(&other, names).await?,
+        theirs,
+        "not written over"
+    );
+
+    main.pull(Download::Everything)
+        .perform(&garden.session)
+        .await?;
+    main.push().perform(&garden.session).await?;
+    other
+        .pull(Download::Everything)
+        .perform(&garden.session)
+        .await?;
+    let all: BTreeSet<_> = own.union(&theirs).cloned().collect();
+    assert_eq!(garden.facts(&main, names).await?, all);
+    assert_eq!(garden.facts(&other, names).await?, all);
+    Ok(())
+}
+
+/// An account whose email was never confirmed has no server to wait for: that
+/// took nothing of it, and the email is confirmed from inside tonk. A refusal that
+/// passes for another reason is waited for.
+#[tokio::test]
+async fn it_moves_by_itself_while_its_account_awaits_activation() -> Result<()> {
+    let refused = |who: &str| AuthorizeError::Declined {
+        recourse: Recourse::Retry,
+        reason: who.to_owned(),
+    };
+    for who in [
+        "the subject's own registration",
+        "the provider of did:key:z",
+    ] {
+        let garden = Garden::open().await?;
+        let reason = refused(&format!("{who} awaits email activation"));
+        assert!(garden.refused_with(&reason).await?.is_some(), "{who}");
+    }
+    let garden = Garden::open().await?;
+    let before = garden.branch("main").await?.revision();
+    let reason = refused("the subscription for did:key:z is suspended: a bill");
+    let waits = garden.refused_with(&reason).await;
+    assert!(
+        matches!(waits, Err(ReactorError::Waits { refused: true, .. })),
+        "{waits:?}"
+    );
+    assert_eq!(garden.branch("main").await?.revision(), before);
     Ok(())
 }
 

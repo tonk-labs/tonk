@@ -2262,6 +2262,15 @@ pub async fn drain_sync(state: &AppState) {
         log!("session authority renewal failed, keeping the current one: {error}");
     }
 
+    // An account an earlier release left is moved before any space is synced.
+    // The hub is drawn from it, and a space's push beside the move takes the
+    // same thread and makes a person wait for seconds more.
+    let tonk = state.read().await.clone();
+    if !switching_profiles(&tonk) {
+        let _ = unless_swapped(state, super::account_state::move_waiting_account(&tonk)).await;
+    }
+    drop(tonk);
+
     // Dirty repos first (push priority), then repos owed a retry, then every
     // other open repo (pull).
     let now = current_millis();
