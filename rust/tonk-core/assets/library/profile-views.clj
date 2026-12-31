@@ -24,9 +24,10 @@
 (concept :space-view/directory :the xyz.tonk.space.view/directory :as {:html any})
 
 ; Without a space there is no view, and `hub-discover` shows the display's own
-; "No spaces yet.".
+; "No spaces yet.". Asked of the stored fact every space has: asked of the record
+; `:tonk/space`, each change of one space works out the record of every space.
 (concept :space-view/some :the xyz.tonk.space.view/some :as boolean)
-(rule (deduce (tonk:space :space-view/some true)) (_ :tonk/space _))
+(rule (deduce (tonk:space :space-view/some true)) (_ :space/subject _))
 
 (view/html (tonk:space :space-view/directory ?view)
   (tonk:space :space-view/some true)
