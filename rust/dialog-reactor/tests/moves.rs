@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::{fs, io};
 
 use anyhow::{Context as _, Result};
+use base58::ToBase58 as _;
 use dialog_capability::Subject;
 use dialog_capability::access::AuthorizeError;
 use dialog_capability::identity::{Fields, READS_UP_TO};
@@ -20,9 +21,13 @@ use dialog_effects::storage::{Directory, Location};
 use dialog_peer::helpers::{test_grant, test_state, test_system};
 use dialog_peer::{OpenCredential, Peer, Session};
 use dialog_reactor::trial::Converting;
-use dialog_reactor::{Reactor, ReactorError, RepositoryState, Waiting, installs};
+use dialog_reactor::{
+    BranchOpenProvider, LoadProvider, MoveProvider, Reactor, ReactorError, RepositoryState,
+    SettleProvider, Waiting, installs,
+};
 use dialog_remote_ucan::UcanAddress;
 use dialog_remote_ucan::helpers::UcanServer;
+use dialog_repository::helpers::{Counting, Failing, Order};
 use dialog_repository::{Branch, Download, Repository, RepositoryExt as _, SiteAddress};
 use dialog_storage::provider::storage::{CredentialStore, NativeSpace, Storage};
 use dialog_varsig::Principal as _;
@@ -31,7 +36,7 @@ use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tonk_document::Stored;
 use tonk_library::Bundled;
-use tonk_migration::Kept;
+use tonk_migration::{Kept, MigrationError, needed};
 
 const GARDEN: &[u8] = include_bytes!("../../tonk-migration/tests/stores/garden.json.zst");
 
@@ -70,7 +75,7 @@ fn text(the: &str, of: &str, is: &str) -> Result<Raw> {
 struct Garden {
     peer: Peer<NativeSpace>,
     session: Peer<NativeSpace, Session>,
-    root: TempDir,
+    root: Arc<TempDir>,
 }
 
 impl Garden {
@@ -93,6 +98,12 @@ impl Garden {
             fs::create_dir_all(path.parent().context("a file is in a directory")?)?;
             fs::write(path, bytes)?;
         }
+        Self::opened(Arc::new(root)).await
+    }
+
+    /// The space at `root` as a process that starts opens it: nothing is held
+    /// in memory yet.
+    async fn opened(root: Arc<TempDir>) -> Result<Self> {
         let base = Directory::At(root.path().to_string_lossy().into_owned());
         let credential = OpenCredential::open("peer")
             .at(base.clone())
@@ -112,6 +123,18 @@ impl Garden {
             session,
             root,
         })
+    }
+
+    /// The same space on another device, byte for byte.
+    async fn copy(&self) -> Result<Self> {
+        let root = tempfile::tempdir()?;
+        for (path, held) in self.stored()? {
+            let path = Path::new(&path).strip_prefix(self.root.path())?;
+            let path = root.path().join(path);
+            fs::create_dir_all(path.parent().context("a file is in a directory")?)?;
+            fs::write(path, held)?;
+        }
+        Self::opened(Arc::new(root)).await
     }
 
     async fn space(&self) -> Result<Repository> {
@@ -687,31 +710,39 @@ async fn it_syncs_nothing_that_waits_for_its_person() -> Result<()> {
     Ok(())
 }
 
-/// A field as 0.5 stored it.
+/// The fields `names` as 0.5 stored them.
+fn fields(names: &[String]) -> Result<Vec<Fact>> {
+    let mut said = Vec::new();
+    for name in names {
+        let of = blake3::hash(name.as_bytes()).as_bytes().to_base58();
+        let id = Value::String(format!("xyz.late.plant/{name}"));
+        for (the, is) in [
+            ("db.attribute/id", id),
+            ("db.attribute/as", Value::Entity("text:".parse()?)),
+            ("db.attribute/pick", Value::Entity("last:".parse()?)),
+        ] {
+            said.push(Fact {
+                the: the.parse()?,
+                of: format!("the:{of}").parse()?,
+                is,
+            });
+        }
+    }
+    Ok(said)
+}
+
 fn a_field() -> Result<Vec<Fact>> {
-    let of = "the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy";
-    let said = [
-        (
-            "db.attribute/id",
-            Value::String("xyz.late.plant/name".into()),
-        ),
-        ("db.attribute/as", Value::Entity("text:".parse()?)),
-        ("db.attribute/pick", Value::Entity("last:".parse()?)),
-    ];
-    let said = said.into_iter().map(|(the, is)| {
-        Ok(Fact {
-            the: the.parse()?,
-            of: of.parse()?,
-            is,
-        })
-    });
-    said.collect()
+    fields(&["name".to_owned()])
 }
 
 /// [`a_field`], as a device writes it: past what checks a document.
 async fn bring_a_field(garden: &Garden, branch: &Branch) -> Result<()> {
+    bring(garden, branch, a_field()?).await
+}
+
+async fn bring(garden: &Garden, branch: &Branch, facts: Vec<Fact>) -> Result<()> {
     let mut brought = branch.transaction();
-    for fact in a_field()? {
+    for fact in facts {
         brought = brought.assert(Raw(fact));
     }
     let brought = brought.commit().perform(&garden.session).await?;
@@ -743,11 +774,14 @@ async fn it_stays_open_with_what_a_peer_brings_late() -> Result<()> {
     let pulled = main().pull(Download::MinimalRanges).perform(env).await?;
     assert!(pulled.is_some());
 
-    let report = main().migrate_once(env).await?.context("a report")?;
+    // Neither a save nor an opening looks for it.
+    assert!(!main().migration_pending(env).await?);
+    assert!(main().migrate_once(env).await?.is_none());
+    let report = main().convert_late(env).await?.context("a report")?;
     let refused = report.entries.iter();
     let refused = refused.filter(|entry| entry.became == Err(Kept::Unused));
     assert_eq!(refused.count(), 1);
-    assert!(!main().migration_pending(env).await?);
+    assert!(main().convert_late(env).await?.is_none());
     let branch = garden.branch("main").await?;
     let after = garden.facts(&branch, kept).await?;
     assert_eq!(after.difference(&before).count(), 1, "{after:?}");
@@ -770,14 +804,14 @@ async fn it_looks_again_after_an_import() -> Result<()> {
     let reactor = garden.reactor().await?;
     let main = || reactor.repository("garden").branch("main");
     main().migrate_once(env).await?.context("a move")?;
-    assert!(main().migrate_once(env).await?.is_none());
+    assert!(main().convert_late(env).await?.is_none());
 
     let rows = futures_util::stream::iter(a_field()?.into_iter().map(Ok));
     let imported = main().import(rows).perform(env).await;
     let imported = imported.map_err(|error| anyhow::anyhow!("{error}"))?;
     assert!(imported.left_out.is_empty(), "{:?}", imported.left_out);
 
-    let report = main().migrate_once(env).await?.context("a report")?;
+    let report = main().convert_late(env).await?.context("a report")?;
     let refused = report.entries.iter();
     let refused = refused.filter(|entry| entry.became == Err(Kept::Unused));
     assert_eq!(refused.count(), 1);
@@ -803,14 +837,131 @@ async fn it_saves_while_what_came_late_waits() -> Result<()> {
         .write()
         .insert("garden".to_owned(), Arc::new(state));
     let main = || reactor.repository("garden").branch("main");
-    assert!(main().migration_pending(env).await?);
-    assert!(main().migrate_once(env).await?.is_none());
+    assert!(!main().migration_pending(env).await?);
+    assert!(main().convert_late(env).await?.is_none());
     let save = main().transaction();
     let save = save.assert(text("xyz.pets.pet/name", "pet:late", "Rex")?);
     save.commit().perform(env).await?;
     let names = garden.branch("main").await?;
     let names = garden.facts(&names, "xyz.pets.pet/name").await?;
     assert!(names.contains(&("pet:late".to_owned(), "Rex".to_owned())));
+    Ok(())
+}
+
+async fn save<Env>(reactor: &Reactor, name: &str, env: &Env) -> Result<()>
+where
+    Env: LoadProvider + BranchOpenProvider + SettleProvider + MoveProvider,
+{
+    let save = reactor.repository("garden").branch("main").transaction();
+    let save = save.assert(text("xyz.pets.pet/name", "pet:late", name)?);
+    save.commit().perform(env).await?;
+    Ok(())
+}
+
+/// A device that has not fetched the space's definitions saves without its
+/// server, also where a pull has just brought something. What came late is
+/// looked for once the server is there again, and set aside.
+#[tokio::test]
+async fn it_saves_offline_what_it_cannot_look_through() -> Result<()> {
+    let garden = Garden::open().await?;
+    let reactor = garden.reactor().await?;
+    let moving = reactor.repository("garden").branch("main");
+    let moved = moving.migrate_once(&garden.session).await?;
+    moved.context("a move")?;
+    // More definitions than a save reads.
+    let many: Vec<_> = (0..400).map(|at| format!("late-{at}")).collect();
+    bring(&garden, &garden.branch("main").await?, fields(&many)?).await?;
+    let garden = Garden::opened(garden.root).await?;
+    save(&garden.reactor().await?, "Max", &garden.session).await?;
+
+    let branch = garden.branch("main").await?;
+    let far = garden.branch("far").await?;
+    let head = branch.revision().context("a head")?;
+    far.reset(head).perform(&garden.session).await?;
+    bring_a_field(&garden, &far).await?;
+    let far = garden.branch("far").await?;
+    branch.set_upstream(&far).perform(&garden.session).await?;
+
+    let garden = Garden::opened(garden.root).await?;
+    let reactor = garden.reactor().await?;
+    let main = reactor.repository("garden").branch("main");
+    let pulled = main.pull(Download::MinimalRanges).perform(&garden.session);
+    pulled.await?.context("a head")?;
+
+    // Only what a save reads after that is on the device: a copy of it tells.
+    // It is read as from a remote, so that nothing is read ahead.
+    let copy = garden.copy().await?;
+    let env = Failing::cold(copy.session.clone());
+    env.slowly();
+    save(&copy.reactor().await?, "Rex", &env).await?;
+    let held = env.asked();
+    let copy = garden.copy().await?;
+    let env = Failing::cold(copy.session.clone());
+    env.slowly();
+    needed(&copy.branch("main").await?, &env).await?;
+    let asked = env.asked();
+    let missing: Vec<_> = asked.difference(&held).cloned().collect();
+    assert!(!missing.is_empty());
+
+    let garden = Garden::opened(garden.root).await?;
+    let env = Failing::cold(garden.session.clone());
+    env.slowly();
+    for node in missing {
+        env.fail(node);
+    }
+    let reactor = garden.reactor().await?;
+    let main = || reactor.repository("garden").branch("main");
+    // The row of a save's revision lies wherever its address falls, which may
+    // be in a block that is missing. The next save's falls elsewhere.
+    let mut landed = false;
+    for _ in 0..50 {
+        landed = landed || save(&reactor, "Rex", &env).await.is_ok();
+    }
+    assert!(landed);
+    assert!(!main().migration_pending(&env).await?);
+    let asked = needed(main().acquire(&env).await?.handle(), &env).await;
+    assert!(matches!(asked, Err(MigrationError::Read(_))), "{asked:?}");
+    assert!(main().convert_late(&env).await?.is_none());
+
+    env.heal();
+    // It is not asked again before a pull has reached the server.
+    assert!(main().convert_late(&env).await?.is_none());
+    main().pull(Download::MinimalRanges).perform(&env).await?;
+    let report = main().convert_late(&env).await?.context("a report")?;
+    let mut set_aside = report.entries.iter();
+    assert!(set_aside.any(|entry| entry.became == Err(Kept::Unused)));
+    let names = garden.branch("main").await?;
+    let names = garden.facts(&names, "xyz.pets.pet/name").await?;
+    assert!(names.contains(&("pet:late".to_owned(), "Rex".to_owned())));
+    Ok(())
+}
+
+/// What an opening and a save wait for before they read and write: no block of
+/// what the space defines, on a device that holds none, nor after a pull.
+#[tokio::test]
+async fn it_waits_for_no_definition() -> Result<()> {
+    let garden = Garden::open().await?;
+    let reactor = garden.reactor().await?;
+    let moving = reactor.repository("garden").branch("main");
+    let moved = moving.migrate_once(&garden.session).await?;
+    moved.context("a move")?;
+
+    let garden = Garden::opened(garden.root).await?;
+    let env = Counting::new(garden.session.clone());
+    let env = env.as_remote().on_demand().await;
+    let reactor = garden.reactor().await?;
+    let main = || reactor.repository("garden").branch("main");
+    main().acquire(&env).await?;
+    let waited = async {
+        assert!(!main().migration_pending(&env).await?);
+        main().migrate_once(&env).await
+    };
+    let (moved, waited) = env.rounds(Order::ALL[0], waited).await;
+    assert!(moved?.is_none());
+    let (found, beside) = env.rounds(Order::ALL[0], main().convert_late(&env)).await;
+    assert!(found?.is_none());
+    assert!(waited.is_empty(), "{waited:?}");
+    assert!(beside.len() > 1, "{beside:?}");
     Ok(())
 }
 

@@ -348,6 +348,8 @@ impl TonkSite {
         // if it had been.
         session.state.retry_migration();
         branch.migrate_once(&self.operator).await?;
+        // Nothing runs beside a command, so it is asked here, once.
+        branch.convert_late(&self.operator).await?;
         Ok(session)
     }
 

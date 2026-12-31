@@ -121,25 +121,33 @@ fn request_client(request: &Request) -> Option<String> {
 /// sync push it. A move is no commit of a route, which would say so, and a
 /// space followed at its server is synced only when something says it changed:
 /// it would stay as it was for everyone else until its next edit.
+///
+/// What came late to a branch of this release waits for the background sync
+/// ([`convert_late`]): nothing a person waits for waits for that.
 pub(super) async fn move_once(
     tonk: &crate::worker::TonkState,
     branch: crate::reactor::BranchReference<'_>,
 ) -> Result<Option<dialog_reactor::Report>, ReactorError> {
     let moved = branch.migrate_once(&tonk.operator).await?;
     if moved.is_some() {
-        let repository = branch.repository;
-        let key = match repository.is_profile() {
-            false => Some(repository.name().to_owned()),
-            true => super::account_state::require_ready_account_state(tonk)
-                .await
-                .ok()
-                .map(|account| account.key),
-        };
-        if let Some(key) = key {
-            tonk.sync_queue.mark_dirty(&key, super::sync::now_millis());
-        }
+        send(tonk, branch).await;
     }
     Ok(moved)
+}
+
+/// Have the background sync push what a move wrote on `branch`.
+async fn send(tonk: &crate::worker::TonkState, branch: crate::reactor::BranchReference<'_>) {
+    let repository = branch.repository;
+    let key = match repository.is_profile() {
+        false => Some(repository.name().to_owned()),
+        true => super::account_state::require_ready_account_state(tonk)
+            .await
+            .ok()
+            .map(|account| account.key),
+    };
+    if let Some(key) = key {
+        tonk.sync_queue.mark_dirty(&key, super::sync::now_millis());
+    }
 }
 
 /// Move what an earlier release stored on `branch` to the shape this one
@@ -152,41 +160,68 @@ pub(super) async fn migrate_while_opening(
     branch: crate::reactor::BranchReference<'_>,
 ) -> Result<(), ReactorError> {
     match move_once(tonk, branch).await {
-        Ok(Some(upgraded)) => {
-            let name = branch.repository.name();
-            let rules = &upgraded.migrated.rules;
-            tonk_common::log!(
-                "moved '{name}' to this release: {} of its own definitions converted, \
-                 {} rule(s) installed again",
-                upgraded
-                    .entries
-                    .iter()
-                    .filter(|entry| entry.became.is_ok())
-                    .count(),
-                rules.reinstalled.len()
-            );
-            for entry in &upgraded.entries {
-                if let Err(kept) = &entry.became {
-                    tonk_common::log!("{:?} on '{name}' is kept as it was: {kept:?}", entry.of);
-                }
-            }
-            for (rule, reasons) in &rules.unmapped {
-                tonk_common::log!(
-                    "rule {rule} on '{name}' answers nothing until it is written again: \
-                     {reasons:?}"
-                );
-            }
-            for rule in &rules.undecodable {
-                tonk_common::log!("rule {rule} on '{name}' does not read and answers nothing");
+        Ok(moved) => {
+            if let Some(moved) = moved {
+                log_moved(branch.repository.name(), &moved);
             }
             Ok(())
         }
-        Ok(None) => Ok(()),
         Err(error) if is_absence(&error) => Ok(()),
         Err(error) => {
             tonk_common::log!("upgrade on '{}' failed: {error}", branch.repository.name());
             Err(error)
         }
+    }
+}
+
+/// Say what became of what an earlier release wrote in the space `name`.
+fn log_moved(name: &str, moved: &dialog_reactor::Report) {
+    let rules = &moved.migrated.rules;
+    let converted = moved.entries.iter().filter(|entry| entry.became.is_ok());
+    tonk_common::log!(
+        "moved '{name}' to this release: {} of its own definitions converted, \
+         {} rule(s) installed again",
+        converted.count(),
+        rules.reinstalled.len()
+    );
+    for entry in &moved.entries {
+        if let Err(kept) = &entry.became {
+            tonk_common::log!("{:?} on '{name}' is kept as it was: {kept:?}", entry.of);
+        }
+    }
+    for (rule, reasons) in &rules.unmapped {
+        tonk_common::log!(
+            "rule {rule} on '{name}' answers nothing until it is written again: \
+             {reasons:?}"
+        );
+    }
+    for rule in &rules.undecodable {
+        tonk_common::log!("rule {rule} on '{name}' does not read and answers nothing");
+    }
+}
+
+/// Convert what an earlier release wrote and something brought late to the
+/// branches that are open ([`crate::reactor::BranchReference::convert_late`]).
+/// The background sync runs it, so nothing a person waits for waits for it but
+/// an import, which can bring some itself.
+pub(super) async fn convert_late(tonk: &crate::worker::TonkState) {
+    let mut converted = false;
+    for (repo, name) in tonk.reactor.unlooked() {
+        let branch = tonk.reactor.repository(&repo).branch(&name);
+        match branch.convert_late(&tonk.operator).await {
+            Ok(Some(moved)) => {
+                log_moved(&repo, &moved);
+                send(tonk, branch).await;
+                converted = true;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tonk_common::log!("what came late to '{repo}' was not looked at: {error}");
+            }
+        }
+    }
+    if converted {
+        tonk.reactor.run_scheduled_polls(&tonk.operator).await;
     }
 }
 
@@ -886,6 +921,76 @@ mod tests {
             Some("snapshot"),
             "the rows follow once it lifts: {frame}"
         );
+    }
+
+    /// A definition of an earlier release that lies in a branch of this one
+    /// keeps nobody waiting: the branch opens at once, and what became of the
+    /// definition is recorded by the next background sync.
+    ///
+    /// Native only, as its fixture is. The worker in a browser runs the same
+    /// code.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn an_opening_leaves_what_came_late_to_the_next_sync() {
+        use dialog_corpus::{Cardinality, Fact, Relation, Selector, Statement, Update, Value};
+        use futures_util::TryStreamExt as _;
+
+        struct Raw(Fact);
+        impl Statement for Raw {
+            fn assert(self, update: &mut impl Update) {
+                update.associate(self.0.the, self.0.of, self.0.is, Cardinality::One);
+            }
+            fn retract(self, update: &mut impl Update) {
+                update.dissociate(self.0.the, self.0.of, self.0.is);
+            }
+        }
+
+        let state = crate::router::command::tests::native::test_state().await;
+        let tonk = state.read().await;
+        let branch = tonk.reactor.profile_repository().branch("late");
+        let session = branch.acquire(&tonk.operator).await.expect("it opens");
+        let handle = session.handle().clone();
+        let mut brought = handle.transaction();
+        for (the, is) in [
+            (
+                "db.attribute/id",
+                Value::String("xyz.late.plant/name".into()),
+            ),
+            (
+                "db.attribute/as",
+                Value::Entity("text:".parse().expect("an address")),
+            ),
+            (
+                "db.attribute/pick",
+                Value::Entity("last:".parse().expect("an address")),
+            ),
+        ] {
+            brought = brought.assert(Raw(Fact {
+                the: the.parse().expect("a relation"),
+                of: "the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy"
+                    .parse()
+                    .expect("an address"),
+                is,
+            }));
+        }
+        let brought = brought.commit().perform(&tonk.operator).await;
+        let published = brought.expect("it commits").publish();
+        published.perform(&tonk.operator).await.expect("it lands");
+
+        let kept = async || {
+            handle.refresh(&tonk.operator).await.expect("it refreshes");
+            let kept: Relation = "xyz.tonk.migration/kept".parse().expect("a relation");
+            let kept = handle.claims().select(Selector::new().the(kept)).to_owned();
+            let kept = kept.perform(&tonk.operator).await.expect("it reads");
+            let kept: Vec<Fact> = kept.try_collect().await.expect("it reads");
+            kept.len()
+        };
+        migrate_while_opening(&tonk, branch)
+            .await
+            .expect("the branch opens");
+        assert_eq!(kept().await, 0, "the opening waited for what came late");
+        crate::router::drain_sync(&state).await;
+        assert_eq!(kept().await, 1);
     }
 
     /// The first read of a branch laid out the way an earlier dialog release

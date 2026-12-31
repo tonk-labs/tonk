@@ -57,10 +57,8 @@ pub async fn migrate<Env>(
 where
     Env: MoveProvider,
 {
-    if !moving::is_due(branch, env).await? {
-        return Ok(None);
-    }
-    if moving::is_late(branch, env).await? {
+    if !moving::is_shut(branch, env).await? {
+        // It works without what came late, so nothing of that keeps it shut.
         let moved = moving::relocate(branch, libraries, env).await;
         return Ok(moving::late(branch, moved));
     }
@@ -177,8 +175,11 @@ impl<'a> BranchReference<'a> {
     /// reached, nothing is written and [`ReactorError::Waits`] says so: what
     /// is there can be read, and a commit is refused with the same.
     ///
-    /// Every call asks whether there is anything to move, since a pull can
-    /// bring such a head later. A second caller during a move waits for it and
+    /// Every call asks whether the branch is laid out as an earlier release
+    /// did, since a pull can bring such a head later: that is read from the
+    /// device's own records and the head's root. What came late to a branch of
+    /// this release is not asked for, and nobody waits for it: that is
+    /// [`convert_late`](Self::convert_late)'s. A second caller during a move waits for it and
     /// then returns `None`, or the same refusal where the move waits for its
     /// server or its person. One that failed runs again at the next commit and
     /// after the next pull that succeeds, and not on a read, which would
@@ -201,7 +202,7 @@ impl<'a> BranchReference<'a> {
         }
         // Without the lock first: a branch with nothing to move is the common
         // case, and a read that only asks must not wait for a writer.
-        if state.migration_claimed() || !self.is_due(state, env).await? {
+        if state.migration_claimed() || !moving::is_shut(&state.branch, env).await? {
             return Ok(None);
         }
         let _moving = state.moving().lock().await;
@@ -210,20 +211,11 @@ impl<'a> BranchReference<'a> {
             let waits = state.waiting().map(|waits| waits.error(&state.branch));
             return waits.map_or(Ok(None), Err);
         }
-        if !self.is_due(state, env).await? {
+        if !moving::is_shut(&state.branch, env).await? {
             return Ok(None);
         }
-        // A space of this release is open while what came to it late waits:
-        // neither a server out of reach nor a failure keeps a write from it.
-        let late = moving::is_late(&state.branch, env).await?;
         state.set_migrating(true);
-        let outcome = match late {
-            true => {
-                let _transacting = state.transactor().lock().await;
-                moving::relocate(&state.branch, self.reactor().libraries(), env).await
-            }
-            false => self.catch_up_and_move(state, env).await,
-        };
+        let outcome = self.catch_up_and_move(state, env).await;
         state.set_migrating(false);
         match outcome {
             Ok(report) => {
@@ -234,11 +226,7 @@ impl<'a> BranchReference<'a> {
             Err(error) => {
                 // Claimed, so that no read tries it again by itself.
                 state.claim_migration();
-                // A space that is open meanwhile waits for nothing.
-                state.fail_migration(Waiting::of(&error).filter(|_| !late));
-                if late {
-                    return Ok(moving::late(&state.branch, Err(error)));
-                }
+                state.fail_migration(Waiting::of(&error));
                 // Who subscribed before the head of an earlier release came,
                 // as a page does while its space is joined, reads what this
                 // one can't. The stream ends, and the page that opens it
@@ -251,22 +239,49 @@ impl<'a> BranchReference<'a> {
         }
     }
 
-    /// Whether the branch has anything to move. That there is nothing is kept
-    /// until a pull brings something, for asking reads the definitions; what
-    /// Dialog itself has to move it is asked every time, as it answers from
-    /// local records and a head can come beside the reactor.
-    async fn is_due<Env>(&self, state: &BranchState, env: &Env) -> Result<bool, ReactorError>
+    /// Convert what an earlier release wrote and an import or another device
+    /// brought to this branch of this release late, or set it aside with why.
+    ///
+    /// Asking reads the definitions the branch holds, from its server where
+    /// they are not on the device. The branch reads and saves without the
+    /// answer, so run this beside what a person waits for, after the branch is
+    /// opened and after a pull. It is asked once for each time something came,
+    /// and a failure is only logged: it is tried again after the next pull,
+    /// and when the branch is opened next. `None` when there is nothing to
+    /// convert, and for a branch that has still to be moved itself
+    /// ([`migrate_once`](Self::migrate_once)).
+    pub async fn convert_late<Env>(&self, env: &Env) -> Result<Option<Report>, ReactorError>
     where
-        Env: MoveProvider,
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
     {
-        if state.is_current() {
-            return Ok(state.branch.needs_migration(env).await?);
+        let session = self.acquire(env).await?;
+        let state = &session.state;
+        if !state.is_unlooked() {
+            return Ok(None);
         }
-        let due = moving::is_due(&state.branch, env).await?;
-        if !due {
-            state.mark_current();
+        let _moving = state.moving().lock().await;
+        let arrivals = state.arrivals();
+        if !state.is_unlooked() || moving::is_shut(&state.branch, env).await? {
+            return Ok(None);
         }
-        Ok(due)
+        let found = async {
+            // Without the transactor's lock, so that no save waits for it.
+            if !moving::is_due(&state.branch, env).await? {
+                return Ok(None);
+            }
+            let _transacting = state.transactor().lock().await;
+            moving::relocate(&state.branch, self.reactor().libraries(), env).await
+        };
+        let found = found.await;
+        if found.is_err() {
+            state.fail_look();
+        }
+        let found = moving::late(&state.branch, found);
+        state.mark_looked(arrivals);
+        if found.is_some() {
+            self.reactor().schedule_poll(Arc::clone(state));
+        }
+        Ok(found)
     }
 
     /// Refuse to sync the branch while it waits for its person: it was not
@@ -288,10 +303,7 @@ impl<'a> BranchReference<'a> {
         let session = self.acquire(env).await?;
         let branch = &session.state.branch;
         let refused = trial::admitted(self.reactor().libraries(), branch.of());
-        if refused.is_err()
-            && self.is_due(&session.state, env).await?
-            && !moving::is_late(branch, env).await?
-        {
+        if refused.is_err() && moving::is_shut(branch, env).await? {
             return refused;
         }
         Ok(())
@@ -334,7 +346,7 @@ impl<'a> BranchReference<'a> {
         if session.state.migration_claimed() {
             return Ok(session.state.waiting().is_some());
         }
-        self.is_due(&session.state, env).await
+        moving::is_shut(&session.state.branch, env).await
     }
 
     /// The reactor that owns this branch's cache — so leaf effects can

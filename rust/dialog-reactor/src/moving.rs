@@ -13,9 +13,9 @@ use std::pin::Pin;
 use async_trait::async_trait;
 use dialog_capability::access::AuthorizeError;
 use dialog_common::{ConditionalSend, ConditionalSync};
-use dialog_corpus::{Entity, Fact, Instruction, Relation, Selector, Value};
+use dialog_corpus::{DialogCorpusError, Entity, Fact, Instruction, Relation, Selector, Value};
 use dialog_notation::Analyzer;
-use dialog_repository::{Branch, Download};
+use dialog_repository::{Branch, CommitError, Download};
 use futures_util::StreamExt as _;
 use tonk_migration::{
     Install, Library, MigrationError, Report, Standing, migrate, needed, standing,
@@ -88,13 +88,23 @@ impl Libraries for NoLibraries {
 pub trait MoveProvider: SelectProvider + CommitProvider + PullProvider {}
 impl<T: SelectProvider + CommitProvider + PullProvider> MoveProvider for T {}
 
+/// Whether `branch` can neither be read nor written by this release before it
+/// is moved. The device's own records and the head's root say it.
+pub(crate) async fn is_shut<Env: MoveProvider>(
+    branch: &Branch,
+    env: &Env,
+) -> Result<bool, ReactorError> {
+    Ok(branch.needs_migration(env).await?)
+}
+
 /// Whether `branch` holds anything an earlier release wrote that this one
-/// reads otherwise.
+/// reads otherwise. This reads the definitions it holds, and fails where they
+/// can't be read, so it is not to be waited for where [`is_shut`] is enough.
 pub(crate) async fn is_due<Env: MoveProvider>(
     branch: &Branch,
     env: &Env,
 ) -> Result<bool, ReactorError> {
-    needed(branch, env).await.map_err(failed)
+    needed(branch, env).await.map_err(unasked)
 }
 
 /// Whether `branch` is one of this release that something of an earlier one
@@ -104,7 +114,7 @@ pub(crate) async fn is_late<Env: MoveProvider>(
     branch: &Branch,
     env: &Env,
 ) -> Result<bool, ReactorError> {
-    let standing = standing(branch, env).await.map_err(failed)?;
+    let standing = standing(branch, env).await.map_err(unasked)?;
     Ok(standing == Standing::Late && !branch.needs_migration(env).await?)
 }
 
@@ -118,6 +128,19 @@ pub(crate) fn late(branch: &Branch, moved: Result<Option<Report>, ReactorError>)
         );
         None
     })
+}
+
+/// Why it is not known what a branch holds. What was read from its store keeps
+/// its type: a block that is missing is no fault of the move's.
+fn unasked(error: MigrationError) -> ReactorError {
+    match error {
+        MigrationError::Commit(error) => error.into(),
+        MigrationError::Read(error) => match error.downcast::<DialogCorpusError>() {
+            Ok(error) => CommitError::Fact(*error).into(),
+            Err(error) => failed(error),
+        },
+        error => failed(error),
+    }
 }
 
 fn failed(error: impl std::fmt::Display) -> ReactorError {
