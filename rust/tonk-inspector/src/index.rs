@@ -21,6 +21,8 @@ use web_sys::{CustomEvent, Element, HtmlElement};
 
 use custom_elements::CustomElement;
 
+use crate::notebook::Draft;
+
 /// One notebook the switcher can offer.
 struct Candidate {
     title: String,
@@ -282,6 +284,9 @@ impl CustomElement for TonkNotebookIndexElement {
         // follows the commit, so the notebook's page never queries before
         // its facts exist.
         //
+        // The draft's editor goes on as the notebook's (`Draft`), so what
+        // is typed between Enter and the notebook's page is in it.
+        //
         // The entity is minted rather than derived: an anchor-less write
         // takes its entity from its body digest, which this element never
         // learns, and a rule cannot derive one either — every
@@ -304,10 +309,14 @@ impl CustomElement for TonkNotebookIndexElement {
                 .and_then(|v| v.as_string())
                 .unwrap_or_default();
             let entity = format!("notebook:{}", random_uuid());
+            let draft = Draft::becoming(&entity, &title, &document);
             let notation = match crate::notation::create_notation(&entity, &title, &document) {
                 Ok(notation) => notation,
                 Err(error) => {
                     web_sys::console::error_1(&format!("notebook create: {error}").into());
+                    if let Some(draft) = draft {
+                        draft.stay();
+                    }
                     return;
                 }
             };
@@ -315,12 +324,18 @@ impl CustomElement for TonkNotebookIndexElement {
             wasm_bindgen_futures::spawn_local(async move {
                 match crate::element::evaluate(&target, &notation, true).await {
                     Ok(_) => {
+                        if let Some(draft) = draft {
+                            draft.leave();
+                        }
                         TonkNotebookIndexElement::navigate(&format!("notebook/{entity}"));
                     }
                     Err(error) => {
                         web_sys::console::error_1(
                             &format!("notebook create failed: {error}").into(),
                         );
+                        if let Some(draft) = draft {
+                            draft.stay();
+                        }
                     }
                 }
             });

@@ -122,9 +122,10 @@ async function navigate(path) {
 }
 
 function remoteWrite(label) {
-  const title = `${label} ${Date.now()}`;
+  const at = Date.now();
+  const title = `${label} ${at}`;
   const file = join(config.out, `${label}.notation`);
-  writeFileSync(file, `(assert (fresh :note/title "${title}" :note/body "Written by another device while the page is open."))\n`);
+  writeFileSync(file, `(assert (id:${label}-${at} :note/title "${title}" :note/body "Written by another device while the page is open."))\n`);
   cli(["eval", file]);
   cli(["push"]);
   return title;
