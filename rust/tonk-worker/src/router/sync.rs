@@ -1886,7 +1886,7 @@ impl SyncQueue {
 
     /// Whether the service refused `head` of `repo` for good, as far as is
     /// known at `now`.
-    fn is_refused(&self, repo: &str, head: Option<&Revision>, now: f64) -> bool {
+    pub(super) fn is_refused(&self, repo: &str, head: Option<&Revision>, now: f64) -> bool {
         self.refused.lock().is_ok_and(|refused| {
             refused.get(repo).is_some_and(|(at, since)| {
                 now - since < REFUSED_MS
