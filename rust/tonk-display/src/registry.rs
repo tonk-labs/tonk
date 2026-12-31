@@ -2624,7 +2624,7 @@ mod tests {
     /// fragment, which only the page can read, so the pane hands the whole
     /// address to the worker as `sign-in-via-return`. Not before the
     /// display around it is bound: the binding that turns the event into
-    /// `tonk:finish-sign-in-via` is installed with it, and an answer handed
+    /// `:tonk/finish-sign-in-via` is installed with it, and an answer handed
     /// over earlier is lost, leaving the page on "Signing in…" for good.
     /// Once: a re-render must not hand the same grant over twice.
     #[dialog_common::test]

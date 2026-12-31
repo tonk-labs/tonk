@@ -406,7 +406,7 @@ pub fn api_router_from_state(state: AppState) -> (Router, Arc<LspHub>) {
         )
         // Register the requesting client's site (per-tab navigation state).
         // The page calls this on load and on each client-side navigation; the
-        // SW asserts the tab's `tonk:site` and returns the site id. Reads never
+        // SW asserts the tab's `:tonk/site` and returns the site id. Reads never
         // stamp — see `router/session.rs`.
         .route("/api/site", post(session::register_site))
         // Per-branch site registration: the branch comes from the URL (like
@@ -580,7 +580,7 @@ pub fn api_router_from_state(state: AppState) -> (Router, Arc<LspHub>) {
         // Content-addressed blob bytes: GET serves an entity's bytes; POST
         // ingests a new blob into the branch store and returns its ref.
         // `<tonk-display>` points `<img src>` at the GET form for
-        // `tonk:blob` models; `Content-Type` there comes from the asset's
+        // `:tonk/blob` models; `Content-Type` there comes from the asset's
         // `tonk.dialog.asset/media-type` fact, which POST asserts, or the
         // legacy `xyz.tonk.blob/content-type` one older blobs carry.
         // The upload body is buffered whole in the service worker (no
@@ -1436,9 +1436,9 @@ pub mod tests {
         );
     }
 
-    /// A freshly created repo plus the invite the `tonk:invite` command
+    /// A freshly created repo plus the invite the `:tonk/invite` command
     /// minted for it: the stored `access` chain, the `&remote=` suffix, and
-    /// the seed — all read back from the `tonk:invitation` join (durable
+    /// the seed — all read back from the `:tonk/invitation` join (durable
     /// authorization + overlay credential), keyed by the repo's subject
     /// DID. The worker mints the keypair, so the test reads the seed back
     /// rather than generating it.
@@ -1448,7 +1448,7 @@ pub mod tests {
         /// The stored `&remote=<url>` suffix.
         remote: String,
         /// The base58 membership seed the worker minted, read back from the
-        /// session overlay via the `tonk:invitation` join.
+        /// session overlay via the `:tonk/invitation` join.
         seed: [u8; 32],
         /// The finished invite URL the handler assembled — what the share
         /// view renders and the user copies. Read back from the overlay, so
@@ -1572,7 +1572,7 @@ pub mod tests {
         (invite.to_url("https://tonk.network/join").unwrap(), key)
     }
 
-    /// Drive the `tonk:invite` command end to end on a fresh, synced repo
+    /// Drive the `:tonk/invite` command end to end on a fresh, synced repo
     /// and return the minted invite. Attaches a remote before minting —
     /// a local-only repo now refuses to mint at all.
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -1582,8 +1582,8 @@ pub mod tests {
         mint_invite_for(app, &repo, &subject).await
     }
 
-    /// Drive the `tonk:invite` command against an existing `repo` and read
-    /// back the resulting `tonk:invitation` keyed by `subject`. Panics if
+    /// Drive the `:tonk/invite` command against an existing `repo` and read
+    /// back the resulting `:tonk/invitation` keyed by `subject`. Panics if
     /// the handler never produces the join (durable authorization +
     /// overlay credential).
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -1613,7 +1613,7 @@ pub mod tests {
             "transact of tonk:invite should commit",
         );
 
-        // Dispatch runs post-commit; poll the `tonk:invitation` join keyed
+        // Dispatch runs post-commit; poll the `:tonk/invitation` join keyed
         // by the repo subject — `access`/`remote` from the durable
         // authorization, `code` (the seed) and `link` (the assembled URL)
         // from the session overlay. Bounded by time, not by a count of
@@ -1774,8 +1774,8 @@ pub mod tests {
         assert!(!link.is_empty(), "broadcast carries the minted invite link");
     }
 
-    /// The `tonk:invite` command handler asserts a queryable
-    /// `tonk:invitation` join. (`mint_invite_via_command` panics if it
+    /// The `:tonk/invite` command handler asserts a queryable
+    /// `:tonk/invitation` join. (`mint_invite_via_command` panics if it
     /// doesn't.)
     #[dialog_common::test]
     async fn it_dispatches_the_invite_command() {
@@ -1864,7 +1864,7 @@ pub mod tests {
         );
     }
 
-    /// End-to-end share → join: an invite minted by the `tonk:invite`
+    /// End-to-end share → join: an invite minted by the `:tonk/invite`
     /// command (worker-held keypair; the seed lives in the session overlay
     /// and the URL fragment) must be redeemable through
     /// `POST /api/profile/join`. This is the load-bearing proof that the

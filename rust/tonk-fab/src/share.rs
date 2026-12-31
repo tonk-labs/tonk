@@ -27,7 +27,7 @@
 //! `<ui-space-name>`), stamping its own `with` from its `space` attribute and
 //! subscribing to [`crate::logic::invite_link_query_body`] — an INLINE
 //! predicate over the raw `xyz.tonk.credential/link` attribute, not the
-//! rule-derived `tonk:agent-invite` view the deleted `<tonk-display>` used to
+//! rule-derived `:tonk/agent-invite` view the deleted `<tonk-display>` used to
 //! read (rules, like views, are frozen at whatever `core.clj` seeded a space
 //! with). `render_reset`/`render_update` track the live link in
 //! `current_link` and, if a copy is pending, settle it once a NEW link
@@ -37,7 +37,7 @@
 //!
 //! There is no `<tonk-display>` delegate installed on this Rust-owned markup
 //! to resolve the button's `onsubmit` binding (see `markup.rs`'s module doc),
-//! so the click handler dispatches `tonk:invite` itself via
+//! so the click handler dispatches `:tonk/invite` itself via
 //! `window.tonk.transact`, mirroring `element.rs::dispatch_pause_from_cap`
 //! and `space_name.rs::dispatch_rename`.
 //!
@@ -518,7 +518,7 @@ fn read_invite_row(row: &JsValue) -> Option<InviteRow> {
     Some(InviteRow { status, url })
 }
 
-/// One `tonk:invite` row as the control reads it.
+/// One `:tonk/invite` row as the control reads it.
 struct InviteRow {
     /// One of the `invite:*` markers.
     status: String,
@@ -895,7 +895,7 @@ impl TonkShare {
     }
 }
 
-/// Dispatch the `tonk:invite` claim via `window.tonk.transact`, routeless —
+/// Dispatch the `:tonk/invite` claim via `window.tonk.transact`, routeless —
 /// mirroring `element.rs::dispatch_pause_from_cap` and
 /// `space_name.rs::dispatch_rename`. There is no `<tonk-display>` delegate
 /// installed on this Rust-owned markup to resolve the button's form
@@ -904,7 +904,7 @@ fn dispatch_invite(space: &str, time: f64) {
     dispatch_claim(&invite_claim_json(space, time));
 }
 
-/// Dispatch the `tonk:enable-sync` claim, asking the worker to attach `remote`
+/// Dispatch the `:tonk/enable-sync` claim, asking the worker to attach `remote`
 /// to this space and — because `share` is set — mint the invite the refused
 /// click was after, as soon as the attach lands.
 fn dispatch_enable_sync(space: &str, remote: &str, share: bool, time: f64) {

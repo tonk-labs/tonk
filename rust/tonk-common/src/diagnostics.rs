@@ -55,7 +55,7 @@ pub mod names {
     /// site that failed to load to try again.
     pub const SITE_GUEST_BOOT_RETRY: &str = "site.guest_boot.retry";
     /// `<tonk-site>` showed that its page could not load: the guest did not
-    /// answer the handshake in time, or its `tonk:load` claim failed twice.
+    /// answer the handshake in time, or its `:tonk/load` claim failed twice.
     pub const SITE_LOAD_FAILED: &str = "site.load_failed";
     /// `<tonk-site>` re-routed a live guest frame in place, with no rebuild.
     pub const SITE_REROUTE: &str = "site.reroute";

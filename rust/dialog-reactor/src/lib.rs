@@ -372,7 +372,7 @@ impl Reactor {
     /// [`Branch::refresh`](dialog_repository::Branch::refresh)
     /// re-resolves the head and upstream cells from durable storage IN
     /// PLACE on the cached handle, so everything hanging off it — the
-    /// session overlay (a tab's `tonk:site` stamp, sync status), the
+    /// session overlay (a tab's `:tonk/site` stamp, sync status), the
     /// registered subscriptions, the warm tree caches — survives
     /// untouched. An earlier version opened a fresh handle and swapped
     /// it into the cache; the swap adopted subscriptions but silently

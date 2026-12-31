@@ -1428,7 +1428,7 @@ mod tests {
         assert!(ensure_space_mounted(&tonk, suffix).await.unwrap());
     }
 
-    /// A page's `tonk:load` site stamp travels the transact route, so a
+    /// A page's `:tonk/load` site stamp travels the transact route, so a
     /// directory-listed space this device has not pulled must mount there
     /// too, before the stamp acquires the branch. It did not: the stamp
     /// found no branch and gave up silently, the guest's first query

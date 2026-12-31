@@ -374,7 +374,7 @@ fn handle_bar_rename(
 
 /// Build the `tonk/rename-repository` claim and dispatch it via
 /// `window.tonk.transact` — routeless, exactly as
-/// `element.rs::dispatch_pause_from_cap` dispatches `tonk:pause-sync`. Lands
+/// `element.rs::dispatch_pause_from_cap` dispatches `:tonk/pause-sync`. Lands
 /// on the FAB's own `main@profile:tonk` context; the worker's handler reads
 /// `space` off the command to rename that repository, so nothing space-side
 /// is required.

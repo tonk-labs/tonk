@@ -6,7 +6,7 @@
 //! chip uses but keyed per tab instead of a singleton. Multiple tabs coexist as
 //! distinct site entities; a view scoped to a tab's site reads only its context.
 //!
-//! Route models (e.g. `tonk:space/route`) pick the `site/*` fields they need and
+//! Route models (e.g. `:space/route`) pick the `site/*` fields they need and
 //! resolve on the same site entity; the shell mounts the matched route model
 //! ([`Site::concept`]) on the site entity, and that model's view renders.
 

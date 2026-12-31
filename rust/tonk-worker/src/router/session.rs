@@ -7,8 +7,8 @@
 //! its current path; the SW reads the requesting **client id**, derives the site
 //! entity (`site:<client-id>`), asserts a [`Site`] `{path, anchor, replica,
 //! route, concept}` on the Level-0-resolved branch's overlay, and returns the
-//! site id. The page renders `<tonk-display entity={site} model=tonk:site>`; the
-//! `tonk:site` view nests into the matched `{concept}` and renders.
+//! site id. The page renders `<tonk-display entity={site} model=xyz.tonk/site>`; the
+//! `:tonk/site` view nests into the matched `{concept}` and renders.
 //!
 //! The same endpoint handles navigation updates: the page re-calls it on each
 //! client-side navigation, and the cardinality-one fields update in place. Read
@@ -63,7 +63,7 @@ pub struct ClientState {
     /// Site entities this client has stamped. Tracked per client (not as
     /// a `site → client` map) because the site URI is not a function of
     /// the client: the `/site` endpoints key it `site:<client-id>`, but
-    /// the page-minted `tonk:load` command keys it `site:<uuid>`.
+    /// the page-minted `:tonk/load` command keys it `site:<uuid>`.
     pub sites: std::collections::HashSet<String>,
     /// Sites this client asked to stamp on a space the device did not hold
     /// yet, replayed by [`stamp_waiting_sites`] once the space opens.
@@ -79,7 +79,7 @@ pub struct ClientState {
 /// A site stamp asked for on a space this device does not hold yet.
 ///
 /// A page opened at a space's address mounts its views before joining it,
-/// so their `tonk:load` finds no branch and no replica to stamp against.
+/// so their `:tonk/load` finds no branch and no replica to stamp against.
 /// Nothing asks again once the join lands, so the claim waits here instead
 /// of being dropped.
 #[derive(Debug, Clone)]
@@ -466,7 +466,7 @@ async fn stamp_site_on(
     // The fixed `Site` stamp carries path/anchor/space/branch/replica/route/
     // concept; the route's captured params (`{model}`, `{entity}`, `{view}`, …)
     // are stamped alongside as `xyz.tonk.site/{name}` facts so each route model
-    // picks the ones it declares — the same per-field pickup `tonk:space/route`
+    // picks the ones it declares — the same per-field pickup `:space/route`
     // uses for `replica`. Params are variable per route, so they ride raw claims
     // rather than the fixed `Site` struct.
     let stamp = Site::new(
@@ -620,7 +620,7 @@ async fn wait_for_space(
 }
 
 /// The site field saying why the branch a tab's space segment names cannot be
-/// shown (`tonk:space/missing-branch` in `profile.clj`).
+/// shown (`:space/missing-branch` in `profile.clj`).
 pub(super) const SPACE_BRANCH_STATE: &str = "space-branch-state";
 
 /// [`SPACE_BRANCH_STATE`] for a branch the space does not have.
@@ -741,13 +741,13 @@ fn tab_claim(
 /// Run the [`Load`](tonk_schema::command::Load) command — the
 /// transact-driven replacement for the `POST /api/.../site` endpoint.
 ///
-/// A `<tonk-site>` asserts a transient `tonk:load { this: site:<uuid>, path }`
+/// A `<tonk-site>` asserts a transient `:tonk/load { this: site:<uuid>, path }`
 /// through the regular transact API; its ancestor `<tonk-repository>` /
 /// `<tonk-branch>` annotate the origin repo/branch, so the commit lands on the
 /// branch the tab routes against. This provider reads `this`/`path` from the
 /// command and `repo`/`branch` from [`CommandEnv::origin`](crate::router::CommandEnv::origin),
 /// then runs [`stamp_site_on`] — matching `path` against that branch's page
-/// paths and stamping the `tonk:site` (+ captured params) onto `this` in the
+/// paths and stamping the `:tonk/site` (+ captured params) onto `this` in the
 /// branch overlay. A profile-branch commit carries an empty `origin.repo` (see
 /// `transact_profile`), which is exactly the `profile` flag `stamp_site_on` wants.
 #[dialog_capability::provider]
@@ -803,7 +803,7 @@ impl dialog_capability::Provider<tonk_schema::command::Load> for crate::router::
                     // later is where the person meant to go.
                     if hydration.defer_load(&site).await {
                         let tonk = state.read().await;
-                        // Nothing follows a `tonk:load` (it is untracked),
+                        // Nothing follows a `:tonk/load` (it is untracked),
                         // so a stamp that fails after the wait is logged.
                         if let Err(failure) =
                             stamp_load(&tonk, &site, client, repo, &branch, profile, &path).await

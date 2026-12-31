@@ -62,7 +62,7 @@ pub struct CustomerState {
 /// while registered resends the activation email.
 /// Enroll this profile's account as a customer, and record the answer.
 ///
-/// The work behind both the `tonk:enroll` command and the route that
+/// The work behind both the `:tonk/enroll` command and the route that
 /// predates it. Takes plain values rather than extractors so a command
 /// handler, which has no request to pull them from, can call it.
 ///
@@ -157,7 +157,7 @@ pub(crate) async fn enroll_customer(
     Ok(receipt)
 }
 
-/// Run the `tonk:enroll` command.
+/// Run the `:tonk/enroll` command.
 ///
 /// The outcome is the `AccountCustomer` fact the core already writes, so
 /// there is nothing to answer: a caller that used to await the receipt

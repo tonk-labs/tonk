@@ -276,7 +276,7 @@ pub mod space {
     pub struct Color(pub String);
 }
 
-/// Attributes of `tonk:model-choice`: the desktop chat provider and model
+/// Attributes of `:tonk/model-choice`: the desktop chat provider and model
 /// the account chose, on the account's root DID. Keys, executable paths and
 /// base URLs stay on each Mac.
 pub mod model_choice {
@@ -441,7 +441,7 @@ pub mod sync {
     pub struct Status(pub Entity);
 }
 
-/// Attributes for the `tonk:site` concept — a tab's location and matched route.
+/// Attributes for the `:tonk/site` concept — a tab's location and matched route.
 ///
 /// Keyed on the per-tab `site` entity (the `X-Tonk-Site` value, a `site:<uuid>`
 /// parsed to an [`Entity`]), stamped by the service worker onto the
@@ -1057,12 +1057,12 @@ pub mod agent_session {
     pub struct Reason(pub Entity);
 }
 
-/// Attributes on the durable `tonk:authorization` concept — the
-/// delegation chain a `tonk:invite` handler minted, keyed by the
+/// Attributes on the durable `:tonk/authorization` concept — the
+/// delegation chain a `:tonk/invite` handler minted, keyed by the
 /// membership DID it was issued to. The chain is a scoped capability,
 /// not a secret, so it replicates like any fact. The matching private
 /// seed lives on the overlay-only [`credential`] concept and is joined
-/// into the invite URL by `tonk:invitation`.
+/// into the invite URL by `:tonk/invitation`.
 pub mod authorization {
     use super::Attribute;
 
@@ -1075,17 +1075,17 @@ pub mod authorization {
     /// Legacy sync-endpoint URL suffix (`&remote=…`). Empty for invites
     /// minted since the endpoint moved into the delegation chain's signed
     /// `home.address` meta; the field stays because the seeded
-    /// `tonk:authorization` concept requires it.
+    /// `:tonk/authorization` concept requires it.
     #[derive(Attribute, Clone, PartialEq, Eq, PartialOrd, Ord)]
     #[domain("xyz.tonk.authorization")]
     pub struct Remote(pub String);
 }
 
-/// Attributes on the `tonk:credential` concept — the private ed25519
+/// Attributes on the `:tonk/credential` concept — the private ed25519
 /// seed of a membership principal, and the finished invite URL built
 /// from it. Asserted only into the reactor's session overlay (never
 /// replicated, never written to the branch tree), so the secret stays
-/// out of storage. `tonk:invitation` joins it with [`authorization`] so
+/// out of storage. `:tonk/invitation` joins it with [`authorization`] so
 /// the share view can render the link.
 pub mod credential {
     use super::Attribute;
@@ -1109,7 +1109,7 @@ pub mod credential {
     pub struct Link(pub String);
 }
 
-/// Attributes on the overlay-only `tonk:share/blocked` fact — why a share
+/// Attributes on the overlay-only `:share/blocked` fact — why a share
 /// click could not mint an invite. Keyed on the space's subject entity, the
 /// same entity [`crate::command::Credential`] is keyed by, so the share
 /// control reads both off one subject.
@@ -1186,7 +1186,7 @@ pub mod share {
     pub struct Time(pub f64);
 }
 
-/// Attributes on the overlay-only `tonk:join/status` concept — the state
+/// Attributes on the overlay-only `:join/status` concept — the state
 /// of an in-flight join attempt at the fixed `tonk:join/status` entity.
 /// On success the whole fact is retracted and the durable space record is
 /// asserted instead; a failure leaves `status: failed` (+ `reason`/`kind`)

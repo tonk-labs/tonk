@@ -1056,7 +1056,7 @@ commands! {
     }
 }
 
-/// The durable fact a `tonk:invite` handler asserts: the public
+/// The durable fact a `:tonk/invite` handler asserts: the public
 /// delegation chain it minted, **keyed by the membership DID** (`this`).
 ///
 /// Storing this is safe: a delegation chain is a scoped capability, not
@@ -1076,7 +1076,7 @@ pub struct Authorization {
     pub remote: crate::domain::authorization::Remote,
 }
 
-/// The overlay-only fact a `tonk:invite` handler asserts: the private
+/// The overlay-only fact a `:tonk/invite` handler asserts: the private
 /// seed of the membership keypair and the finished invite URL built from
 /// it, **keyed by the membership DID** (`this`). Asserted into the
 /// reactor's session overlay — never written to the branch tree, never
@@ -1085,7 +1085,7 @@ pub struct Authorization {
 #[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Credential {
     /// The membership DID — the same entity its [`Authorization`] is
-    /// keyed by, so `tonk:invitation` joins them.
+    /// keyed by, so `:tonk/invitation` joins them.
     pub this: Entity,
     /// The base58 ed25519 seed (`#` fragment).
     pub seed: crate::domain::credential::Seed,
@@ -1169,7 +1169,7 @@ impl InviteState {
     }
 }
 
-/// The overlay-only fact a refused `tonk:invite` asserts: why the mint did
+/// The overlay-only fact a refused `:tonk/invite` asserts: why the mint did
 /// not happen, keyed by the space's **subject** DID (`this`) — the same
 /// entity [`Credential`] is keyed by, so one subject carries both the
 /// success and the refusal.
@@ -1196,7 +1196,7 @@ pub struct ShareBlocked {
 /// while claiming, `tonk:failed` on error — so this resolves the moment a
 /// join starts (a concept that also required `reason`/`kind` would only
 /// resolve once those exist, i.e. never in the pending state; see the
-/// invite `tonk:invitation` join for the same all-fields-required
+/// invite `:tonk/invitation` join for the same all-fields-required
 /// gotcha). On success the handler retracts this fact and asserts the
 /// durable space record instead; the failure detail lives on the
 /// separate [`JoinFailure`] concept at the same entity. Overlay-only, so

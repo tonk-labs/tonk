@@ -729,7 +729,7 @@ pub fn command_providers() -> CommandProviders {
         .command::<tonk_schema::command::CreateSpace>(Profile)
         .command::<tonk_schema::command::PrepareSpace>(Profile)
         // A space may request an invite FOR ITSELF: the space view's
-        // blank-canvas share (and the seeded `tonk:invite` descriptor)
+        // blank-canvas share (and the seeded `:tonk/invite` descriptor)
         // dispatches on the space's own branch, and the refusal flow
         // ("sharing unavailable") publishes to that same branch's
         // overlay. `may_target_space` keeps it self-scoped — a space

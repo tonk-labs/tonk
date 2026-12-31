@@ -2,9 +2,8 @@
 ; core-elements.clj.
 ;
 ; How it is written:
-; - A concept is a relation of its own, named in full after its pin: `this:
-;   tonk:seed/install` is `xyz.tonk.seed/install`, and `tonk:site` is
-;   `xyz.tonk/site`. A route or a command is named by that name as a value.
+; - A concept is a relation of its own, named in full: `xyz.tonk.seed/install`. A
+;   route or a command is named by that name as a value.
 ; - A concept of one field that is its attribute's own name, `invocation/answered`,
 ;   is the claim alone.
 ; - A command is one record in the channel, `:member/expel!`, not a fact for each

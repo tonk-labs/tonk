@@ -1451,7 +1451,7 @@ fn handle_unsubscribe(state: &Rc<RefCell<PortalState>>, data: &JsValue) {
 /// parent's location, so a link click inside it posts the href here and the
 /// trusted parent performs the navigation — as a client-side route change
 /// (`pushState` + `popstate`), never a reload: the top `<tonk-site>` re-routes
-/// its path in place and the running guest re-renders via its `tonk:site`
+/// its path in place and the running guest re-renders via its `:tonk/site`
 /// subscription.
 fn handle_navigate(state: &Rc<RefCell<PortalState>>, data: &JsValue) {
     let Some(href) = get_str(data, "href").filter(|h| !h.is_empty()) else {
@@ -2765,7 +2765,7 @@ fn build_context(host: &Element, state: &Rc<RefCell<PortalState>>) -> Object {
         .unwrap_or_default();
     // The host's per-tab `site` entity (`site:<uuid>`). The guest's data queries
     // are ultimately issued by the installed host over HTTP, which stamps
-    // THIS site on `X-Tonk-Site` — so the SW keys this tab's `tonk:site` facts by
+    // THIS site on `X-Tonk-Site` — so the SW keys this tab's `:tonk/site` facts by
     // it, not by the guest's own `guest:…` id. Guest content that renders the
     // routing indirection binds `entity` to this so it resolves the facts the SW
     // actually stamped.

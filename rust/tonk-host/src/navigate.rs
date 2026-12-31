@@ -1,6 +1,6 @@
 //! Main-thread navigate provider, installed with the host.
 //!
-//! A worker-side command (e.g. `tonk:join` on success) can't perform a
+//! A worker-side command (e.g. `:tonk/join` on success) can't perform a
 //! navigation itself: the service worker has no `window`, and a transient
 //! command never lands in a branch a subscription could observe. So the
 //! worker posts a `{ type: "navigate", href }` message to the originating

@@ -552,7 +552,7 @@ pub(crate) struct JoinOutcome {
     pub renewed: bool,
 }
 
-/// The one join operation: the HTTP join and the `tonk:join` command
+/// The one join operation: the HTTP join and the `:tonk/join` command
 /// both run through it.
 ///
 /// Every join is durable, to whatever account this device has: the
@@ -2230,7 +2230,7 @@ fn after_join(page: &str, space: &str) -> AfterJoin {
 
 /// Drop this join's own overlay facts, and only those (scoped clear).
 ///
-/// The branch overlay is SHARED: the tab's `tonk:site` facts (path,
+/// The branch overlay is SHARED: the tab's `:tonk/site` facts (path,
 /// route, concept) live there too, and they are what every view on the
 /// page resolves through. A blanket `clear_overlay()` therefore wiped
 /// the site out from under the page on every `/join` mount — the site
@@ -2625,7 +2625,7 @@ mod invite_presence_tests {
 }
 
 /// The join's overlay clear must be SCOPED. The branch overlay is
-/// shared: the tab's `tonk:site` facts (path, route, concept) live
+/// shared: the tab's `:tonk/site` facts (path, route, concept) live
 /// there too, and every view on the page resolves through them. A
 /// blanket clear wiped the site out from under the page on each
 /// `/join` mount, so the site display lost its entity and fell back to
