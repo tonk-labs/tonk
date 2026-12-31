@@ -216,14 +216,36 @@ pub(super) async fn convert_late_on(
     tonk: &crate::worker::TonkState,
     branch: crate::reactor::BranchReference<'_>,
 ) {
+    let late = branch.convert_late(&tonk.operator).await;
+    show_late(tonk, branch, late).await;
+}
+
+/// [`convert_late_on`] for what was just imported to `branch`, which no other
+/// device has ([`crate::reactor::BranchReference::convert_imported`]).
+pub(super) async fn convert_imported(
+    tonk: &crate::worker::TonkState,
+    branch: crate::reactor::BranchReference<'_>,
+) {
+    let late = branch.convert_imported(&tonk.operator).await;
+    show_late(tonk, branch, late).await;
+}
+
+async fn show_late(
+    tonk: &crate::worker::TonkState,
+    branch: crate::reactor::BranchReference<'_>,
+    late: Result<Option<dialog_reactor::Report>, ReactorError>,
+) {
     let name = branch.repository.name();
-    match branch.convert_late(&tonk.operator).await {
+    match late {
         Ok(Some(moved)) => {
             log_moved(name, &moved);
             send(tonk, branch).await;
             tonk.reactor.run_scheduled_polls(&tonk.operator).await;
         }
         Ok(None) => {}
+        Err(ReactorError::Paused) => {
+            super::sync::publish_paused_status(tonk, name, branch.name).await;
+        }
         Err(error) => {
             tonk_common::log!("what came late to '{name}' was not looked at: {error}");
         }

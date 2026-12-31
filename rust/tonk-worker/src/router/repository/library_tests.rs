@@ -5,6 +5,8 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use dialog_corpus::{Cardinality, Statement, Update, Value};
+
 use super::profile_library_tests::test_state;
 use super::*;
 use crate::reactor::BranchReference;
@@ -734,25 +736,21 @@ async fn shipped_text(source: &str) -> String {
     format!("{text}\n; the next release\n")
 }
 
-/// What an upgrade converts on its way is pushed as a move is.
-#[dialog_common::test]
-async fn it_pushes_what_an_upgrade_converts() {
-    use dialog_corpus::{Cardinality, Fact, Statement, Update, Value};
+struct Raw(Fact);
 
-    struct Raw(Fact);
-    impl Statement for Raw {
-        fn assert(self, update: &mut impl Update) {
-            update.associate(self.0.the, self.0.of, self.0.is, Cardinality::One);
-        }
-        fn retract(self, update: &mut impl Update) {
-            update.dissociate(self.0.the, self.0.of, self.0.is);
-        }
+impl Statement for Raw {
+    fn assert(self, update: &mut impl Update) {
+        update.associate(self.0.the, self.0.of, self.0.is, Cardinality::One);
     }
 
-    let tonk = test_state().await;
-    let space = Branch::space(&tonk, &library("first", &[])).await;
-    let session = space.session().await;
-    let mut brought = session.handle().transaction();
+    fn retract(self, update: &mut impl Update) {
+        update.dissociate(self.0.the, self.0.of, self.0.is);
+    }
+}
+
+/// Bring a field of 0.5 to `branch`, past what checks a document.
+pub(in crate::router) async fn bring_late(tonk: &TonkState, branch: &dialog_repository::Branch) {
+    let mut brought = branch.transaction();
     for (the, is) in [
         (
             "db.attribute/id",
@@ -769,13 +767,18 @@ async fn it_pushes_what_an_upgrade_converts() {
             is,
         }));
     }
-    let brought = brought.commit().perform(&tonk.operator).await;
-    brought
-        .unwrap()
-        .publish()
-        .perform(&tonk.operator)
-        .await
-        .unwrap();
+    let brought = brought.commit().perform(&tonk.operator).await.unwrap();
+    let published = brought.publish().perform(&tonk.operator).await;
+    published.unwrap();
+}
+
+/// What an upgrade converts on its way is pushed as a move is.
+#[dialog_common::test]
+async fn it_pushes_what_an_upgrade_converts() {
+    let tonk = test_state().await;
+    let space = Branch::space(&tonk, &library("first", &[])).await;
+    let session = space.session().await;
+    bring_late(&tonk, session.handle()).await;
     tonk.sync_queue.forget(space.key());
     let waits = || {
         let unlooked = tonk.reactor.unlooked();
@@ -787,4 +790,49 @@ async fn it_pushes_what_an_upgrade_converts() {
     space.upgrade(&library("second", &[])).await;
     assert!(!waits(), "the upgrade converted it");
     assert!(tonk.sync_queue.is_dirty(space.key()), "nothing pushes it");
+}
+
+/// While what came late waits, here as the space is paused, the library stays
+/// as it is: a new one would lie beside what of the old one has still to be
+/// taken back. The upgrade is made once that is converted.
+#[dialog_common::test]
+async fn an_upgrade_waits_for_what_came_late() {
+    let tonk = test_state().await;
+    let env = &tonk.operator;
+    let space = Branch::space(&tonk, &library("first", &[])).await;
+    let session = space.session().await;
+    let branch = session.handle();
+    bring_late(&tonk, branch).await;
+    let upstream = tonk.reactor.repository(space.key()).branch("upstream");
+    let upstream = upstream.acquire(env).await.unwrap();
+    let wired = branch.set_upstream(upstream.handle()).perform(env).await;
+    wired.unwrap();
+    let person = tonk.reactor.profile().did();
+    let replica = tonk_schema::Replica::new(person, branch.of().clone());
+    let pause = || {
+        Raw(Fact {
+            the: "xyz.tonk.sync/enabled".parse().unwrap(),
+            of: replica.this().clone(),
+            is: Value::Boolean(false),
+        })
+    };
+    let paused = branch.transaction().assert(pause()).commit();
+    let paused = paused.perform(env).await.unwrap().publish();
+    paused.perform(env).await.unwrap();
+    branch.refresh(env).await.unwrap();
+
+    let before = branch.revision();
+    assert!(!space.upgrade(&library("second", &[])).await);
+    assert!(session.state.keeps_late());
+    assert_eq!(branch.revision(), before);
+    assert_eq!(space.installs().await, 1);
+
+    let resumed = branch.transaction().retract(pause()).commit();
+    let resumed = resumed.perform(env).await.unwrap().publish();
+    resumed.perform(env).await.unwrap();
+    branch.refresh(env).await.unwrap();
+    session.state.look_again();
+    assert!(space.upgrade(&library("second", &[])).await);
+    assert!(!session.state.keeps_late());
+    assert_eq!(space.installs().await, 1);
 }

@@ -455,7 +455,7 @@ impl Worker {
                 // queued again.
                 self.with_root(root, |entry| entry.push_since = None);
                 if let Ok(session) = site.branch().await {
-                    let _ = sync::refresh_unless_writing(site, session.handle()).await;
+                    let _ = sync::refresh_unless_writing(site, &session).await;
                 }
                 match push_after(site).await {
                     (_, None) => None,
@@ -562,7 +562,7 @@ pub async fn push_now(site: &TonkSite) -> Result<sync::SyncOutcome, SyncError> {
         })
         .unwrap_or(false);
     if let Ok(session) = site.branch().await {
-        let _ = sync::refresh_shared(site, session.handle()).await;
+        let _ = sync::refresh_shared(site, &session).await;
     }
     let pushed = sync::push(site).await;
     worker.with_entry(site, |entry| {

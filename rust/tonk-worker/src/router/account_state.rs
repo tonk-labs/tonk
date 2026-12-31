@@ -4673,6 +4673,103 @@ pub(crate) mod tests {
         assert_eq!(service.address.stored().await.unwrap(), stored);
     }
 
+    /// Two devices of an account that an earlier release left move it once: the
+    /// one that comes second takes what the first sent. So what a person takes
+    /// back on the first after that is gone on both (dialog-db#2657).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[dialog_common::test]
+    async fn it_moves_an_account_once_for_two_devices() {
+        use dialog_query::{Output as _, Query, Term};
+        use tonk_schema::{ProfileName, prelude::DidExt as _};
+
+        let (first, service, root, remote) = ready_account_state(None).await;
+        let name = ProfileName::new(first.profile.did().this(), "there".to_string());
+        let account = |tonk: &TonkState| {
+            let tonk = tonk.clone();
+            async move {
+                let profile = tonk.reactor.profile_repository();
+                let branch = profile.branch(&tonk.active_branch);
+                branch.acquire(&tonk.operator).await.expect("it opens")
+            }
+        };
+        ensure_account_state_swept(&first).await.1.expect("sent");
+        let second = device_on(&root, &remote, None).await;
+        ensure_account_state_swept(&second).await.1.expect("joined");
+        ensure_account_state_swept(&first).await.1.expect("level");
+        // The first writes last: it signs the head again below.
+        let profile = first.reactor.profile_repository();
+        let write = profile.branch(&first.active_branch).transaction();
+        let write = write.assert(name.clone()).commit().perform(&first.operator);
+        write.await.expect("the first device writes to the account");
+        // Without what says that it is of this release: with that it would be
+        // laid out anew alone, and nothing sent.
+        let (here, there) = (account(&first).await, account(&second).await);
+        let disowned = tonk_migration::helpers::disown(here.handle(), &first.operator);
+        disowned.await.expect("nothing says which release wrote it");
+        push_account_main(&first).await.expect("sent");
+        let pull = there.handle().pull(dialog_repository::Download::Everything);
+        pull.perform(&second.operator).await.expect("pulled");
+        let disowned = tonk_migration::helpers::disown(there.handle(), &second.operator);
+        disowned.await.expect("nor on the second");
+        let head = here.handle().revision().expect("a head");
+        assert_eq!(there.handle().revision().as_ref(), Some(&head));
+
+        // As an earlier release left it, on the server and on both.
+        let upstream = open_upstream(&first, here.handle()).await;
+        let mut head = upstream
+            .fetch()
+            .perform(&first.operator)
+            .await
+            .unwrap()
+            .expect("the account has a head");
+        head.format = dialog_capability::identity::Fields::at_level(0);
+        head.signature = dialog_effects::authority::Attest::new(head.payload())
+            .perform(&first.operator)
+            .await
+            .unwrap();
+        let connection = upstream.repository().connection(&first.operator);
+        let publish = upstream.upstream().publish(head.clone());
+        publish.perform(&connection).await.unwrap();
+        for (tonk, session) in [(&first, &here), (&second, &there)] {
+            let reset = session.handle().reset(head.clone());
+            reset.perform(&tonk.operator).await.unwrap();
+            let earlier = session.handle().needs_migration(&tonk.operator).await;
+            assert!(earlier.unwrap(), "an earlier release wrote it");
+        }
+
+        let opens = async |tonk: &TonkState| {
+            let branch = tonk.reactor.profile_repository();
+            let branch = branch.branch(&tonk.active_branch);
+            crate::router::query::migrate_while_opening(tonk, branch).await
+        };
+        for session in [&here, &there] {
+            crate::router::library::convert(session.handle());
+        }
+        opens(&first).await.expect("the first moves it");
+        let moved = here.handle().revision();
+        assert_ne!(moved.as_ref(), Some(&head));
+        let sent = upstream.fetch().perform(&first.operator).await.unwrap();
+        assert_eq!(sent, moved, "the server has the move as the device has it");
+        let write = profile.branch(&first.active_branch).transaction();
+        let write = write.retract(name).commit().perform(&first.operator);
+        write.await.expect("the first device takes it back");
+        push_account_main(&first).await.expect("sent");
+
+        opens(&second).await.expect("the second takes it");
+        assert_eq!(there.handle().revision(), here.handle().revision());
+        for (tonk, session) in [(&first, &here), (&second, &there)] {
+            let every = Query::<ProfileName> {
+                this: Term::var("this"),
+                name: Term::var("name"),
+            };
+            let query = session.handle().query();
+            let names = query.select(every).perform(&tonk.operator);
+            let names = names.try_vec().await.unwrap();
+            assert!(names.iter().all(|name| name.name.0 != "there"), "{names:?}");
+        }
+        service.stop().await.unwrap();
+    }
+
     /// A push does not replace a head this version cannot read.
     #[cfg(not(target_arch = "wasm32"))]
     #[dialog_common::test]

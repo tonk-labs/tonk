@@ -4861,6 +4861,14 @@ pub(super) async fn install_seed(
     // The move takes it back, so it goes first.
     let content = tonk.reactor.repository(key).branch(CONTENT_BRANCH);
     super::query::convert_late_on(tonk, content).await;
+    if session.state.keeps_late() {
+        // It waits for the server, or for its person. Laid over what is there,
+        // the new library would stand beside that one, whose conversion then
+        // takes it for the space's own. The next mount tries again.
+        // One who may only read could send neither: both come from a writer.
+        log!("seed upgrade: '{key}' waits until what came late to it is converted");
+        return Ok(false);
+    }
     let install = install_claims_for(tonk, &source, &library).await?;
     let subject = space_entity(key)?;
 
@@ -9327,7 +9335,7 @@ mod rename_outcome_tests {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod library_tests;
+pub(super) mod library_tests;
 
 #[cfg(test)]
 pub(crate) mod profile_library_tests {

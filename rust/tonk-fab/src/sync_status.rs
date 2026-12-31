@@ -325,7 +325,7 @@ fn modifier_class(status: &str) -> &'static str {
         "sync:idle" => "sync--synced",
         "sync:pending" => "sync--syncing",
         "sync:local" => "sync--local",
-        "sync:paused" => "sync--paused",
+        "sync:paused" | "sync:paused-late" => "sync--paused",
         "sync:revoked" => "sync--revoked",
         "sync:conflict" => "sync--conflict",
         "sync:unavailable" => "sync--unavailable",
@@ -381,7 +381,7 @@ fn set_if_changed(element: &web_sys::Element, attribute: &str, value: &str) {
 fn disc_state(status: &str) -> &'static str {
     match status {
         "sync:idle" | "sync:pending" => "synced",
-        "sync:paused" => "paused",
+        "sync:paused" | "sync:paused-late" => "paused",
         _ => "offline",
     }
 }

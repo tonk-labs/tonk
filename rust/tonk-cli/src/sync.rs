@@ -9,6 +9,7 @@
 //! worker uses.
 
 use dialog_capability::AuthorizeError;
+use dialog_reactor::BranchSession;
 use dialog_repository::{
     Branch, FetchError, PullError, PushError, Revision, TreeReference, Upstream,
 };
@@ -238,6 +239,18 @@ pub async fn push(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
         .await
         .map_err(|e| SyncError::Io(format!("acquire branch: {e}")))?;
     let branch = session.handle();
+    // One before may have failed, and nothing has come since.
+    if session.state.keeps_late() {
+        session.state.look_again();
+    }
+    // Where the upstream doesn't take it the push below says why.
+    let space = site.reactor.repository(crate::site::REPO_NAME);
+    let space = space.branch(branch.name());
+    match space.convert_late(&site.operator).await {
+        // Paused, it waits, though this push was asked for by name.
+        Ok(_) | Err(dialog_reactor::ReactorError::Paused) => {}
+        Err(e) => return Err(SyncError::Io(format!("look for what came late: {e}"))),
+    }
     let before = branch.revision();
     let upstream_after = run_remote(
         "push active branch",
@@ -261,35 +274,46 @@ pub async fn push(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
 /// refresh puts the head it read before that write back into the handle:
 /// queries, which read the handle as it is, then miss the write until
 /// something refreshes it again. Under the turn no local writer publishes.
-pub async fn refresh_shared(site: &TonkSite, branch: &Branch) -> Result<(), SyncError> {
+pub async fn refresh_shared(site: &TonkSite, session: &BranchSession) -> Result<(), SyncError> {
     let _turn = site
         .active_turn()
         .await
         .map_err(|e| SyncError::Io(format!("{e:#}")))?;
-    refresh(site, branch).await
+    refresh(site, session).await
 }
 
 /// [`refresh_shared`] for background sync, which must not wait on a
 /// writer: while one holds the branch's turn the refresh is skipped. The
 /// writer refreshes the handle itself and publishes through it, and a
 /// pull prepared over the head it had loses the swap and runs again.
-pub async fn refresh_unless_writing(site: &TonkSite, branch: &Branch) -> Result<(), SyncError> {
+pub async fn refresh_unless_writing(
+    site: &TonkSite,
+    session: &BranchSession,
+) -> Result<(), SyncError> {
     let name = crate::branches::active_name(site)
         .await
         .map_err(|e| SyncError::Io(format!("{e:#}")))?;
     let turn = crate::queue::try_take(&site.root, &name)
         .map_err(|e| SyncError::Io(format!("failed to check branch '{name}' for a writer: {e}")))?;
     match turn {
-        Some(_turn) => refresh(site, branch).await,
+        Some(_turn) => refresh(site, session).await,
         None => Ok(()),
     }
 }
 
-async fn refresh(site: &TonkSite, branch: &Branch) -> Result<(), SyncError> {
+async fn refresh(site: &TonkSite, session: &BranchSession) -> Result<(), SyncError> {
+    let branch = session.handle();
+    let before = branch.revision();
     branch
         .refresh(&site.operator)
         .await
-        .map_err(|e| SyncError::Io(format!("refresh branch: {e}")))
+        .map_err(|e| SyncError::Io(format!("refresh branch: {e}")))?;
+    // Another process moved it, with a pull perhaps, which brought what this
+    // one has not looked at.
+    if branch.revision() != before {
+        session.state.look_again();
+    }
+    Ok(())
 }
 
 /// Pull from the site's upstream into the active branch.
@@ -310,7 +334,7 @@ pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
     let mut attempt = 0;
     let (before, merged) = loop {
         attempt += 1;
-        refresh_unless_writing(site, branch).await?;
+        refresh_unless_writing(site, &session).await?;
         let before = branch.revision();
         let prepared = run_remote(
             "pull active branch",
@@ -334,6 +358,9 @@ pub async fn pull(site: &TonkSite) -> Result<SyncOutcome, SyncError> {
             Err(error) => return Err(map_pull_error(error)),
         }
     };
+    if merged.is_some() {
+        session.state.look_again();
+    }
     let after = branch.revision();
     Ok(SyncOutcome {
         before,

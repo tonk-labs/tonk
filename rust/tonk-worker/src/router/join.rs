@@ -1121,6 +1121,12 @@ async fn perform_join(
     tonk.reactor.run_scheduled_polls(&tonk.operator).await;
 
     save_authority(tonk, &prepared.subject, prepared.chain.clone()).await?;
+    // What came late and was refused before may be sent now.
+    let content = tonk.reactor.repository(prepared.subject.repo_key());
+    let content = content.branch(DEFAULT_BRANCH).acquire(&tonk.operator).await;
+    if let Ok(session) = content {
+        session.state.look_again();
+    }
     if can_write {
         retain_claim_authority(tonk, &prepared.key, &prepared.chain).await;
     }

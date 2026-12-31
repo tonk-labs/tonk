@@ -181,3 +181,34 @@ async fn a_guest_who_may_only_read_is_refused_once() {
     assert!(!unsent(&guest, &key).await, "nothing is left to send");
     service.stop().await.unwrap();
 }
+
+/// Data of 0.5 that came late to a guest who may only read is converted by the
+/// guest once it is let in to write, though nothing new came.
+#[dialog_common::test]
+async fn a_guest_let_in_to_write_converts_what_came_late() {
+    let (tonk, service, _root, remote) = ready_account_state(None).await;
+    let state: AppState = Arc::new(crate::StateLock::new(tonk));
+    let key = create_space_inner(&state, "Garden", None).await.unwrap();
+    enable_sync_inner(&state, &key, &remote).await.unwrap();
+    super::sync_repository(&state, &key).await.unwrap();
+    let to_read = link_to(&state, &key, "read").await;
+    let to_write = link_to(&state, &key, "write").await;
+    let host = state.read().await.clone();
+    let theirs = main_of(&state, &key).await;
+    super::repository::library_tests::bring_late(&host, &theirs.branch).await;
+    super::sync_repository(&state, &key).await.unwrap();
+
+    let guest = super::command::tests::native::test_state().await;
+    let tonk = guest.read().await.clone();
+    let joined = super::join::join_invite(&tonk, &to_read).await;
+    joined.expect("it joins to read");
+    super::query::convert_late(&tonk).await;
+    let main = main_of(&guest, &key).await;
+    assert!(main.keeps_late(), "its own is refused");
+
+    let joined = super::join::join_invite(&tonk, &to_write).await;
+    joined.expect("it joins to write");
+    super::query::convert_late(&tonk).await;
+    assert!(!main_of(&guest, &key).await.keeps_late());
+    service.stop().await.unwrap();
+}

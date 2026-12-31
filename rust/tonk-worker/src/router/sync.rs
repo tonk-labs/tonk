@@ -122,7 +122,13 @@ pub async fn publish_sync_status_attr(
 /// replica skips). Called by the pause-sync command handler after it commits
 /// the durable preference.
 pub async fn publish_paused_status(tonk: &crate::worker::TonkState, repo: &str, branch: &str) {
-    publish_sync_status_attr(tonk, repo, branch, tonk_schema::Replica::paused_status()).await;
+    let space = tonk.reactor.repository(repo);
+    let session = space.branch(branch).acquire(&tonk.operator).await;
+    let status = match session.is_ok_and(|session| session.state.keeps_late()) {
+        true => tonk_schema::Replica::paused_late_status(),
+        false => tonk_schema::Replica::paused_status(),
+    };
+    publish_sync_status_attr(tonk, repo, branch, status).await;
 }
 
 /// Stamp the self-identity overlay (`state:self`) on a space branch so
