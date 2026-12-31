@@ -272,6 +272,9 @@ pub enum Note {
         /// What the changed command is called.
         command: String,
     },
+    /// The name it would have in 0.6. Another definition has it, which 0.5
+    /// told from this one: `pet-name` beside `petName`.
+    Name(String),
 }
 
 /// Why something has no text. It stays stored as it is.
@@ -321,6 +324,7 @@ impl fmt::Display for Note {
             Note::Style(None) => write!(f, "the style written in it"),
             Note::Style(Some(name)) => write!(f, "the style {name}"),
             Note::Font(name) => write!(f, "the font {name}"),
+            Note::Name(name) => write!(f, "the name {name}, which another has"),
             Note::Attribute { element, name } => write!(f, "{name} of {element}"),
             Note::Earlier { rule, command } => {
                 write!(f, "an answer to {command} as it is now, by the rule {rule}")
@@ -405,6 +409,16 @@ pub fn convert(space: &Space) -> Vec<Outcome> {
     let space = &space;
     let mut out = concept::outcomes(space, &names, &naming);
     out.extend(view::outcomes(space, &names));
+    for outcome in &mut out {
+        let of = match &outcome.of {
+            Origin::Concept(of) | Origin::Command(of) => (of.clone(), None),
+            Origin::View(of, facet) => (of.clone(), Some(facet.clone())),
+            _ => continue,
+        };
+        if let (Ok(converted), Some(name)) = (&mut outcome.result, names.beside.get(&of)) {
+            converted.notes.push(Note::Name(format!(":{name}")));
+        }
+    }
     out.extend(cell::outcomes(space, &names));
     out.extend(route::outcomes(space, &names));
     let fields: BTreeSet<&String> = space

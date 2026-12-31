@@ -25,8 +25,9 @@ use dialog_varsig::Principal as _;
 use futures_util::{FutureExt as _, TryStreamExt as _};
 use tempfile::TempDir;
 use tonk_migration::{
-    Changed, Entry, Install, Kept, Library, MigrationError, Note, Origin, Report, Standing, beside,
-    changed, is_document, migrate, migrate_and_push, needed, standing, yielding,
+    Changed, Entry, Install, Kept, Library, MigrationError, Note, Origin, Outcome, Report,
+    Standing, beside, changed, convert, is_document, migrate, migrate_and_push, moved, needed,
+    space, standing, yielding,
 };
 
 const GARDEN: &[u8] = include_bytes!("stores/garden.json.zst");
@@ -1174,6 +1175,129 @@ async fn it_names_a_definition_by_what_is_stored_alone() -> Result<()> {
     Ok(())
 }
 
+/// What the converter calls each definition of the packed spaces, and tonk's own
+/// library, is what `stores/names.txt` says.
+///
+/// Once 0.6.0 is released, no line of that file may change or go. A device that
+/// moves later, with a later converter, would give a definition another name
+/// than the devices that moved before, and the space would hold it twice. Lines
+/// may only be added: for a space packed since, or for what is new in the
+/// library.
+#[tokio::test]
+async fn it_calls_everything_what_it_always_did() -> Result<()> {
+    let mut made = BTreeSet::new();
+    let spaces = [GARDEN, RANKED, EARLIER, OWN, LATE, UNSENT, UPLOAD, CHANGED];
+    for packed in spaces {
+        let garden = Garden::of(packed).await?;
+        let main = garden.branch("main").await?;
+        let space = space(&main, &garden.session).await;
+        let space = space.map_err(anyhow::Error::from_boxed)?;
+        for (address, name) in moved(&space) {
+            made.insert(format!("{address} {name}"));
+        }
+        for Outcome { of, result } in convert(&space) {
+            let Ok(converted) = result else { continue };
+            for (at, _) in converted.text.match_indices(" :the ") {
+                let name = converted.text[at + 6..].split([' ', ')']).next();
+                let name = name.context("a name")?;
+                made.insert(format!("{of}: {name}"));
+            }
+        }
+    }
+    // The name and the type of a relation, the name in 0.6 of a concept of
+    // 0.5's, and the names that a space's own may not have.
+    let library: serde_json::Value = serde_json::from_str(include_str!("../src/library.json"))?;
+    let object = |part: &str| library[part].as_object().context("a part of the library");
+    for (relation, said) in object("relations")? {
+        made.insert(format!("library relation {relation} {}", said[1]));
+    }
+    for (name, said) in object("concepts")? {
+        made.insert(format!("library concept {name} {}", said["full"]));
+    }
+    for full in object("taken")?.values() {
+        made.insert(format!("library has {full}"));
+    }
+    let held = include_str!("stores/names.txt").lines();
+    let held: BTreeSet<String> = held.map(ToString::to_string).collect();
+    let changed: Vec<_> = held.difference(&made).collect();
+    assert!(
+        changed.is_empty(),
+        "these have another name now, which must not be: {changed:#?}"
+    );
+    let new: Vec<_> = made.difference(&held).collect();
+    assert!(new.is_empty(), "add these to stores/names.txt: {new:#?}");
+    Ok(())
+}
+
+/// Two definitions whose names come to one in 0.6, where one device moves
+/// before the other's reaches it: each has the same name on both in the end,
+/// whichever moved first, and each is read by it.
+#[tokio::test]
+async fn it_tells_apart_two_names_that_meet_later() -> Result<()> {
+    let own = |of: &'static str, name: &'static str, field: &'static str| {
+        [
+            ("db.meta/concept", of, entity(of)),
+            ("db.concept.with/name", of, entity(field)),
+            ("db.name/referent", name, entity(of)),
+        ]
+    };
+    const OTHER: &str = "the:7mXyzPLantOther111111111111111111111111111111";
+    let text = |text: &str| Value::String(text.into());
+    // One domain, so that nothing but the name tells them apart.
+    let mut rows = field(STRAY, "xyz.late/plant");
+    rows.extend(field(OTHER, "xyz.late/pot"));
+    rows.extend(own("space:one", "id:petName", STRAY));
+    rows.push(("xyz.late/plant", "plant:1", text("Fern")));
+    rows.push(("xyz.late/pot", "pot:1", text("Clay")));
+    let late = own("space:two", "id:pet-name", OTHER);
+
+    let mut ended: Vec<BTreeSet<String>> = Vec::new();
+    for (first, both) in [(true, false), (false, false), (true, true), (false, true)] {
+        let garden = Garden::open().await?;
+        let [has, lacks] = [garden.device("has").await?, garden.device("lacks").await?];
+        for device in [&has, &lacks] {
+            brings_from(&garden, "shared", device, &rows).await?;
+        }
+        brings_from(&garden, "own", &has, &late).await?;
+        let (one, two) = match first {
+            true => (&has, &lacks),
+            false => (&lacks, &has),
+        };
+        garden.migrate(one, LIBRARY).await?.context("a report")?;
+        if both {
+            garden.migrate(two, LIBRARY).await?.context("a report")?;
+        }
+        for _ in 0..2 {
+            garden.pull(two, one).await?;
+            garden.migrate(two, LIBRARY).await?;
+            garden.pull(one, two).await?;
+            garden.migrate(one, LIBRARY).await?;
+        }
+        for device in [one, two] {
+            let became = garden.facts(device, "xyz.tonk.migration/became").await?;
+            let became = became.into_iter().filter(|name| name.starts_with("space:"));
+            let became: BTreeSet<String> = became.collect();
+            assert_eq!(became.len(), 2, "{first} {both} {became:?}");
+            assert!(!needed(device, &garden.session).await?, "{first} {both}");
+            let mut read = Vec::new();
+            for name in &became {
+                let (_, name) = name.split_once("\"").context("a name")?;
+                let name = name.trim_end_matches("\")");
+                let name = name.trim_start_matches("xyz.");
+                read.extend(
+                    garden
+                        .says(device, &format!("(select (?this :{name} ?is))"))
+                        .await?,
+                );
+            }
+            assert_eq!(read.len(), 2, "{first} {both} {read:?}");
+            ended.push(became);
+        }
+    }
+    assert!(ended.iter().all(|names| *names == ended[0]), "{ended:#?}");
+    Ok(())
+}
+
 /// A device still on 0.5 brings a fact after the space was converted. The
 /// conversion runs again, and puts back nothing a person took away since.
 #[tokio::test]
@@ -2228,6 +2352,18 @@ async fn it_keeps_the_path_a_person_gave_a_route_of_tonk() -> Result<()> {
         is: Value::String("/my-own".into()),
         ..was.clone()
     };
+    // Of two that stand it is the later that counts, and this one was made after
+    // all that tonk had written.
+    for at in 0..12 {
+        let note = Said(Fact {
+            the: "xyz.late/note".parse()?,
+            of: "late:note".parse()?,
+            is: Value::String(format!("{at}")),
+        });
+        let batch = far.transaction().assert(note).commit().perform(session);
+        batch.await?.publish().perform(session).await?;
+        far.refresh(session).await?;
+    }
     let transaction = far.transaction().retract(Said(was.clone()));
     let transaction = transaction.assert(Said(own));
     let batch = transaction.commit().perform(session).await?;

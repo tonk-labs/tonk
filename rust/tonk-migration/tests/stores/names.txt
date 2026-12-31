@@ -1,0 +1,1692 @@
+concept:137HZGvYJvYfUD1zTAPWEnyGcJfsqHPxWcVkvj7xgwmR :xyz.changed/full
+concept:1jgDZv6y8MVKFkgUCc3v3oXUQXT118PHp1G24anrGZV :xyz.pets/pet
+concept:1z8wgiax4vRjAsds3pMywQwqKDDC9ERa9bRUuLUZCe5 :xyz.changed/cmd-f
+concept:21Lsn9VBGCUpiJncyfmFRo8nZZFCs9dQzGDxsWr2piRi :xyz.tonk/space
+concept:232Rd4UsPWecr9Sh8oTrrF7RR2zq4cw6X8ZJXRQHUfBR :xyz.tonk.repo.earlier/repository
+concept:232Rd4UsPWecr9Sh8oTrrF7RR2zq4cw6X8ZJXRQHUfBR :xyz.tonk/repository
+concept:292YdBENSYMkY7Aywgy5ZzBHXe8wXw2rQCMCHcf7v8Pq :xyz.album.wrap.card/wrap
+concept:2GLJYiCPdDZbTctqh7SfAzGgaB5JxpGycc66R4p3pgSb :xyz.tonk.member/account
+concept:2NdUjL2p3ieVCqcJ9SoNDMZUXZ3nYMeEjZEv8Bqjke8y :xyz.changed.cmd-a/concept-7m12x65p
+concept:2aruBu8ushqWdQ7KFvgfQzYbvTjxiaVLFodB8CmumqXb :app.ranked/size
+concept:2bVDyzsGaPzJxYo8PHcvUnMmm4vS2NYS7wwbZx28nMsR :xyz.tonk/intent
+concept:2eEuSsBT4eNvc7zDL3tGTAUteioiwwLAziwyfRM62ERt :xyz.tonk.repo.earlier/repository
+concept:2f1E5UMzxvjDWpYGMMLVHpLedjL247DJcp8tYLEgdZbz :xyz.tonk.member/expel
+concept:2txj91V54SGrnJSekiXCtv4UEpNRP4MyP4HZTn6RmZoy :xyz.changed.cmd-b/concept-gca3nkyb
+concept:2zJPsgQCdS8dsY81ZvSjXgReqoNQoHmzeYKRqeAuL8h2 :xyz.late/plant
+concept:39Vh3cYTGkapYFpeXA9sEuY9K28CK3L2TfXGnLU69z5C :app.ranked/thing
+concept:3B7HjoWktt8sxfxmbJ5SpvKDZR6iMEJ98iXnJuQtYY2H :xyz.late/pot
+concept:3Fz7RhkcYzdcZe7bUjsBt4wfcHAd3TFPSXjHXLKwHkqF :xyz.pets/fancy
+concept:3MCWiCzznDSanQ63SEshtC7qgLepd1njo17P3FKXeCjg :xyz.changed/cmd-d
+concept:3MFP2Fz2BrU2CQoRNqH7KoCN3jA7mqaFFymCNBbPfbXo :app.ranked/thing
+concept:3a1kr9gVFitCiybYNfoSAin5NjRhR9zFAficNDSN9B3r :app.ranked/champion
+concept:3a7sqdmHDmQtY2BoCbqo9SKj5syJ4vVMbzmNbkL28F2y :xyz.tonk.space/enable-sync
+concept:3bkfADPefvhyjVebYxRZcfzaWzMAJVmMCMZMghf4VqZf :xyz.late/tall
+concept:3bsBzGNEoj7PZUnygV192MMaa1HtfsFNr4EMpUJ5qYrf :xyz.pets/about
+concept:3qvwVsfYs9t8oXwkDRRndY2vFEkWEV5P2kNxzGexNvcD :xyz.changed/high
+concept:3tTqm9Vnap7nEHfLX6uAFbvSdtmNcUre8kQXN7fh3NKg :xyz.tonk.seed/install
+concept:3z6zvbtDTs44KBhdwJ1W6SZcMMrHW9NgvaaMGEZLq6qQ :dialog.command/failed
+concept:43F68yof2Qiu2XdPqryXz6gVYdkeWP1PP6ZH4XXBKnbN :xyz.tonk.agent-handoff.earlier/handoff
+concept:43uFJXmW8kLprZqC2LKaL5JyMN4PYujmywizBUukrqoi :app.ranked/cheered
+concept:4FPF5q2jvyo9GbC3FLKynrhjbBDGoH6pD8CnaAhbH2x4 :xyz.changed/press
+concept:4GKFedNmXkopzrrovkECbYVtkiDNjppjFZC5jeH6dxt6 :xyz.pets.pet/feeling
+concept:4MxGPgLnN5XwncxXfcEz17J7QFBczWBr5gF2HpC24nEh :xyz.tonk.intent/answer
+concept:4ViCkUonHEnjiXmp1CFZ3fs974hY1gMv8h9wC285oVkq :app.ranked/offer
+concept:4beiNhCV6h37TfHuAatYHmQzSBCA7PANZ9vEcaEgvEKu :xyz.changed.cmd-g/concept-5chgamq7
+concept:4c64E75ob4pa9WnfjQfwRZpHLn8E5TAzzM6GENTKWhuL :xyz.changed/tag
+concept:4h63eTHL6XwZj1gYpqD23A9udDmRBh7mu7s3hfKuYc1P :xyz.changed.cmd-f/concept-4h63ethl
+concept:4mQQvKo4CrDjxwHibBspnpUkDnaWVovq4VNw2jCHA93f :xyz.changed/cmd-b
+concept:5B3Ebxd3zMQ68hNk2CzuReTyTqWt7UkHWiF6AEAZtLLZ :xyz.pets/pet
+concept:5LUPnLNtdHQyg5wFaXLd4yznQN9vB3f85VNRYaqqtsSZ :xyz.tonk/element
+concept:5N2GwJiJfvuAEkPVNo3LuPtowCqzh9CbphUEyQJ1sjuz :xyz.tonk/blob
+concept:5N8zwwBrE11J3zcaL3iJtt5Ug7AeCbiWyHhYLtE7VBvM :xyz.tonk/agents
+concept:5QwSh4nhSfQm3P5qFpaYeAebMrVkGK5Usf2pkabYx7Ub :xyz.late/pot
+concept:5RiEnrxfspTiynW9MRFnuXk95EhWwViPdTwSAhTCwNDy :xyz.changed/made
+concept:5Yh9jgU1B59VMdhJRSxyKMAuUcZ8xVdeMXZCUivJvzTC :xyz.tonk/site
+concept:5cHGaMq7ehragUo8j3iB4gbpShJxnfb4YXLeithtTyA5 :xyz.changed.cmd-g/concept-5chgamq7
+concept:5dJCG8DGashYrruHqmCqbf2K7qYXKRhe4X3gKNHRAPBV :xyz.tonk/repository
+concept:5iQqXTJxCvx7JvQhu6j4Y2xAXCH4ajML87rZm2tBjex3 :xyz.changed/cmd-e
+concept:5uJiuecka8ZYDzMpo9QypuuoJUC5M7xb9S5qwim6cyNY :xyz.tonk/intent
+concept:5vxXLgbQzbqjFF4eZuTHzYdqMyrJgTeVQZVi6RhPXhVh :xyz.tonk/sync
+concept:5xq6RzgGTPbMtyXH714kmUKGyqewVAWvkYvpdaRZc87 :xyz.tonk/agent-space
+concept:5zgjd7iLfgn88G5f883WSVrRa7TdAABDqAriceKfjVD5 :app.ranked/box
+concept:61s8oHJskhjHxtcdpAeAsJtLvmQy3VE9tgWq6z6Ta2Vf :xyz.tonk.db/branch
+concept:649c61yNJvaoZSZJbC1KakLU1Ane9w7szEkWHcKkPsTH :xyz.late/tall
+concept:6JwsV7L7ag3WgaAbHZ3ZuYpy92TtPoxzgNHPLbC2aPfE :xyz.changed/gauge
+concept:6NUFFjdAfZsmpbzeyPkE4SJVHSM3JLxjDCVkqbD5iJAW :xyz.pets/fancy
+concept:6Ttdq9VQ2ewVfAbCaXQMZcpH4dHUyh1Qh44tLM2dmjzh :xyz.tonk.library/install
+concept:6YejF4dZa2c8YN8JXy2NXRdFGsYmHARJV7kGQMhzBmCT :dialog.command/unhandled
+concept:6eTyppdCbsAi2EBKr3gcnfRjdvPkVGxbQUmAECBAFGEp :xyz.tonk.library/component
+concept:6ksqR6uUiRHQK3aZcrYnGpTimtqLzFs2ZVid8CXQ4JLa :xyz.tonk/identity
+concept:6sPiXmAqB7STSr9AH5LxK9X6QkW9JHmcjZf5GHacuM3M :xyz.changed.press/concept-6spixmaq
+concept:6wxNRN4sYMaiyCuNXkCqLM9B9NeckRQvUqBF2BugJhGw :xyz.tonk/authorization
+concept:6ysLwE9xTaae9PsFK5k1YzzTxHgyqYwJa1bpw2Z2Fipa :xyz.changed/box
+concept:6zy6NirjMCVg77J45feS4RTdQjXecsh73BVC7dqfBkcw :xyz.changed.cmd-e/concept-fwggfntf
+concept:72DUHUKQgDUu1jigd1obz3KVFV8e2cVcy3WRCbmubJkP :xyz.changed.out/concept-72duhukq
+concept:74JkdLPQao3A3LpvVUQmnE2vXREk2jnDg5P8cCo4Mw5D :app.ranked/box
+concept:7C44UgR7mGbSv2bFybXJafAhGpjzXDCYNBXdqBqJ5bsf :app.ranked/task
+concept:7M12x65PD8N4gFytA8otcoTyf3VuzmJYgjwYwKdtY76g :xyz.changed.cmd-a/concept-7m12x65p
+concept:7RYa9ZzskhBD7UEVJ89HDCBE1vVQGFQ7ce5b6Q1u3Mun :xyz.changed/press
+concept:7XcnYvn3ZdWJvMSamMcucry324itpNhL93NcR8X1dJ4Z :xyz.tonk.seed/available
+concept:7a1jCb3dqZ4RzAZcpb5bsrYxAozYUHMrdPmSjnUhzdrW :xyz.changed/cmd-c
+concept:7eu6YMha4CSrgjgJjWWb4ShGmvtDREqXS3nKybrnrT7Z :xyz.album.wrap.card/wrap
+concept:7jtePRDnGZmguvYXjynJGbMttv7jZHjzfAmzWFuT6Rb3 :xyz.changed.tag/concept-fkc41zqa
+concept:7scqAqQHtbsH26RhwL6e3GovZquPUc65KQ5ADckuLN8r :xyz.changed.part/concept-9xfbwwb7
+concept:83A9rR7uhPS6FQs1BmcX9QN6vsqJVStoi72huRFn5qmt :xyz.tonk.workspace/shell
+concept:8CWdDzXzZZdJPEK5z3o62u6ecE8YBNzJhrpDk8RZDV6q :xyz.tonk.seed/name
+concept:8EFCjZScLG6bxHCT9k91jQ4Yepa9UUXb4wFPEDE4PzR1 :xyz.tonk.invocation/unhandled
+concept:8M1ovjJazvWGkHEXcMJ4hVsbcdgHXoz16RPDmZgFAX21 :xyz.pets/shortcut
+concept:8N76fFYypwvHYPTNjdwcvtv38cJ7b4sXnnKaq8BcrT5T :xyz.pets/feeder
+concept:8XvHjvtgnNtwMgtxXJE4fABaGaoqNbCLABwux5gSK3cX :xyz.tonk/load
+concept:8aaGsTzCqLBVNoCVfQUCGgqEfXknAYvCQTSEwYnmPiWp :xyz.tonk/agent-connection
+concept:8bZLNeQvA9UKp9yj6GTLqrM91mFsPHPD7dhRzo4DN2v8 :xyz.tonk/replica
+concept:8cR3X42M3L7S1LoZKTwovVYxqNQa8CX4WVy5fPpJWTC9 :xyz.tonk.db/session
+concept:8f5nJchnocajkC1GYxxQzbEuFUcJpvq3YoBQPTn9gX4r :app.ranked.task/task-state
+concept:8gWiLtfGXyPq5HRQYvprFDa4wYDLWdpZ2QZ64jG5gmgW :xyz.changed.cmd-d/concept-8gwiltfg
+concept:8jgCjyQYz8trm3oiZGtff6Bxk5REoUyxdYgfMBZgsEte :xyz.tonk/inspector
+concept:8nc7akMqpNy6Aii2dxVxG71dNRWZTEJwCLks9QauFN6z :app.ranked/finish
+concept:8s5A8UhJsk6F4BRoHSa4BnfLiT48PGNhEHZAE1G8GDwK :xyz.tonk.invocation/failed
+concept:8sYZDqJBcVmsRe3atFaUv7SrVCN8gDBtCvg2gQXU6CMj :app.ranked/champion
+concept:8vFsDA3ryfMzfqpzjeD617KRZ9nPDjJPkGcbZU8tJjHu :xyz.pets/shortcut
+concept:96s9p6tF5o8wbhvrCNzc5yUjwE7jDTLsuJrSWnQCa69X :xyz.tonk.seed/installed
+concept:9DhPh143YVvZRpAJPx46cNBEdY1CMAZ8cAoGqNxmSVXx :xyz.tonk.member/expel
+concept:9EoGNeei2uYjWxd738YdhdssQFsvA2QqC1p8epUzLNfw :xyz.tonk/table
+concept:9NmeLBAUBhKtsEDPPFpP3TksU5cfDimiiPZgPwhQhpsR :xyz.late.plant/concept-9nmelbau
+concept:9R7hGEC4ErqeLwbK8CbEP625Z4UzJN2cqq9wUzDmQDbd :xyz.changed.cmd-d/concept-8gwiltfg
+concept:9TijF6q4Vx7Fi922SHHefyEpNaS9SjUT74c4y53QkHXx :xyz.tonk.intent/reading
+concept:9XFBWwB7j8qSxYmMbtwqjuE9a6QESMqXdPfgcM2c9NEf :xyz.changed.part/concept-9xfbwwb7
+concept:9bF19yMSu1Gb1Pc6JcUP4jU3GEAWKCFvZzJ2QZ95nhK4 :xyz.changed.out/concept-72duhukq
+concept:9bTbEYWuCeNUovwMjZTn6teo7tKUeQDn7XSdivXzmP7k :xyz.changed/tag
+concept:9ktkbETgpdeHuKXJ7cVCFQ2wdXG6afmXc1MdDnMxZUTS :xyz.tonk.agent-handoff.earlier/handoff
+concept:9ktkbETgpdeHuKXJ7cVCFQ2wdXG6afmXc1MdDnMxZUTS :xyz.tonk/agent-handoff-state
+concept:9q67KTa1WFRnB9q8BdNuiH6YAQatcST4W89yQ3Td2gxW :app.ranked.task/task-state
+concept:9wmM6B9vNP5qNa7xZkEmEgoXu9KbvUBh6D3jPFLzxifF :app.ranked.lamp/switch
+concept:A6rZ77sXTNV8X62rpHPSwMEp27CqY4sqp6pkgrHCkXLA :xyz.changed/high
+concept:AKjM29o4vRhjVjSiGqmbzSQNzZ9x4dPp8Z4sBvJMkJp7 :xyz.changed/cmd-h
+concept:ASB2tN7kLA9nL2mzEmPf4r9e2Z3c9wHoaTit3qwR4imh :xyz.tonk.state/reported
+concept:Abf8yWyxJAXbZS7xwhhm5siALSw2moSUtSxhLFtvSYPy :xyz.tonk.intent/answer
+concept:AksCxb64D1Ucy3nyVbd8UnY3cbpdkBskvJFvLANoE1ro :xyz.changed/src
+concept:AomF2eK2F7Lcp186T5UW11FspVw5nmVg2N2KdkMZniUk :xyz.tonk.seed/route
+concept:At68MYjpX487KLeYsGnpiiFEMDXrcPUaD1i1acLzPDQY :xyz.late.plant/concept-9nmelbau
+concept:At8dPA6pLaP4rLpuSWp2xaNnJZLh9eddArZJm48RQRgF :xyz.tonk.adhoc/route
+concept:B1xPwVYCJmvrHUis5J3sqg7CEp1CMBJ8z3aeWTG41UCM :xyz.pets/feeder
+concept:B3M4SHMYhA1N5JNRFHZ32BuxXEsX1UbijMtM8tZewhFN :xyz.changed/full
+concept:BDSavrp6oCZAnKi37M3UcPmKUSrdpuDtTaMCPsan64tq :xyz.tonk.intent/expression
+concept:BMQq7Bf15nQzWRBh1a9h37oDsWtoXLkWSAiWdxgA47pN :xyz.tonk/component
+concept:BUvnG2HwjAh6CRhtyC1KkrYTbFomoKRnR1dF6dfW7WF :app.ranked/cheer
+concept:BY9vMCzTQ4sMstHunfMa5H2vP8aCECduUh17NtDvNh2R :xyz.changed/cmd-a
+concept:BiZ8sE4mjHLT47c3cJfCwfxYc2gk2uxCKEotWWB91zDD :xyz.tonk.directory/route
+concept:C5bZAajKrc8TkvFNp7aie3NuqGAMRrKxs8GviSeXA3hV :xyz.tonk.member/account
+concept:C9JYm9Hd1mgv5ncHmJAMt9kP7utRwbeJodevYPu7v4Wd :app.ranked/lamp
+concept:CL2ty9nvh32oMGRHix6TopMWxeoH8DWdKNd5whpanmwo :xyz.tonk.intent/action
+concept:CN49hpmgATsXhgXU1Zx9Cm9jkAmb3PgJGvkH4AjZPqyX :xyz.album.show.card/show
+concept:CSF7t35uLaQCQ9zBq3M1mUsesdghxKPZywxEdjPJsFCH :xyz.pets/bowl
+concept:CdwFDJwhZ5qnASVgHXEQ9FXBdnyK3B5hJSdPVR1jEGqX :app.ranked/offer
+concept:Ch53gemu7v9KEfdLYc2y2qzBNttbu7xJZZ1weDjfj3iX :xyz.tonk/route
+concept:CoYMPqVZfzsjrwKCpbCUEGB6m1rPwhotxXDk2mT1ZUiN :xyz.tonk.intent/action
+concept:CsPvr4PzQQdQvrYSyKmzdwZKgckJepeRdskM35SqaRiU :xyz.changed/cmd-d
+concept:CsmbugTj7rE2jSSVJRVd8Tc2q1VHYoF8HTwd2wSF7Zr8 :xyz.tonk/credential
+concept:CxQHdQAtQUrcuxWBL6ss7jbG6MvBBvpRBdijRT87ZJRY :xyz.tonk.notebook/block
+concept:D8ey8dVMDcUgNfCjvVgsVrSpzRhgAHsGdzkie4ghb7Kn :xyz.pets/feed
+concept:DC7L2nBL1926DGuU678XL8Z7WcEw6VZfhA3NsLh7acrR :xyz.tonk.seed/route
+concept:DGefbN7ZETyUjEMc7UVzJWd3qXSuUztHXfpYkdS2wKr3 :xyz.tonk.site.notes/page
+concept:DSUATi79A4jR96XB5KQchzTpmxwvxJUfCTqrJswK2XHM :xyz.tonk/agent-provider
+concept:DXdTZ5EXxL1pH1zVEsi7qJM6MMupYdCivJadFMJ1wa6f :xyz.changed/cmd-g
+concept:DiQkmHSDQBoo6ADdtDYFdPEytihXUuTumb6E8yUXX3V7 :xyz.album.show.card/show
+concept:Dx74vT9Rwx3eTqgA2W1eEZLJkzz1cG1zRVoa7MVdZ5f3 :xyz.tonk/state
+concept:DybrZso3aBy7nFxjELnrMDt8dT81rBcW3na8FZKyfPmE :xyz.tonk/blank
+concept:E4myXDQU2ZUeWApkHKwmVJABNRWbQGRRY5WRvLUvuKa2 :xyz.tonk/invitation
+concept:E6iey8m3JVT9gBjxpnFE2f3Ch52CTychFGrzAMqxauBk :app.ranked/finish
+concept:EGpSbTTp8hqTbG4EaRPt4MBKUZvJRg8vzFahGD37Qrh4 :app.ranked/cheer
+concept:ELXYinsgre6RiPPDxE14Ev5dp7j4uVo834fEiBAhTdQ9 :app.ranked/lamp
+concept:EMUdFtG6Ys2GJ7vqBP2jMVYhiP3qmY7jUokSkV65r44P :xyz.changed/src
+concept:ERJQjjEh7fvrxSBCTodrWAM1fu4QxRV7bPLUEgqd7Edx :xyz.pets/feed
+concept:ERjm4wS6ZxmvM4C6GhZnSnuZgryVjv2fc9GmUqV1WBJb :xyz.album/card
+concept:Eai1TLXMvsF5qUt81cK4QdYXNLY5GdqainnW7BDh9XKg :xyz.tonk/portal
+concept:Ebaknsru4CVi7oJSHKTC8NP3YswxZ3BPvTRdCbr9KW2 :xyz.tonk.intent/reading
+concept:EjthSMrtfUtfCJj2gzEwU4DWrMKJu3ogCwx8JfAzJU7e :xyz.changed.cmd-f/concept-4h63ethl
+concept:EoNYWkSVQMMu1awgRXcCwkXy8L8SGGL1EeaVLSudcitX :xyz.tonk.earlier/invite
+concept:EoNYWkSVQMMu1awgRXcCwkXy8L8SGGL1EeaVLSudcitX :xyz.tonk/agent-invite
+concept:Ep1oe59Wpr56Y985SALoNHDYCGJE7TCXrEDr4VJCvgKd :xyz.tonk/rename-repository
+concept:Er5j1jTxaykN7QcecDeeWCZVTd45Y7StRWj1LSvAQE1F :dialog.command/answered
+concept:EstcqgrkFYyAnJmn7ZvqzXppqjHpyF7pAVfAw2bAXXPR :xyz.changed/cmd-b
+concept:FC6cfG8VpAffjj9EMgMUiqbEuUgsswH64vMF1gjCSP1i :xyz.tonk.space/route
+concept:FDL4r8x7qga5Www7L33TThW2btTXXRAeG7FuBn7uPUXE :xyz.tonk.invocation/output
+concept:FGTdVtkaSbk3VELAVRik2hyruAwkTWm6RQLDpstQWwNg :xyz.tonk.invocation/state
+concept:FKC41zQa3Z3NTxL5AaDXnpavPRkjTmp2qD8NCVBRKjFd :xyz.changed.tag/concept-fkc41zqa
+concept:FLH8kdVVeBNGYAcy4EPuPUCe5NnMtAY2rWKzojS9GDG9 :xyz.changed/part
+concept:FLLQrLJVYeaAL1kv6D1n2xoD3FwyemAhMVb2vc61Y9VK :app.ranked/task
+concept:FNULsYEYnJcgvT6FjsjLHF93bASVamUCUxa7uCLdHtxk :dialog.command/progress
+concept:FPwUQC6HK7ZQLUFBmaUXZLm2yu2BVrt3J12wpejLNqAk :xyz.changed/out
+concept:FQ3MKr9XamvnCjocvS3gVzzHHnjEpuM45Hk1KVLuLmPY :xyz.changed/cmd-e
+concept:FeLoe8XWWstmWzQddBkNnLm8uS5dzQbS3D6AmJLwZakN :app.ranked/size
+concept:Fed5g4boMisVVTo3GQtBqzo6QTYCMTKAtBM6p1Xxy614 :xyz.changed/box
+concept:Ffk58x11ng6u9L8nD9EjPZpSQ1rTQFuQWU5wFmG5mrx6 :xyz.album/card
+concept:FmLjSEeNooW1hFytLa2N5G4VVZP9nUtNsPARPGRix1U :xyz.changed/cmd-c
+concept:FsJZd2mgmrJhGXzNTm6s3N1pU2cu6HnBN8stqj1VkP6i :app.ranked.lamp/switch
+concept:FwggfNtF5iYBPuVQi8z3hS6Ai8CchyDF5rMWyqaxJYkp :xyz.changed.cmd-e/concept-fwggfntf
+concept:FwzgqR2sNJdxnW44WPVbFdCM399W9mohzQs3FFFXQnbN :xyz.tonk.artifact/route
+concept:G1F4siToPXYc9C49UZcvsZjArCtWv4BVh5JX5GgHUB87 :xyz.changed/gauge
+concept:G1ZkekTUzTsNDhX3jQZZdCxftuBUzViaebwmoYqzFdru :xyz.tonk/asset
+concept:GCA3NKyBGGtS1uFuK5eu7vCaEni5ZoDa2cwYB1qk4dzF :xyz.changed.cmd-b/concept-gca3nkyb
+concept:GGzBxmG7Zq2J7cABY6H3ysVmgjTcHGW82qAZyd9Yo1NX :xyz.tonk.invocation/answered
+concept:GUZF9hTsi68RR7D4REUEuSALPw3eRwr8S9cmGsNt7kGc :xyz.tonk.seed/install
+concept:GWYiSk1KQxE4qEqoMcRT5hybNehV1fhFFeGs831TjTw1 :xyz.pets/about
+concept:GWkBJ3vauHLZyib9dkhNUyEHtSxuXyrSVqKu7MLF3Xfq :xyz.pets.pet/feeling
+concept:GeyZkxYgpnFiQ39avZPYx1bP4cGFHuKg5wNjRPzAmgCy :xyz.tonk.intent/expression
+concept:GhvQM8LyznFmQ9qCC1pUBfJWCbrJGK72gndRfGSDnPzb :app.ranked/cheered
+concept:GjpUDin8YCqz9y232f4ZuF9aAERy243eRqM45TD35fbR :xyz.tonk/component
+concept:GnZaKagNemMysiyQ4MUdihqKiRQDj2QCFLMk8p3XVhRb :xyz.changed.gauge/concept-qsmte7dk
+concept:Gy9auRAmDQXoEXx7o9Vvo98faktRh9wuwUMHg9WBb9jQ :xyz.tonk/portal
+concept:H1tBkoMhKWZHRTUP9Mfx4hW9jThjfXfPxnwKEqSjoy9P :xyz.tonk/intent-suggest
+concept:H7L1cdfsHqD2PxpH6Yt2d7MMRBK3EuGbcR9KhzqejEqm :xyz.tonk.seed/name
+concept:H9ZHHKzSWEiyfctd9iFddF4CG5fAP1x8QSnYHeXYT1ZW :xyz.tonk/notebook
+concept:HCvmD6BmM7NjESyDiExvtThvT5EMMJGNpvYHFBDT96Hk :xyz.tonk.profile/rename
+concept:HDej3vtoYTscSKLkALR89pWJvSDHHSTDzKu6Nh54M22a :xyz.tonk/rename-repository
+concept:HWFCiUJWdY2wt5fpUaeJ6RqX6TxDwLmWYiTqrQQWrdTV :xyz.pets/bowl
+concept:HbewKewd5Ah4auVLVht4bvAgaTdtxZZE3WBUy4pCJGsR :xyz.tonk.profile/rename
+concept:HgLmofYJNGY8eeBdjwVn3vEZqWFoBctfJwJWTciQA7J5 :xyz.tonk.library/component
+concept:HnXAssEaZqzvS8PLoZrWTUSxbyPRQvh7xwoGZfzzVwp3 :xyz.changed/cmd-h
+concept:HouTFErYTmSbcmdRxTacZCvyrHEQZeibfKqduYwuygB :xyz.changed/cmd-f
+concept:HpdkhiwbdqNPMbCgQETiVsVhjECLAf6NXM2j5SYyAFKQ :xyz.tonk.notebook/block
+concept:JAiRnHvghBJpHJqxAjsbyCjZyUbXgSRWBEg2f8SBwUt7 :xyz.tonk/inspector
+concept:RK5QYjEnfCAjNbZdtH9P82uX94BZEfbFLCG78Gva4CF :xyz.tonk/member
+concept:Stfj7BCjXRJ3KmVk6ZB7DnMkPjdu1AfVp8YJDmHjw2L :xyz.tonk.earlier/invite
+concept:Uw6FEG6p7yJBifYC2zM5HiKToan8V3TjqfVjXYmE76A :xyz.tonk.space/enable-sync
+concept:branch :xyz.tonk.db/branch
+concept:jMwEAWWAWWjx4iHb7xTjMLGagyt4jbaBzoAKhH85rhB :xyz.changed/made
+concept:kBZKi5EVeUhzyf6wL88FiTFYMFQxbHnt3fYThYJ1tmL :xyz.late/plant
+concept:qsMte7dKwiajxzSPYa53a17XiQxiqEQrqZQaF2N1z4Y :xyz.changed.gauge/concept-qsmte7dk
+concept:session :xyz.tonk.db/session
+id:notes/page :xyz.tonk.site.notes/page
+library concept adhoc/route "xyz.tonk.adhoc/route"
+library concept agent-connection "xyz.tonk/agent-connection"
+library concept agent/session "xyz.tonk.agent/session"
+library concept artifact/route "xyz.tonk.artifact/route"
+library concept asset "xyz.tonk/asset"
+library concept authorization "xyz.tonk/authorization"
+library concept blank "xyz.tonk/blank"
+library concept blob "xyz.tonk/blob"
+library concept block/chain "xyz.tonk.notebook.block/next"
+library concept block/edit "xyz.tonk.block/edit"
+library concept block/insert "xyz.tonk.notebook/insert"
+library concept block/inserted-position "xyz.tonk.notebook.block/inserted-at"
+library concept block/move "xyz.tonk.block/move"
+library concept block/place "xyz.tonk.block/place"
+library concept block/position "xyz.tonk.notebook.block/at"
+library concept block/remove "xyz.tonk.block/remove"
+library concept block/stray-entry "xyz.tonk.notebook.block/stray-at"
+library concept code-editor/language "xyz.tonk.code-editor/language"
+library concept code-editor/language/word "xyz.tonk.code-editor.language/word"
+library concept command/answered "dialog.command/answered"
+library concept command/failed "dialog.command/failed"
+library concept command/invoked "xyz.tonk.command/invoked"
+library concept command/progress "dialog.command/progress"
+library concept command/unhandled "dialog.command/unhandled"
+library concept component "xyz.tonk/component"
+library concept credential "xyz.tonk/credential"
+library concept db/branch "xyz.tonk.db/branch"
+library concept db/session "xyz.tonk.db/session"
+library concept directory/route "xyz.tonk.directory/route"
+library concept element "xyz.tonk/element"
+library concept inspector "xyz.tonk/inspector"
+library concept intent "xyz.tonk/intent"
+library concept intent/action "xyz.tonk.intent/action"
+library concept intent/answer "xyz.tonk.intent/answer"
+library concept intent/expression "xyz.tonk.intent/expression"
+library concept intent/interpret "xyz.tonk/intent-interpret"
+library concept intent/reading "xyz.tonk.intent/reading"
+library concept intent/suggest "xyz.tonk/intent-suggest"
+library concept invitation "xyz.tonk/invitation"
+library concept invitation/listed "xyz.tonk.invitation/listed"
+library concept invitation/minted "xyz.tonk.invitation/minted"
+library concept invocation "xyz.tonk/invocation"
+library concept invocation/answered "xyz.tonk.invocation/answered"
+library concept invocation/failed "xyz.tonk.invocation/failed"
+library concept invocation/output "xyz.tonk.invocation/output"
+library concept invocation/state "xyz.tonk.invocation/state"
+library concept invocation/unhandled "xyz.tonk.invocation/unhandled"
+library concept issue "io.gozala.issue/item"
+library concept library/component "xyz.tonk.library/component"
+library concept library/install "xyz.tonk.library/install"
+library concept member "xyz.tonk/member"
+library concept member/account "xyz.tonk.member/account"
+library concept member/expel "xyz.tonk.member/expel"
+library concept notebook "xyz.tonk/notebook"
+library concept notebook/block "xyz.tonk.notebook/block"
+library concept notebook/blocks "xyz.tonk.notebook"
+library concept notebook/index-route "xyz.tonk.notebook/index-route"
+library concept notebook/named "xyz.tonk.notebook/title"
+library concept notebook/retitle "xyz.tonk.notebook/retitle"
+library concept notebook/retitled "xyz.tonk.invocation/output"
+library concept notebook/route "xyz.tonk.notebook/route"
+library concept portal "xyz.tonk/portal"
+library concept profile/rename "xyz.tonk.profile/rename"
+library concept prose "xyz.tonk/prose"
+library concept prose/edit "xyz.tonk.prose/edit"
+library concept route "xyz.tonk/route"
+library concept seed/available "xyz.tonk.seed/available"
+library concept seed/install "xyz.tonk.seed/install"
+library concept seed/installed "xyz.tonk.seed/installed"
+library concept seed/name "xyz.tonk.seed/name"
+library concept seed/route "xyz.tonk.seed/route"
+library concept share/blocked "xyz.tonk.share/blocked"
+library concept site "xyz.tonk/site"
+library concept site/select "xyz.tonk/site-select"
+library concept space "xyz.tonk/space"
+library concept space/enable-sync "xyz.tonk.space/enable-sync"
+library concept space/route "xyz.tonk.space/route"
+library concept state "xyz.tonk/state"
+library concept state/reported "xyz.tonk.state/reported"
+library concept table "xyz.tonk/table"
+library concept table/cell "xyz.tonk.table/cell"
+library concept table/cell-content "xyz.tonk.table.cell/content"
+library concept table/cell-style "xyz.tonk.table.cell/style"
+library concept table/clear-cell "xyz.tonk.table/clear-cell"
+library concept table/column "xyz.tonk.table/column"
+library concept table/column-width "xyz.tonk.table.column/width"
+library concept table/create-cell "xyz.tonk.table/create-cell"
+library concept table/create-column "xyz.tonk.table/create-column"
+library concept table/create-row "xyz.tonk.table/create-row"
+library concept table/create-sheet "xyz.tonk.table/create-sheet"
+library concept table/edit-cell "xyz.tonk.table/edit-cell"
+library concept table/rename-sheet "xyz.tonk.table/rename-sheet"
+library concept table/resize-column "xyz.tonk.table/resize-column"
+library concept table/resize-row "xyz.tonk.table/resize-row"
+library concept table/row "xyz.tonk.table/row"
+library concept table/row-height "xyz.tonk.table.row/height"
+library concept table/sheet "xyz.tonk.table/sheet"
+library concept table/sheet-name "xyz.tonk.table.sheet/name"
+library concept tasks/console "xyz.tonk.tasks/console"
+library concept tonk/agent-handoff-state "xyz.tonk/agent-handoff-state"
+library concept tonk/agent-invite "xyz.tonk/agent-invite"
+library concept tonk/agent-provider "xyz.tonk/agent-provider"
+library concept tonk/agent-space "xyz.tonk/agent-space"
+library concept tonk/agents "xyz.tonk/agents"
+library concept tonk/identity "xyz.tonk/identity"
+library concept tonk/invite "xyz.tonk/invite"
+library concept tonk/load "xyz.tonk/load"
+library concept tonk/rename-repository "xyz.tonk/rename-repository"
+library concept tonk/replica "xyz.tonk/replica"
+library concept tonk/repository "xyz.tonk/repository"
+library concept tonk/space "xyz.tonk/space"
+library concept tonk/sync "xyz.tonk/sync"
+library concept tree-inspector/buffer "xyz.tonk.tree-inspector.buffer/span"
+library concept tree-inspector/close "xyz.tonk.tree-inspector/close"
+library concept tree-inspector/console "xyz.tonk.tree-inspector/console"
+library concept tree-inspector/exploration "xyz.tonk.tree-inspector.exploration/started"
+library concept tree-inspector/explore "xyz.tonk.tree-inspector/explore"
+library concept tree-inspector/fetch "dialog.node.fetch/node"
+library concept tree-inspector/fetched "dialog.node.fetched/node"
+library concept tree-inspector/held "xyz.tonk.tree-inspector.node/held"
+library concept tree-inspector/open "xyz.tonk.tree-inspector/open"
+library concept tree-inspector/opened "xyz.tonk.tree-inspector.exploration/open"
+library concept tree-inspector/probe "dialog.node.probe/node"
+library concept tree-inspector/probed "dialog.node.probed/node"
+library concept tree-inspector/rank "xyz.tonk.tree-inspector.entry/rank"
+library concept tree-inspector/spill "xyz.tonk.tree-inspector.spill/value"
+library concept version-control/comment "xyz.tonk.version-control/comment"
+library concept version-control/comment-on "xyz.tonk.version-control/comment-on"
+library concept version-control/console "xyz.tonk.version-control/console"
+library concept version-control/head "xyz.tonk.version-control/head"
+library concept version-control/parent "dialog.revision/parent"
+library concept version-control/revision "xyz.tonk.version-control/revision"
+library concept version-control/session "dialog.session/profile"
+library concept version-control/uncomment "xyz.tonk.version-control/uncomment"
+library concept workspace/shell "xyz.tonk.workspace/shell"
+library has "db.name/referent"
+library has "dialog.branch/edition"
+library has "dialog.branch/name"
+library has "dialog.branch/replica"
+library has "dialog.branch/revision"
+library has "dialog.branch/tree"
+library has "dialog.command/answered"
+library has "dialog.command/failed"
+library has "dialog.command/progress"
+library has "dialog.command/unhandled"
+library has "dialog.node.fetch/node"
+library has "dialog.node.fetched/local"
+library has "dialog.node.fetched/node"
+library has "dialog.node.probe/node"
+library has "dialog.node.probed/local"
+library has "dialog.node.probed/node"
+library has "dialog.replica/peer"
+library has "dialog.replica/subject"
+library has "dialog.revision/authority"
+library has "dialog.revision/edition"
+library has "dialog.revision/issuer"
+library has "dialog.revision/parent"
+library has "dialog.session/branch"
+library has "dialog.session/operator"
+library has "dialog.session/profile"
+library has "dialog.ucan/audience"
+library has "dialog.ucan/command"
+library has "dialog.ucan/expiration"
+library has "dialog.ucan/issuer"
+library has "dialog.ucan/subject"
+library has "io.gozala.issue/blocks"
+library has "io.gozala.issue/description"
+library has "io.gozala.issue/item"
+library has "io.gozala.issue/priority"
+library has "io.gozala.issue/status"
+library has "io.gozala.issue/title"
+library has "io.gozala.issue/type"
+library has "io.gozala.prose/content"
+library has "tonk.dialog.asset/address"
+library has "tonk.dialog.asset/media-type"
+library has "tonk.dialog.asset/name"
+library has "tonk.dialog.branch/upstream"
+library has "tonk.dialog.intent.action/name"
+library has "tonk.dialog.intent.answer/ask"
+library has "tonk.dialog.intent.answer/readings"
+library has "tonk.dialog.intent.attribute/role"
+library has "tonk.dialog.intent.choice/command"
+library has "tonk.dialog.intent.choice/input"
+library has "tonk.dialog.intent.choice/time"
+library has "tonk.dialog.intent.expression/input"
+library has "tonk.dialog.intent.expression/selection"
+library has "tonk.dialog.intent.expression/site"
+library has "tonk.dialog.intent.expression/time"
+library has "tonk.dialog.intent.pick/command"
+library has "tonk.dialog.intent.pick/time"
+library has "tonk.dialog.intent.pick/value"
+library has "tonk.dialog.intent.reading/ask"
+library has "tonk.dialog.intent.reading/claim"
+library has "tonk.dialog.intent.reading/command"
+library has "tonk.dialog.intent.reading/completion"
+library has "tonk.dialog.intent.reading/display"
+library has "tonk.dialog.intent.reading/entities"
+library has "tonk.dialog.intent.reading/input"
+library has "tonk.dialog.intent.reading/listed"
+library has "tonk.dialog.intent.reading/nouns"
+library has "tonk.dialog.intent.reading/rank"
+library has "tonk.dialog.intent.reading/score"
+library has "tonk.dialog.intent.reading/text"
+library has "tonk.dialog.intent/command"
+library has "tonk.dialog.intent/expression"
+library has "tonk.dialog.peer/address"
+library has "tonk.dialog.replica/active-branch"
+library has "xyz.tonk.account.active.view/recovery-setup"
+library has "xyz.tonk.account.link.view/label"
+library has "xyz.tonk.account.linking.view/notice"
+library has "xyz.tonk.account.name.view/directory"
+library has "xyz.tonk.account.name.view/editable"
+library has "xyz.tonk.account.passkey.view/directory"
+library has "xyz.tonk.account.registered.view/deletion"
+library has "xyz.tonk.account.registered.view/email"
+library has "xyz.tonk.account.registered.view/link-email"
+library has "xyz.tonk.account.registered.view/settings"
+library has "xyz.tonk.account.status.view/notice"
+library has "xyz.tonk.account.view/label"
+library has "xyz.tonk.account/activated-at"
+library has "xyz.tonk.account/active"
+library has "xyz.tonk.account/add"
+library has "xyz.tonk.account/customer-email"
+library has "xyz.tonk.account/device-link"
+library has "xyz.tonk.account/display-name"
+library has "xyz.tonk.account/link"
+library has "xyz.tonk.account/linking"
+library has "xyz.tonk.account/onboarding"
+library has "xyz.tonk.account/onboarding-custodian"
+library has "xyz.tonk.account/onboarding-minted-at"
+library has "xyz.tonk.account/onboarding-retired-at"
+library has "xyz.tonk.account/passkey"
+library has "xyz.tonk.account/provider-address"
+library has "xyz.tonk.account/registered"
+library has "xyz.tonk.account/registered-at"
+library has "xyz.tonk.account/resend-activation"
+library has "xyz.tonk.account/sealed-inbox"
+library has "xyz.tonk.account/status"
+library has "xyz.tonk.account/status-case"
+library has "xyz.tonk.account/status-first"
+library has "xyz.tonk.account/suspended"
+library has "xyz.tonk.account/suspended-at"
+library has "xyz.tonk.account/suspension-reason"
+library has "xyz.tonk.adhoc.route.view/ui"
+library has "xyz.tonk.adhoc/route"
+library has "xyz.tonk.agent-connection.view/directory"
+library has "xyz.tonk.agent-connection.view/ui"
+library has "xyz.tonk.agent-connection/status"
+library has "xyz.tonk.agent-handoff-state.view/ui"
+library has "xyz.tonk.agent-handoff/account"
+library has "xyz.tonk.agent-handoff/link"
+library has "xyz.tonk.agent-handoff/mode"
+library has "xyz.tonk.agent-handoff/status"
+library has "xyz.tonk.agent-invite.view/ui"
+library has "xyz.tonk.agent-invite/account"
+library has "xyz.tonk.agent-invite/link"
+library has "xyz.tonk.agent-session/created-at"
+library has "xyz.tonk.agent-session/reason"
+library has "xyz.tonk.agent-session/title"
+library has "xyz.tonk.agent-space/provider"
+library has "xyz.tonk.agent.view/label"
+library has "xyz.tonk.agent/connect"
+library has "xyz.tonk.agent/name"
+library has "xyz.tonk.agent/session"
+library has "xyz.tonk.artifact.route.view/ui"
+library has "xyz.tonk.artifact/route"
+library has "xyz.tonk.asset.view/ui"
+library has "xyz.tonk.authorization/proof"
+library has "xyz.tonk.authorization/remote"
+library has "xyz.tonk.blank.view/ui"
+library has "xyz.tonk.blob.view/ui"
+library has "xyz.tonk.blob/content-type"
+library has "xyz.tonk.blob/name"
+library has "xyz.tonk.block/edit"
+library has "xyz.tonk.block/move"
+library has "xyz.tonk.block/place"
+library has "xyz.tonk.block/remove"
+library has "xyz.tonk.branch/name"
+library has "xyz.tonk.branch/replica"
+library has "xyz.tonk.ceremony.status.view/settings"
+library has "xyz.tonk.ceremony/ceremony"
+library has "xyz.tonk.ceremony/detail"
+library has "xyz.tonk.ceremony/state"
+library has "xyz.tonk.ceremony/status"
+library has "xyz.tonk.code-editor.language/name"
+library has "xyz.tonk.code-editor.language/source"
+library has "xyz.tonk.code-editor.language/word"
+library has "xyz.tonk.code-editor/language"
+library has "xyz.tonk.command.expel-member/member"
+library has "xyz.tonk.command.install-component/component"
+library has "xyz.tonk.command/answered"
+library has "xyz.tonk.command/concept"
+library has "xyz.tonk.command/failed"
+library has "xyz.tonk.command/invoked"
+library has "xyz.tonk.command/invoked-at"
+library has "xyz.tonk.command/progress"
+library has "xyz.tonk.command/unhandled"
+library has "xyz.tonk.component.view/directory"
+library has "xyz.tonk.component.view/ui"
+library has "xyz.tonk.component/module"
+library has "xyz.tonk.connection-invite-controls.view/ui"
+library has "xyz.tonk.credential/link"
+library has "xyz.tonk.credential/seed"
+library has "xyz.tonk.db/branch"
+library has "xyz.tonk.db/session"
+library has "xyz.tonk.device/created-at"
+library has "xyz.tonk.device/profile"
+library has "xyz.tonk.device/reason"
+library has "xyz.tonk.device/title"
+library has "xyz.tonk.devtools/inspect"
+library has "xyz.tonk.directory.route.view/ui"
+library has "xyz.tonk.directory/route"
+library has "xyz.tonk.element.attribute"
+library has "xyz.tonk.element.getter"
+library has "xyz.tonk.element.method"
+library has "xyz.tonk.element.setter"
+library has "xyz.tonk.element/description"
+library has "xyz.tonk.fab/dock"
+library has "xyz.tonk.hub.view/ui"
+library has "xyz.tonk.hub/opened"
+library has "xyz.tonk.hub/pinned"
+library has "xyz.tonk.identity/did"
+library has "xyz.tonk.identity/name"
+library has "xyz.tonk.inspector.route.view/ui"
+library has "xyz.tonk.inspector.view/directory"
+library has "xyz.tonk.inspector.view/ui"
+library has "xyz.tonk.inspector/route"
+library has "xyz.tonk.inspector/source"
+library has "xyz.tonk.intent/action"
+library has "xyz.tonk.intent/answer"
+library has "xyz.tonk.intent/choice"
+library has "xyz.tonk.intent/expression"
+library has "xyz.tonk.intent/pick"
+library has "xyz.tonk.intent/reading"
+library has "xyz.tonk.invitation-execution/listed-at"
+library has "xyz.tonk.invitation-execution/minted-at"
+library has "xyz.tonk.invitation.view/ui"
+library has "xyz.tonk.invitation/listed"
+library has "xyz.tonk.invitation/minted"
+library has "xyz.tonk.invite-agent/agent"
+library has "xyz.tonk.invite-agent/space"
+library has "xyz.tonk.invite-email/space"
+library has "xyz.tonk.invocation/answered"
+library has "xyz.tonk.invocation/failed"
+library has "xyz.tonk.invocation/invoked"
+library has "xyz.tonk.invocation/of"
+library has "xyz.tonk.invocation/output"
+library has "xyz.tonk.invocation/state"
+library has "xyz.tonk.invocation/unhandled"
+library has "xyz.tonk.join.failure.view/ui"
+library has "xyz.tonk.join.route.view/ui"
+library has "xyz.tonk.join.status.view/directory"
+library has "xyz.tonk.join/failure"
+library has "xyz.tonk.join/kind"
+library has "xyz.tonk.join/reason"
+library has "xyz.tonk.join/route"
+library has "xyz.tonk.join/status"
+library has "xyz.tonk.library.component.view/label"
+library has "xyz.tonk.library.component/name"
+library has "xyz.tonk.library/component"
+library has "xyz.tonk.library/install"
+library has "xyz.tonk.link/account"
+library has "xyz.tonk.member.account/name"
+library has "xyz.tonk.member.view/directory"
+library has "xyz.tonk.member.view/ui"
+library has "xyz.tonk.member/account"
+library has "xyz.tonk.member/expel"
+library has "xyz.tonk.membership/member"
+library has "xyz.tonk.membership/name"
+library has "xyz.tonk.membership/role"
+library has "xyz.tonk.meta/branch"
+library has "xyz.tonk.meta/replica"
+library has "xyz.tonk.model-choice/model"
+library has "xyz.tonk.model-choice/provider"
+library has "xyz.tonk.not-found.view/ui"
+library has "xyz.tonk.notebook"
+library has "xyz.tonk.notebook.block/at"
+library has "xyz.tonk.notebook.block/inserted-at"
+library has "xyz.tonk.notebook.block/next"
+library has "xyz.tonk.notebook.block/notebook"
+library has "xyz.tonk.notebook.block/source"
+library has "xyz.tonk.notebook.block/stray-at"
+library has "xyz.tonk.notebook.retitle/subject"
+library has "xyz.tonk.notebook.view/block-row"
+library has "xyz.tonk.notebook.view/directory"
+library has "xyz.tonk.notebook.view/index-item"
+library has "xyz.tonk.notebook.view/index-page"
+library has "xyz.tonk.notebook.view/order"
+library has "xyz.tonk.notebook.view/page"
+library has "xyz.tonk.notebook.view/ui"
+library has "xyz.tonk.notebook/block"
+library has "xyz.tonk.notebook/index-route"
+library has "xyz.tonk.notebook/insert"
+library has "xyz.tonk.notebook/retitle"
+library has "xyz.tonk.notebook/route"
+library has "xyz.tonk.notebook/title"
+library has "xyz.tonk.pause-sync/space"
+library has "xyz.tonk.portal.view/ui"
+library has "xyz.tonk.portal/content"
+library has "xyz.tonk.profile.row.view/active"
+library has "xyz.tonk.profile.row.view/directory"
+library has "xyz.tonk.profile.row.view/settings"
+library has "xyz.tonk.profile/display-name"
+library has "xyz.tonk.profile/name"
+library has "xyz.tonk.profile/rename"
+library has "xyz.tonk.profile/row"
+library has "xyz.tonk.prose.view/directory"
+library has "xyz.tonk.prose.view/ui"
+library has "xyz.tonk.prose/edit"
+library has "xyz.tonk.publish/space"
+library has "xyz.tonk.recovery.phrase.view/directory"
+library has "xyz.tonk.recovery.phrase/created-at"
+library has "xyz.tonk.recovery/created-at"
+library has "xyz.tonk.recovery/created-on"
+library has "xyz.tonk.recovery/credential-id"
+library has "xyz.tonk.recovery/display-name"
+library has "xyz.tonk.recovery/name"
+library has "xyz.tonk.recovery/passkey"
+library has "xyz.tonk.recovery/phrase"
+library has "xyz.tonk.rename-repository/space"
+library has "xyz.tonk.replica/check-failure"
+library has "xyz.tonk.replica/checked"
+library has "xyz.tonk.replica/checking"
+library has "xyz.tonk.replica/kind"
+library has "xyz.tonk.replica/name"
+library has "xyz.tonk.replica/profile"
+library has "xyz.tonk.replica/status"
+library has "xyz.tonk.replica/subject"
+library has "xyz.tonk.replica/sync-enabled"
+library has "xyz.tonk.repo/agents"
+library has "xyz.tonk.repo/description"
+library has "xyz.tonk.repo/kind"
+library has "xyz.tonk.repo/name"
+library has "xyz.tonk.repository.view/label"
+library has "xyz.tonk.repository.view/title"
+library has "xyz.tonk.repository.view/ui"
+library has "xyz.tonk.roster/active"
+library has "xyz.tonk.roster/label"
+library has "xyz.tonk.roster/name"
+library has "xyz.tonk.roster/provider"
+library has "xyz.tonk.route/concept"
+library has "xyz.tonk.route/path"
+library has "xyz.tonk.secret/kind"
+library has "xyz.tonk.secret/message"
+library has "xyz.tonk.secret/message-record"
+library has "xyz.tonk.secret/principal"
+library has "xyz.tonk.secret/seed"
+library has "xyz.tonk.secret/sender"
+library has "xyz.tonk.secret/to"
+library has "xyz.tonk.seed.route.view/ui"
+library has "xyz.tonk.seed/available"
+library has "xyz.tonk.seed/install"
+library has "xyz.tonk.seed/install-version"
+library has "xyz.tonk.seed/installed"
+library has "xyz.tonk.seed/name"
+library has "xyz.tonk.seed/prior"
+library has "xyz.tonk.seed/replaces"
+library has "xyz.tonk.seed/route"
+library has "xyz.tonk.seed/source"
+library has "xyz.tonk.seed/version"
+library has "xyz.tonk.share.blocked.view/ui"
+library has "xyz.tonk.share/blocked"
+library has "xyz.tonk.share/blocked-record"
+library has "xyz.tonk.share/detail"
+library has "xyz.tonk.share/time"
+library has "xyz.tonk.site.view/ui"
+library has "xyz.tonk.site/anchor"
+library has "xyz.tonk.site/branch"
+library has "xyz.tonk.site/branch-entity"
+library has "xyz.tonk.site/concept"
+library has "xyz.tonk.site/entity"
+library has "xyz.tonk.site/id"
+library has "xyz.tonk.site/model"
+library has "xyz.tonk.site/path"
+library has "xyz.tonk.site/profile-branch"
+library has "xyz.tonk.site/replica"
+library has "xyz.tonk.site/repo"
+library has "xyz.tonk.site/request"
+library has "xyz.tonk.site/request-record"
+library has "xyz.tonk.site/request-time"
+library has "xyz.tonk.site/rest"
+library has "xyz.tonk.site/route"
+library has "xyz.tonk.site/selection"
+library has "xyz.tonk.site/space"
+library has "xyz.tonk.site/space-branch"
+library has "xyz.tonk.site/space-branch-state"
+library has "xyz.tonk.site/space-repo"
+library has "xyz.tonk.site/url"
+library has "xyz.tonk.site/view"
+library has "xyz.tonk.space.chrome.view/ui"
+library has "xyz.tonk.space.missing-branch.view/ui"
+library has "xyz.tonk.space.owned.view/deletion"
+library has "xyz.tonk.space.route.view/ui"
+library has "xyz.tonk.space.view/directory"
+library has "xyz.tonk.space.view/downloading"
+library has "xyz.tonk.space.view/label"
+library has "xyz.tonk.space.view/name"
+library has "xyz.tonk.space.view/pinned"
+library has "xyz.tonk.space/chrome"
+library has "xyz.tonk.space/color"
+library has "xyz.tonk.space/connect"
+library has "xyz.tonk.space/create"
+library has "xyz.tonk.space/create-branch"
+library has "xyz.tonk.space/description"
+library has "xyz.tonk.space/enable-sync"
+library has "xyz.tonk.space/founded-at"
+library has "xyz.tonk.space/home-address"
+library has "xyz.tonk.space/icon"
+library has "xyz.tonk.space/invite-agent"
+library has "xyz.tonk.space/invite-email"
+library has "xyz.tonk.space/missing-branch"
+library has "xyz.tonk.space/name"
+library has "xyz.tonk.space/owned"
+library has "xyz.tonk.space/owner"
+library has "xyz.tonk.space/presence"
+library has "xyz.tonk.space/presence-case"
+library has "xyz.tonk.space/presence-first"
+library has "xyz.tonk.space/provided"
+library has "xyz.tonk.space/provider"
+library has "xyz.tonk.space/publish"
+library has "xyz.tonk.space/remove"
+library has "xyz.tonk.space/replica"
+library has "xyz.tonk.space/replica-status"
+library has "xyz.tonk.space/replicate"
+library has "xyz.tonk.space/replicating"
+library has "xyz.tonk.space/replicating-record"
+library has "xyz.tonk.space/route"
+library has "xyz.tonk.space/share-link"
+library has "xyz.tonk.space/subject"
+library has "xyz.tonk.space/sync"
+library has "xyz.tonk.space/sync-case"
+library has "xyz.tonk.space/sync-first"
+library has "xyz.tonk.space/synced"
+library has "xyz.tonk.space/unpublish"
+library has "xyz.tonk.space/view-members"
+library has "xyz.tonk.state.view/label"
+library has "xyz.tonk.state/reported"
+library has "xyz.tonk.state/status"
+library has "xyz.tonk.sync/enabled"
+library has "xyz.tonk.sync/status"
+library has "xyz.tonk.table.cell/at"
+library has "xyz.tonk.table.cell/content"
+library has "xyz.tonk.table.cell/sheet"
+library has "xyz.tonk.table.cell/style"
+library has "xyz.tonk.table.column/at"
+library has "xyz.tonk.table.column/sheet"
+library has "xyz.tonk.table.column/width"
+library has "xyz.tonk.table.row/at"
+library has "xyz.tonk.table.row/height"
+library has "xyz.tonk.table.row/sheet"
+library has "xyz.tonk.table.sheet/name"
+library has "xyz.tonk.table.sheet/order"
+library has "xyz.tonk.table.sheet/table"
+library has "xyz.tonk.table.view/cell-row"
+library has "xyz.tonk.table.view/column-row"
+library has "xyz.tonk.table.view/directory"
+library has "xyz.tonk.table.view/rowsize-row"
+library has "xyz.tonk.table.view/sheet-row"
+library has "xyz.tonk.table.view/ui"
+library has "xyz.tonk.table/cell"
+library has "xyz.tonk.table/clear-cell"
+library has "xyz.tonk.table/column"
+library has "xyz.tonk.table/create-cell"
+library has "xyz.tonk.table/create-column"
+library has "xyz.tonk.table/create-row"
+library has "xyz.tonk.table/create-sheet"
+library has "xyz.tonk.table/edit-cell"
+library has "xyz.tonk.table/name"
+library has "xyz.tonk.table/rename-sheet"
+library has "xyz.tonk.table/resize-column"
+library has "xyz.tonk.table/resize-row"
+library has "xyz.tonk.table/row"
+library has "xyz.tonk.table/sheet"
+library has "xyz.tonk.tasks.console.view/ui"
+library has "xyz.tonk.tasks/console"
+library has "xyz.tonk.transplant/origin"
+library has "xyz.tonk.transplant/revision"
+library has "xyz.tonk.transplant/tree"
+library has "xyz.tonk.tree-console/node"
+library has "xyz.tonk.tree-console/ui"
+library has "xyz.tonk.tree-inspector.blob/blob"
+library has "xyz.tonk.tree-inspector.blob/size"
+library has "xyz.tonk.tree-inspector.buffer/span"
+library has "xyz.tonk.tree-inspector.claim/cause"
+library has "xyz.tonk.tree-inspector.claim/collapsed"
+library has "xyz.tonk.tree-inspector.claim/retraction"
+library has "xyz.tonk.tree-inspector.claim/supersedes"
+library has "xyz.tonk.tree-inspector.entry/at"
+library has "xyz.tonk.tree-inspector.entry/key"
+library has "xyz.tonk.tree-inspector.entry/rank"
+library has "xyz.tonk.tree-inspector.entry/segment"
+library has "xyz.tonk.tree-inspector.entry/state"
+library has "xyz.tonk.tree-inspector.exploration/names"
+library has "xyz.tonk.tree-inspector.exploration/open"
+library has "xyz.tonk.tree-inspector.exploration/started"
+library has "xyz.tonk.tree-inspector.node/anchor-selector"
+library has "xyz.tonk.tree-inspector.node/count"
+library has "xyz.tonk.tree-inspector.node/entry-overhead"
+library has "xyz.tonk.tree-inspector.node/fanout-exponent"
+library has "xyz.tonk.tree-inspector.node/frame-ceiling-factor"
+library has "xyz.tonk.tree-inspector.node/held"
+library has "xyz.tonk.tree-inspector.node/inline-n"
+library has "xyz.tonk.tree-inspector.node/key-overhead"
+library has "xyz.tonk.tree-inspector.node/kind"
+library has "xyz.tonk.tree-inspector.node/link-overhead"
+library has "xyz.tonk.tree-inspector.node/max-segment"
+library has "xyz.tonk.tree-inspector.node/max-separator"
+library has "xyz.tonk.tree-inspector.node/novelty"
+library has "xyz.tonk.tree-inspector.node/scale"
+library has "xyz.tonk.tree-inspector.node/size"
+library has "xyz.tonk.tree-inspector.node/spill-prefix"
+library has "xyz.tonk.tree-inspector.node/version"
+library has "xyz.tonk.tree-inspector.part/at"
+library has "xyz.tonk.tree-inspector.part/kind"
+library has "xyz.tonk.tree-inspector.part/text"
+library has "xyz.tonk.tree-inspector.span/at"
+library has "xyz.tonk.tree-inspector.span/child"
+library has "xyz.tonk.tree-inspector.span/novelty"
+library has "xyz.tonk.tree-inspector.span/parent"
+library has "xyz.tonk.tree-inspector.span/rank"
+library has "xyz.tonk.tree-inspector.span/scale"
+library has "xyz.tonk.tree-inspector.span/separator"
+library has "xyz.tonk.tree-inspector.spill/value"
+library has "xyz.tonk.tree-inspector.value/bytes"
+library has "xyz.tonk.tree-inspector.value/size"
+library has "xyz.tonk.tree-inspector.version/edition"
+library has "xyz.tonk.tree-inspector.version/origin"
+library has "xyz.tonk.tree-inspector/close"
+library has "xyz.tonk.tree-inspector/console"
+library has "xyz.tonk.tree-inspector/explore"
+library has "xyz.tonk.tree-inspector/open"
+library has "xyz.tonk.tree-inspector/root"
+library has "xyz.tonk.tree-row/root"
+library has "xyz.tonk.ucan/delegation"
+library has "xyz.tonk.unpublish/space"
+library has "xyz.tonk.vc-console/ui"
+library has "xyz.tonk.vc-row/comment"
+library has "xyz.tonk.vc-row/head"
+library has "xyz.tonk.vc-row/member"
+library has "xyz.tonk.vc-row/revision"
+library has "xyz.tonk.vc-row/session"
+library has "xyz.tonk.version-control.comment/author"
+library has "xyz.tonk.version-control.comment/body"
+library has "xyz.tonk.version-control.comment/revision"
+library has "xyz.tonk.version-control.comment/time"
+library has "xyz.tonk.version-control/comment"
+library has "xyz.tonk.version-control/comment-on"
+library has "xyz.tonk.version-control/console"
+library has "xyz.tonk.version-control/head"
+library has "xyz.tonk.version-control/revision"
+library has "xyz.tonk.version-control/uncomment"
+library has "xyz.tonk.workspace.shell.view/ui"
+library has "xyz.tonk.workspace/shell"
+library has "xyz.tonk/add-passkey"
+library has "xyz.tonk/add-profile"
+library has "xyz.tonk/add-recovery-phrase"
+library has "xyz.tonk/agent"
+library has "xyz.tonk/agent-connection"
+library has "xyz.tonk/agent-handoff"
+library has "xyz.tonk/agent-handoff-state"
+library has "xyz.tonk/agent-invite"
+library has "xyz.tonk/agent-provider"
+library has "xyz.tonk/agent-space"
+library has "xyz.tonk/agents"
+library has "xyz.tonk/asset"
+library has "xyz.tonk/authorization"
+library has "xyz.tonk/authorize-device"
+library has "xyz.tonk/blank"
+library has "xyz.tonk/blob"
+library has "xyz.tonk/check-update"
+library has "xyz.tonk/component"
+library has "xyz.tonk/connection-invite-controls"
+library has "xyz.tonk/credential"
+library has "xyz.tonk/delete-account"
+library has "xyz.tonk/element"
+library has "xyz.tonk/finish-sign-in-via"
+library has "xyz.tonk/home"
+library has "xyz.tonk/hub"
+library has "xyz.tonk/identity"
+library has "xyz.tonk/inspector"
+library has "xyz.tonk/intent"
+library has "xyz.tonk/intent-interpret"
+library has "xyz.tonk/intent-suggest"
+library has "xyz.tonk/invitation"
+library has "xyz.tonk/invite"
+library has "xyz.tonk/invocation"
+library has "xyz.tonk/issue"
+library has "xyz.tonk/join"
+library has "xyz.tonk/load"
+library has "xyz.tonk/member"
+library has "xyz.tonk/model-choice"
+library has "xyz.tonk/new-agent-invite"
+library has "xyz.tonk/not-found"
+library has "xyz.tonk/notebook"
+library has "xyz.tonk/pause-sync"
+library has "xyz.tonk/portal"
+library has "xyz.tonk/prose"
+library has "xyz.tonk/rename-repository"
+library has "xyz.tonk/replica"
+library has "xyz.tonk/repository"
+library has "xyz.tonk/route"
+library has "xyz.tonk/sign-in-via"
+library has "xyz.tonk/sign-out"
+library has "xyz.tonk/site"
+library has "xyz.tonk/site-select"
+library has "xyz.tonk/space"
+library has "xyz.tonk/state"
+library has "xyz.tonk/switch-profile"
+library has "xyz.tonk/sync"
+library has "xyz.tonk/table"
+library has "xyz.tonk/transplant"
+library relation db.name/referent "entity"
+library relation dialog.branch/edition "natural"
+library relation dialog.branch/name "text"
+library relation dialog.branch/replica "entity"
+library relation dialog.branch/revision "entity"
+library relation dialog.branch/tree "entity"
+library relation dialog.command/answered "entity"
+library relation dialog.command/failed "text"
+library relation dialog.command/progress "entity"
+library relation dialog.command/unhandled "boolean"
+library relation dialog.node.fetch/node "entity"
+library relation dialog.node.fetched/local "boolean"
+library relation dialog.node.fetched/node "entity"
+library relation dialog.node.probe/node "entity"
+library relation dialog.node.probed/local "boolean"
+library relation dialog.node.probed/node "entity"
+library relation dialog.replica/peer "entity"
+library relation dialog.replica/subject "entity"
+library relation dialog.revision/authority "entity"
+library relation dialog.revision/edition "natural64"
+library relation dialog.revision/issuer "entity"
+library relation dialog.revision/parent "entity"
+library relation dialog.session/branch "entity"
+library relation dialog.session/operator "entity"
+library relation dialog.session/profile "entity"
+library relation io.gozala.issue/blocks "entity"
+library relation io.gozala.issue/description "text"
+library relation io.gozala.issue/priority "entity"
+library relation io.gozala.issue/status "entity"
+library relation io.gozala.issue/title "text"
+library relation io.gozala.issue/type "entity"
+library relation io.gozala.prose/content "text"
+library relation tonk.dialog.asset/address "text"
+library relation tonk.dialog.asset/media-type "text"
+library relation tonk.dialog.asset/name "text"
+library relation tonk.dialog.branch/upstream "entity"
+library relation tonk.dialog.intent.action/name "text"
+library relation tonk.dialog.intent.answer/ask "entity"
+library relation tonk.dialog.intent.answer/readings "natural"
+library relation tonk.dialog.intent.attribute/role "text"
+library relation tonk.dialog.intent.expression/input "text"
+library relation tonk.dialog.intent.expression/selection "text"
+library relation tonk.dialog.intent.expression/site "entity"
+library relation tonk.dialog.intent.expression/time "float"
+library relation tonk.dialog.intent.reading/ask "entity"
+library relation tonk.dialog.intent.reading/claim "text"
+library relation tonk.dialog.intent.reading/command "entity"
+library relation tonk.dialog.intent.reading/completion "text"
+library relation tonk.dialog.intent.reading/display "text"
+library relation tonk.dialog.intent.reading/entities "text"
+library relation tonk.dialog.intent.reading/input "text"
+library relation tonk.dialog.intent.reading/listed "boolean"
+library relation tonk.dialog.intent.reading/nouns "text"
+library relation tonk.dialog.intent.reading/rank "natural"
+library relation tonk.dialog.intent.reading/score "float"
+library relation tonk.dialog.intent.reading/text "text"
+library relation tonk.dialog.intent/command "entity"
+library relation tonk.dialog.intent/expression "entity"
+library relation tonk.dialog.peer/address "bytes"
+library relation tonk.dialog.replica/active-branch "entity"
+library relation xyz.tonk.account.view/label "{:html any}"
+library relation xyz.tonk.adhoc.route.view/ui "{:html any}"
+library relation xyz.tonk.adhoc/route "{:entity entity :model text :view text :repo text :branch text}"
+library relation xyz.tonk.agent-connection.view/directory "{:html any}"
+library relation xyz.tonk.agent-connection.view/ui "{:html any}"
+library relation xyz.tonk.agent-connection/status "text"
+library relation xyz.tonk.agent-handoff-state.view/ui "{:html any}"
+library relation xyz.tonk.agent-handoff/account "entity"
+library relation xyz.tonk.agent-handoff/link "text"
+library relation xyz.tonk.agent-handoff/mode "text"
+library relation xyz.tonk.agent-handoff/status "text"
+library relation xyz.tonk.agent-invite.view/ui "{:html any}"
+library relation xyz.tonk.agent-invite/account "entity"
+library relation xyz.tonk.agent-invite/link "text"
+library relation xyz.tonk.agent-session/created-at "natural"
+library relation xyz.tonk.agent-session/reason "entity"
+library relation xyz.tonk.agent-session/title "text"
+library relation xyz.tonk.agent-space/provider "text"
+library relation xyz.tonk.agent/session "{:created-at natural :title text :reason entity}"
+library relation xyz.tonk.artifact.route.view/ui "{:html any}"
+library relation xyz.tonk.artifact/route "{:entity entity :model text :repo text :branch text}"
+library relation xyz.tonk.asset.view/ui "{:html any}"
+library relation xyz.tonk.authorization/proof "text"
+library relation xyz.tonk.authorization/remote "text"
+library relation xyz.tonk.blank.view/ui "{:html any}"
+library relation xyz.tonk.blob.view/ui "{:html any}"
+library relation xyz.tonk.blob/content-type "text"
+library relation xyz.tonk.blob/name "text"
+library relation xyz.tonk.branch/name "text"
+library relation xyz.tonk.branch/replica "entity"
+library relation xyz.tonk.code-editor.language/name "text"
+library relation xyz.tonk.code-editor.language/source "text"
+library relation xyz.tonk.code-editor.language/word "text"
+library relation xyz.tonk.code-editor/language "{:name text :word text :source text}"
+library relation xyz.tonk.command.expel-member/member "entity"
+library relation xyz.tonk.command.install-component/component "entity"
+library relation xyz.tonk.command/answered "{:by entity}"
+library relation xyz.tonk.command/concept "entity"
+library relation xyz.tonk.command/failed "{:reason text}"
+library relation xyz.tonk.command/invoked "{:at float :concept entity}"
+library relation xyz.tonk.command/invoked-at "float"
+library relation xyz.tonk.command/progress "{:state entity}"
+library relation xyz.tonk.command/unhandled "{:unhandled boolean}"
+library relation xyz.tonk.component.view/directory "{:html any}"
+library relation xyz.tonk.component.view/ui "{:html any}"
+library relation xyz.tonk.component/module "text"
+library relation xyz.tonk.connection-invite-controls.view/ui "{:html any}"
+library relation xyz.tonk.credential/link "text"
+library relation xyz.tonk.credential/seed "text"
+library relation xyz.tonk.db/branch "{:name text :replica entity :tree entity :revision entity :edition natural}"
+library relation xyz.tonk.db/session "{:profile entity :operator entity :branch entity}"
+library relation xyz.tonk.directory.route.view/ui "{:html any}"
+library relation xyz.tonk.directory/route "{:model text :repo text :branch text}"
+library relation xyz.tonk.element.attribute "{text text}"
+library relation xyz.tonk.element.getter "{text text}"
+library relation xyz.tonk.element.method "{text text}"
+library relation xyz.tonk.element.setter "{text text}"
+library relation xyz.tonk.element/description "text"
+library relation xyz.tonk.identity/did "entity"
+library relation xyz.tonk.identity/name "text"
+library relation xyz.tonk.inspector.view/directory "{:html any}"
+library relation xyz.tonk.inspector.view/ui "{:html any}"
+library relation xyz.tonk.inspector/source "text"
+library relation xyz.tonk.intent/action "{:name text}"
+library relation xyz.tonk.intent/answer "{:ask entity :readings natural}"
+library relation xyz.tonk.intent/expression "{:input text :site entity :time float :selection (option text)}"
+library relation xyz.tonk.intent/reading "{:ask entity :rank natural :score float :command entity :text text :display text :nouns text :listed boolean :entities text :input (option text) :completion (option text) :claim (option text)}"
+library relation xyz.tonk.invitation-execution/listed-at "natural"
+library relation xyz.tonk.invitation-execution/minted-at "natural"
+library relation xyz.tonk.invitation.view/ui "{:html any}"
+library relation xyz.tonk.invitation/listed "{:listed-at natural}"
+library relation xyz.tonk.invitation/minted "{:minted-at natural}"
+library relation xyz.tonk.invocation/answered "entity"
+library relation xyz.tonk.invocation/failed "text"
+library relation xyz.tonk.invocation/invoked "float"
+library relation xyz.tonk.invocation/of "entity"
+library relation xyz.tonk.invocation/output "entity"
+library relation xyz.tonk.invocation/state "entity"
+library relation xyz.tonk.invocation/unhandled "boolean"
+library relation xyz.tonk.library.component.view/label "{:html any}"
+library relation xyz.tonk.library.component/name "text"
+library relation xyz.tonk.library/component "{:name text}"
+library relation xyz.tonk.library/install "{:component entity :time float}"
+library relation xyz.tonk.member.account/name "text"
+library relation xyz.tonk.member.view/directory "{:html any}"
+library relation xyz.tonk.member.view/ui "{:html any}"
+library relation xyz.tonk.member/account "{:name text}"
+library relation xyz.tonk.member/expel "{:member entity}"
+library relation xyz.tonk.membership/member "entity"
+library relation xyz.tonk.membership/name "text"
+library relation xyz.tonk.membership/role "entity"
+library relation xyz.tonk.meta/branch "{:name text :replica entity :revision entity}"
+library relation xyz.tonk.meta/replica "{:subject entity :profile entity}"
+library relation xyz.tonk.notebook "{position entity}"
+library relation xyz.tonk.notebook.block/at "text"
+library relation xyz.tonk.notebook.block/inserted-at "text"
+library relation xyz.tonk.notebook.block/next "entity"
+library relation xyz.tonk.notebook.block/notebook "entity"
+library relation xyz.tonk.notebook.block/source "text"
+library relation xyz.tonk.notebook.block/stray-at "text"
+library relation xyz.tonk.notebook.retitle/subject "entity"
+library relation xyz.tonk.notebook.view/block-row "{:html any}"
+library relation xyz.tonk.notebook.view/directory "{:html any}"
+library relation xyz.tonk.notebook.view/index-item "{:html any}"
+library relation xyz.tonk.notebook.view/index-page "{:html any}"
+library relation xyz.tonk.notebook.view/order "{:html any}"
+library relation xyz.tonk.notebook.view/page "{:html any}"
+library relation xyz.tonk.notebook.view/ui "{:html any}"
+library relation xyz.tonk.notebook/block "{:notebook entity :source text}"
+library relation xyz.tonk.notebook/index-route "{:repo text :branch text}"
+library relation xyz.tonk.notebook/route "{:entity entity :repo text :branch text}"
+library relation xyz.tonk.notebook/title "text"
+library relation xyz.tonk.portal.view/ui "{:html any}"
+library relation xyz.tonk.portal/content "text"
+library relation xyz.tonk.profile/rename "{:name text}"
+library relation xyz.tonk.prose.view/directory "{:html any}"
+library relation xyz.tonk.prose.view/ui "{:html any}"
+library relation xyz.tonk.prose/edit "{:subject entity :content text}"
+library relation xyz.tonk.replica/kind "entity"
+library relation xyz.tonk.replica/name "text"
+library relation xyz.tonk.replica/profile "entity"
+library relation xyz.tonk.replica/subject "entity"
+library relation xyz.tonk.repo/agents "text"
+library relation xyz.tonk.repo/description "text"
+library relation xyz.tonk.repo/kind "entity"
+library relation xyz.tonk.repo/name "text"
+library relation xyz.tonk.repository.view/label "{:html any}"
+library relation xyz.tonk.repository.view/title "{:html any}"
+library relation xyz.tonk.repository.view/ui "{:html any}"
+library relation xyz.tonk.route/concept "entity"
+library relation xyz.tonk.route/path "text"
+library relation xyz.tonk.seed/available "{:source text :replaces entity}"
+library relation xyz.tonk.seed/install "{:prior entity :version text}"
+library relation xyz.tonk.seed/install-version "text"
+library relation xyz.tonk.seed/installed "{:prior entity :version text}"
+library relation xyz.tonk.seed/name "{:entity entity}"
+library relation xyz.tonk.seed/prior "entity"
+library relation xyz.tonk.seed/replaces "entity"
+library relation xyz.tonk.seed/route "{:path text :concept entity}"
+library relation xyz.tonk.seed/source "text"
+library relation xyz.tonk.seed/version "text"
+library relation xyz.tonk.share.blocked.view/ui "{:html any}"
+library relation xyz.tonk.share/blocked "text"
+library relation xyz.tonk.share/blocked-record "{:blocked text :detail text :time float}"
+library relation xyz.tonk.share/detail "text"
+library relation xyz.tonk.share/time "float"
+library relation xyz.tonk.site.view/ui "{:html any}"
+library relation xyz.tonk.site/anchor "text"
+library relation xyz.tonk.site/branch "text"
+library relation xyz.tonk.site/branch-entity "entity"
+library relation xyz.tonk.site/concept "entity"
+library relation xyz.tonk.site/entity "entity"
+library relation xyz.tonk.site/model "text"
+library relation xyz.tonk.site/path "text"
+library relation xyz.tonk.site/profile-branch "text"
+library relation xyz.tonk.site/replica "entity"
+library relation xyz.tonk.site/repo "text"
+library relation xyz.tonk.site/route "entity"
+library relation xyz.tonk.site/selection "text"
+library relation xyz.tonk.site/space "text"
+library relation xyz.tonk.site/view "text"
+library relation xyz.tonk.space.route.view/ui "{:html any}"
+library relation xyz.tonk.space/enable-sync "{:name text :remote text}"
+library relation xyz.tonk.space/route "{:replica entity :repo text :branch text}"
+library relation xyz.tonk.state.view/label "{:html any}"
+library relation xyz.tonk.state/reported "text"
+library relation xyz.tonk.state/status "text"
+library relation xyz.tonk.sync/status "entity"
+library relation xyz.tonk.table.cell/at "text"
+library relation xyz.tonk.table.cell/content "text"
+library relation xyz.tonk.table.cell/sheet "entity"
+library relation xyz.tonk.table.cell/style "text"
+library relation xyz.tonk.table.column/at "text"
+library relation xyz.tonk.table.column/sheet "entity"
+library relation xyz.tonk.table.column/width "text"
+library relation xyz.tonk.table.row/at "text"
+library relation xyz.tonk.table.row/height "text"
+library relation xyz.tonk.table.row/sheet "entity"
+library relation xyz.tonk.table.sheet/name "text"
+library relation xyz.tonk.table.sheet/order "text"
+library relation xyz.tonk.table.sheet/table "entity"
+library relation xyz.tonk.table.view/cell-row "{:html any}"
+library relation xyz.tonk.table.view/column-row "{:html any}"
+library relation xyz.tonk.table.view/directory "{:html any}"
+library relation xyz.tonk.table.view/rowsize-row "{:html any}"
+library relation xyz.tonk.table.view/sheet-row "{:html any}"
+library relation xyz.tonk.table.view/ui "{:html any}"
+library relation xyz.tonk.table/cell "{:at text :content text :sheet entity :style (option text)}"
+library relation xyz.tonk.table/clear-cell "{:cell entity}"
+library relation xyz.tonk.table/column "{:at text :sheet entity :width text}"
+library relation xyz.tonk.table/name "text"
+library relation xyz.tonk.table/row "{:at text :height text :sheet entity}"
+library relation xyz.tonk.table/sheet "{:name text :order text :table entity}"
+library relation xyz.tonk.tasks.console.view/ui "{:html any}"
+library relation xyz.tonk.tasks/console "{:repo text :branch text}"
+library relation xyz.tonk.transplant/origin "entity"
+library relation xyz.tonk.transplant/revision "any"
+library relation xyz.tonk.transplant/tree "text"
+library relation xyz.tonk.tree-console/node "{:exploration entity :node entity}"
+library relation xyz.tonk.tree-console/ui "{:html any}"
+library relation xyz.tonk.tree-inspector.blob/blob "entity"
+library relation xyz.tonk.tree-inspector.blob/size "natural"
+library relation xyz.tonk.tree-inspector.buffer/span "entity"
+library relation xyz.tonk.tree-inspector.claim/cause "natural"
+library relation xyz.tonk.tree-inspector.claim/collapsed "natural"
+library relation xyz.tonk.tree-inspector.claim/retraction "boolean"
+library relation xyz.tonk.tree-inspector.claim/supersedes "natural"
+library relation xyz.tonk.tree-inspector.entry/at "natural"
+library relation xyz.tonk.tree-inspector.entry/key "entity"
+library relation xyz.tonk.tree-inspector.entry/rank "natural"
+library relation xyz.tonk.tree-inspector.entry/segment "entity"
+library relation xyz.tonk.tree-inspector.entry/state "text"
+library relation xyz.tonk.tree-inspector.exploration/names "entity"
+library relation xyz.tonk.tree-inspector.exploration/open "entity"
+library relation xyz.tonk.tree-inspector.exploration/started "float"
+library relation xyz.tonk.tree-inspector.node/anchor-selector "natural"
+library relation xyz.tonk.tree-inspector.node/count "natural"
+library relation xyz.tonk.tree-inspector.node/entry-overhead "natural"
+library relation xyz.tonk.tree-inspector.node/fanout-exponent "natural"
+library relation xyz.tonk.tree-inspector.node/frame-ceiling-factor "natural"
+library relation xyz.tonk.tree-inspector.node/held "boolean"
+library relation xyz.tonk.tree-inspector.node/inline-n "natural"
+library relation xyz.tonk.tree-inspector.node/key-overhead "natural"
+library relation xyz.tonk.tree-inspector.node/kind "text"
+library relation xyz.tonk.tree-inspector.node/link-overhead "natural"
+library relation xyz.tonk.tree-inspector.node/max-segment "natural"
+library relation xyz.tonk.tree-inspector.node/max-separator "natural"
+library relation xyz.tonk.tree-inspector.node/novelty "natural"
+library relation xyz.tonk.tree-inspector.node/scale "natural"
+library relation xyz.tonk.tree-inspector.node/size "natural"
+library relation xyz.tonk.tree-inspector.node/spill-prefix "natural"
+library relation xyz.tonk.tree-inspector.node/version "natural"
+library relation xyz.tonk.tree-inspector.part/at "natural"
+library relation xyz.tonk.tree-inspector.part/kind "text"
+library relation xyz.tonk.tree-inspector.part/text "text"
+library relation xyz.tonk.tree-inspector.span/at "natural"
+library relation xyz.tonk.tree-inspector.span/child "entity"
+library relation xyz.tonk.tree-inspector.span/novelty "natural"
+library relation xyz.tonk.tree-inspector.span/parent "entity"
+library relation xyz.tonk.tree-inspector.span/rank "natural"
+library relation xyz.tonk.tree-inspector.span/scale "natural"
+library relation xyz.tonk.tree-inspector.span/separator "entity"
+library relation xyz.tonk.tree-inspector.spill/value "entity"
+library relation xyz.tonk.tree-inspector.value/bytes "bytes"
+library relation xyz.tonk.tree-inspector.value/size "natural"
+library relation xyz.tonk.tree-inspector.version/edition "natural"
+library relation xyz.tonk.tree-inspector.version/origin "bytes"
+library relation xyz.tonk.tree-inspector/close "{:exploration entity :node entity :time float}"
+library relation xyz.tonk.tree-inspector/console "{:repo text :branch text :entity (option entity)}"
+library relation xyz.tonk.tree-inspector/explore "{:root entity :time float}"
+library relation xyz.tonk.tree-inspector/open "{:exploration entity :node entity :time float}"
+library relation xyz.tonk.tree-inspector/root "boolean"
+library relation xyz.tonk.tree-row/root "{:html any}"
+library relation xyz.tonk.vc-console/ui "{:html any}"
+library relation xyz.tonk.vc-row/comment "{:html any}"
+library relation xyz.tonk.vc-row/head "{:html any}"
+library relation xyz.tonk.vc-row/member "{:html any}"
+library relation xyz.tonk.vc-row/revision "{:html any}"
+library relation xyz.tonk.vc-row/session "{:html any}"
+library relation xyz.tonk.version-control.comment/author "entity"
+library relation xyz.tonk.version-control.comment/body "text"
+library relation xyz.tonk.version-control.comment/revision "entity"
+library relation xyz.tonk.version-control.comment/time "float"
+library relation xyz.tonk.version-control/comment "{:revision entity :body text :time float :author entity}"
+library relation xyz.tonk.version-control/comment-on "{:revision entity :body text :time float}"
+library relation xyz.tonk.version-control/console "{:repo text :branch text :entity (option entity)}"
+library relation xyz.tonk.version-control/head "{:name text :revision entity}"
+library relation xyz.tonk.version-control/revision "{:issuer entity :authority entity :edition natural64}"
+library relation xyz.tonk.version-control/uncomment "{:comment entity}"
+library relation xyz.tonk.workspace.shell.view/ui "{:html any}"
+library relation xyz.tonk.workspace/shell "{:space text :branch text :replica entity :repo text}"
+library relation xyz.tonk/agent-connection "{:status text}"
+library relation xyz.tonk/agent-handoff "{:time float}"
+library relation xyz.tonk/agent-handoff-state "{:status text :link text :account entity}"
+library relation xyz.tonk/agent-invite "{:name text :link text :account entity}"
+library relation xyz.tonk/agent-provider "{:provider text}"
+library relation xyz.tonk/agent-space "{:kind entity}"
+library relation xyz.tonk/agents "{:markdown text}"
+library relation xyz.tonk/asset "{:media-type text :name text}"
+library relation xyz.tonk/authorization "{:proof text :remote text}"
+library relation xyz.tonk/blank "{:subject entity}"
+library relation xyz.tonk/blob "{:content-type text :name text}"
+library relation xyz.tonk/component "{:module text}"
+library relation xyz.tonk/connection-invite-controls "{:mode text}"
+library relation xyz.tonk/credential "{:seed text :link text}"
+library relation xyz.tonk/element "{:description text}"
+library relation xyz.tonk/identity "{:did entity :name text}"
+library relation xyz.tonk/inspector "{:source text}"
+library relation xyz.tonk/intent "{:expression entity :command entity}"
+library relation xyz.tonk/intent-interpret "{:expression entity :input text :site entity :time float}"
+library relation xyz.tonk/intent-suggest "{:now float :input (option text) :max (option natural) :subject (option entity) :site (option entity) :expression (option entity) :memory (option text)}"
+library relation xyz.tonk/invitation "{:link text :access text :remote text :code text}"
+library relation xyz.tonk/invite "{:time float}"
+library relation xyz.tonk/invocation "{:invoked float :of entity}"
+library relation xyz.tonk/load "{:path text}"
+library relation xyz.tonk/member "{:member entity :role entity :name text}"
+library relation xyz.tonk/new-agent-invite "{:time float :fresh text}"
+library relation xyz.tonk/portal "{:content text}"
+library relation xyz.tonk/prose "{:content text}"
+library relation xyz.tonk/rename-repository "{:subject entity :name text}"
+library relation xyz.tonk/replica "{:subject entity :profile entity}"
+library relation xyz.tonk/repository "{:name text :description (option text)}"
+library relation xyz.tonk/route "{:path text :concept entity}"
+library relation xyz.tonk/site "{:path text :anchor text :space text :branch text :replica entity :branch-entity entity :profile-branch text :route entity :concept entity :selection (option text)}"
+library relation xyz.tonk/site-select "{:site entity :text text :time float}"
+library relation xyz.tonk/space "{:name text :subject entity :kind entity}"
+library relation xyz.tonk/state "{:status text}"
+library relation xyz.tonk/sync "{:status entity}"
+library relation xyz.tonk/transplant "{:origin entity :revision any :tree text}"
+the command concept:1z8wgiax4vRjAsds3pMywQwqKDDC9ERa9bRUuLUZCe5: xyz.changed/cmd-f
+the command concept:4FPF5q2jvyo9GbC3FLKynrhjbBDGoH6pD8CnaAhbH2x4: xyz.changed/press
+the command concept:4h63eTHL6XwZj1gYpqD23A9udDmRBh7mu7s3hfKuYc1P: xyz.changed.cmd-f/concept-4h63ethl
+the command concept:4mQQvKo4CrDjxwHibBspnpUkDnaWVovq4VNw2jCHA93f: xyz.changed/cmd-b
+the command concept:5cHGaMq7ehragUo8j3iB4gbpShJxnfb4YXLeithtTyA5: xyz.changed.cmd-g/concept-5chgamq7
+the command concept:5iQqXTJxCvx7JvQhu6j4Y2xAXCH4ajML87rZm2tBjex3: xyz.changed/cmd-e
+the command concept:6NUFFjdAfZsmpbzeyPkE4SJVHSM3JLxjDCVkqbD5iJAW: xyz.pets/fancy
+the command concept:6sPiXmAqB7STSr9AH5LxK9X6QkW9JHmcjZf5GHacuM3M: xyz.changed.press/concept-6spixmaq
+the command concept:7M12x65PD8N4gFytA8otcoTyf3VuzmJYgjwYwKdtY76g: xyz.changed.cmd-a/concept-7m12x65p
+the command concept:7eu6YMha4CSrgjgJjWWb4ShGmvtDREqXS3nKybrnrT7Z: xyz.album.wrap.card/wrap
+the command concept:8gWiLtfGXyPq5HRQYvprFDa4wYDLWdpZ2QZ64jG5gmgW: xyz.changed.cmd-d/concept-8gwiltfg
+the command concept:8nc7akMqpNy6Aii2dxVxG71dNRWZTEJwCLks9QauFN6z: app.ranked/finish
+the command concept:AKjM29o4vRhjVjSiGqmbzSQNzZ9x4dPp8Z4sBvJMkJp7: xyz.changed/cmd-h
+the command concept:BUvnG2HwjAh6CRhtyC1KkrYTbFomoKRnR1dF6dfW7WF: app.ranked/cheer
+the command concept:BY9vMCzTQ4sMstHunfMa5H2vP8aCECduUh17NtDvNh2R: xyz.changed/cmd-a
+the command concept:CsPvr4PzQQdQvrYSyKmzdwZKgckJepeRdskM35SqaRiU: xyz.changed/cmd-d
+the command concept:D8ey8dVMDcUgNfCjvVgsVrSpzRhgAHsGdzkie4ghb7Kn: xyz.pets/feed
+the command concept:DXdTZ5EXxL1pH1zVEsi7qJM6MMupYdCivJadFMJ1wa6f: xyz.changed/cmd-g
+the command concept:DiQkmHSDQBoo6ADdtDYFdPEytihXUuTumb6E8yUXX3V7: xyz.album.show.card/show
+the command concept:FmLjSEeNooW1hFytLa2N5G4VVZP9nUtNsPARPGRix1U: xyz.changed/cmd-c
+the command concept:FwggfNtF5iYBPuVQi8z3hS6Ai8CchyDF5rMWyqaxJYkp: xyz.changed.cmd-e/concept-fwggfntf
+the command concept:GCA3NKyBGGtS1uFuK5eu7vCaEni5ZoDa2cwYB1qk4dzF: xyz.changed.cmd-b/concept-gca3nkyb
+the concept concept:2aruBu8ushqWdQ7KFvgfQzYbvTjxiaVLFodB8CmumqXb: app.ranked.size/size
+the concept concept:2aruBu8ushqWdQ7KFvgfQzYbvTjxiaVLFodB8CmumqXb: app.ranked/size
+the concept concept:2eEuSsBT4eNvc7zDL3tGTAUteioiwwLAziwyfRM62ERt: xyz.tonk.repo.earlier/repository
+the concept concept:2eEuSsBT4eNvc7zDL3tGTAUteioiwwLAziwyfRM62ERt: xyz.tonk.repo/name
+the concept concept:2zJPsgQCdS8dsY81ZvSjXgReqoNQoHmzeYKRqeAuL8h2: xyz.late.plant/name
+the concept concept:2zJPsgQCdS8dsY81ZvSjXgReqoNQoHmzeYKRqeAuL8h2: xyz.late.plant/size
+the concept concept:2zJPsgQCdS8dsY81ZvSjXgReqoNQoHmzeYKRqeAuL8h2: xyz.late/plant
+the concept concept:39Vh3cYTGkapYFpeXA9sEuY9K28CK3L2TfXGnLU69z5C: app.ranked.thing/best
+the concept concept:39Vh3cYTGkapYFpeXA9sEuY9K28CK3L2TfXGnLU69z5C: app.ranked.thing/name
+the concept concept:39Vh3cYTGkapYFpeXA9sEuY9K28CK3L2TfXGnLU69z5C: app.ranked/thing
+the concept concept:3B7HjoWktt8sxfxmbJ5SpvKDZR6iMEJ98iXnJuQtYY2H: xyz.late.pot/label
+the concept concept:3B7HjoWktt8sxfxmbJ5SpvKDZR6iMEJ98iXnJuQtYY2H: xyz.late/pot
+the concept concept:3a1kr9gVFitCiybYNfoSAin5NjRhR9zFAficNDSN9B3r: app.ranked.champion/of
+the concept concept:3a1kr9gVFitCiybYNfoSAin5NjRhR9zFAficNDSN9B3r: app.ranked/champion
+the concept concept:43F68yof2Qiu2XdPqryXz6gVYdkeWP1PP6ZH4XXBKnbN: xyz.tonk.agent-handoff.earlier/handoff
+the concept concept:43F68yof2Qiu2XdPqryXz6gVYdkeWP1PP6ZH4XXBKnbN: xyz.tonk.agent-handoff/account
+the concept concept:43F68yof2Qiu2XdPqryXz6gVYdkeWP1PP6ZH4XXBKnbN: xyz.tonk.agent-handoff/link
+the concept concept:43F68yof2Qiu2XdPqryXz6gVYdkeWP1PP6ZH4XXBKnbN: xyz.tonk.agent-handoff/status
+the concept concept:43uFJXmW8kLprZqC2LKaL5JyMN4PYujmywizBUukrqoi: app.ranked.cheered/cheered
+the concept concept:43uFJXmW8kLprZqC2LKaL5JyMN4PYujmywizBUukrqoi: app.ranked/cheered
+the concept concept:4c64E75ob4pa9WnfjQfwRZpHLn8E5TAzzM6GENTKWhuL: xyz.changed.tag/label
+the concept concept:4c64E75ob4pa9WnfjQfwRZpHLn8E5TAzzM6GENTKWhuL: xyz.changed.tag/shade
+the concept concept:4c64E75ob4pa9WnfjQfwRZpHLn8E5TAzzM6GENTKWhuL: xyz.changed/tag
+the concept concept:5B3Ebxd3zMQ68hNk2CzuReTyTqWt7UkHWiF6AEAZtLLZ: xyz.pets.pet/age
+the concept concept:5B3Ebxd3zMQ68hNk2CzuReTyTqWt7UkHWiF6AEAZtLLZ: xyz.pets.pet/name
+the concept concept:5B3Ebxd3zMQ68hNk2CzuReTyTqWt7UkHWiF6AEAZtLLZ: xyz.pets/pet
+the concept concept:649c61yNJvaoZSZJbC1KakLU1Ane9w7szEkWHcKkPsTH: xyz.late.tall/label
+the concept concept:649c61yNJvaoZSZJbC1KakLU1Ane9w7szEkWHcKkPsTH: xyz.late/tall
+the concept concept:6ysLwE9xTaae9PsFK5k1YzzTxHgyqYwJa1bpw2Z2Fipa: xyz.changed.box/count
+the concept concept:6ysLwE9xTaae9PsFK5k1YzzTxHgyqYwJa1bpw2Z2Fipa: xyz.changed.box/owner
+the concept concept:6ysLwE9xTaae9PsFK5k1YzzTxHgyqYwJa1bpw2Z2Fipa: xyz.changed/box
+the concept concept:72DUHUKQgDUu1jigd1obz3KVFV8e2cVcy3WRCbmubJkP: xyz.changed.out/concept-72duhukq
+the concept concept:72DUHUKQgDUu1jigd1obz3KVFV8e2cVcy3WRCbmubJkP: xyz.changed.out/title
+the concept concept:74JkdLPQao3A3LpvVUQmnE2vXREk2jnDg5P8cCo4Mw5D: app.ranked.box/label
+the concept concept:74JkdLPQao3A3LpvVUQmnE2vXREk2jnDg5P8cCo4Mw5D: app.ranked/box
+the concept concept:8f5nJchnocajkC1GYxxQzbEuFUcJpvq3YoBQPTn9gX4r: app.ranked.task/state
+the concept concept:8f5nJchnocajkC1GYxxQzbEuFUcJpvq3YoBQPTn9gX4r: app.ranked.task/task-state
+the concept concept:8vFsDA3ryfMzfqpzjeD617KRZ9nPDjJPkGcbZU8tJjHu: xyz.pets.shortcut/command
+the concept concept:8vFsDA3ryfMzfqpzjeD617KRZ9nPDjJPkGcbZU8tJjHu: xyz.pets.shortcut/key
+the concept concept:8vFsDA3ryfMzfqpzjeD617KRZ9nPDjJPkGcbZU8tJjHu: xyz.pets/shortcut
+the concept concept:9NmeLBAUBhKtsEDPPFpP3TksU5cfDimiiPZgPwhQhpsR: xyz.late.plant/concept-9nmelbau
+the concept concept:9XFBWwB7j8qSxYmMbtwqjuE9a6QESMqXdPfgcM2c9NEf: xyz.changed.part/concept-9xfbwwb7
+the concept concept:9XFBWwB7j8qSxYmMbtwqjuE9a6QESMqXdPfgcM2c9NEf: xyz.changed.part/name
+the concept concept:9XFBWwB7j8qSxYmMbtwqjuE9a6QESMqXdPfgcM2c9NEf: xyz.changed.part/size
+the concept concept:A6rZ77sXTNV8X62rpHPSwMEp27CqY4sqp6pkgrHCkXLA: xyz.changed.high/says
+the concept concept:A6rZ77sXTNV8X62rpHPSwMEp27CqY4sqp6pkgrHCkXLA: xyz.changed/high
+the concept concept:B1xPwVYCJmvrHUis5J3sqg7CEp1CMBJ8z3aeWTG41UCM: xyz.pets.feeder/letter
+the concept concept:B1xPwVYCJmvrHUis5J3sqg7CEp1CMBJ8z3aeWTG41UCM: xyz.pets/feeder
+the concept concept:B3M4SHMYhA1N5JNRFHZ32BuxXEsX1UbijMtM8tZewhFN: xyz.changed.full/word
+the concept concept:B3M4SHMYhA1N5JNRFHZ32BuxXEsX1UbijMtM8tZewhFN: xyz.changed/full
+the concept concept:C9JYm9Hd1mgv5ncHmJAMt9kP7utRwbeJodevYPu7v4Wd: app.ranked.lamp.light/first
+the concept concept:C9JYm9Hd1mgv5ncHmJAMt9kP7utRwbeJodevYPu7v4Wd: app.ranked.lamp.light/ranked
+the concept concept:C9JYm9Hd1mgv5ncHmJAMt9kP7utRwbeJodevYPu7v4Wd: app.ranked.lamp/light
+the concept concept:C9JYm9Hd1mgv5ncHmJAMt9kP7utRwbeJodevYPu7v4Wd: app.ranked/lamp
+the concept concept:CdwFDJwhZ5qnASVgHXEQ9FXBdnyK3B5hJSdPVR1jEGqX: app.ranked.offer.bid/max
+the concept concept:CdwFDJwhZ5qnASVgHXEQ9FXBdnyK3B5hJSdPVR1jEGqX: app.ranked.offer/bid
+the concept concept:CdwFDJwhZ5qnASVgHXEQ9FXBdnyK3B5hJSdPVR1jEGqX: app.ranked.offer/price
+the concept concept:CdwFDJwhZ5qnASVgHXEQ9FXBdnyK3B5hJSdPVR1jEGqX: app.ranked/offer
+the concept concept:EMUdFtG6Ys2GJ7vqBP2jMVYhiP3qmY7jUokSkV65r44P: xyz.changed.src/name
+the concept concept:EMUdFtG6Ys2GJ7vqBP2jMVYhiP3qmY7jUokSkV65r44P: xyz.changed/src
+the concept concept:ERjm4wS6ZxmvM4C6GhZnSnuZgryVjv2fc9GmUqV1WBJb: xyz.album.card/cover
+the concept concept:ERjm4wS6ZxmvM4C6GhZnSnuZgryVjv2fc9GmUqV1WBJb: xyz.album.card/picture
+the concept concept:ERjm4wS6ZxmvM4C6GhZnSnuZgryVjv2fc9GmUqV1WBJb: xyz.album.card/title
+the concept concept:ERjm4wS6ZxmvM4C6GhZnSnuZgryVjv2fc9GmUqV1WBJb: xyz.album/card
+the concept concept:FKC41zQa3Z3NTxL5AaDXnpavPRkjTmp2qD8NCVBRKjFd: xyz.changed.tag/concept-fkc41zqa
+the concept concept:FLH8kdVVeBNGYAcy4EPuPUCe5NnMtAY2rWKzojS9GDG9: xyz.changed.part/note
+the concept concept:FLH8kdVVeBNGYAcy4EPuPUCe5NnMtAY2rWKzojS9GDG9: xyz.changed/part
+the concept concept:FLLQrLJVYeaAL1kv6D1n2xoD3FwyemAhMVb2vc61Y9VK: app.ranked.task/title
+the concept concept:FLLQrLJVYeaAL1kv6D1n2xoD3FwyemAhMVb2vc61Y9VK: app.ranked/task
+the concept concept:FPwUQC6HK7ZQLUFBmaUXZLm2yu2BVrt3J12wpejLNqAk: xyz.changed.out/note
+the concept concept:FPwUQC6HK7ZQLUFBmaUXZLm2yu2BVrt3J12wpejLNqAk: xyz.changed/out
+the concept concept:FsJZd2mgmrJhGXzNTm6s3N1pU2cu6HnBN8stqj1VkP6i: app.ranked.lamp/broken
+the concept concept:FsJZd2mgmrJhGXzNTm6s3N1pU2cu6HnBN8stqj1VkP6i: app.ranked.lamp/on
+the concept concept:FsJZd2mgmrJhGXzNTm6s3N1pU2cu6HnBN8stqj1VkP6i: app.ranked.lamp/switch
+the concept concept:G1F4siToPXYc9C49UZcvsZjArCtWv4BVh5JX5GgHUB87: xyz.changed.gauge/level
+the concept concept:G1F4siToPXYc9C49UZcvsZjArCtWv4BVh5JX5GgHUB87: xyz.changed/gauge
+the concept concept:GWYiSk1KQxE4qEqoMcRT5hybNehV1fhFFeGs831TjTw1: xyz.pets.about/mark
+the concept concept:GWYiSk1KQxE4qEqoMcRT5hybNehV1fhFFeGs831TjTw1: xyz.pets.about/text
+the concept concept:GWYiSk1KQxE4qEqoMcRT5hybNehV1fhFFeGs831TjTw1: xyz.pets/about
+the concept concept:GWkBJ3vauHLZyib9dkhNUyEHtSxuXyrSVqKu7MLF3Xfq: xyz.pets.pet/feeling
+the concept concept:GWkBJ3vauHLZyib9dkhNUyEHtSxuXyrSVqKu7MLF3Xfq: xyz.pets.pet/mood
+the concept concept:HWFCiUJWdY2wt5fpUaeJ6RqX6TxDwLmWYiTqrQQWrdTV: xyz.pets.bowl/food
+the concept concept:HWFCiUJWdY2wt5fpUaeJ6RqX6TxDwLmWYiTqrQQWrdTV: xyz.pets.bowl/meals
+the concept concept:HWFCiUJWdY2wt5fpUaeJ6RqX6TxDwLmWYiTqrQQWrdTV: xyz.pets.bowl/owner
+the concept concept:HWFCiUJWdY2wt5fpUaeJ6RqX6TxDwLmWYiTqrQQWrdTV: xyz.pets/bowl
+the concept concept:Stfj7BCjXRJ3KmVk6ZB7DnMkPjdu1AfVp8YJDmHjw2L: xyz.tonk.agent-invite/account
+the concept concept:Stfj7BCjXRJ3KmVk6ZB7DnMkPjdu1AfVp8YJDmHjw2L: xyz.tonk.agent-invite/link
+the concept concept:Stfj7BCjXRJ3KmVk6ZB7DnMkPjdu1AfVp8YJDmHjw2L: xyz.tonk.earlier/invite
+the concept concept:jMwEAWWAWWjx4iHb7xTjMLGagyt4jbaBzoAKhH85rhB: xyz.changed.made/kind
+the concept concept:jMwEAWWAWWjx4iHb7xTjMLGagyt4jbaBzoAKhH85rhB: xyz.changed/made
+the concept concept:qsMte7dKwiajxzSPYa53a17XiQxiqEQrqZQaF2N1z4Y: xyz.changed.gauge/concept-qsmte7dk
+the concept id:notes/page: xyz.tonk.site.notes/page
+the concept id:notes/page: xyz.tonk.site/entity
+the concept tonk:repository: xyz.example.repository/motto
+the concept tonk:repository: xyz.tonk.repo/description
+the concept tonk:repository: xyz.tonk.repo/name
+the concept tonk:repository: xyz.tonk.space.tonk/repository-own
+the concept tonk:table: xyz.example.table/owner-name
+the concept tonk:table: xyz.tonk.space/table-own
+the concept tonk:table: xyz.tonk.table/name
+the view directory of concept:5B3Ebxd3zMQ68hNk2CzuReTyTqWt7UkHWiF6AEAZtLLZ: xyz.pets.pet.view/directory
+the view directory of concept:FKC41zQa3Z3NTxL5AaDXnpavPRkjTmp2qD8NCVBRKjFd: xyz.changed.tag.concept-fkc41zqa.view/directory
+the view label of tonk:repository: xyz.tonk.repository.view/label
+the view same of concept:ERjm4wS6ZxmvM4C6GhZnSnuZgryVjv2fc9GmUqV1WBJb: xyz.album.card.view/same
+the view ui of concept:3B7HjoWktt8sxfxmbJ5SpvKDZR6iMEJ98iXnJuQtYY2H: xyz.late.pot.view/ui
+the view ui of concept:5B3Ebxd3zMQ68hNk2CzuReTyTqWt7UkHWiF6AEAZtLLZ: xyz.pets.pet.view/ui
+the view ui of concept:6ysLwE9xTaae9PsFK5k1YzzTxHgyqYwJa1bpw2Z2Fipa: xyz.changed.box.view/ui
+the view ui of concept:6ysLwE9xTaae9PsFK5k1YzzTxHgyqYwJa1bpw2Z2Fipa: xyz.tonk.unsaid/text
+the view ui of concept:9XFBWwB7j8qSxYmMbtwqjuE9a6QESMqXdPfgcM2c9NEf: xyz.changed.part.concept-9xfbwwb7.view/ui
+the view ui of concept:EMUdFtG6Ys2GJ7vqBP2jMVYhiP3qmY7jUokSkV65r44P: xyz.changed.src.view/ui
+the view ui of concept:EMUdFtG6Ys2GJ7vqBP2jMVYhiP3qmY7jUokSkV65r44P: xyz.tonk.unsaid/text
+the view ui of concept:ERjm4wS6ZxmvM4C6GhZnSnuZgryVjv2fc9GmUqV1WBJb: xyz.album.card.view/ui
+the view ui of concept:FKC41zQa3Z3NTxL5AaDXnpavPRkjTmp2qD8NCVBRKjFd: xyz.changed.tag.concept-fkc41zqa.view/ui
+the view ui of concept:HWFCiUJWdY2wt5fpUaeJ6RqX6TxDwLmWYiTqrQQWrdTV: xyz.pets.bowl.view/ui
+the view ui of id:notes/page: xyz.tonk.site.notes.page.view/ui
+the view ui of tonk:member: xyz.tonk.member.view/ui
+the:14VQmzsKAGTXCM8NSPT3Yv68cv8N9v7ZvHCPStTydqTb :app.ranked.finish/task
+the:1ZfMCHYrHP1bYBS5y5VFdekM9hxhH4ZzXiGJ4cKxgXB :xyz.tonk.agent-connection/status
+the:24SkzoFS36XWKjPmnxmezb9Jv8cvMJwbhctXqXHSdfzK :tonk.dialog.intent.reading/input
+the:25j6v1E21YbYM5zudHQxXDwsM4NrSkWydiP3KXPUYxXR :xyz.tonk.credential/link
+the:272G1bgwHgpc5TUVopAn2AsEwRTdyLt7Y9SEzX1ggC3W :tonk.dialog.intent/command
+the:2BeRjg6okkStwSeffFJooY86B5WzK3z3yru5GbT2oG8b :xyz.pets.shortcut/key
+the:2DnkR61eCA9tUtyu18QpXx6txu2QuJnhy8apskSV1rm2 :xyz.changed.press/what
+the:2HjLa1K5N6XUPo2aiiEnm9YeeoL6NDM11jTb3FqMeZN6 :xyz.changed.gauge/level
+the:2MjHZ2XYLFTJSnJkBWEcnw2mb3Pbtwdp2jp8SS6Paq59 :tonk.dialog.intent.suggest/memory
+the:2SfA9RFoX4zdKTc78ut2bXCzB8j7WSbhLeoGotGTAAMr :xyz.changed.cmd-a/by
+the:2ZMHsTfz7JoqAbbF4vAcFskoYYQzYAkh6Vn81t84x1tK :dialog.session/profile
+the:2e1DN7ZnExgQ18mfGtcRBHFDo2ejjtCyfUM1knFFymu1 :xyz.tonk.agent-handoff/time
+the:2eAQ2i3hWcddtoXnkyJJKkQVU6jggLar7P7bk4RmpioX :xyz.tonk.command/invoked-at
+the:2mb5PJHNkYM11BDws9u57ErUT37fG274PCkBRFzUqycw :xyz.tonk.invocation/unhandled
+the:312rD7BbEi3SV34tmwiRG6jZ9HxPmDxHfmRQ1vHPgTBb :xyz.tonk.command.site-select/text
+the:31YMY6CJ1m6724LejvJ3Sf3d4cxVWwepbGr9VjPc5g1E :xyz.changed.cmd-g/box
+the:38BgFAykghHDm84u83G8vnfW8UbEb8VX7woAUKRvkMFb :app.ranked.box/label
+the:391qKeDCgeFguQvJE1qAixsGditrptQ8iDYd3zCbb7g9 :xyz.changed.full/word
+the:3AAtsrv6ptf2j3Ffb6mkvzkG8xDLe1jmXJ2qNg84eeZx :xyz.tonk.invocation/output
+the:3Aiec6oCsB2T3SdEemEZ7fvfY2VjhTriE8PYrcX9zfBy :xyz.tonk.site/model
+the:3DHzVeKYM73NntEvdan83DsVBp3o5ZtMqu8ddZ33Soqn :xyz.tonk.command.invite/time
+the:3EbZBvj68kQvmhcUShRz1Qs9J9Jy8jpxx4MV8w5XUTmP :xyz.tonk.repo/description
+the:3J3LeC5fYAnUPVzWNGYMK9yBmiBEeFkFptoQV2dfQa52 :xyz.changed.part/note
+the:3KBuftDov2jLW8vnPQFG1S7KoL6noQwdNpBwaUuzPmK8 :xyz.late.tall/label
+the:3MvyeFnZ8TNvY5yNuyexZRyqXJxkEGEpZwLCvGuzCwge :xyz.tonk.site/entity
+the:3QFXMjmVFhRVkB1F52WGQJ9cNWWSX3U7izPBWP7FQjS3 :xyz.tonk.site/branch
+the:3XC6fTfHHK5YBWu5oJJ39q82Bm5eB91t1s5vN5ALAupz :xyz.tonk.route/concept
+the:3ZiKKc7rdM1ZWxcNa89LsKt5svjWBjngPrZNGAzEjhiT :tonk.dialog.asset/media-type
+the:3fLMwMFWETLGsQ34q6noSnnpeqw3rRgZQwdyQmvgKhWz :xyz.tonk.site/selection
+the:3i4Sf95EfeRA79Das3Fx86BWFjrHSGscSrYLTH1r5jdA :xyz.pets.fancy/pet
+the:3ifaqCfk7CTNbaAzhNBCVb558YQ8TH5MVQ4zZ4M5a5wi :xyz.tonk.repo/kind
+the:3oBUTuVgDjgmZvWA5cpTPzvJUqaTTd37R9HocYyFftq8 :tonk.dialog.intent.reading/display
+the:3oQow1PvaT7HbpHe5B9vYBc4Pfa5sXS8EmSg1HCLE4NU :xyz.tonk.site/replica
+the:3vMS7QabYpKgHFeP12peE9KYPkENmEhRPq1ThYBPEqsm :xyz.tonk.authorization/remote
+the:3yS5WE4hQN4xZKMMfm46S4wACFdSxcCaG3RuKg2SazmG :xyz.example.repository/motto
+the:41FBM26MiJFt5u5XM5gZLZpBCjuhHb6t8eUmZUybgSRW :xyz.changed.cmd-c/box
+the:436UxStX5eyPmM9534Gqr5NiS9sLiVSARSJKCJQsr4U9 :xyz.changed.cmd-e/by
+the:4AGMmFjq1Z5oQDr53oZ7Uc8S29YABGMEUxTtpgmAgikZ :xyz.changed.part/name
+the:4J4g91SBKFbkP3ZjhnaHJ1tUzemgWg2B4LedQZ36hSSk :tonk.dialog.intent.suggest/expression
+the:4K6CtgSrddYQaemMuDa7BuhmSyQSzY3pmgKrw9Wc5Qmi :xyz.tonk.agent-handoff/link
+the:4MCWogoXVbiNZM8mHSbjRRYsRTcwWqgv5x4VuLUD738J :tonk.dialog.intent.reading/entities
+the:4MPXgEdHpdVcff61KaQLd72Fs3FrMFsythnpg7cGMjjs :dialog.branch/replica
+the:4PabcV8Vk1TB5nwm1mFFao7bsM7eT9UHabiFmzBFroe5 :app.ranked.lamp/light
+the:4Pug2H1wMNSUQBvyBUjZx8YDjLuXFg7ujuTqoRyyto6n :xyz.album.wrap/card
+the:4So9Q6gorVEYHkEgx7xoDcdxiuneQhfRc3dLZxDPCfP1 :xyz.tonk.invocation/state
+the:4duWqGkcALUR28XWKtabUp1zRmg3TbDLXHECuYDxJe16 :xyz.tonk.table/name
+the:4gouKPHJ9qiV71ckmorzGPpj5Yjcj9JcL9YMVrjL6DjN :xyz.pets.about/text
+the:4jAALFmXPSPEzCYigRFmyJGC25W6f8LsPuqa4ybQa3G7 :xyz.changed.cmd-a/note
+the:4kY1UznWDLPUS7572dpVxdTsfgu2h49XT4c7fiUjWEVK :app.ranked.offer/price
+the:4marSZuuygnep13rzrdPmKbRchQMQ2QPQ5eNqNa3cinb :dialog.branch/name
+the:4mrZ5jfQqFjYo8jus4P65rBT1zMyY8qt2vhdMXp19YTX :xyz.tonk.portal/content
+the:4qq58xJ6685tS7D9QLThoCDxNKLJtrKEvR2XLFrijZRA :xyz.changed.tag/shade
+the:4sxX6XbULpLudeNUD7jTfJsAoQkwWDmxiwYLTxkbLvAU :xyz.pets.shortcut/command
+the:4w1tdnCYDdRmPqZharzYe3aA4fK5FWtthYPAywc1rKow :xyz.tonk.route/path
+the:51Bpcq9sfFKb3g3eFzLN6gjZP53NFCLadEGrAaTvvfCY :dialog.session/operator
+the:56pWDrj8Q1zcUsQmx9XJGGau8RNuVYjDc6kr5oEjnMdc :xyz.tonk.membership/role
+the:59AT9GWqvn8gkbSjWpT51EU8JHLAbRfHxxqMiwFttVM8 :tonk.dialog.intent.reading/nouns
+the:5BxiyRdzWRyWjcEWMKS6cGk6CSLpgURhkLUzmnPv5zaF :xyz.tonk.agent-session/created-at
+the:5H9hkhio7wMvRqYYVnMbXxjV99affc9kGwMakgnb48rb :xyz.pets.bowl/meals
+the:5QmQq4kFUah6PVCJLrYoxgmxzPBMVpfxFPtRzmzUZM5n :xyz.tonk.seed/version
+the:5S91gZxRCZKXAw7QAR6zNownUrcPtXY97kpW3tynZduU :xyz.changed.cmd-h/why
+the:5W5YL7GcpvwZYKCme5zMZQX8s9bC8mLBxcYSUzxJXEkU :xyz.tonk.membership/name
+the:5WhXAUtpdTn9UVmWJRcKUPPPMrDSPABNN7fter5LiGX :dialog.branch/tree
+the:5bHC1RvJRyWvJrourNsn2MW79RwqGvP5pEeccvENWrVp :dialog.command/unhandled
+the:5dEHKewy9xRzmatqBffDtLrKWH95nAhxL6VwHi1GzJn5 :tonk.dialog.intent.expression/site
+the:5jWm475cZLv3hhfYhq5KBuqTH9yf34zNGcejgTyuyfsh :xyz.tonk.site/route
+the:5vuQzEVorPXa2kxsnGW7KM2awLbC5LRxEA3VHt5uSy9R :app.ranked.champion/of
+the:5x7ezvbgLYVgQdPrEfKq8pRLow58Cex6qPAxgwNPFavk :dialog.command/progress
+the:62EHM452um5tLRdPnHfZ4UqLHC2vbbTXQ7euMRCZSykH :xyz.tonk.agent-handoff/account
+the:6A2S6HWtFJt8dLRsKZCRbC2VLaybhVHBh339kpELpwGC :tonk.dialog.intent.interpret/time
+the:6DsdZLeT5HmERFjZ2H4CKSypyJvQvSGu26j5MgPECMLN :xyz.album.show/card
+the:6EL8rULndqLbGWz6j4FXaSR2SohBULCjkseTJFfaE4Mn :tonk.dialog.intent.action/name
+the:6FiXWMTARd7fCZ5jGeeu5FJPMerNaF5mm8TR9ZPv1xyD :app.ranked.lamp/broken
+the:6HWiQhyQ2aRDeHHNBLbWqwzu7uGmQJyYvScwJKxyyYf5 :xyz.changed.cmd-g/by
+the:6Y4u8WYfEECRMNFkgL9yCFD73fFXuuqGLgJsGDTKo4XW :xyz.changed.out/note
+the:6jvXFRLK6Q59je24mVMZithTToHVAzSZaUrVnvfD1W4t :xyz.tonk.invitation-execution/minted-at
+the:6kXmYBXtgh7BD4vrdeizZ1o9s8ikSeSV3Y1uBP22cWzR :dialog.replica/subject
+the:6sxB3X89wua9vEWoHCGEHPrqr49aXr5uRE3UdaRBs48y :xyz.pets.pet/mood
+the:6u6jxVPuK8GzUm9KZCaf3HjfHa9YRXTEoZ3JRKRnywUW :xyz.changed.cmd-c/by
+the:6zY11R4yjSb3qGydDC4CXXQziaXZFiFLq6tgZht58ivA :xyz.tonk.blob/name
+the:73CGKJe1osRfnFWozPqDaBmGAjRqcn47bPpmh31otNGn :xyz.tonk.identity/name
+the:73zJAPUvhzsqRqsLAzSkjD1kxBzJowCQCTTq7H5LAiiM :xyz.tonk.agent-space/provider
+the:7CoqHtkkxBqnkjCqhcWqwbkh2jwQUSdqc5c6DGrrkUCr :xyz.tonk.membership/member
+the:7DZ5DFWWsJvzrmGpr76f8hcihhDzA4rdKDYK1KmE5trq :xyz.tonk.site/branch-entity
+the:7LZLYiTDg8bvBsmEbXmCheECWDPtje5CKNrNiJhN5Av4 :tonk.dialog.intent.reading/listed
+the:7QvrPc31oAD9mtSx6eJGndsYayfV4RGxMGcLeiaatR5N :xyz.tonk.inspector/source
+the:7k4s9uQxpcxY3TvQBXDGnnuXE4TaNfSeqo5kWKchyZVE :xyz.changed.press/hard
+the:7pQadyyzzrhwueEFrnnJd3PaWemVcHLoD2CDJR4gd6RN :dialog.branch/edition
+the:7tfw3BAg5M1aR5GgkCycKvBAzXrrf4AxR2FSyA9ySgAk :xyz.tonk.command.install-component/component
+the:85K93CQNeRtj9C7AJBxFq2bA5dY1uuzAHVe5bJmR42fL :xyz.pets.pet/age
+the:85PRvTZndxnwwNYDLRPpLopDMofTCvT6yqV6dNA18ff5 :xyz.tonk.agent-handoff/status
+the:87YgeFhassF4uECM1b6PmTqR82b3ieMsFRuZk2dfTE5h :app.ranked.cheered/cheered
+the:8NMugbpybw2FE1RxiFLr3NSKggM9Dspi5NBjVFSWEAJc :xyz.tonk.element/description
+the:8NonDDQuuUAdWpZoqsuPNEeaqpsmTuND8d2QVnsQ9F4i :xyz.pets.bowl/owner
+the:8RSMwvjrHNG4tnjFUvwDKGY2Yo1dCtkYctQBZfrPoDzb :xyz.changed.box/count
+the:8RxVbomf2LABskBCqLAMoKzkQ5A5UStaMHKLCT3DwCws :xyz.changed.cmd-b/by
+the:8X8n6voNtxbaDRREhekQMLqjmCvDMyn9tjZPTrM7tYgj :xyz.album.card/cover
+the:8k7aCgr74k9Sd7pqsyXsqQ7bVkT36242NSzkakc5rRQm :xyz.pets.about/mark
+the:8mgpyt3DoBUdGFMbH9uFLxypX8TUGPBX3RyFAWxfMk7A :tonk.dialog.intent.reading/score
+the:8r9nqEMrL783HmT2DHiC1EHn3V2G97PkbYx8KjDaYVHJ :xyz.tonk.site/profile-branch
+the:8rUvgRk7EJFad2ZoCTEDn9N5CfMkMUQrJvTkfPnnjf6X :tonk.dialog.intent/expression
+the:8rsD6TeZ7fadwFEeNCwQV8SYdh4KPCQRvAHT21cEiB4X :xyz.changed.box/owner
+the:8sN2zJTeyw3R8bVQAkQDfEQZtoFDjHxNbRnKvT4D3euZ :xyz.pets.pet/name
+the:8v1sbD7tPLr8sxaFCcZdSB6pc72KsASx55iL7pkxBS64 :dialog.replica/peer
+the:8wKmoP8DeBiEdL1y6eXfwzT3UhzyeFMvf58xNsnYpoBT :app.ranked.lamp/on
+the:8wL9QwY23Ln7am9tFwEMChDdaTwYDGAn8z74ViUxGeiZ :tonk.dialog.intent.expression/selection
+the:98dHDHtHkCTkUzf5ib7KBQkaQDVHE2QXrMAJuatbZp3M :xyz.changed.cmd-e/box
+the:99ibKbidDpu7M1t1UiqygpHWhApVVFD6ZUZvvBecXifW :tonk.dialog.intent.reading/rank
+the:9AZoFWvhFD7WhXPEdRE5dQT4jtTeWdE2G5JPPr7f3Fq6 :xyz.tonk.site/anchor
+the:9Cf5jE6ejsMLn8T8kiEijojZbb85yWnS8Gjb9117hMbP :xyz.tonk.identity/did
+the:9JmaAe6j3egLcQHrTLsk2uJeBXQSqY8YKH4ADKc6FPQG :dialog.command/answered
+the:9L546CByyRjyn15DGYCL8GCAPskhao3ukcuXLs3SzpdB :xyz.tonk.invocation/of
+the:9Q2EcqXBZCyj7YNic31gk9kcZAL1LdPDWsNPYvqWMyd2 :xyz.changed.out/title
+the:9UjRQfhJnQUgWThakSkU3Dhf34hbbwDz2yVX1NvzwjYX :tonk.dialog.intent.interpret/expression
+the:9ZP4emvk3jVQEScNqxDgz12uMHsqqYzkGAM89vqG89JK :xyz.tonk.command/concept
+the:9cVvWerij79X1ckFEQHFDYreFc8xArUaG2wtqpybLMvN :xyz.tonk.transplant/tree
+the:9nFtgRZAX6v91ZetFWdmfBZzMUhhjBGd9KSGsi4t1d6o :xyz.tonk.command.install-component/time
+the:9orWuZv8QDTDxB9kc5rC8ddJLg19Hgja6ixGgFrYDRnL :xyz.tonk.share/blocked
+the:9z6g3je9v7nimuAjXNE4fpdUa3HBwp59wr2885D7i3Yk :xyz.album.show/picture
+the:9zbXEDtF1AE3S84HrdJLVKsi7knet8xcVAc1whNACVJa :app.ranked.size/size
+the:A1XBNXCUkZ7a9QehHqMBTDBsaSvwvEw4GPRTLuEdq4mD :xyz.tonk.site/concept
+the:A4jz1kamy3zR3bPxvMkgb23hAsM1KhaV8Gajje5SH4sG :xyz.tonk.agent-handoff/fresh
+the:A8N6Peu1KTHju1J2pQcDWF8YEGoJxgnL5scpPubVzAKt :xyz.tonk.seed-route/concept
+the:AEWnrNWTMiNwDmNJBPxT72pVcshFsM4dCa9RJuAZCg75 :xyz.tonk.site/space
+the:AKvgb5DzKE4zNRNgsVsbEmthTKiGZYSSUyM58F9an1r1 :xyz.tonk.command.site-select/time
+the:ANzw58J19FRU4i1G5rdfgP3UuBWyN51dFocRQ5gUSj49 :xyz.pets.feed/bowl
+the:APSFYUQFUiJz1L21j2SqcGBAp7wMqJR276bozXPcQNBS :app.ranked.task/state
+the:ARN8ytcEoFWk6XPtgrQgCBfdLN31qq8KdwMXvoJKxrQ3 :xyz.tonk.agent-session/title
+the:AbJRmFBzRsSda4JwKk61JLvoNUp1GKduWFiso5Y7AByK :xyz.tonk.state/status
+the:Ag8yTxzrMWy3KmbKHHPXAii6QNqzZfSq75miGxBPvtbN :xyz.tonk.notebook.block/notebook
+the:AhaqLgqBGoJL9WFNPKZsJz8x4qHX6UtpbyNtWt62mx1z :xyz.pets.feed/food
+the:As2A8ZWfDwbhqidTWE8XCzdy1KDkqbwqTsG8ZEjfS3pK :xyz.tonk.command.profile-rename/name
+the:AtNb5KsS3zjxLHthxi7DVXbnhUQYzVtL56LTqevPod1G :xyz.tonk.state/reported
+the:AyoJTwy6BEXtd4pE51GEcHa9zqFzM5GqFXS1Mt9HYMtL :tonk.dialog.intent.suggest/subject
+the:B3wGku8kCVE7hWybL2tdXvKeWF6zkgXDT8cr77DthcC3 :xyz.changed.cmd-g/note
+the:B5sTpYGgwe9b3sVCKFxRJdjR3AQL6X92XoRRPLFibu1v :xyz.tonk.sync/status
+the:BHpiS6gPKJeDQ9TaqpG4aWdxJCwTWchp5U9Bi1m1a6L9 :xyz.changed.gauge/level
+the:BKYamEVYVfgexpufF6G4NhXm2tb3mBEoeiW8ZemTfGMG :app.ranked.task/title
+the:BNA87tsKPhEEkVCMYp95C9F8ySTbGRqbsAoPLV6qLkDn :xyz.tonk.member.account/name
+the:BNFJrbT8MmCMgznu7dULvD3L7d23Dumw9uvaDdng1Ng :xyz.tonk.rename-repository/subject
+the:BXoGaQYH28o4FmkqXLGhMNEXehtyX8zqRreQh2BtkksL :dialog.command/failed
+the:BXup9iPNgsKhdHzPe4PCHjggLLo6Q5aMbLbdTwqGHEHE :xyz.changed.src/name
+the:Ba4NZKMk4wwwYNsuDCEXm25S3fdRteVNDtX62BH5QhjJ :xyz.late.plant/name
+the:Bmd9ge7FQ9pArQqyX8HQvK718YmNdsU2CR1aZcyUmTDD :xyz.tonk.invitation-execution/listed-at
+the:Bry366GH8mcZDwDxNY3zHn2eQSsZiMXxSFMg4hTb17Vm :xyz.album.card/title
+the:Btp47M4L2GJhuwKusDRhqdKfLDPtWYDyHUEYvMNttxav :xyz.tonk.site/repo
+the:BwPoQXvUVQzab85V8StJA2fbHddjjcriETW8G3nS1oUb :app.ranked.cheer/thing
+the:C1bRWsWCXNbFp8dEJtRgYAB7Y9YZ5vAWYRgFucf1YmNB :xyz.tonk.share/detail
+the:C9LzHaUUVrHBkHuLaceVmrxH1F9wNW4j5Ec3HpbT2bZM :xyz.tonk.command.site-select/site
+the:CEYzaqoWc3BRcUrBNQXAJapFwiLuBKvzqxQhjKpRUnoW :xyz.tonk.site/view
+the:CKUcNd11n2SUCwESzp8mgpfKWqGreNc4UHjvAjwiUBYy :tonk.dialog.intent.suggest/site
+the:CVL8V6a1wxXLhoEF3nhz6CZnwYBaJQqy3i5miAmk8ag1 :tonk.dialog.intent.interpret/site
+the:CZzJZvjNQMofNVVUNgx7Zq13mxMThAL9uf4zYuRdohY7 :xyz.tonk.share/time
+the:CfzLr7KzzTACbCjJmhDeaRA7fGAyHW1P52NY3hDznC9C :xyz.tonk.transplant/origin
+the:CiCjKW4vyYyjrHBXgxKLDqCncukPwiiyzr9fb8mSTDdd :xyz.tonk.repo/name
+the:CkJBwe9M74bE2avtu8ZrcYnjzjDFc5sH6FftKXCfVDRC :tonk.dialog.intent.suggest/max
+the:CocrKiYF6wi7gyDrnD8Bj8EKP9JcvzaRWUdWLb5LfcKT :xyz.changed.made/kind
+the:Cs1SMuM2z8Ev1XME6fzWCgPU4xfMGBbZheeteb8G7Z9L :xyz.late.pot/label
+the:CwVasD4mBcX32zMC9Bt8WPcvE1mQb9ncRPA9vJFZ883B :tonk.dialog.asset/name
+the:D2pZsg4onAyDNDroNmGfcH973XqxwNzs9ZLzTzDD4D4T :dialog.branch/revision
+the:D64iHJFSGdLyusvEZdFZsmKpZKMAKusxFGNasHrC1zo2 :tonk.dialog.intent.suggest/now
+the:DFbwrTw2NsmpvrsBFvPwMEuwEsz9pPVaF9YCY1nuCZ5e :xyz.tonk.agent-handoff/mode
+the:DQ5MYBzRcmFTbKZyS4xzQhixoGCzgmckXDF2QpQuCjF6 :xyz.tonk.authorization/proof
+the:DaVutDzyRZQAW2Wy3QJJJCopZCLfFa2dMDVKas7NEQkh :xyz.tonk.agent-invite/account
+the:DcBGHe21HQ2NxxcRjmH8fpySeueonYfpd1dpRev6wFYH :xyz.tonk.repo/agents
+the:DeiDhKJRF4JA4FtCvsst3wKZLGfPFsCh1TkUCz3gMgAe :xyz.changed.part/size
+the:DjNVGfvGvhGWArFbjgf8NdbMVRiW1RHYwrXCMGPD7jGw :xyz.changed.cmd-b/box
+the:DnT3denN1CJQnCZ3e5MVtSgEnPkAGZXEf7Kzyk8LThHy :tonk.dialog.intent.reading/command
+the:DsfU8nGuhEpRo6ma99raCCTKk6ugF8nczuqp72gDZhLG :xyz.tonk.library.component/name
+the:E537hUR3zciwdBYTRKF3cqpux2MzGtGdrUU9gLqQNfMQ :xyz.changed.cmd-f/box
+the:EAkLYM1WM4kaUGPAs9EKBoDBoh7uyUf7Vem43tMZ9yg1 :xyz.changed.cmd-d/by
+the:EEyPXYBjgazgujGJPnRkHbSkWGTseAoMbqoNEubrA9tb :xyz.changed.high/says
+the:ERGChdne6hpzMpwQnHXpXCWrUUfzpzpkx7gfLby36Gim :xyz.tonk.agent-session/reason
+the:EXDPE65k3axArzUyn4JUJeKKXwxARDFQktwUTrDGQPaS :xyz.changed.cmd-f/amount
+the:F1VHv6qnrbyHzv9y77kFy92fYNNKmSfeL7mKb19k78EG :xyz.tonk.component/module
+the:F33cyBkMeTnShpfVzQb51L6AAnssihNSbYdwB4KkKefN :xyz.changed.cmd-b/note
+the:F9AtBYz4XCJsbaM3gobG25BJTrKb8QQsT7KUbYMiE2h :xyz.late.plant/size
+the:FGfUkHGdi3LGAbQuGDiep56hYPPq5VBGvaFGj4oq75Py :xyz.tonk.invocation/answered
+the:FGs991BoEjZ7CvncoYwgnBQTgsBUpDtAXhYUfyjVYZ8n :xyz.tonk.blob/content-type
+the:FKFgHyjVvknqaFdtoJt4nwxMVZ7bCM7iYWZVeiZ69ea1 :xyz.changed.cmd-d/by
+the:FMWqb3vskeifQBctjNoAUosFx6yA1ngTvGC892LrPxjR :xyz.tonk.seed/install-version
+the:FNr3vur1BkVmkuTf7u8dqpub9TECkokBXcK7diCEMafb :xyz.album.card/picture
+the:FPVnax48yh38ff3M3rZrFEbYmmkTs32KBGhNGDmSuSHi :xyz.tonk.agent-invite/link
+the:FVnxyqQ3WgRTCKWMAX75zKXUTdSfGr1PwdvovJnnKUWN :xyz.changed.cmd-a/box
+the:FXKzBqvC7acB26MvRYe4disG8NcDBy5qHWGqHugyiZgH :xyz.tonk.site/path
+the:FXLdXbQ4Nx3iERtqiHq9CmhA624yqqCk1PVoMnoiMKAH :xyz.tonk.transplant/revision
+the:Fgi5D9WDB8e5hiHQ3qN1S5D5LuaEWzkftfu5vGuLA2fC :xyz.tonk.replica/kind
+the:FiGFfHqdUzPLYkq7fDTuwi9S9mJpjrLhxzj3JHWMLVHX :xyz.changed.tag/label
+the:Fm9koZZrVBYqHpvHfLT52i1YLEx2MvmjBjZ7sBn2eXtx :xyz.tonk.command.create-space/name
+the:FmfwsMM4v7XdroVfsWRFWEEctUaha279HiarGfKARfpo :tonk.dialog.intent.reading/ask
+the:FrFbHM7Tmu77zP8ADoBJND7kdJX2eo2fYXK9LSyG8FKY :xyz.tonk.seed-route/path
+the:FwN6HgrpihzX7c7RG9pUKy3G75PVKd5FqHcngtsqj9SC :xyz.changed.cmd-d/box
+the:FwRZa5pFnQ9sTZcDox5PqeMfj73w6zrCXrYe4KbdEVDU :xyz.tonk.notebook/title
+the:Fwd42Wd3rDALkrZQj42WRurUUpuAoDUqK3X8iuvG5NU9 :dialog.session/branch
+the:G25LUh1uPUwws7TUbwCEMNfttkfpxvxcMvdrozvqv1NL :xyz.tonk.seed/source
+the:G5TYdaP6eCB9onbTvnWYmKYvchLoyDKZK3Ykc2G4PBh :xyz.tonk.seed-name/entity
+the:G7dY5EQbXAp6Aed1gUpiPey8ke9Wk7m4ahmUST674UHf :tonk.dialog.intent.reading/completion
+the:G8UBAd7G4c5RWu5toCscaofk5KNAqCZxGGkRtJxMcY6F :xyz.tonk.invocation/failed
+the:GCaqyc5z9Q2TJvgcgnudCh35LMErAtMPfwfFPwM5VLGx :app.ranked.offer/bid
+the:GEizx2SwT3Lq8y3bSrniwTovQgzZQnXx8GxenGinJN7R :xyz.tonk.replica/name
+the:GHP3wa88wpeCQPeUoMVcowoywUYQkaWq9w6bnJHG9WQF :xyz.tonk.invocation/invoked
+the:GUq7ZhX7fvF4cbHVBe5NfnZQaHADt1nPs7f1C8TVKyPV :xyz.tonk.replica/subject
+the:GW8tFvpbPkNFYFDMAMRhNz2M6xhZk8CLBGQTsPkY6CC7 :xyz.tonk.rename-repository/name
+the:GYD7UZZxMkNa1BMgbPsqp5tR3A1JukicM6g9tB9eGi4t :app.ranked.thing/best
+the:GYcrYxiZPGHGxeTCUtFdxABK3M92QCGMAVe56P5HaWk4 :tonk.dialog.intent.answer/readings
+the:GYds5vuYDHFynLrn4s3kb6DUSnfPnZKnWHD7ySzaXVYn :tonk.dialog.intent.answer/ask
+the:GYr9obSvKUcSSAeFZwb8ZMrVD3wX6v5buZH1JCBudg7w :xyz.tonk.command.expel-member/member
+the:GduB8vCC7TzCEUtkicXFbbXNvb3LY6zrSGCd9XmY3gdg :xyz.changed.cmd-f/by
+the:GizCyzUJQ5Nz6U335AVJkzywTa8rdWvcTDdsVxuEPdNK :xyz.tonk.seed/replaces
+the:GjhPvh1EPkhxm92fEYqsiPXNe99X5ZsKdPKZzNVEzijs :tonk.dialog.intent.expression/time
+the:GmsW6a4JanTBJoLrPo3x4PzGAyuJfdFw9K6pupabtDRB :xyz.tonk.credential/seed
+the:GpSLTw412LmDbE1yJ5DbzUU7jGuGgXYbvxwktBmXsLxe :tonk.dialog.intent.interpret/input
+the:H9T4B5esYv9JFpXo56SRT4ZobMGstmCJ1QgQDikzDi6P :xyz.pets.feeder/letter
+the:HAVYyVy6KNDYBRB2XuuymnJNseNBQStD68daubuZnXHt :xyz.pets.bowl/food
+the:HM9r32JhjLyT7WG4DL78tRqZrjHvcPsCgdoVSHbiPhrJ :tonk.dialog.intent.reading/text
+the:HU5KHXzjQprYSpB5od9RLN8muLebggVbZsVM6S68memm :xyz.tonk.seed/prior
+the:HbfZWAyPDUFCAdLzBfM4Jx9qpi5RJ1BZdph8nwQ4refQ :app.ranked.thing/name
+the:HfKNsXUGzACCuYm3PDp9ka8Ygqt4DUpBTsBb9712jYLC :xyz.example.table/owner-name
+the:HkVbUmwjbEhT4yCzdNAPLbstgFv2wWvbWMYWUjkfePA8 :tonk.dialog.intent.suggest/input
+the:HwYZ27PjCeQVSefQ4oi7FFUfa8E5yookeLA59Q4LbtTC :xyz.album.wrap/cover
+the:J82taJHTq7U2te6dnQm1kd4c94dZTjz2qsP6P4gjJbco :xyz.tonk.command.create-space/remote
+the:J9sAQJPWAfM9s3VgAgckivi2uqA9PPb6mRz7HFzP8NP9 :xyz.tonk.notebook.block/source
+the:TJsJCRg5LkBYCCiqgx6VTzf3oS7sApS9ze5peoZhQ1o :tonk.dialog.intent.reading/claim
+the:wdXs6hwbc4Y9Jf9NBtZm5e6RDnEmcYhDxicUDXJXFed :tonk.dialog.intent.expression/input
+tonk:adhoc/route :xyz.tonk.adhoc/route
+tonk:agent-connection :xyz.tonk/agent-connection
+tonk:agent-handoff-state :xyz.tonk/agent-handoff-state
+tonk:agent-invite :xyz.tonk/agent-invite
+tonk:agent-provider :xyz.tonk/agent-provider
+tonk:agent-space :xyz.tonk/agent-space
+tonk:agent/session :xyz.tonk.agent/session
+tonk:agents :xyz.tonk/agents
+tonk:artifact/route :xyz.tonk.artifact/route
+tonk:asset :xyz.tonk/asset
+tonk:authorization :xyz.tonk/authorization
+tonk:blank :xyz.tonk/blank
+tonk:blob :xyz.tonk/blob
+tonk:command/answered :dialog.command/answered
+tonk:command/failed :dialog.command/failed
+tonk:command/invoked :xyz.tonk.command/invoked
+tonk:command/progress :dialog.command/progress
+tonk:command/unhandled :dialog.command/unhandled
+tonk:credential :xyz.tonk/credential
+tonk:directory/route :xyz.tonk.directory/route
+tonk:identity :xyz.tonk/identity
+tonk:intent-interpret :xyz.tonk/intent-interpret
+tonk:intent-suggest :xyz.tonk/intent-suggest
+tonk:invitation :xyz.tonk/invitation
+tonk:invitation/listed :xyz.tonk.invitation/listed
+tonk:invitation/minted :xyz.tonk.invitation/minted
+tonk:invite :xyz.tonk/invite
+tonk:invocation :xyz.tonk/invocation
+tonk:invocation/answered :xyz.tonk.invocation/answered
+tonk:invocation/failed :xyz.tonk.invocation/failed
+tonk:invocation/output :xyz.tonk.invocation/output
+tonk:invocation/state :xyz.tonk.invocation/state
+tonk:invocation/unhandled :xyz.tonk.invocation/unhandled
+tonk:load :xyz.tonk/load
+tonk:member :xyz.tonk/member
+tonk:replica :xyz.tonk/replica
+tonk:repository :xyz.tonk/repository
+tonk:route :xyz.tonk/route
+tonk:seed/available :xyz.tonk.seed/available
+tonk:seed/installed :xyz.tonk.seed/installed
+tonk:share/blocked :xyz.tonk.share/blocked
+tonk:site :xyz.tonk/site
+tonk:site-select :xyz.tonk/site-select
+tonk:space :xyz.tonk/space
+tonk:space/route :xyz.tonk.space/route
+tonk:state :xyz.tonk/state
+tonk:state/reported :xyz.tonk.state/reported
+tonk:sync :xyz.tonk/sync
+tonk:table :xyz.tonk/table
+tonk:workspace/shell :xyz.tonk.workspace/shell

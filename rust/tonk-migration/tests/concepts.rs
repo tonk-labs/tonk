@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::json;
-use tonk_migration::{Attribute, Concept, Kept, Origin, Rule, Space, convert, moved};
+use tonk_migration::{Attribute, Concept, Kept, Note, Origin, Rule, Space, convert, moved};
 
 fn space(text: &str) -> Space {
     serde_json::from_str(text).expect("a space")
@@ -231,5 +231,63 @@ fn it_leaves_the_names_of_tonks_pages_to_the_library() {
         let own = format!(":xyz.tonk/{name}-own");
         assert_eq!(moved(&space)["concept:own"], own);
         assert!(text(&space).contains(&format!(" :the {} ", &own[1..])));
+    }
+}
+
+/// Names that 0.5 told apart and that the letters of a relation do not: each
+/// definition has one of its own, the one that is written so already keeps it,
+/// and the report says it of every other.
+#[test]
+fn it_gives_each_definition_a_name_of_its_own() {
+    let alike = [
+        ["pet-name", "petName", "PetName", "pet_name", "pet name"].as_slice(),
+        &["shop/pet", "shop.pet"],
+        // The end of the fields' domain says the start of the name again.
+        &["cat", "pets/cat"],
+        &["n1a", "1a"],
+    ];
+    for names in alike {
+        for command in [false, true] {
+            let mut space = Space::default();
+            let id = "xyz.shop.pets/called".to_string();
+            let attribute = Attribute {
+                id,
+                kind: "text:".into(),
+                ..Attribute::default()
+            };
+            space.attributes.insert("the:called".into(), attribute);
+            for (at, name) in names.iter().enumerate() {
+                let address = format!("concept:{at}");
+                let concept = Concept {
+                    // One name may be a concept's and another a command's.
+                    command: command && at > 0,
+                    fields: BTreeMap::from([("called".into(), "the:called".into())]),
+                    ..Concept::default()
+                };
+                space.concepts.insert(address.clone(), concept);
+                space.names.insert(name.to_string(), address);
+            }
+            let moved = moved(&space);
+            let mut made: Vec<&String> = names
+                .iter()
+                .map(|name| &moved[&space.names[*name]])
+                .collect();
+            let first = made[0].clone();
+            assert!(
+                made[1..]
+                    .iter()
+                    .all(|name| name.starts_with(&format!("{first}-"))),
+                "{made:?}"
+            );
+            made.sort();
+            made.dedup();
+            assert_eq!(made.len(), names.len(), "{made:?}");
+
+            let told = convert(&space).into_iter().filter(|outcome| {
+                let notes = &outcome.result.as_ref().expect("a text").notes;
+                notes.contains(&Note::Name(first.clone()))
+            });
+            assert_eq!(told.count(), names.len() - 1, "{names:?}");
+        }
     }
 }

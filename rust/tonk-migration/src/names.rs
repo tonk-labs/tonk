@@ -213,7 +213,14 @@ pub(crate) struct Names {
     /// The relations that the library of 0.6 declares, and those that are
     /// fields of a command of a person's own.
     known: BTreeSet<String>,
+    /// The full name that another definition has, by the address of the one that
+    /// would have had it too and took another, and the facet of a view.
+    pub beside: BTreeMap<(String, Option<String>), String>,
 }
+
+/// One of those that would have one name: whether it is a person's, whether it
+/// is written otherwise than 0.6 does, and which it is. The first keeps the name.
+type Alike = (bool, bool, (String, String));
 
 impl Names {
     pub fn of(space: &Space) -> Self {
@@ -278,6 +285,7 @@ impl Names {
                 false => names.concepts.insert(address.clone(), record),
             };
         }
+        names.apart(space);
         let sent: BTreeSet<String> = names
             .commands
             .values()
@@ -395,6 +403,7 @@ impl Names {
                 );
             }
         }
+        names.views_apart();
         names.part(&taken);
         names.known = library.keys().cloned().collect();
         for (address, command) in &names.commands {
@@ -408,6 +417,64 @@ impl Names {
         }
         names.pictures(space);
         names
+    }
+
+    /// Give each concept and command a full name of its own. 0.5 told `petName`
+    /// from `pet-name`, and `pets/pet` from `pets.pet`, which come to one name in
+    /// the letters that a relation has: see [`plain`] and [`full`].
+    ///
+    /// It stays with the library's, then with the one that is written so
+    /// already, then with the first by name. Another has the sum of what it was
+    /// called at its end, which is the same on every device.
+    fn apart(&mut self, space: &Space) {
+        let mut called: BTreeMap<&str, &str> = BTreeMap::new();
+        for (name, address) in space.names.iter().filter(|(name, _)| *name != HOME) {
+            called.entry(address).or_insert(name);
+        }
+        let mut alike: BTreeMap<String, Vec<Alike>> = BTreeMap::new();
+        for (address, record) in self.concepts.iter().chain(&self.commands) {
+            if let Ok(record) = record {
+                let name = called.get(address.as_str()).copied();
+                let name = name.unwrap_or(address).to_string();
+                let library = space.library.contains(address);
+                let one = (!library, !is_plain(&name), (name, address.clone()));
+                alike.entry(record.full.clone()).or_default().push(one);
+            }
+        }
+        for (full, mut alike) in alike {
+            alike.sort();
+            for (own, _, (name, address)) in alike.into_iter().skip(1) {
+                let concepts = self.concepts.get_mut(&address);
+                let Some(Ok(record)) = concepts.or(self.commands.get_mut(&address)) else {
+                    continue;
+                };
+                // The new library says what its own are called.
+                if own {
+                    record.full = format!("{full}-{}", sum(&name));
+                    record.short = tail(&record.full, 1);
+                    self.beside.insert((address, None), full.clone());
+                }
+            }
+        }
+    }
+
+    /// The same for the facets of each view: `myView` beside `my-view`.
+    fn views_apart(&mut self) {
+        let mut alike: BTreeMap<String, Vec<Alike>> = BTreeMap::new();
+        for (of, claim) in &self.views {
+            let one = (!self.changed.contains(of), !is_plain(&of.1), of.clone());
+            alike.entry(claim.long.clone()).or_default().push(one);
+        }
+        for (long, mut alike) in alike {
+            alike.sort();
+            for (own, _, of) in alike.into_iter().skip(1) {
+                if let Some(claim) = self.views.get_mut(&of).filter(|_| own) {
+                    claim.long = format!("{long}-{}", sum(&of.1));
+                    claim.short = tail(&claim.long, 2);
+                    self.beside.insert((of.0, Some(of.1)), long.clone());
+                }
+            }
+        }
     }
 
     /// Say of each field of a person's own command that takes an uploaded
@@ -804,10 +871,7 @@ fn record(space: &Space, address: &str, concept: &Concept) -> Result<Record, Kep
             // One that a person chose may begin as another does.
             let hash = match hashed(address) || space.library.contains(address) {
                 true => address.rsplit(':').next().unwrap_or(address).to_lowercase(),
-                false => {
-                    let sum = Sha256::digest(address.as_bytes());
-                    sum.iter().map(|byte| format!("{byte:02x}")).collect()
-                }
+                false => sum(address),
             };
             format!("concept-{}", hash.chars().take(8).collect::<String>())
         });
@@ -823,6 +887,17 @@ fn record(space: &Space, address: &str, concept: &Concept) -> Result<Record, Kep
         fields,
         held: None,
     })
+}
+
+/// Whether `name` is written as a relation of 0.6 is: `pets/pet-name`.
+fn is_plain(name: &str) -> bool {
+    plain(name) == name && !name.contains('.') && name.matches('/').count() < 2
+}
+
+/// Eight letters that tell `name` from others.
+fn sum(name: &str) -> String {
+    let sum = Sha256::digest(name.as_bytes());
+    sum[..4].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The full name of a concept called `name`: its fields' common domain,
