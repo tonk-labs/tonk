@@ -4979,7 +4979,7 @@ pub(crate) mod tests {
             .execute(
                 r#"return {
                     settingsVisible: !!document.querySelector('[data-settings-view]')?.getClientRects().length,
-                    spacesVisible: !!document.querySelector('hub-collection[data-spaces-view]')?.getClientRects().length,
+                    spacesVisible: !!document.querySelector('[data-spaces-sheet]')?.getClientRects().length,
                     noticeVisible: !!document.querySelector('.account-email-notice')?.getClientRects().length,
                 };"#,
                 Vec::new(),
