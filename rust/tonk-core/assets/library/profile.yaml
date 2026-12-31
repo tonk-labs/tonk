@@ -8948,7 +8948,8 @@ element!: &account-settings
           const next = self.querySelector('[data-agent-next]');
           if (next) next.disabled = false;
           self.agentSpaces(described?.spaces);
-          if (kept?.step === 'spaces') self.agentStep('spaces');
+          // Only with the agent they chose: the next step doesn't name it.
+          if (kept?.step === 'spaces' && self.agentChosen() === kept.agent) self.agentStep('spaces');
         }, (error) => {
           if (error.status === 404 || error.status === 410) {
             self.agentError('Nothing was granted. Start connecting again from your app.', 'this request expired');

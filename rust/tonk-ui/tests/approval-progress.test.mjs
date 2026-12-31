@@ -279,6 +279,7 @@ test('the agent approval goes on from its answers when the settings are drawn an
   }
   const listed = ['one', 'two'].map(key => ({ key, name: key, synced: true }));
   let spaces = [];
+  let agents = [{ key: 'old', name: 'Old' }];
   let request = 'first';
   const draw = async () => {
     const pane = { dataset: { agentStep: 'agent' } };
@@ -296,7 +297,7 @@ test('the agent approval goes on from its answers when the settings are drawn an
       pane() {}, text() {}, agentCount() {}, agentPick() {},
       agentRequest: () => request,
       agentStep: step => { pane.dataset.agentStep = step; },
-      api: async () => ({ client_name: 'Claude', agents: [{ key: 'old', name: 'Old' }], spaces }),
+      api: async () => ({ client_name: 'Claude', agents, spaces }),
       querySelector: selector => nodes[selector] ?? null,
       querySelectorAll: selector => selector === '[data-agent-spaces] [data-key]' ? list.querySelectorAll('[data-key]') : [],
     });
@@ -346,6 +347,19 @@ test('the agent approval goes on from its answers when the settings are drawn an
     const third = await draw();
     assert.equal(third.access('two'), 'read');
     assert.equal(third.access('one'), 'none');
+
+    // An agent no longer on offer is asked for again: going on would give
+    // the access to whichever agent is selected in its place.
+    third.chooseAgent('old');
+    third.self.agentNext();
+    for (const [left, selected] of [[[{ key: 'other', name: 'Other' }], 'other'], [[], '']]) {
+      agents = left;
+      const without = await draw();
+      assert.equal(without.agent(), selected);
+      assert.equal(without.step(), 'agent');
+    }
+    agents = [{ key: 'old', name: 'Old' }];
+    assert.equal((await draw()).step(), 'spaces', 'and goes on when it is listed again');
 
     // Another app's request starts from the beginning.
     request = 'second';
