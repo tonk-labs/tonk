@@ -1837,14 +1837,21 @@ async fn it_passes_over_a_name_that_no_run_gives() -> Result<()> {
 #[tokio::test]
 async fn it_passes_over_a_name_that_its_views_cannot_have() -> Result<()> {
     let text = |text: &str| Value::String(text.into());
-    let long = format!("xyz.my.late.{}/zoo", "a".repeat(44));
+    let long = |count: usize| -> Vec<String> {
+        let long = |at| format!("xyz.my.late.{}{at:04}/zoo", "a".repeat(40));
+        (0..count).map(long).collect()
+    };
+    let one = |name: &str| vec![name.to_string()];
     let cases = [
-        ("space:zoo", long.as_str()),
-        ("space:view", "xyz.my.late.zoo.view/my-view"),
-        ("space:one", "xyz.my.late.Ab/pet-name"),
-        ("space:one", "xyz.my.late.a--b/pet-name"),
+        ("space:zoo", long(1)),
+        ("space:zoo", long(2)),
+        ("space:zoo", long(1000)),
+        ("space:view", one("xyz.my.late.zoo.view/my-view")),
+        ("space:one", one("xyz.my.late.Ab/pet-name")),
+        ("space:one", one("xyz.my.late.a--b/pet-name")),
     ];
-    for (of, name) in cases {
+    for (of, names) in cases {
+        let name = format!("{} of {}", names[0], names.len());
         let garden = Garden::open().await?;
         let a = garden.device("a").await?;
         let mut rows = planted();
@@ -1859,7 +1866,9 @@ async fn it_passes_over_a_name_that_its_views_cannot_have() -> Result<()> {
         rows.push(("xyz.tonk.view/myView", "space:zoo", text("<b>{name}</b>")));
         rows.push(("xyz.tonk.view/ui", "space:zoo", text("<i>{name}</i>")));
         brings_from(&garden, "shared", &a, &rows).await?;
-        let forged = [("xyz.tonk.migration/became", of, text(name))];
+        let forged = names.iter();
+        let forged = forged.map(|name| ("xyz.tonk.migration/became", of, text(name)));
+        let forged: Vec<_> = forged.collect();
         brings_from(&garden, "peer", &a, &forged).await?;
         let report = garden.migrate(&a, LIBRARY).await?.context("a report")?;
         for of in [
@@ -1875,7 +1884,7 @@ async fn it_passes_over_a_name_that_its_views_cannot_have() -> Result<()> {
         }
         let entries = report.entries.iter().filter(|entry| {
             let mut notes = entry.became.iter().flatten();
-            notes.any(|note| matches!(note, Note::Passed { said } if said == name))
+            notes.any(|note| matches!(note, Note::Passed { said } if names.contains(said)))
         });
         assert_eq!(entries.count(), 1, "{name}");
         let read = "(select (plant:1 :zoo-view/my-view ?drawn))";

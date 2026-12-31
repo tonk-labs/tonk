@@ -5,6 +5,7 @@
 //! its own name. Facts stay under the full name, so nothing stored moves.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter;
 use std::str::FromStr;
 
 use base58::ToBase58 as _;
@@ -165,8 +166,10 @@ pub(crate) struct Record {
     pub full: String,
     /// What it was called in 0.5, or its address where it had no name: `todo`.
     pub called: String,
-    /// The full name that an earlier run gave it, where it has that.
-    given: Option<String>,
+    /// Whether an earlier run gave it its full name.
+    given: bool,
+    /// The names given to it that leave no room for those of its views.
+    passed: Vec<String>,
     pub fields: BTreeMap<String, Field>,
     /// The fields the library's record of this name holds, where it is the
     /// library's.
@@ -235,46 +238,36 @@ type Alike = (bool, bool, bool, (String, String));
 
 impl Names {
     /// The names of what `space` holds. One that an earlier run gave counts, and
-    /// anybody can write that one did: where 0.6 would refuse what is made with
-    /// it, and not what is made without, it is passed over.
+    /// anybody can write that one did, any number of times: where 0.6 would
+    /// refuse what is made with those of a definition, and not what is made with
+    /// none, all of them are passed over. Most that it would are by then: see
+    /// [`record`].
     pub fn of(space: &Space) -> Self {
         let mut names = Self::with(space);
         let mut space = space.clone();
         let mut passed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         loop {
-            let refused = names.refused();
-            let given = refused.iter().filter_map(|(address, count)| {
+            let mut refused = names.refused();
+            refused.retain(|address, _| {
                 let record = names.concepts.get(address);
-                let record = record.or(names.commands.get(address))?.as_ref().ok()?;
-                Some((address.clone(), record.given.clone()?, *count))
+                let record = record.or(names.commands.get(address));
+                record.is_some_and(|record| record.as_ref().is_ok_and(|record| record.given))
             });
-            let given: Vec<_> = given.collect();
-            if given.is_empty() {
+            if refused.is_empty() {
                 break;
             }
             let mut without = space.clone();
-            for (address, name, _) in &given {
-                without
-                    .given
-                    .entry(address.clone())
-                    .or_default()
-                    .remove(name);
-            }
+            without
+                .given
+                .retain(|address, _| !refused.contains_key(address));
             let less = Self::with(&without).refused();
-            let mut dropped = false;
-            for (address, name, count) in given {
-                if less.get(&address).is_none_or(|less| *less < count) {
-                    space
-                        .given
-                        .entry(address.clone())
-                        .or_default()
-                        .remove(&name);
-                    passed.entry(address).or_default().insert(name);
-                    dropped = true;
-                }
-            }
-            if !dropped {
+            refused.retain(|address, count| less.get(address).is_none_or(|less| less < count));
+            if refused.is_empty() {
                 break;
+            }
+            for address in refused.into_keys() {
+                let given = space.given.remove(&address).unwrap_or_default();
+                passed.insert(address, given);
             }
             names = Self::with(&space);
         }
@@ -448,7 +441,7 @@ impl Names {
             };
             let (domain, name) = record.full.split_once('/').unwrap_or(("", &record.full));
             for facet in view.facets.keys() {
-                let long = format!("{domain}.{name}.view/{}", plain(facet));
+                let long = viewed(domain, name, facet);
                 // The library calls some of its views by the concept's name
                 // in 0.5 or by its address, and the concept by another.
                 let called = space.names.iter().filter(|(_, of)| *of == address);
@@ -573,7 +566,9 @@ impl Names {
         };
         let refused = self.passed.get(address);
         let passed = given.iter().filter(|given| {
-            !is_name(given, &record.full) || refused.is_some_and(|of| of.contains(*given))
+            !is_name(given, &record.full)
+                || record.passed.contains(given)
+                || refused.is_some_and(|of| of.contains(*given))
         });
         let passed = passed.map(|given| Note::Passed {
             said: given.chars().take(80).collect(),
@@ -1037,15 +1032,24 @@ fn record(space: &Space, address: &str, concept: &Concept) -> Result<Record, Kep
     }
     // An earlier run may have named it when it was called less, and of several
     // names that it was given, the one that tells it from another is first.
+    let mut passed = Vec::new();
     let kept = candidates.iter().find_map(|(name, called)| {
         let made = full(name, &fields);
         let given = given
             .iter()
             .filter(|given| is_of(given, name, &made, called));
-        let kept = given.min_by_key(|given| !given.ends_with(&sum(called)))?;
+        // One is no better than the name made now, which has room for the
+        // views that this one has none for.
+        let refused = too_long(space, address, &made);
+        let (given, long): (Vec<&String>, Vec<&String>) =
+            given.partition(|given| too_long(space, address, given) <= refused);
+        passed.extend(long.into_iter().cloned());
+        let kept = given
+            .into_iter()
+            .min_by_key(|given| !given.ends_with(&sum(called)))?;
         Some((kept.to_string(), called.clone()))
     });
-    let given = kept.as_ref().map(|(given, _)| given.clone());
+    let given = kept.is_some();
     let (full, called) = kept.unwrap_or_else(|| {
         let (name, called) = candidates.swap_remove(0);
         (full(&name, &fields), called)
@@ -1060,6 +1064,7 @@ fn record(space: &Space, address: &str, concept: &Concept) -> Result<Record, Kep
         full,
         called,
         given,
+        passed,
         fields,
         held: None,
     })
@@ -1080,6 +1085,21 @@ fn sum(name: &str) -> String {
 fn within(one: &str, other: &str) -> bool {
     let rest = one.strip_prefix(other);
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// The full name of the view `facet` of the concept `domain/name`.
+fn viewed(domain: &str, name: &str, facet: &str) -> String {
+    format!("{domain}.{name}.view/{}", plain(facet))
+}
+
+/// How many names 0.6 refuses of the definition at `address` and of its views,
+/// where its full name is `full`.
+fn too_long(space: &Space, address: &str, full: &str) -> usize {
+    let (domain, name) = full.split_once('/').unwrap_or(("", full));
+    let view = space.views.get(address);
+    let facets = view.into_iter().flat_map(|view| view.facets.keys());
+    let all = iter::once(full.to_string()).chain(facets.map(|facet| viewed(domain, name, facet)));
+    all.filter(|name| The::from_str(name).is_err()).count()
 }
 
 /// Whether `part` is lowercase words of letters and digits joined by one `-`,
