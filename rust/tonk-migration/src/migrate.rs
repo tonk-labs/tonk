@@ -10,9 +10,10 @@ use dialog_notation::{
     Analyzer, ApplyError, Checked, Declaration, Did, DocumentReport, FormReport, check, stage,
 };
 use dialog_repository::{
-    Branch, CommitError, MigrateEnv, Migrated, Migration, StoredRule, Transaction, TransactionBatch,
+    Branch, CommitError, MigrateEnv, Migrated, Migration, Repository, StoredRule, SyncEnv,
+    SyncError, Transaction, TransactionBatch, Upstream,
 };
-use futures_util::future::try_join4;
+use futures_util::future::{try_join, try_join3, try_join5};
 use sha2_0_10::{Digest as _, Sha256};
 
 use crate::asked;
@@ -20,8 +21,8 @@ use crate::names::{HOME, hashed};
 use crate::route;
 use crate::seed::{self, is_document};
 use crate::store::{
-    ReadError, defines, defining, deriving, facts, library_runs, names_the_one, naming, opens,
-    space, valued,
+    ReadError, deduces, defines, defining, deriving, facts, library_runs, names_the_one, naming,
+    opens, renamed, space, stated, states, valued,
 };
 use crate::text::{self, Latest, Place, aged, latest, place};
 use crate::{
@@ -52,6 +53,9 @@ pub enum MigrationError {
     /// Dialog did not migrate or commit.
     #[error(transparent)]
     Commit(#[from] CommitError),
+    /// Dialog did not push what it migrated ([`migrate_and_push`]).
+    #[error(transparent)]
+    Sync(#[from] SyncError),
 }
 
 /// What became of one thing a person's space held.
@@ -123,8 +127,105 @@ pub enum Standing {
     /// device brought them. Convert them with [`migrate`]. The space works
     /// without: open it whatever comes of that.
     Late,
+    /// A space of 0.6 whose head is stored as 0.5 stored one: another device
+    /// brought it. Dialog takes no commit on it before [`migrate`], and there
+    /// is nothing to ask a person.
+    Relaid,
     /// A space that 0.5 made and nothing has converted.
     Earlier,
+}
+
+/// The branch that says of which release a space is.
+const MAIN: &str = "main";
+
+/// Whether 0.5 wrote `branch` and nothing has converted it. It asks nothing of
+/// a server where the head is stored as 0.6 stores one.
+///
+/// How a head is stored does not tell by itself, for another device may have
+/// brought a space of 0.6 back in the layout of 0.5. This device knows a branch
+/// that it has seen as one of 0.6. Of another, what the branch holds tells: the
+/// mark of a run, or a concept or a rule as only 0.6 stores one.
+///
+/// That there is nothing of 0.5 to convert does not tell: an account of 0.5 is
+/// a `main` as well and has no library, and to move it shuts out every device
+/// that still runs 0.5. So a branch that nothing speaks for is one of 0.5, and
+/// its person is asked.
+pub async fn is_earlier<E: MigrateEnv + Reader>(
+    branch: &Branch,
+    env: &E,
+) -> Result<bool, MigrationError> {
+    let earlier = branch.needs_migration(env).await?;
+    Ok(earlier && !says_so(branch, env).await.map_err(MigrationError::Read)?)
+}
+
+/// Whether the space that `branch` is of is one that 0.5 made and nobody has
+/// converted, so that a person has to be asked. A branch beside `main`, such as
+/// `meta`, may hold nothing that says so, and where `main` is converted nobody
+/// is asked again, unless the branch follows another space than `main` does.
+///
+/// Whoever writes what says so into a space of 0.5 has it converted without a
+/// person asked, and in full: they could convert it themselves.
+pub async fn is_unconverted<E: MigrateEnv + Reader>(
+    branch: &Branch,
+    env: &E,
+) -> Result<bool, MigrationError> {
+    if !is_earlier(branch, env).await? {
+        return Ok(false);
+    }
+    let main = main_says_so(branch, env).await;
+    Ok(!main.map_err(MigrationError::Read)?)
+}
+
+/// Whether one of two says so, asked together.
+async fn either(
+    one: impl Future<Output = Result<bool, ReadError>>,
+    other: impl Future<Output = Result<bool, ReadError>>,
+) -> Result<bool, ReadError> {
+    let (one, other) = try_join(one, other).await?;
+    Ok(one || other)
+}
+
+/// Whether `main` says it for the branch beside it. It does not for one that
+/// follows a space of its own: beside the `main` of a profile stands the
+/// branch of each further account, and another's conversion is none of theirs.
+async fn main_says_so<E: MigrateEnv + Reader>(branch: &Branch, env: &E) -> Result<bool, ReadError> {
+    if branch.name() == MAIN {
+        return Ok(false);
+    }
+    let main = Repository::from(branch.of().clone()).branch(MAIN).open();
+    let main = main.perform(env).await?;
+    let own = follows(branch);
+    if own.is_some() && own != follows(&main) {
+        return Ok(false);
+    }
+    says_so(&main, env).await
+}
+
+/// The space elsewhere that `branch` is synced with, as that of an account is.
+/// `None` where it is synced with none.
+pub fn follows(branch: &Branch) -> Option<String> {
+    branch
+        .upstreams()
+        .iter()
+        .find_map(|upstream| match upstream {
+            Upstream::Local { .. } => None,
+            Upstream::Remote { remote, .. } => Some(remote.did().to_string()),
+            // Which it is of is not known, so it is the same as no other.
+            Upstream::Unreachable { target, .. } => Some(target.to_string()),
+        })
+}
+
+async fn says_so<E: MigrateEnv + Reader>(branch: &Branch, env: &E) -> Result<bool, ReadError> {
+    if asked::known(branch, env).await? {
+        return Ok(true);
+    }
+    let (marks, states, deduces) = try_join3(
+        facts(branch, DOMAIN, env),
+        states(branch, env),
+        deduces(branch, env),
+    )
+    .await?;
+    Ok(has_run(&marks) || states || deduces)
 }
 
 /// What the space at `branch` is. Ask it whenever the branch is opened and
@@ -155,16 +256,17 @@ pub async fn standing<E: MigrateEnv + Reader>(
         return Ok(Standing::Current);
     }
     if earlier {
-        let marks = facts(branch, DOMAIN, env).await.map_err(read)?;
-        return Ok(match has_run(&marks) {
-            true => Standing::Late,
+        return Ok(match says_so(branch, env).await.map_err(read)? {
+            true => Standing::Relaid,
             false => Standing::Earlier,
         });
     }
     // Together: none waits for what another finds, and a device that holds
     // little of the space fetches it.
     let marks = facts(branch, DOMAIN, env);
-    let (marks, runs, defines, held) = Box::pin(try_join4(
+    let (ours, marks, runs, defines, held) = Box::pin(try_join5(
+        // What stands beside a `main` of 0.6 as one of 0.6 is.
+        either(says_so(branch, env), main_says_so(branch, env)),
         marks,
         library_runs(branch, env),
         defines(branch, env),
@@ -218,7 +320,7 @@ pub async fn standing<E: MigrateEnv + Reader>(
     if let Some(head) = head
         && branch.revision().is_some_and(|now| now.tree == head.tree)
     {
-        asked::keep(branch, &head, named, env).await;
+        asked::keep(branch, &head, named, ours, env).await;
     }
     Ok(Standing::Current)
 }
@@ -249,6 +351,17 @@ fn names_one<'a>(fact: &Fact, kept: &'a BTreeMap<Entity, Origin>) -> Option<&'a 
         _ => None,
     };
     value.or_else(|| kept.get(&fact.of).filter(|_| hashed(fact.of.as_str())))
+}
+
+/// Whether a branch that declares the concepts `held` has `libraries`, or those
+/// of another version: most of what they declare is there. `None` where they
+/// declare nothing to know them by.
+fn has_library(libraries: &[Library<'_>], held: &BTreeSet<String>) -> Option<bool> {
+    let texts = libraries.iter().map(|library| library.text);
+    let declares = texts.flat_map(|text| text.split("(concept :").skip(1));
+    let names = declares.filter_map(|rest| rest.split([' ', '\n', ')']).next());
+    let names: BTreeSet<String> = names.map(|name| format!("{name}:")).collect();
+    (!names.is_empty()).then(|| names.intersection(held).count() * 2 >= names.len())
 }
 
 /// Whether the facts of [`DOMAIN`] say that a run has gone over the branch.
@@ -447,6 +560,47 @@ pub async fn migrate<E: MigrateEnv + Reader>(
     analyzer: &Analyzer,
     env: &E,
 ) -> Result<Option<Report>, MigrationError> {
+    let Some((entries, batch)) = Box::pin(chain(branch, install, analyzer, false, env)).await?
+    else {
+        return Ok(None);
+    };
+    let migrated = Box::pin(batch.migrate().perform(env)).await?;
+    Ok(Some(Report { entries, migrated }))
+}
+
+/// [`migrate`] for a branch that has a remote: `branch` goes forward only once
+/// the remote took all of it, so no other device holds a move of its own beside
+/// this one. Nothing is left to push then.
+///
+/// Pull before this. Where another device was first the remote refuses it,
+/// [`PushError::NonFastForward`] under [`MigrationError::Sync`], and the branch
+/// is as it was, as it is after every other error: pull, and call this again.
+/// `None` where there is nothing to bring over, and nothing is pushed then.
+///
+/// [`PushError::NonFastForward`]: dialog_repository::PushError::NonFastForward
+pub async fn migrate_and_push<E: SyncEnv + Reader>(
+    branch: &Branch,
+    install: &Install<'_>,
+    analyzer: &Analyzer,
+    env: &E,
+) -> Result<Option<Report>, MigrationError> {
+    let Some((entries, batch)) = Box::pin(chain(branch, install, analyzer, true, env)).await?
+    else {
+        return Ok(None);
+    };
+    let migrated = Box::pin(batch.migrate().push(branch).perform(env)).await?;
+    Ok(Some(Report { entries, migrated }))
+}
+
+/// All that a run writes, in one chain that has not moved the branch yet, begun
+/// to be pushed where `to_push` says so.
+async fn chain<E: MigrateEnv + Reader>(
+    branch: &Branch,
+    install: &Install<'_>,
+    analyzer: &Analyzer,
+    to_push: bool,
+    env: &E,
+) -> Result<Option<(Vec<Entry>, TransactionBatch)>, MigrationError> {
     if !needed(branch, env).await? {
         return Ok(None);
     }
@@ -462,8 +616,12 @@ pub async fn migrate<E: MigrateEnv + Reader>(
         || library_runs(branch, env)
             .await
             .map_err(MigrationError::Read)?;
-    // A space that 0.6 made has the new library, or is one that takes none.
-    let ran = has_run(&marks) || !again;
+    // A space that 0.6 made has the new library, or is one that takes none. A
+    // mark does not say that it is there, for anyone can write one.
+    let ran = !again || {
+        let stated = stated(branch, env).await.map_err(MigrationError::Read)?;
+        has_library(install.libraries, &stated).unwrap_or_else(|| has_run(&marks))
+    };
     let marks: BTreeSet<Mark> = marks.into_iter().filter_map(Mark::read).collect();
     // Where a library states a document anew, what stands there is asked too.
     let documents = install.withdraw.iter().filter(|fact| is_document(fact));
@@ -504,7 +662,11 @@ pub async fn migrate<E: MigrateEnv + Reader>(
         .map_err(MigrationError::Read)?;
     let mut outcomes = convert(&held);
     loop {
-        let Some(begun) = Box::pin(branch.migration().perform(env)).await? else {
+        let begin = match to_push {
+            true => branch.migration().to_push(),
+            false => branch.migration(),
+        };
+        let Some(begun) = Box::pin(begin.perform(env)).await? else {
             return Ok(None);
         };
         let attempt = attempt(
@@ -512,7 +674,7 @@ pub async fn migrate<E: MigrateEnv + Reader>(
             analyzer, env, again,
         );
         match Box::pin(attempt).await? {
-            Attempt::Done(report) => return Ok(Some(*report)),
+            Attempt::Done(entries, batch) => return Ok(Some((entries, *batch))),
             // The chain went with the text that was refused. What rests on
             // that text is refused by the check, the next time round.
             Attempt::Refused(refused) => {
@@ -525,7 +687,8 @@ pub async fn migrate<E: MigrateEnv + Reader>(
 }
 
 enum Attempt {
-    Done(Box<Report>),
+    /// What became of each thing, and the chain with all of it.
+    Done(Vec<Entry>, Box<TransactionBatch>),
     /// The outcomes at these places are not written, each with why.
     Refused(Vec<(usize, String)>),
 }
@@ -927,9 +1090,28 @@ async fn attempt<E: MigrateEnv + Reader>(
         }
     }
     transaction = transaction.assert(Ran);
-    let batch = Box::pin(transaction.commit().perform(env)).await?;
-    let migrated = Box::pin(batch.migrate().perform(env)).await?;
-    Ok(Attempt::Done(Box::new(Report { entries, migrated })))
+    let mut batch = Box::pin(transaction.commit().perform(env)).await?;
+    for (from, to) in carried(held, marks) {
+        batch = batch.carries(from, to);
+    }
+    Ok(Attempt::Done(entries, Box::new(batch)))
+}
+
+/// Every name that a run writes anew, here or on another device, with what it
+/// becomes: Dialog finds by it what an edit that was not sent has replaced. It
+/// is said in every run, for what another device wrote is there under its new
+/// name alone.
+///
+/// Two devices that called a definition otherwise on 0.5 each gave it a name,
+/// and each left its own in `marks`.
+fn carried(held: &Space, marks: &BTreeSet<Mark>) -> BTreeSet<(Entity, Entity)> {
+    let now = moved(held);
+    let now = now
+        .iter()
+        .filter_map(|(address, now)| renamed(address, now));
+    let became = marks.iter().filter(|mark| mark.says == Says::Became);
+    let became = became.filter_map(|mark| renamed(mark.of.as_str(), &mark.said));
+    now.chain(became).collect()
 }
 
 /// Whether `of` is a route of the library's own.

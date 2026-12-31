@@ -1781,6 +1781,7 @@ fn it_gives_a_receipt_in_the_spaces_line_after_a_change() {
         "self.closest('hub-discover')?.follow?.(id, 'repository-rename', 'renamed',",
         "self.closest('hub-discover')?.follow?.(id, 'space-removal', 'removed',",
         "[action === 'leave' ? 'left' : 'deleted', name]",
+        "self.receipt(says && detail ? [...words, `· ${detail}`] : words)",
     ] {
         assert!(
             PROFILE.contains(contract),

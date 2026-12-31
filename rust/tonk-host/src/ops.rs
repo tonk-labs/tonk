@@ -151,6 +151,13 @@ const WAITING_CONTROL: &str = "waits-for-connection";
 /// The same where this device has no proof yet that it may read the space.
 const REFUSED_CONTROL: &str = "waits-for-access";
 
+/// The same where the person paused the space, and is asked whether it may
+/// send once.
+const PAUSED_CONTROL: &str = "waits-to-send";
+
+/// The space waits, and all of it is fetched first so that it can be read.
+const FETCHING_CONTROL: &str = "fetches-to-read";
+
 /// The same where the person has not asked for a move at all.
 const HELD_CONTROL: &str = "earlier-release";
 
@@ -199,10 +206,13 @@ fn handle_control_frame(
         return true;
     }
     match control.name.as_str() {
-        name @ (UPGRADING_CONTROL | WAITING_CONTROL | REFUSED_CONTROL | HELD_CONTROL
-        | OUTDATED_CONTROL) => {
+        name @ (UPGRADING_CONTROL | WAITING_CONTROL | REFUSED_CONTROL | PAUSED_CONTROL
+        | FETCHING_CONTROL | HELD_CONTROL | OUTDATED_CONTROL) => {
             let payload = js_sys::Object::new();
             let _ = Reflect::set(&payload, &"control".into(), &name.into());
+            if let Some(reads) = &control.reads {
+                let _ = Reflect::set(&payload, &"reads".into(), &reads.as_str().into());
+            }
             invoke_method(consumer, "notice", &payload, None);
         }
         UNSAVED_CONTROL => {
@@ -241,7 +251,8 @@ fn handle_control_frame(
     true
 }
 
-/// A control frame's fields: its name and, for one that says why, the reason.
+/// A control frame's fields: its name, the reason where it says why, the
+/// event it is said of, and for a space that waits the branch to read from.
 #[derive(serde::Deserialize)]
 struct ControlFrame {
     #[serde(rename = "control")]
@@ -251,6 +262,9 @@ struct ControlFrame {
     /// The event it is said of.
     #[serde(default)]
     event: Option<String>,
+    /// The branch that shows what is here while the space waits.
+    #[serde(default)]
+    reads: Option<String>,
 }
 
 /// The control frame `frame` carries, if it is one: a JSON object whose
@@ -641,7 +655,7 @@ fn handle_move(ev: &CustomEvent) {
     };
     let choice = match get_string(&detail, "choice").as_deref() {
         Some("convert") => Move::Convert,
-        Some("alone") => Move::Alone,
+        Some("send") => Move::Send,
         _ => {
             let error = ErrorDetail::new(ErrorKind::Parse, "tonk-move: no such detail.choice");
             return install_rejected_promise(&detail, error);

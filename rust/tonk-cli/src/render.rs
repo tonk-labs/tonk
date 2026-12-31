@@ -21,7 +21,7 @@ impl TonkSite {
     async fn place(&self, place: Option<&str>) -> Result<BranchSession, RenderError> {
         let read = |error: dialog_reactor::ReactorError| RenderError::Read(error.to_string());
         let Some(place) = place else {
-            return self.branch().await.map_err(read);
+            return self.branch_to_read().await.map_err(read);
         };
         let (branch, space) = match place.split_once('@') {
             Some((branch, space)) => (branch, Some(space)),
@@ -31,7 +31,7 @@ impl TonkSite {
         if space.is_some_and(|space| space != own) {
             return Err(RenderError::Elsewhere(place.into()));
         }
-        self.named_branch(branch).await.map_err(read)
+        self.named_branch_to_read(branch).await.map_err(read)
     }
 }
 

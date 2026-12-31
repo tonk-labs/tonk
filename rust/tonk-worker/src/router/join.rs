@@ -1556,8 +1556,8 @@ fn classify_authorization(authorization: &AuthorizeError) -> JoinFailure {
 
 /// Have the content a join pulled into `branch` moved to this release where
 /// an earlier one wrote it, before it is read or written. `false` where that
-/// waits for a person ([`ReactorError::Held`]): the space is left as it is,
-/// and its page offers to convert it.
+/// waits, for a person ([`ReactorError::Held`]) or for access to a server that takes it
+/// ([`ReactorError::Waits`]): the space is left as it is, and its page says so.
 async fn move_content(
     tonk: &TonkState,
     branch: &Branch,
@@ -1580,7 +1580,13 @@ async fn move_content(
     session.state.retry_migration();
     match super::query::move_once(tonk, content).await {
         Ok(_) => {}
-        Err(ReactorError::Held { .. }) => return Ok(false),
+        // Who joins to read can't send a move, and is shown what is here. A
+        // server that was lost fails the join, which is made again then.
+        Err(
+            ReactorError::Held { .. }
+            | ReactorError::Waits { refused: true, .. }
+            | ReactorError::Paused,
+        ) => return Ok(false),
         Err(error @ ReactorError::NewerFormat { .. }) => return Err(classify_pull(&error)),
         Err(error) => return Err(failed("migrate", error.to_string())),
     }
@@ -4614,7 +4620,7 @@ mod earlier_release_tests {
         ended.expect("its stream ends, and it asks again");
         assert_eq!(open().await.revision(), before, "nothing was written");
 
-        crate::router::library::convert(&space);
+        crate::router::library::convert_space(&space);
         let moved = super::move_content(&tonk, &branch, &space).await.unwrap();
         assert!(moved);
         assert_ne!(branch.revision(), before, "the join goes on from the move");
@@ -4655,7 +4661,7 @@ mod earlier_release_tests {
         super::pull_upstream(&tonk, &main).await.unwrap();
         assert_eq!(open("main").await.revision(), before);
 
-        crate::router::library::convert(&space);
+        crate::router::library::convert_space(&space);
         super::pull_upstream(&tonk, &main).await.unwrap();
         assert_ne!(open("main").await.revision(), before);
     }

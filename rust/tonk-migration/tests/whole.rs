@@ -19,14 +19,14 @@ use dialog_notation::{Analyzer, answer, apply, check_on};
 use dialog_peer::helpers::{test_grant, test_state, test_system};
 use dialog_peer::{OpenCredential, Peer, Session};
 use dialog_repository::helpers::{Counting, Order};
-use dialog_repository::{Branch, Download, Repository, RepositoryExt as _};
+use dialog_repository::{Branch, Download, PushError, Repository, RepositoryExt as _, SyncError};
 use dialog_storage::provider::storage::{CredentialStore, NativeSpace, Storage};
 use dialog_varsig::Principal as _;
 use futures_util::{FutureExt as _, TryStreamExt as _};
 use tempfile::TempDir;
 use tonk_migration::{
     Changed, Entry, Install, Kept, Library, MigrationError, Note, Origin, Report, Standing, beside,
-    changed, is_document, migrate, needed, standing, yielding,
+    changed, is_document, migrate, migrate_and_push, needed, standing, yielding,
 };
 
 const GARDEN: &[u8] = include_bytes!("stores/garden.json.zst");
@@ -50,6 +50,13 @@ const LATE: &[u8] = include_bytes!("stores/late.json.zst");
 
 /// The branch of `LATE` as it was before the change.
 const UNCHANGED: &str = "restore-2-5ab9ec5c05609193";
+
+/// The space `stores/unsent.sh` makes: a person changed what names a command,
+/// and what is said of it.
+const UNSENT: &[u8] = include_bytes!("stores/unsent.json.zst");
+
+/// The branch of `UNSENT` as it was before the changes.
+const UNTOUCHED: &str = "restore-5-a9a4b8b31ce86424";
 
 /// The space `stores/upload.yaml` makes: pages that a picture is uploaded to.
 const UPLOAD: &[u8] = include_bytes!("stores/upload.json.zst");
@@ -1616,7 +1623,18 @@ type Row<'a> = (&'a str, &'a str, Value);
 /// What an import or a peer leaves in a space: `rows`, as they are stored and
 /// not through what checks a document (#2563).
 async fn brings(garden: &Garden, branch: &Branch, rows: &[Row<'_>]) -> Result<()> {
-    let far = garden.branch("far").await?;
+    brings_from(garden, "far", branch, rows).await
+}
+
+/// The same from the device `far`.
+async fn brings_from(garden: &Garden, far: &str, branch: &Branch, rows: &[Row<'_>]) -> Result<()> {
+    let far = garden.branch(far).await?;
+    // A peer of a space that has moved has seen it move.
+    if !branch.needs_migration(&garden.session).await?
+        && let Some(head) = branch.revision()
+    {
+        far.reset(head).perform(&garden.session).await?;
+    }
     let mut transaction = far.transaction();
     for (the, of, is) in rows {
         transaction = transaction.assert(Said(Fact {
@@ -1753,6 +1771,76 @@ async fn it_converts_a_concept_that_comes_late() -> Result<()> {
         !marks.iter().any(|mark| mark.contains(concept)),
         "{marks:?}"
     );
+    Ok(())
+}
+
+/// What a person changed on a device that had not sent it stands, where another
+/// device moved the space meanwhile and wrote what names the command anew: a
+/// name of it that they changed, took back, or changed and put back, and what
+/// they said of the command (dialog-db#2657).
+#[tokio::test]
+async fn it_keeps_an_unsent_change_of_what_names_a_command() -> Result<()> {
+    let mut more = LIBRARY.to_vec();
+    more.resize(14, "(concept :app/more :the app.example/more :as text)");
+    for library in [LIBRARY, &more] {
+        for (ahead, other) in [(false, false), (false, true), (true, false), (true, true)] {
+            let case = format!("{} {ahead} {other}", library.len());
+            let garden = Garden::of(UNSENT).await?;
+            let first = garden.branch(UNTOUCHED).await?;
+            let main = garden.branch("main").await?;
+            // The one that comes second pulls the move of the other before it
+            // moves. Two that moved apart were expected to keep the change as
+            // well, by a second move that Dialog has no more: with
+            // `migrate_and_push` a branch with a server doesn't get there.
+            let (moves, waits) = match ahead {
+                true => (&main, &first),
+                false => (&first, &main),
+            };
+            garden.migrate(moves, library).await?.context("a report")?;
+            garden.pull(waits, moves).await?;
+            garden.migrate(waits, LIBRARY).await?;
+            let (one, two) = match other {
+                true => (&main, &first),
+                false => (&first, &main),
+            };
+            for (at, (to, from)) in [(one, two), (two, one), (one, two), (two, one)]
+                .into_iter()
+                .enumerate()
+            {
+                garden.pull(to, from).await?;
+                let due = needed(to, &garden.session).await?;
+                assert!(at < 2 || !due, "{case}: it ends");
+                garden.migrate(to, LIBRARY).await?;
+                assert!(!needed(to, &garden.session).await?, "{case} {at}");
+            }
+            assert_eq!(first.revision(), main.revision(), "{case}: they are level");
+            for device in [&first, &main] {
+                let case = format!("{case} {}", device.name());
+                let named = garden.facts(device, "xyz.pets.shortcut/command").await?;
+                let named: Vec<&str> = named.iter().map(String::as_str).collect();
+                assert_eq!(
+                    named,
+                    [
+                        "k:1 Entity(xyz.pets/feed:)",
+                        "k:2 Entity(xyz.pets/pet:)",
+                        "k:3 Entity(xyz.pets/fancy:)",
+                        "k:5 Entity(xyz.pets/feed:)",
+                    ],
+                    "{case}"
+                );
+                let said = garden.facts(device, "xyz.pets.about/text").await?;
+                let after = r#"xyz.pets/feed: String("after")"#;
+                assert_eq!(said, BTreeSet::from([after.to_string()]), "{case}");
+                let marks = garden.facts(device, "xyz.pets.about/mark").await?;
+                assert_eq!(marks, BTreeSet::new(), "{case}");
+                let words = garden.facts(device, WORDS).await?;
+                let words = words
+                    .iter()
+                    .filter(|word| word.starts_with("xyz.pets/feed:"));
+                assert_eq!(words.count(), 2, "{case}");
+            }
+        }
+    }
     Ok(())
 }
 
@@ -2012,6 +2100,83 @@ impl Far {
         assert_eq!(rows?.len(), 1);
         Ok(rounds.len())
     }
+}
+
+/// Two devices move a space at once, each ending in a push. One of them is
+/// refused, is left as it was, and takes what the other one made.
+#[tokio::test]
+async fn it_moves_a_shared_space_on_one_device_alone() -> Result<()> {
+    let garden = Garden::open().await?;
+    let session = &garden.session;
+    let shared = garden.branch("shared").await?;
+    let main = garden.branch("main").await?;
+    let other = garden.branch("other").await?;
+    for device in [&main, &other] {
+        device.set_upstream(&shared).perform(session).await?;
+    }
+    // As 0.5 pushed it.
+    let head = main.revision().context("a head")?;
+    shared.reset(head).perform(session).await?;
+    let pull = async |device: &Branch| -> Result<()> {
+        device
+            .pull(Download::QueriedRanges)
+            .perform(session)
+            .await?;
+        device.refresh(session).await?;
+        Ok(())
+    };
+    pull(&main).await?;
+    pull(&other).await?;
+    // What each wrote and has not sent.
+    for (device, pet) in [(&main, "Main"), (&other, "Other")] {
+        let of = format!("p:{pet}");
+        let name = Value::String(pet.into());
+        brings_from(&garden, pet, device, &[("xyz.pets.pet/name", &of, name)]).await?;
+    }
+
+    let analyzer = fresh()?;
+    let libraries = libraries(LIBRARY);
+    let install = Install {
+        libraries: &libraries,
+        withdraw: &[],
+        record: &|_, _| Vec::new(),
+    };
+    let moves = async |device: &Branch| {
+        Box::pin(migrate_and_push(device, &install, &analyzer, session)).await
+    };
+    // The other one has pulled, and is overtaken.
+    let head = other.revision();
+    moves(&main).await?.context("a report")?;
+    let refused = moves(&other).await;
+    assert!(
+        matches!(
+            refused,
+            Err(MigrationError::Sync(SyncError::Push(
+                PushError::NonFastForward { .. }
+            )))
+        ),
+        "{refused:?}"
+    );
+    other.refresh(session).await?;
+    assert_eq!(other.revision(), head);
+    assert_eq!(standing(&other, session).await?, Standing::Earlier);
+
+    pull(&other).await?;
+    moves(&other).await?.context("a report")?;
+    pull(&main).await?;
+    for device in [&main, &other, &shared] {
+        device.refresh(session).await?;
+        assert_eq!(standing(device, session).await?, Standing::Current);
+        let pets = garden.says(device, "(select (?p :pets/pet ?r))").await?;
+        for pet in ["Ann", "Bob", "Cat", "Main", "Other"] {
+            let named = pets.iter().filter(|said| said.contains(pet)).count();
+            assert_eq!(named, 1, "{pet}: {pets:?}");
+        }
+    }
+    let tree = |device: &Branch| device.revision().map(|head| head.tree);
+    assert_eq!(tree(&main), tree(&other));
+    assert_eq!(tree(&main), tree(&shared));
+    Ok(())
 }
 
 /// A space that was converted is asked once on a device. After that an

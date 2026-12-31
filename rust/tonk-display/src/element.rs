@@ -2425,7 +2425,7 @@ mod tests {
         let says = display.text_content().unwrap_or_default();
         assert!(says.contains(waits::NO_SERVER.title), "{says}");
         assert!(says.contains(waits::NO_SERVER.message), "{says}");
-        assert!(!says.contains(waits::ALONE), "{says}");
+        assert!(!says.contains(waits::SEND), "{says}");
         assert_eq!(host.asked.length(), 1);
 
         let button = display.query_selector("button").unwrap().unwrap();
@@ -2434,10 +2434,10 @@ mod tests {
         assert_eq!(host.asked(1), host.asked(0));
     }
 
-    /// Without a proof for the space it says that signing in may be needed,
-    /// and leaves it to the person to go on without the server.
+    /// Without access it says so, and a paused space sends its update when its
+    /// person says so.
     #[dialog_common::test]
-    async fn it_lets_a_person_move_a_space_without_its_server() {
+    async fn it_lets_a_person_send_the_update_of_a_paused_space() {
         // Tonk's own page, whatever page another test here was in.
         let window = web_sys::window().unwrap();
         Reflect::delete_property(&window, &"tonk".into()).unwrap();
@@ -2465,15 +2465,18 @@ mod tests {
         assert_eq!(state_of(&display), "waiting");
         let says = display.text_content().unwrap_or_default();
         assert!(says.contains(waits::NO_ACCESS.message), "{says}");
+        assert_eq!(display.query_selector_all("button").unwrap().length(), 1);
         assert_eq!(chosen.length(), 0);
 
-        let buttons = display.query_selector_all("button").unwrap();
-        assert_eq!(buttons.length(), 2);
-        let alone: HtmlElement = buttons.item(1).unwrap().unchecked_into();
-        assert_eq!(alone.text_content().as_deref(), Some(waits::ALONE));
-        alone.click();
+        let paused = json!({ "control": "waits-to-send" });
+        call(&display, "notice", &js(&paused), &json!({}));
+        let says = display.text_content().unwrap_or_default();
+        assert!(says.contains(waits::PAUSED.message), "{says}");
+        let send = display.query_selector("button").unwrap().unwrap();
+        assert_eq!(send.text_content().as_deref(), Some(waits::SEND));
+        send.unchecked_into::<HtmlElement>().click();
         settle().await;
-        assert_eq!(chosen.get(0), "alone");
+        assert_eq!(chosen.get(0), "send");
 
         // One that takes an update of the app offers no move.
         let outdated = json!({ "control": "update-needed" });
@@ -2507,7 +2510,7 @@ mod tests {
         for with in ["main@did:key:zSpace", "main@profile:tonk"] {
             let page = json!({ "context": { "origin": "https://tonk.example", "with": with } });
             Reflect::set(&window, &"tonk".into(), &js(&page)).unwrap();
-            for control in ["earlier-release", "waits-for-access"] {
+            for control in ["earlier-release", "waits-to-send"] {
                 call(
                     &display,
                     "notice",
@@ -2519,7 +2522,7 @@ mod tests {
             }
         }
         Reflect::set(&window, &"tonk".into(), &before).unwrap();
-        assert_eq!(offered, [0, 1, 1, 2]);
+        assert_eq!(offered, [0, 0, 1, 1]);
     }
 
     #[dialog_common::test]

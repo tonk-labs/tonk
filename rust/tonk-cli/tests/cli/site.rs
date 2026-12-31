@@ -1638,6 +1638,7 @@ async fn it_moves_a_space_of_an_earlier_release_when_it_is_opened() -> anyhow::R
     test.eval_inline("(assert (id:x :repo/name \"Kept\"))")
         .await?;
     let session = test.site.branch().await?;
+    tonk_migration::helpers::disown(session.handle(), &test.site.operator).await?;
     let earlier = session.handle().rekey_storage(0);
     earlier.perform(&test.site.operator).await?;
     assert!(
@@ -1658,9 +1659,67 @@ async fn it_moves_a_space_of_an_earlier_release_when_it_is_opened() -> anyhow::R
     let head = moved.handle().revision();
     assert_eq!(test.site.branch().await?.handle().revision(), head);
     let rows = test
-        .eval_inline("(select (?space :repo/name ?name))")
+        .eval_inline(
+            "(concept :kept/name :the xyz.tonk.repo/name :as text)
+             (select (?space :kept/name ?name))",
+        )
         .await?;
     assert!(rows.stdout.contains("Kept"), "{}", rows.stdout);
+    Ok(())
+}
+
+/// A space whose move can't be sent is read all the same, and refuses to be
+/// written, which leaves it as it was. The branch it is read from is not one
+/// of the space's.
+#[dialog_common::test]
+async fn it_reads_a_space_that_waits_for_its_server() -> anyhow::Result<()> {
+    let test = crate::common::TestSite::new().await?;
+    let declared = "(concept :garden/title :the com.example.garden/title :as text)";
+    test.eval_inline(&format!(
+        "{declared}\n(assert (id:x :garden/title \"Kept\"))"
+    ))
+    .await?;
+    tonk_cli::remote::add(&test.site, "offline", "http://127.0.0.1:9/ucan/", None).await?;
+    tonk_cli::remote::set_upstream(&test.site, "offline").await?;
+    let session = test.site.branch().await?;
+    tonk_migration::helpers::disown(session.handle(), &test.site.operator).await?;
+    let earlier = session.handle().rekey_storage(0);
+    earlier.perform(&test.site.operator).await?;
+    let head = session.handle().revision();
+
+    tonk_cli::trial::converting(async {
+        // `disown` took the declaration with what this release says of itself.
+        let asked = format!("{declared}\n(select (?space :garden/title ?name))");
+        let as_is = tonk_cli::eval::Options {
+            dry_run: true,
+            ..Default::default()
+        };
+        let rows = test.eval_inline_with(&asked, as_is).await?;
+        assert!(rows.stdout.contains("Kept"), "{}", rows.stdout);
+        // It is read there too, and holds none then.
+        tonk_cli::schema::Schema::read(&test.site).await?;
+
+        let written = format!("{declared}\n(assert (id:x :garden/title \"Lost\"))");
+        let written = test.eval_inline(&written);
+        let written = written.await.map(drop);
+        let written = written.expect_err("it can't be written");
+        assert!(
+            format!("{written:#}").contains("connect once"),
+            "{written:#}"
+        );
+        let main = test.site.branch().await;
+        assert!(
+            matches!(main, Err(dialog_reactor::ReactorError::Waits { .. })),
+            "{:?}",
+            main.err()
+        );
+        anyhow::Ok(())
+    })
+    .await?;
+    session.handle().refresh(&test.site.operator).await?;
+    assert_eq!(session.handle().revision(), head);
+    let names = tonk_cli::branches::list(&test.site).await?;
+    assert_eq!(names.len(), 1, "{:?}", names[names.len() - 1].name);
     Ok(())
 }
 
@@ -1695,6 +1754,7 @@ async fn it_leaves_a_site_of_an_earlier_release_as_it_is() -> anyhow::Result<()>
     // and the device keeps that there was nothing.
     TonkSite::open_with(&test.site.root, test.config.clone()).await?;
     let session = test.site.branch().await?;
+    tonk_migration::helpers::disown(session.handle(), &test.site.operator).await?;
     let earlier = session.handle().rekey_storage(0);
     earlier.perform(&test.site.operator).await?;
     let root = test.site.root.clone();

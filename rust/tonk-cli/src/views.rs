@@ -79,7 +79,7 @@ pub(crate) async fn claims_for_attribute(
         .parse()
         .map_err(|e| anyhow!("{uri} should be a valid attribute URI: {e:?}"))?;
     let the_term: attribute::Relation = the.into();
-    let session = site.branch().await?;
+    let session = site.branch_to_read().await?;
     session
         .handle()
         .query()
@@ -116,7 +116,7 @@ async fn name_claims_by_entity(site: &TonkSite) -> Result<HashMap<Entity, String
         .parse()
         .context("db.name/referent should be a valid attribute URI")?;
     let the_term: attribute::Relation = name_attr.into();
-    let session = site.branch().await?;
+    let session = site.branch_to_read().await?;
     let claims: Vec<dialog_query::Claim> = session
         .handle()
         .query()
@@ -168,7 +168,7 @@ fn name_from_id_entity(entity: &Entity) -> Option<String> {
 /// `tonk_schema::concept::lookup_named_entity`, the canonical
 /// name→entity helper.
 pub async fn entity_for_name(site: &TonkSite, name: &str) -> Result<Option<Entity>> {
-    let session = site.branch().await?;
+    let session = site.branch_to_read().await?;
     tonk_schema::concept::lookup_named_entity(name, session.handle(), &site.operator)
         .await
         .map_err(|e| anyhow!("name lookup failed for {name}: {e:?}"))
@@ -196,7 +196,7 @@ pub async fn facts_for_entity(
     let Some(entity) = entity else {
         return Ok(None);
     };
-    let session = site.branch().await?;
+    let session = site.branch_to_read().await?;
     let claims: Vec<dialog_query::Claim> = session
         .handle()
         .query()

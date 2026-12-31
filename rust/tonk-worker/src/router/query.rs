@@ -243,9 +243,19 @@ const WAITING_FRAME: &[u8] = br#"{"control":"waits-for-connection"}"#;
 
 /// The same where the server was reached, or need not be asked, and there is
 /// no proof that this device may read the space: the person may have to sign
-/// in, or the proof has still to come. The page offers to move without it
-/// ([`choose_move`]).
+/// in, or the proof has still to come, or the access was taken.
 const REFUSED_FRAME: &[u8] = br#"{"control":"waits-for-access"}"#;
+
+/// The same where the person paused the space: the move has to be sent, so
+/// they are asked ([`choose_move`]).
+const PAUSED_FRAME: &[u8] = br#"{"control":"waits-to-send"}"#;
+
+/// The frame a stream sends while all of a space that waits is fetched, so that
+/// what is here can be shown. What it waits for is said after that.
+const FETCHING_FRAME: &[u8] = br#"{"control":"fetches-to-read"}"#;
+
+/// How long that may take before it is said.
+const FETCHING_QUIETLY: web_time::Duration = web_time::Duration::from_secs(1);
 
 /// The frame a stream sends when its branch was written by an earlier release
 /// and its person has not asked for the move
@@ -326,7 +336,7 @@ pub(super) async fn move_when_reached(
     target: &QueryTarget,
     page: &tokio::sync::mpsc::UnboundedSender<Bytes>,
 ) -> Result<(), ReactorError> {
-    let mut told: Option<Waiting> = None;
+    let mut told: Option<(Waiting, Option<String>)> = None;
     let mut pause = RETRY_FIRST;
     loop {
         let opened = {
@@ -344,9 +354,8 @@ pub(super) async fn move_when_reached(
         // those behind it are told what it met, as it is.
         let _trying = loop {
             let refused = branch.refused();
-            if let Some(waits) = branch.waiting().filter(|waits| told != Some(*waits)) {
-                told = Some(waits);
-                let _ = page.send(Bytes::from_static(waiting_frame(waits)));
+            if let Some(waits) = branch.waiting() {
+                tell(state, target, waits, &mut told, page).await;
             }
             tokio::select! {
                 trying = branch.trying() => break trying,
@@ -364,21 +373,19 @@ pub(super) async fn move_when_reached(
             Ok(()) => None,
         };
         let Some(waits) = waits else {
-            if let (Ok(()), Some(_), QueryTarget::Space { repo, .. }) = (&moved, told, target) {
+            if let (Ok(()), Some(_), QueryTarget::Space { repo, .. }) = (&moved, &told, target) {
                 let tonk = state.read().await;
                 super::session::stamp_waiting_sites(&tonk, repo).await;
             }
             return moved;
         };
-        if told != Some(waits) {
-            told = Some(waits);
-            let _ = page.send(Bytes::from_static(waiting_frame(waits)));
-            if let (Waiting::Update(_), QueryTarget::Space { repo, .. }) = (waits, target) {
-                super::navigate::notify_outdated(Some(repo), false);
-            }
+        let first = told.as_ref().map(|(waits, _)| *waits) != Some(waits);
+        tell(state, target, waits, &mut told, page).await;
+        if first && let (Waiting::Update(_), QueryTarget::Space { repo, .. }) = (waits, target) {
+            super::navigate::notify_outdated(Some(repo), false);
         }
         tokio::select! {
-            _ = crate::sleep(pause), if waits.passes() => {}
+            _ = crate::sleep(spread(pause)), if waits.passes() => {}
             _ = branch.hurried() => pause = RETRY_FIRST,
             _ = page.closed() => return Ok(()),
         }
@@ -386,11 +393,73 @@ pub(super) async fn move_when_reached(
     }
 }
 
+/// Say on `page` what its branch waits for, and which branch shows what is
+/// here meanwhile, unless it was `told` that already.
+async fn tell(
+    state: &AppState,
+    target: &QueryTarget,
+    waits: Waiting,
+    told: &mut Option<(Waiting, Option<String>)>,
+    page: &tokio::sync::mpsc::UnboundedSender<Bytes>,
+) {
+    let shows = matches!(waits, Waiting::Server | Waiting::Proof | Waiting::Paused);
+    let reads = match target {
+        QueryTarget::Space { .. } if shows => {
+            let tonk = state.read().await.clone();
+            let aside = target.branch(&tonk);
+            let mut aside = std::pin::pin!(aside.read_aside(&tonk.operator));
+            let aside = tokio::select! {
+                biased;
+                aside = &mut aside => aside,
+                _ = crate::sleep(FETCHING_QUIETLY) => {
+                    // From a server out of reach nothing is fetched. Another
+                    // page's try can hold this one up.
+                    if told.is_none() {
+                        let _ = page.send(Bytes::from_static(match waits {
+                            Waiting::Server => WAITING_FRAME,
+                            _ => FETCHING_FRAME,
+                        }));
+                    }
+                    aside.await
+                }
+            };
+            aside.unwrap_or_else(|error| {
+                tonk_common::log!("what is here is not shown while it waits: {error}");
+                None
+            })
+        }
+        _ => None,
+    };
+    let says = Some((waits, reads));
+    if *told == says {
+        return;
+    }
+    *told = says;
+    let reads = told.as_ref().and_then(|(_, reads)| reads.as_deref());
+    let _ = page.send(match reads {
+        None => Bytes::from_static(waiting_frame(waits)),
+        Some(reads) => {
+            let frame = serde_json::from_slice(waiting_frame(waits));
+            let mut frame: serde_json::Value = frame.expect("a frame is JSON");
+            frame["reads"] = reads.into();
+            Bytes::from(frame.to_string())
+        }
+    });
+}
+
+/// `pause`, or up to half of it more or less. Many devices wait for a server
+/// that was down, and each would refuse the others' moves if they all came
+/// back in the same second.
+fn spread(pause: web_time::Duration) -> web_time::Duration {
+    pause.mul_f64(0.5 + rand::random::<f64>())
+}
+
 /// What a stream says while its branch waits to be moved.
 fn waiting_frame(waits: Waiting) -> &'static [u8] {
     match waits {
         Waiting::Server => WAITING_FRAME,
         Waiting::Proof => REFUSED_FRAME,
+        Waiting::Paused => PAUSED_FRAME,
         Waiting::Person => HELD_FRAME,
         Waiting::Update(_) => OUTDATED_FRAME,
     }
@@ -402,8 +471,8 @@ fn waiting_frame(waits: Waiting) -> &'static [u8] {
 pub(crate) enum Choice {
     /// To convert it at all ([`dialog_reactor::trial`]).
     Convert,
-    /// To move it without its server, which has no proof for this device.
-    Alone,
+    /// To send the move though the space is paused. It stays paused.
+    Send,
 }
 
 /// `POST /api/repository/{repo}/branch/{branch}/move/{choice}`: a person chose
@@ -432,8 +501,8 @@ pub(crate) async fn choose_move(
     let session = branch.acquire(&tonk.operator).await;
     let session = session.map_err(reactor_to_error)?;
     match choice {
-        Choice::Convert => super::library::convert(session.handle().of()),
-        Choice::Alone => session.state.move_alone(),
+        Choice::Convert => super::library::convert(session.handle()),
+        Choice::Send => session.state.send_paused(),
     }
     session.state.retry_migration();
     let moved = move_once(&tonk, branch).await;
@@ -707,7 +776,7 @@ fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
         | ReactorError::UnreadableHead { .. }
         | ReactorError::Push(_)
         | ReactorError::Upgrade { .. } => TonkWorkerError::Internal(err.to_string()),
-        ReactorError::Held { .. } => held(&err),
+        ReactorError::Held { .. } | ReactorError::Paused | ReactorError::ReadOnly => held(&err),
         ReactorError::Waits { .. } => waits_for_connection(),
     }
 }
@@ -723,11 +792,19 @@ pub(super) fn waits_for_connection() -> TonkWorkerError {
     }
 }
 
-/// What a request that needs a move nobody asked for is answered.
+/// What a request is answered that needs a move its person has not agreed to,
+/// or writes to what is there to be read only.
 pub(super) fn held(error: &ReactorError) -> TonkWorkerError {
     TonkWorkerError::Upstream {
         status: 409,
-        code: Some("EARLIER_RELEASE".to_string()),
+        code: Some(
+            match error {
+                ReactorError::Paused => "WAITS_TO_SEND",
+                ReactorError::ReadOnly => "READ_ONLY",
+                _ => "EARLIER_RELEASE",
+            }
+            .to_string(),
+        ),
         message: error.to_string(),
     }
 }
@@ -831,6 +908,8 @@ mod tests {
                 | ReactorError::UnreadableHead { .. }
                 | ReactorError::Push(_)
                 | ReactorError::Waits { .. }
+                | ReactorError::Paused
+                | ReactorError::ReadOnly
                 | ReactorError::Held { .. }
                 | ReactorError::Upgrade { .. } => false,
             }
@@ -1082,6 +1161,71 @@ mod tests {
         assert!(waiting().await, "the import looked through another branch");
     }
 
+    /// A space that this device has no access to says so and names the branch
+    /// that shows what is here. A page reads that as any branch and can write
+    /// nothing to it.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn it_names_a_branch_to_read_while_a_space_waits() {
+        use crate::router::transact::tests::space_of_an_earlier_release;
+
+        let state = crate::router::command::tests::native::test_state().await;
+        let space = space_of_an_earlier_release(&state).await;
+        let repo = space.to_string();
+        crate::router::library::convert_space(&space);
+        crate::router::transact::tests::serve_out_of_reach(&state, &space).await;
+        let target = QueryTarget::Space {
+            repo: repo.clone(),
+            branch: "main".to_owned(),
+        };
+        let (page, mut frames) = tokio::sync::mpsc::unbounded_channel();
+        let waits = {
+            let state = state.clone();
+            let target = target.clone();
+            tokio::spawn(async move { move_when_reached(&state, &target, &page).await })
+        };
+        let mut said = serde_json::Value::Null;
+        // It may take long enough for the page to be told that it is fetched.
+        while said.is_null() || said["control"] == "fetches-to-read" {
+            let frame = frames.recv().await.expect("it says what it waits for");
+            said = serde_json::from_slice(&frame).expect("a frame is JSON");
+        }
+        assert_eq!(said["control"], "waits-for-access");
+        let aside = said["reads"]
+            .as_str()
+            .expect("it names a branch")
+            .to_owned();
+        drop(frames);
+        waits.await.expect("it ends").expect("the page is gone");
+
+        let tonk = state.read().await;
+        let aside = tonk.reactor.repository(&repo).branch(&aside);
+        assert!(
+            !aside
+                .migration_pending(&tonk.operator)
+                .await
+                .expect("it opens")
+        );
+        let text = "(concept :test/note :the test.note/text :as text)";
+        for expected_revision in [None, Some(None)] {
+            let query = crate::router::evaluate::EvaluateQuery {
+                transact: true,
+                preview: false,
+                confirmed: false,
+                expected_revision,
+            };
+            let body = Bytes::from_static(text.as_bytes());
+            let written =
+                crate::router::evaluate::evaluate_on_branch(&tonk, aside, None, body, query).await;
+            let refused = written.map(drop).expect_err("it is there to be read only");
+            assert!(
+                matches!(&refused, TonkWorkerError::Upstream { code: Some(code), .. }
+                    if code == "READ_ONLY"),
+                "{refused:?}"
+            );
+        }
+    }
+
     /// The first read of a branch laid out the way an earlier dialog release
     /// wrote moves its storage; a second read finds it moved and moves
     /// nothing. What such a release stored that dialog no longer commits,
@@ -1098,7 +1242,7 @@ mod tests {
             .reactor
             .profile_repository()
             .branch(&tonk.active_branch);
-        crate::router::library::convert(&tonk.profile.did());
+        crate::router::library::convert_space(&tonk.profile.did());
         // Laid out the way the earlier release wrote, which is what gates
         // the migration.
         let handle = branch
@@ -1121,7 +1265,7 @@ mod tests {
         );
 
         // Asked for, as a trial build moves nothing by itself.
-        crate::router::library::convert(handle.of());
+        crate::router::library::convert(&handle);
         migrate_while_opening(&tonk, branch)
             .await
             .expect("the first read moves it");

@@ -43,7 +43,7 @@ impl Libraries for Shipped {
         Libraries::text(&tonk_library::Bundled, source).await
     }
 
-    fn converts(&self, _: &Did) -> bool {
+    fn converts(&self, _: &trial::Asked) -> bool {
         refusal().is_none()
     }
 
@@ -116,7 +116,7 @@ async fn is_earlier(location: &Location) -> Result<bool> {
     let space = Repository::from(credential);
     for name in [MAIN_BRANCH, ACCESS_BRANCH] {
         let branch = space.branch(name).open().perform(&peer).await?;
-        if branch.needs_migration(&peer).await? {
+        if trial::is_unconverted(&branch, &peer).await? {
             return Ok(true);
         }
     }

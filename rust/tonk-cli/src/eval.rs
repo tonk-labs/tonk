@@ -296,10 +296,11 @@ pub async fn run_documents(
         ),
         false => None,
     };
-    let session = site
-        .branch()
-        .await
-        .map_err(|error| branch_failed("open", &error))?;
+    let session = match writes {
+        true => site.branch().await,
+        false => site.branch_to_read().await,
+    };
+    let session = session.map_err(|error| branch_failed("open", &error))?;
     let stack = session.state.stack();
     let env = &site.operator;
     if turn.is_some() {

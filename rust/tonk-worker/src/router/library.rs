@@ -16,8 +16,10 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+#[cfg(test)]
 use dialog_capability::Did;
 use dialog_reactor::installs::COMPONENTS;
+use dialog_reactor::trial::Asked;
 use tonk_document::Says;
 use tonk_library::{Load, include};
 use url::Url;
@@ -228,19 +230,31 @@ impl dialog_reactor::Libraries for Shipped {
         document(source).await.map_err(|error| error.to_string())
     }
 
-    fn converts(&self, subject: &Did) -> bool {
-        let asked = std::env::var_os(dialog_reactor::trial::CONVERT);
-        dialog_reactor::trial::converts(asked.as_deref()) || CONVERTING.lock().contains(subject)
+    fn converts(&self, asked: &Asked) -> bool {
+        let all = std::env::var_os(dialog_reactor::trial::CONVERT);
+        dialog_reactor::trial::converts(all.as_deref())
+            || CONVERTING.lock().iter().any(|held| held.covers(asked))
+    }
+
+    fn asks_before_sending(&self) -> bool {
+        true
     }
 }
 
 /// The spaces a person asked to have converted, on the space's page. Until
 /// this worker ends: a space that was converted needs no asking.
-static CONVERTING: parking_lot::Mutex<BTreeSet<Did>> = parking_lot::Mutex::new(BTreeSet::new());
+static CONVERTING: parking_lot::Mutex<BTreeSet<Asked>> = parking_lot::Mutex::new(BTreeSet::new());
 
-/// Have the space `subject` converted when it is opened next.
-pub(crate) fn convert(subject: &Did) {
-    CONVERTING.lock().insert(subject.clone());
+/// Have the space of `branch` converted when it is opened next: of a profile's
+/// branch, the account it follows, and none that the profile holds beside it.
+pub(crate) fn convert(branch: &dialog_repository::Branch) {
+    CONVERTING.lock().insert(Asked::of(branch));
+}
+
+/// The same for `space`, which follows no account.
+#[cfg(test)]
+pub(crate) fn convert_space(space: &Did) {
+    CONVERTING.lock().insert(Asked::space(space));
 }
 
 /// The version `text`, a library whole, is recorded under when installed:

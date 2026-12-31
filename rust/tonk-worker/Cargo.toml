@@ -167,6 +167,7 @@ rand = { workspace = true }
 tonk-access-service = { workspace = true, features = ["helpers"] }
 tonk-fab = { path = "../tonk-fab" }
 tonk-inspector = { workspace = true }
+tonk-migration = { workspace = true, features = ["helpers"] }
 tonk-render = { workspace = true }
 tower = { workspace = true }
 wasm-bindgen-test = { workspace = true }

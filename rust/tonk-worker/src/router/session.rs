@@ -1430,7 +1430,7 @@ mod load_outcome_tests {
         }
         assert_eq!(stamped().await, (true, false));
 
-        crate::router::library::convert(&space);
+        crate::router::library::convert_space(&space);
         let branch = "main".to_owned();
         let target = QueryTarget::Space {
             repo: repo.clone(),

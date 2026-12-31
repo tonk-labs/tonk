@@ -278,7 +278,7 @@ async fn purge_inner(
             .subject
             .parse()
             .map_err(|error| format!("reviewed space DID became invalid: {error:?}"))?;
-        super::repository::remove_space_inner(state, &subject)
+        super::repository::erase_space(state, &subject)
             .await
             .map_err(|error| format!("the local replica of {subject} was not removed: {error}"))?;
         let tonk = state.read().await;

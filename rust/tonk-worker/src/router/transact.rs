@@ -641,7 +641,9 @@ pub(super) fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
         | ReactorError::Push(_)
         | ReactorError::Upgrade { .. } => TonkWorkerError::Internal(err.to_string()),
         ReactorError::Waits { .. } => super::query::waits_for_connection(),
-        ReactorError::Held { .. } => super::query::held(&err),
+        ReactorError::Held { .. } | ReactorError::Paused | ReactorError::ReadOnly => {
+            super::query::held(&err)
+        }
     }
 }
 
@@ -797,9 +799,27 @@ pub(crate) mod tests {
         let written = branch.transaction().assert(facts).commit();
         let written = written.perform(&tonk.operator).await.unwrap();
         written.publish().perform(&tonk.operator).await.unwrap();
+        let disowned = tonk_migration::helpers::disown(&branch, &tonk.operator).await;
+        disowned.expect("nothing says that it is of this release");
         let earlier = branch.rekey_storage(0).perform(&tonk.operator).await;
         earlier.expect("the branch is laid out the earlier way");
         space
+    }
+
+    /// Name a server for `space`'s branch that nothing answers at.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) async fn serve_out_of_reach(state: &AppState, space: &dialog_varsig::Did) {
+        let tonk = state.read().await;
+        let key = space.to_string();
+        let main = tonk.reactor.repository(&key).branch("main");
+        let main = main.acquire(&tonk.operator).await.expect("it opens");
+        let address = dialog_remote_ucan::UcanAddress::new("http://127.0.0.1:9");
+        let address = dialog_repository::SiteAddress::Ucan(address);
+        let there = tonk_account::peer::connect(address, space.clone(), &tonk.operator).await;
+        let there = there.expect("it connects").branch("main").open();
+        let there = there.perform(&tonk.operator).await.expect("it is named");
+        let served = main.handle().set_upstream(there).perform(&tonk.operator);
+        served.await.expect("it is synced there");
     }
 
     /// The first thing a page sends of a space 0.5 wrote is `:tonk/load`, and
@@ -836,7 +856,7 @@ pub(crate) mod tests {
         assert!(answer.contains("EARLIER_RELEASE"), "{answer}");
         assert!(pending().await, "nothing was written");
 
-        crate::router::library::convert(&space);
+        crate::router::library::convert_space(&space);
         let (status, answer) = transact(&state, &at, load()).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
         assert!(!pending().await, "the space is moved");

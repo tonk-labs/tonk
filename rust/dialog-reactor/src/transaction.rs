@@ -236,6 +236,7 @@ impl Commit<'_> {
         let repo = self.branch.repository.name().to_owned();
         let name = self.branch.name.to_owned();
         let origin = self.origin;
+        self.branch.may_write()?;
         let cached = self.branch.acquire(env).await?;
         // A tree laid out the way an earlier release wrote is read, never
         // written into: move it first, once per branch per process. A

@@ -6,6 +6,9 @@ authors.workspace = true
 license.workspace = true
 edition.workspace = true
 
+[features]
+helpers = ["dialog-repository/helpers"]
+
 [dependencies]
 dialog-corpus = { workspace = true }
 dialog-notation = { workspace = true, features = ["repository"] }

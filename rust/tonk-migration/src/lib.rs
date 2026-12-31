@@ -15,6 +15,8 @@
 mod asked;
 mod cell;
 mod concept;
+#[cfg(feature = "helpers")]
+pub mod helpers;
 mod html;
 mod migrate;
 mod names;
@@ -31,8 +33,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use migrate::{
-    Changed, Entry, Install, Library, MigrationError, Report, Standing, beside, changed, migrate,
-    needed, standing,
+    Changed, Entry, Install, Library, MigrationError, Report, Standing, beside, changed, follows,
+    is_earlier, is_unconverted, migrate, migrate_and_push, needed, standing,
 };
 pub use seed::{is_document, yielding};
 pub use store::{ReadError, space};

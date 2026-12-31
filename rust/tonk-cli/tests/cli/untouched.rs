@@ -14,6 +14,7 @@ use futures_util::TryStreamExt as _;
 use tonk_access_service::helpers::AccessServiceAddress;
 use tonk_cli::site::{SiteConfig, TonkSite};
 use tonk_cli::{account_state, eval, sync};
+use tonk_migration::helpers::strip;
 
 use crate::common::{AccountFixture, TestSite, isolated_config};
 
@@ -33,9 +34,15 @@ async fn stands(branch: &Branch, site: &TonkSite) -> Result<(bool, Option<Revisi
     Ok((earlier, branch.revision()))
 }
 
-/// Leave `branch` as an earlier release did: in its layout, under a head
-/// minted in its format.
+/// Leave `branch` as an earlier release did.
 async fn lay_out_earlier(branch: &Branch, site: &TonkSite) -> Result<()> {
+    tonk_migration::helpers::disown(branch, site.operator.inner()).await?;
+    lay_back(branch, site).await
+}
+
+/// Lay `branch` out as an earlier release did, under a head minted in its
+/// format, with what it holds as it is.
+async fn lay_back(branch: &Branch, site: &TonkSite) -> Result<()> {
     let peer = site.operator.inner();
     branch.rekey_storage(0).perform(peer).await?;
     let mut head = branch.revision().context("a head")?;
@@ -52,6 +59,65 @@ async fn account(fixture: &AccountFixture) -> Result<Branch> {
         &fixture.store,
     );
     branch.await?.context("the account is there")
+}
+
+/// A space of this release stays open where a device brings its branches back
+/// in the layout of an earlier one, with nothing asked: it opens, saves, and
+/// what is pushed puts it right for everyone. So it does on a device that has
+/// not seen the space before, where its concepts were taken away too.
+#[dialog_common::test]
+async fn it_opens_a_space_that_was_brought_back_in_an_earlier_layout(
+    env: AccessServiceAddress,
+) -> Result<()> {
+    let remote = format!("{}/", env.access_service_url.trim_end_matches('/'));
+    let fixture = AccountFixture::with_account_remote(&remote).await?;
+    fixture.activate_with(&env).await?;
+    let config = SiteConfig {
+        require_account: true,
+        ..fixture.config.clone()
+    };
+    let root = fixture.tmp.path().join("brought");
+    let site = TonkSite::init_at_with(&root, config.clone()).await?;
+    tonk_cli::remote::add(
+        &site,
+        "origin",
+        &env.access_service_url,
+        Some(site.repository.did()),
+    )
+    .await?;
+    tonk_cli::remote::set_upstream(&site, "origin").await?;
+    env.provision_subject(site.repository.did().as_str())
+        .await?;
+    write(&site, "Milk").await?;
+    sync::push(&site).await?;
+    sync::pull(&site).await?;
+
+    let branch = async |name: &str| {
+        let branch = site.repository.branch(name).open();
+        branch.perform(&site.operator).await
+    };
+    let names = ["main", tonk_cli::remote::META_BRANCH];
+    for taken in [&[][..], &["xyz.tonk.migration", "dialog.concept"]] {
+        for name in names {
+            let branch = branch(name).await?;
+            if !taken.is_empty() {
+                strip(&branch, taken, site.operator.inner()).await?;
+            }
+            lay_back(&branch, &site).await?;
+            assert!(stands(&branch, &site).await?.0, "{name} is laid out so");
+        }
+        let site = TonkSite::open_with(&root, config.clone()).await?;
+        write(&site, "Tea").await?;
+        sync::push(&site).await?;
+        sync::pull(&site).await?;
+        // This writes to the branch beside `main`, which nothing pushes.
+        tonk_cli::remote::set_upstream(&site, "origin").await?;
+        for name in names {
+            let branch = branch(name).await?;
+            assert!(!stands(&branch, &site).await?.0, "{name} is put right");
+        }
+    }
+    Ok(())
 }
 
 /// Every command there is opens its site, which opens the profile and so the

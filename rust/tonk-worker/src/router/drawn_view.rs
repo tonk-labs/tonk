@@ -1270,6 +1270,8 @@ mod tests {
             let tonk = host.state.read().await.clone();
             let main = tonk.reactor.repository(&repo).branch("main");
             let session = main.acquire(&tonk.operator).await.unwrap();
+            let disowned = tonk_migration::helpers::disown(session.handle(), &tonk.operator).await;
+            disowned.expect("nothing says that it is of this release");
             let earlier = session.handle().rekey_storage(0);
             earlier.perform(&tonk.operator).await.expect("laid out");
         }

@@ -378,7 +378,7 @@ pub async fn evaluate_profile(
 /// committed document landed in the branch's `channel:` layer — `None`
 /// for dry runs, pure queries, and documents that carried none. The
 /// caller performs it after answering, exactly as `/transact` does.
-async fn evaluate_on_branch<'a>(
+pub(super) async fn evaluate_on_branch<'a>(
     tonk_state: &'a crate::worker::TonkState,
     tonk_branch: crate::reactor::BranchReference<'a>,
     client: Option<super::ClientId>,
@@ -403,6 +403,8 @@ async fn evaluate_on_branch<'a>(
     // is there. A write tries it again, as a commit does, and is refused with
     // what the space waits for.
     let moved_to_write = async || {
+        let may = tonk_branch.may_write();
+        may.map_err(super::transact::reactor_to_error)?;
         if session.state.waiting().is_none() {
             return Ok(false);
         }
