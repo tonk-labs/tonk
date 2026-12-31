@@ -201,27 +201,32 @@ fn log_moved(name: &str, moved: &dialog_reactor::Report) {
 }
 
 /// Convert what an earlier release wrote and something brought late to the
-/// branches that are open ([`crate::reactor::BranchReference::convert_late`]).
-/// The background sync runs it, so nothing a person waits for waits for it but
-/// an import, which can bring some itself.
+/// branches that are open ([`convert_late_on`]). The background sync runs it,
+/// so nothing a person waits for waits for it.
 pub(super) async fn convert_late(tonk: &crate::worker::TonkState) {
-    let mut converted = false;
     for (repo, name) in tonk.reactor.unlooked() {
-        let branch = tonk.reactor.repository(&repo).branch(&name);
-        match branch.convert_late(&tonk.operator).await {
-            Ok(Some(moved)) => {
-                log_moved(&repo, &moved);
-                send(tonk, branch).await;
-                converted = true;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tonk_common::log!("what came late to '{repo}' was not looked at: {error}");
-            }
-        }
+        convert_late_on(tonk, tonk.reactor.repository(&repo).branch(&name)).await;
     }
-    if converted {
-        tonk.reactor.run_scheduled_polls(&tonk.operator).await;
+}
+
+/// Convert what came late to `branch`
+/// ([`crate::reactor::BranchReference::convert_late`]), say what became of it,
+/// and have it pushed and shown. A failure is only logged.
+pub(super) async fn convert_late_on(
+    tonk: &crate::worker::TonkState,
+    branch: crate::reactor::BranchReference<'_>,
+) {
+    let name = branch.repository.name();
+    match branch.convert_late(&tonk.operator).await {
+        Ok(Some(moved)) => {
+            log_moved(name, &moved);
+            send(tonk, branch).await;
+            tonk.reactor.run_scheduled_polls(&tonk.operator).await;
+        }
+        Ok(None) => {}
+        Err(error) => {
+            tonk_common::log!("what came late to '{name}' was not looked at: {error}");
+        }
     }
 }
 
@@ -991,6 +996,80 @@ mod tests {
         assert_eq!(kept().await, 0, "the opening waited for what came late");
         crate::router::drain_sync(&state).await;
         assert_eq!(kept().await, 1);
+    }
+
+    /// Review: an import answers for its own branch alone.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn review_an_import_looks_through_no_other_space() {
+        use axum::extract::{Path, State};
+        use dialog_corpus::{Cardinality, Fact, Statement, Update, Value};
+
+        struct Raw(Fact);
+        impl Statement for Raw {
+            fn assert(self, update: &mut impl Update) {
+                update.associate(self.0.the, self.0.of, self.0.is, Cardinality::One);
+            }
+            fn retract(self, update: &mut impl Update) {
+                update.dissociate(self.0.the, self.0.of, self.0.is);
+            }
+        }
+
+        let state = crate::router::command::tests::native::test_state().await;
+        let made = crate::router::repository::put_repository(
+            State(state.clone()),
+            Path("target".to_owned()),
+            axum::http::HeaderMap::new(),
+            axum::body::Bytes::from("{}"),
+        );
+        let (_, made) = made.await.expect("a space");
+        let repo = made.0.name.clone();
+        {
+            let tonk = state.read().await;
+            let branch = tonk.reactor.profile_repository().branch("late");
+            let session = branch.acquire(&tonk.operator).await.expect("it opens");
+            let handle = session.handle().clone();
+            let mut brought = handle.transaction();
+            for (the, is) in [
+                (
+                    "db.attribute/id",
+                    Value::String("xyz.late.plant/name".into()),
+                ),
+                ("db.attribute/as", Value::Entity("text:".parse().unwrap())),
+                ("db.attribute/pick", Value::Entity("last:".parse().unwrap())),
+            ] {
+                brought = brought.assert(Raw(Fact {
+                    the: the.parse().unwrap(),
+                    of: "the:7cVfgArCheMR6Cs4t6vz5rfnqd56vZq4ndaBrY5xkxXy"
+                        .parse()
+                        .unwrap(),
+                    is,
+                }));
+            }
+            let brought = brought.commit().perform(&tonk.operator).await;
+            brought
+                .unwrap()
+                .publish()
+                .perform(&tonk.operator)
+                .await
+                .unwrap();
+        }
+        let waiting = async || {
+            let tonk = state.read().await;
+            tonk.reactor
+                .unlooked()
+                .iter()
+                .any(|(_, branch)| branch == "late")
+        };
+        assert!(waiting().await);
+        let path = crate::router::evaluate::EvaluatePath {
+            repo,
+            branch: "main".to_owned(),
+        };
+        let csv = "the,of,as,is,cause\nxyz.pets.pet/name,pet:rex,text,Rex,\n";
+        let taken = crate::router::transfer::import(State(state.clone()), Path(path), csv.into());
+        let _ = taken.await.expect("it is taken");
+        assert!(waiting().await, "the import looked through another branch");
     }
 
     /// The first read of a branch laid out the way an earlier dialog release

@@ -333,7 +333,11 @@ pub async fn import(
     // What an earlier release wrote among it is converted here, before a sync
     // sends it: a device that got it as it was would convert it as well, and
     // bring back what a person takes away here meanwhile.
-    super::query::convert_late(&tonk_state).await;
+    // On a copy, not a guard: the definitions can come over the network.
+    let tonk = tonk_state.clone();
+    drop(tonk_state);
+    let branch = tonk.reactor.repository(&path.repo).branch(&path.branch);
+    super::query::convert_late_on(&tonk, branch).await;
 
     // Announce the moved head on the branch channel so subscribed
     // UIs refresh their revision/sync badges, the same as

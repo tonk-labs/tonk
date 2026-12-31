@@ -4805,9 +4805,7 @@ pub(super) async fn install_seed(
     // A library of an earlier release that came late is among what is behind.
     // The move takes it back, so it goes first.
     let content = tonk.reactor.repository(key).branch(CONTENT_BRANCH);
-    if let Err(error) = content.convert_late(&tonk.operator).await {
-        log!("seed upgrade: what came late to '{key}' was not looked at: {error}");
-    }
+    super::query::convert_late_on(tonk, content).await;
     let install = install_claims_for(tonk, &source, &library).await?;
     let subject = space_entity(key)?;
 
