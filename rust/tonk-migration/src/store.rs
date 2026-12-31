@@ -17,6 +17,7 @@ use sha2_0_10::{Digest as _, Sha256};
 
 use crate::migrate::DOMAIN;
 use crate::names::{HOME, address_now, hashed};
+use crate::route;
 use crate::text::{Latest, Place, ROUTED, place};
 use crate::{Cell, Rule, Space};
 
@@ -177,6 +178,13 @@ pub(crate) async fn deriving<E: Reader>(
     let the = Value::Entity(format!("on:{the}").parse()?);
     let rules = rules.into_iter().filter(|rule| rule.is == the);
     Ok(rules.map(|rule| rule.of).collect())
+}
+
+/// The paths of the routes that the library of 0.5 has, as 0.6 stores them.
+pub(crate) fn library_paths() -> Vec<Value> {
+    let library = Library::of_0_5();
+    let paths = library.routes.iter();
+    paths.filter_map(|path| route::stored(path)).collect()
 }
 
 /// Whether `fact` is of what defines a thing: a run reads those of the library

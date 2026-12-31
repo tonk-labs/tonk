@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use dialog_query::ConceptDescriptor;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2_0_10::{Digest as _, Sha256};
 
 use crate::view::uploads;
 use crate::{Concept, Kept, Space};
@@ -800,11 +801,15 @@ fn record(space: &Space, address: &str, concept: &Concept) -> Result<Record, Kep
         .first()
         .map(|name| (*name).clone())
         .unwrap_or_else(|| {
-            let hash = address.rsplit(':').next().unwrap_or(address);
-            format!(
-                "concept-{}",
-                hash.to_lowercase().chars().take(8).collect::<String>()
-            )
+            // One that a person chose may begin as another does.
+            let hash = match hashed(address) || space.library.contains(address) {
+                true => address.rsplit(':').next().unwrap_or(address).to_lowercase(),
+                false => {
+                    let sum = Sha256::digest(address.as_bytes());
+                    sum.iter().map(|byte| format!("{byte:02x}")).collect()
+                }
+            };
+            format!("concept-{}", hash.chars().take(8).collect::<String>())
         });
     let full = full(&name, &fields);
     // Where an attribute has the name, the concept takes another.

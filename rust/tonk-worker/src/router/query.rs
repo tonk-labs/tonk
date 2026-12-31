@@ -1198,6 +1198,27 @@ mod tests {
         drop(frames);
         waits.await.expect("it ends").expect("the page is gone");
 
+        // Its page opens there: which one it is stands in the session, and the
+        // branch is as it was.
+        let head = async || {
+            let tonk = state.read().await;
+            let branch = tonk.reactor.repository(&repo).branch(&aside);
+            let session = branch.acquire(&tonk.operator).await.expect("it opens");
+            session.handle().revision()
+        };
+        let before = head().await;
+        let at = format!("{repo}/branch/{aside}");
+        let load = serde_json::json!({ "invoke": {
+            "command": ":tonk/load", "record": { "path": "/" }, "this": "site:reader"
+        } });
+        let (status, answer) = crate::router::transact::tests::transact(&state, &at, load).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{answer}");
+        let (app, _lsp) = crate::api_router_from_state(state.clone());
+        assert_eq!(
+            crate::router::branch::tests::site_field(&app, &at, "site:reader", "path").await,
+            Some("/".to_owned())
+        );
+        assert_eq!(head().await, before, "nothing was committed");
         let tonk = state.read().await;
         let aside = tonk.reactor.repository(&repo).branch(&aside);
         assert!(

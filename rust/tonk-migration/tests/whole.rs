@@ -1087,6 +1087,93 @@ async fn it_converts_alike_on_two_devices() -> Result<()> {
     Ok(())
 }
 
+/// Two devices that have the same definitions of 0.5, and got them in another
+/// order and from another device, make the same of each: every rule, claim,
+/// name and mark is equal, entity by entity, before they meet and after. Among
+/// them are a command, a collection by key, and concepts that have no name,
+/// one of them at an address that a person chose (#2391).
+#[tokio::test]
+async fn it_names_a_definition_by_what_is_stored_alone() -> Result<()> {
+    const PLACE: &str = "the:7mXyzPLantPosition11111111111111111111111111";
+    const ASKED: &str = "the:7mXyzWaterPLant111111111111111111111111111111";
+    const WATER: &str = "concept:4aWaterCommand1111111111111111111111111111";
+    const UNNAMED: &str = "concept:Bkcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ";
+    let mut rows = field(STRAY, "xyz.late.plant/name");
+    rows.extend(field(PLACE, "xyz.late.bed/[position]"));
+    rows.extend(field(ASKED, "xyz.late.water/plant"));
+    for of in [
+        WATER,
+        UNNAMED,
+        "space:conservatory-one",
+        "space:conservatory-two",
+        "space:bed",
+    ] {
+        rows.push(("db.meta/concept", of, entity(of)));
+    }
+    rows.extend([
+        ("dialog.concept/transient", WATER, Value::Boolean(true)),
+        ("db.concept.with/plant", WATER, entity(ASKED)),
+        ("db.name/referent", "id:water", entity(WATER)),
+        ("db.concept.with/name", UNNAMED, entity(STRAY)),
+        (
+            "db.concept.with/name",
+            "space:conservatory-one",
+            entity(STRAY),
+        ),
+        (
+            "db.concept.with/name",
+            "space:conservatory-two",
+            entity(STRAY),
+        ),
+        ("db.concept.with/plants", "space:bed", entity(PLACE)),
+        ("db.concept.with/name", "space:bed", entity(STRAY)),
+        ("db.name/referent", "id:bed", entity("space:bed")),
+    ]);
+    let all = async |garden: &Garden, device: &Branch| -> Result<BTreeSet<String>> {
+        let mut all = BTreeSet::new();
+        for domain in [
+            "dialog.rule",
+            "dialog.concept",
+            "db.name",
+            "xyz.tonk.migration",
+        ] {
+            let facts = Selector::new().with_domain(&domain.parse()?);
+            let facts = device.claims().select(facts).to_owned();
+            let facts: Vec<Fact> = facts.perform(&garden.session).await?.try_collect().await?;
+            let facts = facts.iter();
+            all.extend(facts.map(|fact| format!("{} {} {:?}", fact.of, fact.the, fact.is)));
+        }
+        Ok(all)
+    };
+    let garden = Garden::open().await?;
+    let [a, b] = [garden.device("a").await?, garden.device("b").await?];
+    brings_from(&garden, "one", &a, &rows).await?;
+    // One row at a time, the last first.
+    for row in rows.iter().rev() {
+        brings_from(&garden, "other", &b, std::slice::from_ref(row)).await?;
+    }
+    for device in [&a, &b] {
+        garden.migrate(device, LIBRARY).await?.context("a report")?;
+    }
+    let (one, other) = (all(&garden, &a).await?, all(&garden, &b).await?);
+    let apart: Vec<_> = one.symmetric_difference(&other).collect();
+    assert!(apart.is_empty(), "{apart:#?}");
+    let became = garden.facts(&a, "xyz.tonk.migration/became").await?;
+    let names: Vec<_> = became.iter().filter_map(|of| of.split_once(' ')).collect();
+    let once: BTreeSet<_> = names.iter().map(|(_, name)| name).collect();
+    assert_eq!(once.len(), names.len(), "{became:#?}");
+
+    garden.pull(&a, &b).await?;
+    garden.pull(&b, &a).await?;
+    for device in [&a, &b] {
+        let held = all(&garden, device).await?;
+        let apart: Vec<_> = held.symmetric_difference(&one).collect();
+        assert!(apart.is_empty(), "{} {apart:#?}", device.name());
+        assert!(!needed(device, &garden.session).await?);
+    }
+    Ok(())
+}
+
 /// A device still on 0.5 brings a fact after the space was converted. The
 /// conversion runs again, and puts back nothing a person took away since.
 #[tokio::test]
@@ -1972,6 +2059,265 @@ async fn it_opens_a_path_on_the_page_that_was_chosen_on_another_device() -> Resu
             );
             assert!(!needed(device, &garden.session).await?, "{both} {other}");
         }
+    }
+    Ok(())
+}
+
+/// What a person removed on 0.5 and had not sent stays removed, whichever
+/// device moves first, and also where both had moved before they met (#2747).
+/// What else is there stays, and what somebody wrote on 0.6 since.
+#[tokio::test]
+async fn it_brings_back_nothing_that_was_removed_on_another_device() -> Result<()> {
+    let text = |text: &str| Value::String(text.into());
+    let mut rows = field(STRAY, "xyz.late.plant/name");
+    // An address as 0.5 makes one: it is of what the concept says.
+    let gone = "concept:Bkcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ";
+    let pages = [
+        ("space:zoo", "id:zoo/old"),
+        ("space:drawn", "id:zoo/drawn"),
+        (gone, "id:zoo/gone"),
+    ];
+    for (page, name) in pages {
+        rows.extend([
+            ("db.meta/concept", page, entity(page)),
+            ("db.concept.with/name", page, entity(STRAY)),
+            ("db.name/referent", name, entity(page)),
+        ]);
+    }
+    rows.extend([
+        ("xyz.tonk.view/ui", "space:zoo", text("<p>{name}</p>")),
+        ("xyz.tonk.route/path", "id:route/kept", text("/kept")),
+        (
+            "xyz.tonk.route/concept",
+            "id:route/kept",
+            entity("space:zoo"),
+        ),
+    ]);
+    let removed = [
+        // All there is of a view.
+        ("xyz.tonk.view/ui", "space:drawn", text("<i>{name}</i>")),
+        ("db.meta/concept", gone, entity(gone)),
+        ("db.concept.with/name", gone, entity(STRAY)),
+        ("db.name/referent", "id:zoo/gone", entity(gone)),
+        (
+            "xyz.tonk.view/directory",
+            "space:zoo",
+            text("<b>{name}</b>"),
+        ),
+        ("xyz.tonk.route/path", "id:route/gone", text("/gone")),
+        (
+            "xyz.tonk.route/concept",
+            "id:route/gone",
+            entity("space:zoo"),
+        ),
+    ];
+    rows.extend(removed.clone());
+
+    let holds = async |garden: &Garden, device: &Branch| -> Result<[bool; 8]> {
+        let paths = garden.facts(device, "router.dialog/path").await?;
+        let rules = garden.facts(device, "dialog.rule/derives").await?;
+        let concepts = garden.facts(device, "dialog.concept/value").await?;
+        let any = |of: &BTreeSet<String>, is: &str| of.iter().any(|fact| fact.contains(is));
+        Ok([
+            any(&paths, "kept:"),
+            any(&rules, "zoo.old.view/ui"),
+            any(&concepts, "zoo/old:"),
+            any(&concepts, "zoo/drawn:"),
+            any(&paths, "gone:"),
+            any(&rules, "zoo.old.view/directory"),
+            any(&rules, "zoo.drawn.view/ui"),
+            any(&concepts, "zoo/gone:"),
+        ])
+    };
+    let garden = Garden::open().await?;
+    let whole = garden.device("whole").await?;
+    brings(&garden, &whole, &rows).await?;
+    garden.migrate(&whole, LIBRARY).await?.context("a report")?;
+    let paths = Selector::new().the("router.dialog/path".parse()?);
+    let paths = whole.claims().select(paths).to_owned();
+    let paths: Vec<Fact> = paths.perform(&garden.session).await?.try_collect().await?;
+    let mut paths = paths.into_iter();
+    let path = paths.find(|path| format!("{:?}", path.is).contains("gone:"));
+    let path = path.context("a path")?;
+
+    for (first, both) in [(true, false), (false, false), (true, true), (false, true)] {
+        let garden = Garden::open().await?;
+        let session = &garden.session;
+        let sent = garden.device("sent").await?;
+        brings(&garden, &sent, &rows).await?;
+        let unsent = garden.branch("unsent").await?;
+        garden.pull(&unsent, &sent).await?;
+        // Of the same person, whose other device sends it to this one alone.
+        let far = garden.branch("far").await?;
+        let mut transaction = far.transaction();
+        for (the, of, is) in &removed {
+            transaction = transaction.retract(Said(Fact {
+                the: the.parse()?,
+                of: of.parse()?,
+                is: is.clone(),
+            }));
+        }
+        let batch = transaction.commit().perform(session).await?;
+        batch.publish().perform(session).await?;
+        far.refresh(session).await?;
+        garden.pull(&unsent, &far).await?;
+
+        let (one, two) = match first {
+            true => (&sent, &unsent),
+            false => (&unsent, &sent),
+        };
+        garden.migrate(one, LIBRARY).await?.context("a report")?;
+        if first {
+            let held = holds(&garden, one).await?;
+            assert_eq!(
+                held, [true; 8],
+                "{first} {both}: the move makes all of them"
+            );
+        }
+        if both {
+            garden.migrate(two, LIBRARY).await?.context("a report")?;
+        }
+        garden.pull(two, one).await?;
+        garden.migrate(two, LIBRARY).await?;
+        garden.pull(one, two).await?;
+        garden.migrate(one, LIBRARY).await?;
+        garden.pull(two, one).await?;
+        for device in [one, two] {
+            let held = holds(&garden, device).await?;
+            let stays = [true, true, true, true, false, false, false, false];
+            assert_eq!(held, stays, "{first} {both} {}", device.name());
+            assert!(!needed(device, session).await?, "{first} {both}");
+        }
+
+        // Somebody has the page at that path again, and it stays.
+        let again = Said(path.clone());
+        let batch = one.transaction().assert(again).commit().perform(session);
+        batch.await?.publish().perform(session).await?;
+        one.refresh(session).await?;
+        assert!(!needed(one, session).await?);
+        garden.migrate(one, LIBRARY).await?;
+        assert!(holds(&garden, one).await?[4], "{first} {both}");
+    }
+    Ok(())
+}
+
+/// A path that a person gave one of tonk's own routes on 0.5 stays theirs. The
+/// move withdraws where the route leads, as tonk wrote it, and that is no
+/// removal of the route.
+#[tokio::test]
+async fn it_keeps_the_path_a_person_gave_a_route_of_tonk() -> Result<()> {
+    let garden = Garden::open().await?;
+    let session = &garden.session;
+    let main = garden.branch("main").await?;
+    let stored = async |the: &str| -> Result<Vec<Fact>> {
+        let facts = Selector::new().the(the.parse()?);
+        let facts = main.claims().select(facts).to_owned();
+        Ok(facts.perform(session).await?.try_collect().await?)
+    };
+    let leads = stored("xyz.tonk.route/concept").await?;
+    let leads = leads
+        .iter()
+        .find(|fact| fact.is == entity("tonk:adhoc/route"));
+    let leads = leads.context("a route of tonk")?;
+    let was = stored("xyz.tonk.route/path").await?;
+    let was = was.iter().find(|fact| fact.of == leads.of);
+    let was = was.context("its path")?;
+
+    let far = garden.branch("far").await?;
+    let own = Fact {
+        is: Value::String("/my-own".into()),
+        ..was.clone()
+    };
+    let transaction = far.transaction().retract(Said(was.clone()));
+    let transaction = transaction.assert(Said(own));
+    let batch = transaction.commit().perform(session).await?;
+    batch.publish().perform(session).await?;
+    far.refresh(session).await?;
+    garden.pull(&main, &far).await?;
+
+    let withdraw = [was.clone(), leads.clone()];
+    let (report, _) = garden.install(&main, LIBRARY, &withdraw).await?;
+    report.context("a report")?;
+    let paths = garden.facts(&main, "router.dialog/path").await?;
+    assert!(
+        paths.iter().any(|path| path.contains("my-own")),
+        "{paths:?}"
+    );
+    assert!(!needed(&main, session).await?);
+    garden.install(&main, LIBRARY, &withdraw).await?;
+    assert_eq!(garden.facts(&main, "router.dialog/path").await?, paths);
+    Ok(())
+}
+
+/// What a person wrote on 0.6 goes on where another device had removed on 0.5
+/// what it rests on: a drawing of their own is drawn, and a rule reads the
+/// concept that it read. The drawing that was removed is not drawn.
+#[tokio::test]
+async fn it_keeps_what_a_later_rule_needs_of_what_was_removed() -> Result<()> {
+    let text = |text: &str| Value::String(text.into());
+    let mut rows = field(STRAY, "xyz.late.plant/name");
+    rows.extend([
+        ("db.meta/concept", "space:zoo", entity("space:zoo")),
+        ("db.concept.with/name", "space:zoo", entity(STRAY)),
+        ("db.name/referent", "id:zoo/old", entity("space:zoo")),
+        ("xyz.late.plant/name", "plant:1", text("Fern")),
+    ]);
+    let read = "concept:Bkcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ";
+    let removed = [
+        ("xyz.tonk.view/ui", "space:zoo", text("<p>{name}</p>")),
+        ("db.meta/concept", read, entity(read)),
+        ("db.concept.with/name", read, entity(STRAY)),
+        ("db.name/referent", "id:zoo/gone", entity(read)),
+    ];
+    rows.extend(removed.clone());
+
+    let garden = Garden::open().await?;
+    let session = &garden.session;
+    let sent = garden.device("sent").await?;
+    brings(&garden, &sent, &rows).await?;
+    let unsent = garden.branch("unsent").await?;
+    garden.pull(&unsent, &sent).await?;
+    let far = garden.branch("far").await?;
+    let mut transaction = far.transaction();
+    for (the, of, is) in &removed {
+        transaction = transaction.retract(Said(Fact {
+            the: the.parse()?,
+            of: of.parse()?,
+            is: is.clone(),
+        }));
+    }
+    let batch = transaction.commit().perform(session).await?;
+    batch.publish().perform(session).await?;
+    far.refresh(session).await?;
+    garden.pull(&unsent, &far).await?;
+
+    garden.migrate(&sent, LIBRARY).await?.context("a report")?;
+    for text in [
+        "(view/html (?this :old-view/ui ?view) (?this :zoo/old {:name ?name}) (?view = [:h1 ?name]))",
+        "(concept :my/seen :the xyz.my/seen :as text)
+         (rule (deduce (?this :my/seen \"yes\")) (?this :zoo/gone {:name ?name}))",
+    ] {
+        garden.says(&sent, text).await?;
+    }
+    garden.pull(&unsent, &sent).await?;
+    garden.migrate(&unsent, LIBRARY).await?;
+    garden.pull(&sent, &unsent).await?;
+    garden.migrate(&sent, LIBRARY).await?;
+    for device in [&sent, &unsent] {
+        let name = device.name();
+        let drawn = garden
+            .says(device, "(select (?z :old-view/ui ?drawn))")
+            .await?;
+        assert_eq!(
+            drawn,
+            [r#"(plant:1 :old-view/ui {:html [:h1 "Fern"]})"#],
+            "{name}"
+        );
+        let seen = garden
+            .says(device, "(select (?this :my/seen ?seen))")
+            .await?;
+        assert_eq!(seen, [r#"(plant:1 :my/seen "yes")"#], "{name}");
+        assert!(!needed(device, session).await?, "{name}");
     }
     Ok(())
 }

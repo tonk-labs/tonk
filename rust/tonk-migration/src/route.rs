@@ -69,6 +69,11 @@ pub(crate) fn fact(text: &str) -> Option<(Entity, Value)> {
     Some((format!("{page}:").parse().ok()?, value(path)?))
 }
 
+/// What 0.6 stores of the path that 0.5 stores as `said`.
+pub(crate) fn stored(said: &str) -> Option<Value> {
+    value(&path(said).ok()?)
+}
+
 /// The value the notation stores for `'` and `path`.
 fn value(path: &str) -> Option<Value> {
     let forms = dialog_notation::read(path).ok()?;
