@@ -21,19 +21,18 @@
 ; A notebook: prose with live dialog query cells. Its content is the block
 ; sequence, every block keyed by a fractional position, in document order.
 
-; The notebook's title.
-(concept :notebook/title :the xyz.tonk.notebook/title :as text)
+(concept :notebook/title @description "The notebook's title." :the xyz.tonk.notebook/title :as text)
 
 ; A notebook. A cell that asks for this is shown each as its document, where
 ; `:notebook/title` is a plain fact and shown as text.
-(concept :tonk/notebook :the xyz.tonk/notebook :as {:title text})
+(concept :tonk/notebook @description "A notebook." :the xyz.tonk/notebook :as {:title text})
 (rule (deduce (?notebook :tonk/notebook {:title ?title}))
   (?notebook :notebook/title ?title))
 
 ; The notebook's blocks, in document order: a positional relation, each
 ; block under its position, `xyz.tonk.notebook/<position>`. `pick: :all`
 ; per entry in the YAML (line 55), so the renderer iterates the entries.
-(concept :notebook/at :the xyz.tonk.notebook :as {position entity})
+(concept :notebook/at @description "The notebook's blocks, in document order." :the xyz.tonk.notebook :as {position entity})
 
 ; Where a block sits, as the sequence and the document edge say.
 ;
@@ -57,8 +56,7 @@
 ; from the sequence, from an insert or from a neighbour's position. A
 ; deduction folds by `count` alone, so the first entry is not a `min`.
 
-; A block's position, derived or stored.
-(concept :block/at :the xyz.tonk.notebook.block/at :as text)
+(concept :block/at @description "A block's position, derived or stored." :the xyz.tonk.notebook.block/at :as text)
 
 ; Where a block inserted in this commit sits: derived, never stored. Derived
 ; from the block's neighbours, which may be blocks inserted in the same
@@ -66,8 +64,7 @@
 ; (`:block/at*`). It holds rows only while the inserts that derive it are
 ; in the commit, so outside one it is empty.
 
-; The position an insert in this commit derives for its block.
-(concept :block/inserted-at :the xyz.tonk.notebook.block/inserted-at :as text)
+(concept :block/inserted-at @description "The position an insert in this commit derives for its block." :the xyz.tonk.notebook.block/inserted-at :as text)
 
 ; An entry of a block that is not the block's first: some entry of the same
 ; block sorts before it. A sequence written before the placement rules can
@@ -77,8 +74,7 @@
 ; through `:block/at*` and a fold inside that recursion is
 ; unstratified.
 
-; A position a block holds besides its first.
-(concept :block/stray-at :the xyz.tonk.notebook.block/stray-at :as text)
+(concept :block/stray-at @description "A position a block holds besides its first." :the xyz.tonk.notebook.block/stray-at :as text)
 
 ; Both entries are read through the block, never through the notebook: the
 ; second read names its notebook `?other` and the two are compared after,
@@ -108,11 +104,9 @@
 ; the element reads can be scoped, and so a block written before its
 ; placement lands still belongs somewhere.
 
-; The notebook this block belongs to.
-(concept :block/notebook :the xyz.tonk.notebook.block/notebook :as entity)
+(concept :block/notebook @description "The notebook this block belongs to." :the xyz.tonk.notebook.block/notebook :as entity)
 
-; The block's markdown source.
-(concept :block/source :the xyz.tonk.notebook.block/source :as text)
+(concept :block/source @description "The block's markdown source." :the xyz.tonk.notebook.block/source :as text)
 
 (concept :notebook/block :the xyz.tonk.notebook/block :as {:notebook entity :source text})
 ; One markdown block of a notebook, read whole.
@@ -125,8 +119,7 @@
 ; in one pass. Its own relation: a block whose successor is retracted is
 ; still a block.
 
-; The following block, or `case:none` at the tail.
-(concept :block/next :the xyz.tonk.notebook.block/next :as entity)
+(concept :block/next @description "The following block, or `case:none` at the tail." :the xyz.tonk.notebook.block/next :as entity)
 
 ; Not the space shell. This library once re-pointed `id:tonk/space` at a
 ; notebook model, so installing it replaced the space home. A library that
@@ -302,7 +295,7 @@
 ; follows, or `tonk:notebook/edge` at the document head. Only the chain's
 ; last block consults `prev`; the others take their bound from their
 ; successor.
-(concept :block/insert :the xyz.tonk.notebook/insert
+(concept :block/insert @description "Insert a block into a notebook, before another." :the xyz.tonk.notebook/insert
   :as {:notebook entity :source text :next entity :prev entity})
 
 ; Create a notebook from the index's heading switcher: the switcher's create
@@ -320,7 +313,7 @@
 
 ; Set a notebook's title from its leading heading: the notebook entity,
 ; and the heading text, without its `#` markers.
-(concept :notebook/retitle :the xyz.tonk.notebook/retitle
+(concept :notebook/retitle @description "Set a notebook's title." :the xyz.tonk.notebook/retitle
   :as {:subject entity :title text})
 
 ; Said from the command palette on a notebook's page, "rename to Plans"
@@ -347,7 +340,7 @@
 
 ; The notebook a followed retitle renamed, as its invocation's output, kept
 ; in `session:`.
-(concept :notebook/retitled :the xyz.tonk.invocation/output :as entity)
+(concept :notebook/retitled @description "The notebook a retitle renamed." :the xyz.tonk.invocation/output :as entity)
 
 ; A followed retitle produces the notebook it renamed: the premise names
 ; the invocation, which core's stamp is on. YAML 870.
@@ -361,7 +354,7 @@
 ; notebook the block belongs to. The notebook is carried on every edit: a
 ; block written with only its source has no `:block/notebook`, so it
 ; renders no row. Re-asserting it on an existing block changes nothing.
-(concept :block/edit :the xyz.tonk.block/edit
+(concept :block/edit @description "Write the source of a notebook's block." :the xyz.tonk.block/edit
   :as {:subject entity :source text :notebook entity})
 
 ; Placement is per block: put this block into its notebook's sequence under a
@@ -370,7 +363,7 @@
 
 ; Place one block in its notebook's sequence: the block entity, the
 ; notebook whose sequence the block joins, and the block's position in it.
-(concept :block/place :the xyz.tonk.block/place
+(concept :block/place @description "Place a block in its notebook's sequence." :the xyz.tonk.block/place
   :as {:subject entity :notebook entity :key text})
 
 ; A move re-keys a block that already has an entry: its entries go and one
@@ -381,13 +374,13 @@
 ; Move one block to another position in its notebook's sequence: the block
 ; entity, the notebook whose sequence it moves in, the position it held
 ; and the position it moves to.
-(concept :block/move :the xyz.tonk.block/move
+(concept :block/move @description "Move a block to another position in its notebook." :the xyz.tonk.block/move
   :as {:subject entity :notebook entity :from text :key text})
 
 ; Take one block out of its notebook's sequence: the block entity, the
 ; notebook whose sequence it leaves, and the position it held. Its own
 ; relation: two commands of one shape would both decode from one event.
-(concept :block/remove :the xyz.tonk.block/remove
+(concept :block/remove @description "Take a block out of its notebook." :the xyz.tonk.block/remove
   :as {:subject entity :notebook entity :key text})
 
 ; An inserted block exists. Its entity is the insert's own: the premise
@@ -602,7 +595,7 @@ A `dialog` fence is a live cell: it evaluates against this branch and renders it
 ; notebook, one for each position. A view is of one value a subject, and
 ; a block may stand at more than one position, so the entries are a
 ; repeat of the view of the notebook's order, which holds them.
-(concept :notebook/order :the xyz.tonk.notebook.view/order :as {:html any})
+(concept :notebook/order @description "The notebook's order: an entry for each block at a position." :the xyz.tonk.notebook.view/order :as {:html any})
 
 (view/html (?n :notebook/order ?order)
   (?n :notebook/title _)
@@ -612,8 +605,7 @@ A `dialog` fence is a live cell: it evaluates against this branch and renders it
 
 ; YAML 359-369.
 
-; One block's row, its source on it.
-(concept :notebook/block-row :the xyz.tonk.notebook.view/block-row :as {:html any})
+(concept :notebook/block-row @description "One block's row, its source on it." :the xyz.tonk.notebook.view/block-row :as {:html any})
 
 (view/html (?b :notebook/block-row ?row)
   (?b :block/notebook ?n :block/source ?s)
@@ -645,8 +637,7 @@ A `dialog` fence is a live cell: it evaluates against this branch and renders it
 
 ; YAML 343-356.
 
-; One notebook's link in the index.
-(concept :notebook/index-item :the xyz.tonk.notebook.view/index-item :as {:html any})
+(concept :notebook/index-item @description "One notebook's link in the index." :the xyz.tonk.notebook.view/index-item :as {:html any})
 
 (view/html (?n :notebook/index-item ?item)
   (?n :notebook/title ?title)

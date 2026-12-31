@@ -24,7 +24,7 @@
 
 ; Mint a repo invite — generates a membership keypair and delegation.
 ;   :time - The activation's timestamp; makes each dispatch distinct so a repeat click reliably re-fires the handler and rotates the credential.
-(concept :tonk/invite :the xyz.tonk/invite :as {:space (option entity) :time float})
+(concept :tonk/invite @description "Mint a repo invite — generates a membership keypair and delegation." :the xyz.tonk/invite :as {:space (option entity) :time float})
 
 ; Stamp the requesting tab's site for its current path on this branch.
 ;   :path - The route path the tab is at, matched against the route table.
@@ -64,7 +64,7 @@
 
 ; Request an agent invitation to this space, scoped to the current browser account.
 ;   :time - The time this handoff was requested.
-(concept :tonk/agent-handoff :the xyz.tonk/agent-handoff :as {:time float})
+(concept :tonk/agent-handoff @description "Request an agent invitation to this space, scoped to the current browser account." :the xyz.tonk/agent-handoff :as {:time float})
 
 ; Ready marker or a pending or failure explanation.
 (concept :agent-handoff/status :the xyz.tonk.agent-handoff/status :as text)
@@ -84,7 +84,7 @@
 
 ; Create a separate agent invitation when the user asks for one.
 ;   :time - The time a separate invitation was explicitly requested.
-(concept :tonk/new-agent-invite :the xyz.tonk/new-agent-invite :as {:time float})
+(concept :tonk/new-agent-invite @description "Create a separate agent invitation when the user asks for one." :the xyz.tonk/new-agent-invite :as {:time float})
 
 ; Marker emitted only by the scoped invitation adapter.
 (concept :agent-handoff/mode :the xyz.tonk.agent-handoff/mode :as text)
@@ -97,8 +97,7 @@
 (rule (deduce (?this :tonk/connection-invite-controls {:mode ?mode}))
   (?this :agent-handoff/mode ?mode :in :session))
 
-; The repository's display name.
-(concept :repo/name :the xyz.tonk.repo/name :as text)
+(concept :repo/name @description "The repository's display name." :the xyz.tonk.repo/name :as text)
 
 ; The complete agent invitation URL.
 (concept :agent-invite/link :the xyz.tonk.agent-invite/link :as text)
@@ -142,17 +141,13 @@
 (rule (deduce (?this :tonk/agent-connection {:status ?status}))
   (?this :agent-connection/status ?status))
 
-; The member account's DID (the `member` of the Membership)
-(concept :membership/member :the xyz.tonk.membership/member :as entity)
+(concept :membership/member @description "The member account's DID (the `member` of the Membership)." :the xyz.tonk.membership/member :as entity)
 
-; The member's role: tonk:founder (creator) or tonk:member (joiner)
-(concept :membership/role :the xyz.tonk.membership/role :as entity)
+(concept :membership/role @description "The member's role: tonk:founder (creator) or tonk:member (joiner)." :the xyz.tonk.membership/role :as entity)
 
-; The member's self-asserted display name for this space
-(concept :membership/name :the xyz.tonk.membership/name :as text)
+(concept :membership/name @description "The member's self-asserted display name for this space." :the xyz.tonk.membership/name :as text)
 
-; A member of a space — an account on the roster.
-(concept :tonk/member :the xyz.tonk/member :as {:member entity :role entity :name text})
+(concept :tonk/member @description "A member of a space — an account on the roster." :the xyz.tonk/member :as {:member entity :role entity :name text})
 (rule (deduce (?this :tonk/member {:member ?member :role ?role :name ?name}))
   (?this :membership/member ?member)
   (?this :membership/role ?role)
@@ -176,7 +171,7 @@
 
 ; Remove a member from this space.
 ;   :member - The DID of the member to remove.
-(concept :member/expel :the xyz.tonk.member/expel :as {:member entity})
+(concept :member/expel @description "Remove a member from this space." :the xyz.tonk.member/expel :as {:member entity})
 
 (assert (:xyz.tonk.member/expel :action/name* "expel"))
 
@@ -198,25 +193,21 @@
   (?this :transplant/revision ?revision)
   (?this :transplant/tree ?tree))
 
-; A short description written by the space owner.
-(concept :repo/description :the xyz.tonk.repo/description :as text)
+(concept :repo/description @description "A short description written by the space owner." :the xyz.tonk.repo/description :as text)
 
-; A shared repository which is the subject of a tonk/replica.
-(concept :tonk/repository :the xyz.tonk/repository :as {:name text :description (option text)})
+(concept :tonk/repository @description "A shared repository which is the subject of a tonk/replica." :the xyz.tonk/repository :as {:name text :description (option text)})
 (rule (deduce (?this :tonk/repository {:name ?name :description (option ?description)}))
   (?this :repo/name ?name)
   (?this :repo/description (option ?description)))
 
-; Markdown working context for agents using this repository. Keep durable concepts, workflows, decisions, and recurring pitfalls here; omit credentials, invite links, transient status, and one-off completions.
-(concept :repo/agents :the xyz.tonk.repo/agents :as text)
+; Keep durable concepts, workflows, decisions, and recurring pitfalls here; omit credentials, invite links, transient status, and one-off completions.
+(concept :repo/agents @description "Markdown working context for agents using this repository." :the xyz.tonk.repo/agents :as text)
 
-; AGENTS.md context attached to the repository subject DID.
-(concept :tonk/agents :the xyz.tonk/agents :as {:markdown text})
+(concept :tonk/agents @description "AGENTS.md context attached to the repository subject DID." :the xyz.tonk/agents :as {:markdown text})
 (rule (deduce (?this :tonk/agents {:markdown ?markdown}))
   (?this :repo/agents ?markdown))
 
-; What kind of space this is — `case:agent` for an agent space.
-(concept :repo/kind :the xyz.tonk.repo/kind :as entity)
+(concept :repo/kind @description "What kind of space this is — `case:agent` for an agent space." :the xyz.tonk.repo/kind :as entity)
 
 ; A space that is an agent's identity.
 (concept :tonk/agent-space :the xyz.tonk/agent-space :as {:kind entity})
@@ -250,41 +241,34 @@
 ; Rename the repository.
 ;   :space - The repository being renamed, by its subject.
 ;   :name - The new name.
-(concept :tonk/rename-repository :the xyz.tonk/rename-repository :as {:space entity :name text})
+(concept :tonk/rename-repository @description "Rename the repository." :the xyz.tonk/rename-repository :as {:space entity :name text})
 
 ; Renames the repository from a rename-repository command
 (induce {:when   #{(_ :tonk/rename-repository! {:space ?this :name ?name})}
          :assert #{(?this :repo/name ?name)}})
 
-; The self profile DID (feeds the sigil glyph).
-(concept :identity/did :the xyz.tonk.identity/did :as entity)
+(concept :identity/did @description "The self profile DID (feeds the sigil glyph)." :the xyz.tonk.identity/did :as entity)
 
-; The self display name shown (and edited) in the chip.
-(concept :identity/name :the xyz.tonk.identity/name :as text)
+(concept :identity/name @description "The self display name shown (and edited) in the chip." :the xyz.tonk.identity/name :as text)
 
-; The signed-in member's own identity for this space.
-(concept :tonk/identity :the xyz.tonk/identity :as {:did entity :name text})
+(concept :tonk/identity @description "The signed-in member's own identity for this space." :the xyz.tonk/identity :as {:did entity :name text})
 (rule (deduce (?this :tonk/identity {:did ?did :name ?name}))
   (?this :identity/did ?did :in :session)
   (?this :identity/name ?name :in :session))
 
 ; Rename the signed-in member (set their display name).
 ;   :name - The new name, read from the editable's value on commit.
-(concept :profile/rename :the xyz.tonk.profile/rename :as {:name text})
+(concept :profile/rename @description "Rename the signed-in member (set their display name)." :the xyz.tonk.profile/rename :as {:name text})
 
-; Space name to inspect (passed through as the source attribute)
-(concept :inspector/source :the xyz.tonk.inspector/source :as text)
+(concept :inspector/source @description "Space name to inspect (passed through as the source attribute)." :the xyz.tonk.inspector/source :as text)
 
-; An inspector tile body — renders <tonk-inspector source="…">
-(concept :tonk/inspector :the xyz.tonk/inspector :as {:source text})
+(concept :tonk/inspector @description "An inspector tile body — renders <tonk-inspector source=\"…\">." :the xyz.tonk/inspector :as {:source text})
 (rule (deduce (?this :tonk/inspector {:source ?source}))
   (?this :inspector/source ?source))
 
-; HTML document written into the portal iframe
-(concept :portal/content :the xyz.tonk.portal/content :as text)
+(concept :portal/content @description "HTML document written into the portal iframe." :the xyz.tonk.portal/content :as text)
 
-; Imperative HTML rendered in an isolated iframe
-(concept :tonk/portal :the xyz.tonk/portal :as {:content text})
+(concept :tonk/portal @description "Imperative HTML rendered in an isolated iframe." :the xyz.tonk/portal :as {:content text})
 (rule (deduce (?this :tonk/portal {:content ?content}))
   (?this :portal/content ?content))
 
@@ -298,7 +282,7 @@
 ; along with the methods, so two elements that differ only in
 ; their description are two different values. That is the right
 ; reading: the description is part of what the definition says.
-(concept :element/description :the xyz.tonk.element/description :as text)
+(concept :element/description @description "What this element is for, in its author's words." :the xyz.tonk.element/description :as text)
 
 ; The element's methods, keyed by name, each a JS arrow-function
 ; expression taking the element as its first argument.
@@ -334,7 +318,7 @@
 ; every attribute; `attributeChangedCallback`'s list is read once
 ; when the tag is registered and so could never grow with an
 ; edited method.
-(concept :element/method :the xyz.tonk.element.method :as {text text})
+(concept :element/method @description "The element's methods, keyed by name, each a JS arrow-function expression taking the element as its first argument." :the xyz.tonk.element.method :as {text text})
 
 ; Property reads, keyed by property name, each `(self) => …`.
 ;
@@ -353,7 +337,7 @@
 ;
 ; A key that would shadow a member every element already has is
 ; refused, the same as a method key.
-(concept :element/getter :the xyz.tonk.element.getter :as {text text})
+(concept :element/getter @description "Property reads, keyed by property name, each `(self) => …`." :the xyz.tonk.element.getter :as {text text})
 
 ; Property writes, keyed by property name, each
 ; `(self, next) => …`.
@@ -363,7 +347,7 @@
 ; alone makes it write-only — which is a real shape (a sink that
 ; takes a value and renders it) rather than a mistake, so it is
 ; allowed.
-(concept :element/setter :the xyz.tonk.element.setter :as {text text})
+(concept :element/setter @description "Property writes, keyed by property name, each `(self, next) => …`." :the xyz.tonk.element.setter :as {text text})
 
 ; Default values for the element's attributes, keyed by
 ; attribute name. An instance missing one has it written on
@@ -398,22 +382,21 @@
 ; Fixing it properly means teaching the query layer to widen an
 ; empty collection, which is a dialog-query change rather than a
 ; schema one.
-(concept :element/attribute :the xyz.tonk.element.attribute :as {text text})
+(concept :element/attribute @description "Default values for the element's attributes, keyed by attribute name." :the xyz.tonk.element.attribute :as {text text})
 
 ; A custom element definition carried as branch data
 ; GAP: a member of a record that is a keyed collection, `method`, `getter`,
 ; `setter` and `attribute`: each is read through its own claim above.
-(concept :tonk/element :the xyz.tonk/element :as {:description text})
+(concept :tonk/element @description "A custom element, defined by data on this branch." :the xyz.tonk/element :as {:description text})
 (rule (deduce (?this :tonk/element {:description ?description}))
   (?this :element/description ?description))
 
 ; JS module source. Runs once per realm; guard definitions with
 ; `customElements.get(name) ||` since a name can't be redefined
 ; (replacing a component takes effect on the next page load).
-(concept :component/module :the xyz.tonk.component/module :as text)
+(concept :component/module @description "JS module source." :the xyz.tonk.component/module :as text)
 
-; A JS module defining web components for the branch's views
-(concept :tonk/component :the xyz.tonk/component :as {:module text})
+(concept :tonk/component @description "A JS module defining web components for the branch's views." :the xyz.tonk/component :as {:module text})
 (rule (deduce (?this :tonk/component {:module ?module}))
   (?this :component/module ?module))
 
@@ -426,32 +409,26 @@
 ; Active branch(es) in this session. Can be multiple when overlays are used.
 (concept :session/branch :the dialog.session/branch :as entity)
 
-; Database session information
-(concept :db/session :the xyz.tonk.db/session :as {:profile entity :operator entity :branch entity})
+(concept :db/session @description "Database session information." :the xyz.tonk.db/session :as {:profile entity :operator entity :branch entity})
 (rule (deduce (?this :db/session* {:profile ?profile :operator ?operator :branch ?branch}))
   (?this :session/profile ?profile :in :session)
   (?this :session/operator ?operator :in :session)
   (?this :session/branch* ?branch :in :session))
 
-; The branch name
-(concept :branch/name :the dialog.branch/name :as text)
+(concept :branch/name @description "The branch name." :the dialog.branch/name :as text)
 
-; The replica this branch belongs to
-(concept :branch/replica :the dialog.branch/replica :as entity)
+(concept :branch/replica @description "The replica this branch belongs to." :the dialog.branch/replica :as entity)
 
-; The tree root of this branch
-(concept :branch/tree :the dialog.branch/tree :as entity)
+(concept :branch/tree @description "The tree root of this branch." :the dialog.branch/tree :as entity)
 
-; The current revision entity of this branch
-(concept :branch/revision :the dialog.branch/revision :as entity)
+(concept :branch/revision @description "The current revision entity of this branch." :the dialog.branch/revision :as entity)
 
-; Causal depth (Lamport edition) of the current revision
-(concept :branch/edition :the dialog.branch/edition :as natural)
+(concept :branch/edition @description "Causal depth (Lamport edition) of the current revision." :the dialog.branch/edition :as natural)
 
 ; A branch on some replica (see `tonk:replica`). Individual replicas can
 ; create same-named branches that sit at different revisions, which is
 ; why a branch is unique per replica rather than per repository.
-(concept :db/branch :the xyz.tonk.db/branch :as {:name text :replica entity :tree entity :revision entity :edition natural})
+(concept :db/branch @description "A branch of a replica." :the xyz.tonk.db/branch :as {:name text :replica entity :tree entity :revision entity :edition natural})
 (rule (deduce (?this :db/branch {:name ?name :replica ?replica :tree ?tree :revision ?revision :edition ?edition}))
   (?this :branch/name ?name :in :session)
   (?this :branch/replica ?replica :in :session)
@@ -468,8 +445,7 @@
 ; tonk:repository for a real space, tonk:profile for the profile's own self-replica. The Hub view hides the latter in CSS via [data-kind].
 (concept :replica/kind :the xyz.tonk.replica/kind :as entity)
 
-; A repository this profile can open, by its local name.
-(concept :tonk/space :the xyz.tonk/space :as {:name text :subject entity :kind entity})
+(concept :tonk/space @description "A repository this profile can open, by its local name." :the xyz.tonk/space :as {:name text :subject entity :kind entity})
 (rule (deduce (?this :tonk/space {:name ?name :subject ?subject :kind ?kind}))
   (?this :replica/name ?name)
   (?this :tonk-replica/subject ?subject)
@@ -479,8 +455,7 @@
 ;   :entity - The entity the name points at until then.
 (concept :seed/name :the xyz.tonk.seed/name :as {:entity entity})
 
-; The entity a name refers to.
-(concept :name/referent :the db.name/referent :as entity)
+(concept :name/referent @description "The entity a name refers to." :the db.name/referent :as entity)
 
 ; A name the library ships applies until the space points the name itself.
 (induce {:when   #{(?this :seed/name! {:entity ?entity})
@@ -507,38 +482,30 @@
 (rule (deduce (?this :tonk/sync {:status ?status}))
   (?this :sync/status ?status :in :session))
 
-; Currently active path on this site.
-(concept :site/path :the xyz.tonk.site/path :as text)
+(concept :site/path @description "Currently active path on this site." :the xyz.tonk.site/path :as text)
 
-; Currently active anchor (URL hash) on this site.
-(concept :site/anchor :the xyz.tonk.site/anchor :as text)
+(concept :site/anchor @description "Currently active anchor (URL hash) on this site." :the xyz.tonk.site/anchor :as text)
 
-; The space (repository name) on this site.
-(concept :site/space :the xyz.tonk.site/space :as text)
+(concept :site/space @description "The space (repository name) on this site." :the xyz.tonk.site/space :as text)
 
-; The active branch name on this site (defaults to "main").
-(concept :site/branch :the xyz.tonk.site/branch :as text)
+(concept :site/branch @description "The active branch name on this site (defaults to \"main\")." :the xyz.tonk.site/branch :as text)
 
-; Currently active replica on this site.
-(concept :site/replica :the xyz.tonk.site/replica :as entity)
+(concept :site/replica @description "Currently active replica on this site." :the xyz.tonk.site/replica :as entity)
 
 ; The same branch as an entity, so a view can walk from where the tab is to what that branch follows. The name beside it is a location token; this is the graph node.
-(concept :site/branch-entity :the xyz.tonk.site/branch-entity :as entity)
+(concept :site/branch-entity @description "The branch the tab is on, as an entity." :the xyz.tonk.site/branch-entity :as entity)
 
 ; The branch the profile is on, whichever repository this tab is on: what reaches the profile as `{profile-branch}@profile:tonk`.
-(concept :site/profile-branch :the xyz.tonk.site/profile-branch :as text)
+(concept :site/profile-branch @description "The branch the profile is on, whichever repository the tab is on." :the xyz.tonk.site/profile-branch :as text)
 
-; Matched route of this site.
-(concept :site/route :the xyz.tonk.site/route :as entity)
+(concept :site/route @description "Matched route of this site." :the xyz.tonk.site/route :as entity)
 
-; Matched route's concept (the model the shell mounts).
-(concept :site/concept :the xyz.tonk.site/concept :as entity)
+(concept :site/concept @description "Matched route's concept (the model the shell mounts)." :the xyz.tonk.site/concept :as entity)
 
-; The text selected in the tab's page, as the page reports it through `site/select`. Absent when nothing is selected. A session fact like the rest of the site: it goes with the tab.
-(concept :site/selection :the xyz.tonk.site/selection :as text)
+; Absent when nothing is selected. A session fact like the rest of the site: it goes with the tab.
+(concept :site/selection @description "The text selected in the tab's page, as the page reports it through `site/select`." :the xyz.tonk.site/selection :as text)
 
-; A tab's location and the route concept it renders.
-(concept :tonk/site :the xyz.tonk/site :as {:path text :anchor text :space text :branch text :replica entity :branch-entity entity :profile-branch text :route entity :concept entity :selection (option text)})
+(concept :tonk/site @description "A tab's location and the route concept it renders." :the xyz.tonk/site :as {:path text :anchor text :space text :branch text :replica entity :branch-entity entity :profile-branch text :route entity :concept entity :selection (option text)})
 (rule (deduce (?this :tonk/site {:path ?path :anchor ?anchor :space ?space :branch ?branch :replica ?replica :branch-entity ?branch-entity :profile-branch ?profile-branch :route ?route :concept ?concept :selection (option ?selection)}))
   (?this :site/path ?path :in :session)
   (?this :site/anchor ?anchor :in :session)
@@ -557,11 +524,9 @@
 ;   :time - When it changed, so reporting the same selection again re-fires.
 (concept :tonk/site-select :the xyz.tonk/site-select :as {:site entity :text text :time float})
 
-; The axum/matchit path pattern.
-(concept :route/path :the xyz.tonk.route/path :as text)
+(concept :route/path @description "The axum/matchit path pattern." :the xyz.tonk.route/path :as text)
 
-; The route model to render when this path matches.
-(concept :route/concept :the xyz.tonk.route/concept :as entity)
+(concept :route/concept @description "The route model to render when this path matches." :the xyz.tonk.route/concept :as entity)
 
 ; A route — maps a path pattern to the model the SW mounts.
 (concept :tonk/route :the xyz.tonk/route :as {:path text :concept entity})
@@ -613,11 +578,9 @@
   (?this :seed/prior ?prior)
   (?this :seed/version ?version))
 
-; The space repository, picked off the site entity.
-(concept :site/repo :the xyz.tonk.site/repo :as text)
+(concept :site/repo @description "The space repository, picked off the site entity." :the xyz.tonk.site/repo :as text)
 
-; The space's default page.
-(concept :space/route :the xyz.tonk.space/route :as {:replica entity :repo text :branch text})
+(concept :space/route @description "The space's default page." :the xyz.tonk.space/route :as {:replica entity :repo text :branch text})
 (rule (deduce (?this :space/route {:replica ?replica :repo ?repo :branch ?branch}))
   (?this :site/replica ?replica :in :session)
   (?this :site/repo ?repo :in :session)
@@ -645,40 +608,33 @@
 (rule (deduce (tonk:migration :migration/reduced (count ?item)))
   (?item :migration/without* _))
 
-; Two-portal workspace shell — content portal plus FAB overlay.
-(concept :workspace/shell :the xyz.tonk.workspace/shell :as {:space text :branch text :replica entity :repo text})
+(concept :workspace/shell @description "Two-portal workspace shell — content portal plus FAB overlay." :the xyz.tonk.workspace/shell :as {:space text :branch text :replica entity :repo text})
 (rule (deduce (?this :workspace/shell {:space ?space :branch ?branch :replica ?replica :repo ?repo}))
   (?this :site/space ?space :in :session)
   (?this :site/branch ?branch :in :session)
   (?this :site/replica ?replica :in :session)
   (?this :site/repo ?repo :in :session))
 
-; The model name from the path, picked off the site entity.
-(concept :site/model :the xyz.tonk.site/model :as text)
+(concept :site/model @description "The model name from the path, picked off the site entity." :the xyz.tonk.site/model :as text)
 
-; A model directory page (`/space/{name}/{model}`).
-(concept :directory/route :the xyz.tonk.directory/route :as {:model text :repo text :branch text})
+(concept :directory/route @description "A model directory page (`/space/{name}/{model}`)." :the xyz.tonk.directory/route :as {:model text :repo text :branch text})
 (rule (deduce (?this :directory/route {:model ?model :repo ?repo :branch ?branch}))
   (?this :site/model ?model :in :session)
   (?this :site/repo ?repo :in :session)
   (?this :site/branch ?branch :in :session))
 
-; The target entity from the path, picked off the site entity.
-(concept :site/entity :the xyz.tonk.site/entity :as entity)
+(concept :site/entity @description "The target entity from the path, picked off the site entity." :the xyz.tonk.site/entity :as entity)
 
-; A single artifact page (`/space/{name}/{entity}@{model}`).
-(concept :artifact/route :the xyz.tonk.artifact/route :as {:entity entity :model text :repo text :branch text})
+(concept :artifact/route @description "A single artifact page (`/space/{name}/{entity}@{model}`)." :the xyz.tonk.artifact/route :as {:entity entity :model text :repo text :branch text})
 (rule (deduce (?this :artifact/route {:entity ?entity :model ?model :repo ?repo :branch ?branch}))
   (?this :site/entity ?entity :in :session)
   (?this :site/model ?model :in :session)
   (?this :site/repo ?repo :in :session)
   (?this :site/branch ?branch :in :session))
 
-; The show facet from the path, picked off the site entity.
-(concept :site/view :the xyz.tonk.site/view :as text)
+(concept :site/view @description "The show facet from the path, picked off the site entity." :the xyz.tonk.site/view :as text)
 
-; An entity rendered with an explicit view (`{entity}@{model}!{view}`).
-(concept :adhoc/route :the xyz.tonk.adhoc/route :as {:entity entity :model text :view text :repo text :branch text})
+(concept :adhoc/route @description "An entity rendered with an explicit view (`{entity}@{model}!{view}`)." :the xyz.tonk.adhoc/route :as {:entity entity :model text :view text :repo text :branch text})
 (rule (deduce (?this :adhoc/route {:entity ?entity :model ?model :view ?view :repo ?repo :branch ?branch}))
   (?this :site/entity ?entity :in :session)
   (?this :site/model ?model :in :session)
@@ -692,8 +648,7 @@
 
 (assert (tonk:route/artifact :seed/route! {:path "/{*entity}@{*model}" :concept :xyz.tonk.artifact/route}))
 
-; The inspector of the space's own branch: a page to ask it in the notation.
-(concept :inspector/page :the xyz.tonk.inspector/page :as {:repo text :branch text})
+(concept :inspector/page @description "The inspector of the space's own branch: a page to ask it in the notation." :the xyz.tonk.inspector/page :as {:repo text :branch text})
 (rule (deduce (?this :inspector/page {:repo ?repo :branch ?branch}))
   (?this :site/repo ?repo :in :session)
   (?this :site/branch ?branch :in :session))
@@ -702,29 +657,23 @@
 
 (assert (tonk:route/directory :seed/route! {:path "/{*model}" :concept :xyz.tonk.directory/route}))
 
-; MIME type of the blob's content
-(concept :blob/content-type :the xyz.tonk.blob/content-type :as text)
+(concept :blob/content-type @description "MIME type of the blob's content." :the xyz.tonk.blob/content-type :as text)
 
-; Human-readable file name
-(concept :blob/name :the xyz.tonk.blob/name :as text)
+(concept :blob/name @description "Human-readable file name." :the xyz.tonk.blob/name :as text)
 
-; A content-addressed binary blob (image, file, media)
-(concept :tonk/blob :the xyz.tonk/blob :as {:content-type text :name text})
+(concept :tonk/blob @description "A content-addressed binary blob (image, file, media)." :the xyz.tonk/blob :as {:content-type text :name text})
 (rule (deduce (?this :tonk/blob {:content-type ?content-type :name ?name}))
   (?this :blob/content-type ?content-type)
   (?this :blob/name ?name))
 
-; Media type of the asset's content, such as image/png
-(concept :asset/media-type :the tonk.dialog.asset/media-type :as text)
+(concept :asset/media-type @description "Media type of the asset's content, such as image/png." :the tonk.dialog.asset/media-type :as text)
 
-; Human-readable file name
-(concept :asset/name :the tonk.dialog.asset/name :as text)
+(concept :asset/name @description "Human-readable file name." :the tonk.dialog.asset/name :as text)
 
-; The asset's own address as text. An upload's event says it as `.detail.blob`: a rule finds by it the asset that was uploaded, since a page reads no entity off an event.
-(concept :asset/address :the tonk.dialog.asset/address :as text)
+; An upload's event says it as `.detail.blob`: a rule finds by it the asset that was uploaded, since a page reads no entity off an event.
+(concept :asset/address @description "The asset's own address as text." :the tonk.dialog.asset/address :as text)
 
-; A content-addressed asset (image, file, media) with its media type and name
-(concept :tonk/asset :the xyz.tonk/asset :as {:media-type text :name text})
+(concept :tonk/asset @description "A content-addressed asset (image, file, media) with its media type and name." :the xyz.tonk/asset :as {:media-type text :name text})
 (rule (deduce (?this :tonk/asset {:media-type ?media-type :name ?name}))
   (?this :asset/media-type ?media-type)
   (?this :asset/name ?name))
@@ -737,8 +686,7 @@
 (rule (deduce (?this :tonk/blob {:content-type ?type :name ?name}))
   (?this :tonk/asset {:media-type ?type :name ?name}))
 
-; A word or phrase the command answers to.
-(concept :action/name :the tonk.dialog.intent.action/name :as text)
+(concept :action/name @description "A word or phrase the command answers to." :the tonk.dialog.intent.action/name :as text)
 
 ; What the palette does with a member of a command's record, on the command
 ; itself.
@@ -746,10 +694,10 @@
 ;   :role - The part it plays in what is typed: "object", "goal", "source",
 ;     "location", "instrument", "format", "modifier" or "alias". "now" is not
 ;     typed: it is the moment the command is run.
-(concept :action/role :the tonk.dialog.intent.action/role :as {:member text :role text})
+(concept :action/role @description "What the palette does with a member of a command's record, on the command itself." :the tonk.dialog.intent.action/role :as {:member text :role text})
 
-; Words that say a command. Asserted on the command itself.
-(concept :intent/action :the xyz.tonk.intent/action :as {:name text})
+; Asserted on the command itself.
+(concept :intent/action @description "Words that say a command." :the xyz.tonk.intent/action :as {:name text})
 (rule (deduce (?this :intent/action* {:name ?name}))
   (?this :action/name* ?name))
 
@@ -877,8 +825,7 @@
 ; The display name the member uses in this space.
 (concept :account/name :the xyz.tonk.member.account/name :as text)
 
-; A member account of this space, by its DID.
-(concept :member/account :the xyz.tonk.member/account :as {:name text})
+(concept :member/account @description "A member account of this space, by its DID." :the xyz.tonk.member/account :as {:name text})
 (rule (deduce (?this :member/account {:name ?name}))
   (?this :account/name ?name))
 
@@ -888,11 +835,9 @@
 (rule (deduce (?account :member/account* {:name ?name}))
   (_ :tonk/member {:member ?account :name ?name}))
 
-; The component's name, the file it is in without `.yaml`.
-(concept :component/name :the xyz.tonk.library.component/name :as text)
+(concept :component/name @description "The component's name: its file, without `.clj`." :the xyz.tonk.library.component/name :as text)
 
-; A library component a space can install.
-(concept :library/component :the xyz.tonk.library/component :as {:name text})
+(concept :library/component @description "A library component a space can install." :the xyz.tonk.library/component :as {:name text})
 (rule (deduce (?this :library/component {:name ?name}))
   (?this :component/name ?name))
 
@@ -917,7 +862,7 @@
 ; Install a library component into this space, or update it.
 ;   :component - Which component to install, `tonk:library/<name>`.
 ;   :time - The moment it was asked; makes each dispatch a distinct transient.
-(concept :library/install :the xyz.tonk.library/install :as {:component entity :time float})
+(concept :library/install @description "Install a library component into this space, or update it." :the xyz.tonk.library/install :as {:component entity :time float})
 
 (assert (:xyz.tonk.library/install :action/name* "install"))
 

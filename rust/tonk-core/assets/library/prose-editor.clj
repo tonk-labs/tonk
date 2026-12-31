@@ -7,17 +7,17 @@
 
 ; The document's content as the envelope: a header with the version, and the
 ; markdown under it.
-(concept :prose/content :the io.gozala.prose/content :as text)
+(concept :prose/content @description "The document's content: a header with its version, and the markdown." :the io.gozala.prose/content :as text)
 
-; A prose document. YAML pins it to `tonk:prose`.
-(concept :tonk/prose :the xyz.tonk/prose :as {:content text})
+; YAML pins it to `tonk:prose`.
+(concept :tonk/prose @description "A prose document." :the xyz.tonk/prose :as {:content text})
 (rule (deduce (?this :tonk/prose {:content ?content}))
   (?this :prose/content ?content))
 
 ; Edit a prose document.
 ;   :subject - The document being edited.
 ;   :content - The new content envelope.
-(concept :prose/edit :the xyz.tonk.prose/edit :as {:subject entity :content text})
+(concept :prose/edit @description "Edit a prose document." :the xyz.tonk.prose/edit :as {:subject entity :content text})
 
 ; An edit is written to its document, in place of the last.
 (induce {:when   #{(_ :prose/edit! {:subject ?subject :content ?content})}

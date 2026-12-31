@@ -168,8 +168,7 @@
 (assert (tonk:library/language/angular-template :component/name "language/angular-template"))
 ; END GENERATED: languages
 
-; A language <code-editor> highlights, a record for each of its words.
-(concept :code-editor/language :the xyz.tonk.code-editor/language :as {:name text :word text :source text})
+(concept :code-editor/language @description "A language <code-editor> highlights, a record for each of its words." :the xyz.tonk.code-editor/language :as {:name text :word text :source text})
 (rule (deduce (?this :code-editor/language* {:name ?name :word ?word :source ?source}))
   (?this :language/name ?name)
   (?this :language/word* ?word)

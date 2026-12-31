@@ -7,45 +7,35 @@
 ; stores a revision. A comment is an entity of its own that points at one.
 ; A comment is itself a write, so it makes a revision of its own.
 
-; The operator that made the revision.
-(concept :revision/issuer :the dialog.revision/issuer :as entity)
+(concept :revision/issuer @description "The operator that made the revision." :the dialog.revision/issuer :as entity)
 
-; The profile the operator acted for.
-(concept :revision/authority :the dialog.revision/authority :as entity)
+(concept :revision/authority @description "The profile the operator acted for." :the dialog.revision/authority :as entity)
 
-; One more than the deepest parent's.
-(concept :revision/edition :the dialog.revision/edition :as natural64)
+(concept :revision/edition @description "One more than the deepest parent's." :the dialog.revision/edition :as natural64)
 
-; A revision this one was built on: one for a commit, two for a merge.
-(concept :revision/parent :the dialog.revision/parent :as entity)
+(concept :revision/parent @description "A revision this one was built on: one for a commit, two for a merge." :the dialog.revision/parent :as entity)
 
-; A revision of the branch, the same entity on every replica.
-(concept :version-control/revision :the xyz.tonk.version-control/revision :as {:issuer entity :authority entity :edition natural64})
+(concept :version-control/revision @description "A revision of the branch, the same entity on every replica." :the xyz.tonk.version-control/revision :as {:issuer entity :authority entity :edition natural64})
 (rule (deduce (?this :version-control/revision {:issuer ?issuer :authority ?authority :edition ?edition}))
   (?this :revision/issuer ?issuer)
   (?this :revision/authority ?authority)
   (?this :revision/edition ?edition))
 
-; Where a branch points now. The branch is dialog's, in the session.
-(concept :version-control/head :the xyz.tonk.version-control/head :as {:name text :revision entity})
+; The branch is dialog's, in the session.
+(concept :version-control/head @description "Where a branch points now." :the xyz.tonk.version-control/head :as {:name text :revision entity})
 (rule (deduce (?this :version-control/head {:name ?name :revision ?revision}))
   (?this :branch/name ?name :in :session)
   (?this :branch/revision ?revision :in :session))
 
-; The revision a comment is about.
-(concept :comment/revision :the xyz.tonk.version-control.comment/revision :as entity)
+(concept :comment/revision @description "The revision a comment is about." :the xyz.tonk.version-control.comment/revision :as entity)
 
-; What the comment says.
-(concept :comment/body :the xyz.tonk.version-control.comment/body :as text)
+(concept :comment/body @description "What the comment says." :the xyz.tonk.version-control.comment/body :as text)
 
-; When it was written, in milliseconds since the Unix epoch.
-(concept :comment/time :the xyz.tonk.version-control.comment/time :as float)
+(concept :comment/time @description "When it was written, in milliseconds since the Unix epoch." :the xyz.tonk.version-control.comment/time :as float)
 
-; The profile that wrote it, as a revision's authority names one.
-(concept :comment/author :the xyz.tonk.version-control.comment/author :as entity)
+(concept :comment/author @description "The profile that wrote it, as a revision's authority names one." :the xyz.tonk.version-control.comment/author :as entity)
 
-; A remark someone left on one revision of the space.
-(concept :version-control/comment :the xyz.tonk.version-control/comment :as {:revision entity :body text :time float :author entity})
+(concept :version-control/comment @description "A remark someone left on one revision of the space." :the xyz.tonk.version-control/comment :as {:revision entity :body text :time float :author entity})
 (rule (deduce (?this :version-control/comment {:revision ?revision :body ?body :time ?time :author ?author}))
   (?this :comment/revision ?revision)
   (?this :comment/body ?body)
@@ -56,7 +46,7 @@
 ;   :revision - The revision to comment on.
 ;   :body - What the comment says.
 ;   :time - When it was written, in milliseconds since the Unix epoch.
-(concept :version-control/comment-on :the xyz.tonk.version-control/comment-on :as {:revision entity :body text :time float})
+(concept :version-control/comment-on @description "Leave a comment on a revision." :the xyz.tonk.version-control/comment-on :as {:revision entity :body text :time float})
 
 ; The comment is the entity of the command that asked for it, which its content
 ; names: the time in it tells two comments apart. Its author is the profile the
@@ -70,7 +60,7 @@
 
 ; Withdraw a comment you left.
 ;   :comment - The comment to withdraw.
-(concept :version-control/uncomment :the xyz.tonk.version-control/uncomment :as {:comment entity})
+(concept :version-control/uncomment @description "Withdraw a comment you left." :the xyz.tonk.version-control/uncomment :as {:comment entity})
 
 ; Only a comment the asking session's profile wrote. This keeps the button
 ; honest and is no boundary: whoever writes to the space can retract the facts.
@@ -91,7 +81,7 @@
 ; or the comment off the event. An entity comes from the row a handler stands on,
 ; so each stands on the row of its entity, and `version-control/detail.js` sends
 ; its event from that row.
-(concept :vc-row/revision :the xyz.tonk.vc-row/revision :as {:html any})
+(concept :vc-row/revision @description "One revision, as the history shows it." :the xyz.tonk.vc-row/revision :as {:html any})
 (view/html (?this :vc-row/revision ?row)
   (?this :version-control/revision {:issuer ?issuer :authority ?authority :edition ?edition})
   (?row = [:i {:class "vc-revision-row" :data-revision ?this :data-edition ?edition
@@ -124,7 +114,7 @@
 
 ; The history console, `/console/history[/<revision>]`. One route model serves
 ; both, so the revision is optional.
-(concept :version-control/console :the xyz.tonk.version-control/console :as {:repo text :branch text :entity (option entity)})
+(concept :version-control/console @description "The history console, `/console/history[/<revision>]`." :the xyz.tonk.version-control/console :as {:repo text :branch text :entity (option entity)})
 (rule (deduce (?site :version-control/console {:repo ?repo :branch ?branch :entity (option ?entity)}))
   (?site :site/repo ?repo :in :session)
   (?site :site/branch ?branch :in :session)

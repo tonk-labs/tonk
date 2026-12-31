@@ -17,9 +17,7 @@
 ; command run on the profile (from the hub, or a profile command from the
 ; palette) is not listed here.
 
-; The tasks console (`/console/tasks`): the space repository and branch,
-; picked off the site entity.
-(concept :tasks/console :the xyz.tonk.tasks/console :as {:repo text :branch text})
+(concept :tasks/console @description "The tasks console (`/console/tasks`): the space repository and branch, picked off the site entity." :the xyz.tonk.tasks/console :as {:repo text :branch text})
 (rule (deduce (?site :tasks/console {:repo ?repo :branch ?branch}))
   (?site :site/repo ?repo :in :session)
   (?site :site/branch ?branch :in :session))
