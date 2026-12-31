@@ -1,0 +1,35 @@
+name: Nightlies
+
+# Whether a push to `main` is published to people: tonk.foundation, the dev
+# command line, the dev agent peer (which the Claude plugin installs unless
+# told otherwise) and the desktop nightly.
+#
+# A build of 0.6 converts what it opens, for everyone it is shared with, and
+# they need a stable release that reads it. That one can be tagged only once
+# 0.6 is on `main`, so nothing is published from `main` in between. When it is
+# out, set PUBLISH to true. Tags and the previews of pull requests don't ask.
+on:
+  workflow_call:
+    outputs:
+      publish:
+        value: ${{ jobs.ask.outputs.publish }}
+
+env:
+  PUBLISH: 'false'
+
+permissions: {}
+
+jobs:
+  ask:
+    name: Whether main is published
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.say.outputs.publish }}
+    steps:
+      - id: say
+        run: |
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          if [ "$PUBLISH" != true ]; then
+            echo '::notice::Nothing is published from main: see .github/workflows/nightlies.yml'
+          fi

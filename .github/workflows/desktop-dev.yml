@@ -5,7 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
+  nightlies:
+    uses: ./.github/workflows/nightlies.yml
+
   build:
+    needs: nightlies
+    if: needs.nightlies.outputs.publish == 'true'
     uses: ./.github/workflows/desktop-release.yml
     with:
       channel: nightly
