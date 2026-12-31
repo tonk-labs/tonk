@@ -48,9 +48,9 @@ const HOLDING: &str = "data-tonk-display-holding";
 /// leave stale, inert content up for good.
 const HOLD_LIMIT_MS: i32 = 10_000;
 
-/// How long a display keeps what it showed when the first answer after a
-/// reconnect draws nothing: a worker that restarted may not have back yet
-/// what a tab gives it, such as where the tab is.
+/// How long a display keeps what it showed when the first answer of a worker
+/// that may have restarted draws nothing: it may not have back yet what a tab
+/// gives it, such as where the tab is.
 const RECONNECT_GRACE_MS: i32 = 5_000;
 
 struct Inner {
@@ -61,6 +61,11 @@ struct Inner {
     asked: u64,
     /// Counts the answers, so one that is held back is dropped for a later.
     answers: u64,
+    /// The last answer drew nothing and is held back.
+    held: bool,
+    /// What is shown was asked for again: its next first answer is as one
+    /// after a reconnect.
+    again: bool,
     subscription: Option<Subscription>,
     page: Option<Page>,
     /// What the view's handlers send.
@@ -228,6 +233,8 @@ impl CustomElement for TonkDisplay {
             disposed: false,
             asked: 0,
             answers: 0,
+            held: false,
+            again: false,
             subscription: None,
             page: None,
             events: None,
@@ -348,6 +355,10 @@ fn ask(host: &Element, state: &Shared) {
     let asked = {
         let mut inner = state.borrow_mut();
         inner.asked += 1;
+        // One that is held back was of what was asked for before.
+        inner.answers += 1;
+        inner.held = false;
+        inner.again = false;
         inner.subscription.take();
         inner.asked
     };
@@ -375,16 +386,27 @@ fn ask(host: &Element, state: &Shared) {
     });
 }
 
+/// Ask anew for what is shown: the worker keeps it no more, or it is not what
+/// the worker takes it for.
+fn ask_again(host: &Element, state: &Shared) {
+    ask(host, state);
+    state.borrow_mut().again = true;
+}
+
 /// `draw(frame, { reconnect })`: what the stream says next.
 fn on_draw(host: &Element, state: &Shared, frame: JsValue, opts: JsValue) {
-    let answer = {
-        let mut inner = state.borrow_mut();
-        inner.answers += 1;
-        inner.answers
-    };
     let Some(frame) = Frame::read(&frame) else {
         let error = "the worker's answer is none this page knows";
         return fail(host, state, ErrorDetail::new(ErrorKind::Parse, error));
+    };
+    let answer = {
+        let mut inner = state.borrow_mut();
+        // Why nothing is drawn goes with the answer that drew nothing.
+        if !matches!(frame, Frame::Undrawn(_)) {
+            inner.answers += 1;
+            inner.held = false;
+        }
+        inner.answers
     };
     match frame {
         Frame::Ops {
@@ -393,9 +415,13 @@ fn on_draw(host: &Element, state: &Shared, frame: JsValue, opts: JsValue) {
             ops,
             default,
         } => {
-            state.borrow_mut().default = default;
-            let reconnect =
-                Reflect::get(&opts, &"reconnect".into()).is_ok_and(|flag| flag.is_truthy());
+            let again = {
+                let mut inner = state.borrow_mut();
+                inner.default = default;
+                std::mem::take(&mut inner.again)
+            };
+            let reconnect = again
+                || Reflect::get(&opts, &"reconnect".into()).is_ok_and(|flag| flag.is_truthy());
             if let Err(error) = begin(host, state, nonce, &ops, reconnect.then_some(answer)) {
                 fail(host, state, error);
             }
@@ -418,12 +444,18 @@ fn on_draw(host: &Element, state: &Shared, frame: JsValue, opts: JsValue) {
             if let Err(error) = applied {
                 // The page is no longer what the worker takes it for.
                 tonk_common::log!("<tonk-display> asks again: {}", error.message);
-                ask(host, state);
+                ask_again(host, state);
             }
         }
         Frame::Undrawn(facts) => {
-            state.borrow_mut().undrawn = Some(facts);
-            settled(host, state);
+            let held = {
+                let mut inner = state.borrow_mut();
+                inner.undrawn = Some(facts);
+                inner.held
+            };
+            if !held {
+                settled(host, state);
+            }
         }
         Frame::Absent(what, facts) => {
             clear(host, state, names::DISPLAY_REMOVED_VIEW_ABSENT);
@@ -446,7 +478,8 @@ fn on_draw(host: &Element, state: &Shared, frame: JsValue, opts: JsValue) {
 }
 
 /// The first of a telling: the view drawn whole. `reconnected` is the answer
-/// it is, where it is the first after a reconnect.
+/// it is, where it is the first after a reconnect or of what was asked for
+/// again.
 fn begin(
     host: &Element,
     state: &Shared,
@@ -462,12 +495,15 @@ fn begin(
         return tell(host, state, nonce, ops, shows);
     };
     diagnostics::count(names::DISPLAY_ENTITY_HELD);
+    state.borrow_mut().held = true;
     let (host, state, ops) = (host.clone(), state.clone(), ops.clone());
     spawn_local(async move {
         sleep(RECONNECT_GRACE_MS).await;
         let current = {
-            let inner = state.borrow();
-            !inner.disposed && inner.answers == answer
+            let mut inner = state.borrow_mut();
+            let current = !inner.disposed && inner.answers == answer;
+            inner.held &= !current;
+            current
         };
         if current && let Err(error) = tell(&host, &state, nonce, &ops, true) {
             fail(&host, &state, error);
@@ -702,7 +738,7 @@ fn send_event(host: &Element, state: &Shared) {
                     refuse(&on, "This was not saved.");
                 }
                 if !state.borrow().disposed {
-                    ask(&host, &state);
+                    ask_again(&host, &state);
                 }
             }
             _ => {
@@ -1004,7 +1040,7 @@ fn dispatch(host: &Element, name: &str, detail: &JsValue) {
     }
 }
 
-async fn sleep(ms: i32) {
+pub(crate) async fn sleep(ms: i32) {
     let promise = js_sys::Promise::new(&mut |resolve: Function, _| {
         if let Some(window) = window() {
             let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
@@ -1702,6 +1738,58 @@ mod tests {
         let texts = [host.sent(1), host.sent(2)].map(|sent| sent["fired"]["data"][0].clone());
         assert_eq!(texts, [json!({ "Text": "one" }), json!({ "Text": "two" })]);
         assert_eq!(host.sent.length(), 3);
+    }
+
+    /// A worker that started over may not have back yet where the tab is, and
+    /// draws nothing of it at first. What waits is sent once it draws the view:
+    /// a view that draws nothing would refuse all of it.
+    #[dialog_common::test]
+    async fn it_sends_what_waited_once_the_view_draws_something() {
+        let host = Host::new();
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
+        let display = host.display(markup).await;
+        draw(&display, input("1")).await;
+        let typed = type_in(&display, "one");
+        settle().await;
+        host.answer(0, 404, json!("no such view")).await;
+        assert_eq!(host.asked.length(), 2);
+        draw(&display, begin("2", &[])).await;
+        let why = json!({ "undrawn": { "text": "(todo:1 :todo/title _)", "lacks": [] } });
+        draw(&display, why).await;
+        assert_eq!(host.sent.length(), 1, "nothing drawn takes it");
+        assert!(typed.is_connected());
+        assert_eq!(typed.value(), "one");
+        draw(&display, input("3")).await;
+        assert_eq!(host.sent.length(), 2);
+        assert_eq!(host.sent(1)["nonce"], json!("3"));
+        assert_eq!(host.sent(1)["fired"]["data"], json!([{ "Text": "one" }]));
+        assert!(!display.has_attribute(REFUSED));
+    }
+
+    /// What is gone for good is no longer shown once the wait is over, and why
+    /// it isn't drawn is said then.
+    #[dialog_common::test]
+    async fn it_shows_that_nothing_is_there_once_the_wait_is_over() {
+        let host = Host::new();
+        let markup = "<tonk-display model='app.todo/item' entity='todo:1'></tonk-display>";
+        let display = host.display(markup).await;
+        draw(&display, input("1")).await;
+        type_in(&display, "one");
+        settle().await;
+        host.answer(0, 404, json!("no such view")).await;
+        draw(&display, begin("2", &[])).await;
+        let text = "(todo:1 :todo/title _)";
+        draw(
+            &display,
+            json!({ "undrawn": { "text": text, "lacks": [] } }),
+        )
+        .await;
+        assert_eq!(state_of(&display), "ready");
+        sleep(RECONNECT_GRACE_MS + 200).await;
+        assert!(display.query_selector("input").unwrap().is_none());
+        assert_eq!(state_of(&display), "no-entity");
+        assert!(display.text_content().unwrap_or_default().contains(text));
+        assert_eq!(host.sent.length(), 2, "it is told that it isn't saved");
     }
 
     /// No answer says whether it was done: the text stays and is marked, the

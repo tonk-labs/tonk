@@ -2650,7 +2650,8 @@ pub mod tests {
         let shown: Vec<tonk_schema::ReplicaSyncStatus> = {
             use dialog_query::{Output as _, Query, Term};
             session
-                .handle()
+                .state
+                .stack()
                 .query()
                 .select(Query::<tonk_schema::ReplicaSyncStatus> {
                     this: Term::from(
