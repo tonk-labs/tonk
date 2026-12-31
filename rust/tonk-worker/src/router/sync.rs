@@ -2233,6 +2233,16 @@ pub(super) async fn has_unsent(
 /// spaces without it.
 const ACCOUNT_MOVE_WAIT: web_time::Duration = web_time::Duration::from_secs(10);
 
+/// Says that the account is being moved until it is dropped, so also where the
+/// move ends by a panic: the account would not be synced again otherwise.
+struct AccountMoving(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for AccountMoving {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// Move the account where an earlier release left it, and wait `limit` for
 /// that. Whether the move is still under way then.
 ///
@@ -2252,10 +2262,11 @@ async fn move_account_first(state: &AppState, limit: web_time::Duration) -> bool
         return true;
     }
     let (done, moved) = tokio::sync::oneshot::channel::<()>();
-    let (state, over) = (state.clone(), moving.clone());
+    let over = AccountMoving(moving.clone());
+    let state = state.clone();
     super::query::spawn_detached(async move {
         let _ = unless_swapped(&state, super::account_state::move_waiting_account(&tonk)).await;
-        over.store(false, Ordering::Release);
+        drop(over);
         let _ = done.send(());
     });
     let deadline = crate::sleep(limit);

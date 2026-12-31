@@ -8,16 +8,19 @@ use crate::refusal::Newer;
 use crate::trial::{Asked, admitted};
 use dialog_capability::Did;
 use std::collections::HashSet;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 
 use async_trait::async_trait;
+use dialog_common::time::{Duration, sleep};
 use dialog_common::{ConditionalSend, ConditionalSync};
 use dialog_corpus::{DialogCorpusError, Entity, Fact, Instruction, Relation, Selector, Value};
 use dialog_notation::Analyzer;
 use dialog_repository::{
-    Branch, CommitError, Download, PublishError, PullError, PushError, Revision, SyncError,
+    Branch, CommitError, Download, FetchError, FetchRemoteBranchError, PublishError, PullError,
+    PushError, Revision, SyncError,
 };
 use futures_util::StreamExt as _;
+use futures_util::future::{Either, select};
 use tonk_account::customer::awaits_activation;
 use tonk_migration::{
     Install, Library, MigrationError, Report, is_unconverted, migrate, migrate_and_push, needed,
@@ -533,18 +536,52 @@ impl<'a> Shipped<'a> {
     }
 }
 
+/// How long the server may take to say where it stands before a branch that has
+/// to be moved is said to wait for it. Long enough for a slow connection: what
+/// the server has is fetched after that, without a limit.
+const SERVER_WAIT: Duration = Duration::from_secs(20);
+
+/// Ask the upstream of `branch` where it stands, ahead of a pull. Whether the
+/// pull can take that answer
+/// ([`Pull::assuming_upstream`](crate::pull::Pull::assuming_upstream)) and
+/// need not ask again.
+///
+/// It is the first thing a pull asks, asked by itself so that it can be given
+/// up: a server may take the connection and never answer, and what waits for
+/// the move would never be told why.
+///
+/// A head that no release can use is no answer, and no reason to wait: any
+/// peer can put one there, and the pull sets it aside.
+pub(crate) async fn ask_upstream<Env: MoveProvider>(
+    branch: &Branch,
+    env: &Env,
+) -> Result<bool, ReactorError> {
+    let asked = pin!(branch.fetch().perform(env));
+    let limit = pin!(sleep(SERVER_WAIT));
+    match select(asked, limit).await {
+        Either::Left((Ok(_), _)) => Ok(true),
+        Either::Left((
+            Err(FetchError::FetchRemoteBranch(FetchRemoteBranchError::Fact(error))),
+            _,
+        )) if Newer::of(&error).is_none() => Ok(false),
+        Either::Left((Err(error), _)) => Err(PullError::from(error).into()),
+        Either::Right(_) => Err(ReactorError::Waits {
+            refused: false,
+            reason: "its server does not answer".to_owned(),
+        }),
+    }
+}
+
 /// Bring `branch` up to where its upstream stands, before it moves, and send
 /// nothing. Whether the move that follows is to be sent
 /// ([`relocate_and_send`]). A rule another device deleted, or an edit it made, is then here
 /// and not brought back or written over by a move made without it.
 ///
-/// A branch with no upstream has nobody to agree with. Nor has one this
-/// device's access to was revoked: nothing it holds can reach another, and
-/// waiting would keep the space shut for ever. Nor has one whose account's
-/// email was never confirmed: its server never took anything of it, and it is
-/// confirmed from inside tonk. Everything else is waited for
-/// ([`ReactorError::Waits`]): a server that doesn't answer, and one that has
-/// no proof for this device, since the proof may still come. Waiting is not
+/// A branch with no upstream has nobody to agree with. Nor has one whose
+/// account's email was never confirmed: its server never took anything of it,
+/// and it is confirmed from inside tonk. Everything else is waited for
+/// ([`ReactorError::Waits`]): a server that doesn't answer, and one that lets
+/// this device do nothing, since access may come back. Waiting is not
 /// enough where a later release moved the space there: that takes an update
 /// ([`ReactorError::NewerFormat`]).
 pub(crate) async fn catch_up<Env: MoveProvider>(
@@ -556,18 +593,17 @@ pub(crate) async fn catch_up<Env: MoveProvider>(
         return Ok(false);
     }
     let pulled = async {
-        let prepared = branch.pull(download).prepare(env).await?;
-        prepared.commit(env).await
+        let mut pull = branch.pull(download);
+        if ask_upstream(branch, env).await? {
+            pull = pull.assuming_upstream();
+        }
+        pull.prepare(env).await?.commit(env).await?;
+        Ok(())
     };
     match pulled.await {
-        Ok(_) => Ok(true),
-        Err(error) => {
-            let error = error.into();
-            match serves_nothing_yet(&error) {
-                true => Ok(false),
-                false => Err(waits(branch, error)),
-            }
-        }
+        Ok(()) => Ok(true),
+        Err(error) if serves_nothing_yet(&error) => Ok(false),
+        Err(error) => Err(waits(branch, error)),
     }
 }
 
@@ -590,6 +626,9 @@ pub(crate) fn serves_nothing_yet(error: &ReactorError) -> bool {
 pub(crate) fn waits(branch: &Branch, error: ReactorError) -> ReactorError {
     if let Some(newer) = Newer::of(&error) {
         return newer.error(branch);
+    }
+    if matches!(error, ReactorError::Waits { .. }) {
+        return error;
     }
     ReactorError::Waits {
         refused: crate::refusal::authorization_reason(&error).is_some(),

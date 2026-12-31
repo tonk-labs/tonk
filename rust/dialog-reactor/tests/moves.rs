@@ -778,6 +778,67 @@ async fn it_writes_nothing_while_its_server_is_out_of_reach() -> Result<()> {
     Ok(())
 }
 
+/// Another device put a head at the server that no release can use. One that
+/// synced with that server before sets it aside, as every pull does, and is
+/// not kept waiting for it.
+#[tokio::test]
+async fn it_moves_past_a_damaged_head_at_its_server() -> Result<()> {
+    let garden = Garden::open().await?;
+    let server = UcanServer::start(1 << 24).await?;
+    let other = garden.copy().await?;
+    let main = garden.serve("main", &server.endpoint).await?;
+    let synced = main.revision().context("a head")?.tree;
+    let upstream = main.upstreams().iter().next().cloned();
+    let upstream = upstream.context("an upstream")?.with_tree(synced);
+    let tracking = garden.space().await?.branch("main").tracking();
+    tracking.resolve().perform(&garden.session).await?;
+    let mut synced = tracking.content().unwrap_or_default();
+    synced.record(&upstream);
+    tracking.publish(synced).perform(&garden.session).await?;
+    other.serve("main", &server.endpoint).await?;
+    let reactor = other.reactor().await?;
+    let opened = reactor.repository("garden").branch("main");
+    opened.migrate_once(&other.session).await?;
+    let moved = other.branch("main").await?;
+    let mut head = moved.revision().context("a head")?;
+    head.signature[7] ^= 1;
+    let served = other.served_at(other.peer.did(), &server.endpoint).await?;
+    served.fetch().perform(&other.session).await?;
+    served.publish(head).perform(&other.session).await?;
+
+    let reactor = garden.reactor().await?;
+    let opened = reactor.repository("garden").branch("main");
+    let moved = opened.migrate_once(&garden.session).await;
+    assert!(moved?.is_some());
+    Ok(())
+}
+
+/// Its server takes the connection and never answers. That is said in the end,
+/// as where it is out of reach, and nothing is written.
+#[tokio::test(start_paused = true)]
+async fn it_says_that_its_server_does_not_answer() -> Result<()> {
+    let garden = Garden::open().await?;
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", silent.local_addr()?);
+    let _held = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((asked, _)) = silent.accept().await {
+            held.push(asked);
+        }
+    });
+    let before = garden.serve("main", &endpoint).await?.revision();
+    let reactor = garden.reactor().await?;
+    let opened = reactor.repository("garden").branch("main");
+    let refused = opened.migrate_once(&garden.session).await;
+    assert!(
+        matches!(&refused, Err(ReactorError::Waits { refused: false, reason })
+            if reason.contains("does not answer")),
+        "{refused:?}"
+    );
+    assert_eq!(garden.branch("main").await?.revision(), before);
+    Ok(())
+}
+
 /// Without a proof for its space a device does not move it, as signing in may
 /// bring one. Once there is one the space is pulled first: here another device
 /// has moved it by then, and what it had more is there.
