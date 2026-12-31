@@ -5665,6 +5665,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64",
+ "blake3",
  "bs58",
  "console_error_panic_hook",
  "custom-elements",
