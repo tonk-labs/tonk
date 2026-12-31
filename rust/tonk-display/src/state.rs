@@ -252,6 +252,12 @@ fn set_default_notice(host: &Element) {
         (false, true) => format!("No view for {model}; showing the default."),
         (false, false) => format!("No `{facet}` view for {model}; showing the default."),
     };
+    let relation = host.get_attribute("relation");
+    let wanted = crate::notation_format::view_wanted(&model, &facet, relation.as_deref());
+    let text = match wanted {
+        Some(wanted) => format!("{text} To give it one, {wanted}."),
+        None => text,
+    };
     let label = document.create_text_node(&text);
     let _ = callout.append_child(&label);
     // Prepend so the notice sits on top of the rendered default content.

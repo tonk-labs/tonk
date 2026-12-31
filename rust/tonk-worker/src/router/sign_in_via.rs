@@ -347,7 +347,7 @@ async fn finish(
     Ok(())
 }
 
-/// Run `tonk:sign-in-via`: record the request and send the page to the
+/// Run `:tonk/sign-in-via`: record the request and send the page to the
 /// deployment holding the account. A refusal is reported, not sent.
 #[dialog_capability::provider]
 impl dialog_capability::Provider<SignInVia> for super::CommandEnv {
@@ -376,7 +376,7 @@ impl dialog_capability::Provider<SignInVia> for super::CommandEnv {
     }
 }
 
-/// Run `tonk:finish-sign-in-via`: install what came back and go home.
+/// Run `:tonk/finish-sign-in-via`: install what came back and go home.
 #[dialog_capability::provider]
 impl dialog_capability::Provider<FinishSignInVia> for super::CommandEnv {
     async fn execute(&self, command: FinishSignInVia) -> tonk_schema::invocation::Outcome {

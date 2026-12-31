@@ -41,6 +41,8 @@ oversized queries. Quote text and leave entity URIs unquoted. Resolve a person
 by name first, then match the exact URI. If several match, ask which one.
 
 Use `assert` for only the facts the user asked to change. Query back the result.
+Write the facts a rule reads, not the record it derives: `:task/title` and
+`:task/done`, not `:tonk/task`. A record alone doesn't take later changes of a field.
 Preserve existing content and the space home unless asked to change them.
 For a rename, check the spaces guide and verify the host picker separately.
 For library installation, check the installed `:library/install` declaration

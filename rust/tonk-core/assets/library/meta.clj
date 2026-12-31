@@ -1,5 +1,4 @@
-; meta: what branches a device holds and what they track, from tonk's
-; rust/tonk-core/assets/library/meta.yaml at 1d7b904. Read after core, whose
+; meta: what branches a device holds and what they track. Read after core, whose
 ; `:replica/subject`, `:branch/name` and `:branch/replica` name dialog's own
 ; facts: these are tonk's, written to a repository's `meta` branch, and have
 ; names of their own here.
@@ -30,7 +29,6 @@
 
 ; A branch of a repository on this device, derived from its replica and name.
 ; Its revision is dialog's own fact, in the session.
-; GAP: the YAML's `dialog.branch/revision` says no layer.
 (concept :meta/branch :the xyz.tonk.meta/branch :as {:name text :replica entity :revision entity})
 (rule (deduce (?this :meta/branch {:name ?name :replica ?replica :revision ?revision}))
   (?this :track/name ?name)

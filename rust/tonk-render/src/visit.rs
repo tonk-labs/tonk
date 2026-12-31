@@ -5,12 +5,15 @@ use async_trait::async_trait;
 use dialog_corpus::{Cardinality, Changes, Entity, Update, Value};
 use dialog_effects::authority::{Identify, OperatorExt as _};
 use dialog_notation::live::Reader;
-use dialog_query::{Output as _, Query, Term};
-use dialog_repository::{Stack, schema::Replica, session_layer};
-use tonk_document::{drawing::Shown, names::Concept};
-use tonk_schema::{Route, Site};
+use dialog_repository::{Stack, StackEnv, schema::Replica, session_layer};
+use tonk_document::{
+    drawing::Shown,
+    names::Concept,
+    paths::{AT, Paths},
+};
+use tonk_schema::Site;
 
-use crate::{Drawn, Host, Outline, RenderError, RenderRoute, first, named, read, told};
+use crate::{Drawn, Host, Outline, RenderError, RenderRoute, draw, first, named, read, told};
 
 /// A page and its session facts, kept apart from other visits to the same branch.
 pub struct Visit<'a, H, E> {
@@ -18,14 +21,15 @@ pub struct Visit<'a, H, E> {
     env: &'a E,
     stack: Stack,
     route: RenderRoute,
+    /// The relation the page's view is held under.
+    drawn: String,
     path: String,
     /// How a display in the page says that it is of this branch: `main@did:…`.
     own: String,
 }
 
-impl<'a, H: Host, E: Reader> Visit<'a, H, E> {
-    /// Look up the route in memory. Decode captures only after matching so that
-    /// an escaped slash inside an entity stays in its segment.
+impl<'a, H: Host, E: Reader + StackEnv> Visit<'a, H, E> {
+    /// Open the page the branch holds a path to, as a tab opens it.
     pub async fn new(
         host: &'a H,
         source: &Stack,
@@ -35,40 +39,11 @@ impl<'a, H: Host, E: Reader> Visit<'a, H, E> {
         let (path, anchor) = target.split_once('#').unwrap_or((target, ""));
         let path = path.split('?').next().unwrap_or_default();
         let primary = source.primary();
-        let mut routes = primary
-            .select(Query::<Route> {
-                this: Term::var("this"),
-                path: Term::var("path"),
-                concept: Term::var("concept"),
-            })
-            .perform(env)
-            .try_vec()
-            .await
-            .map_err(read)?;
-        // As in the worker, a user route wins a tie with an old pinned route.
-        routes.sort_by_key(|route| {
-            let id = route.this.as_str();
-            (
-                matches!(
-                    id,
-                    "id:tonk:route/space"
-                        | "id:tonk:route/adhoc"
-                        | "id:tonk:route/artifact"
-                        | "id:tonk:route/directory"
-                ),
-                route.this.clone(),
-            )
-        });
-        let mut router = tonk_router::Router::new();
-        for route in routes {
-            if let Ok(pattern) = tonk_router::Route::parse_pattern(&route.path.0) {
-                router.insert(pattern, route);
-            }
-        }
-        let matched = router
-            .recognize(path)
-            .map_err(|_| RenderError::NoRoute(path.into()))?;
-        let concept = &matched.value.concept.0;
+        let paths = Paths::of(primary, env).await.map_err(read)?;
+        let opened = paths
+            .open(path)
+            .ok_or_else(|| RenderError::NoRoute(path.into()))?;
+        let concept = &opened.page.concept;
         let site: Entity = "site:render".parse().map_err(read)?;
         let operator = Identify.perform(env).await.map_err(read)?;
         let repo = primary.of().to_string();
@@ -81,7 +56,7 @@ impl<'a, H: Host, E: Reader> Visit<'a, H, E> {
             repo.clone(),
             primary.name().into(),
             replica.this,
-            matched.value.this.clone(),
+            opened.page.name.clone(),
             concept.clone(),
             primary.name().into(),
         ));
@@ -91,18 +66,26 @@ impl<'a, H: Host, E: Reader> Visit<'a, H, E> {
             Value::String(repo),
             Cardinality::One,
         );
-        for (key, raw) in matched.params.iter() {
+        // The path in parts, which a page's condition reads what stands in its
+        // address from, and the relation its view is held under.
+        for (relation, is) in [
+            (AT, opened.at.clone()),
+            ("xyz.tonk.site/drawn", Value::String(opened.drawn.clone())),
+        ] {
+            let relation = relation.parse().map_err(read)?;
+            facts.record(relation, site.clone(), is, Cardinality::One);
+        }
+        for (key, text) in &opened.params {
             let field = format!("xyz.tonk.site/{key}").parse().map_err(read)?;
             if facts.records(None, &field, &site) {
                 continue;
             }
-            // One that is escaped wrongly is taken as it stands, as a tab's is.
-            let text =
-                urlencoding::decode(raw).map_or_else(|_| raw.into(), |text| text.into_owned());
-            let value = if key == "entity" {
-                Value::Entity(text.parse().map_err(|_| RenderError::NoEntity(text))?)
-            } else {
-                Value::String(text)
+            // One called `entity` is one, as in a tab, and is left out where it
+            // is none.
+            let value = match (key.as_str(), text.parse()) {
+                ("entity", Ok(entity)) => Value::Entity(entity),
+                ("entity", Err(_)) => continue,
+                _ => Value::String(text.clone()),
             };
             facts.record(field, site.clone(), value, Cardinality::One);
         }
@@ -129,6 +112,7 @@ impl<'a, H: Host, E: Reader> Visit<'a, H, E> {
             env,
             stack,
             route,
+            drawn: opened.drawn,
             path: target.into(),
             own,
         })
@@ -142,19 +126,19 @@ impl<'a, H: Host, E: Reader> Visit<'a, H, E> {
 
     /// Draw this page as HTML.
     pub async fn render(&self) -> Result<String, RenderError> {
-        crate::render(self, &self.route).await
+        draw::render_held(self, &self.route, Some(&self.drawn)).await
     }
 
     /// Keep the original URL as the route that recreates the visit.
     pub async fn outline(&self) -> Result<Outline, RenderError> {
-        let mut tree = crate::outline(self, &self.route).await?;
+        let mut tree = draw::outline_held(self, &self.route, Some(&self.drawn)).await?;
         tree.route = self.path.clone();
         Ok(tree)
     }
 }
 
 #[async_trait(?Send)]
-impl<H: Host, E: Reader> Host for Visit<'_, H, E> {
+impl<H: Host, E: Reader + StackEnv> Host for Visit<'_, H, E> {
     async fn draw(&self, place: Option<&str>, shown: &Shown) -> Result<Drawn, RenderError> {
         if let Some(place) = self.elsewhere(place) {
             self.host.draw(Some(place), shown).await

@@ -373,6 +373,9 @@ pub(crate) mod tests {
                 .execute(
                     "const target = arguments[0];
                      return (async () => {
+                     // A press on a disabled button does nothing and says nothing:
+                     // wait, as a person does, for what it needs to load.
+                     if (target.disabled) return false;
                      // A fold reveals its children before its clipped edge finishes moving.
                      const fold = target.closest('.hub-fold');
                      if (fold) {
@@ -400,7 +403,19 @@ pub(crate) mod tests {
                      return !display || display.hasAttribute('data-bound'); })();",
                     vec![found.to_json()?],
                 )
-                .await?;
+                .await;
+            // An element that was drawn again since it was found is found again.
+            let bound = match bound {
+                Ok(bound) => bound,
+                Err(error)
+                    if retryable_element_read_error(error.as_inner())
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
             if bound.json().as_bool() != Some(true) {
                 if tokio::time::Instant::now() >= deadline {
                     return Err(anyhow!("timed out waiting for `{selector}` to be bound"));
@@ -557,16 +572,16 @@ pub(crate) mod tests {
     async fn enter_hub(driver: &WebDriver) -> Result<()> {
         enter_guest(driver).await?;
         element(driver, ".hub-page").await?;
-        // Dressed, not merely present: the chrome's stylesheet is minted
-        // after the views mount, and a row hovered or measured before it
-        // lands moves when it does. Every carrier, since the page and the
-        // stack each declare their own.
+        // Dressed, not merely present: a row hovered or measured before the
+        // app's styles apply moves when they do.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
             let dressed = driver
                 .execute(
-                    r#"const links = [...document.querySelectorAll('link[data-tonk-embed]')];
-                       return links.length > 0 && links.every((link) => link.sheet && link.sheet.cssRules.length);"#,
+                    r#"const styles = document.querySelector('style[data-tonk-app-css]');
+                       const page = document.querySelector('.hub-page');
+                       return !!(styles?.sheet?.cssRules.length && page
+                         && getComputedStyle(page).backgroundColor !== 'rgba(0, 0, 0, 0)');"#,
                     Vec::new(),
                 )
                 .await?;
@@ -578,54 +593,6 @@ pub(crate) mod tests {
                 "the hub's stylesheet never loaded"
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }
-
-    /// Wait for the view's `with:src` embed to finish resolving.
-    ///
-    /// `enter_hub` only waits for `.hub-page` to EXIST. Resolving an
-    /// embed is two query round-trips that run after the view mounts,
-    /// so a read taken the moment the element appears samples an
-    /// arbitrary point in that work — usually resolved on a warm
-    /// machine, usually not on a cold one. Waiting for the stylesheet
-    /// to be loaded rather than for the attribute to be set: the
-    /// attribute is set before the browser has fetched the blob, and
-    /// what the assertions below read is computed style.
-    async fn hub_style_applied(driver: &WebDriver) -> Result<()> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            let ready = driver
-                .execute(
-                    r#"const link = document.querySelector('link[data-tonk-embed]');
-                       return !!(link && link.sheet && link.sheet.cssRules.length);"#,
-                    Vec::new(),
-                )
-                .await
-                .ok()
-                .and_then(|ret| ret.json().as_bool());
-            if ready == Some(true) {
-                return Ok(());
-            }
-            if tokio::time::Instant::now() >= deadline {
-                let state = driver
-                    .execute(
-                        r#"const link = document.querySelector('link[data-tonk-embed]');
-                           return {
-                             carriers: document.querySelectorAll('link[data-tonk-embed]').length,
-                             minted: document.querySelectorAll('link[data-tonk-embed-src]').length,
-                             href: link ? link.getAttribute('href') : null,
-                             sheet: !!(link && link.sheet),
-                           };"#,
-                        Vec::new(),
-                    )
-                    .await
-                    .map(|ret| ret.json().clone())
-                    .unwrap_or(serde_json::Value::Null);
-                return Err(anyhow!(
-                    "the view's embedded stylesheet never applied; state={state}"
-                ));
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
 
@@ -3063,140 +3030,37 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// The hub's chrome travels with its view, not with an injected
-    /// stylesheet.
-    ///
-    /// `tonk-ui/styles.css` used to carry these rules and was handed to
-    /// every sealed guest; they are now the `space` view's own
-    /// `style: ui`, embedded by `with:src`. So the values asserted here
-    /// can ONLY have arrived by the embed resolving and pointing the
-    /// view's own `<link rel=stylesheet>` at the minted content — if it
-    /// silently does nothing, the link keeps an empty `href`,
-    /// `.hub-page` falls back to a transparent background and default
-    /// text color, and this fails.
-    ///
-    /// `/settings` renders the same chrome and embeds the same style
-    /// cross-view (`ui@space`), which is the arrangement that keeps one
-    /// declaration dressing both pages.
+    /// The hub and the settings wear Tonk's look, in the scheme the browser
+    /// is in: the ground and the ink `tonk-look.css` declares as light-dark
+    /// pairs. A transparent ground means that no style arrived.
     #[dialog_common::test]
-    async fn it_dresses_the_hub_from_the_view_that_declares_its_style(
-        env: TestEnvironment,
-    ) -> Result<()> {
+    async fn it_dresses_the_hub_and_the_settings(env: TestEnvironment) -> Result<()> {
         let driver = driver_with_prf(&env).await?;
         wait_for_service_worker(&driver).await?;
 
-        goto(&driver, env.tonk_web.as_str()).await?;
-        enter_hub(&driver).await?;
-        hub_style_applied(&driver).await?;
-        let hub = driver
-            .execute(
-                r#"const page = document.querySelector('.hub-page');
-                   const style = getComputedStyle(page);
-                   const carriers = document.querySelectorAll('link[data-tonk-embed]');
-                   return {
-                     background: style.backgroundColor,
-                     color: style.color,
-                     dark: window.matchMedia('(prefers-color-scheme: dark)').matches,
-                     carriers: carriers.length,
-                     hrefs: [...carriers].map((link) => link.getAttribute('href')),
-                     minted: document.querySelectorAll('link[data-tonk-embed-src]').length,
-                   };"#,
-                Vec::new(),
-            )
-            .await?;
-        let hub = hub.json();
-        // The page is `.tonk-hub`, which wears Tonk's look: the ground and
-        // the ink `tonk-look.css` declares as light-dark pairs, so the
-        // values to expect depend on the scheme the browser is actually
-        // in. Pinning the light literals would fail on a dark runner for a
-        // style that arrived perfectly well. Either way a transparent
-        // background means the style never arrived at all.
-        let (page, ink) = if hub["dark"] == true {
-            ("rgb(24, 13, 18)", "rgb(247, 246, 245)")
-        } else {
-            ("rgb(232, 230, 228)", "rgb(56, 24, 42)")
-        };
-        assert_eq!(
-            hub["background"], page,
-            "the hub must wear the page token its view declares; got {hub}",
-        );
-        assert_eq!(
-            hub["color"], ink,
-            "the hub must wear the ink token its view declares; got {hub}",
-        );
-        // The author's own `<link rel=stylesheet>` is what carries the
-        // style; the embed pass only fills in its `href`. So a carrier
-        // whose href is not a blob URL means the pass ran and gave it
-        // nothing, which is the failure the computed values above
-        // would also catch but not name.
-        assert!(
-            hub["carriers"].as_u64().is_some_and(|count| count >= 1),
-            "a view declares its `<link with:src>`; got {hub}",
-        );
-        assert!(
-            hub["hrefs"].as_array().is_some_and(|hrefs| {
-                hrefs
-                    .iter()
-                    .all(|href| href.as_str().is_some_and(|href| href.starts_with("blob:")))
-            }),
-            "the embed pass must point every carrier at minted content; got {hub}",
-        );
-        // Three contents: Tonk's look, the hub, and the view's own `ui`.
-        // Every carrier of one content points at the same blob.
-        let distinct = |page: &serde_json::Value| {
-            page["hrefs"]
-                .as_array()
-                .map(|hrefs| {
-                    hrefs
-                        .iter()
-                        .filter_map(|href| href.as_str())
-                        .collect::<std::collections::BTreeSet<_>>()
-                        .len()
-                })
-                .unwrap_or_default()
-        };
-        assert_eq!(
-            distinct(hub),
-            3,
-            "one blob per content, however often the view re-renders; got {hub}",
-        );
-
-        // The settings route reads the same declaration cross-view.
-        driver.enter_default_frame().await?;
-        goto(&driver, env.tonk_web.join("settings")?.as_str()).await?;
-        enter_hub(&driver).await?;
-        hub_style_applied(&driver).await?;
-        let settings = driver
-            .execute(
-                r#"const style = getComputedStyle(document.querySelector('.hub-page'));
-                   const carriers = document.querySelectorAll('link[data-tonk-embed]');
-                   return {
-                     background: style.backgroundColor,
-                     carriers: carriers.length,
-                     hrefs: [...carriers].map((link) => link.getAttribute('href')),
-                     minted: document.querySelectorAll('link[data-tonk-embed-src]').length,
-                   };"#,
-                Vec::new(),
-            )
-            .await?;
-        let settings = settings.json();
-        assert_eq!(
-            settings["background"], page,
-            "/settings embeds the same style as the hub (`ui@space`); got {settings}",
-        );
-        assert!(
-            settings["hrefs"].as_array().is_some_and(|hrefs| {
-                hrefs
-                    .iter()
-                    .all(|href| href.as_str().is_some_and(|href| href.starts_with("blob:")))
-            }),
-            "the cross-view embed must resolve to minted content; got {settings}",
-        );
-        assert_eq!(
-            distinct(settings),
-            3,
-            "the cross-view embeds mint one blob per content, not a second copy; got {settings}",
-        );
+        for path in ["", "settings"] {
+            goto(&driver, env.tonk_web.join(path)?.as_str()).await?;
+            enter_hub(&driver).await?;
+            let worn = driver
+                .execute(
+                    r#"const style = getComputedStyle(document.querySelector('.hub-page'));
+                       return {
+                         background: style.backgroundColor,
+                         color: style.color,
+                         dark: window.matchMedia('(prefers-color-scheme: dark)').matches,
+                       };"#,
+                    Vec::new(),
+                )
+                .await?;
+            let worn = worn.json();
+            let (ground, ink) = if worn["dark"] == true {
+                ("rgb(24, 13, 18)", "rgb(247, 246, 245)")
+            } else {
+                ("rgb(232, 230, 228)", "rgb(56, 24, 42)")
+            };
+            assert_eq!(worn["background"], ground, "/{path}: {worn}");
+            assert_eq!(worn["color"], ink, "/{path}: {worn}");
+        }
 
         driver.quit().await?;
         Ok(())
@@ -3208,7 +3072,6 @@ pub(crate) mod tests {
         wait_for_service_worker(&driver).await?;
         goto(&driver, env.tonk_web.as_str()).await?;
         enter_hub(&driver).await?;
-        hub_style_applied(&driver).await?;
 
         wait_for_displayed(&driver, "[data-start-sheet]").await?;
 
@@ -3310,7 +3173,6 @@ pub(crate) mod tests {
         let key = await_new_space(&driver, &before).await?;
         goto(&driver, env.tonk_web.as_str()).await?;
         enter_hub(&driver).await?;
-        hub_style_applied(&driver).await?;
         let card = format!(".space-card[data-space-subject='{key}']");
         element(&driver, &card).await?;
 
@@ -4502,7 +4364,7 @@ pub(crate) mod tests {
   (?this :e2e/seeded {:path _})
   (?view = [:p {:class "seeded-mark"} "@include ./seeded.txt"]))
 
-(assert (id:tonk:e2e/route/seeded :seed/route! {:path "/seeded" :concept :test.e2e/seeded}))
+(assert (:e2e/seeded :page/path* '[:seeded]))
 "#;
         let base = serve_cross_origin(vec![
             ("/lib/seed.clj", seed.to_owned()),
@@ -4520,7 +4382,10 @@ pub(crate) mod tests {
             .await?;
         enter_guest(&driver).await?;
         // The dialog opens itself on arrival; its field is usable once shown.
-        wait_for_displayed(&driver, "space-create[autoopen] input[name=name]")
+        // A key pressed while it still opens is refused, a click waits.
+        let name = "space-create[autoopen] input[name=name]";
+        click(&driver, name).await?;
+        element(&driver, name)
             .await?
             .send_keys("Not seeded")
             .await?;
@@ -4549,7 +4414,8 @@ pub(crate) mod tests {
             .goto(env.tonk_web.join(&format!("seed/{source}"))?.as_str())
             .await?;
         enter_guest(&driver).await?;
-        let name = wait_for_displayed(&driver, "space-create[autoopen] input[name=name]").await?;
+        click(&driver, name).await?;
+        let name = element(&driver, name).await?;
         wait_for_text_containing(
             &driver,
             "space-create[autoopen] .space-create-help",
@@ -4854,7 +4720,6 @@ pub(crate) mod tests {
 
         goto(&driver, env.tonk_web.as_str()).await?;
         enter_hub(&driver).await?;
-        hub_style_applied(&driver).await?;
         driver.set_window_rect(0, 0, 390, 480).await?;
         let card = format!(".space-card[data-space-subject='{key}']");
         wait_for_displayed(&driver, &format!("{card} .hub-toggle")).await?;
@@ -4901,7 +4766,6 @@ pub(crate) mod tests {
         let opener_selector = format!("{remove} [data-space-remove-open]");
         let dialog_selector = format!("{remove} hub-row-task[data-space-remove-dialog]");
         let submit_selector = format!("{dialog_selector} [data-space-remove-submit]");
-        hub_style_applied(&driver).await?;
         click(&driver, &format!(".hub-row:has({remove}) .hub-toggle")).await?;
         click(
             &driver,
@@ -5130,7 +4994,7 @@ pub(crate) mod tests {
             .execute(
                 r#"return {
                     settingsVisible: !!document.querySelector('[data-settings-view]')?.getClientRects().length,
-                    spacesVisible: !!document.querySelector('hub-collection[data-spaces-view]')?.getClientRects().length,
+                    spacesVisible: !!document.querySelector('[data-spaces-sheet]')?.getClientRects().length,
                     noticeVisible: !!document.querySelector('.account-email-notice')?.getClientRects().length,
                 };"#,
                 Vec::new(),
@@ -5827,8 +5691,9 @@ pub(crate) mod tests {
     async fn await_url_containing(driver: &WebDriver, fragment: &str) -> Result<()> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
-            let url = driver.current_url().await?;
-            if url.as_str().contains(fragment) {
+            // A link names a space with its colons escaped, or as they are.
+            let url = driver.current_url().await?.as_str().replace("%3A", ":");
+            if url.contains(fragment) {
                 return Ok(());
             }
             if tokio::time::Instant::now() >= deadline {
@@ -7461,7 +7326,10 @@ pub(crate) mod tests {
             driver.find_all(By::Css(".hub-row")).await?.is_empty(),
             "an empty Hub roster must not render a space row"
         );
-        let second_stack = element(&driver, ".hub-rows").await?.text().await?;
+        let second_stack = element(&driver, "[data-spaces-sheet]")
+            .await?
+            .text()
+            .await?;
         assert!(
             !second_stack.contains("First Garden"),
             "the second account's Hub must omit the first account's space"

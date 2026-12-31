@@ -427,7 +427,7 @@ mod tests {
     }
 
     /// Opening a branch makes nothing: the tab's `<tonk-site>` asserts its
-    /// `tonk:load` through the branch's `/transact`, exactly as here, and
+    /// `:tonk/load` through the branch's `/transact`, exactly as here, and
     /// the branch stays missing until someone asks for it to be made. The
     /// load still reaches its handler: the site waits for the branch.
     #[dialog_common::test]

@@ -12,7 +12,7 @@
 //! ([`Reactor::run_scheduled_polls`]), so an overlay write and a commit on the
 //! same branch coalesce into a single re-evaluation.
 //!
-//! Use this for per-request overlay state (the tab's `tonk:site`, the sync
+//! Use this for per-request overlay state (the tab's `:tonk/site`, the sync
 //! status) instead of `BranchState::assert_overlay` + a manual
 //! `schedule_poll`/`run_scheduled_polls` pair.
 //!

@@ -921,7 +921,7 @@ fn finish_drag(this: &HtmlElement, pointer_id: i32) {
 /// Toggle sync pause for the active space.
 ///
 /// Dispatched routelessly through `window.tonk.transact`, so it lands on the
-/// profile context where `tonk:pause-sync` is defined and its handler reads
+/// profile context where `:tonk/pause-sync` is defined and its handler reads
 /// the target space out of the command. Nothing space-side is required, which
 /// is what keeps the affordance working on spaces seeded before it existed.
 fn dispatch_pause(this: &HtmlElement) {

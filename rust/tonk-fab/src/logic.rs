@@ -330,7 +330,7 @@ impl Dock {
         [vertical, horizontal]
     }
 
-    /// The entity symbol persisted for this dock (the `tonk:fab/dock` value).
+    /// The entity symbol persisted for this dock (the `:fab/dock` value).
     pub fn symbol(self) -> &'static str {
         match self {
             Dock::TopLeft => "tonk:top-left",
@@ -487,7 +487,7 @@ pub fn clamp_position(
 
 /// Build a `TransactRequest` JSON body for `window.tonk.transact(...)`.
 ///
-/// Asserts the `tonk:fab/dock` concept on `state:fab` with the given dock as an
+/// Asserts the `:fab/dock` concept on `state:fab` with the given dock as an
 /// entity symbol. The JSON shape matches the `TransactRequest` serde derive in
 /// `tonk-core/src/claim.rs`:
 ///
@@ -1905,7 +1905,7 @@ mod invite {
 /// The subscribe body for the FAB's minted invite link.
 ///
 /// An INLINE predicate over the raw `xyz.tonk.credential/link` attribute —
-/// not the rule-derived `tonk:agent-invite` view the seeded FAB used to
+/// not the rule-derived `:tonk/agent-invite` view the seeded FAB used to
 /// read: rules, like views, are frozen at whatever `core.clj` seeded a
 /// space with, so reading the raw attribute instead depends on nothing
 /// seeded. `this` is bound to the space's own subject DID (the same entity
@@ -1931,7 +1931,7 @@ mod invite_link {
     #[test]
     fn it_reads_the_invite_link_not_the_rule_derived_agent_invite() {
         let body = invite_link_query_body("did:key:z6Mk").expect("query body builds");
-        // `tonk:agent-invite` is rule-derived; rules are frozen like views.
+        // `:tonk/agent-invite` is rule-derived; rules are frozen like views.
         assert!(body.contains("xyz.tonk.credential/link"));
         assert!(!body.contains("agent-invite"));
         assert!(body.contains("did:key:z6Mk"));

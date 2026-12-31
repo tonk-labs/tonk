@@ -4,18 +4,17 @@ async (self) => {
   const ask = Symbol();
   clearTimeout(self._retryAccess);
   self._asked = ask;
-  const field = (the, as) => ({ the, as, cardinality: 'one' });
   const base = `/api/repository/${encodeURIComponent(repo)}`;
   const [routes, role] = await Promise.all([
     self.api(`${base}/branch/${encodeURIComponent(branch)}/query`, {
-      predicate: { with: { path: field('xyz.tonk.route/path', 'Text') } },
+      predicate: { with: { path: { the: 'router.dialog/path', cardinality: 'many' } } },
       terms: { this: { '?': { name: 'this' } }, path: { '?': { name: 'path' } } },
     }).catch((error) => { console.warn('Could not read the space’s pages', error); return null; }),
     self.api(`${base}/invite`).catch(() => undefined),
   ]);
   self.upstream();
   if (self._asked !== ask || !self.isConnected) return;
-  if (routes) self._pages = self.pages((routes.rows ?? routes).map((row) => row.fields?.path));
+  if (routes) self._pages = self.pages((routes.rows ?? routes).map((row) => self.addressOf(row.fields?.path)));
   self._role = role;
   // A public visitor mounts the line before the worker has joined
   // the space. Retry the absent repository, never label a failed

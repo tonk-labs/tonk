@@ -49,14 +49,18 @@ Run `tonk eval tasks.clj` once when ready to write.
 ```clj
 (concept :task/title :the demo.task/title :as text)
 (assert (task:guide :task/title "Write the guide"))
+(concept :task/line :the demo.task.title.view/ui :as {:html any})
 (view/html (?task :task/line [:li ?title])
   (?task :task/title ?title))
+(concept :task/list :the demo.task.title.view/directory :as {:html any})
 (view/html (app:tasks :task/list [:ul ... (distinct ?line)])
   (?task :task/line {:html ?line}))
 (select (app:tasks :task/list ?list))
 ```
 
-Look for the title in the returned list. The list groups identical lines.
+Look for the title in the returned list, then open `/task/title` in the space:
+the page draws the list, because it is stored as the `directory` view of
+`demo.task/title`. See `tonk help views`. The list groups identical lines.
 To distinguish tasks with the same title, include each task's identity in
 the line. See `tonk help events` for a button that does this. Check the page
 in the host before replacing any existing home. See `tonk help routes`.

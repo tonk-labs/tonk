@@ -1,6 +1,5 @@
 ; tasks: follow the commands run in this space: what is running, what
-; finished, and what failed and why. From tonk's
-; rust/tonk-core/assets/library/tasks.yaml. Read after core.
+; finished, and what failed and why. Read after core.
 ;
 ; A command run from the command palette is stamped to be followed, and
 ; the space's stack keeps its invocation (`:invocation/*`, declared in
@@ -24,9 +23,7 @@
   (?site :site/repo ?repo :in :session)
   (?site :site/branch ?branch :in :session))
 
-(assert (tonk:tasks/route/console
-          :route/path "/console/tasks"
-          :route/concept :xyz.tonk.tasks/console))
+(assert (:tasks/console :page/path* '[:console :tasks]))
 
 ; Lists the space's invocations, newest first, with where each got to and why a failed one failed.
 (assert (id:task-console :name/referent tonk:element/task-console))

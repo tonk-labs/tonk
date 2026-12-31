@@ -1,7 +1,7 @@
 //! What a `<tonk-site>` shows while its guest starts, and when it cannot.
 //!
 //! A guest frame paints only the site's surface colour until the guest
-//! answers the bridge handshake, and before this a failed `tonk:load`
+//! answers the bridge handshake, and before this a failed `:tonk/load`
 //! claim was only logged, so the guest's quiet pulse ran forever. Both
 //! now say what is happening:
 //!
@@ -10,7 +10,7 @@
 //!   `aria-busy`. A re-route inside a live guest boots nothing and shows
 //!   nothing.
 //! - **failed**: a guest that has not answered within
-//!   [`GUEST_BOOT_LIMIT_MS`], or a `tonk:load` claim that fails twice,
+//!   [`GUEST_BOOT_LIMIT_MS`], or a `:tonk/load` claim that fails twice,
 //!   replaces the frame with a short notice and a button that builds the
 //!   guest again.
 //! - **waiting**: the space has to be moved to this release and waits for
@@ -56,7 +56,7 @@ pub(super) const DID_NOT_START: &str = "This page did not start.";
 /// Words for a space that a person had moved, and that could not be.
 const NOT_MOVED: &str = "This space could not be converted";
 
-/// Words for a `tonk:load` claim that failed.
+/// Words for a `:tonk/load` claim that failed.
 pub(super) const DID_NOT_LOAD: &str = "This page could not be loaded.";
 
 /// A guest frame was just built for `host`: show that it is starting, and

@@ -1,7 +1,4 @@
-; table: a <tonk-table> spreadsheet over individuated claims, ported from
-; tonk's rust/tonk-core/assets/library/table.yaml at 1d7b904, form by form
-; and in its order, in the agreed spelling (design/notation-integration.md),
-; with a struct's keys as keywords. YAML 1-19.
+; table: a <tonk-table> spreadsheet over individuated claims.
 ;
 ; The workbook is not a blob: every sheet and every non-empty cell is its
 ; own claim instance, so cells are addressable, concurrent editors merge at
@@ -17,16 +14,10 @@
 ; changes, and clearing a cell retracts its content, the keystone fact
 ; whose absence unmatches the cell from `:table/cell`.
 ;
-; The table reads nothing core declares. It is read after core, as tonk
-; reads a component, and its views are in table-views.clj, read after it.
-;
-; A line starting `; GAP:` says what the design has no spelling for, and the
-; YAML lines that need it. The form under it is the nearest the design can
-; say.
+; The table reads nothing core declares. It is read after core.
 
 ; Attributes: a claim each, its relation and type, and the attribute it is
-; kept as. One value an entity: the YAML's fields give no pick, and tonk
-; reads such a field's newest claim. YAML 21-91.
+; kept as. One value an entity, its newest claim.
 
 ; The workbook's display name.
 (concept :table/name :the xyz.tonk.table/name :as text)
@@ -36,54 +27,49 @@
 (concept :tonk/table :the xyz.tonk/table :as {:name text})
 (rule (deduce (?table :tonk/table {:name ?name})) (?table :table/name ?name))
 
-; The workbook a sheet belongs to. YAML 25.
+; The workbook a sheet belongs to.
 (concept :sheet/table :the xyz.tonk.table.sheet/table :as entity)
 
-; The sheet's display name. YAML 30.
+; The sheet's display name.
 (concept :sheet/name :the xyz.tonk.table.sheet/name :as text)
 
-; Lexicographic key ordering sheets in the tab strip. YAML 35.
+; Lexicographic key ordering sheets in the tab strip.
 (concept :sheet/order :the xyz.tonk.table.sheet/order :as text)
 
-; The sheet a cell belongs to. YAML 40.
+; The sheet a cell belongs to.
 (concept :cell/sheet :the xyz.tonk.table.cell/sheet :as entity)
 
-; The cell's A1-style address ("B2"). YAML 45.
+; The cell's A1-style address ("B2").
 (concept :cell/at :the xyz.tonk.table.cell/at :as text)
 
 ; The cell's raw user input, a formula ("=B2*C2") or a literal ("3.5",
 ; "Widget"). Never the computed value: values are derived by the engine on
-; every replica. YAML 50.
+; every replica.
 (concept :cell/content :the xyz.tonk.table.cell/content :as text)
 
-; Optional style JSON (font/fill/format), absent when plain. YAML 58.
+; Optional style JSON (font/fill/format), absent when plain.
 (concept :cell/style :the xyz.tonk.table.cell/style :as text)
 
-; The sheet a sized column belongs to. YAML 63.
+; The sheet a sized column belongs to.
 (concept :column/sheet :the xyz.tonk.table.column/sheet :as entity)
 
-; The column's letters ("B"). YAML 68.
+; The column's letters ("B").
 (concept :column/at :the xyz.tonk.table.column/at :as text)
 
-; The column's width in px, as decimal text. YAML 73.
+; The column's width in px, as decimal text.
 (concept :column/width :the xyz.tonk.table.column/width :as text)
 
-; The sheet a sized row belongs to. YAML 78.
+; The sheet a sized row belongs to.
 (concept :row/sheet :the xyz.tonk.table.row/sheet :as entity)
 
-; The row's 1-based number, as text ("2"). YAML 83.
+; The row's 1-based number, as text ("2").
 (concept :row/at :the xyz.tonk.table.row/at :as text)
 
-; The row's height in px, as decimal text. YAML 88.
+; The row's height in px, as decimal text.
 (concept :row/height :the xyz.tonk.table.row/height :as text)
 
-; Concepts: each of the YAML's concepts read whole, a record of its
-; fields. A field's own fact is written and read through its claim, so
-; the YAML's facet concepts (a sheet's name, a cell's content, a column's
-; width) are the claims above.
-
-; GAP: a concept pinned to an entity, `tonk:table/sheet`. The design
-; gives a concept the identity of its attributes. YAML 107.
+; Concepts: each a record of its fields. One field's own fact (a sheet's name, a
+; cell's content, a column's width) is written and read through its claim above.
 
 (concept :table/sheet :the xyz.tonk.table/sheet :as {:name text :order text :table entity})
 ; One sheet of a table workbook.
@@ -112,11 +98,7 @@
 
 ; Commands: domain-shaped, each a relation of its own so one can never
 ; read as another. `time` is a component-minted monotonic nonce that keeps
-; otherwise-identical creates distinct. YAML 174-179.
-
-; Events: how <tonk-table>'s CustomEvents fill the commands. Each is inline
-; in the view that binds it, in table-views.clj, as `:on<type>` with paths,
-; so the nine `event!` forms have no form of their own here. YAML 181-251.
+; otherwise-identical creates distinct.
 
 ; Create a sheet in workbook `table`, named `name`, at tab-strip order
 ; `order` (computed by the element).
@@ -160,8 +142,7 @@
 ; Rules.
 
 ; Sheet lifecycle. The created sheet's entity is the command's own: the
-; premise names the invocation, as the YAML does.
-; YAML 399-404.
+; premise names the invocation.
 
 ; Creates a sheet.
 (induce {:when   #{(?this :table/create-sheet! {:table ?table :name ?name :order ?order})}
@@ -172,7 +153,7 @@
          :assert #{(?sheet :sheet/name ?name)}})
 
 ; Cell lifecycle. Created cells are the command's own entity; edits write
-; the content in place. YAML 415-420.
+; the content in place.
 
 ; Sets a previously-empty cell.
 (induce {:when   #{(?this :table/create-cell! {:sheet ?sheet :at ?at :content ?content})}
@@ -192,7 +173,7 @@
          :retract #{(?cell :cell/content ?content)}})
 
 ; Sizing lifecycle, same shape as cells: creates make the command's own
-; entity, resizes write the one fact. YAML 443-462.
+; entity, resizes write the one fact.
 
 ; Sizes a previously-default column.
 (induce {:when   #{(?this :table/create-column! {:sheet ?sheet :at ?at :width ?width})}
@@ -212,19 +193,17 @@
 
 ; Views: the data-row views that feed the element, the live grid and the
 ; directory, `(view table/sheet :directory …)`, `(view table :ui …)` and
-; the rest as they were, are views in table-views.clj. YAML 471-549.
+; the rest as they were, are views in table-views.clj.
 
 ; Starter content: one workbook, one sheet, and the demo cells, each cell
 ; its own claim (`tonk query table/cell` lists them; agents assert more).
 ; Stable `id:` URIs keep re-seeding idempotent. Only raw input is seeded;
-; D-column values compute on load. YAML 551-556.
+; D-column values compute on load.
 
 (assert (id:table/book :table/name "Demo"))
 
 (assert (id:table/book/sheet1 :sheet/table id:table/book :sheet/name "Sheet1" :sheet/order "m"))
 
-; The YAML's `---` between the cells separates documents of one file; the
-; notation's document is a set of forms, so it has no form here.
 
 (assert (id:table/book/s1!A1 :cell/sheet id:table/book/sheet1 :cell/at "A1" :cell/content "Item"))
 
@@ -254,36 +233,17 @@
 
 (assert (id:table/book/s1!D4 :cell/sheet id:table/book/sheet1 :cell/at "D4" :cell/content "=SUM(D2:D3)"))
 
-; The table's views, restated as views whose value is markup, as
-; design/macros/design-queries.md has them (stage 2 of 2026-11-18), in the
-; agreed spelling (design/views/differential-subscriptions.md, §1). Read
-; after core.clj and table.clj. Four are a row each; the page places
-; them; the directory is of no table, so its subject is a constant, and
-; it stands once.
+; The table's views. Four are a row each; the page places them, reading each
+; and repeating it, `... (distinct ?sheets)`. The directory is of no table, so
+; its subject is a constant, and it stands once.
 
-; CHANGED: each view was a query whose answer is markup, and the page
-; placed the rows by collecting them. A view is
-; now a `view` of a claim of `{:html any}`, and one placing another's
-; markup reads it and repeats it, `... (distinct ?sheets)`. A handler is written
-; `:on<type>`, `:oncreatesheet`, where it was `:on/createsheet`.
-
-; CHANGED: the nine handlers were all on `tonk-table`, each reading the
-; entity it acts on from the event's `.detail` as text. A page reads
-; text, numbers and booleans, never an entity, so a handler that takes
+; A page reads text, numbers and booleans off an event, never an entity, so a
+; handler that takes
 ; an entity stands on the row of that entity and sends the row's
 ; subject: `:onrenamesheet` on the sheet's row sends `:sheet ?s`, the
 ; cell's handlers stand on the cell's row, and so on; the custom element
 ; dispatches each on the row it acts on. Only creating a sheet stays on
 ; the table, which it sends as `?t`.
-
-; CHANGED: a view reads no concept written in the old spelling,
-; `(?s :sheet/table ?table :sheet/name ?name :sheet/order ?order)`, and a
-; handler sends a declared command, `(:table/create-sheet! {…})`, where it
-; posted a concept written in the old spelling.
-; The claims the views read, the commands the handlers send and the rules
-; over them are table.clj's, which is written in the agreed spelling.
-
-; YAML 480-491.
 
 ; One sheet's row.
 (concept :table/sheet-row :the xyz.tonk.table.view/sheet-row :as {:html any})
@@ -349,7 +309,7 @@
                  :onresizerow (:table/resize-row! {:row ?r :height .detail.resizeHeight})}]))
 
 ; Each set is every row of its kind, read with a subject of its own for
-; each, as the YAML's displays are. YAML 512-540.
+; each.
 
 ; The live grid, and under it the four sets of rows it reads.
 (concept :table/ui :the xyz.tonk.table.view/ui :as {:html any})
@@ -371,8 +331,8 @@
              [:div {:class "table-column-rows"} ... (distinct ?columns)]
              [:div {:class "table-rowsize-rows"} ... (distinct ?sizes)]]]))
 
-; It stands once, and empty when there is no table, as tonk's YAML keeps
-; the outer div and repeats the display inside it. YAML 543-549.
+; It stands once, and empty when there is no table: the outer
+; div stays, and the display inside it repeats.
 
 ; Every workbook, each its page, in one directory.
 (concept :table/directory :the xyz.tonk.table.view/directory :as {:html any})

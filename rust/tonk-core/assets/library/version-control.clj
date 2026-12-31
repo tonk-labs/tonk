@@ -1,6 +1,5 @@
 ; version-control: a space's revision history, and the talk about its
-; checkpoints, from tonk's rust/tonk-core/assets/library/version-control.yaml at
-; 1d7b904. Read after core.
+; checkpoints. Read after core.
 ;
 ; Dialog keeps the history: a commit writes a signed revision, and dialog
 ; derives its fields when they are read, `dialog.revision/*`. Nothing here
@@ -87,8 +86,7 @@
 
 ; The rows <vc-history> reads, each an empty element whose attributes are one
 ; row.
-; CHANGED (#2107): the YAML's handlers stand on <vc-history> and read the revision
-; or the comment off the event. An entity comes from the row a handler stands on,
+; An entity comes from the row a handler stands on,
 ; so each stands on the row of its entity, and `version-control/detail.js` sends
 ; its event from that row.
 (concept :vc-row/revision :the xyz.tonk.vc-row/revision :as {:html any})
@@ -132,8 +130,7 @@
 
 ; The page. The parents are spread here: a revision has as many rows as it has
 ; parents, and a view is one a subject.
-; GAP: the YAML reads each set on the space's branch, `with="{branch}@{repo}"`.
-; These are read on the branch the view is.
+; Each set is read on the branch the view is.
 ; With no revision selected `selected` is left out, and the element's own default
 ; is empty.
 (concept :version-control-console-view/ui :the xyz.tonk.version-control.console.view/ui :as {:html any})
@@ -155,12 +152,7 @@
                [:div ... (distinct ?sessions)]
                [:div ... (distinct ?members)]]]))
 
-(assert (tonk:version-control/route/history
-          :route/path "/console/history"
-          :route/concept :xyz.tonk.version-control/console))
-(assert (tonk:version-control/route/revision
-          :route/path "/console/history/{*entity}"
-          :route/concept :xyz.tonk.version-control/console))
+(assert (:version-control/console :page/path* '[:console :history (option (entity ?entity))]))
 
 ; Draws the revision graph from the hidden rows, with a pane for the revision
 ; selected and its comments.

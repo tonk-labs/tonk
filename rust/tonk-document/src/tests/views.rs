@@ -24,6 +24,7 @@ fn of(model: &str, entity: Option<&str>) -> Ask {
         model: model.into(),
         view: Some("ui".into()),
         entity: entity.map(|entity| entity.parse().expect("an entity")),
+        relation: None,
         why: true,
     }
 }
@@ -147,6 +148,54 @@ async fn it_finds_the_view_a_page_names() {
     let mut view = View::new(stack, named);
     let drawn = ops(view.step(false, &env).await.expect("it steps"));
     assert_eq!(texts(&drawn), ["Milk"]);
+}
+
+/// A page written as one form is held under its own name, and a view under
+/// its concept's where no relation is named.
+#[dialog_common::test]
+async fn it_finds_the_view_held_under_a_relation() {
+    let (stack, env) = holding(TODO).await;
+    run(&stack, CARD, &env).await.expect("it lands");
+    let page = r#"(concept :todo/title :the app.todo/title :as text)
+(view/html (?tab :todo/index [:p ?title])
+  (?tab :todo/title _)
+  (todo:1 :todo/title ?title))"#;
+    run(&stack, page, &env).await.expect("the page lands");
+    let step = async |relation: Option<&str>| {
+        let ask = Ask {
+            relation: relation.map(Into::into),
+            ..of("app.todo/title", Some("todo:1"))
+        };
+        View::new(stack.clone(), ask).step(false, &env).await
+    };
+    let page = ops(step(Some("concept.todo/index")).await.expect("it steps"));
+    assert_eq!(texts(&page), ["Milk"]);
+    assert!(field(&page).is_none(), "the page, not the card");
+    for card in [None, Some("app.todo.title.view/ui")] {
+        let card = ops(step(card).await.expect("it steps"));
+        assert!(field(&card).is_some());
+    }
+
+    let absent = step(Some("concept.todo/none")).await.expect("it steps");
+    let view = |frame: &Option<Frame>| match frame {
+        Some(Frame::Absent { absent, .. }) => Some(*absent),
+        _ => None,
+    };
+    assert_eq!(view(&absent), Some(Missing::View));
+    // It is put in a text that is read, as the model is.
+    for odd in [
+        "",
+        "todo",
+        "/index",
+        "concept.todo/",
+        "concept.todo/a/b",
+        "concept.todo/index :as any",
+        "concept.todo/index)",
+        "concept.todo/index\n",
+    ] {
+        let refused = step(Some(odd)).await.expect("it steps");
+        assert_eq!(view(&refused), Some(Missing::Model), "{odd:?}");
+    }
 }
 
 /// Of an entity with no row there is a drawing, of nothing.
@@ -564,6 +613,7 @@ async fn it_draws_each_view_of_the_library() {
                 entity: entity.filter(|_| view != "directory"),
                 model: model.clone(),
                 view: Some(view.clone()),
+                relation: None,
                 why: true,
             };
             let mut kept = View::new(stack.clone(), ask);

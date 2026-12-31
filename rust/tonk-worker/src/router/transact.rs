@@ -87,7 +87,7 @@ pub async fn transact(
     log!("transact repo={}, branch={}", path.repo, path.branch);
     // First use of a directory-listed space this device has not
     // replicated mounts it on demand, as `query` and `GET /api/repository`
-    // do. This route needs it as much: a page's `tonk:load` site stamp
+    // do. This route needs it as much: a page's `:tonk/load` site stamp
     // arrives here, and on a space the device had not pulled yet the
     // stamp found no branch to acquire and gave up silently, while the
     // guest's first query mounted the space a moment later. Nothing
@@ -120,7 +120,7 @@ pub async fn transact(
     // signal, and a transact whose data didn't change has none.
     //
     // This is not hypothetical: every page load fires the transient
-    // `tonk:load` site stamp through this route. A command lands in
+    // `:tonk/load` site stamp through this route. A command lands in
     // `channel:`, never in the tree, so the commit lands with an IDENTICAL
     // tree hash (only the revision's `moment` ticks) — yet it used to
     // enqueue the repo, so every single reload scheduled a push of nothing.
@@ -149,7 +149,7 @@ pub async fn transact(
     };
     // Run the command providers (route stamping, invite, join, …) and the
     // post-commit poll drain WITHOUT blocking this response. A command's
-    // `execute` can be slow — `tonk:load`'s route match + site stamp is ~1s on a
+    // `execute` can be slow — `:tonk/load`'s route match + site stamp is ~1s on a
     // cold content branch — and the client (`<tonk-site>`) doesn't read the
     // command's result from this response: it observes the stamp through its live
     // subscription, which the command's scheduled poll broadcasts when it lands.

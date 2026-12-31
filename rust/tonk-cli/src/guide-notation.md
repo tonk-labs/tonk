@@ -154,6 +154,14 @@ asks for one value across the layers, the second for all the values.
 
 The rule supplies an open task for each title that meets its conditions. Ask for the derived relation just as you would a stored one. Change the underlying facts to change which answers follow.
 
+Write those facts, not the record. A record you assert yourself is stored beside the rule and supplies none of them. When one of its fields is written later, the rule still lacks the others, and the old record stays the answer. This holds for each concept with a rule that derives it, `:tonk/task` among them.
+
+```clj
+(concept :task/title :the demo.task/title :as text)
+(concept :task/done :the demo.task/done :as boolean)
+(assert (task:two :task/title "Call Ada" :task/done false))
+```
+
 ## Send a command
 
 ```clj
@@ -223,6 +231,7 @@ task, sending the seed again preserves that choice.
   (?item :task/done ?done)
   (?done boolean-not ?next)
   (assert (?item :task/done ?next)))
+(concept :task/row :the demo.task.title.view/ui :as {:html any})
 (view/html (?item :task/row
             [:li [:input {:type "checkbox" :checked ?done
                           :onchange (:task/toggle! {:item ?item})}]
@@ -231,4 +240,4 @@ task, sending the seed again preserves that choice.
 (select (?item :task/row ?row))
 ```
 
-The markup is in the answer's `:html` member. Each handler has the item for its own row. Reading the row does not invoke the command. See `tonk help views` for lists and nested views and `tonk help routes` for choosing which view to show.
+The view is stored as `demo.task.title.view/ui`, so a page that shows a `demo.task/title` draws it: open `/task/title` in the space. The markup is in the answer's `:html` member. Each handler has the item for its own row. Reading the row does not invoke the command. See `tonk help views` for lists and nested views and `tonk help routes` for choosing which view to show.

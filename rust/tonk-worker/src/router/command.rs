@@ -729,7 +729,7 @@ pub fn command_providers() -> CommandProviders {
         .command::<tonk_schema::command::CreateSpace>(Profile)
         .command::<tonk_schema::command::PrepareSpace>(Profile)
         // A space may request an invite FOR ITSELF: the space view's
-        // blank-canvas share (and the seeded `tonk:invite` descriptor)
+        // blank-canvas share (and the seeded `:tonk/invite` descriptor)
         // dispatches on the space's own branch, and the refusal flow
         // ("sharing unavailable") publishes to that same branch's
         // overlay. `may_target_space` keeps it self-scoped — a space
@@ -1155,9 +1155,15 @@ pub(crate) mod tests {
                 }
                 Syntax::Application(head, to) => {
                     self.walk(head, path, premised);
-                    to.items
-                        .iter()
-                        .for_each(|item| self.walk(item, path, premised));
+                    // Of a `rule` every part is a premise but what it
+                    // concludes and writes.
+                    let of_rule = head.to_string() == "rule";
+                    for item in &to.items {
+                        let says = matches!(item, Syntax::Application(head, _)
+                            if ["deduce", "assert", "retract"]
+                                .contains(&head.to_string().as_str()));
+                        self.walk(item, path, premised || of_rule && !says);
+                    }
                     for (name, term) in &to.terms {
                         self.walk(term, path, premised || name == "when");
                     }

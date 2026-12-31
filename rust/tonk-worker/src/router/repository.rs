@@ -844,11 +844,11 @@ async fn report_repository_rename(
 /// keyed by that DID on the repository's content branch (`main`). It then
 /// asserts the private seed as a [`Credential`] into the reactor's session
 /// overlay (never replicated). The share view joins the two via
-/// `tonk:invitation` and assembles the final URL.
+/// `:tonk/invitation` and assembles the final URL.
 ///
 /// The target is the fact-named space when the FAB's routeless,
 /// profile-dispatched share claim named one, else the dispatch origin
-/// (the shape every existing space's frozen `tonk:invite` descriptor
+/// (the shape every existing space's frozen `:tonk/invite` descriptor
 /// still dispatches). A content branch naming a DIFFERENT space is
 /// refused — see [`CommandEnv::may_target_space`](crate::router::CommandEnv::may_target_space).
 ///
@@ -1734,7 +1734,7 @@ mod connection_invite_disabled_tests {
     }
 }
 
-/// Run the `tonk:enable-sync` command: attach a sync remote to an
+/// Run the `:tonk/enable-sync` command: attach a sync remote to an
 /// existing space, then mint an invite when the transient asks for one.
 ///
 /// The share control dispatches this when a user accepts the offer to turn
@@ -1859,7 +1859,7 @@ async fn execute_enable_sync(
 /// the private seed as a [`Credential`] into the reactor's session
 /// overlay (so it stays out of replicated storage).
 ///
-/// `time` is the triggering `tonk:invite` transient's timestamp — unused
+/// `time` is the triggering `:tonk/invite` transient's timestamp — unused
 /// on the mint path, but threaded through so a refusal (see
 /// [`publish_share_blocked`]) can echo the click it answers.
 ///
@@ -2061,7 +2061,7 @@ async fn run_invite(
 
     // The endpoint rides inside the signed chain (`home.address` meta), so
     // the URL carries no `&remote=` suffix any more. The suffix slot stays
-    // empty rather than removed: `tonk:authorization.remote` is a required
+    // empty rather than removed: `:tonk/authorization.remote` is a required
     // field of the seeded concept, and the URL assembler treats an empty
     // suffix as absent.
     let remote = String::new();
@@ -2179,7 +2179,7 @@ async fn run_invite(
     // secret as the seed and lives on the same overlay-only concept.
     // `Credential` is cardinality-one keyed on the subject, so asserting
     // supersedes any prior credential in place — no whole-overlay clear,
-    // which would also drop the tab's `tonk:site` fact and collapse the
+    // which would also drop the tab's `:tonk/site` fact and collapse the
     // share view to "not found".
     tonk.reactor
         .repository(repo_name)
@@ -2218,7 +2218,7 @@ async fn run_invite(
     // Ensure the self-identity overlay (`state:self`) is present so the
     // topbar identity chip renders. The overlay builder above no longer
     // clears the whole overlay (which previously wiped `state:self` and the
-    // tab's `tonk:site`), so this is a guarantee, not a recovery: if no
+    // tab's `:tonk/site`), so this is a guarantee, not a recovery: if no
     // sync-status poll has stamped it yet, this fills it in.
     crate::router::sync::publish_self_identity(&tonk, repo_name, CONTENT_BRANCH).await;
 
@@ -8439,14 +8439,22 @@ mod space_creation_feedback_tests {
             &app,
             &format!("/api/repository/{key}/branch/main/query"),
             serde_json::json!({
-                "predicate": { "with": { "path": { "the": "xyz.tonk.route/path", "as": "Text" } } },
-                "terms": { "this": { "?": { "name": "this" } }, "path": "/" }
+                "predicate": { "with": { "path": { "the": "router.dialog/path", "cardinality": "many" } } },
+                "terms": { "this": { "?": { "name": "this" } }, "path": { "?": { "name": "path" } } }
             }),
         )
         .await;
+        let mut pages = routes.as_array().unwrap().iter();
         assert!(
-            !routes.as_array().unwrap().is_empty(),
-            "the space home route must be seeded before completion"
+            pages.any(|page| page["this"] == "workspace/shell:"),
+            "the space's home page must be seeded before completion: {routes}"
+        );
+        // What a page reads of a variable with a type, `[(text ?model)]`.
+        let typed = serde_json::json!([["/text", "/?model"]]);
+        let mut pages = routes.as_array().unwrap().iter();
+        assert!(
+            pages.any(|page| page["fields"]["path"] == typed),
+            "{routes}"
         );
     }
 }
@@ -10142,7 +10150,7 @@ mod tests {
     /// hanging off the `BranchState` — live subscriptions AND the session
     /// overlay — survives. An earlier version opened a fresh handle and
     /// swapped it in: the swap adopted subscriptions but a fresh open
-    /// mints an empty overlay, so a tab's `tonk:site` stamp vanished the
+    /// mints an empty overlay, so a tab's `:tonk/site` stamp vanished the
     /// moment the share flow wired a remote and the space view sat on its
     /// placeholder dot indefinitely.
     #[dialog_common::test]
@@ -10177,7 +10185,7 @@ mod tests {
         // arrives next can only be a later write's doing.
         while subscriber.try_recv().is_ok() {}
 
-        // An ephemeral session fact — the kind a tab's `tonk:site` stamp
+        // An ephemeral session fact — the kind a tab's `:tonk/site` stamp
         // or the sync status is made of. It must survive the refresh.
         {
             let guard = state.read().await;
@@ -10342,7 +10350,7 @@ mod tests {
 
     /// A member who arrived through an invite can mint the next invite from
     /// the FABB. The visible failure is a timeout, but the boundary that must
-    /// answer is the routeless `tonk:invite` dispatch: it has to resolve the
+    /// answer is the routeless `:tonk/invite` dispatch: it has to resolve the
     /// joined repository and delegate from the authority accepted at join.
     #[dialog_common::test]
     async fn it_mints_from_the_fabb_after_joining_a_space() {
@@ -10429,7 +10437,7 @@ mod tests {
         );
     }
 
-    /// Dispatching a `tonk:invite` command clears the overlay (to rotate
+    /// Dispatching a `:tonk/invite` command clears the overlay (to rotate
     /// the credential) but MUST re-stamp `state:self` so the topbar chip
     /// retains the member's identity data. Without the re-stamp the chip
     /// goes blank until the next sync_status poll (~20 s).
@@ -10771,7 +10779,7 @@ mod tests {
         );
     }
 
-    /// Drive `run_invite` with a fixed timestamp, the way a `tonk:invite`
+    /// Drive `run_invite` with a fixed timestamp, the way a `:tonk/invite`
     /// transient would.
     async fn run_invite_with_time(state: &AppState, repo: &str, time: f64) {
         let env =
@@ -11032,7 +11040,7 @@ mod tests {
     /// The old shape wrote a status string and an address as separate
     /// fields, so a space created between the two writes came up
     /// local-only and the user was told to confirm an email they had
-    /// already confirmed. `tonk:account/active` carries both or neither:
+    /// already confirmed. `:account/active` carries both or neither:
     /// there is no in-between to fall into.
     #[dialog_common::test]
     async fn it_records_no_activation_without_a_provider_to_serve_from() {
@@ -11214,7 +11222,7 @@ mod tests {
         );
     }
 
-    /// Build the `tonk:enable-sync` transient the FAB dispatches and run it
+    /// Build the `:tonk/enable-sync` transient the FAB dispatches and run it
     /// through `dispatch`, the way `/transact` does after a commit. Going through
     /// `dispatch` (not the handler directly) means this also covers registration
     /// and trigger matching.

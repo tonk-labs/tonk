@@ -279,7 +279,7 @@ async fn plan<Env: QueryEnv>(
 
     // Concepts with a field over one of them: written again over the
     // current attributes, under the identity that gives them. A concept
-    // named by an entity of its own (`tonk:workspace/shell`) keeps it.
+    // named by an entity of its own (`:workspace/shell`) keeps it.
     let marker = relation_named("db.meta/concept")?;
     let mut concepts: BTreeSet<Entity> = BTreeSet::new();
     for claim in select(branch, env, Selector::new().the(marker)).await? {

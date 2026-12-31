@@ -13,6 +13,7 @@ editor `code-editor`. Use the element installed on your page.
 (concept :snippet/edit :the demo.snippet/edit :as {:subject entity :source text})
 (rule (_ :snippet/edit! {:subject ?snippet :source ?source})
   (assert (?snippet :snippet/source ?source)))
+(concept :snippet/editor :the demo.snippet.source.view/ui :as {:html any})
 (view/html (?snippet :snippet/editor
             [:tonk-code {:language "sql" :value ?source
                          :placeholder "Type here…"

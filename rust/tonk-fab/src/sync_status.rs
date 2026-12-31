@@ -7,7 +7,7 @@
 //! in Rust — the `ui-` prefix marks it as a host UI primitive, distinct from
 //! the `tonk-` data elements.
 //!
-//! It SUBSCRIBES to the `tonk:sync` `state:here` status the service worker
+//! It SUBSCRIBES to the `:tonk/sync` `state:here` status the service worker
 //! stamps on the space branch (the same fact the topbar pause chip reads), so
 //! it updates live as the background sync drain reconciles. A predecessor
 //! one-shot-fetched on mount + commit + toggle — none of which recur on the
@@ -186,10 +186,10 @@ fn subscribe_status(this: &HtmlElement, subscription: Rc<RefCell<Option<Subscrip
     });
 }
 
-/// Build the subscribe body for the `tonk:sync` status at `state:here`.
+/// Build the subscribe body for the `:tonk/sync` status at `state:here`.
 ///
 /// The wire shape a consumer subscribe takes is `{ predicate, terms }` — the
-/// same body `<tonk-display entity=state:here model=tonk:sync>` sends. We build
+/// same body `<tonk-display entity=state:here model=xyz.tonk/sync>` sends. We build
 /// it as JSON directly (the concept is fixed: one `status` field on
 /// `xyz.tonk.sync/status`, `this` pinned to the `state:here` singleton, `status`
 /// a variable to read back), avoiding a typed-query→wire conversion for one

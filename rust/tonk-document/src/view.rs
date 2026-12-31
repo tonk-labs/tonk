@@ -45,6 +45,10 @@ pub struct Ask {
     pub view: Option<String>,
     /// The entity it is drawn of. A view of none names its subject itself.
     pub entity: Option<Entity>,
+    /// The relation the view is held under, `/` and its name included, where
+    /// that is not its model's by the view's name: a page written as one form
+    /// is its own, `concept.notes/index`.
+    pub relation: Option<String>,
     /// Whether the page would show why nothing is drawn of the entity. To say
     /// it, the branch is read each time it moved.
     pub why: bool,
@@ -52,7 +56,8 @@ pub struct Ask {
 
 impl Ask {
     /// The relation of its model and of the view, `xyz.tonk.account.name` with
-    /// `.view/ui`. `None` where they can be the names of none.
+    /// `.view/ui` where it names none itself. `None` where they can be the
+    /// names of none.
     fn relations(&self) -> Option<(String, String)> {
         let model = self.model.strip_prefix(':').unwrap_or(&self.model);
         let (domain, name) = model.split_once('/')?;
@@ -66,7 +71,16 @@ impl Ask {
         if ![domain, name, view].into_iter().all(plain) || !domain.contains('.') {
             return None;
         }
-        let view = format!("{domain}.{name}.view/{view}");
+        let view = match &self.relation {
+            Some(relation) => {
+                let (domain, name) = relation.split_once('/')?;
+                if ![domain, name].into_iter().all(plain) {
+                    return None;
+                }
+                relation.clone()
+            }
+            None => format!("{domain}.{name}.view/{view}"),
+        };
         let relation = |the: &str| the.parse::<Relation>().is_ok();
         (relation(model) && relation(&view)).then(|| (model.to_owned(), view))
     }

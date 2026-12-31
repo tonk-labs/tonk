@@ -19,27 +19,36 @@ export LC_ALL=C
 LIBRARY=${1:?usage: whole-library.sh DIRECTORY}
 cd "$LIBRARY"
 
-# `tonk_library::SPACE` and `tonk_library::PROFILE`, after their first.
+# What `tonk_library::SPACE` and `tonk_library::PROFILE` start with, how a page
+# has a path, and what each has after its own first document.
+PATHS="router.clj"
 SPACE="core-elements.clj issue.clj tasks.clj views.clj"
 PROFILE="profile-views.clj profile-elements.clj"
 
-# The documents, joined by a line break.
+# The documents, joined by a line break, the paths first, as `$1`.
+WHOLE=$(mktemp)
 join() {
+    served=$1
+    shift
+    # shellcheck disable=SC2086 # a list of names without spaces
+    set -- $PATHS "$served" "$@"
     first=$1
     shift
+    cat "$first" > "$WHOLE"
     for document in "$@"; do
-        echo >> "$first"
-        cat "$document" >> "$first"
-        rm "$document"
+        echo >> "$WHOLE"
+        cat "$document" >> "$WHOLE"
     done
+    cat "$WHOLE" > "$served"
 }
 # shellcheck disable=SC2086 # lists of names without spaces
 join core.clj $SPACE
 # shellcheck disable=SC2086
 join profile.clj $PROFILE
+# shellcheck disable=SC2086
+rm $PATHS $SPACE $PROFILE
 
 INCLUDED=$(mktemp)
-WHOLE=$(mktemp)
 trap 'rm -f "$INCLUDED" "$WHOLE"' EXIT
 
 # A text literal escapes the quote and the backslash, and nothing else.

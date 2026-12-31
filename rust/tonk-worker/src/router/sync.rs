@@ -55,7 +55,7 @@ fn announce_head(repo: &str, branch: &str, revision: Option<Revision>) {
 ///
 /// The status is a transient observation (idle / pending / offline / local),
 /// so it goes to the overlay — never persisted, never replicated — and folds
-/// into the chip's `tonk:sync` subscription. A well-known singleton entity
+/// into the chip's `:tonk/sync` subscription. A well-known singleton entity
 /// (like `tonk:join/status`); one space is in scope per page, so the chip
 /// needs no replica entity.
 ///

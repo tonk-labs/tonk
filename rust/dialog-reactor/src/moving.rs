@@ -376,18 +376,9 @@ async fn stated<Env: MoveProvider>(
             stated.push_str(line);
             continue;
         };
-        let set = match &default {
-            Shipped::Route { path, .. } => {
-                let the: Relation = "xyz.tonk.route/path".parse().map_err(failed)?;
-                let path = Value::String((*path).to_owned());
-                found(branch, Selector::new().the(the).is(path), env).await?
-            }
-            Shipped::Name { of, .. } => {
-                let the: Relation = "db.name/referent".parse().map_err(failed)?;
-                let of: Entity = of.parse().map_err(failed)?;
-                found(branch, Selector::new().the(the).of(of), env).await?
-            }
-        };
+        let the: Relation = "db.name/referent".parse().map_err(failed)?;
+        let of: Entity = default.of.parse().map_err(failed)?;
+        let set = found(branch, Selector::new().the(the).of(of), env).await?;
         if !own(set) {
             stated.push_str(&default.fact());
         }
@@ -400,23 +391,18 @@ fn identity(fact: &Fact) -> (String, String, String) {
     (fact.the.to_string(), fact.of.to_string(), is)
 }
 
-/// A default a library sends as a command, on a line of its own.
+/// A name a library gives as a command, on a line of its own:
+/// `(assert (ENTITY :seed/name! {:entity ENTITY}))`.
 #[derive(Debug, PartialEq)]
-enum Shipped<'a> {
-    /// `(assert (ENTITY :seed/route! {:path "PATH" :concept CONCEPT}))`
-    Route {
-        of: &'a str,
-        path: &'a str,
-        concept: &'a str,
-    },
-    /// `(assert (ENTITY :seed/name! {:entity ENTITY}))`
-    Name { of: &'a str, entity: &'a str },
+struct Shipped<'a> {
+    of: &'a str,
+    entity: &'a str,
 }
 
 impl<'a> Shipped<'a> {
-    /// The default `line` sends, if it sends one. A command of a library's
-    /// that is written otherwise is refused, not passed over: what it says
-    /// would be missing from every space that moves.
+    /// The name `line` gives, if it gives one. A command of a library's that
+    /// is another, or written otherwise, is refused, not passed over: what it
+    /// says would be missing from every space that moves.
     fn read(line: &'a str) -> Result<Option<Self>, ReactorError> {
         let form = line.trim();
         let Some(said) = form.strip_prefix("(assert (") else {
@@ -431,19 +417,10 @@ impl<'a> Shipped<'a> {
         if !command.ends_with('!') {
             return Ok(None);
         }
-        let route = || {
-            let said = said.strip_prefix(":seed/route! {:path \"")?;
-            let (path, said) = said.split_once("\" :concept ")?;
-            let concept = said.strip_suffix("}))")?;
-            Some(Self::Route { of, path, concept })
-        };
-        let name = || {
-            let said = said.strip_prefix(":seed/name! {:entity ")?;
-            let entity = said.strip_suffix("}))")?;
-            Some(Self::Name { of, entity })
-        };
-        let default = route().or_else(name);
-        default.map(Some).ok_or_else(|| {
+        let entity = said.strip_prefix(":seed/name! {:entity ");
+        let entity = entity.and_then(|said| said.strip_suffix("}))"));
+        let name = entity.map(|entity| Self { of, entity });
+        name.map(Some).ok_or_else(|| {
             failed(format!(
                 "a command in the library is not one a move can state: {form}"
             ))
@@ -451,12 +428,8 @@ impl<'a> Shipped<'a> {
     }
 
     fn fact(&self) -> String {
-        match self {
-            Self::Route { of, path, concept } => {
-                format!("(assert ({of} :route/path \"{path}\" :route/concept {concept}))\n")
-            }
-            Self::Name { of, entity } => format!("(assert ({of} :name/referent {entity}))\n"),
-        }
+        let Self { of, entity } = self;
+        format!("(assert ({of} :name/referent {entity}))\n")
     }
 }
 

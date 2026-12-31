@@ -1,19 +1,16 @@
-; profile: from tonk's rust/tonk-core/assets/library/profile.yaml at 1d7b904,
-; without its 28 views, 15 events and 23 elements, which are in
-; profile-views.clj.
+; profile: what a profile starts with. Its views are in profile-views.clj, its
+; elements in profile-elements.clj.
 ;
 ; How it is written:
-; - A concept is a relation of its own, named in full after its pin: `this:
-;   tonk:seed/install` is `xyz.tonk.seed/install`, and `tonk:site` is
-;   `xyz.tonk/site`. A route or a command is named by that name as a value.
+; - A concept is a relation of its own, named in full: `xyz.tonk.seed/install`. A
+;   route or a command is named by that name as a value.
 ; - A concept of one field that is its attribute's own name, `invocation/answered`,
 ;   is the claim alone.
-; - A command is one record in the channel, `:member/expel!`, where the YAML's is
-;   a fact for each field.
-; - What the worker writes into the session is read `:in :session`. The YAML's
-;   fields say no layer and read every one; a premise here that says none reads
+; - A command is one record in the channel, `:member/expel!`, not a fact for each
+;   field.
+; - What the worker writes into the session is read `:in :session`. A
+;   premise that says no layer reads
 ;   `:memory` alone, and answers no row where the fact is in the session.
-; - `; GAP:` marks what has no spelling or answers otherwise.
 
 ; The repository's subject DID (its stable identity). The Hub card links to `/space/{subject}`; the route reads the routing key as the suffix after the last `:`.
 ; These `xyz.tonk.space/*` attributes hang on the repository's own entity — NOT on a per-device replica row. Replica rows key on (device profile, subject), and profile main now syncs through the account, so listing them would show one card per device per space. The directory entry is asserted once per space and every device converges on it.
@@ -467,6 +464,15 @@
 ; The active branch name on this site (defaults to "main").
 (concept :site/branch :the xyz.tonk.site/branch :as text)
 
+; The repository location token, picked off the site entity.
+(concept :site/repo :the xyz.tonk.site/repo :as text)
+
+; The space and branch the page open in a tab shows.
+(concept :route/context :the xyz.tonk.page/context :as {:repository text :branch text})
+(rule (deduce (?tab :route/context {:repository ?repository :branch ?branch}))
+  (?tab :site/repo ?repository :in :session)
+  (?tab :site/branch ?branch :in :session))
+
 ; The same branch as an entity, so a view can walk from where the tab is to what that branch follows: `branch-entity` -> `tonk.dialog.branch/upstream` -> that branch's replica -> its subject. The name beside it is a location token; this is the graph node.
 (concept :site/branch-entity :the xyz.tonk.site/branch-entity :as entity)
 
@@ -481,6 +487,11 @@
 
 ; Matched route's concept (the model the shell mounts).
 (concept :site/concept :the xyz.tonk.site/concept :as entity)
+
+; The relation the matched page's view is held under, by its whole name: a page
+; written as one form is its own view, and a concept declared apart has a view
+; of its own, `xyz.tonk.hub.view/ui`.
+(concept :site/drawn :the xyz.tonk.site/drawn :as text)
 
 ; The text selected in the tab's page, as the page reports it through `site/select`. Absent when nothing is selected. A session fact like the rest of the site: it goes with the tab.
 (concept :site/selection :the xyz.tonk.site/selection :as text)
@@ -517,18 +528,6 @@
   (?this :site/request ?request :in :session)
   (?this :site/request-time ?time :in :session))
 
-; The axum/matchit path pattern.
-(concept :route/path :the xyz.tonk.route/path :as text)
-
-; The route model to render when this path matches.
-(concept :route/concept :the xyz.tonk.route/concept :as entity)
-
-; A route — maps a path pattern to the model the SW mounts.
-(concept :tonk/route :the xyz.tonk/route :as {:path text :concept entity})
-(rule (deduce (?this :tonk/route {:path ?path :concept ?concept}))
-  (?this :route/path ?path)
-  (?this :route/concept ?concept))
-
 ; The seed this one replaced, or `seed:none` on a first install — present on every seed rather than absent on the first, so the chain reads uniformly.
 (concept :seed/prior :the xyz.tonk.seed/prior :as entity)
 
@@ -542,9 +541,9 @@
   (?this :seed/prior ?prior)
   (?this :seed/version ?version))
 
-(assert (id:tonk:route/home :route/path "/" :route/concept :xyz.tonk/hub))
+(assert (:tonk/hub :page/path* '[]))
 
-(assert (id:tonk:route/account :route/path "/account" :route/concept :xyz.tonk/hub))
+(assert (:tonk/hub :page/path* '[:account]))
 
 ; The branch's name — what a switch activates.
 (concept :roster/name :the xyz.tonk.roster/name :as text)
@@ -596,7 +595,7 @@
 ;   :callback - Where the terminal listens, base58 over the URL: a bare URL carries a `:` and would decode as an entity.
 ;   :name - What the terminal calls itself.
 ;   :expected-account - The account the terminal expects, when it named one.
-; CHANGED (#2107): `audience` and `expected-account` are text. They come from a
+; `audience` and `expected-account` are text. They come from a
 ; request's address through the element, and an event of a page is no entity.
 (concept :tonk/authorize-device :the xyz.tonk/authorize-device :as {:audience text :callback text :name text :expected-account text})
 
@@ -737,8 +736,8 @@
 (concept :element/attribute :the xyz.tonk.element.attribute :as {text text})
 
 ; A custom element definition carried as branch data
-; GAP: a member of a record that is a keyed collection, `method`, `getter`,
-; `setter` and `attribute`: each is read through its own claim above.
+; Its `method`, `getter`, `setter` and `attribute` are dictionaries, each read
+; through its own claim above: a record holds none.
 (concept :tonk/element :the xyz.tonk/element :as {:description text})
 (rule (deduce (?this :tonk/element {:description ?description}))
   (?this :element/description ?description))
@@ -761,15 +760,13 @@
   (?this :site/path ?path :in :session)
   (?this :site/profile-branch (option ?profile-branch) :in :session))
 
-(assert (id:tonk:route/settings :route/path "/settings" :route/concept :xyz.tonk/hub))
+(assert (:tonk/hub :page/path* '[:settings]))
 
-(assert (id:tonk:route/settings/link :route/path "/settings/link" :route/concept :xyz.tonk/hub))
+(assert (:tonk/hub :page/path* '[:settings :link]))
 
-(assert (id:tonk:route/settings/agent :route/path "/settings/agent" :route/concept :xyz.tonk/hub))
+(assert (:tonk/hub :page/path* '[:settings :agent]))
 
-(assert (id:tonk:route/join :route/path "/join" :route/concept :xyz.tonk.join/route))
-
-(assert (id:tonk:route/join-link :route/path "/join/{*url}" :route/concept :xyz.tonk.join/route))
+(assert (:join/route :page/path* '[:join (option (text ?url))]))
 
 ; The /join page — redeem an invite on the profile meta branch.
 (concept :join/route :the xyz.tonk.join/route :as {:path text :profile-branch (option text)})
@@ -777,10 +774,7 @@
   (?this :site/path ?path :in :session)
   (?this :site/profile-branch (option ?profile-branch) :in :session))
 
-(assert (id:tonk:route/inspector :route/path "/inspector" :route/concept :xyz.tonk.inspector/route))
-
-; The repository location token, picked off the site entity.
-(concept :site/repo :the xyz.tonk.site/repo :as text)
+(assert (:inspector/route :page/path* '[:inspector]))
 
 ; The target entity from the path, picked off the site entity. A notebook
 ; that a person installs on a profile reads it.
@@ -794,7 +788,7 @@
   (?this :site/branch ?branch :in :session)
   (?this :site/profile-branch (option ?profile-branch) :in :session))
 
-(assert (id:tonk:route/seed :route/path "/seed/{*url}" :route/concept :xyz.tonk.seed/route))
+(assert (:seed/route :page/path* '[:seed (text ?url)]))
 
 ; The URL of the definitions, captured from the path.
 (concept :site/url :the xyz.tonk.site/url :as text)
@@ -805,9 +799,7 @@
   (?this :site/url ?url :in :session)
   (?this :site/profile-branch (option ?profile-branch) :in :session))
 
-(assert (id:tonk:route/space-root :route/path "/space/{id}" :route/concept :xyz.tonk.space/chrome))
-
-(assert (id:tonk:route/space-sub :route/path "/space/{id}/{*rest}" :route/concept :xyz.tonk.space/chrome))
+(assert (:space/chrome :page/path* '[:space ?id (option (text ?rest))]))
 
 ; The repository's display name.
 (concept :repo/name :the xyz.tonk.repo/name :as text)
@@ -838,7 +830,7 @@
 ;   :name - The new branch's name.
 ;   :base - What the branch starts from without a remote one: `main` or `empty`.
 ;   :site - The tab's site that asked, whose missing-branch state is cleared.
-; CHANGED: `space` is text, as the site's `space-repo` that fills it is.
+; `space` is text, as the site's `space-repo` that fills it is.
 (concept :space/create-branch :the xyz.tonk.space/create-branch :as {:space text :name text :base text :site entity})
 
 ; The space segment of the path, as written.
@@ -856,7 +848,7 @@
   (?this :site/profile-branch ?profile-branch :in :session)
   (?this :site/rest (option ?rest) :in :session))
 
-(assert (id:tonk:route/not-found :route/path "/{*rest}" :route/concept :xyz.tonk/not-found))
+(assert (:tonk/not-found :page/path* '[(text ?rest)]))
 
 ; The 404 page — a path the profile has no route for.
 (concept :tonk/not-found :the xyz.tonk/not-found :as {:path text :profile-branch (option text)})
@@ -998,9 +990,8 @@
 ; `space/presence`: the claim `:space/presence` above is the concept.
 
 ; Where a space stands on this device.
-; The YAML lists the cases in the attribute's type and the first a rule derives
-; is read. An enum here is of keywords, and tonk's cases are entities, so a rule
-; gives each case its rank and the lowest is the value.
+; An enum is of keywords, and these cases are entities, so a rule gives each case
+; its rank and the lowest is the value.
 (concept :space/presence-case :the xyz.tonk.space/presence-case :as {:rank natural :case entity})
 (concept :space/presence-first :the xyz.tonk.space/presence-first :as {:rank natural :case entity})
 (rule (deduce (?this :space/presence-first {:rank (min ?rank) :case ?case}))
@@ -1034,9 +1025,8 @@
   (?replica :replica/subject ?subject :replica/profile ?profile))
 
 ; The account's status, from its registration facts.
-; The YAML lists the cases in the attribute's type and the first a rule derives
-; is read. An enum here is of keywords, and tonk's cases are entities, so a rule
-; gives each case its rank and the lowest is the value.
+; An enum is of keywords, and these cases are entities, so a rule gives each case
+; its rank and the lowest is the value.
 (concept :account/status-case :the xyz.tonk.account/status-case :as {:rank natural :case entity})
 (concept :account/status-first :the xyz.tonk.account/status-first :as {:rank natural :case entity})
 (rule (deduce (?this :account/status-first {:rank (min ?rank) :case ?case}))
@@ -1362,9 +1352,8 @@
 ; `space/sync`: the claim `:space/sync` above is the concept.
 
 ; How a space syncs from this device.
-; The YAML lists the cases in the attribute's type and the first a rule derives
-; is read. An enum here is of keywords, and tonk's cases are entities, so a rule
-; gives each case its rank and the lowest is the value.
+; An enum is of keywords, and these cases are entities, so a rule gives each case
+; its rank and the lowest is the value.
 (concept :space/sync-case :the xyz.tonk.space/sync-case :as {:rank natural :case entity})
 (concept :space/sync-first :the xyz.tonk.space/sync-first :as {:rank natural :case entity})
 (rule (deduce (?this :space/sync-first {:rank (min ?rank) :case ?case}))

@@ -7,7 +7,8 @@
     : state === 'offline' && !display.querySelector('.space-card') ? 'failed' : 'ready';
   if (state === 'empty') sheet.setAttribute('data-empty', '');
   else if (state !== 'ready') sheet.removeAttribute('data-empty');
-  if (sheet.dataset.list === list) return;
+  // The last row takes `hub-collection` with it, which counts the rows.
+  if (sheet.dataset.list === list && state !== 'empty') return;
   sheet.dataset.list = list;
   if (list === 'loading') sheet.setAttribute('aria-busy', 'true'); else sheet.removeAttribute('aria-busy');
   for (const button of sheet.querySelectorAll('.hub-line [data-new-space]')) button.disabled = list === 'loading';

@@ -16,6 +16,27 @@ test('every element method in the profile library compiles', () => {
   assert.deepEqual(broken, []);
 });
 
+// `:on<name>` waits for the event of that name. One that is no event of the
+// browser's own is sent by a script, or its control does nothing, silently.
+test('every event the pages wait for is one that something sends', () => {
+  const browser = ['change', 'click', 'input', 'keydown', 'submit'];
+  const waited = new Set([...`${views}\n${read('views.clj')}`.matchAll(/^[^;\n]*? ?:on([a-z-]+) [({]/gm)]
+    .map(([, name]) => name).filter((name) => !browser.includes(name)));
+  assert.ok(waited.has('authorize-device'), 'the events are found');
+  const scripts = methods.map(({ source }) => source).join('\n');
+  const unsent = [...waited].filter((name) => !scripts.includes(`Event('${name}'`));
+  assert.deepEqual(unsent, []);
+});
+
+// A command of another name is refused, and the control looks as if it waits.
+test('every command a script names is one the library has', () => {
+  const library = ['core.clj', 'profile.clj', 'notebook.clj', 'table.clj', 'version-control.clj', 'tree-inspector.clj']
+    .map(read).join('\n');
+  const named = methods.flatMap(({ source }) => [...source.matchAll(/'(:[a-z.-]+\/[a-z-]+)'/g)].map(([, name]) => name));
+  assert.ok(named.includes(':tonk/new-agent-invite'), 'the names are found');
+  assert.deepEqual([...new Set(named)].filter((name) => !library.includes(`(concept ${name} :the `)), []);
+});
+
 // The element runtime refuses a method whose camelCased name an HTMLElement
 // already has, so a call to it reaches the DOM's own member instead: a
 // `remove` method left `self.remove(...)` detaching the element. Node has no
@@ -260,15 +281,44 @@ test("a space's links take no list margin, so they and their note share one edge
 
 test('New link lists concrete space routes and directory views without placeholder URLs', () => {
   const views = method('space-links', 'views');
-  const routes = ['/', '/Board notes', '/notebook/{*entity}', '/../other', '//elsewhere', '/%2e%2e', '/{*model}']
-    .map(path => ({ fields: { path, concept: 'xyz.tonk.directory/route' } }));
+  const self = { addressOf: path => method('space-links', 'address-of')({}, path) };
+  const variable = ['/text', '/?model'];
+  const routes = [[], ['Board notes'], ['notebook:', variable], ['..:', 'other:'], ['/elsewhere'], ['%2e%2e']]
+    .map(path => ({ this: 'garden/page:', fields: { path } }));
+  routes.push({ this: 'directory/route:', fields: { path: [variable] } });
   const rules = ['on:xyz.tonk.table.view/directory', 'on:com.example.garden.bed.view/directory', 'on:xyz.tonk.table.view/ui']
     .map(derives => ({ fields: { derives } }));
-  assert.deepEqual(views({}, routes, rules), [
+  assert.deepEqual(views(self, routes, rules), [
     { name: 'Home', path: '/' }, { name: 'Board notes', path: '/Board%20notes' },
     { name: 'table', path: '/xyz.tonk/table' },
     { name: 'com.example.garden/bed', path: '/com.example.garden/bed' },
   ]);
+});
+
+test('New link lists a page once under its name, and none of the move from 0.5', () => {
+  const self = { addressOf: path => method('space-links', 'address-of')({}, path) };
+  const routes = [
+    { this: 'notebook/index-route:', fields: { path: ['notebook:'] } },
+    { this: 'directory/route:', fields: { path: [['/text', '/?model']] } },
+  ];
+  const rules = ['xyz.tonk.notebook', 'xyz.tonk.migration.kept', 'xyz.tonk.migration.without', 'app.work.notebook']
+    .map(name => ({ fields: { derives: `on:${name}.view/directory` } }));
+  assert.deepEqual(method('space-links', 'views')(self, routes, rules), [
+    { name: 'Home', path: '/' }, { name: 'notebook', path: '/notebook' },
+    { name: 'app.work/notebook', path: '/app.work/notebook' },
+  ]);
+});
+
+test('a path that needs no variable is one address, written as the router reads it', () => {
+  const addressOf = method('space-line', 'address-of');
+  const at = (...items) => addressOf({}, items);
+  assert.equal(at(), '/');
+  assert.equal(at('console:', 'tasks:'), '/console/tasks');
+  assert.equal(at('notes:', '/'), '/notes/');
+  assert.equal(at('v', '1:'), '/v1');
+  assert.equal(at('notes:', ['/entity', '/?note']), null);
+  assert.equal(at('console:', 'tree:', ['/option', ['/entity', '/?at']]), '/console/tree');
+  assert.equal(addressOf({}, undefined), null);
 });
 
 test('New link submits the chosen role and expiry, preserving the unbounded option', async () => {

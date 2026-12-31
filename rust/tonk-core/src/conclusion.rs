@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use dialog_corpus::Value;
+use dialog_corpus::{Composite, CompositeKind, Value};
 use dialog_query::{Any, ConceptConclusion, Parameters, Term};
 use ipld_core::ipld::Ipld;
 use ipld_core::serde::to_ipld;
@@ -84,15 +84,37 @@ pub fn project(conclusion: &ConceptConclusion, terms: &Parameters) -> Conclusion
 /// ([`Value::untagged`]): the IPLD serializer is a binary one, under
 /// which dialog tags every value by its type (`{"text:": "foo"}`),
 /// and the UI reads a field as the plain string, number or boolean
-/// it displays.
+/// it displays. A composite goes over as the list or the map it is, so
+/// a page reads its parts.
 fn value_to_ipld(value: &Value) -> Option<Ipld> {
     match value {
         Value::UnsignedInt(u) => Some(match i128::try_from(*u) {
             Ok(i) => Ipld::Integer(i),
             Err(_) => Ipld::String(u.to_string()),
         }),
+        Value::Composite(parts) => {
+            composite_to_ipld(parts).or_else(|| to_ipld(value.untagged()).ok())
+        }
         other => to_ipld(other.untagged()).ok(),
     }
+}
+
+/// The list or the map `parts` is. None for a map with a key that is
+/// neither text nor a whole number, which a map on the wire can't hold.
+fn composite_to_ipld(parts: &Composite) -> Option<Ipld> {
+    if parts.kind() != CompositeKind::Map {
+        let items = parts.items().map(|item| value_to_ipld(&item));
+        return items.collect::<Option<_>>().map(Ipld::List);
+    }
+    let entries = parts.entries().map(|(key, value)| {
+        let key = match value_to_ipld(&key)? {
+            Ipld::String(key) => key,
+            Ipld::Integer(key) => key.to_string(),
+            _ => return None,
+        };
+        Some((key, value_to_ipld(&value)?))
+    });
+    entries.collect::<Option<_>>().map(Ipld::Map)
 }
 
 #[cfg(test)]
@@ -123,6 +145,23 @@ mod tests {
         assert_eq!(
             value_to_ipld(&Value::SignedInt(-7)),
             Some(Ipld::Integer(-7)),
+        );
+    }
+
+    /// A list field reaches the page as a list, and a map as a map: a
+    /// page can't read the bytes they are stored in.
+    #[dialog_common::test]
+    fn it_projects_a_list_and_a_map_by_their_parts() {
+        let at = Value::Entity("notes:".parse().unwrap());
+        let count = (Value::String("count".into()), Value::UnsignedInt(2));
+        let map = Value::Composite(Composite::map([count]).unwrap());
+        let list = Value::Composite(Composite::list([at, map]).unwrap());
+        assert_eq!(
+            value_to_ipld(&list),
+            Some(Ipld::List(vec![
+                Ipld::String("notes:".into()),
+                Ipld::Map(BTreeMap::from([("count".into(), Ipld::Integer(2))])),
+            ])),
         );
     }
 }

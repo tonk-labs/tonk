@@ -16,10 +16,10 @@
 //! Flow on connect (and on navigation):
 //! 1. Parse `with` + `allow`; take the path from the `path` attribute (a
 //!    nested router; the top page's mount keeps it synced to the location).
-//! 2. Assert the transient `tonk:load` claim routed at `with` → the SW
-//!    stamps the tab's `tonk:site` on that branch (matching the path
-//!    against its `route!` table).
-//! 3. Set the iframe `content` to the `tonk:site` display and bring up the
+//! 2. Assert the transient `:tonk/load` claim routed at `with` → the SW
+//!    stamps the tab's `:tonk/site` on that branch (matching the path
+//!    against its page paths).
+//! 3. Set the iframe `content` to the `:tonk/site` display and bring up the
 //!    sealed iframe via [`connect_portal`], passing `with`/`allow` so the
 //!    bridge pins un-routed guest operations and enforces the reach. The
 //!    guest's `<tonk-display>` subscribes to the site and renders the
@@ -54,7 +54,7 @@ type StateCell = Rc<RefCell<Option<Rc<RefCell<PortalState>>>>>;
 #[derive(Default)]
 pub(crate) struct TonkSite {
     inner: StateCell,
-    /// The self-heal subscription on this site's own `tonk:site` stamp.
+    /// The self-heal subscription on this site's own `:tonk/site` stamp.
     /// Held for the element's lifetime; its `Drop` cancels upstream.
     heal: Rc<RefCell<Option<Subscription>>>,
     /// Whether a resolve pass is already queued for this turn, and why.
@@ -142,7 +142,7 @@ impl CustomElement for TonkSite {
         // chrome sets/updates/removes `path` in place when the route's `{rest}`
         // changes (e.g. `/space/{id}/inspector` → `/space/{id}` removes it), and
         // a template re-stamp can rewrite `with`/`allow`. The `<tonk-site>`
-        // re-asserts `tonk:load` against the same site entity so the live
+        // re-asserts `:tonk/load` against the same site entity so the live
         // subscription re-renders.
         //
         // `with`/`allow` skip the first-set callback (the initial values are
@@ -344,19 +344,19 @@ fn resolve_and_render(this: &HtmlElement, cell: StateCell, trigger: Trigger) {
     let path = path;
 
     // The site entity this element renders against. Minted ONCE (reused across
-    // re-resolves/navigations) so a navigation re-asserts `tonk:load` against the
-    // same entity — the cardinality-one `tonk:site` fields supersede in place and
+    // re-resolves/navigations) so a navigation re-asserts `:tonk/load` against the
+    // same entity — the cardinality-one `:tonk/site` fields supersede in place and
     // the live subscription re-renders, no teardown. Per-element, so two
     // `<tonk-site>`s on one page never share a site entity (even on one branch).
     let site = site_entity(&host);
 
-    // Register the site by asserting a transient `tonk:load { this: site, path }`
+    // Register the site by asserting a transient `:tonk/load { this: site, path }`
     // through the regular transact API. The claim dispatches bare on this
     // element, so it resolves against the site's own `with` attribute — at
     // the top page via the installed host, in a guest via the relay's
     // forwarded route (judged by the enclosing portal's `allow`). The SW's
     // `LoadHandler` matches `path` against the route table and stamps
-    // `tonk:site` onto `site`.
+    // `:tonk/site` onto `site`.
     let request = load_claim(&site, &path);
     // This runs from the pass `TonkSite::schedule` queued, already off the
     // custom-element callback, so it can tear down and rebuild the portal
@@ -364,14 +364,14 @@ fn resolve_and_render(this: &HtmlElement, cell: StateCell, trigger: Trigger) {
     //
     // Bring the iframe up FIRST, then fire the load claim WITHOUT awaiting it. The
     // iframe boot (wasm + Web Awesome + chrome upgrade) has no dependency on the
-    // `tonk:site` stamp landing first: the guest's `<tonk-display model=tonk:site>`
+    // `:tonk/site` stamp landing first: the guest's `<tonk-display model=xyz.tonk/site>`
     // SUBSCRIBES to the site entity, so whenever the stamp lands the subscription
     // delivers the frame and the content renders. Awaiting the claim's `/transact`
     // round-trip before the bring-up serialized the two — the iframe sat idle for
     // the whole round-trip before it even started booting — so overlap them.
     // A pure path change re-routes IN PLACE: with a live iframe already
-    // connected under the same `with`/`allow`, only the `tonk:load` re-claim
-    // is needed — the guest's `tonk:site` subscription delivers the new
+    // connected under the same `with`/`allow`, only the `:tonk/load` re-claim
+    // is needed — the guest's `:tonk/site` subscription delivers the new
     // route's frame and the render diff restamps the chrome's bindings
     // (the nested `<tonk-site with="main@{id}">`, the FAB's
     // `data-space={id}`) inside the running guest. Rebuilding here would
@@ -420,12 +420,12 @@ fn resolve_and_render(this: &HtmlElement, cell: StateCell, trigger: Trigger) {
 /// this one's format: the self-heal's stream says so.
 const MOVING_ATTR: &str = "data-site-moving";
 
-/// How long a failed `tonk:load` claim waits before its one retry.
+/// How long a failed `:tonk/load` claim waits before its one retry.
 const CLAIM_RETRY_MS: i32 = 1_000;
 
-/// Install the self-heal subscription: watch this site's own `tonk:site`
+/// Install the self-heal subscription: watch this site's own `:tonk/site`
 /// stamp (the `path` field on the site entity) and, whenever a frame comes
-/// back EMPTY, re-assert the `tonk:load` claim for the current `path`.
+/// back EMPTY, re-assert the `:tonk/load` claim for the current `path`.
 ///
 /// The stamp lives in the service worker's in-memory overlay: a stopped or
 /// replaced worker loses it, and without this the reconnected site display
@@ -554,7 +554,7 @@ fn watch_again(host: &HtmlElement, cell: StateCell, slot: Rc<RefCell<Option<Subs
     install_self_heal(host, cell, slot);
 }
 
-/// Re-assert the `tonk:load` claim for the site's CURRENT path — the heal
+/// Re-assert the `:tonk/load` claim for the site's CURRENT path — the heal
 /// action when the stamp has vanished. Skips an unresolved `{…}` path (the
 /// stamped frame re-runs the resolve, which claims itself).
 fn heal_claim(host: &Element) {
@@ -661,14 +661,14 @@ fn style_site_iframe(iframe: &HtmlIFrameElement) {
     );
 }
 
-/// Build the guest content (the `tonk:site` display) and bring up the sealed
+/// Build the guest content (the `:tonk/site` display) and bring up the sealed
 /// iframe via [`connect_portal`]. The iframe always renders in `runtime` mode
 /// (the guest needs our element runtime). If an iframe already exists (a
 /// re-resolve), tear it down first so the new content replaces it.
 ///
 /// The guest content carries no routing context of its own: the guest relay
 /// forwards its `<tonk-display>`'s queries up to the parent, where the bridge
-/// pins them to this site's `with`. So the `tonk:site` display resolves
+/// pins them to this site's `with`. So the `:tonk/site` display resolves
 /// against exactly the branch the site was stamped on.
 fn render_in_iframe(
     host: &HtmlElement,
@@ -679,7 +679,7 @@ fn render_in_iframe(
 ) {
     // The display carries slotted placeholders for the pre-stamp window so it
     // shows a quiet spinner instead of flashing its loud `no-entity`
-    // concept-mismatch dump while the SW is still stamping `tonk:site`.
+    // concept-mismatch dump while the SW is still stamping `:tonk/site`.
     let content = crate::site_content::guest_content(site);
 
     // Tear down any prior iframe so a re-resolve (navigation) replaces it.
@@ -817,7 +817,7 @@ mod tests {
     }
 
     /// The heal loop: an EMPTY frame on the site's own stamp subscription
-    /// re-asserts the `tonk:load` claim for the current path (the stamp
+    /// re-asserts the `:tonk/load` claim for the current path (the stamp
     /// lives in the SW's in-memory overlay, so a worker restart loses it);
     /// a non-empty frame claims nothing.
     #[dialog_common::test]
@@ -1096,7 +1096,7 @@ mod tests {
         fake.container.remove();
     }
 
-    /// A `tonk:load` claim the worker refuses twice is shown, not left as
+    /// A `:tonk/load` claim the worker refuses twice is shown, not left as
     /// a pulse that never ends, and the notice builds the guest again.
     #[dialog_common::test]
     async fn it_says_when_its_page_could_not_load_and_tries_again() {

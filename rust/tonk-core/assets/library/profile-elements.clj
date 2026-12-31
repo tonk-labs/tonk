@@ -1,14 +1,13 @@
-; profile-elements: the elements of tonk's profile.yaml at 1d7b904, read after profile.clj.
+; profile-elements: the elements of the profile's pages, read after profile.clj.
 ;
 ; An element is its description and four dictionaries of text: attributes with
 ; their defaults, getters, setters and methods. The text of each is in a file of
-; its own under profile/, as tonk has it, and stands here as its include, which the
-; app puts in (compare/embed.py does so for the checks).
+; its own under profile/ and stands here as its include, which is put in when the
+; library is read.
 
 ; What an element is found by, as core.clj has it.
 (concept :name/referent :the db.name/referent :as entity)
 
-; YAML 2329.
 (assert (id:hub-menu :name/referent tonk:element/hub-menu))
 (assert (tonk:element/hub-menu :element/description "A roving-focus menu — arrows move, Escape closes, focus returns to the opener."))
 (assert (tonk:element/hub-menu :element/attribute {"open" "false"}))
@@ -21,14 +20,12 @@
 (assert (tonk:element/hub-menu :element/method {"connected" "@include ./profile/hub-menu/connected.js"}))
 (assert (tonk:element/hub-menu :element/method {"released" "@include ./profile/hub-menu/released.js"}))
 
-; YAML 2583.
 (assert (id:hub-preferences :name/referent tonk:element/hub-preferences))
 (assert (tonk:element/hub-preferences :element/description "Records visits and saves the hub's preferences on profile main."))
 (assert (tonk:element/hub-preferences :element/method {"save" "@include ./profile/hub-preferences/save.js"}))
 (assert (tonk:element/hub-preferences :element/method {"connected" "@include ./profile/hub-preferences/connected.js"}))
 (assert (tonk:element/hub-preferences :element/method {"disconnected" "@include ./profile/hub-preferences/disconnected.js"}))
 
-; YAML 2651.
 (assert (id:hub-collection :name/referent tonk:element/hub-collection))
 (assert (tonk:element/hub-collection :element/description "A space-card collection with cached blurred home previews and decorative fallbacks."))
 (assert (tonk:element/hub-collection :element/method {"hash" "@include ./profile/hub-collection/hash.js"}))
@@ -48,7 +45,6 @@
 (assert (tonk:element/hub-collection :element/method {"connected" "@include ./profile/hub-collection/connected.js"}))
 (assert (tonk:element/hub-collection :element/method {"disconnected" "@include ./profile/hub-collection/disconnected.js"}))
 
-; YAML 2988.
 (assert (id:hub-discover :name/referent tonk:element/hub-discover))
 (assert (tonk:element/hub-discover :element/description "Holds the user's spaces sheet and keeps an agent's own space out of it."))
 (assert (tonk:element/hub-discover :element/method {"agents" "@include ./profile/hub-discover/agents.js"}))
@@ -73,7 +69,6 @@
 (assert (tonk:element/hub-discover :element/method {"styled" "@include ./profile/hub-discover/styled.js"}))
 (assert (tonk:element/hub-discover :element/method {"connected" "@include ./profile/hub-discover/connected.js"}))
 
-; YAML 3543.
 (assert (id:space-create :name/referent tonk:element/space-create))
 (assert (tonk:element/space-create :element/description "Opens and validates a named space creation dialog."))
 (assert (tonk:element/space-create :element/method {"open" "@include ./profile/space-create/open.js"}))
@@ -85,7 +80,6 @@
 (assert (tonk:element/space-create :element/method {"connected" "@include ./profile/space-create/connected.js"}))
 (assert (tonk:element/space-create :element/method {"released" "@include ./profile/space-create/released.js"}))
 
-; YAML 3809.
 (assert (id:hub-bar :name/referent tonk:element/hub-bar))
 (assert (tonk:element/hub-bar :element/description "The hub's bar — two links, the account's page and home; the cell for where the page is reads as current."))
 (assert (tonk:element/hub-bar :element/attribute {"path" "/"}))
@@ -96,7 +90,6 @@
 (assert (tonk:element/hub-bar :element/method {"disconnected" "@include ./profile/hub-bar/disconnected.js"}))
 (assert (tonk:element/hub-bar :element/method {"released" "@include ./profile/hub-bar/released.js"}))
 
-; YAML 5040.
 (assert (id:space-line :name/referent tonk:element/space-line))
 (assert (tonk:element/space-line :element/description "Tonk's line under a space — where you are, the way between its pages, and back to your spaces."))
 (assert (tonk:element/space-line :element/method {"esc" "@include ./profile/space-line/esc.js"}))
@@ -130,15 +123,14 @@
 (assert (tonk:element/space-line :element/method {"released" "@include ./profile/space-line/released.js"}))
 (assert (tonk:element/space-line :element/method {"disconnected" "@include ./profile/space-line/disconnected.js"}))
 (assert (tonk:element/space-line :element/method {"attribute-changed" "@include ./profile/space-line/attribute-changed.js"}))
+(assert (tonk:element/space-line :element/method {"address-of" "@include ./profile/address-of.js"}))
 
-; YAML 6388.
 (assert (id:tab-title :name/referent tonk:element/tab-title))
 (assert (tonk:element/tab-title :element/description "Names the browser tab from its `text` attribute, through the host page."))
 (assert (tonk:element/tab-title :element/method {"push" "@include ./profile/tab-title/push.js"}))
 (assert (tonk:element/tab-title :element/method {"connected" "@include ./profile/tab-title/connected.js"}))
 (assert (tonk:element/tab-title :element/method {"attribute-changed" "@include ./profile/tab-title/attribute-changed.js"}))
 
-; YAML 6420.
 (assert (id:page-mount :name/referent tonk:element/page-mount))
 (assert (tonk:element/page-mount :element/description "Dispatches the parsed current location as a bubbling `mount` event."))
 (assert (tonk:element/page-mount :element/method {"location" "@include ./profile/page-mount/location.js"}))
@@ -148,7 +140,6 @@
 (assert (tonk:element/page-mount :element/method {"connected" "@include ./profile/page-mount/connected.js"}))
 (assert (tonk:element/page-mount :element/method {"disconnected" "@include ./profile/page-mount/disconnected.js"}))
 
-; YAML 6497.
 (assert (id:join-paste :name/referent tonk:element/join-paste))
 (assert (tonk:element/join-paste :element/description "Joins a pasted share link by firing a `mount` event carrying it as `/join/<link>`."))
 (assert (tonk:element/join-paste :element/method {"link" "@include ./profile/join-paste/link.js"}))
@@ -156,21 +147,18 @@
 (assert (tonk:element/join-paste :element/method {"join" "@include ./profile/join-paste/join.js"}))
 (assert (tonk:element/join-paste :element/method {"connected" "@include ./profile/join-paste/connected.js"}))
 
-; YAML 6569.
 (assert (id:inline-editable :name/referent tonk:element/inline-editable))
 (assert (tonk:element/inline-editable :element/description "A contenteditable line of text with input-like `value` and `change`."))
 (assert (tonk:element/inline-editable :element/getter {"value" "@include ./profile/inline-editable/value.getter.js"}))
 (assert (tonk:element/inline-editable :element/setter {"value" "@include ./profile/inline-editable/value.setter.js"}))
 (assert (tonk:element/inline-editable :element/method {"connected" "@include ./profile/inline-editable/connected.js"}))
 
-; YAML 6619.
 (assert (id:recovery-phrase-gate :name/referent tonk:element/recovery-phrase-gate))
 (assert (tonk:element/recovery-phrase-gate :element/description "Enables the recovery phrase setup button only once the person acknowledges a phrase cannot be revoked."))
 (assert (tonk:element/recovery-phrase-gate :element/method {"connected" "@include ./profile/recovery-phrase-gate/connected.js"}))
 (assert (tonk:element/recovery-phrase-gate :element/method {"disconnected" "@include ./profile/recovery-phrase-gate/disconnected.js"}))
 (assert (tonk:element/recovery-phrase-gate :element/method {"sync" "@include ./profile/recovery-phrase-gate/sync.js"}))
 
-; YAML 6639.
 (assert (id:resend-activation :name/referent tonk:element/resend-activation))
 (assert (tonk:element/resend-activation :element/description "Requests another activation email and shows the answer."))
 (assert (tonk:element/resend-activation :element/method {"say" "@include ./profile/resend-activation/say.js"}))
@@ -179,19 +167,16 @@
 (assert (tonk:element/resend-activation :element/method {"disconnected" "@include ./profile/resend-activation/disconnected.js"}))
 (assert (tonk:element/resend-activation :element/method {"released" "@include ./profile/resend-activation/released.js"}))
 
-; YAML 6719.
 (assert (id:space-login :name/referent tonk:element/space-login))
 (assert (tonk:element/space-login :element/description "A click asks the top page to open account recovery."))
 (assert (tonk:element/space-login :element/method {"connected" "@include ./profile/space-login/connected.js"}))
 
-; YAML 6731.
 (assert (id:hub-row-task :name/referent tonk:element/hub-row-task))
 (assert (tonk:element/hub-row-task :element/description "An inline question or form at the foot of an expanded space row."))
 (assert (tonk:element/hub-row-task :element/method {"show" "@include ./profile/hub-row-task/show.js"}))
 (assert (tonk:element/hub-row-task :element/method {"close" "@include ./profile/hub-row-task/close.js"}))
 (assert (tonk:element/hub-row-task :element/method {"connected" "@include ./profile/hub-row-task/connected.js"}))
 
-; YAML 6760.
 (assert (id:space-actions :name/referent tonk:element/space-actions))
 (assert (tonk:element/space-actions :element/description "Controls the actions at the foot of an expanded space row."))
 (assert (tonk:element/space-actions :element/method {"validate" "@include ./profile/space-actions/validate.js"}))
@@ -200,7 +185,6 @@
 (assert (tonk:element/space-actions :element/method {"disconnected" "@include ./profile/space-actions/disconnected.js"}))
 (assert (tonk:element/space-actions :element/method {"released" "@include ./profile/space-actions/released.js"}))
 
-; YAML 6896.
 (assert (id:space-access :name/referent tonk:element/space-access))
 (assert (tonk:element/space-access :element/description "Access, membership and explicit sharing decisions for one expanded space."))
 (assert (tonk:element/space-access :element/method {"connected" "@include ./profile/space-access/connected.js"}))
@@ -221,7 +205,6 @@
 (assert (tonk:element/space-access :element/method {"directory" "@include ./profile/space-access/directory.js"}))
 (assert (tonk:element/space-access :element/method {"draw" "@include ./profile/space-access/draw.js"}))
 
-; YAML 7389.
 (assert (id:personal-link :name/referent tonk:element/personal-link))
 (assert (tonk:element/personal-link :element/description "One reusable request link per inviter and space."))
 (assert (tonk:element/personal-link :element/method {"connected" "@include ./profile/personal-link/connected.js"}))
@@ -232,7 +215,6 @@
 (assert (tonk:element/personal-link :element/method {"schedule" "@include ./profile/personal-link/schedule.js"}))
 (assert (tonk:element/personal-link :element/method {"paint" "@include ./profile/personal-link/paint.js"}))
 
-; YAML 7551.
 (assert (id:space-links :name/referent tonk:element/space-links))
 (assert (tonk:element/space-links :element/description "Lists, copies, resets and removes a space's links in its open hub row."))
 (assert (tonk:element/space-links :element/method {"api" "@include ./profile/space-links/api.js"}))
@@ -260,8 +242,8 @@
 (assert (tonk:element/space-links :element/method {"copy" "@include ./profile/space-links/copy.js"}))
 (assert (tonk:element/space-links :element/method {"opened" "@include ./profile/space-links/opened.js"}))
 (assert (tonk:element/space-links :element/method {"connected" "@include ./profile/space-links/connected.js"}))
+(assert (tonk:element/space-links :element/method {"address-of" "@include ./profile/address-of.js"}))
 
-; YAML 8048.
 (assert (id:space-remove :name/referent tonk:element/space-remove))
 (assert (tonk:element/space-remove :element/description "Names delete or leave for a Hub row and opens its confirmation."))
 (assert (tonk:element/space-remove :element/method {"action" "@include ./profile/space-remove/action.js"}))
@@ -272,7 +254,6 @@
 (assert (tonk:element/space-remove :element/method {"connected" "@include ./profile/space-remove/connected.js"}))
 (assert (tonk:element/space-remove :element/method {"attribute-changed" "@include ./profile/space-remove/attribute-changed.js"}))
 
-; YAML 8202.
 (assert (id:drag-frame :name/referent tonk:element/drag-frame))
 (assert (tonk:element/drag-frame :element/description "Drags its contents around the viewport and docks them to an edge."))
 (assert (tonk:element/drag-frame :element/attribute {"inset" "16"}))
@@ -287,7 +268,6 @@
 (assert (tonk:element/drag-frame :element/method {"connected" "@include ./profile/drag-frame/connected.js"}))
 (assert (tonk:element/drag-frame :element/method {"disconnected" "@include ./profile/drag-frame/disconnected.js"}))
 
-; YAML 8379.
 (assert (id:account-settings :name/referent tonk:element/account-settings))
 (assert (tonk:element/account-settings :element/description "The settings panel's location-bound acts, deletion arming, ceremony wording and custody seat."))
 (assert (tonk:element/account-settings :element/method {"context" "@include ./profile/account-settings/context.js"}))
@@ -365,7 +345,6 @@
 (assert (tonk:element/account-settings :element/method {"disconnected" "@include ./profile/account-settings/disconnected.js"}))
 (assert (tonk:element/account-settings :element/method {"released" "@include ./profile/account-settings/released.js"}))
 
-; YAML 10370.
 (assert (id:command-palette :name/referent tonk:element/command-palette))
 (assert (tonk:element/command-palette :element/description "The space tab's command line, over the palette verbs and nouns of the space and profile."))
 (assert (tonk:element/command-palette :element/method {"connected" "@include ./profile/command-palette/connected.js"}))

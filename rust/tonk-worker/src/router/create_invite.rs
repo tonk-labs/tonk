@@ -689,7 +689,7 @@ pub(super) async fn retain_invite_authority(
 /// failure means the host does not provide shortening; the caller falls
 /// back to the fully functional long URL.
 ///
-/// Shared with the `tonk:invite` command handler in [`super::repository`],
+/// Shared with the `:tonk/invite` command handler in [`super::repository`],
 /// the other mint path, so both shorten identically.
 /// How long each leg of a shortcut attempt may take.
 ///

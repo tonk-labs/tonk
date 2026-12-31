@@ -33,7 +33,7 @@ async fn main() {
     // chrome, the FAB, the repo content — renders inside `<tonk-site>`'s
     // sealed guests (the `tonk-guest` bundle), which `<tonk-site>` brings up
     // per route. No framework, no per-route components: the profile's
-    // `route!` table decides what to render.
+    // page paths decide what to render.
     tonk_portal::register_site();
 
     // Install the host IO surface before awaiting readiness; it registers
@@ -268,6 +268,9 @@ fn render_root(shell: &web_sys::Element) {
     }
     let _ = shell.set_attribute("data-mounting", "");
     let shell = shell.clone();
+    // On a first visit that read waits for the worker to install the
+    // profile's library. The site's guest is asked for meanwhile.
+    tonk_portal::prepare_runtime();
     wasm_bindgen_futures::spawn_local(async move {
         let with = tonk_host::bridge::resolve_profile_with().await;
         let _ = shell.remove_attribute("data-mounting");

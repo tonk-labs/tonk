@@ -1209,11 +1209,10 @@ fn it_serves_settings_as_a_routed_page_of_the_hub() {
     // settings path, so moving between them is a path change the view
     // re-renders in place rather than a page swap. The bar carries the
     // path and picks the section that shows.
-    for route in ["/settings", "/settings/link"] {
-        let definition = between(&PROFILE, &format!(":route/path \"{route}\""), ")");
+    for path in ["[:settings]", "[:settings :link]"] {
         assert!(
-            definition == " :route/concept :xyz.tonk/hub",
-            "{route} resolves to the hub, not a page of its own",
+            PROFILE.contains(&format!("(assert (:tonk/hub :page/path* '{path}))")),
+            "{path} resolves to the hub, not a page of its own",
         );
     }
     assert!(PROFILE.contains("<hub-bar class=\"hub-top\">"));
@@ -1628,7 +1627,10 @@ fn it_renders_all_grant_set_receipts_without_claiming_agent_presence() {
 #[dialog_common::test]
 fn it_offers_to_create_a_space_from_the_url_in_a_seed_link() {
     assert!(
-        PROFILE.contains(r#":route/path "/seed/{*url}""#),
+        // The URL is taken whole, its `//` and its own path with it, and this
+        // path wins over the profile's catch-all: `tonk_document::paths`
+        // opens a real link by it.
+        PROFILE.contains("(assert (:seed/route :page/path* '[:seed (text ?url)]))"),
         "the profile must route /seed/<url>"
     );
     let view = view(&PROFILE, ":seed-route-view/ui");
@@ -1647,27 +1649,6 @@ fn it_offers_to_create_a_space_from_the_url_in_a_seed_link() {
     assert!(
         PROFILE.contains("record.seed = seed;") && PROFILE.contains(":seed (option text)"),
         "<space-create> must forward a form's seed to space/create"
-    );
-}
-
-/// A real seed link reaches the seed route, not the profile's catch-all,
-/// with the source URL captured whole: its `//` and its own path intact.
-#[dialog_common::test]
-fn it_routes_a_seed_link_to_the_seed_page_with_the_url_intact() {
-    let mut router = tonk_router::Router::new();
-    for path in PROFILE.split(":route/path \"").skip(1) {
-        let path = path.split('"').next().unwrap_or_default();
-        if let Ok(route) = tonk_router::Route::parse_pattern(path) {
-            router.insert(route, path.to_owned());
-        }
-    }
-    let matched = router
-        .recognize("/seed/https://tonk.network/library/notebook.clj")
-        .expect("a seed link matches a route");
-    assert_eq!(matched.value, "/seed/{*url}");
-    assert_eq!(
-        matched.params.get("url"),
-        Some("https://tonk.network/library/notebook.clj")
     );
 }
 

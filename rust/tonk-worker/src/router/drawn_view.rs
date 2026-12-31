@@ -59,6 +59,9 @@ pub struct ViewRequest {
     /// The entity it is drawn of.
     #[serde(default)]
     pub entity: Option<String>,
+    /// The relation the view is held under, where the model doesn't say it.
+    #[serde(default)]
+    pub relation: Option<String>,
     /// Whether the page would show why nothing is drawn of the entity.
     #[serde(default)]
     pub why: bool,
@@ -247,6 +250,7 @@ pub async fn view(
         entity: entity.map_err(|error| {
             TonkWorkerError::Router(format!("the entity does not read: {error}"))
         })?,
+        relation: request.relation,
         why: request.why,
     };
     let target = QueryTarget::of(&state, path).await;
@@ -545,6 +549,7 @@ mod tests {
     use super::*;
     use crate::router::ViewBinding;
     use crate::router::command::tests::native::test_state;
+    use crate::router::library::SPACE;
     use crate::router::repository::{
         BranchConfiguration, RepositoryConfiguration, create_repository,
     };
@@ -1007,5 +1012,218 @@ mod tests {
         assert_eq!(answer.status(), StatusCode::FORBIDDEN);
         let answer = host.post(&at, event.to_string(), Some("page")).await;
         assert_eq!(answer.status(), StatusCode::NOT_FOUND, "it is let in");
+    }
+
+    /// A page written as one form, opened by its path as a tab opens it: what
+    /// the tab's session says of it is what the page is drawn by.
+    #[dialog_common::test]
+    async fn it_draws_a_page_that_is_its_own_view() {
+        let page = r#"(concept :tonk/load :the xyz.tonk/load :as {:path text})
+(concept :page/path :the router.dialog/path :as any)
+(concept :route/at :the router.dialog/at :as any)
+(concept :route/path :the router.dialog/route :as any)
+(rule (deduce (?tab :route/path ?path)) (?tab :route/at ?path :in :session))
+(concept :site/concept :the xyz.tonk.site/concept :as entity)
+(concept :site/drawn :the xyz.tonk.site/drawn :as text)
+(assert (:notes/index :page/path* '[:notes]))
+(view/html (?tab :notes/index ?view)
+  (?tab :route/path [:notes])
+  (?todo :todo/title ?title)
+  (?view = [:main [:h1 "Notes"] [:ul ... (distinct [:li ?title])]]))"#;
+        let host = Host::holding(&format!("{TODO}\n{page}")).await;
+        let load = json!({ "invoke": { "command": ":tonk/load", "this": "site:1",
+                                       "record": { "path": "/notes" } } });
+        let at = format!("{}/transact", host.at);
+        let answer = host.post(&at, load.to_string(), None).await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let said = async |name: &str| {
+            let rows = host
+                .rows(&format!("(select (site:1 :site/{name} ?is :in :session))"))
+                .await;
+            let [row] = &rows[..] else {
+                panic!("the tab is stamped once: {rows:?}");
+            };
+            let is = row.split(' ').nth(2).expect("a value");
+            is.trim_matches(['"', ')', ':']).to_owned()
+        };
+        let mut ask = json!({ "model": said("concept").await, "view": "ui",
+                              "entity": "site:1", "relation": said("drawn").await,
+                              "wire": VERSION });
+        let first = async |ask: &Value| {
+            let at = format!("{}/view", host.at);
+            let answer = host.post(&at, ask.to_string(), None);
+            let mut page = Page {
+                body: answer.await.into_body(),
+                held: Vec::new(),
+            };
+            page.drawn().await
+        };
+        let drawn = first(&ask).await;
+        assert!(drawn.to_string().contains("Milk"), "{ask}: {drawn}");
+        ask["relation"] = json!("concept.notes/none");
+        assert_eq!(first(&ask).await["absent"], "view");
+    }
+
+    /// The guides that show how a view is written.
+    const GUIDES: [(&str, &str); 9] = [
+        (
+            "views",
+            include_str!("../../../tonk-cli/src/guide-views.md"),
+        ),
+        (
+            "routes",
+            include_str!("../../../tonk-cli/src/guide-routes.md"),
+        ),
+        (
+            "events",
+            include_str!("../../../tonk-cli/src/guide-events.md"),
+        ),
+        (
+            "notation",
+            include_str!("../../../tonk-cli/src/guide-notation.md"),
+        ),
+        (
+            "tutorial",
+            include_str!("../../../tonk-cli/src/guide-tutorial.md"),
+        ),
+        (
+            "tonk-code",
+            include_str!("../../../tonk-cli/src/guide-element-tonk-code.md"),
+        ),
+        (
+            "tonk-display",
+            include_str!("../../../tonk-cli/src/guide-element-tonk-display.md"),
+        ),
+        (
+            "tonk-prose",
+            include_str!("../../../tonk-cli/src/guide-element-tonk-prose.md"),
+        ),
+        (
+            "tonk-table",
+            include_str!("../../../tonk-cli/src/guide-element-tonk-table.md"),
+        ),
+    ];
+
+    /// The examples of a guide that write a view, those that show a mistake
+    /// left out.
+    fn views(guide: &str) -> Vec<&str> {
+        let blocks = guide.split("```clj\n").skip(1);
+        let blocks = blocks.map(|block| block.split("```").next().expect("a block"));
+        blocks
+            .filter(|block| block.contains("(view/html ("))
+            .collect()
+    }
+
+    impl Host {
+        /// The first thing a page is told that shows `model`, by its view
+        /// `view`, of `entity`.
+        async fn page(&self, model: &str, view: &str, entity: Option<&str>) -> Value {
+            let ask = json!({
+                "model": model, "view": view, "entity": entity, "why": true, "wire": VERSION,
+            });
+            self.told(ask).await
+        }
+
+        /// The first thing a page is told that asks for `ask`.
+        async fn told(&self, ask: Value) -> Value {
+            let at = format!("{}/view", self.at);
+            let answer = self.post(&at, ask.to_string(), Some("page")).await;
+            assert_eq!(answer.status(), StatusCode::OK);
+            let (body, held) = (answer.into_body(), Vec::new());
+            Page { body, held }.drawn().await
+        }
+
+        /// What a tab shows that opens `path`: the page of the path it
+        /// matches, of the tab's site.
+        async fn open(&self, path: &str) -> Value {
+            let at = format!("{}/site", self.at);
+            let answer = self
+                .post(&at, json!({ "path": path }).to_string(), Some("page"))
+                .await;
+            assert_eq!(answer.status(), StatusCode::OK);
+            let site = json(answer).await["site"].as_str().unwrap().to_owned();
+            self.write(
+                "(concept :tab/shows :the xyz.tonk.site/concept :as entity)
+                 (concept :tab/drawn :the xyz.tonk.site/drawn :as text)",
+            )
+            .await;
+            let asked = format!("(select ({site} :tab/shows ?model :in :session))");
+            let row = self.rows(&asked).await.pop().expect("a path matches");
+            let model = row.split(" :tab/shows :").nth(1).expect("a model");
+            let model = model.split([' ', ')']).next().unwrap();
+            let asked = format!("(select ({site} :tab/drawn ?drawn :in :session))");
+            let row = self.rows(&asked).await.pop().expect("a relation");
+            let drawn = row.split('"').nth(1).expect("a relation");
+            self.told(json!({
+                "model": model, "relation": drawn, "entity": site, "why": true, "wire": VERSION,
+            }))
+            .await
+        }
+    }
+
+    /// Whoever types an example that writes a view sees it on a page: each of
+    /// them is stored where a page looks for the view of a concept (#2689), or
+    /// has a path, or is read by another view of the example.
+    #[dialog_common::test]
+    async fn it_finds_every_view_the_guides_show() {
+        let mut shown = 0;
+        for (topic, guide) in GUIDES {
+            for example in views(guide) {
+                let host = Host::holding(example).await;
+                for view in example.split("(view/html (").skip(1) {
+                    shown += 1;
+                    let name = view.split_whitespace().nth(1).expect("a relation");
+                    let page = example.contains(&format!("(assert ({name} :page/path* "));
+                    if page || example.contains(&format!(" {name} {{:html ")) {
+                        continue;
+                    }
+                    let declared = format!("(concept {name} :the ");
+                    let the = example.split(&declared).nth(1);
+                    let the = the.unwrap_or_else(|| panic!("{topic}: nothing declares {name}"));
+                    let the = the.split_whitespace().next().unwrap();
+                    let (model, facet) = the
+                        .split_once(".view/")
+                        .unwrap_or_else(|| panic!("{topic}: no page looks for {name} under {the}"));
+                    let (domain, last) = model.rsplit_once('.').expect("a domain");
+                    let model = format!("{domain}/{last}");
+                    let entity = (facet != "directory").then_some("some:thing");
+                    let told = host.page(&model, facet, entity).await;
+                    assert!(told.get("absent").is_none(), "{topic} {name}: {told}");
+                    assert!(told.get("refused").is_none(), "{topic} {name}: {told}");
+                }
+            }
+        }
+        assert!(shown > 15, "only {shown} views were found in the guides");
+    }
+
+    /// The examples of the guides, typed as they are written, are drawn at the
+    /// addresses the guides give.
+    #[dialog_common::test]
+    async fn it_draws_the_guides_examples_at_their_address() {
+        let guide = |topic: &str| views(GUIDES.iter().find(|of| of.0 == topic).unwrap().1);
+        let routes = guide("routes");
+        // What path a tab is at is a rule of the library.
+        let library = crate::router::library::document(SPACE).await.unwrap();
+        let host = Host::holding(&library).await;
+        host.write(routes[0]).await;
+        host.write(routes[1]).await;
+        let index = host.open("/notes").await.to_string();
+        assert!(index.contains("First note"), "{index}");
+        let link = index.split(r#"["href",""#).nth(1).expect("a link");
+        let note = host.open(link.split('"').next().unwrap()).await;
+        let note = note.to_string();
+        assert!(note.contains("First note"), "{note}");
+        assert!(note.contains("All notes"), "{note}");
+
+        let host = Host::holding(guide("views")[0]).await;
+        host.write(r#"(assert (task:one :task/title "Milk"))"#)
+            .await;
+        let line = host.page("demo.task/title", "ui", Some("task:one")).await;
+        assert!(line.to_string().contains("Milk"), "{line}");
+
+        let host = Host::holding(guide("events")[0]).await;
+        let button = host.page("demo.counter/count", "ui", Some("counter:desk"));
+        let button = button.await.to_string();
+        assert!(button.contains("\"button\""), "{button}");
     }
 }

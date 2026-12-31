@@ -25,7 +25,7 @@
 //! replicated; it goes with the session.
 //!
 //! An untracked command (a keystroke's `intent/interpret`, a page's
-//! `tonk:load`) leaves nothing behind: the rules and the provider wrapper
+//! `:tonk/load`) leaves nothing behind: the rules and the provider wrapper
 //! act only on stamped commands.
 
 use dialog_corpus::Entity;

@@ -119,6 +119,12 @@ jobs:
         with:
           name: tonk-test-cache
           authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+      # `tonk-worker` wants more memory at once than the runner has. In the
+      # background: the disk has room only once nothing-but-nix is done with it.
+      - name: 'Add swap'
+        continue-on-error: true
+        shell: bash
+        run: scripts/ci/swap.sh start
       - name: 'Build end-to-end test archive'
         shell: bash
         run: |
@@ -131,6 +137,11 @@ jobs:
           time nix-store --export "${closure[@]}" | gzip -1 > e2e-native/closure.nar.gz
           printf 'TONK_E2E_ARCHIVE=%s/tests-e2e%s.tar.zst\n' "$archive" "$CI_SUFFIX" > e2e-native/paths.env
           du -h e2e-native/closure.nar.gz
+      - name: 'Report memory and swap'
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: scripts/ci/swap.sh report
       - uses: actions/upload-artifact@v4
         with:
           name: e2e-native
@@ -453,6 +464,13 @@ jobs:
         with:
           name: tonk-test-cache
           authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+      # `tonk-worker` wants more memory at once than the runner has. In the
+      # background: the disk has room only once nothing-but-nix is done with it.
+      - name: 'Add swap'
+        if: github.event_name != 'pull_request' || matrix.profile != 'release'
+        continue-on-error: true
+        shell: bash
+        run: scripts/ci/swap.sh start
       - name: 'Run tests'
         if: github.event_name != 'pull_request' || matrix.profile != 'release'
         env:
@@ -465,6 +483,11 @@ jobs:
             --set-env-var TMPDIR "$RUNNER_TEMP" \
             .#ci \
             --command test:native:"$TEST_PROFILE":${{ matrix.group }}
+      - name: 'Report memory and swap'
+        if: always() && (github.event_name != 'pull_request' || matrix.profile != 'release')
+        continue-on-error: true
+        shell: bash
+        run: scripts/ci/swap.sh report
       - name: Upload Cargo build timings
         if: always() && (github.event_name != 'pull_request' || matrix.profile != 'release')
         uses: actions/upload-artifact@v4
@@ -544,6 +567,13 @@ jobs:
         with:
           name: tonk-test-cache
           authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+      # `tonk-worker` wants more memory at once than the runner has. In the
+      # background: the disk has room only once nothing-but-nix is done with it.
+      - name: 'Add swap'
+        if: github.event_name != 'pull_request' || matrix.profile != 'release'
+        continue-on-error: true
+        shell: bash
+        run: scripts/ci/swap.sh start
       - name: 'Run tests'
         if: github.event_name != 'pull_request' || matrix.profile != 'release'
         env:
@@ -557,6 +587,11 @@ jobs:
             .#ci \
             --command test:web:"$TEST_PROFILE" \
             --partition 'count:${{ matrix.shard }}/4'
+      - name: 'Report memory and swap'
+        if: always() && (github.event_name != 'pull_request' || matrix.profile != 'release')
+        continue-on-error: true
+        shell: bash
+        run: scripts/ci/swap.sh report
       - name: Upload Cargo build timings
         if: always() && matrix.shard == 1 && (github.event_name != 'pull_request' || matrix.profile != 'release')
         uses: actions/upload-artifact@v4

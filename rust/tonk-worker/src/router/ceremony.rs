@@ -194,7 +194,7 @@ pub(crate) async fn ask_for_passkey(
 pub(crate) const ACTIVATE_FIRST: &str =
     "Activate your account first: open the link in the email we sent you.";
 
-/// Run `tonk:add-passkey`: seal the account under a second passkey.
+/// Run `:tonk/add-passkey`: seal the account under a second passkey.
 #[dialog_capability::provider]
 impl dialog_capability::Provider<tonk_schema::command::AddPasskey> for crate::router::CommandEnv {
     async fn execute(&self, _command: tonk_schema::command::AddPasskey) -> Outcome {
@@ -286,7 +286,7 @@ async fn recovery_phrase_addition(
     })
 }
 
-/// Run `tonk:add-recovery-phrase`: seal the account under the phrase the
+/// Run `:tonk/add-recovery-phrase`: seal the account under the phrase the
 /// page staged. Refused, before the passkey is asked for, for an account
 /// that is not active or already has a phrase.
 #[dialog_capability::provider]
@@ -339,7 +339,7 @@ fn authorization(command: AuthorizeDevice) -> Option<tonk_worker_api::DeviceAuth
     })
 }
 
-/// Run `tonk:authorize-device`: delegate the account to a waiting
+/// Run `:tonk/authorize-device`: delegate the account to a waiting
 /// process. Unparseable audience/callback/name skip with a log; an
 /// undeliverable callback is refused before anyone touches a passkey.
 #[dialog_capability::provider]

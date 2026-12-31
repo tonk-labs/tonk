@@ -1,5 +1,5 @@
-; prose-editor: a markdown document edited live in <prose-editor>, from tonk's
-; rust/tonk-core/assets/library/prose-editor.yaml at 1d7b904. Read after core.
+; prose-editor: a markdown document edited live in <prose-editor>. Read
+; after core.
 ;
 ; The editor reports an edit as a `change` event whose detail holds the content
 ; as a versioned envelope. The envelope is stored whole, so the element knows
@@ -9,7 +9,7 @@
 ; markdown under it.
 (concept :prose/content :the io.gozala.prose/content :as text)
 
-; A prose document. YAML pins it to `tonk:prose`.
+; A prose document.
 (concept :tonk/prose :the xyz.tonk/prose :as {:content text})
 (rule (deduce (?this :tonk/prose {:content ?content}))
   (?this :prose/content ?content))
@@ -23,9 +23,8 @@
 (induce {:when   #{(_ :prose/edit! {:subject ?subject :content ?content})}
          :assert #{(?subject :prose/content ?content)}})
 
-; The editor. Its source is JavaScript in files beside this one.
-; GAP: a document has no way to hold a file's text, `!include/text`. Each
-; `@include` here is put in by `embed.py`.
+; The editor. Its source is JavaScript in files beside this one, which each
+; `@include` stands for.
 (assert (id:prose-editor :name/referent tonk:element/prose-editor))
 (assert (tonk:element/prose-editor :element/description
           "A ProseMirror markdown editor whose text content is the document; `change` carries the edit as a versioned envelope."))
@@ -69,7 +68,7 @@
 
 ; The document as an editor. The content is the element's text, as a
 ; <textarea>'s is.
-; `auto-focus` is listed for `prose-editor` by the page (`listed.txt`).
+; `auto-focus` is listed for `prose-editor` (rust/tonk-document/src/policy.rs).
 (concept :prose-view/ui :the xyz.tonk.prose.view/ui :as {:html any})
 
 (view/html (?this :prose-view/ui ?view)

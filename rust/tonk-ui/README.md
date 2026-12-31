@@ -212,7 +212,7 @@ The crate's library side (see [`src/lib.rs`](./src/lib.rs)) provides the pieces 
 
 ### Routing
 
-The worker resolves paths through the profile library's `route!` records and
+The worker resolves paths through the profile library's `:page/path*` facts and
 mounts the selected model in `<tonk-site>`. The profile branch owns `/`,
 `/settings`, `/settings/link`, `/join` and `/inspector`. Space paths
 mount the selected repository and branch, with `/space/:space/*subject`

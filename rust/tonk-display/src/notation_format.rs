@@ -277,6 +277,40 @@ pub fn missing_view(model: &str, facet: &str) -> String {
     format!("(view/html (?this {facet} _) (?this {model} _))")
 }
 
+/// The concept that gives a view the attribute a page looks for it under, as
+/// the view `facet` of `model`, and the short name it declares: `app.todo/item`
+/// with `ui` is `:todo-item-view/ui`, kept as `app.todo.item.view/ui`
+/// (`Ask::relations` in tonk-document). `None` where `model` is no attribute
+/// in full.
+pub fn view_concept(model: &str, facet: &str) -> Option<(String, String)> {
+    let model = model.trim_start_matches(':');
+    let (domain, name) = model.split_once('/')?;
+    let (_, last) = domain.rsplit_once('.')?;
+    let short = format!(":{last}-{name}-view/{facet}");
+    let concept = format!("(concept {short} :the {domain}.{name}.view/{facet} :as {{:html any}})");
+    Some((short, concept))
+}
+
+/// What to write so that a page finds the view `facet` of `model`: the view's
+/// name, and the concept that gives it its attribute where one is needed. A
+/// `relation` that is not the model's by the facet's name is a page's own: a
+/// page written as one form is found by its name, `:notes/index`.
+pub fn view_wanted(model: &str, facet: &str, relation: Option<&str>) -> Option<String> {
+    let of_model = view_concept(model, facet);
+    let own = relation.filter(|relation| {
+        let the = format!(" :the {relation} ");
+        !matches!(&of_model, Some((_, concept)) if concept.contains(&the))
+    });
+    if let Some(name) = own.and_then(|relation| relation.strip_prefix("concept.")) {
+        return Some(format!("write a `view/html` of `:{name}`"));
+    }
+    if own.is_some() {
+        return None;
+    }
+    let (name, concept) = of_model?;
+    Some(format!("write a `view/html` of `{name}` after `{concept}`"))
+}
+
 /// The name a concept goes by, as a relation: `:todo/card`. One known by its
 /// entity alone is written as that, and one with no name as `_`.
 fn named(concept: Option<&str>) -> String {
@@ -461,5 +495,35 @@ mod tests {
         assert_eq!(view, "(view/html (?this :todo/row _) (?this :todo/card _))");
         let forms = dialog_notation::parse(&format!("{concept}\n{view}"));
         assert_eq!(forms.unwrap().len(), 2);
+    }
+
+    #[dialog_common::test]
+    fn it_says_the_concept_a_page_finds_a_view_by() {
+        let concept = view_concept(":app.todo/item", "ui");
+        let line = "(concept :todo-item-view/ui :the app.todo.item.view/ui :as {:html any})";
+        let short = ":todo-item-view/ui".to_owned();
+        assert_eq!(concept, Some((short, line.to_owned())));
+        assert_eq!(dialog_notation::parse(line).unwrap().len(), 1);
+        for short in ["todo/item", "item", ""] {
+            assert_eq!(view_concept(short, "ui"), None, "{short} is no attribute");
+        }
+    }
+
+    #[dialog_common::test]
+    fn it_names_a_page_by_itself_where_that_is_its_view() {
+        let of_model = view_wanted("app.todo/item", "ui", None);
+        assert!(
+            of_model
+                .as_ref()
+                .is_some_and(|to| to.contains(":todo-item-view/ui"))
+        );
+        let named = view_wanted("app.todo/item", "ui", Some("app.todo.item.view/ui"));
+        assert_eq!(named, of_model);
+        let page = view_wanted("concept.notes/index", "ui", Some("concept.notes/index"));
+        assert_eq!(
+            page.as_deref(),
+            Some("write a `view/html` of `:notes/index`")
+        );
+        assert_eq!(view_wanted("app/hub", "ui", Some("app.hub/page")), None);
     }
 }

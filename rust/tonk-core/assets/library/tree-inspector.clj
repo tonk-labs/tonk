@@ -1,12 +1,7 @@
-; tree-inspector: the search-tree console, `/console/tree`, from tonk's
-; rust/tonk-core/assets/library/tree-inspector.yaml at 1d7b904. Read after core.
+; tree-inspector: the search-tree console, `/console/tree`. Read after core.
 ;
-; Compared with the YAML's rules on
-; one tree of two levels, live and asked afresh, through exploring, opening, a spilled
-; value and closing: the same rows but for `span/separator` and `entry/key`, which
-; name one component of a key. The YAML names any of them; here it is the first. The
-; element uses the prefix they share. No blob record was in that tree: only a tree an
-; older release wrote holds one.
+; `span/separator` and `entry/key` name the first component of a key; the element uses
+; the prefix they share. Only a tree an older release wrote holds a blob record.
 
 ; A look at a search tree, named by its root node, kept for the session: when it
 ; was started, in milliseconds since the Unix epoch.
@@ -334,10 +329,7 @@
   (?site :site/entity ?exploration :in :session)
   (?exploration :tree-inspector/names* ?node))
 
-(assert (tonk:tree-inspector/route :route/path "/console/tree" :route/concept :xyz.tonk.tree-inspector/console))
-(assert (tonk:tree-inspector/route/exploration
-          :route/path "/console/tree/{*entity}"
-          :route/concept :xyz.tonk.tree-inspector/console))
+(assert (:tree-inspector/console :page/path* '[:console :tree (option (entity ?entity))]))
 
 (assert (id:tree-inspector :name/referent tonk:element/tree-inspector))
 (assert (tonk:element/tree-inspector :element/description

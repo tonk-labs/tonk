@@ -52,28 +52,31 @@ async fn page(files: &[&str], facts: &str, route: &str) -> String {
     drawn.unwrap_or_else(|error| panic!("{route}: {error}"))
 }
 
-/// Every route names a concept that has a page.
+/// Every path leads to a concept that has a page.
 #[dialog_common::test]
-async fn it_has_a_view_for_the_concept_of_every_route() {
+async fn it_has_a_view_for_the_page_of_every_path() {
     let mut missing = BTreeSet::new();
     let mut count = 0;
     for files in [space(), tonk_library::PROFILE.to_vec()] {
         let host = holding(&[(None, &library(&files, "").await)]).await;
-        let question = "(select (?route :route/concept ?concept))";
+        let concepts = host.concepts(None).await.unwrap();
+        let question = "(select (?page :page/path* ?path))";
         for row in host.rows(None, question).await.unwrap() {
             count += 1;
-            let (_, concept) = row.trim_end_matches(')').rsplit_once(' ').unwrap();
+            let (page, _) = row.trim_start_matches('(').split_once(' ').unwrap();
+            let page = &concepts[page.trim_start_matches(':')][0];
             let shown = Shown {
-                model: concept.trim_matches(':').into(),
+                model: page.claim.the.clone(),
                 view: "ui".into(),
                 entity: None,
+                relation: None,
             };
             if host.draw(None, &shown).await.unwrap().state == State::Undefined {
                 missing.insert(shown.model);
             }
         }
     }
-    assert!(count > 10, "{count} routes");
+    assert!(count > 10, "{count} paths");
     assert!(missing.is_empty(), "no view: {missing:?}");
 }
 
@@ -222,4 +225,35 @@ async fn it_visits_the_notebook_index_and_a_notebook() {
     let html = notebook.render().await.unwrap();
     assert!(html.contains("notebook-space"), "{html}");
     assert!(html.contains("# Scratch"), "{html}");
+}
+
+/// A tab draws the page its path opened. A page is its own view, which
+/// the tab names beside it.
+#[dialog_common::test]
+async fn it_draws_a_page_on_its_tab() {
+    let tab = tab(r#"
+        :site/path "/notes/note:1"
+        :route/at '[:notes note:1]
+        :site/anchor ""
+        :site/space "garden"
+        :site/branch "main"
+        :site/repo "garden"
+        :site/replica id:replica
+        :site/branch-entity id:branch
+        :site/profile-branch "main"
+        :site/route :notes/page
+        :site/concept :concept.notes/page
+        :site/drawn "concept.notes/page"
+    "#);
+    let notes = r#"
+(concept :note/title :the app.note/title :as text)
+(assert (note:1 :note/title "First"))
+(assert (:notes/page :page/path* '[:notes (entity ?note)]))
+(view/html (?tab :notes/page ?view)
+  (?tab :route/path [:notes (entity ?note)])
+  (?note :note/title ?title)
+  (?view = [:h1 ?title]))
+"#;
+    let drawn = page(&space(), &format!("{notes}{tab}"), "site:tab@xyz.tonk/site").await;
+    assert!(drawn.contains("<h1>First</h1>"), "{drawn}");
 }

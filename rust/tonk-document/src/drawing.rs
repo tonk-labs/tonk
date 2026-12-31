@@ -31,11 +31,18 @@ pub struct Shown {
     /// The one entity to draw, or none for all the view draws.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entity: Option<String>,
+    /// The relation the view is held under, where it is not the concept's by
+    /// that name: a page written as one form is its own, `concept.note/page`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<String>,
 }
 
 impl Shown {
     /// The relation the view is held under: `xyz.tonk.member.view/ui`.
     pub fn relation(&self) -> String {
+        if let Some(relation) = &self.relation {
+            return relation.clone();
+        }
         format!("{}.view/{}", self.model.replace('/', "."), self.view)
     }
 
@@ -52,6 +59,11 @@ impl Shown {
         }
         if !plain(&self.view) {
             return Err(refused("view's name", &self.view));
+        }
+        if let Some(relation) = &self.relation
+            && !(relation.contains('/') && relation.split('/').all(plain))
+        {
+            return Err(refused("relation", relation));
         }
         let entity = self.entity.as_deref().unwrap_or("?this");
         if let Some(given) = &self.entity {

@@ -1,7 +1,7 @@
 //! The relations a document may name: those its branch holds a concept of,
 //! and those it declares itself.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::pin;
 
 use dialog_corpus::Selector;
@@ -9,7 +9,7 @@ use dialog_notation::live::Reader;
 use dialog_notation::phase::{Claim, Type};
 use dialog_notation::{Segment, Syntax, parse_document};
 use dialog_query::Value;
-use dialog_query::rule::statement::{on_attr, on_entity, reads_attr};
+use dialog_query::rule::statement::{on_attr, on_entity, reads_attr, trigger_attr};
 use dialog_repository::Branch;
 use futures_util::StreamExt as _;
 
@@ -20,7 +20,11 @@ use tonk_document::names::concepts;
 /// The concepts known here, by short name: `todo/title`. A name two peers
 /// gave to two concepts has both.
 #[derive(Debug, Default)]
-pub(crate) struct Names(BTreeMap<String, Vec<Known>>);
+pub(crate) struct Names {
+    known: BTreeMap<String, Vec<Known>>,
+    /// Those a rule answers as a command.
+    commands: BTreeSet<String>,
+}
 
 impl Names {
     /// The concepts `opened`'s branch holds, and over them those `text`
@@ -61,20 +65,67 @@ impl Names {
             });
         }
         names.extend(declared);
-        Names(names)
+        let answered = match opened {
+            Some(opened) => answered(opened.branch(), opened.env()).await,
+            None => BTreeSet::new(),
+        };
+        // One the text itself sends or answers is a command as well.
+        let written: BTreeSet<&str> = words(text).filter_map(|word| sent(word)).collect();
+        let commands = names.iter().filter(|(name, known)| {
+            written.contains(name.as_str())
+                || known
+                    .iter()
+                    .any(|known| answered.contains(&known.claim.the))
+        });
+        let commands = commands.map(|(name, _)| name.clone()).collect();
+        Names {
+            known: names,
+            commands,
+        }
     }
 
     /// What the word `:todo/title` names, whichever channel it says.
     pub fn named(&self, word: &str) -> &[Known] {
         let name = word.strip_prefix(':').map(bare);
-        name.and_then(|name| self.0.get(name))
+        name.and_then(|name| self.known.get(name))
             .map_or(&[], Vec::as_slice)
     }
 
     /// Every concept, by its short name.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &[Known])> {
-        self.0.iter().map(|(name, known)| (&**name, &**known))
+        self.known.iter().map(|(name, known)| (&**name, &**known))
     }
+
+    /// Those of them that are sent as commands, by the short name without its
+    /// `!`.
+    pub fn commands(&self) -> impl Iterator<Item = (&str, &[Known])> {
+        self.iter()
+            .filter(|(name, _)| self.commands.contains(*name))
+    }
+}
+
+/// The words of `text`, as far as a command's name goes.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '{' | '}' | '[' | ']'))
+}
+
+/// The short name of the command `word` sends: `todo/add` of `:todo/add!`.
+fn sent(word: &str) -> Option<&str> {
+    word.strip_prefix(':')?.strip_suffix('!')
+}
+
+/// The attributes of the commands the rules of `branch` answer. None where the
+/// branch cannot be read, which the diagnostics say.
+async fn answered<E: Reader>(branch: &Branch, env: &E) -> BTreeSet<String> {
+    let rules = Selector::new().the(trigger_attr());
+    let Ok(rules) = branch.claims().select(rules).perform(env).await else {
+        return BTreeSet::new();
+    };
+    let triggers = rules.filter_map(async |rule| match rule.ok()?.value() {
+        Ok(Value::Symbol(the)) => Some(the.to_string()),
+        _ => None,
+    });
+    triggers.collect().await
 }
 
 /// `name` with neither the star nor the `!` a use of it may have.

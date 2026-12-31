@@ -24,10 +24,20 @@ const TEXT_LIMIT: usize = 240;
 /// `route` as HTML text, with every display in it. One of them that is not
 /// drawn is an error of the whole.
 pub async fn render<H: Host>(host: &H, route: &RenderRoute) -> Result<String, RenderError> {
+    render_held(host, route, None).await
+}
+
+/// [`render`] of a view held under `relation`, where that is not its
+/// concept's by name: a page written as one form is its own view.
+pub(crate) async fn render_held<H: Host>(
+    host: &H,
+    route: &RenderRoute,
+    relation: Option<&str>,
+) -> Result<String, RenderError> {
     let route = home(host, route).await?;
     let mut walk = Walk::new(host, false);
     let mut html = String::new();
-    let drawn = walk.display(&route, None, &mut html).await;
+    let drawn = walk.display(&route, relation, None, &mut html).await;
     drawn.1.map(|()| html)
 }
 
@@ -36,9 +46,20 @@ pub async fn render<H: Host>(host: &H, route: &RenderRoute) -> Result<String, Re
 /// One in it that is not drawn keeps its place with the error, so it hides
 /// none beside it. `route` itself not being drawn is an error.
 pub async fn outline<H: Host>(host: &H, route: &RenderRoute) -> Result<Outline, RenderError> {
+    outline_held(host, route, None).await
+}
+
+/// [`outline`] of a view held under `relation`, as [`render_held`] draws it.
+pub(crate) async fn outline_held<H: Host>(
+    host: &H,
+    route: &RenderRoute,
+    relation: Option<&str>,
+) -> Result<Outline, RenderError> {
     let resolved = home(host, route).await?;
     let mut walk = Walk::new(host, true);
-    let drawn = walk.display(&resolved, None, &mut String::new()).await;
+    let drawn = walk
+        .display(&resolved, relation, None, &mut String::new())
+        .await;
     let (mut outline, drawn) = drawn;
     outline.model = route.model.clone();
     drawn.map(|()| outline)
@@ -97,15 +118,17 @@ impl<'h, H: Host> Walk<'h, H> {
         }
     }
 
-    /// Draw `route`, read at `place`, at the end of `html`.
+    /// Draw `route`, read at `place`, at the end of `html`. Its view is held
+    /// under `relation`, where that is not its concept's by name.
     async fn display(
         &mut self,
         route: &RenderRoute,
+        relation: Option<&str>,
         place: Option<&str>,
         html: &mut String,
     ) -> (Outline, Result<(), RenderError>) {
         let mut node = Outline::new(route, place);
-        let drawn = self.drawn(route, place, html, &mut node).await;
+        let drawn = self.drawn(route, relation, place, html, &mut node).await;
         if let Err(error) = &drawn {
             node.error = Some(error.to_string());
         }
@@ -115,6 +138,7 @@ impl<'h, H: Host> Walk<'h, H> {
     async fn drawn(
         &mut self,
         route: &RenderRoute,
+        relation: Option<&str>,
         place: Option<&str>,
         html: &mut String,
         node: &mut Outline,
@@ -143,6 +167,7 @@ impl<'h, H: Host> Walk<'h, H> {
             model: full.model.clone(),
             view: full.view().to_string(),
             entity: full.entity.clone(),
+            relation: relation.map(String::from),
         };
         if self.within.len() >= DEPTH {
             return Err(RenderError::Depth(DEPTH));
@@ -203,7 +228,8 @@ impl<'h, H: Host> Walk<'h, H> {
                     // One that says nothing of where is read where the one
                     // around it is.
                     let place = attribute(node, "with").or(place);
-                    let (outline, drawn) = self.display(route, place, html).await;
+                    let relation = attribute(node, "relation");
+                    let (outline, drawn) = self.display(route, relation, place, html).await;
                     displays.push(outline);
                     if let Err(error) = drawn {
                         if !self.outline {
@@ -255,6 +281,7 @@ impl<'h, H: Host> Walk<'h, H> {
             model: claim.the.clone(),
             view: "ui".into(),
             entity: records.first().map(|(entity, _)| entity.clone()),
+            relation: None,
         };
         // The list itself may be the `ui` view, which then draws one too.
         if records.is_empty() || self.host.draw(place, &ui).await?.state == State::Undefined {

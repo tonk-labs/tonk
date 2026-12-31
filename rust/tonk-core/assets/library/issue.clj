@@ -1,4 +1,4 @@
-; issue: work items, from tonk's rust/tonk-core/assets/library/issue.yaml.
+; issue: work items.
 
 ; Issue title
 (concept :issue/title :the io.gozala.issue/title :as text)

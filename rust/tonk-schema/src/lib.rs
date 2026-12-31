@@ -127,7 +127,7 @@ pub use space::{DEFAULT_BRANCH, RouteTarget, SpaceRef, parse_space, resolve_path
 pub mod site;
 pub mod value_type;
 pub use site::{
-    ReplicaCheckFailure, ReplicaChecked, ReplicaChecking, Route, SeedAvailable, SeedInstall,
+    ReplicaCheckFailure, ReplicaChecked, ReplicaChecking, SeedAvailable, SeedInstall,
     SeedInstalled, Site,
 };
 

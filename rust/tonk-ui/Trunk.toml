@@ -26,7 +26,6 @@ no_autoreload = true
 # triggers a rebuild instead of silently serving a stale binary. Three bundles
 # pull from the workspace:
 #   - tonk-ui wasm (the page) — directly + via the in-SW tonk-worker.
-#   - tonk-worker (the SW) — incl. tonk-router (route matching).
 #   - the sealed-guest wasm (tonk-guest) — display/board/workspace/tree/
 #     inspector/portal register the elements rendered inside the iframe.
 # A crate missing here means its edits never reach the dev server (e.g. a
@@ -53,7 +52,6 @@ watch = [
     "../tonk-identity",
     "../tonk-account",
     "../dialog-reactor",
-    "../tonk-router",
     "../tonk-language-server",
     "../tonk-document",
     "../tonk-schema",

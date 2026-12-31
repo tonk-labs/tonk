@@ -198,6 +198,10 @@ fn in_list(names: &Names, cursor: &Cursor<'_>, frame: &Frame<'_>) -> Vec<Complet
                 )
             }));
             // A command is sent with no subject: `(:todo/create! {…})`.
+            // A question sends none.
+            if cursor.frames[0].items.first() != Some(&"select") {
+                items.extend(commands(names));
+            }
             if nested {
                 items.extend(relations(names));
             }
@@ -206,6 +210,10 @@ fn in_list(names: &Names, cursor: &Cursor<'_>, frame: &Frame<'_>) -> Vec<Complet
             // A subject, and then relations and their values by turns.
             if rest.len() % 2 == 0 {
                 items.extend(relations(names));
+            }
+            // What a rule answers: `(_ :todo/create! {…})`.
+            if rest.is_empty() && cursor.frames[0].items.first() == Some(&"rule") {
+                items.extend(commands(names));
             }
             if rest.is_empty() {
                 items.extend(computed());
@@ -248,18 +256,23 @@ fn type_words() -> Vec<CompletionItem> {
 }
 
 fn relations(names: &Names) -> impl Iterator<Item = CompletionItem> {
-    names.iter().map(|(name, known)| {
-        let detail = known.iter().map(kind).collect::<Vec<_>>().join(" or ");
-        let said = known.iter().find_map(|known| known.description.clone());
-        let label = format!(":{name}");
-        item(
-            0,
-            &label,
-            CompletionItemKind::CLASS,
-            detail,
-            said.unwrap_or_default(),
-        )
-    })
+    names
+        .iter()
+        .map(|(name, known)| named(&format!(":{name}"), CompletionItemKind::CLASS, known))
+}
+
+/// The commands, each by the name it is sent by: `:todo/create!`.
+fn commands(names: &Names) -> impl Iterator<Item = CompletionItem> {
+    names
+        .commands()
+        .map(|(name, known)| named(&format!(":{name}!"), CompletionItemKind::EVENT, known))
+}
+
+/// The concepts `known`, written as `label`.
+fn named(label: &str, icon: CompletionItemKind, known: &[Known]) -> CompletionItem {
+    let detail = known.iter().map(kind).collect::<Vec<_>>().join(" or ");
+    let said = known.iter().find_map(|known| known.description.clone());
+    item(0, label, icon, detail, said.unwrap_or_default())
 }
 
 /// What dialog computes, each written after what it reads.

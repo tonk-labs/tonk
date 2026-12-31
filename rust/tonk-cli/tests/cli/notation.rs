@@ -358,7 +358,7 @@ mod when_serving_the_guide {
         assert!(
             guide::topic("routes")
                 .unwrap()
-                .contains(":route/path \"/notes\"")
+                .contains(":route/path [:notes]")
         );
         assert!(guide::topic("bogus").is_none());
     }

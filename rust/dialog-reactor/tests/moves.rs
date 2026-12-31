@@ -30,6 +30,7 @@ use futures_util::TryStreamExt as _;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tonk_document::Stored;
+use tonk_document::paths::Paths;
 use tonk_library::Bundled;
 use tonk_migration::Kept;
 
@@ -205,6 +206,35 @@ async fn it_moves_a_space_and_records_its_library() -> Result<()> {
     it_moves_and_records(EARLIER).await
 }
 
+/// A page of a person's own opens at the address of one of tonk's, as it did
+/// before the move, though the move writes tonk's after it.
+#[tokio::test]
+async fn it_opens_a_persons_page_at_an_address_of_tonks() -> Result<()> {
+    let garden = Garden::open().await?;
+    let mine = "id:route/mine";
+    let main = garden.branch("main").await?;
+    let pages = garden.facts(&main, "xyz.tonk.route/concept").await?;
+    let page = pages.into_iter().next().context("a page")?.1;
+    let concept = Raw(Fact {
+        the: "xyz.tonk.route/concept".parse()?,
+        of: mine.parse()?,
+        is: Value::Entity(page.parse()?),
+    });
+    let path = text("xyz.tonk.route/path", mine, "/notebook")?;
+    write_all_earlier(&garden, &main, [path, concept]).await?;
+
+    let reactor = garden.reactor().await?;
+    let main = reactor.repository("garden").branch("main");
+    main.migrate_once(&garden.session)
+        .await?
+        .context("it moves")?;
+    let branch = garden.branch("main").await?;
+    let opened = Paths::of(&branch, &garden.session).await?.open("/notebook");
+    let opened = opened.context("the address opens")?;
+    assert_ne!(opened.page.name.as_str(), "xyz.tonk.notebook/index-route:");
+    Ok(())
+}
+
 /// The same for a space whose person changed one of tonk's own views, which
 /// others of tonk's views place.
 #[tokio::test]
@@ -258,20 +288,15 @@ async fn it_moves_and_records(space: &[u8]) -> Result<()> {
     assert!(of_the_person.is_none(), "{of_the_person:?}");
 
     // Every page a space has at first is found, under what it is called now.
-    let paths = garden.facts(&branch, "xyz.tonk.route/path").await?;
-    let pages = garden.facts(&branch, "xyz.tonk.route/concept").await?;
+    let paths = Paths::of(&branch, &garden.session).await?;
     for (path, page) in [
         ("/", "xyz.tonk.workspace/shell:"),
-        ("/{*model}", "xyz.tonk.directory/route:"),
-        ("/{*entity}@{*model}", "xyz.tonk.artifact/route:"),
-        ("/{*entity}@{*model}!{*view}", "xyz.tonk.adhoc/route:"),
+        ("/table", "xyz.tonk.directory/route:"),
+        ("/id:x@table", "xyz.tonk.artifact/route:"),
+        ("/id:x@table!row", "xyz.tonk.adhoc/route:"),
     ] {
-        let at = paths.iter().filter(|(_, at)| at == path);
-        let at: Vec<&str> = at.map(|(route, _)| route.as_str()).collect();
-        let [at] = at[..] else {
-            panic!("{path} is routed once: {at:?}");
-        };
-        assert!(pages.contains(&(at.to_owned(), page.to_owned())), "{path}");
+        let opened = paths.open(path).with_context(|| format!("{path} opens"))?;
+        assert_eq!(opened.page.concept.as_str(), page, "{path}");
     }
     let home = garden.facts(&branch, "db.name/referent").await?;
     let home: Vec<_> = home.iter().filter(|(of, _)| of == HOME).collect();
@@ -623,10 +648,22 @@ async fn it_moves_nothing_it_was_not_asked_to() -> Result<()> {
 /// Write the pet `name` to `branch` as a device on the earlier release does:
 /// in its layout, under a head minted in its format.
 async fn write_earlier(garden: &Garden, branch: &Branch, name: &str) -> Result<()> {
+    let pet = text("xyz.pets.pet/name", &format!("pet:{name}"), name)?;
+    write_all_earlier(garden, branch, [pet]).await
+}
+
+/// Write `facts` to `branch` as [`write_earlier`] writes a pet.
+async fn write_all_earlier(
+    garden: &Garden,
+    branch: &Branch,
+    facts: impl IntoIterator<Item = Raw>,
+) -> Result<()> {
     let env = &garden.session;
     branch.migrate().perform(env).await?;
     let mut write = branch.transaction();
-    write = write.assert(text("xyz.pets.pet/name", &format!("pet:{name}"), name)?);
+    for fact in facts {
+        write = write.assert(fact);
+    }
     write
         .commit()
         .perform(env)

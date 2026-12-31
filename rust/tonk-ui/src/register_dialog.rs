@@ -1791,7 +1791,7 @@ async fn await_invite_link(space: &str) -> Option<String> {
     None
 }
 
-/// Read the invite url off the `tonk:invite` row on PROFILE main.
+/// Read the invite url off the `:tonk/invite` row on PROFILE main.
 ///
 /// Keyed by the space but read from the profile branch: the row is this
 /// device's view of a share it performed, and keeping it off the space
