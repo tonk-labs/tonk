@@ -1050,6 +1050,38 @@
             }
         </script>
 
+        <!-- Ask the browser to keep this site's storage. Without that, Chromium
+         deletes whole sites' storage when the disk runs full, edits that
+         were never sent included. Chromium answers by itself and never asks
+         the person: yes for a site that is installed or bookmarked, may send
+         notifications, or was used for some minutes, as long as it is among
+         the ten that count most. So the first visit gets a no, and the page
+         asks again until it is a yes, which stays. In Chromium only: Firefox
+         would put the question to the person. -->
+        <script data-keep-storage>
+            (() => {
+                const brands = navigator.userAgentData?.brands ?? [];
+                if (
+                    !brands.some(({ brand }) => brand === "Chromium") ||
+                    !navigator.storage?.persist
+                ) {
+                    return;
+                }
+                let kept = false;
+                const ask = async () => {
+                    if (kept) return;
+                    try {
+                        kept =
+                            (await navigator.storage.persisted()) ||
+                            (await navigator.storage.persist());
+                    } catch {}
+                };
+                addEventListener("load", ask);
+                // Leaving the page is when most use of it has been counted.
+                document.addEventListener("visibilitychange", ask);
+            })();
+        </script>
+
         <!-- Boot watchdog. A boot occasionally wedges — a wasm fetch that
          dies quietly, a worker install that never finishes, the cache
          poisonings of old — and every one of those left the shell at
