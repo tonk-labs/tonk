@@ -189,8 +189,9 @@ test("trunk's unordered module preloads do not change the build identity", () =>
 
 test("the Cloudflare browser tree excludes local documentation tools", () => {
   const flake = readFileSync(join(UI, "..", "..", "flake.nix"), "utf8");
-  const packageStart = flake.indexOf("tonk-cloudflare-artifacts =");
-  const packageEnd = flake.indexOf("tonk-ui-test-server =", packageStart);
+  const packageStart = flake.indexOf("cloudflareArtifacts =");
+  const packageEnd = flake.indexOf("asRelease =", packageStart);
+  assert.ok(0 < packageStart && packageStart < packageEnd, "the derivation is not where it was");
   const derivation = flake.slice(packageStart, packageEnd);
   assert.doesNotMatch(derivation, /tonk-guide|\.\/build\/tonk-ui\/guide/);
   assert.doesNotMatch(derivation, /tonk-storybook|\.\/build\/tonk-ui\/storybook/);

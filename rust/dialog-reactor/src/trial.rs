@@ -9,7 +9,8 @@
 //!
 //! [`BUILD`] is the one place that says which this is, for the browser's
 //! worker, the command line, the agent peer and the hosted server alike.
-//! Every move passes [`admitted`], whichever of them makes it.
+//! Every move passes [`admitted`], whichever of them makes it, and what a
+//! browser's worker may reach goes by it as well.
 
 use std::ffi::OsStr;
 
@@ -19,9 +20,10 @@ use dialog_repository::Revision;
 
 use crate::{Libraries, ReactorError};
 
-/// Which build this is. Releasing 0.6 is changing this to
-/// [`Build::Release`], and nothing else.
-pub const BUILD: Build = Build::Trial;
+/// Which build this is: what `TONK_BUILD` said where it was compiled, `trial`
+/// or `release`. One that says nothing is a trial. The workflows that publish
+/// a release say so, and no line here is changed for it.
+pub const BUILD: Build = Build::said(option_env!("TONK_BUILD"));
 
 /// What a build is made for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +32,21 @@ pub enum Build {
     Trial,
     /// To replace the earlier release: it moves what that one wrote.
     Release,
+}
+
+impl Build {
+    /// The build `value` names. Any other word stops the build, so that a
+    /// release misspelt is not published as a trial.
+    const fn said(value: Option<&str>) -> Self {
+        let Some(value) = value else {
+            return Self::Trial;
+        };
+        match value.as_bytes() {
+            b"release" => Self::Release,
+            b"trial" | b"" => Self::Trial,
+            _ => panic!("TONK_BUILD is neither `trial` nor `release`"),
+        }
+    }
 }
 
 /// The variable that asks a trial for the move, natively.
@@ -41,7 +58,8 @@ pub fn converts(value: Option<&OsStr>) -> bool {
     build() == Build::Release || value.is_some_and(|value| value == "1")
 }
 
-fn build() -> Build {
+/// What this code goes by: [`BUILD`], or what a test put in its place.
+pub fn build() -> Build {
     #[cfg(any(test, feature = "helpers"))]
     if let Some(build) = helpers::stand_in() {
         return build;
@@ -143,6 +161,14 @@ impl<L: Libraries> Libraries for Converting<L> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[dialog_common::test]
+    fn it_is_a_trial_unless_the_build_says_release() {
+        assert_eq!(Build::said(None), Build::Trial);
+        assert_eq!(Build::said(Some("")), Build::Trial);
+        assert_eq!(Build::said(Some("trial")), Build::Trial);
+        assert_eq!(Build::said(Some("release")), Build::Release);
+    }
 
     #[dialog_common::test]
     fn it_converts_in_a_release_and_in_a_trial_that_was_asked() {

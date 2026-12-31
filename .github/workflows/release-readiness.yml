@@ -111,8 +111,8 @@ jobs:
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - name: Build the candidate and its test archive
         run: |
-          nix build --accept-flake-config .#tonk-cloudflare-preview-artifacts .#tests-e2e --no-link
-          built=$(nix eval --raw .#tonk-cloudflare-preview-artifacts.outPath)
+          nix build --accept-flake-config .#tonk-cloudflare-release-artifacts .#tests-e2e --no-link
+          built=$(nix eval --raw .#tonk-cloudflare-release-artifacts.outPath)
           mkdir -p candidate-web
           cp -RL "$built"/. candidate-web/
           python3 .release-controller/scripts/release_evidence.py identity \
@@ -189,6 +189,7 @@ jobs:
           export TONK_RELEASE_CLI_SHA256="$(python3 .release-controller/scripts/release_artifacts.py "$TONK_BIN")"
           export TONK_RELEASE_WEB_SHA256="$(python3 .release-controller/scripts/release_artifacts.py "$TONK_UI_TEST_ARTIFACT" --tree)"
           export TONK_RELEASE_INVENTORY="$PWD/release-e2e/inventory.json"
+          export TONK_BUILD=release
           export TONK_RELEASE_PARTITION="count:$SHARD/3"
           nix develop --accept-flake-config .#ci --command test:release-e2e
       - name: Collect structured results even after a test failure

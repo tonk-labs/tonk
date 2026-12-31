@@ -70,7 +70,7 @@ jobs:
           name: tonk-test-cache
           authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
       - name: 'Build tonk'
-        run: nix build --accept-flake-config .#tonk-cli
+        run: nix build --accept-flake-config .#tonk-cli-release
       # Nix store outputs are read-only. Sign a writable copy and upload
       # exactly the bytes that passed notarization.
       - name: 'Stage tonk artifact'
@@ -121,7 +121,7 @@ jobs:
           name: tonk-test-cache
           authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
       - name: 'Build tonk-agent-peer'
-        run: nix build --accept-flake-config .#tonk-agent-peer
+        run: nix build --accept-flake-config .#tonk-agent-peer-release
       - name: 'Stage tonk-agent-peer artifact'
         run: |
           mkdir -p artifacts
