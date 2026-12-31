@@ -549,6 +549,7 @@ mod tests {
     use super::*;
     use crate::router::ViewBinding;
     use crate::router::command::tests::native::test_state;
+    use crate::router::library::SPACE;
     use crate::router::repository::{
         BranchConfiguration, RepositoryConfiguration, create_repository,
     };
@@ -1201,7 +1202,10 @@ mod tests {
     async fn it_draws_the_guides_examples_at_their_address() {
         let guide = |topic: &str| views(GUIDES.iter().find(|of| of.0 == topic).unwrap().1);
         let routes = guide("routes");
-        let host = Host::holding(routes[0]).await;
+        // What path a tab is at is a rule of the library.
+        let library = crate::router::library::document(SPACE).await.unwrap();
+        let host = Host::holding(&library).await;
+        host.write(routes[0]).await;
         host.write(routes[1]).await;
         let index = host.open("/notes").await.to_string();
         assert!(index.contains("First note"), "{index}");
