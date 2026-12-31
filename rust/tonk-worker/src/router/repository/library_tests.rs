@@ -364,7 +364,7 @@ async fn a_component_and_a_library_are_replaced_each_on_its_own() {
     let notebook = read_installed_seed_in(&tonk, &session, NOTEBOOK).await;
     let notebook = notebook.unwrap().unwrap();
     let next = "(concept :page/path :the router.dialog/path :as any)";
-    let updated = install_seed(&tonk, space.key(), &session, notebook, next.into()).await;
+    let updated = install_seed(&tonk, space.key(), &session, notebook, next).await;
     assert!(updated.unwrap());
     assert_eq!(space.read(titles).await, None);
     let shell = "(select (?page :page/path* '[]))";

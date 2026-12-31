@@ -1359,8 +1359,7 @@ impl SpaceWriter {
             let state = peer.state.read().await;
             let own = repository::repository_name_claims(space, name, None)?;
             let library = super::super::library::document(super::super::library::SPACE).await?;
-            repository::install_fresh_seed(&state, space.repo_key(), BRANCH, &library, &own)
-                .await?;
+            repository::install_fresh_seed(&state, space.repo_key(), BRANCH, library, &own).await?;
             drop(state);
             let request = Request::builder()
                 .method(Method::POST)
