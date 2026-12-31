@@ -4555,19 +4555,21 @@ pub(crate) mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[dialog_common::test]
     async fn a_trial_leaves_an_account_of_an_earlier_release() {
+        use dialog_query::{Output as _, Query, Term};
         use dialog_reactor::trial::{Build, helpers::as_of};
+        use tonk_schema::{ProfileName, prelude::DidExt as _};
 
         let _trial = as_of(Build::Trial);
         let (first, service, root, remote) = ready_account_state(None).await;
+        let profile = first.reactor.profile_repository();
+        let branch = profile.branch(&first.active_branch);
+        let account = branch.acquire(&first.operator).await.unwrap();
+        let name = ProfileName::new(first.profile.did().this(), "there".to_string());
+        let named = profile.branch(&first.active_branch).transaction();
+        let named = named.assert(name).commit().perform(&first.operator).await;
+        named.expect("the first device writes to the account");
         let (_, swept) = ensure_account_state_swept(&first).await;
         swept.expect("the first device publishes the account");
-        let account = first
-            .reactor
-            .profile_repository()
-            .branch(&first.active_branch)
-            .acquire(&first.operator)
-            .await
-            .unwrap();
         let upstream = open_upstream(&first, account.handle()).await;
         let head = upstream.fetch().perform(&first.operator).await.unwrap();
         let mut head = head.expect("the account has a head");
@@ -4597,7 +4599,16 @@ pub(crate) mod tests {
             .acquire(&second.operator)
             .await
             .unwrap();
-        let own = main.handle().revision();
+        let installed = async || {
+            let installed = dialog_reactor::installs::installed(main.handle(), &second.operator);
+            let installed = installed.await.expect("its installs");
+            let seeds = installed.iter().map(|one| one.seed.to_string());
+            seeds.collect::<Vec<_>>()
+        };
+        let library = installed().await;
+        assert!(!library.is_empty(), "this device has its own library");
+        // The first look links the account here, and the next changes nothing.
+        let mut linked = None;
         for _ in 0..2 {
             assert_eq!(
                 ensure_account_state(&second).await,
@@ -4605,7 +4616,17 @@ pub(crate) mod tests {
             );
             assert!(second.sync_queue.is_account_earlier());
             assert!(!second.sync_queue.is_account_held(), "no update helps");
-            assert_eq!(main.handle().revision(), own, "nothing was taken in");
+            let now = main.handle().revision();
+            assert_eq!(linked.get_or_insert_with(|| now.clone()), &now);
+            let every = Query::<ProfileName> {
+                this: Term::var("this"),
+                name: Term::var("name"),
+            };
+            let query = main.handle().query();
+            let names = query.select(every).perform(&second.operator);
+            let names = names.try_vec().await.unwrap();
+            assert!(names.iter().all(|name| name.name.0 != "there"), "{names:?}");
+            assert_eq!(installed().await, library, "nothing was withdrawn");
             assert!(!adopt_account_access(&second).await);
             for refused in [
                 push_account_main(&second).await.unwrap_err(),
