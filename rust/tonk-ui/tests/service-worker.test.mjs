@@ -506,6 +506,29 @@ describe("exact fetch routing", () => {
     assert.match(await shown("broken wasm"), /Tonk failed to start/);
   });
 
+  test("a trial says what it found at each load, also when the network is away", async () => {
+    const { self } = withGlobals({
+      fetchImpl: async () => new Response(new Uint8Array([0])),
+    });
+    const mod = await loadWith({
+      buildId: "published-build",
+      wasmHash: "dev",
+      assetPaths: ["/"],
+      activateSource:
+        'async () => { throw new Error("an earlier tonk wrote this, and this build is a trial"); }',
+      exports: ["workerHealth", "activateWorker"],
+    });
+    await assert.rejects(() => mod.activateWorker(), /this build is a trial/);
+    globalThis.fetch = async () => { throw new TypeError("the network is away"); };
+    for (let load = 0; load < 3; load += 1) {
+      mod.workerHealth.lastAttemptAt = 0; // past the holdoff
+      const visit = fetchEvent({ method: "GET", mode: "navigate", url: "https://tonk.test/" }, "top-level");
+      self.onfetch(visit.event);
+      assert.match(await (await visit.response()).text(), /This is a trial version of Tonk/);
+    }
+    assert.equal(mod.workerHealth.attempts, 1);
+  });
+
   test("delegates live edge routes instead of turning them into retained-cache 503s", async () => {
     const { self } = withGlobals({
       fetchImpl: async () => new Response(new Uint8Array([0])),
