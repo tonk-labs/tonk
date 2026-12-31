@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use migrate::{
-    Changed, Entry, Install, Library, MigrationError, Report, Standing, beside, changed,
+    Changed, Entry, Install, Library, MigrationError, Report, Standing, beside, changed, follows,
     is_earlier, is_unconverted, migrate, migrate_and_push, needed, standing,
 };
 pub use seed::{is_document, yielding};

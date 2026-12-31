@@ -4620,7 +4620,7 @@ mod earlier_release_tests {
         ended.expect("its stream ends, and it asks again");
         assert_eq!(open().await.revision(), before, "nothing was written");
 
-        crate::router::library::convert(&space);
+        crate::router::library::convert_space(&space);
         let moved = super::move_content(&tonk, &branch, &space).await.unwrap();
         assert!(moved);
         assert_ne!(branch.revision(), before, "the join goes on from the move");
@@ -4661,7 +4661,7 @@ mod earlier_release_tests {
         super::pull_upstream(&tonk, &main).await.unwrap();
         assert_eq!(open("main").await.revision(), before);
 
-        crate::router::library::convert(&space);
+        crate::router::library::convert_space(&space);
         super::pull_upstream(&tonk, &main).await.unwrap();
         assert_ne!(open("main").await.revision(), before);
     }

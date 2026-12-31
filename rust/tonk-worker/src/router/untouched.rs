@@ -226,7 +226,6 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
     let heads = stands(&state, &key).await;
     let stored = service.address.stored().await.unwrap();
     assert!(heads.iter().all(|(earlier, _)| *earlier), "{heads:?}");
-    let account = state.read().await.profile.did();
     for _ in 0..2 {
         drain_sync(&state).await;
         let tonk = state.read().await.clone();
@@ -243,10 +242,10 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
     // Asked for, all are moved, and the service has them.
     let tonk = state.read().await.clone();
     let space = sessions(&tonk, &key).await[0].handle().of().clone();
-    library::convert(&space);
+    library::convert_space(&space);
     let of_garden = sessions(&tonk, &garden).await[0].handle().of().clone();
-    library::convert(&of_garden);
-    library::convert(&account);
+    library::convert_space(&of_garden);
+    library::convert(sessions(&tonk, &key).await[2].handle());
     let asked = started_again(&state).await.expect("the worker starts");
     write(&asked, &key, "Tea").await.unwrap();
     sync_repository(&asked, &key).await.unwrap();
@@ -275,7 +274,7 @@ async fn it_updates_the_library_of_a_space_it_moved() {
     let tonk = state.read().await.clone();
     let session = &sessions(&tonk, &key).await[0];
     let main = session.handle();
-    library::convert(main.of());
+    library::convert(main);
 
     let earlier = stored_of(&service.address, &key).await;
     tonk.sync_queue.forget(&key);
@@ -376,7 +375,7 @@ async fn a_space_a_later_release_moved_on_its_server_takes_an_update() {
     let tonk = state.read().await.clone();
     let main = sessions(&tonk, &key).await.remove(0);
     super::account_state::tests::move_upstream(&tonk, main.handle()).await;
-    library::convert(main.handle().of());
+    library::convert(main.handle());
     let heads = stands(&state, &key).await;
     let stored = stored_of(&service.address, &key).await;
 
@@ -457,8 +456,8 @@ async fn the_agent_peer_leaves_a_space_and_a_profile_of_an_earlier_release() {
     // Asked for, the space is moved, and the service has it.
     let tonk = state.read().await.clone();
     let subject = sessions(&tonk, &key).await[0].handle().of().clone();
-    library::convert(&subject);
-    library::convert(&tonk.profile.did());
+    library::convert_space(&subject);
+    library::convert(sessions(&tonk, &key).await[2].handle());
     let mut asked = LocalPeer::open(root).await.expect("it opens");
     let written = asked.call("tonk_evaluate", &note("Rye")).await;
     written.expect("the peer writes");
@@ -525,4 +524,72 @@ async fn follow(state: &AppState, key: &str, from: &str, to: &str) {
     left.perform(&tonk.operator).await.expect("left");
     let followed = account.handle().set_upstream(at(to).await);
     followed.perform(&tonk.operator).await.expect("followed");
+}
+
+/// Each account of a profile is asked for by itself: the button pressed for
+/// one leaves the other, and lets no further one in.
+#[dialog_common::test]
+async fn the_button_is_of_one_account() {
+    use dialog_reactor::ReactorError;
+    use dialog_reactor::trial::{Asked, Build, helpers::as_of, takes};
+    use dialog_varsig::Principal as _;
+
+    let _trial = as_of(Build::Trial);
+    let (state, service, key, _) = founder().await;
+    lay_out_earlier(&state, &key, 2..3).await;
+    let tonk = state.read().await.clone();
+    let first = sessions(&tonk, &key).await.remove(2);
+    let head = first.handle().revision().unwrap();
+
+    let profile = tonk.reactor.profile_repository();
+    let session = profile.branch("second").acquire(&tonk.operator).await;
+    let session = session.unwrap();
+    let second = session.handle();
+    let reset = second.reset(head.clone()).perform(&tonk.operator).await;
+    reset.unwrap();
+    let other = dialog_credentials::Ed25519Signer::generate().await.unwrap();
+    let address = dialog_remote_ucan::UcanAddress::new("http://127.0.0.1:9");
+    let served = tonk_account::peer::connect(address.into(), other.did(), &tonk.operator).await;
+    let upstream = served.unwrap().branch("main").open();
+    let upstream = upstream.perform(&tonk.operator).await.unwrap();
+    let followed = second.set_upstream(upstream).perform(&tonk.operator).await;
+    followed.unwrap();
+    let stood = second.revision();
+
+    let held = async || {
+        let branch = profile.branch("second");
+        let synced = branch.may_sync(&tonk.operator).await;
+        assert!(
+            matches!(synced, Err(ReactorError::Held { .. })),
+            "{synced:?}"
+        );
+        let opened = branch.migrate_once(&tonk.operator).await;
+        assert!(
+            matches!(opened, Err(ReactorError::Held { .. })),
+            "{opened:?}"
+        );
+        let taken = takes(&library::Shipped, &Asked::of(second), &head);
+        assert!(matches!(taken, Err(ReactorError::Held { .. })), "{taken:?}");
+    };
+    held().await;
+
+    // The worker goes on from the press: with it ends what was asked for.
+    let (app, _) = crate::api_router_from_state(state.clone());
+    let repo = tonk.reactor.profile_key();
+    let branch = &tonk.active_branch;
+    let at = format!("/api/repository/{repo}/branch/{branch}/move/convert");
+    let request = axum::http::Request::post(at).body(axum::body::Body::empty());
+    let mut request = request.unwrap();
+    request.extensions_mut().insert(super::OwnPage);
+    let pressed = tower::ServiceExt::oneshot(app, request).await.unwrap();
+    let answered = pressed.status();
+    let said = axum::body::to_bytes(pressed.into_body(), usize::MAX).await;
+    let said = String::from_utf8_lossy(&said.unwrap()).into_owned();
+    assert!(answered.is_success(), "{answered}: {said}");
+    let left = first.handle().needs_migration(&tonk.operator).await;
+    assert!(!left.unwrap());
+
+    held().await;
+    assert_eq!(second.revision(), stood);
+    service.stop().await.unwrap();
 }

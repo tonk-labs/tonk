@@ -856,7 +856,7 @@ pub(crate) mod tests {
         assert!(answer.contains("EARLIER_RELEASE"), "{answer}");
         assert!(pending().await, "nothing was written");
 
-        crate::router::library::convert(&space);
+        crate::router::library::convert_space(&space);
         let (status, answer) = transact(&state, &at, load()).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
         assert!(!pending().await, "the space is moved");

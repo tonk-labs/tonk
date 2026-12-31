@@ -419,7 +419,7 @@ mod against_a_service {
                 assert_eq!(fixture.service.address.stored().await.unwrap(), stored);
             }
 
-            crate::router::library::convert(&space);
+            crate::router::library::convert_space(&space);
             let (status, body) = evaluate(&writer, fixture.note("after")).await;
             assert!(status.is_success(), "asked for: {status}: {body}");
             assert!(!stands(&state, &key).await[0].0);

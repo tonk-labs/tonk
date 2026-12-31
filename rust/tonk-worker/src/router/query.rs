@@ -501,7 +501,7 @@ pub(crate) async fn choose_move(
     let session = branch.acquire(&tonk.operator).await;
     let session = session.map_err(reactor_to_error)?;
     match choice {
-        Choice::Convert => super::library::convert(session.handle().of()),
+        Choice::Convert => super::library::convert(session.handle()),
         Choice::Send => session.state.send_paused(),
     }
     session.state.retry_migration();
@@ -1172,7 +1172,7 @@ mod tests {
         let state = crate::router::command::tests::native::test_state().await;
         let space = space_of_an_earlier_release(&state).await;
         let repo = space.to_string();
-        crate::router::library::convert(&space);
+        crate::router::library::convert_space(&space);
         crate::router::transact::tests::serve_out_of_reach(&state, &space).await;
         let target = QueryTarget::Space {
             repo: repo.clone(),
@@ -1242,7 +1242,7 @@ mod tests {
             .reactor
             .profile_repository()
             .branch(&tonk.active_branch);
-        crate::router::library::convert(&tonk.profile.did());
+        crate::router::library::convert_space(&tonk.profile.did());
         // Laid out the way the earlier release wrote, which is what gates
         // the migration.
         let handle = branch
@@ -1265,7 +1265,7 @@ mod tests {
         );
 
         // Asked for, as a trial build moves nothing by itself.
-        crate::router::library::convert(handle.of());
+        crate::router::library::convert(&handle);
         migrate_while_opening(&tonk, branch)
             .await
             .expect("the first read moves it");

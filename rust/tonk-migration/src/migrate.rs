@@ -201,8 +201,9 @@ async fn main_says_so<E: MigrateEnv + Reader>(branch: &Branch, env: &E) -> Resul
     says_so(&main, env).await
 }
 
-/// The space elsewhere that `branch` is synced with.
-fn follows(branch: &Branch) -> Option<String> {
+/// The space elsewhere that `branch` is synced with, as that of an account is.
+/// `None` where it is synced with none.
+pub fn follows(branch: &Branch) -> Option<String> {
     branch
         .upstreams()
         .iter()
