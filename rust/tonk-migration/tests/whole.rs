@@ -1976,6 +1976,144 @@ async fn it_opens_a_path_on_the_page_that_was_chosen_on_another_device() -> Resu
     Ok(())
 }
 
+/// What a person removed on 0.5 and had not sent stays removed, whichever
+/// device moves first, and also where both had moved before they met (#2747).
+/// What else is there stays, and what somebody wrote on 0.6 since.
+#[tokio::test]
+async fn it_brings_back_nothing_that_was_removed_on_another_device() -> Result<()> {
+    let text = |text: &str| Value::String(text.into());
+    let mut rows = field(STRAY, "xyz.late.plant/name");
+    // An address as 0.5 makes one: it is of what the concept says.
+    let gone = "concept:Bkcak5WacTxVS1MfDFjen23Je1EDrFvn2n3esTN11fVZ";
+    let pages = [
+        ("space:zoo", "id:zoo/old"),
+        ("space:drawn", "id:zoo/drawn"),
+        (gone, "id:zoo/gone"),
+    ];
+    for (page, name) in pages {
+        rows.extend([
+            ("db.meta/concept", page, entity(page)),
+            ("db.concept.with/name", page, entity(STRAY)),
+            ("db.name/referent", name, entity(page)),
+        ]);
+    }
+    rows.extend([
+        ("xyz.tonk.view/ui", "space:zoo", text("<p>{name}</p>")),
+        ("xyz.tonk.route/path", "id:route/kept", text("/kept")),
+        (
+            "xyz.tonk.route/concept",
+            "id:route/kept",
+            entity("space:zoo"),
+        ),
+    ]);
+    let removed = [
+        // All there is of a view.
+        ("xyz.tonk.view/ui", "space:drawn", text("<i>{name}</i>")),
+        ("db.meta/concept", gone, entity(gone)),
+        ("db.concept.with/name", gone, entity(STRAY)),
+        ("db.name/referent", "id:zoo/gone", entity(gone)),
+        (
+            "xyz.tonk.view/directory",
+            "space:zoo",
+            text("<b>{name}</b>"),
+        ),
+        ("xyz.tonk.route/path", "id:route/gone", text("/gone")),
+        (
+            "xyz.tonk.route/concept",
+            "id:route/gone",
+            entity("space:zoo"),
+        ),
+    ];
+    rows.extend(removed.clone());
+
+    let holds = async |garden: &Garden, device: &Branch| -> Result<[bool; 8]> {
+        let paths = garden.facts(device, "router.dialog/path").await?;
+        let rules = garden.facts(device, "dialog.rule/derives").await?;
+        let concepts = garden.facts(device, "dialog.concept/value").await?;
+        let any = |of: &BTreeSet<String>, is: &str| of.iter().any(|fact| fact.contains(is));
+        Ok([
+            any(&paths, "kept:"),
+            any(&rules, "zoo.old.view/ui"),
+            any(&concepts, "zoo/old:"),
+            any(&concepts, "zoo/drawn:"),
+            any(&paths, "gone:"),
+            any(&rules, "zoo.old.view/directory"),
+            any(&rules, "zoo.drawn.view/ui"),
+            any(&concepts, "zoo/gone:"),
+        ])
+    };
+    let garden = Garden::open().await?;
+    let whole = garden.device("whole").await?;
+    brings(&garden, &whole, &rows).await?;
+    garden.migrate(&whole, LIBRARY).await?.context("a report")?;
+    let paths = Selector::new().the("router.dialog/path".parse()?);
+    let paths = whole.claims().select(paths).to_owned();
+    let paths: Vec<Fact> = paths.perform(&garden.session).await?.try_collect().await?;
+    let mut paths = paths.into_iter();
+    let path = paths.find(|path| format!("{:?}", path.is).contains("gone:"));
+    let path = path.context("a path")?;
+
+    for (first, both) in [(true, false), (false, false), (true, true), (false, true)] {
+        let garden = Garden::open().await?;
+        let session = &garden.session;
+        let sent = garden.device("sent").await?;
+        brings(&garden, &sent, &rows).await?;
+        let unsent = garden.branch("unsent").await?;
+        garden.pull(&unsent, &sent).await?;
+        // Of the same person, whose other device sends it to this one alone.
+        let far = garden.branch("far").await?;
+        let mut transaction = far.transaction();
+        for (the, of, is) in &removed {
+            transaction = transaction.retract(Said(Fact {
+                the: the.parse()?,
+                of: of.parse()?,
+                is: is.clone(),
+            }));
+        }
+        let batch = transaction.commit().perform(session).await?;
+        batch.publish().perform(session).await?;
+        far.refresh(session).await?;
+        garden.pull(&unsent, &far).await?;
+
+        let (one, two) = match first {
+            true => (&sent, &unsent),
+            false => (&unsent, &sent),
+        };
+        garden.migrate(one, LIBRARY).await?.context("a report")?;
+        if first {
+            let held = holds(&garden, one).await?;
+            assert_eq!(
+                held, [true; 8],
+                "{first} {both}: the move makes all of them"
+            );
+        }
+        if both {
+            garden.migrate(two, LIBRARY).await?.context("a report")?;
+        }
+        garden.pull(two, one).await?;
+        garden.migrate(two, LIBRARY).await?;
+        garden.pull(one, two).await?;
+        garden.migrate(one, LIBRARY).await?;
+        garden.pull(two, one).await?;
+        for device in [one, two] {
+            let held = holds(&garden, device).await?;
+            let stays = [true, true, true, true, false, false, false, false];
+            assert_eq!(held, stays, "{first} {both} {}", device.name());
+            assert!(!needed(device, session).await?, "{first} {both}");
+        }
+
+        // Somebody has the page at that path again, and it stays.
+        let again = Said(path.clone());
+        let batch = one.transaction().assert(again).commit().perform(session);
+        batch.await?.publish().perform(session).await?;
+        one.refresh(session).await?;
+        assert!(!needed(one, session).await?);
+        garden.migrate(one, LIBRARY).await?;
+        assert!(holds(&garden, one).await?[4], "{first} {both}");
+    }
+    Ok(())
+}
+
 /// The page a space opens on names its concept as it is called now, once, and
 /// whenever another device says it again. A fact that names a concept which is
 /// kept says what it did (#2573).

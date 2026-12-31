@@ -21,8 +21,8 @@ use crate::names::{HOME, hashed};
 use crate::route;
 use crate::seed::{self, is_document};
 use crate::store::{
-    ReadError, deduces, defines, defining, deriving, facts, library_runs, names_the_one, naming,
-    opens, renamed, space, stated, states, valued,
+    ReadError, deduces, defines, defining, deriving, facts, library_paths, library_runs,
+    names_the_one, naming, opens, renamed, space, stated, states, valued,
 };
 use crate::text::{self, Latest, Place, aged, latest, place};
 use crate::{
@@ -316,6 +316,11 @@ pub async fn standing<E: MigrateEnv + Reader>(
             address.is_ok_and(|address| !kept.contains_key(&address))
         });
     }
+    let gone = Box::pin(gone(branch, &held, &marks, env));
+    let gone = gone.await.map_err(read)?;
+    if !gone.is_empty() {
+        return Ok(Standing::Late);
+    }
     // Another writer may have moved the branch meanwhile.
     if let Some(head) = head
         && branch.revision().is_some_and(|now| now.tree == head.tree)
@@ -442,6 +447,62 @@ fn outdated<'a>(
             && mark.said != now.said
     });
     others.collect()
+}
+
+/// The marks of what a run made of a route, a view's drawing or a concept that
+/// was removed since: on 0.5, by a person whose device had not sent it. A run
+/// takes away none of these, as it does a rule.
+///
+/// Of a route it is one that still opens its page, by what
+/// `branch` holds, which is read only where there may be any. What tonk's own
+/// library had is its own to say, and a person's change of one of its drawings
+/// stays: nothing would draw there until the next library.
+async fn gone<E: Reader>(
+    branch: &Branch,
+    held: &Space,
+    marks: &BTreeSet<Mark>,
+    env: &E,
+) -> Result<BTreeSet<Mark>, ReadError> {
+    let changed = |of: &Mark| {
+        let mut changed = marks.iter().filter(|mark| mark.says == Says::Changed);
+        changed.any(|mark| mark.of == of.of)
+    };
+    let converted = marks.iter().filter(|mark| mark.says == Says::Converted);
+    let (mut gone, mut routes) = (BTreeSet::new(), Vec::new());
+    for mark in converted {
+        let of = mark.of.as_str();
+        if held.unreadable.contains_key(of) {
+            continue;
+        }
+        match mark.part() {
+            Some(facet) => {
+                let view = held.views.get(of);
+                if !view.is_some_and(|view| view.facets.contains_key(facet)) && !changed(mark) {
+                    gone.insert(mark.clone());
+                }
+            }
+            None if of.starts_with("concept:") => {
+                if !held.concepts.contains_key(of) && !held.library.contains(of) {
+                    gone.insert(mark.clone());
+                }
+            }
+            None if of.starts_with("rule:") || held.concepts.contains_key(of) => {}
+            None if held.rules.contains_key(of) || held.attributes.contains_key(of) => {}
+            None if held.routes.contains_key(of) => {}
+            None => routes.push(mark),
+        }
+    }
+    if !routes.is_empty() {
+        let library = library_paths();
+        let paths = facts(branch, route::DOMAIN, env).await?.into_iter();
+        let paths = paths.filter(|fact| {
+            fact.the == relation(route::DOMAIN, route::PATH) && !library.contains(&fact.is)
+        });
+        let opens: BTreeSet<String> = paths.map(|fact| opened(&fact.of, &fact.is)).collect();
+        let routes = routes.into_iter().filter(|mark| opens.contains(&mark.said));
+        gone.extend(routes.cloned());
+    }
+    Ok(gone)
 }
 
 /// The mark of the text that an earlier run made of `of`.
@@ -1030,7 +1091,7 @@ async fn attempt<E: MigrateEnv + Reader>(
     }
     let own = outcomes.iter().filter(|outcome| !routed(held, &outcome.of));
     let own: Vec<&Outcome> = own.collect();
-    let said_by = (marks, &said);
+    let said_by = (held, marks, &said);
     let rest = superseded(
         branch,
         transaction,
@@ -1123,8 +1184,10 @@ fn routed(held: &Space, of: &Origin) -> bool {
 }
 
 /// `transaction` without what else `outcomes` became by the run of a device that
-/// had not seen what a person changed, and the marks of it, which go with it.
-/// The marks are those on `branch` and the ones that this run writes.
+/// had not seen what a person changed, and without what it made of what they
+/// removed ([`gone`]), and the marks of both, which go with it.
+/// The marks are those on `branch`, which holds `held`, and the ones that this
+/// run writes.
 ///
 /// A path leads to the page that was chosen last, and to no other. A view draws
 /// as it was changed last, and a concept is declared once.
@@ -1134,12 +1197,15 @@ async fn superseded<E: MigrateEnv + Reader>(
     analyzer: &Analyzer,
     libraries: &[Library<'_>],
     (outcomes, names): (&[&Outcome], &BTreeMap<String, String>),
-    (marks, said): (&BTreeSet<Mark>, &BTreeSet<Mark>),
+    (held, marks, said): (&Space, &BTreeSet<Mark>, &BTreeSet<Mark>),
     env: &E,
 ) -> Result<(Transaction<TransactionBatch>, BTreeSet<Mark>), MigrationError> {
     let known: BTreeSet<Mark> = marks.union(said).cloned().collect();
     let outdated = outcomes.iter().flat_map(|of| outdated(of, names, &known));
-    let outdated: Vec<&Mark> = outdated.collect();
+    let mut outdated: Vec<&Mark> = outdated.collect();
+    let gone = Box::pin(gone(branch, held, marks, env)).await;
+    let gone = gone.map_err(MigrationError::Read)?;
+    outdated.extend(&gone);
     // Another route may lead there still.
     let leads = outcomes.iter().filter_map(|of| {
         let converted = of.result.as_ref().ok()?;
