@@ -71,6 +71,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
       - uses: ./.github/actions/nothing-but-nix
+        with:
+          # The MCP worker and the view peer are built in the checkout.
+          root-safe-haven: 20480
       - uses: ./.github/actions/install-nix
         with:
           nix_path: nixpkgs=channel:nixos-unstable
