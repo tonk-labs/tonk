@@ -29,8 +29,10 @@ web-sys = { workspace = true, features = [
     "Clipboard",
     "CustomElementRegistry",
     "CustomEvent",
+    "CssStyleDeclaration",
     "CustomEventInit",
     "Document",
+    "DomRect",
     "DomTokenList",
     "DomStringMap",
     "Element",
@@ -51,6 +53,7 @@ web-sys = { workspace = true, features = [
     "RequestMode",
     "Response",
     "Selection",
+    "ShadowRoot",
     "Window",
 ] }
 
