@@ -14,7 +14,9 @@ use async_trait::async_trait;
 use dialog_common::{ConditionalSend, ConditionalSync};
 use dialog_corpus::{DialogCorpusError, Entity, Fact, Instruction, Relation, Selector, Value};
 use dialog_notation::Analyzer;
-use dialog_repository::{Branch, CommitError, Download, PushError, Revision, SyncError};
+use dialog_repository::{
+    Branch, CommitError, Download, PublishError, PushError, Revision, SyncError,
+};
 use futures_util::StreamExt as _;
 use tonk_account::customer::awaits_activation;
 use tonk_migration::{
@@ -225,6 +227,19 @@ pub(crate) type Moving<'a> =
 pub(crate) type Moving<'a> =
     Pin<Box<dyn Future<Output = Result<Option<Report>, ReactorError>> + 'a>>;
 
+/// Whether a move ended because the head it began from was moved, by another
+/// tab or a sync. One that is sent says so of its commit too.
+fn moved_meanwhile(error: &MigrationError) -> bool {
+    let (MigrationError::Commit(error) | MigrationError::Sync(SyncError::Commit(error))) = error
+    else {
+        return false;
+    };
+    matches!(
+        error,
+        CommitError::Publish(PublishError::VersionMismatch { .. })
+    )
+}
+
 async fn run<Env: MoveProvider>(
     branch: &Branch,
     libraries: &dyn Libraries,
@@ -254,9 +269,7 @@ async fn run<Env: MoveProvider>(
             Ok(report) => return Ok(report),
             // Another tab, or a sync, moved the head: what it published is
             // asked again.
-            Err(MigrationError::Commit(error))
-                if attempt < ATTEMPTS && error.to_string().contains("Version mismatch") =>
-            {
+            Err(error) if attempt < ATTEMPTS && moved_meanwhile(&error) => {
                 branch.refresh(env).await.map_err(failed)?;
             }
             Err(MigrationError::Commit(error)) => return Err(error.into()),
