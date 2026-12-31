@@ -16,6 +16,18 @@ test('every element method in the profile library compiles', () => {
   assert.deepEqual(broken, []);
 });
 
+// `:on<name>` waits for the event of that name. One that is no event of the
+// browser's own is sent by a script, or its control does nothing, silently.
+test('every event the pages wait for is one that something sends', () => {
+  const browser = ['change', 'click', 'input', 'keydown', 'submit'];
+  const waited = new Set([...`${views}\n${read('views.clj')}`.matchAll(/^[^;\n]*? ?:on([a-z-]+) [({]/gm)]
+    .map(([, name]) => name).filter((name) => !browser.includes(name)));
+  assert.ok(waited.has('authorize-device'), 'the events are found');
+  const scripts = methods.map(({ source }) => source).join('\n');
+  const unsent = [...waited].filter((name) => !scripts.includes(`Event('${name}'`));
+  assert.deepEqual(unsent, []);
+});
+
 // The element runtime refuses a method whose camelCased name an HTMLElement
 // already has, so a call to it reaches the DOM's own member instead: a
 // `remove` method left `self.remove(...)` detaching the element. Node has no
