@@ -1358,3 +1358,32 @@ async fn it_asks_main_of_the_branch_beside_it() -> Result<()> {
     save.commit().perform(env).await?;
     Ok(())
 }
+
+/// A branch that follows an account of its own beside a converted `main`, as
+/// the second account of a profile does, speaks for itself: other devices of
+/// the earlier release keep that account, and nobody asked to move it.
+#[tokio::test]
+async fn it_leaves_a_second_account_that_nobody_asked_to_move() -> Result<()> {
+    let garden = Garden::of(ACCOUNT).await?;
+    let env = &garden.session;
+    let main = garden.branch("main").await?;
+    let head = main.revision().context("a head")?;
+    let second = garden.branch("second").await?;
+    second.reset(head).perform(env).await?;
+    let second = garden.serve("second", "http://127.0.0.1:9").await?;
+    let head = second.revision();
+    assert!(second.needs_migration(env).await?);
+    let reactor = garden.reactor().await?;
+    let opened = reactor.repository("garden").branch("main");
+    opened.acquire(env).await?.state.move_alone();
+    opened.migrate_once(env).await?.context("a move")?;
+
+    let asks = garden.reactor().await?.with_libraries(Arc::new(Bundled));
+    let opened = || asks.repository("garden").branch("second");
+    let held = opened().migrate_once(env).await;
+    assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
+    let held = opened().may_sync(env).await;
+    assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
+    assert_eq!(garden.branch("second").await?.revision(), head);
+    Ok(())
+}

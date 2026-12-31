@@ -11,7 +11,7 @@ use dialog_notation::{
 };
 use dialog_repository::{
     Branch, CommitError, MigrateEnv, Migrated, Migration, Repository, StoredRule, Transaction,
-    TransactionBatch,
+    TransactionBatch, Upstream,
 };
 use futures_util::future::{try_join, try_join3, try_join5};
 use sha2_0_10::{Digest as _, Sha256};
@@ -158,7 +158,7 @@ pub async fn is_earlier<E: MigrateEnv + Reader>(
 /// Whether the space that `branch` is of is one that 0.5 made and nobody has
 /// converted, so that a person has to be asked. A branch beside `main`, such as
 /// `meta`, may hold nothing that says so, and where `main` is converted nobody
-/// is asked again.
+/// is asked again, unless the branch follows another space than `main` does.
 ///
 /// Whoever writes what says so into a space of 0.5 has it converted without a
 /// person asked, and in full: they could convert it themselves.
@@ -182,12 +182,33 @@ async fn either(
     Ok(one || other)
 }
 
+/// Whether `main` says it for the branch beside it. It does not for one that
+/// follows a space of its own: beside the `main` of a profile stands the
+/// branch of each further account, and another's conversion is none of theirs.
 async fn main_says_so<E: MigrateEnv + Reader>(branch: &Branch, env: &E) -> Result<bool, ReadError> {
     if branch.name() == MAIN {
         return Ok(false);
     }
     let main = Repository::from(branch.of().clone()).branch(MAIN).open();
-    says_so(&main.perform(env).await?, env).await
+    let main = main.perform(env).await?;
+    let own = follows(branch);
+    if own.is_some() && own != follows(&main) {
+        return Ok(false);
+    }
+    says_so(&main, env).await
+}
+
+/// The space elsewhere that `branch` is synced with.
+fn follows(branch: &Branch) -> Option<String> {
+    branch
+        .upstreams()
+        .iter()
+        .find_map(|upstream| match upstream {
+            Upstream::Local { .. } => None,
+            Upstream::Remote { remote, .. } => Some(remote.did().to_string()),
+            // Which it is of is not known, so it is the same as no other.
+            Upstream::Unreachable { target, .. } => Some(target.to_string()),
+        })
 }
 
 async fn says_so<E: MigrateEnv + Reader>(branch: &Branch, env: &E) -> Result<bool, ReadError> {
