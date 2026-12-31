@@ -3698,6 +3698,7 @@ pub mod tests {
                 .perform(&guard.operator)
                 .await
                 .expect("the branch is laid out the earlier way");
+            crate::router::library::convert(handle.of());
             assert!(
                 branch
                     .migration_pending(&guard.operator)
