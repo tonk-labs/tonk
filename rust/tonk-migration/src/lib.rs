@@ -28,6 +28,7 @@ mod view;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -244,6 +245,10 @@ pub struct Converted {
     /// The addresses of the rules that this text takes the place of. They
     /// are withdrawn in the commit that writes it.
     pub replaces: Vec<String>,
+    /// Which forms of the text each of those rules became, by their numbers.
+    /// A rule may become several, and each command that it reads may have one.
+    #[serde(skip)]
+    pub(crate) became: Vec<(String, Range<usize>)>,
     /// The view of tonk's library this is a person's change of, by its short
     /// name and its full one. Applied after the library's it takes that one's
     /// place.
