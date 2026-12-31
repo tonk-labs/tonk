@@ -20,10 +20,16 @@ pub struct Waits {
     /// Its buttons, each with the move it chooses, or with none for asking
     /// the worker again.
     pub choices: &'static [(&'static str, Option<Move>)],
+    /// Whether the person can sign out where it is said. An account that
+    /// waits keeps its settings shut, and with them the way out there.
+    pub signs_out: bool,
 }
 
 /// What the button says that sends the move of a paused space.
 pub const SEND: &str = "Update and send once";
+
+/// What the button says that leaves an account that waits.
+pub const SIGN_OUT: &str = "Sign out";
 
 /// The space has to be pulled before it is moved, and its server can't be
 /// reached. What is said of the data holds: the worker writes nothing before.
@@ -37,6 +43,7 @@ pub const NO_SERVER: Waits = Waits {
               update has to be finished first. It goes on by itself once you are connected, and \
               nothing you have not sent is lost.",
     choices: &[("Try again", None)],
+    signs_out: false,
 };
 
 /// The server doesn't let this device send the update: its access ended, or it
@@ -54,6 +61,7 @@ pub const NO_ACCESS: Waits = Waits {
               ask the space's owner for access. What you wrote and had not sent is kept on this \
               device, and is sent once you have access again.",
     choices: &[("Try again", None)],
+    signs_out: false,
 };
 
 /// The space can be read here while it waits, once all of it is on this device.
@@ -64,6 +72,7 @@ pub const FETCHING: Waits = Waits {
               that takes a while.",
     reading: "",
     choices: &[],
+    signs_out: false,
 };
 
 /// The person paused the space, and its update has to be sent.
@@ -76,6 +85,7 @@ pub const PAUSED: Waits = Waits {
               space has to send once, with everything you changed and have not sent yet. It \
               stays paused after that.",
     choices: &[(SEND, Some(Move::Send))],
+    signs_out: false,
 };
 
 /// [`NO_SERVER`] of an account, which holds the person's spaces and settings:
@@ -84,9 +94,12 @@ pub const ACCOUNT_NO_SERVER: Waits = Waits {
     icon: "plug",
     title: "Tonk has to connect once to finish an update",
     message: "Nothing is lost: your account and your spaces are on this device, with the changes \
-              you have not sent yet. It goes on by itself once you are connected.",
+              you have not sent yet. It goes on by itself once you are connected. You can also \
+              sign out and use Tonk without this account: what is here stays on this device, and \
+              is back when you sign in again.",
     reading: "",
     choices: NO_SERVER.choices,
+    signs_out: true,
 };
 
 /// [`NO_ACCESS`] of an account.
@@ -95,9 +108,11 @@ pub const ACCOUNT_NO_ACCESS: Waits = Waits {
     title: "Tonk has to connect once to finish an update",
     message: "Nothing is lost: your account and your spaces are on this device, with the changes \
               you have not sent yet. The server does not let this device read your account now. \
-              It goes on by itself once there is access.",
+              It goes on by itself once there is access. Sign out and in again to ask for access: \
+              what is here stays on this device, and is back then.",
     reading: "",
     choices: NO_ACCESS.choices,
+    signs_out: true,
 };
 
 /// This build is a trial, which moves only what a person asks it to.
@@ -109,6 +124,7 @@ pub const EARLIER_RELEASE: Waits = Waits {
               everyone it is shared with. Try it on a copy first.",
     reading: "",
     choices: &[("Convert this space", Some(Move::Convert))],
+    signs_out: false,
 };
 
 /// A later version of tonk moved what the space's server holds, so it can be
@@ -121,6 +137,7 @@ pub const OUTDATED: Waits = Waits {
               this device, with the changes you have not sent yet. Update the app to open it.",
     reading: "",
     choices: &[],
+    signs_out: false,
 };
 
 /// Whether this page may choose a move: tonk's own, or the profile's in its
@@ -169,9 +186,11 @@ mod tests {
     fn it_names_the_account_where_the_profile_waits() {
         for control in ["waits-for-connection", "waits-for-access"] {
             let (space, account) = (of(control).unwrap(), of_account(control).unwrap());
-            assert!(space.title.contains("This space"));
+            assert!(space.title.contains("his space"));
             assert!(!account.title.contains("space") && !account.message.contains("This space"));
             assert_eq!(account.choices.len(), space.choices.len());
+            assert!(account.signs_out && account.message.contains("ign out"));
+            assert!(!space.signs_out, "a space's page signs nobody out");
         }
         let held = of_account("earlier-release").unwrap();
         assert_eq!(held.title, EARLIER_RELEASE.title);

@@ -251,7 +251,14 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
     sync_repository(&asked, &key).await.unwrap();
     write(&asked, &garden, "Tea").await.unwrap();
     sync_repository(&asked, &garden).await.unwrap();
-    drain_sync(&asked).await;
+    // A drain gives way to one that is running, which can be another test's.
+    for _ in 0..600 {
+        drain_sync(&asked).await;
+        if !stands(&asked, &key).await[2].0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     assert_ne!(stored_of(&service.address, &garden).await, grown);
     let moved = stands(&asked, &key).await;
     // `meta` is moved by what writes it next.
@@ -588,14 +595,7 @@ async fn it_syncs_the_spaces_while_the_account_s_server_never_answers() {
     let (_, swept) = super::account_state::ensure_account_state_swept(&tonk).await;
     swept.expect("the account follows its server");
     lay_out_earlier(&state, &key, 2..3).await;
-    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}", silent.local_addr().unwrap());
-    tokio::spawn(async move {
-        let mut held = Vec::new();
-        while let Ok((asked, _)) = silent.accept().await {
-            held.push(asked);
-        }
-    });
+    let endpoint = never_answers().await;
     follow(&state, &key, &service.address.ucan_endpoint(), &endpoint).await;
     let state = started_again(&state).await.expect("the worker starts");
     let left = stands(&state, &key).await;
@@ -619,6 +619,68 @@ async fn it_syncs_the_spaces_while_the_account_s_server_never_answers() {
     }
     assert_eq!(stands(&state, &key).await[2], left[2]);
     service.stop().await.unwrap();
+}
+
+/// A page that opens while the one before it tries is told what that try met.
+/// It goes on trying itself, and each try takes its time, as the server never
+/// answers.
+#[dialog_common::test]
+async fn it_says_what_the_page_before_it_met() {
+    use super::query::{QueryTarget, move_when_reached};
+    use std::time::Duration;
+
+    let _release = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Release);
+    let endpoint = never_answers().await;
+    // One could be told by chance.
+    let mut devices = Vec::new();
+    for _ in 0..4 {
+        let (state, service, key, _) = founder().await;
+        let tonk = state.read().await.clone();
+        let (_, swept) = super::account_state::ensure_account_state_swept(&tonk).await;
+        swept.expect("the account follows its server");
+        lay_out_earlier(&state, &key, 2..3).await;
+        follow(&state, &key, &service.address.ucan_endpoint(), &endpoint).await;
+        devices.push(started_again(&state).await.expect("the worker starts"));
+        service.stop().await.unwrap();
+    }
+    let opens = async |state: &AppState| {
+        let branch = state.read().await.active_branch.clone();
+        let (page, frames) = tokio::sync::mpsc::unbounded_channel();
+        let state = state.clone();
+        tokio::spawn(async move {
+            move_when_reached(&state, &QueryTarget::Profile { branch }, &page).await
+        });
+        frames
+    };
+    let mut pages = Vec::new();
+    for state in &devices {
+        let before = opens(state).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        pages.push(opens(state).await);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        drop(before);
+    }
+    // One try is over by then, and a second one is not.
+    let limit = tokio::time::Instant::now() + Duration::from_secs(25);
+    for (at, mut frames) in pages.into_iter().enumerate() {
+        let said = tokio::time::timeout_at(limit, frames.recv()).await;
+        let said = said.unwrap_or_else(|_| panic!("page {at} is told nothing"));
+        let said: serde_json::Value = serde_json::from_slice(&said.unwrap()).unwrap();
+        assert_eq!(said["control"], "waits-for-connection");
+    }
+}
+
+/// A server that takes every connection and never answers.
+async fn never_answers() -> String {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", silent.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((asked, _)) = silent.accept().await {
+            held.push(asked);
+        }
+    });
+    endpoint
 }
 
 /// Have the account of `state` synced with the service at `to` and no longer

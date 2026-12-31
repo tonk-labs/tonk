@@ -379,7 +379,15 @@ impl<'a> BranchReference<'a> {
         for round in 1.. {
             let mut served = shared;
             if shared {
-                match self.pull(Download::QueriedRanges).perform(env).await {
+                let pulled = async {
+                    self.may_sync(env).await?;
+                    let mut pull = self.pull(Download::QueriedRanges);
+                    if moving::ask_upstream(branch, env).await? {
+                        pull = pull.assuming_upstream();
+                    }
+                    pull.perform(env).await
+                };
+                match pulled.await {
                     Ok(_) => state.miss_aside(None),
                     Err(error) if moving::serves_nothing_yet(&error) => served = false,
                     // Something else that has the branch open moved its head,

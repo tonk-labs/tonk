@@ -357,10 +357,13 @@ pub(super) async fn move_when_reached(
             if let Some(waits) = branch.waiting() {
                 tell(state, target, waits, &mut told, page).await;
             }
+            // Who fails and leaves gives the turn away with it. What it met is
+            // said before the next try, which can take long to say the same.
             tokio::select! {
-                trying = branch.trying() => break trying,
-                _ = refused => {}
+                biased;
                 _ = page.closed() => return Ok(()),
+                _ = refused => {}
+                trying = branch.trying() => break trying,
             }
         };
         let moved = {

@@ -714,6 +714,36 @@ async fn it_moves_alone_while_its_account_was_never_confirmed() -> Result<()> {
     Ok(())
 }
 
+/// A branch that no account speaks for was asked for, and then follows one: a
+/// person converts what is on the device, and signs in there after. The account
+/// is another's to ask about, and is not taken in.
+#[tokio::test]
+async fn it_asks_again_where_the_branch_follows_an_account_since() -> Result<()> {
+    let garden = Garden::of(ACCOUNT).await?;
+    let env = &garden.session;
+    let main = garden.branch("main").await?;
+    let head = main.revision().context("a head")?;
+    let alone = garden.branch("alone").await?;
+    alone.reset(head.clone()).perform(env).await?;
+    let asked = Arc::new(AskedFor(Asked::of(&alone)));
+    takes(&*asked, &Asked::of(&alone), &head)?;
+
+    let account = dialog_varsig::did!("key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK");
+    let alone = garden
+        .follow("alone", account, "http://127.0.0.1:9")
+        .await?;
+    let taken = takes(&*asked, &Asked::of(&alone), &head);
+    assert!(matches!(taken, Err(ReactorError::Held { .. })), "{taken:?}");
+    let reactor = garden.reactor().await?.with_libraries(asked);
+    let opened = reactor.repository("garden").branch("alone");
+    let held = opened.may_sync(env).await;
+    assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
+    let held = opened.migrate_once(env).await;
+    assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
+    assert_eq!(garden.branch("alone").await?.revision(), Some(head));
+    Ok(())
+}
+
 /// Something else that has the same branch open, as a sign-in has, moves its
 /// head after the reactor opened it. The pull before the move takes up the head
 /// that stands now, and the branch isn't kept waiting for a server that
@@ -783,6 +813,67 @@ async fn it_writes_nothing_while_its_server_is_out_of_reach() -> Result<()> {
 
     let branch = garden.branch("main").await?;
     assert!(!garden.facts(&branch, "xyz.pets.pet/name").await?.is_empty());
+    Ok(())
+}
+
+/// Another device put a head at the server that no release can use. One that
+/// synced with that server before sets it aside, as every pull does, and is
+/// not kept waiting for it.
+#[tokio::test]
+async fn it_moves_past_a_damaged_head_at_its_server() -> Result<()> {
+    let garden = Garden::open().await?;
+    let server = UcanServer::start(1 << 24).await?;
+    let other = garden.copy().await?;
+    let main = garden.serve("main", &server.endpoint).await?;
+    let synced = main.revision().context("a head")?.tree;
+    let upstream = main.upstreams().iter().next().cloned();
+    let upstream = upstream.context("an upstream")?.with_tree(synced);
+    let tracking = garden.space().await?.branch("main").tracking();
+    tracking.resolve().perform(&garden.session).await?;
+    let mut synced = tracking.content().unwrap_or_default();
+    synced.record(&upstream);
+    tracking.publish(synced).perform(&garden.session).await?;
+    other.serve("main", &server.endpoint).await?;
+    let reactor = other.reactor().await?;
+    let opened = reactor.repository("garden").branch("main");
+    opened.migrate_once(&other.session).await?;
+    let moved = other.branch("main").await?;
+    let mut head = moved.revision().context("a head")?;
+    head.signature[7] ^= 1;
+    let served = other.served_at(other.peer.did(), &server.endpoint).await?;
+    served.fetch().perform(&other.session).await?;
+    served.publish(head).perform(&other.session).await?;
+
+    let reactor = garden.reactor().await?;
+    let opened = reactor.repository("garden").branch("main");
+    let moved = opened.migrate_once(&garden.session).await;
+    assert!(moved?.is_some());
+    Ok(())
+}
+
+/// Its server takes the connection and never answers. That is said in the end,
+/// as where it is out of reach, and nothing is written.
+#[tokio::test(start_paused = true)]
+async fn it_says_that_its_server_does_not_answer() -> Result<()> {
+    let garden = Garden::open().await?;
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", silent.local_addr()?);
+    let _held = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((asked, _)) = silent.accept().await {
+            held.push(asked);
+        }
+    });
+    let before = garden.serve("main", &endpoint).await?.revision();
+    let reactor = garden.reactor().await?;
+    let opened = reactor.repository("garden").branch("main");
+    let refused = opened.migrate_once(&garden.session).await;
+    assert!(
+        matches!(&refused, Err(ReactorError::Waits { refused: false, reason })
+            if reason.contains("does not answer")),
+        "{refused:?}"
+    );
+    assert_eq!(garden.branch("main").await?.revision(), before);
     Ok(())
 }
 

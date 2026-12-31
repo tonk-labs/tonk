@@ -63,7 +63,7 @@ dialog-remote-ucan = { workspace = true, features = ["helpers"] }
 dialog-varsig = { workspace = true }
 ruzstd = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "net"] }
+tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 tonk-migration = { workspace = true, features = ["helpers"] }
 
 [lints.rust]

@@ -22,12 +22,12 @@
 //! `failed`, `waiting`) so an embedder can style it.
 
 use js_sys::{Function, Reflect};
-use tonk_host::waits::Waits;
+use tonk_host::waits::{self, Waits};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, HtmlElement, window};
 
-use tonk_host::consumer;
+use tonk_host::{bridge, consumer};
 use wasm_bindgen_futures::spawn_local;
 
 use super::{StateCell, Trigger, resolve_and_render, teardown};
@@ -55,6 +55,9 @@ pub(super) const DID_NOT_START: &str = "This page did not start.";
 
 /// Words for a space that a person had moved, and that could not be.
 const NOT_MOVED: &str = "This space could not be converted";
+
+/// Words for a person who chose to sign out and could not.
+const NOT_SIGNED_OUT: &str = "Signing out did not work.";
 
 /// Words for a `:tonk/load` claim that failed.
 pub(super) const DID_NOT_LOAD: &str = "This page could not be loaded.";
@@ -173,6 +176,22 @@ fn add_choices(
                     tonk_common::log!("tonk-site: the space was not moved: {error:?}");
                     if host.is_connected() {
                         failed(&host, &format!("{NOT_MOVED}: {}", error.message));
+                    }
+                }
+            });
+        });
+    }
+    // A site in a guest is of a page that may be anybody's.
+    if waits.signs_out && bridge::context_field("origin").is_none() {
+        let (host, shown) = (host.clone(), notice.clone());
+        add_button(notice, waits::SIGN_OUT, move || {
+            let (host, failed) = (host.clone(), failed.clone());
+            set_busy(&shown);
+            spawn_local(async move {
+                if let Err(error) = consumer::sign_out(&host).await {
+                    tonk_common::log!("tonk-site: signing out failed: {error:?}");
+                    if host.is_connected() {
+                        failed(&host, NOT_SIGNED_OUT);
                     }
                 }
             });

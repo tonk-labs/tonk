@@ -1277,6 +1277,60 @@ mod tests {
         fake.container.remove();
     }
 
+    /// The profile's page waits for its account with the settings shut, so it
+    /// offers to sign out itself, and says so where that fails.
+    #[dialog_common::test]
+    async fn it_offers_to_sign_out_where_the_account_waits() {
+        register();
+        let fake = FakeHost::install();
+        fake.refuse_claims.set(true);
+        let (profile, space) = (site("main@profile:tonk"), site("main@did:key:zWaits"));
+        for host in [&profile, &space] {
+            fake.container.append_child(host).expect("attach site");
+        }
+        flush().await;
+        let waits_for = |host: &HtmlElement, control: &str| {
+            let probe = host.query_selector(":scope > [data-site-heal]").unwrap();
+            let probe: JsValue = probe.expect("the site watches its stamp").into();
+            let said = Object::new();
+            Reflect::set(&said, &"control".into(), &control.into()).unwrap();
+            let notice: Function = Reflect::get(&probe, &"notice".into()).unwrap().into();
+            notice.call2(&probe, &said, &JsValue::NULL).unwrap();
+        };
+        let button = |host: &HtmlElement| -> Option<HtmlElement> {
+            let buttons = host.query_selector_all("[data-site-failure] > button");
+            let buttons = buttons.unwrap();
+            let mut buttons = (0..buttons.length()).map(|at| buttons.get(at).unwrap());
+            let found =
+                buttons.find(|button| button.text_content().as_deref() == Some(waits::SIGN_OUT));
+            found.map(|button| button.dyn_into().unwrap())
+        };
+        let asked: Rc<Cell<u32>> = Rc::default();
+        let count = asked.clone();
+        let left: Closure<dyn FnMut(CustomEvent)> = Closure::new(move |event: CustomEvent| {
+            event.prevent_default();
+            count.set(count.get() + 1);
+            let refused = Promise::reject(&js_sys::Error::new("not now"));
+            Reflect::set(&event.detail(), &"result".into(), &refused).unwrap();
+        });
+        let left = left.into_js_value();
+        fake.container
+            .add_event_listener_with_callback("tonk-sign-out", left.unchecked_ref())
+            .unwrap();
+        for control in ["waits-for-access", "waits-for-connection"] {
+            waits_for(&space, control);
+            assert!(button(&space).is_none(), "a space signs nobody out");
+            waits_for(&profile, control);
+            button(&profile).expect("a way out").click();
+            flush().await;
+            let said = profile.query_selector("[data-site-failure]").unwrap();
+            let said = said.expect("a notice").text_content().unwrap();
+            assert!(said.contains("Signing out did not work"), "{said}");
+        }
+        assert_eq!(asked.get(), 2);
+        fake.container.remove();
+    }
+
     /// A page that is loaded after all takes back that it could not be.
     #[dialog_common::test]
     async fn it_takes_back_that_a_page_could_not_be_loaded() {

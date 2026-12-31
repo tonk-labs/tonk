@@ -20,9 +20,12 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
+use tonk_host::events;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::{Document, Element, HtmlButtonElement, MessageEvent, ServiceWorkerRegistration};
+use wasm_bindgen_futures::{JsFuture, future_to_promise, spawn_local};
+use web_sys::{
+    CustomEvent, Document, Element, HtmlButtonElement, MessageEvent, ServiceWorkerRegistration,
+};
 
 const NOTICE_ID: &str = "tonk-update-notice";
 
@@ -197,6 +200,25 @@ pub fn install() {
     let moved = Closure::<dyn FnMut()>::new(draw);
     let _ = window.add_event_listener_with_callback("popstate", moved.as_ref().unchecked_ref());
     moved.forget();
+
+    // An account that waits to be moved is left where the page says so.
+    let left = Closure::<dyn FnMut(CustomEvent)>::new(leave);
+    let _ =
+        window.add_event_listener_with_callback(events::SIGN_OUT, left.as_ref().unchecked_ref());
+    left.forget();
+}
+
+/// Serve [`events::SIGN_OUT`]: leave the account, and load the page without it.
+fn leave(event: CustomEvent) {
+    event.stop_propagation();
+    event.prevent_default();
+    let left = future_to_promise(async {
+        let left = crate::api::sign_out().await;
+        left.map_err(|error| JsValue::from(js_sys::Error::new(&error.to_string())))?;
+        tonk_host::reload_page();
+        Ok(JsValue::UNDEFINED)
+    });
+    let _ = js_sys::Reflect::set(&event.detail(), &"result".into(), &left);
 }
 
 fn receive(data: JsValue) {
