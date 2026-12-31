@@ -5,10 +5,12 @@
 //! its own name. Facts stay under the full name, so nothing stored moves.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::str::FromStr;
 
 use base58::ToBase58 as _;
-use dialog_corpus::{Composite, Relation, Value as Stored};
+use dialog_corpus::{Composite, Value as Stored};
 use dialog_query::ConceptDescriptor;
+use dialog_query::The;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2_0_10::{Digest as _, Sha256};
@@ -163,6 +165,8 @@ pub(crate) struct Record {
     pub full: String,
     /// What it was called in 0.5, or its address where it had no name: `todo`.
     pub called: String,
+    /// The full name that an earlier run gave it, where it has that.
+    given: Option<String>,
     pub fields: BTreeMap<String, Field>,
     /// The fields the library's record of this name holds, where it is the
     /// library's.
@@ -220,6 +224,8 @@ pub(crate) struct Names {
     /// What is said of each definition that would have had the name of another
     /// and took one of its own, by its address, and the facet of a view.
     pub beside: BTreeMap<(String, Option<String>), Note>,
+    /// The names given to a definition that 0.6 would refuse, by its address.
+    passed: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// One of those that would have one name: whether it is a person's, whether no
@@ -228,7 +234,76 @@ pub(crate) struct Names {
 type Alike = (bool, bool, bool, (String, String));
 
 impl Names {
+    /// The names of what `space` holds. One that an earlier run gave counts, and
+    /// anybody can write that one did: where 0.6 would refuse what is made with
+    /// it, and not what is made without, it is passed over.
     pub fn of(space: &Space) -> Self {
+        let mut names = Self::with(space);
+        let mut space = space.clone();
+        let mut passed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        loop {
+            let refused = names.refused();
+            let given = refused.iter().filter_map(|(address, count)| {
+                let record = names.concepts.get(address);
+                let record = record.or(names.commands.get(address))?.as_ref().ok()?;
+                Some((address.clone(), record.given.clone()?, *count))
+            });
+            let given: Vec<_> = given.collect();
+            if given.is_empty() {
+                break;
+            }
+            let mut without = space.clone();
+            for (address, name, _) in &given {
+                without
+                    .given
+                    .entry(address.clone())
+                    .or_default()
+                    .remove(name);
+            }
+            let less = Self::with(&without).refused();
+            let mut dropped = false;
+            for (address, name, count) in given {
+                if less.get(&address).is_none_or(|less| *less < count) {
+                    space
+                        .given
+                        .entry(address.clone())
+                        .or_default()
+                        .remove(&name);
+                    passed.entry(address).or_default().insert(name);
+                    dropped = true;
+                }
+            }
+            if !dropped {
+                break;
+            }
+            names = Self::with(&space);
+        }
+        names.passed = passed;
+        names
+    }
+
+    /// How many names 0.6 would refuse of each concept or command and of its
+    /// views: one that is too long, say, or that something else has.
+    fn refused(&self) -> BTreeMap<String, usize> {
+        let mut refused: BTreeMap<String, usize> = BTreeMap::new();
+        let drawn: BTreeSet<&str> = self.views.values().map(|view| view.long.as_str()).collect();
+        for (address, record) in self.concepts.iter().chain(&self.commands) {
+            if let Ok(record) = record
+                && (The::from_str(&record.full).is_err() || drawn.contains(record.full.as_str()))
+            {
+                *refused.entry(address.clone()).or_default() += 1;
+            }
+        }
+        for ((address, _), view) in &self.views {
+            if The::from_str(&view.long).is_err() {
+                *refused.entry(address.clone()).or_default() += 1;
+            }
+        }
+        refused
+    }
+
+    /// The names of what `space` holds, with every name that it says was given.
+    fn with(space: &Space) -> Self {
         let mut names = Names {
             named: space.names.values().cloned().collect(),
             ..Names::default()
@@ -490,13 +565,16 @@ impl Names {
     }
 
     /// What the space says that an earlier run called the concept or command at
-    /// `address`, and that is no name.
+    /// `address`, and that 0.6 refuses.
     pub fn passed(&self, space: &Space, address: &str) -> Vec<Note> {
         let record = self.concepts.get(address).or(self.commands.get(address));
         let (Some(Ok(record)), Some(given)) = (record, space.given.get(address)) else {
             return Vec::new();
         };
-        let passed = given.iter().filter(|given| !is_name(given, &record.full));
+        let refused = self.passed.get(address);
+        let passed = given.iter().filter(|given| {
+            !is_name(given, &record.full) || refused.is_some_and(|of| of.contains(*given))
+        });
         let passed = passed.map(|given| Note::Passed {
             said: given.chars().take(80).collect(),
         });
@@ -967,6 +1045,7 @@ fn record(space: &Space, address: &str, concept: &Concept) -> Result<Record, Kep
         let kept = given.min_by_key(|given| !given.ends_with(&sum(called)))?;
         Some((kept.to_string(), called.clone()))
     });
+    let given = kept.as_ref().map(|(given, _)| given.clone());
     let (full, called) = kept.unwrap_or_else(|| {
         let (name, called) = candidates.swap_remove(0);
         (full(&name, &fields), called)
@@ -980,6 +1059,7 @@ fn record(space: &Space, address: &str, concept: &Concept) -> Result<Record, Kep
         short: tail(&full, 1),
         full,
         called,
+        given,
         fields,
         held: None,
     })
@@ -1002,26 +1082,33 @@ fn within(one: &str, other: &str) -> bool {
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
-/// Whether `given` is a relation that the notation reads, as the full name of a
-/// definition is that has the name `made` now.
+/// Whether `part` is lowercase words of letters and digits joined by one `-`,
+/// as the notation spells each part of a name that it declares.
+fn is_spelled(part: &str) -> bool {
+    let spelled = |letter: char| letter.is_ascii_lowercase() || letter.is_ascii_digit();
+    let mut words = part.split('-');
+    part.starts_with(|first: char| first.is_ascii_lowercase())
+        && words.all(|word| !word.is_empty() && word.chars().all(spelled))
+}
+
+/// Whether 0.6 takes `given` as the full name of a definition that has the name
+/// `made` now. That has a domain of two parts or more, each part spelled as the
+/// notation spells a name, but for those that `made` has too.
 fn is_name(given: &str, made: &str) -> bool {
-    let domain = |name: &str| name.split_once('/').map(|(domain, _)| domain.to_string());
-    let (Some(domain), Some(now)) = (domain(given), domain(made)) else {
+    let (Some((domain, _)), Some((now, _))) = (given.split_once('/'), made.split_once('/')) else {
         return false;
     };
-    let read = |part: &str| {
-        let spelled = |letter: char| letter.is_ascii_alphanumeric() || "-_".contains(letter);
-        part.starts_with(|first: char| first.is_ascii_alphabetic()) && part.chars().all(spelled)
-    };
-    let reads = within(&now, &domain) || domain.split('.').all(read);
-    reads && domain.contains('.') && given.parse::<Relation>().is_ok()
+    let own = domain.strip_prefix(now).unwrap_or(domain);
+    let own = own.trim_start_matches('.');
+    domain.contains('.')
+        && The::from_str(given).is_ok()
+        && (within(now, domain) || own.split('.').all(is_spelled))
 }
 
 /// Whether `given`, the full name that an earlier run gave a definition, is one
 /// that a run gives it for `name`: `made`, or that in a domain above or below,
 /// where its fields were others then. `called` is what tells it from another.
-/// Anybody can write one, so no other is taken, and none that is no relation or
-/// that the notation does not read.
+/// Anybody can write one, so no other is taken, and none that 0.6 refuses.
 fn is_of(given: &str, name: &str, made: &str, called: &str) -> bool {
     let (Some((domain, own)), Some((now, _))) = (given.split_once('/'), made.split_once('/'))
     else {

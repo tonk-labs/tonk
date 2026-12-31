@@ -1790,6 +1790,10 @@ async fn it_passes_over_a_name_that_no_run_gives() -> Result<()> {
         "xyz.my.late.a)b/pet-name",
         "xyz.my.late.1/pet-name",
         long.as_str(),
+        "xyz.my.late.Ab/pet-name",
+        "xyz.my.late.a_b/pet-name",
+        "xyz.my.late.a-/pet-name",
+        "xyz.my.late.a--b/pet-name",
         "app.other/pet-name",
         "xyz.my.late/other",
         "pet-name",
@@ -1824,6 +1828,67 @@ async fn it_passes_over_a_name_that_no_run_gives() -> Result<()> {
             assert_eq!(read, [row], "{case}");
             assert!(!needed(&a, &garden.session).await?, "{case}");
         }
+    }
+    Ok(())
+}
+
+/// So is one that leaves no room for the names of its views, and one that the
+/// view of another has. For a command it is as for a concept.
+#[tokio::test]
+async fn it_passes_over_a_name_that_its_views_cannot_have() -> Result<()> {
+    let text = |text: &str| Value::String(text.into());
+    let long = format!("xyz.my.late.{}/zoo", "a".repeat(44));
+    let cases = [
+        ("space:zoo", long.as_str()),
+        ("space:view", "xyz.my.late.zoo.view/my-view"),
+        ("space:one", "xyz.my.late.Ab/pet-name"),
+        ("space:one", "xyz.my.late.a--b/pet-name"),
+    ];
+    for (of, name) in cases {
+        let garden = Garden::open().await?;
+        let a = garden.device("a").await?;
+        let mut rows = planted();
+        rows.extend(defined("space:zoo", "id:zoo", STRAY));
+        rows.extend(defined("space:view", "id:my-view", STRAY));
+        rows.extend(defined("space:one", "id:petName", STRAY));
+        rows.push((
+            "dialog.concept/transient",
+            "space:one",
+            Value::Boolean(true),
+        ));
+        rows.push(("xyz.tonk.view/myView", "space:zoo", text("<b>{name}</b>")));
+        rows.push(("xyz.tonk.view/ui", "space:zoo", text("<i>{name}</i>")));
+        brings_from(&garden, "shared", &a, &rows).await?;
+        let forged = [("xyz.tonk.migration/became", of, text(name))];
+        brings_from(&garden, "peer", &a, &forged).await?;
+        let report = garden.migrate(&a, LIBRARY).await?.context("a report")?;
+        for of in [
+            Origin::Concept("space:zoo".into()),
+            Origin::Concept("space:view".into()),
+            Origin::Command("space:one".into()),
+            Origin::View("space:zoo".into(), "myView".into()),
+            Origin::View("space:zoo".into(), "ui".into()),
+        ] {
+            let entry = report.entries.iter().find(|entry| entry.of == of);
+            let became = &entry.context("an entry")?.became;
+            assert!(became.is_ok(), "{name}: {of:?} {became:?}");
+        }
+        let entries = report.entries.iter().filter(|entry| {
+            let mut notes = entry.became.iter().flatten();
+            notes.any(|note| matches!(note, Note::Passed { said } if said == name))
+        });
+        assert_eq!(entries.count(), 1, "{name}");
+        let read = "(select (plant:1 :zoo-view/my-view ?drawn))";
+        let read = garden.says(&a, read).await?;
+        assert!(
+            read.len() == 1 && read[0].contains("[:b "),
+            "{name}: {read:?}"
+        );
+        garden
+            .says(&a, r#"(assert (sent:1 :late/pet-name! {:name "Fern"}))"#)
+            .await?;
+        assert!(!needed(&a, &garden.session).await?, "{name}");
+        assert!(garden.migrate(&a, LIBRARY).await?.is_none(), "{name}");
     }
     Ok(())
 }

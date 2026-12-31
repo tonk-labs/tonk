@@ -294,9 +294,9 @@ pub enum Note {
         /// gave it to both, neither has it.
         has: bool,
     },
-    /// A name that the space says an earlier run gave it, and that no
-    /// definition can have. A device wrote it that is no converter, and it
-    /// counts for nothing.
+    /// A name that the space says an earlier run gave it, and that 0.6 refuses
+    /// for it or for one of its views. It counts for nothing: any device can
+    /// write one.
     Passed {
         /// What it says, as far as that is short.
         said: String,
@@ -376,7 +376,7 @@ impl fmt::Display for Note {
             }
             Note::Attribute { element, name } => write!(f, "{name} of {element}"),
             Note::Passed { said } => {
-                write!(f, "the name {said:?} given to it before, which is no name")
+                write!(f, "the name {said:?} given to it before, which 0.6 refuses")
             }
             Note::Earlier { rule, command } => {
                 write!(f, "an answer to {command} as it is now, by the rule {rule}")
