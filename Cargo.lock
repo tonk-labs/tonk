@@ -5197,6 +5197,7 @@ dependencies = [
  "dialog-corpus",
  "dialog-html",
  "dialog-notation",
+ "futures-util",
  "ipld-core",
  "js-sys",
  "serde",

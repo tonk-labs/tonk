@@ -31,6 +31,10 @@
 //!    method, and a wholesale swap alike through to instances already
 //!    on the page.
 //!
+//! While a page opens only the reads are made. The dictionaries are
+//! watched from [`WATCH_AFTER`] on and read once more then, so a change
+//! made in between shows late and is not missed.
+//!
 //! Each frame re-reads rather than merging the delta it was handed: a
 //! subscription is used as a change notification, and the truth comes
 //! from a fresh read. Method dictionaries are small, and it keeps this
@@ -44,6 +48,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
+use futures_util::future::join_all;
 use js_sys::Reflect;
 use wasm_bindgen::{JsCast, JsValue, prelude::Closure};
 use web_sys::{CustomEvent, Element, window};
@@ -57,6 +62,10 @@ use crate::element_source::{ElementDefinition, element_module};
 /// The runtime asset, embedded so the guest bundle carries it and no
 /// extra fetch stands between a rendered tag and its definition.
 const RUNTIME: &str = include_str!("../assets/element-runtime.js");
+
+/// How long after an element is registered its dictionaries are watched, in
+/// milliseconds: past the opening of the page that needed it.
+const WATCH_AFTER: i32 = 1500;
 
 /// Everything held open for one watched tag.
 struct Watch {
@@ -81,6 +90,11 @@ struct Watch {
     /// The last module source applied, so an unchanged frame does not
     /// re-run every instance's `connected`.
     applied: Option<String>,
+    /// Whether a read of the dictionaries is under way.
+    reading: bool,
+    /// Whether a frame came while it was, so that what it reads may be
+    /// from before the change the frame tells of.
+    stale: bool,
 }
 
 thread_local! {
@@ -192,6 +206,8 @@ async fn watch(source: &Element, tag: &str) {
         dictionaries: Vec::new(),
         entity: None,
         applied: None,
+        reading: false,
+        stale: false,
     }));
     WATCHED.with(|watched| {
         watched
@@ -207,21 +223,23 @@ async fn watch(source: &Element, tag: &str) {
     let Ok(body) = serde_wasm_bindgen::to_value(&name_query(tag)) else {
         return;
     };
-    match consumer::subscribe_claimed(&consumer, &body, Some(&"name".into())).await {
-        Ok(subscription) => watch.borrow_mut()._name = Some(subscription),
-        Err(error) => {
-            web_sys::console::warn_1(
-                &format!("<{tag}>: name subscription failed: {}", error.message).into(),
-            );
+    let subscribe = async {
+        match consumer::subscribe_claimed(&consumer, &body, Some(&"name".into())).await {
+            Ok(subscription) => watch.borrow_mut()._name = Some(subscription),
+            Err(error) => {
+                web_sys::console::warn_1(
+                    &format!("<{tag}>: name subscription failed: {}", error.message).into(),
+                );
+            }
         }
-    }
+    };
 
     // Resolve once now rather than waiting to be told. A host may or
     // may not open a subscription with a frame carrying current state;
     // depending on that would make first registration a race against a
     // detail of the transport. From here on the subscription carries
     // changes, which is all it is needed for.
-    refresh(tag, "name").await;
+    futures_util::join!(subscribe, refresh(tag, "name"));
 }
 
 /// Attach the `reset` / `update` / `error` methods the host calls on a
@@ -285,33 +303,73 @@ async fn refresh(tag: &str, stream: &str) {
         let Some(entity) = entity else {
             return;
         };
-        for (field, domain) in ELEMENT_DICTIONARIES {
-            let Some(body) = dictionary_query(&entity, field, domain) else {
-                continue;
-            };
-            match consumer::subscribe_claimed(&consumer, &body, Some(&(*field).into())).await {
-                Ok(subscription) => watch.borrow_mut().dictionaries.push(subscription),
-                Err(error) => {
-                    web_sys::console::warn_1(
-                        &format!("<{tag}>: {field} subscription failed: {}", error.message).into(),
-                    );
-                }
-            }
-        }
         // Same reason as the name hop: read now rather than waiting for
         // the subscriptions to volunteer. One re-read covers every
         // dictionary, since the module is rendered from all of them.
         Box::pin(refresh(tag, "method")).await;
+        // The streams tell only of later changes, and what they open with is
+        // the same again. Opened while the page is, they'd hold up its
+        // views, which the same worker draws.
+        crate::element::sleep(WATCH_AFTER).await;
+        let current = || watch.borrow().entity.as_ref() == Some(&entity);
+        if !current() {
+            return;
+        }
+        let subscribe = ELEMENT_DICTIONARIES.iter().map(async |(field, domain)| {
+            let body = dictionary_query(&entity, field, domain)?;
+            match consumer::subscribe_claimed(&consumer, &body, Some(&(*field).into())).await {
+                Ok(subscription) => Some(subscription),
+                Err(error) => {
+                    web_sys::console::warn_1(
+                        &format!("<{tag}>: {field} subscription failed: {}", error.message).into(),
+                    );
+                    None
+                }
+            }
+        });
+        let opened = join_all(subscribe).await;
+        // The name may have moved on while they were opened: these are then
+        // another entity's, and end here.
+        if !current() {
+            return;
+        }
+        watch.borrow_mut().dictionaries = opened.into_iter().flatten().collect();
+        // What changed before they were open, whether or not a stream opens
+        // with a frame.
+        Box::pin(refresh(tag, "method")).await;
         return;
     }
 
+    // Each of an element's streams opens with a frame, and all of them say
+    // the same: read again. One read after the last of them answers for all.
+    if watch.borrow().reading {
+        watch.borrow_mut().stale = true;
+        return;
+    }
+    watch.borrow_mut().reading = true;
+    loop {
+        watch.borrow_mut().stale = false;
+        apply(tag, &watch, &consumer).await;
+        if !watch.borrow().stale {
+            break;
+        }
+    }
+    watch.borrow_mut().reading = false;
+}
+
+/// Read what `tag` is defined as now, and register it where that is new.
+async fn apply(tag: &str, watch: &RefCell<Watch>, consumer: &Element) {
     let Some(entity) = watch.borrow().entity.clone() else {
         return;
     };
     // Any stream re-reads every dictionary: the module is rendered
     // from all of them together, and `applied` below is what keeps the
     // extra reads from costing a re-registration.
-    let definition = definition_of(&consumer, &entity).await;
+    let definition = definition_of(consumer, &entity).await;
+    // The tag may have come to name another while this was read.
+    if watch.borrow().entity.as_ref() != Some(&entity) {
+        return;
+    }
     if definition.methods.is_empty() {
         return;
     }
@@ -357,11 +415,11 @@ fn dictionary_query(entity: &str, field: &str, domain: &str) -> Option<JsValue> 
 /// common case for all but `method` and is not an error.
 async fn definition_of(consumer: &Element, entity: &str) -> ElementDefinition {
     let mut out = ElementDefinition::default();
-    for (field, domain) in ELEMENT_DICTIONARIES {
-        let Some(body) = dictionary_query(entity, field, domain) else {
-            continue;
-        };
-        let entries = dictionary_of(consumer, &body, field).await;
+    let read = ELEMENT_DICTIONARIES.iter().map(async |(field, domain)| {
+        let body = dictionary_query(entity, field, domain)?;
+        Some((field, dictionary_of(consumer, &body, field).await))
+    });
+    for (field, entries) in join_all(read).await.into_iter().flatten() {
         match *field {
             "method" => out.methods = entries,
             "attribute" => out.attributes = entries,
@@ -450,6 +508,8 @@ mod tests {
 
     thread_local! {
         static BRANCH: RefCell<Branch> = RefCell::new(Branch::default());
+        /// What the fake host was asked: the reads, then the subscriptions.
+        static ASKED: RefCell<[Vec<String>; 2]> = const { RefCell::new([Vec::new(), Vec::new()]) };
         static HOST_INSTALLED: RefCell<bool> = const { RefCell::new(false) };
     }
 
@@ -549,6 +609,7 @@ mod tests {
                 return;
             }
             let rows = answer(&body);
+            ASKED.with(|asked| asked.borrow_mut()[0].push(body));
             let promise = js_sys::Promise::resolve(&rows);
             let _ = Reflect::set(&detail, &"result".into(), &promise);
             event.prevent_default();
@@ -572,6 +633,7 @@ mod tests {
             if !ours(&body) {
                 return;
             }
+            ASKED.with(|asked| asked.borrow_mut()[1].push(body));
             // A subscription handle with a no-op cancel is all the
             // consumer contract requires; frames are pushed by `notify`.
             let subscription = js_sys::Object::new();
@@ -771,6 +833,40 @@ mod tests {
             host.text_content().as_deref(),
             Some("arrived"),
             "the element already on the page should upgrade in place",
+        );
+    }
+
+    /// How often `entity` was read, and how often subscribed to.
+    fn asked_of(entity: &str) -> [usize; 2] {
+        ASKED.with(|asked| {
+            let asked = asked.borrow();
+            [0, 1].map(|kind| asked[kind].iter().filter(|b| b.contains(entity)).count())
+        })
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    async fn it_reads_an_element_once_before_it_watches_it() {
+        define(
+            "probe-once",
+            "did:key:zOnce",
+            &[("connected", "(self) => { self.textContent = 'v1'; }")],
+        );
+        let host = render("probe-once").await;
+        settle_until(|| host.text_content().as_deref() == Some("v1")).await;
+        assert_eq!(asked_of("did:key:zOnce"), [ELEMENT_DICTIONARIES.len(), 0]);
+
+        // Nothing tells of this one: no stream is open yet.
+        define(
+            "probe-once",
+            "did:key:zOnce",
+            &[("connected", "(self) => { self.textContent = 'v2'; }")],
+        );
+        crate::element::sleep(WATCH_AFTER).await;
+        settle_until(|| host.text_content().as_deref() == Some("v2")).await;
+        assert_eq!(host.text_content().as_deref(), Some("v2"));
+        assert_eq!(
+            asked_of("did:key:zOnce"),
+            [2 * ELEMENT_DICTIONARIES.len(), ELEMENT_DICTIONARIES.len()],
         );
     }
 
