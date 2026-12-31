@@ -1430,24 +1430,28 @@ impl Libraries for AskedMeanwhile {
     }
 }
 
-/// Who asks for the move while a try that began before is still ending has it
-/// made, and isn't told what that try met.
+/// Who asks for the move while a try that was refused is still ending has it
+/// made, and isn't told what that try met. Which of the two gets there first is
+/// not settled here, and the one that does is refused.
 #[tokio::test]
 async fn it_moves_for_who_asks_while_a_refused_try_ends() -> Result<()> {
     let garden = Garden::open().await?;
     let reactor = garden.reactor_with(Arc::new(AskedMeanwhile::default()));
     let reactor = reactor.await?;
     let opened = || reactor.repository("garden").branch("main");
-    let (before, asked) = (opened(), opened());
-    let (refused, moved) = tokio::join!(
-        before.migrate_once(&garden.session),
-        asked.migrate_once(&garden.session)
+    let (one, other) = (opened(), opened());
+    let tries = tokio::join!(
+        one.migrate_once(&garden.session),
+        other.migrate_once(&garden.session)
     );
     assert!(
-        matches!(refused, Err(ReactorError::Held { .. })),
-        "{refused:?}"
+        matches!(
+            tries,
+            (Err(ReactorError::Held { .. }), Ok(Some(_)))
+                | (Ok(Some(_)), Err(ReactorError::Held { .. }))
+        ),
+        "{tries:?}"
     );
-    assert!(moved?.is_some());
     assert!(!opened().migration_pending(&garden.session).await?);
     Ok(())
 }
