@@ -3640,7 +3640,11 @@ pub(super) async fn enable_sync_inner(
     // round trips, and a guard held across them keeps a queued writer, and
     // every request behind it, waiting on the service.
     let tonk = state.read().await.clone();
-    enable_sync_for_repository(&tonk, key, remote, true).await
+    enable_sync_for_repository(&tonk, key, remote, true).await?;
+    // All it holds is on this device alone until it is sent, and no commit
+    // follows that would have it sent.
+    tonk.sync_queue.mark_dirty(key, super::sync::now_millis());
+    Ok(())
 }
 
 /// [`enable_sync_inner`] for a space just created: creating it
@@ -3929,7 +3933,7 @@ async fn seed_and_initialize(
     }
 
     if !branches.is_empty() {
-        let scaffold = shipped(library::SPACE).await?;
+        let scaffold = shipped(library::SPACE).await?.edition;
 
         // The name rides the record commit, not the install commit: an
         // upgrade reverts the install commit, and the name is the space's
@@ -3938,7 +3942,7 @@ async fn seed_and_initialize(
         let name = repository_name_claims(subject, display_name, description)?;
         let tonk = state.read().await;
         for branch_name in branches {
-            install_fresh_seed(&tonk, key, branch_name, &scaffold.text, &name)
+            install_fresh_seed(&tonk, key, branch_name, scaffold.clone(), &name)
                 .await
                 .map_err(|e| RepositoryError::Internal(format!("seed '{branch_name}': {e}")))?;
             log!(
@@ -3967,7 +3971,7 @@ async fn seed_and_initialize(
 /// A library to install, whole, and what says whether it may.
 #[derive(Clone)]
 pub(super) struct Offer {
-    text: String,
+    edition: library::Edition,
     /// When it was made (see [`tonk_library::MADE`]).
     made: Option<u64>,
     /// A person asked for this one, whatever stands.
@@ -3975,10 +3979,10 @@ pub(super) struct Offer {
 }
 
 impl Offer {
-    /// `text`, of which nothing says when it was made.
-    pub(super) fn of(text: impl Into<String>) -> Self {
+    /// `library`, of which nothing says when it was made.
+    pub(super) fn of(library: impl Into<library::Edition>) -> Self {
         Self {
-            text: text.into(),
+            edition: library.into(),
             made: None,
             asked: false,
         }
@@ -3996,12 +4000,18 @@ impl Offer {
     }
 }
 
+impl<T: Into<library::Edition>> From<T> for Offer {
+    fn from(library: T) -> Self {
+        Self::of(library)
+    }
+}
+
 /// The library at `source`, as this worker ships it.
 async fn shipped(source: &str) -> Result<Offer, RepositoryError> {
-    let text = library::document(source)
+    let library = library::edition(source)
         .await
         .map_err(|error| RepositoryError::Internal(error.to_string()))?;
-    Ok(Offer::of(text).made(installs::made(source)))
+    Ok(Offer::of(library).made(installs::made(source)))
 }
 
 /// Result of reconciling the system-owned profile library.
@@ -4023,21 +4033,21 @@ pub(crate) enum ProfileLibraryOutcome {
 #[derive(Clone)]
 struct PreparedProfileLibrary {
     target: String,
-    library: std::sync::Arc<Offer>,
+    library: Offer,
     says: std::sync::Arc<tokio::sync::OnceCell<Says>>,
 }
 
 impl PreparedProfileLibrary {
     fn new(library: Offer) -> Self {
         Self {
-            target: library::version(&library.text),
-            library: library.into(),
+            target: library.edition.version.clone(),
+            library,
             says: Default::default(),
         }
     }
 
     async fn says(&self, tonk: &TonkState) -> Result<&Says, RepositoryError> {
-        let read = || says(tonk, &self.library.text);
+        let read = || edition_says(tonk, library::PROFILE, &self.library.edition);
         self.says.get_or_try_init(read).await
     }
 }
@@ -4310,14 +4320,15 @@ async fn admitted(
     installed: &[dialog_corpus::Entity],
     space: Option<&str>,
 ) -> Result<(bool, Option<u64>), RepositoryError> {
-    let seed = library::version(&library.text);
-    let offered = (seed.as_str(), library.made);
+    let offered = (library.edition.version.as_str(), library.made);
     let place = installs::place(session.handle(), source, offered, installed, &tonk.operator);
     let (place, made) = place.await.map_err(RepositoryError::Internal)?;
+    let later = !library.asked && place == installs::Place::Later;
+    tonk.seed_upgrades.note_later(space, source, later);
     if library.asked {
         return Ok((true, made));
     }
-    if place == installs::Place::Later {
+    if later {
         log!("a newer tonk brought the library of {space:?} at {source}: it stays");
         super::navigate::notify_later_library(space);
     }
@@ -4342,22 +4353,34 @@ async fn later_library(tonk: &TonkState, key: &str) -> Result<bool, String> {
         .await
         .map_err(|error| error.to_string())?;
     let later = installs::later(session.handle(), made, &tonk.operator).await?;
-    if later.is_empty() {
-        return Ok(false);
-    }
-    for installed in installed_seeds(tonk, &session).await? {
-        if !later.contains(&installed.seed) || !installs::is_shipped(&installed.source) {
-            continue;
+    let mut found = std::collections::BTreeSet::new();
+    if !later.is_empty() {
+        for installed in installed_seeds(tonk, &session).await? {
+            if !later.contains(&installed.seed) || !installs::is_shipped(&installed.source) {
+                continue;
+            }
+            // The later build can have brought the same library.
+            let ours = library::edition(&installed.source).await;
+            let ours = ours.map_err(|error| error.to_string())?;
+            if ours.version != installed.seed.to_string() {
+                found.insert(installed.source);
+            }
         }
-        // The later build can have brought the same library.
-        let ours = shipped(&installed.source).await;
-        let ours = ours.map_err(|error| error.to_string())?;
-        if library::version(&ours.text) != installed.seed.to_string() {
-            super::navigate::notify_later_library(Some(&key));
-            return Ok(true);
-        }
     }
-    Ok(false)
+    tonk.seed_upgrades.set_later(&key, &found);
+    if !found.is_empty() {
+        super::navigate::notify_later_library(Some(&key));
+    }
+    Ok(!found.is_empty())
+}
+
+/// Say again to the pages what a newer tonk gave its library, for one that
+/// opened after that was found.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn tell_later_libraries(tonk: &TonkState) {
+    for space in tonk.seed_upgrades.later() {
+        super::navigate::notify_later_library(space.as_deref());
+    }
 }
 
 /// Check whether a newer seed is waiting for the space the command names.
@@ -4529,7 +4552,7 @@ async fn run_seed_check(tonk: &TonkState, subject: &Did) -> Result<Option<FoundS
         .await
         .map_err(|e| format!("could not fetch {}: {e}", current.source))?;
 
-    let seed = library::version(&library.text);
+    let seed = library.edition.version.clone();
     if seed == current.seed.to_string() {
         return Ok(None);
     }
@@ -4797,7 +4820,7 @@ pub(super) async fn install_component(
     match current {
         Some(current) => install_seed(tonk, key, &session, current, library).await,
         None => {
-            install_fresh_from(tonk, key, branch, source, &library, &[]).await?;
+            install_fresh_from(tonk, key, branch, source, library, &[]).await?;
             Ok(true)
         }
     }
@@ -4899,9 +4922,10 @@ pub(super) async fn install_seed(
     key: &str,
     session: &crate::reactor::BranchSession,
     current: InstalledSeed,
-    library: Offer,
+    library: impl Into<Offer>,
 ) -> Result<bool, RepositoryError> {
-    let shipped = library::version(&library.text);
+    let library = library.into();
+    let shipped = library.edition.version.clone();
     let in_lineage = lineage(&current.source).to_owned();
     let source = current.source;
     // Every install the space runs, unless the shipped one is all there is.
@@ -4927,7 +4951,7 @@ pub(super) async fn install_seed(
     // The move takes it back, so it goes first.
     let content = tonk.reactor.repository(key).branch(CONTENT_BRANCH);
     super::query::convert_late_on(tonk, content).await;
-    let install = install_claims_for(tonk, &source, &library.text).await?;
+    let install = install_claims_for(tonk, &source, &library.edition).await?;
     let subject = space_entity(key)?;
 
     // The writer lock the evaluate path takes, so another committer lines up
@@ -4984,11 +5008,11 @@ pub(super) async fn install_fresh_seed(
     tonk: &TonkState,
     key: &str,
     branch: &str,
-    library: &str,
+    library: impl Into<library::Edition>,
     own: &[super::claim::RawClaim],
 ) -> Result<(), RepositoryError> {
     let library = Offer::of(library).made(installs::made(library::SPACE));
-    install_fresh_from(tonk, key, branch, library::SPACE, &library, own).await
+    install_fresh_from(tonk, key, branch, library::SPACE, library, own).await
 }
 
 /// Start `branch` of `key` with the standard library and nothing else: a
@@ -5001,7 +5025,7 @@ pub(super) async fn seed_empty_branch(
     branch: &str,
 ) -> Result<(), RepositoryError> {
     let library = shipped(library::SPACE).await?;
-    install_fresh_seed(tonk, key, branch, &library.text, &[]).await
+    install_fresh_seed(tonk, key, branch, library.edition, &[]).await
 }
 
 /// [`install_fresh_seed`] for a library fetched from `source`, recorded as
@@ -5012,11 +5036,11 @@ pub(super) async fn install_fresh_from(
     key: &str,
     branch: &str,
     source: &str,
-    library: &Offer,
+    library: Offer,
     own: &[super::claim::RawClaim],
 ) -> Result<(), RepositoryError> {
-    let install = install_claims_for(tonk, source, &library.text).await?;
-    let seed = library::version(&library.text);
+    let install = install_claims_for(tonk, source, &library.edition).await?;
+    let seed = library.edition.version.clone();
     let reference = tonk.reactor.repository(key).branch(branch);
     // The install commits through the session's handle, not the reactor's
     // commit, so the once-per-process move of a branch an earlier release
@@ -5278,7 +5302,7 @@ async fn declared_by(tonk: &TonkState, seed: &InstalledSeed) -> Vec<super::claim
             return Vec::new();
         }
     };
-    match install_claims_for(tonk, &seed.source, &library.text).await {
+    match install_claims_for(tonk, &seed.source, &library.edition).await {
         Ok(claims) => claims.facts.into_iter().map(claimed).collect(),
         Err(error) => {
             log!(
@@ -6752,10 +6776,10 @@ async fn says_over(
 /// A branch that holds the library every space starts from, as this worker
 /// ships it, and nothing else. It is written once for each version.
 async fn space_library(tonk: &TonkState) -> Result<dialog_repository::Branch, RepositoryError> {
-    let library = shipped(library::SPACE).await?.text;
+    let library = shipped(library::SPACE).await?.edition;
     let name = format!(
         "tonk-library-{}",
-        library::version(&library).trim_start_matches("seed:")
+        library.version.trim_start_matches("seed:")
     );
     let branch = scratch(tonk, &name).await?;
     if branch.revision().is_some() {
@@ -6779,17 +6803,17 @@ async fn space_library(tonk: &TonkState) -> Result<dialog_repository::Branch, Re
 /// runs: it is the same for every space, and reading it is most of the time it
 /// takes to make one. Whoever asks while it is being read waits for that
 /// reading.
-async fn space_says(tonk: &TonkState, library: &str) -> Result<Says, RepositoryError> {
+async fn space_says(tonk: &TonkState, library: &library::Edition) -> Result<Says, RepositoryError> {
     static READ: tokio::sync::Mutex<Option<(String, Says)>> = tokio::sync::Mutex::const_new(None);
-    let version = library::version(library);
+    let version = &library.version;
     let mut kept = READ.lock().await;
     if let Some((of, says)) = &*kept
-        && *of == version
+        && of == version
     {
         return Ok(says.clone());
     }
-    let says = says(tonk, library).await?;
-    *kept = Some((version, says.clone()));
+    let says = edition_says(tonk, library::SPACE, library).await?;
+    *kept = Some((version.clone(), says.clone()));
     Ok(says)
 }
 
@@ -6799,7 +6823,7 @@ impl dialog_capability::Provider<tonk_schema::command::PrepareSpace> for crate::
     async fn execute(&self, _command: tonk_schema::command::PrepareSpace) -> Outcome {
         let failed =
             |error: RepositoryError| Failure::new(format!("couldn't read the library: {error}"));
-        let library = shipped(library::SPACE).await.map_err(failed)?.text;
+        let library = shipped(library::SPACE).await.map_err(failed)?.edition;
         let tonk = self.state().read().await;
         space_says(&tonk, &library).await.map_err(failed)?;
         Done::nothing()
@@ -6812,15 +6836,40 @@ impl dialog_capability::Provider<tonk_schema::command::PrepareSpace> for crate::
 async fn install_claims_for(
     tonk: &TonkState,
     source: &str,
-    library: &str,
+    library: &library::Edition,
 ) -> Result<Says, RepositoryError> {
     if source == library::SPACE {
         return space_says(tonk, library).await;
     }
     if !library::is_component_url(source) {
-        return says(tonk, library).await;
+        return edition_says(tonk, source, library).await;
     }
-    says_over(tonk, &space_library(tonk).await?, library).await
+    if let Some(made) = library.made() {
+        return Ok(made);
+    }
+    let text = library_text(source, library).await?;
+    says_over(tonk, &space_library(tonk).await?, &text).await
+}
+
+/// What `library`, from `source`, says on its own: what the build read off
+/// it, or, where that is another text than this one, what is read off it now.
+async fn edition_says(
+    tonk: &TonkState,
+    source: &str,
+    library: &library::Edition,
+) -> Result<Says, RepositoryError> {
+    match library.made() {
+        Some(made) => Ok(made),
+        None => says(tonk, &library_text(source, library).await?).await,
+    }
+}
+
+async fn library_text(
+    source: &str,
+    library: &library::Edition,
+) -> Result<std::sync::Arc<str>, RepositoryError> {
+    let text = library.text(source).await;
+    text.map_err(|error| RepositoryError::Internal(error.to_string()))
 }
 
 /// Read every complete installation whose provenance is the exact shipped
@@ -7118,7 +7167,7 @@ async fn reconcile_prepared_profile_library(
 
     // A later library stays, and is asked again at the next sweep, so that a
     // page opened since is told as well.
-    let offered = (library::PROFILE, &*prepared.library);
+    let offered = (library::PROFILE, &prepared.library);
     let admitted = async |installed: Vec<dialog_corpus::Entity>| {
         admitted(tonk, &session, offered, &installed, None).await
     };

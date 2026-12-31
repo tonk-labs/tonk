@@ -657,14 +657,19 @@ mod tests {
             let Err(error) = refused else {
                 panic!("a save waits for the move");
             };
-            // The block that is missing, and not that a move is due.
+            // The block that is missing, and not that a move is due. Which of
+            // the move's reads meets it first, and so names it, is up to the
+            // shape of the tree.
             assert!(
                 matches!(
                     error,
                     crate::ReactorError::Commit(dialog_repository::CommitError::Fact(_))
+                        | crate::ReactorError::Upgrade { .. }
                 ),
                 "{error:?}"
             );
+            let says = error.to_string();
+            assert!(says.contains("Block not found in storage"), "{says}");
         }
 
         assert_eq!(state().acquire(&peer).await?.handle().revision(), head);

@@ -2532,6 +2532,18 @@ impl TonkServiceWorker {
         })
     }
 
+    /// A page opened and listens: say to it what a newer version of tonk gave
+    /// its library, which may have been found before.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    #[wasm_bindgen(js_name = "onlistening")]
+    pub fn on_listening(&self) -> Promise {
+        let state = self.state.clone();
+        future_to_promise(async move {
+            crate::router::tell_later_libraries(&*state.read().await);
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// Start the self-scheduled sync loop if it isn't running. The SW owns
     /// the sync cadence: while any cached branch holds a live subscriber
     /// (an open SSE keeps the SW alive, so the timer chain survives), the

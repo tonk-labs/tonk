@@ -82,7 +82,7 @@ impl<'a> Branch<'a> {
         let key = subject.repo_key().to_owned();
         let named = repository_name_claims(&subject, "Garden", None).unwrap();
         let offered = Offer::of(library);
-        let installed = install_fresh_from(tonk, &key, CONTENT_BRANCH, source, &offered, &named);
+        let installed = install_fresh_from(tonk, &key, CONTENT_BRANCH, source, offered, &named);
         installed.await.unwrap();
         Self {
             tonk,
@@ -225,8 +225,7 @@ async fn a_space_keeps_its_library_beside_a_record_of_a_part() {
         let space = Branch::space(&tonk, &first).await;
         let source = "/library/issue.clj";
         let offered = Offer::of(part.as_str());
-        let recorded =
-            install_fresh_from(&tonk, space.key(), CONTENT_BRANCH, source, &offered, &[]);
+        let recorded = install_fresh_from(&tonk, space.key(), CONTENT_BRANCH, source, offered, &[]);
         recorded.await.unwrap();
         assert_eq!(space.installs().await, 2);
         assert!(space.upgrade(&library("home", &["x", "y"])).await);
@@ -297,7 +296,7 @@ async fn an_upgrade_takes_back_every_install_recorded() {
     let beside = library("moved", &["y"]);
     let source = library::SPACE;
     let offered = Offer::of(beside);
-    let installed = install_fresh_from(&tonk, space.key(), CONTENT_BRANCH, source, &offered, &[]);
+    let installed = install_fresh_from(&tonk, space.key(), CONTENT_BRANCH, source, offered, &[]);
     installed.await.unwrap();
     assert_eq!(space.installs().await, 2);
 
@@ -984,12 +983,24 @@ async fn an_older_worker_leaves_a_later_library_alone() {
     let session = space.session().await;
     let next = shipped_text(NOTEBOOK).await;
     let later = made(&next, Some(ships + 60));
-    let installed = install_fresh_from(&tonk, space.key(), CONTENT_BRANCH, NOTEBOOK, &later, &[]);
+    let installed = install_fresh_from(
+        &tonk,
+        space.key(),
+        CONTENT_BRANCH,
+        NOTEBOOK,
+        later.clone(),
+        &[],
+    );
     installed.await.unwrap();
     let head = session.handle().revision();
+    // What a page is told that opens after it was found.
+    let told = || tonk.seed_upgrades.later();
     if tonk_library::MADE.is_some() {
+        let found = BTreeSet::from([Some(space.key().to_owned())]);
         assert!(!upgrade_seed(&tonk, space.key()).await.unwrap());
+        assert_eq!(told(), found);
         assert!(later_library(&tonk, space.key()).await.unwrap());
+        assert_eq!(told(), found);
         let subject = space_entity(space.key()).unwrap().to_string();
         let subject: Did = subject.parse().unwrap();
         let found = run_seed_check(&tonk, &subject).await.unwrap();
@@ -1029,6 +1040,12 @@ async fn an_older_worker_leaves_a_later_library_alone() {
         assert_eq!(swept, ProfileLibraryOutcome::Unchanged);
     }
     assert_eq!(session.handle().revision(), head, "nothing was written");
+    assert!(told().contains(&None));
+    sweep(Offer::of(library("asked", &["x"])).asked()).await;
+    assert!(
+        !told().contains(&None),
+        "a person put in the one that is here"
+    );
 }
 
 /// A number that no build wrote stops nobody: one far ahead of the clock, or

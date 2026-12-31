@@ -93,3 +93,9 @@ promotion pilot pass. The intended single future path is main candidate →
 approved staging deployment → verified staging receipt → approved stable
 publication. Branch merges, fast-forwards and GitHub Release creation cannot be
 made equivalent to that path by merely adding tag rules.
+
+## Taking a library back
+
+Deploying an older build again does not take back the library it installed in
+spaces and profiles: the later library stays, and people are told that there is
+an update. Revert the change in a new commit and deploy that.

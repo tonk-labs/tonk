@@ -4,7 +4,7 @@
   inputs = {
     crane.url = "github:ipetkov/crane";
     dialog-db-src = {
-      url = "github:dialog-db/dialog-db/tonk-2026-08-28";
+      url = "github:dialog-db/dialog-db/00e480c6edd9532fb0eb6e4f47a0eeb57594a1e7";
       flake = false;
     };
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

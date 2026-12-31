@@ -5,12 +5,12 @@
 //! Support/dialog/` on macOS, `~/.local/share/dialog/` on
 //! Linux), under the subdirectory named [`PROFILE_NAME`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use dialog_effects::credential::CredentialError;
-use dialog_effects::storage::Directory;
-use dialog_peer::{OpenCredential, Peer, Session};
+use dialog_effects::storage::{Directory, Location};
+use dialog_peer::{Peer, Session};
 use dialog_storage::provider::storage::NativeSpace;
 use dialog_ucan::UcanDelegation;
 use dialog_ucan_core::DelegationChain;
@@ -187,29 +187,48 @@ pub async fn open() -> Result<Peer<NativeSpace>> {
     crate::site::open_profile(PROFILE_NAME, Directory::Profile, true).await
 }
 
-/// Wipe the on-disk profile directory and create a fresh
-/// profile. The new profile has a brand-new DID — every site
-/// (`.tonk/`) the previous identity owned will be unreachable
-/// without re-delegation.
-pub async fn reset() -> Result<Peer<NativeSpace>> {
-    // The profile's key is kept in the credential store of the profile
-    // directory, beside the keys of everything else kept there, so a
-    // reset forgets that one key rather than removing a directory.
-    let (credentials, _) =
-        tonk_account::peer::open_system::<NativeSpace>(Directory::Profile).await?;
-    OpenCredential::forget(PROFILE_NAME)
-        .at(Directory::Profile)
-        .perform(&credentials)
-        .await
-        .context("failed to forget the profile's key")?;
-    // A profile from before its home was named by its DID keeps a space
-    // under its name, which goes with it.
-    let dir = profile_dir()?;
-    if dir.is_dir() {
-        std::fs::remove_dir_all(&dir)
-            .with_context(|| format!("failed to remove profile directory {}", dir.display()))?;
+/// Set the profile aside and create a fresh one. The new profile has a
+/// brand-new DID: every site (`.tonk/`) the previous identity owned will be
+/// unreachable without re-delegation.
+///
+/// Answers where the previous one's key is now. Nothing else holds it, so it
+/// is not destroyed: moved back, it is the profile again.
+pub async fn reset() -> Result<(Peer<NativeSpace>, Vec<PathBuf>)> {
+    // Not the refusal of every other command: it names a switch, and this one
+    // would take the profile's key away under it.
+    if crate::trial::holds_profile(&Location::new(Directory::Profile, PROFILE_NAME)).await? {
+        bail!(
+            "an earlier tonk wrote this profile, and a reset would put another in its place. \
+             Nothing was changed. `tonk identity` without `--reset` says how this one is \
+             converted; for a new one beside it, run tonk with HOME and XDG_DATA_HOME set to an \
+             empty directory"
+        );
     }
-    open().await
+    let kept = set_aside(&profile_dir()?)?;
+    Ok((open().await?, kept))
+}
+
+/// Move the profile's key out of its place in the credential store, and with it
+/// the space `dir` that a profile from before its home was named by its DID
+/// keeps under its name. Answers where they are.
+fn set_aside(dir: &Path) -> Result<Vec<PathBuf>> {
+    let keys = dir.parent().context("a profile is in a directory")?;
+    let key = |name: &str| tonk_account::peer::kept_key_path(keys, name);
+    let is_free = |name: &String| !key(name).exists() && !keys.join(name).exists();
+    let mut names = (1..).map(|n: u32| format!("{PROFILE_NAME}-before-reset-{n}"));
+    let name = names.find(is_free).context("no name is free")?;
+    let mut kept = Vec::new();
+    for (from, to) in [
+        (key(PROFILE_NAME), key(&name)),
+        (dir.to_owned(), keys.join(&name)),
+    ] {
+        if from.exists() {
+            std::fs::rename(&from, &to)
+                .with_context(|| format!("failed to set {} aside", from.display()))?;
+            kept.push(to);
+        }
+    }
+    Ok(kept)
 }
 
 /// Whether a profile already exists on disk. Telemetry uses this to

@@ -78,7 +78,7 @@ pub(super) async fn lay_out_earlier(state: &AppState, key: &str, which: std::ops
 }
 
 /// Write the note `title`, having the worker push it when it syncs next.
-async fn write(state: &AppState, key: &str, title: &str) -> Result<(), String> {
+pub(super) async fn write(state: &AppState, key: &str, title: &str) -> Result<(), String> {
     let tonk = state.read().await.clone();
     let document = format!("{NOTE}\n(assert (id:note :note/title \"{title}\"))");
     let written = evaluate_body(&tonk, key, "main", document, true).await;
@@ -87,7 +87,7 @@ async fn write(state: &AppState, key: &str, title: &str) -> Result<(), String> {
 }
 
 /// What `service` stores of the space `key`.
-async fn stored_of(service: &AccessServiceAddress, key: &str) -> Vec<(String, String)> {
+pub(super) async fn stored_of(service: &AccessServiceAddress, key: &str) -> Vec<(String, String)> {
     let stored = service.stored().await.expect("the store answers");
     let of = |(name, _): &(String, String)| name.contains(key);
     stored.into_iter().filter(of).collect()
@@ -162,7 +162,7 @@ pub(super) async fn store_garden(state: &AppState, key: &str) {
 }
 
 /// The same installation as `state`, as a worker that starts finds it.
-async fn started_again(state: &AppState) -> Result<AppState, crate::TonkWorkerError> {
+pub(super) async fn started_again(state: &AppState) -> Result<AppState, crate::TonkWorkerError> {
     let tonk = state.read().await.clone();
     let name = tonk.profile_name.clone();
     // Its profile and the directory of its spaces are side by side.
@@ -426,7 +426,9 @@ async fn the_agent_peer_leaves_a_space_and_a_profile_of_an_earlier_release() {
         peer.call("tonk_list_spaces", &json!({})).await.unwrap();
         for tool in ["tonk_query", "tonk_evaluate", "publish_retained"] {
             let refused = peer.call(tool, &note("Rye")).await;
-            refused.expect_err("the space is held");
+            let refused = refused.expect_err("the space is held");
+            assert!(refused.contains("for its person to decide"), "{refused}");
+            assert!(!refused.contains(dialog_reactor::trial::CONVERT));
         }
         // By a page the space draws, whose requests the peer relays.
         let at = format!("/api/repository/{key}/branch/main/move/convert");

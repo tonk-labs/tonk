@@ -175,6 +175,13 @@ pub fn install() {
     let _ =
         container.add_event_listener_with_callback("message", listener.as_ref().unchecked_ref());
     listener.forget();
+    // The worker may have said it before this page was there.
+    if let Some(worker) = container.controller() {
+        let listening = serde_json::json!({ "type": "listening" }).to_string();
+        if let Ok(listening) = js_sys::JSON::parse(&listening) {
+            let _ = worker.post_message(&listening);
+        }
+    }
 
     // A new worker took over in place: it is the update, and says again
     // whatever still holds for it.

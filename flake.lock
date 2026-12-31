@@ -18,17 +18,17 @@
     "dialog-db-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1787904139,
-        "narHash": "sha256-GCQRLeKw/HDO4ovlmMJqocPULH6yBPHjS8skv45vvLA=",
+        "lastModified": 1798690735,
+        "narHash": "sha256-uBBtQRbFjP5SUNIxEy3kQTk98Iq6gTngrpIqXeG5ZwE=",
         "owner": "dialog-db",
         "repo": "dialog-db",
-        "rev": "2751e105d27bc3b82248da2ae8f4b7dec3d2a571",
+        "rev": "00e480c6edd9532fb0eb6e4f47a0eeb57594a1e7",
         "type": "github"
       },
       "original": {
         "owner": "dialog-db",
-        "ref": "tonk-2026-08-28",
         "repo": "dialog-db",
+        "rev": "00e480c6edd9532fb0eb6e4f47a0eeb57594a1e7",
         "type": "github"
       }
     },
