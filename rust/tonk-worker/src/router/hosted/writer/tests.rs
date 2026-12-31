@@ -420,6 +420,11 @@ mod against_a_service {
             }
 
             crate::router::library::convert_space(&space);
+            if !stored_by_0_9_5 {
+                // Its schema went with what said that it is of this release.
+                let (status, body) = evaluate(&writer, SCHEMA.to_owned()).await;
+                assert!(status.is_success(), "schema: {status}: {body}");
+            }
             let (status, body) = evaluate(&writer, fixture.note("after")).await;
             assert!(status.is_success(), "asked for: {status}: {body}");
             assert!(!stands(&state, &key).await[0].0);
