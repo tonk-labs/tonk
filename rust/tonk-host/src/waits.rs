@@ -186,7 +186,7 @@ mod tests {
     fn it_names_the_account_where_the_profile_waits() {
         for control in ["waits-for-connection", "waits-for-access"] {
             let (space, account) = (of(control).unwrap(), of_account(control).unwrap());
-            assert!(space.title.contains("This space"));
+            assert!(space.title.contains("his space"));
             assert!(!account.title.contains("space") && !account.message.contains("This space"));
             assert_eq!(account.choices.len(), space.choices.len());
             assert!(account.signs_out && account.message.contains("ign out"));

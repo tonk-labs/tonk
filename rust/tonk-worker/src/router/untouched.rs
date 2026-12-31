@@ -251,7 +251,14 @@ async fn the_worker_leaves_a_space_and_an_account_of_an_earlier_release() {
     sync_repository(&asked, &key).await.unwrap();
     write(&asked, &garden, "Tea").await.unwrap();
     sync_repository(&asked, &garden).await.unwrap();
-    drain_sync(&asked).await;
+    // A drain gives way to one that is running, which can be another test's.
+    for _ in 0..600 {
+        drain_sync(&asked).await;
+        if !stands(&asked, &key).await[2].0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     assert_ne!(stored_of(&service.address, &garden).await, grown);
     let moved = stands(&asked, &key).await;
     // `meta` is moved by what writes it next.
