@@ -13,6 +13,7 @@ specifies its effect. The view supplies the item when someone clicks.
   (?this :counter/count ?old)
   ({:of ?old :with 1} math-sum ?next)
   (assert (?this :counter/count ?next)))
+(concept :counter/button :the demo.counter.count.view/ui :as {:html any})
 (view/html (?this :counter/button
             [:button {:onclick (:counter/increment! {:subject ?this})} ?count])
   (?this :counter/count ?count))
@@ -51,6 +52,7 @@ Query the count in a new request. Don't replay a click to verify it.
   (?item :task/done ?done)
   (?done boolean-not ?next)
   (assert (?item :task/done ?next)))
+(concept :task/row :the demo.task.title.view/ui :as {:html any})
 (view/html (?item :task/row
             [:li [:input {:type "checkbox" :checked ?done
                           :onchange (:task/toggle! {:item ?item})}]
@@ -72,6 +74,7 @@ flag back and reload the page to test persistence.
 (concept :list/remove :the demo.list/remove :as {:list entity :item entity})
 (rule (_ :list/remove! {:list ?list :item ?item})
   (retract (?list :list/item* ?item)))
+(concept :list/contents :the demo.list.name.view/ui :as {:html any})
 (view/html (?list :list/contents
             [:ul ... (distinct [:li ?title
                                [:button {:onclick (:list/remove! {:list ?list :item ?item})}
@@ -96,6 +99,7 @@ use any value bound by the view's conditions.
 (rule (?item :task/add! {:list ?list :title ?title})
   (assert (?item :task/title ?title :task/done false))
   (assert (?list :list/item* ?item)))
+(concept :list/form :the demo.list.name.view/form :as {:html any})
 (view/html (?list :list/form
             [:form {:onsubmit {:assert (:task/add! {:list ?list
                                                     :title .currentTarget.elements.title.value})
@@ -121,6 +125,7 @@ for each identical submission.
 (concept :prose/edit :the xyz.tonk.prose/edit :as {:subject entity :content text})
 (rule (_ :prose/edit! {:subject ?doc :content ?content})
   (assert (?doc :prose/content ?content)))
+(concept :prose/editor :the io.gozala.prose.content.view/editor :as {:html any})
 (view/html (?doc :prose/editor
             [:prose-editor {:onchange (:prose/edit! {:subject ?doc :content .detail.content})}
              ?content])

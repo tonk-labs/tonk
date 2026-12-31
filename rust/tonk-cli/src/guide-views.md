@@ -8,6 +8,7 @@ the data model and `tonk help events` to make controls change facts.
 
 ```clj
 (concept :task/title :the demo.task/title :as text)
+(concept :task/line :the demo.task.title.view/ui :as {:html any})
 (view/html (?item :task/line [:li {:class "task"} ?title])
   (?item :task/title ?title))
 (select (?item :task/line ?line))
@@ -15,8 +16,25 @@ the data model and `tonk help events` to make controls change facts.
 
 The first entry in the tuple names an element. Put attributes in a record
 after the name, then supply the children in order. Here `?title` is a text
-child. The answer wraps the markup in `:html`. A view declares its own
-relation unless you supply one explicitly.
+child. The answer wraps the markup in `:html`.
+
+## How a page finds a view
+
+A page looks for a view by its attribute. For the concept `demo.task/title`
+that is `demo.task.title.view/ui`: the concept's domain and name joined by a
+dot, then `.view/` and the view's name. The `concept` line above gives the
+view that attribute, and the short name `:task/line` can be any you like.
+Without that line the view is saved and answers a `select`, but no page
+draws it.
+
+- `ui` is drawn for one entity: `/task:one@task/title`, a result in a
+  notebook, a `tonk-display` with an `:entity`.
+- `directory` is drawn for the concept as a whole: `/task/title`. Without one,
+  the page draws the `ui` of each entity.
+- Any other name is drawn where it is asked for: `/task:one@task/title!label`,
+  or `:view "label"` on a `tonk-display`.
+
+A page that finds no view shows the facts and the `concept` line to write.
 
 ## Rows and a directory
 
@@ -29,11 +47,13 @@ relation unless you supply one explicitly.
   (?item :task/done ?done)
   (?done boolean-not ?next)
   (assert (?item :task/done ?next)))
+(concept :task/row :the integration.task.title.view/ui :as {:html any})
 (view/html (?item :task/row
             [:li [:input {:type "checkbox" :checked ?done
                           :onchange (:task/toggle! {:item ?item})}]
              ?title])
   (?item :task/title ?title :task/done ?done))
+(concept :task/directory :the integration.task.title.view/directory :as {:html any})
 (view/html (app:tasks :task/directory [:main [:h1 "Tasks"] [:ul ... (distinct ?row)]])
   (?item :task/row {:html ?row}))
 (select (app:tasks :task/directory ?directory))
@@ -51,6 +71,7 @@ the key and row in a map after the spread.
 ```clj
 (concept :task/title :the demo.task/title :as text)
 (concept :task/due :the demo.task/due :as text)
+(concept :task/by-title :the demo.task.title.view/by-title :as {:html any})
 (view/html (app:tasks :task/by-title
             [:ul ... {?title [:li ?title (option [:small ?due])]}])
   (?item :task/title ?title :task/due (option ?due)))
@@ -65,8 +86,10 @@ Use a key that distinguishes the rows you need to keep.
 ```clj
 (concept :comment/author :the demo.comment/author :as entity)
 (concept :person/name :the demo.person/name :as text)
+(concept :person/label :the demo.person.name.view/label :as {:html any})
 (view/html (?person :person/label [:span ?name])
   (?person :person/name ?name))
+(concept :comment/byline :the demo.comment.author.view/ui :as {:html any})
 (view/html (?comment :comment/byline [:p "By " ?label])
   (?comment :comment/author ?author)
   (?author :person/label {:html ?label}))
@@ -97,6 +120,7 @@ This recipe has not yet been run against the worker.
 (concept :home/page :the demo.home/page :as {:subject entity})
 (rule (deduce (?replica :home/page {:subject ?subject}))
   (?replica :replica/subject ?subject :in :session))
+(concept :home-view/ui :the demo.home.page.view/ui :as {:html any})
 (view/html (?replica :home-view/ui [:main [:h1 "Tasks"] [:ul ... (distinct [:li ?title])]])
   (?replica :home/page {:subject ?subject})
   (?task :task/title ?title))
@@ -133,6 +157,7 @@ The portal view passes an entire document to the host's portal element.
 
 ```clj
 (concept :portal/content :the xyz.tonk.portal/content :as text)
+(concept :portal-view/ui :the xyz.tonk.portal.view/ui :as {:html any})
 (view/html (?page :portal-view/ui [:tonk-portal {:content ?content}])
   (?page :portal/content ?content))
 ```

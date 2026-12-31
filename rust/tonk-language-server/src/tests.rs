@@ -587,3 +587,33 @@ async fn it_shows_each_formula_as_dialog_calls_it() {
     }
     assert!(refused.is_empty(), "{}", refused.join("\n"));
 }
+
+/// A command is offered by the name it is sent by, wherever one is written: on
+/// its own, in a handler, and in the head of the rule that answers it. What no
+/// rule answers is no command.
+#[dialog_common::test]
+async fn it_offers_the_commands_a_space_answers() {
+    let library = "(concept :todo/add @description \"Adds one.\" :the app.todo/add :as {:title text})\n\
+                   (rule (?t :todo/add! {:title ?title}) (assert (?t :todo/title ?title)))";
+    let env = holding(&format!("{LIBRARY}\n{library}")).await;
+    assert_eq!(labels("(:|", &env).await, [":todo/add!"]);
+    assert_eq!(labels("(:todo/a|)", &env).await, [":todo/add!"]);
+    let made = taken("(:todo/a|)", ":todo/add!", &env).await;
+    assert_eq!(made, "(:todo/add!)");
+    let offered = &offered("(:todo/|", &env).await[0];
+    assert_eq!(offered["detail"], "{:title text}");
+    assert_eq!(offered["documentation"], "Adds one.");
+    for open in ["[:button {:onclick (:todo/a|", "(rule (_ :todo/a|"] {
+        let labels = labels(open, &env).await;
+        assert!(
+            labels.contains(&":todo/add!".to_owned()),
+            "{open} {labels:?}"
+        );
+    }
+    let asked = labels("(select (?t :todo/a|", &env).await;
+    assert_eq!(asked, [":todo/add"]);
+
+    let text = "(concept :todo/drop :the app.todo/drop :as {:title text})\n\
+                (rule (?t :todo/drop! {:title ?title}) (retract (?t :todo/title ?title)))\n(:todo/|";
+    assert_eq!(labels(text, &NoEnv).await, [":todo/drop!"]);
+}
