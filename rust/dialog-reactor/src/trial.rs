@@ -21,9 +21,10 @@ use crate::{Libraries, ReactorError};
 
 pub use tonk_migration::is_unconverted;
 
-/// The branch beside `main` that a profile keeps what is its own in. It
-/// follows nothing, whichever account the profile is signed in to.
-const META: &str = "meta";
+/// The branches beside `main` that a profile keeps what is its own in: its
+/// records, and the profiles that this device knows. They follow nothing,
+/// whichever account the profile is signed in to.
+const OWN: [&str; 2] = ["meta", "roster"];
 
 /// What a person is asked about, and asks for: the space of a branch. A
 /// profile holds a branch for each account that was signed in to with it, and
@@ -33,17 +34,19 @@ pub struct Asked {
     of: Did,
     /// The other space that the branch is synced with.
     account: Option<String>,
-    meta: bool,
+    /// Whether it is what a profile keeps for itself.
+    own: bool,
 }
 
 impl Asked {
     /// About `branch`.
     pub fn of(branch: &Branch) -> Self {
-        let own = branch.of().to_string();
+        let itself = branch.of().to_string();
+        let account = tonk_migration::follows(branch).filter(|space| *space != itself);
         Self {
             of: branch.of().clone(),
-            account: tonk_migration::follows(branch).filter(|space| *space != own),
-            meta: branch.name() == META,
+            own: account.is_none() && OWN.contains(&branch.name()),
+            account,
         }
     }
 
@@ -52,7 +55,7 @@ impl Asked {
         Self {
             of: space.clone(),
             account: None,
-            meta: false,
+            own: false,
         }
     }
 
@@ -60,7 +63,7 @@ impl Asked {
     /// space, and follows the same one. What a profile keeps for itself goes
     /// with any account of it.
     pub fn covers(&self, other: &Self) -> bool {
-        self.of == other.of && (self.account == other.account || other.meta)
+        self.of == other.of && (self.account == other.account || other.own)
     }
 }
 
