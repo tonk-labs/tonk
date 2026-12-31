@@ -15,7 +15,7 @@ use tonk_access_service::helpers::AccessServiceAddress;
 use tonk_cli::site::{SiteConfig, TonkSite};
 use tonk_cli::{account_state, eval, sync};
 
-use crate::common::{AccountFixture, isolated_config};
+use crate::common::{AccountFixture, TestSite, isolated_config};
 
 async fn write(site: &TonkSite, title: &str) -> Result<(), eval::EvalError> {
     let document = format!(
@@ -169,6 +169,46 @@ async fn it_leaves_a_space_and_an_account_of_an_earlier_release(
     Ok(())
 }
 
+async fn meta_of(site: &TonkSite) -> Result<Branch> {
+    let meta = site.repository.branch(tonk_cli::remote::META_BRANCH).open();
+    Ok(meta.perform(&site.operator).await?)
+}
+
+/// What a space records on this device alone is moved once the space is,
+/// without the switch, so that an invitation and a write need no second yes.
+/// Not before: while the space is held, neither changes.
+#[dialog_common::test]
+async fn it_moves_what_stays_on_the_device_once_the_space_is_moved() -> Result<()> {
+    let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
+    let test = TestSite::new().await?;
+    write(&test.site, "Milk").await?;
+    tonk_cli::invite::mint(&test.site, None, None).await?;
+    let main = test.site.branch().await?.handle().clone();
+    let current = main.revision().context("a head")?;
+    lay_out_earlier(&meta_of(&test.site).await?, &test.site).await?;
+    lay_out_earlier(&main, &test.site).await?;
+    let held = stands(&meta_of(&test.site).await?, &test.site).await?;
+    assert!(held.0, "an earlier release wrote it");
+    assert!(write(&test.site, "Tea").await.is_err(), "the space is held");
+    assert_eq!(stands(&meta_of(&test.site).await?, &test.site).await?, held);
+
+    tonk_cli::trial::converting(async {
+        let main = test.site.repository.branch("main").open();
+        let main = main.perform(&test.site.operator).await?;
+        dialog_reactor::migrate(&main, &tonk_cli::trial::Shipped, &test.site.operator).await?;
+        assert_ne!(main.revision(), Some(current));
+        anyhow::Ok(())
+    })
+    .await?;
+    assert_eq!(stands(&meta_of(&test.site).await?, &test.site).await?, held);
+
+    let site = TonkSite::open_with(&test.site.root, test.config.clone()).await?;
+    write(&site, "Tea").await?;
+    assert!(!stands(&meta_of(&site).await?, &site).await?.0);
+    tonk_cli::invite::mint(&site, None, None).await?;
+    Ok(())
+}
+
 /// The profile tonk 0.9.5 makes for itself, before anyone signs in: see
 /// `stores/profile.sh`.
 const PROFILE: &[u8] = include_bytes!("../stores/profile.json.zst");
@@ -210,6 +250,81 @@ async fn it_leaves_the_profile_of_an_earlier_release_that_defines_nothing() -> R
         let defined: Vec<_> = defined.await?.try_collect().await?;
         assert!(defined.is_empty(), "{defined:?}");
     }
+    Ok(())
+}
+
+/// The profile tonk 0.9.5 makes in the home `at`, and the directory it is in.
+fn earlier_home(at: &Path) -> Result<PathBuf> {
+    let of_dialog = if cfg!(target_os = "macos") {
+        "Library/Application Support/dialog"
+    } else {
+        ".local/share/dialog"
+    };
+    let home = at.join(of_dialog);
+    unpack(PROFILE, &home)?;
+    Ok(home)
+}
+
+/// What `tonk identity` with `args` says and whether it succeeds, with the
+/// switch set or not.
+fn identity(home: &Path, args: &[&str], asked: bool) -> Result<(bool, String)> {
+    let args = [&["identity"], args].concat();
+    let mut run = crate::cli_space::tonk_cmd(home, &args, &[]);
+    run.env_remove("XDG_DATA_HOME");
+    run.env_remove(dialog_reactor::trial::CONVERT);
+    if asked {
+        run.env(dialog_reactor::trial::CONVERT, "1");
+    }
+    let run = run.output()?;
+    let said = [run.stdout, run.stderr].concat();
+    Ok((run.status.success(), String::from_utf8(said)?))
+}
+
+/// The refusal doesn't name the switch, which set before the same command would
+/// have this profile replaced.
+#[dialog_common::test]
+fn it_does_not_reset_the_profile_of_an_earlier_release() -> Result<()> {
+    if dialog_reactor::trial::BUILD == dialog_reactor::trial::Build::Release {
+        return Ok(());
+    }
+    let tmp = tempfile::tempdir()?;
+    let home = earlier_home(tmp.path())?;
+    let kept = files(&home)?;
+    let (reset, said) = identity(tmp.path(), &["--reset"], false)?;
+    assert!(!reset, "{said}");
+    assert!(said.contains("`tonk identity` without `--reset`"), "{said}");
+    assert!(!said.contains(dialog_reactor::trial::CONVERT), "{said}");
+    assert!(files(&home)? == kept, "nothing was written into it");
+    Ok(())
+}
+
+/// Whoever resets it all the same can go back: its key is the only thing that
+/// makes it this profile, and nothing else holds it.
+#[dialog_common::test]
+fn it_keeps_the_key_of_a_profile_that_is_reset() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = earlier_home(tmp.path())?;
+    let key = tonk_account::peer::kept_key_path(&home, tonk_cli::site::PROFILE_NAME);
+    let held = fs::read(&key)?;
+    let aside = |n| key.with_file_name(format!("tonk-before-reset-{n}"));
+
+    let (reset, second) = identity(tmp.path(), &["--reset"], true)?;
+    assert!(reset, "{second}");
+    assert!(second.contains(&format!("kept: {}", aside(1).display())));
+    assert_eq!(fs::read(aside(1))?, held);
+    let next = fs::read(&key)?;
+    assert_ne!(next, held);
+
+    let (reset, third) = identity(tmp.path(), &["--reset"], true)?;
+    assert!(reset, "{third}");
+    assert_eq!(fs::read(aside(1))?, held, "the first is kept too");
+    assert_eq!(fs::read(aside(2))?, next);
+
+    fs::rename(aside(1), &key)?;
+    let (opened, first) = identity(tmp.path(), &[], true)?;
+    assert!(opened, "{first}");
+    assert!(first.contains("did:key:") && !second.contains(first.trim()));
+    assert_eq!(fs::read(&key)?, held);
     Ok(())
 }
 

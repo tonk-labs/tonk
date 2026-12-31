@@ -26,7 +26,7 @@ fn tonk_bin() -> std::path::PathBuf {
 /// otherwise write keys into the developer's real profile. `TONK_SPACE`
 /// is always removed first so the outer environment never leaks in;
 /// pass it via `extra_env` to pin it explicitly.
-fn tonk_cmd(state_dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Command {
+pub(crate) fn tonk_cmd(state_dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Command {
     let mut cmd = Command::new(tonk_bin());
     cmd.args(args)
         .env("TONK_SPACES_STATE", state_dir)

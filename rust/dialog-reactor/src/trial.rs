@@ -81,16 +81,21 @@ pub mod helpers {
     }
 }
 
-/// Why nothing an earlier release wrote is moved, and how to ask for it.
-pub fn refusal() -> String {
-    let how = if cfg!(target_arch = "wasm32") {
-        "Ask for it on its page".to_owned()
-    } else {
-        format!("Set {CONVERT}=1")
-    };
+/// How whoever is refused goes on, where [`Libraries::asking`] says nothing
+/// else. An agent reads it too, and is told that the move is not its own to
+/// make.
+pub const ASKING: &str = if cfg!(target_arch = "wasm32") {
+    "Ask for it on its page to convert it, on a copy first"
+} else {
+    "Whether to convert it is for its person to decide"
+};
+
+/// Why nothing an earlier release wrote is moved, ending in `asking`: how the
+/// one who reads it goes on.
+pub fn refusal(asking: &str) -> String {
     format!(
         "an earlier tonk wrote this, and this build is a trial that would convert it for good, \
-         and for everyone it is shared with once it is pushed. Nothing was changed. {how} to convert it, on a copy first"
+         for everyone it is shared with. Nothing was changed. {asking}"
     )
 }
 
@@ -121,7 +126,8 @@ pub(crate) fn admitted(libraries: &dyn Libraries, subject: &Did) -> Result<(), R
     if libraries.converts(subject) {
         return Ok(());
     }
-    Err(ReactorError::Held { reason: refusal() })
+    let reason = refusal(libraries.asking());
+    Err(ReactorError::Held { reason })
 }
 
 /// The libraries `0`, for one who asked for the move of whatever is opened.
@@ -137,6 +143,10 @@ impl<L: Libraries> Libraries for Converting<L> {
 
     fn converts(&self, _: &Did) -> bool {
         true
+    }
+
+    fn asking(&self) -> &str {
+        self.0.asking()
     }
 }
 
