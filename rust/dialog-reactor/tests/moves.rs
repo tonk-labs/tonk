@@ -676,6 +676,36 @@ async fn it_moves_alone_while_its_account_was_never_confirmed() -> Result<()> {
     Ok(())
 }
 
+/// A branch that no account speaks for was asked for, and then follows one: a
+/// person converts what is on the device, and signs in there after. The account
+/// is another's to ask about, and is not taken in.
+#[tokio::test]
+async fn it_asks_again_where_the_branch_follows_an_account_since() -> Result<()> {
+    let garden = Garden::of(ACCOUNT).await?;
+    let env = &garden.session;
+    let main = garden.branch("main").await?;
+    let head = main.revision().context("a head")?;
+    let alone = garden.branch("alone").await?;
+    alone.reset(head.clone()).perform(env).await?;
+    let asked = Arc::new(AskedFor(Asked::of(&alone)));
+    takes(&*asked, &Asked::of(&alone), &head)?;
+
+    let account = dialog_varsig::did!("key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK");
+    let alone = garden
+        .follow("alone", account, "http://127.0.0.1:9")
+        .await?;
+    let taken = takes(&*asked, &Asked::of(&alone), &head);
+    assert!(matches!(taken, Err(ReactorError::Held { .. })), "{taken:?}");
+    let reactor = garden.reactor().await?.with_libraries(asked);
+    let opened = reactor.repository("garden").branch("alone");
+    let held = opened.may_sync(env).await;
+    assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
+    let held = opened.migrate_once(env).await;
+    assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
+    assert_eq!(garden.branch("alone").await?.revision(), Some(head));
+    Ok(())
+}
+
 /// Something else that has the same branch open, as a sign-in has, moves its
 /// head after the reactor opened it. The pull before the move takes up the head
 /// that stands now, and the branch isn't kept waiting for a server that
