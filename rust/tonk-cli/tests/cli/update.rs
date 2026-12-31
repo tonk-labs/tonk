@@ -338,9 +338,26 @@ fn run_probe(
     cmd.output().expect("run tonk telemetry")
 }
 
+/// The latest release can be older than a copy built from a branch, so such a
+/// copy, which no receipt describes, neither asks for it nor names it.
+#[dialog_common::test]
+fn it_offers_no_release_to_a_copy_built_from_a_branch() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (endpoint, requests) = serve_recording(vec![(
+        "/releases/latest/download/manifest.json".to_owned(),
+        manifest_body("99.0.0", "fff9999", "stable"),
+    )]);
+
+    let output = run_probe(&endpoint, dir.path(), &[]);
+    assert!(output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("is available"));
+    assert!(requests.lock().unwrap().is_empty());
+}
+
 #[dialog_common::test]
 fn it_nags_on_stderr_when_the_release_is_newer() {
     let dir = tempfile::tempdir().expect("tempdir");
+    write_receipt(dir.path(), "stable", &running_install_dir(), "abc1234def");
     let (endpoint, requests) = serve_recording(vec![(
         "/releases/latest/download/manifest.json".to_owned(),
         manifest_body("99.0.0", "fff9999", "stable"),
@@ -444,6 +461,7 @@ fn it_does_not_cache_a_background_manifest_for_a_different_channel() {
 #[dialog_common::test]
 fn it_does_not_nag_when_the_release_is_not_newer() {
     let dir = tempfile::tempdir().expect("tempdir");
+    write_receipt(dir.path(), "stable", &running_install_dir(), "abc1234def");
     let endpoint = serve(vec![(
         "/releases/latest/download/manifest.json".to_owned(),
         manifest_body("0.0.1", "aaa0001", "stable"),
@@ -456,6 +474,7 @@ fn it_does_not_nag_when_the_release_is_not_newer() {
 #[dialog_common::test]
 fn it_does_not_nag_when_opted_out() {
     let dir = tempfile::tempdir().expect("tempdir");
+    write_receipt(dir.path(), "stable", &running_install_dir(), "abc1234def");
     let endpoint = serve(vec![(
         "/releases/latest/download/manifest.json".to_owned(),
         manifest_body("99.0.0", "fff9999", "stable"),
@@ -470,6 +489,7 @@ fn it_does_not_nag_when_opted_out() {
 #[dialog_common::test]
 fn it_does_not_nag_in_ci() {
     let dir = tempfile::tempdir().expect("tempdir");
+    write_receipt(dir.path(), "stable", &running_install_dir(), "abc1234def");
     let endpoint = serve(vec![(
         "/releases/latest/download/manifest.json".to_owned(),
         manifest_body("99.0.0", "fff9999", "stable"),
@@ -482,6 +502,7 @@ fn it_does_not_nag_in_ci() {
 #[dialog_common::test]
 fn it_stays_silent_and_succeeds_when_the_check_cannot_reach_the_release() {
     let dir = tempfile::tempdir().expect("tempdir");
+    write_receipt(dir.path(), "stable", &running_install_dir(), "abc1234def");
     // Nothing listening: the check must fail invisibly.
     let output = run_probe("http://127.0.0.1:1/releases", dir.path(), &[]);
 
