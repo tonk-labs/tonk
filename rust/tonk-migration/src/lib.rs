@@ -294,6 +294,13 @@ pub enum Note {
         /// gave it to both, neither has it.
         has: bool,
     },
+    /// A name that the space says an earlier run gave it, and that no
+    /// definition can have. A device wrote it that is no converter, and it
+    /// counts for nothing.
+    Passed {
+        /// What it says, as far as that is short.
+        said: String,
+    },
 }
 
 /// Why something has no text. It stays stored as it is.
@@ -368,6 +375,9 @@ impl fmt::Display for Note {
                 )
             }
             Note::Attribute { element, name } => write!(f, "{name} of {element}"),
+            Note::Passed { said } => {
+                write!(f, "the name {said:?} given to it before, which is no name")
+            }
             Note::Earlier { rule, command } => {
                 write!(f, "an answer to {command} as it is now, by the rule {rule}")
             }
@@ -477,6 +487,9 @@ pub fn convert(space: &Space) -> Vec<Outcome> {
         };
         if let (Ok(converted), Some(note)) = (&mut outcome.result, names.beside.get(&of)) {
             converted.notes.push(note.clone());
+        }
+        if let (Ok(converted), (address, None)) = (&mut outcome.result, &of) {
+            converted.notes.extend(names.passed(space, address));
         }
     }
     out.extend(cell::outcomes(space, &names));

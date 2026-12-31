@@ -489,6 +489,21 @@ impl Names {
         self.beside.extend(notes);
     }
 
+    /// What the space says that an earlier run called the concept or command at
+    /// `address`, and that is no name.
+    pub fn passed(&self, space: &Space, address: &str) -> Vec<Note> {
+        let record = self.concepts.get(address).or(self.commands.get(address));
+        let (Some(Ok(record)), Some(given)) = (record, space.given.get(address)) else {
+            return Vec::new();
+        };
+        let passed = given.iter().filter(|given| !is_name(given, &record.full));
+        let passed = passed.map(|given| Note::Passed {
+            said: given.chars().take(80).collect(),
+        });
+        // Anybody can write any number of them.
+        passed.take(3).collect()
+    }
+
     /// The same for the facets of each view: `myView` beside `my-view`.
     fn views_apart(&mut self, space: &Space) {
         // By what an earlier run declared for it: a relation of its own.
@@ -981,6 +996,27 @@ fn sum(name: &str) -> String {
     sum[..4].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// Whether `one` is the domain `other` or in it.
+fn within(one: &str, other: &str) -> bool {
+    let rest = one.strip_prefix(other);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// Whether `given` is a relation that the notation reads, as the full name of a
+/// definition is that has the name `made` now.
+fn is_name(given: &str, made: &str) -> bool {
+    let domain = |name: &str| name.split_once('/').map(|(domain, _)| domain.to_string());
+    let (Some(domain), Some(now)) = (domain(given), domain(made)) else {
+        return false;
+    };
+    let read = |part: &str| {
+        let spelled = |letter: char| letter.is_ascii_alphanumeric() || "-_".contains(letter);
+        part.starts_with(|first: char| first.is_ascii_alphabetic()) && part.chars().all(spelled)
+    };
+    let reads = within(&now, &domain) || domain.split('.').all(read);
+    reads && domain.contains('.') && given.parse::<Relation>().is_ok()
+}
+
 /// Whether `given`, the full name that an earlier run gave a definition, is one
 /// that a run gives it for `name`: `made`, or that in a domain above or below,
 /// where its fields were others then. `called` is what tells it from another.
@@ -991,16 +1027,7 @@ fn is_of(given: &str, name: &str, made: &str, called: &str) -> bool {
     else {
         return false;
     };
-    let within = |one: &str, other: &str| {
-        let rest = one.strip_prefix(other);
-        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-    };
-    let read = |part: &str| {
-        let spelled = |letter: char| letter.is_ascii_alphanumeric() || "-_".contains(letter);
-        part.starts_with(|first: char| first.is_ascii_alphabetic()) && part.chars().all(spelled)
-    };
-    let reads = within(now, domain) || domain.split('.').all(read);
-    if !reads || !domain.contains('.') || given.parse::<Relation>().is_err() {
+    if !is_name(given, made) {
         return false;
     }
     let name = plain(name);
