@@ -3005,6 +3005,7 @@ pub(crate) async fn remove_space_inner(
 }
 
 /// Remove a space as [`remove_space_inner`] does, with whatever is in it.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub(crate) async fn erase_space(state: &AppState, subject: &Did) -> Result<(), RepositoryError> {
     remove(state, subject, false).await.map(drop)
 }
