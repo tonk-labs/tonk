@@ -30,7 +30,7 @@ pub async fn converting<F: Future>(work: F) -> F::Output {
 fn refusal() -> Option<String> {
     let set = crate::invocation::var_os(trial::CONVERT);
     let asked = trial::converts(set.as_deref()) || ALLOWED.try_with(|_| ()).is_ok();
-    (!asked).then(trial::refusal)
+    (!asked).then(|| trial::refusal(Shipped.asking()))
 }
 
 /// The library in this binary, for a program that may be told to move nothing.
@@ -45,6 +45,10 @@ impl Libraries for Shipped {
 
     fn converts(&self, _: &Did) -> bool {
         refusal().is_none()
+    }
+
+    fn asking(&self) -> &str {
+        "Set TONK_CONVERT_SPACES=1 to convert it, on a copy first"
     }
 }
 

@@ -426,7 +426,9 @@ async fn the_agent_peer_leaves_a_space_and_a_profile_of_an_earlier_release() {
         peer.call("tonk_list_spaces", &json!({})).await.unwrap();
         for tool in ["tonk_query", "tonk_evaluate", "publish_retained"] {
             let refused = peer.call(tool, &note("Rye")).await;
-            refused.expect_err("the space is held");
+            let refused = refused.expect_err("the space is held");
+            assert!(refused.contains("for its person to decide"), "{refused}");
+            assert!(!refused.contains(dialog_reactor::trial::CONVERT));
         }
         // By a page the space draws, whose requests the peer relays.
         let at = format!("/api/repository/{key}/branch/main/move/convert");

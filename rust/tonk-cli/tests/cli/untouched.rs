@@ -253,6 +253,33 @@ async fn it_leaves_the_profile_of_an_earlier_release_that_defines_nothing() -> R
     Ok(())
 }
 
+/// Forgetting it is asked for by name, and says nothing of what would stand in
+/// its place: a profile the earlier release cannot open.
+#[dialog_common::test]
+fn it_does_not_reset_the_profile_of_an_earlier_release() -> Result<()> {
+    if dialog_reactor::trial::BUILD == dialog_reactor::trial::Build::Release {
+        return Ok(());
+    }
+    let tmp = tempfile::tempdir()?;
+    let of_dialog = if cfg!(target_os = "macos") {
+        "Library/Application Support/dialog"
+    } else {
+        ".local/share/dialog"
+    };
+    let home = tmp.path().join(of_dialog);
+    unpack(PROFILE, &home)?;
+    let kept = files(&home)?;
+    let run = crate::cli_space::tonk_cmd(tmp.path(), &["identity", "--reset"], &[])
+        .env_remove("XDG_DATA_HOME")
+        .env_remove(dialog_reactor::trial::CONVERT)
+        .output()?;
+    assert!(!run.status.success());
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert!(said.contains(dialog_reactor::trial::CONVERT), "{said}");
+    assert!(files(&home)? == kept, "nothing was written into it");
+    Ok(())
+}
+
 /// Write the files `store` holds, each as hex by its path, under `at`.
 fn unpack(store: &[u8], at: &Path) -> Result<()> {
     let mut held = Vec::new();

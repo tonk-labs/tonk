@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use dialog_effects::credential::CredentialError;
-use dialog_effects::storage::Directory;
+use dialog_effects::storage::{Directory, Location};
 use dialog_peer::{OpenCredential, Peer, Session};
 use dialog_storage::provider::storage::NativeSpace;
 use dialog_ucan::UcanDelegation;
@@ -192,6 +192,7 @@ pub async fn open() -> Result<Peer<NativeSpace>> {
 /// (`.tonk/`) the previous identity owned will be unreachable
 /// without re-delegation.
 pub async fn reset() -> Result<Peer<NativeSpace>> {
+    crate::trial::admit_profile(&Location::new(Directory::Profile, PROFILE_NAME)).await?;
     // The profile's key is kept in the credential store of the profile
     // directory, beside the keys of everything else kept there, so a
     // reset forgets that one key rather than removing a directory.

@@ -1125,7 +1125,8 @@ pub(crate) async fn push_after_answer(app: crate::router::AppState) {
 async fn account_may_sync(tonk: &TonkState) -> Result<(), TonkWorkerError> {
     let profile = tonk.profile.did();
     if tonk.sync_queue.is_account_earlier() && !super::library::Shipped.converts(&profile) {
-        return Err(TonkWorkerError::Forbidden(dialog_reactor::trial::refusal()));
+        let refusal = dialog_reactor::trial::refusal(dialog_reactor::trial::ASKING);
+        return Err(TonkWorkerError::Forbidden(refusal));
     }
     let account = tonk
         .reactor

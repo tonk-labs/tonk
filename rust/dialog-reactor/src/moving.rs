@@ -37,6 +37,11 @@ pub trait Libraries: ConditionalSend + ConditionalSync {
     /// space `subject` to be moved (see [`crate::trial`]). Whoever carries
     /// the libraries has to answer it.
     fn converts(&self, subject: &Did) -> bool;
+
+    /// What a refusal ends in: how the one who reads it asks for the move.
+    fn asking(&self) -> &str {
+        crate::trial::ASKING
+    }
 }
 
 /// The library in this binary: what a program without an origin to read it
