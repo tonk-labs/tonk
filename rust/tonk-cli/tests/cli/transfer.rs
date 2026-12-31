@@ -8,6 +8,7 @@ use dialog_corpus::{Relation, Selector};
 use dialog_reactor::ExportRefused;
 use dialog_reactor::trial::{Build, helpers::as_of};
 use futures_util::TryStreamExt as _;
+use tonk_cli::eval::{self, Source};
 use tonk_cli::site::TonkSite;
 use tonk_cli::transfer::{self, Destination, TransferError};
 use tonk_cli::trial::converting;
@@ -153,7 +154,9 @@ async fn it_converts_an_export_of_0_5_into_a_new_space() -> Result<()> {
     let path = garden(&test)?;
     let plan = converting(transfer::plan_import(&test.site, "main", &path)).await?;
     assert!(plan.converts && plan.artifacts > 1000, "{plan:?}");
-    let imported = converting(transfer::import(&test.site, &path)).await?;
+    // Made by one run of the tool, and filled by the next.
+    let site = TonkSite::open_with(&test.site.root, test.config.clone()).await?;
+    let imported = converting(transfer::import(&site, &path)).await?;
     // What a migration of the space itself keeps, too.
     let kept = transfer::left_out(&imported);
     assert_eq!(kept.len(), 2, "{kept:#?}");
@@ -173,9 +176,9 @@ async fn it_converts_an_export_of_0_5_into_a_new_space() -> Result<()> {
         concludes("on:xyz.pets/bowl") && concludes("on:xyz.pets.pet/mood"),
         "{rules:?}"
     );
-    let rows = test
-        .eval_inline("(select (?pet :pet/name ?name :pet/age ?age))")
-        .await?;
+    let asked = "(select (?pet :pet/name ?name :pet/age ?age))".to_owned();
+    let asked = Source::Inline(asked);
+    let rows = eval::run_against_site(&site, asked, eval::Options::default()).await?;
     assert!(rows.stdout.contains("Ann"), "{}", rows.stdout);
     Ok(())
 }
@@ -213,6 +216,37 @@ async fn it_takes_no_export_of_0_5_where_something_is() -> Result<()> {
             assert!(refused.to_string().contains("tonk space new"));
         }
         assert_eq!(test.tree_root().await?, before, "{wrote}");
+    }
+    Ok(())
+}
+
+/// Nor into a branch that got no library by being made: it may be a space that
+/// has still to be fetched, or hold a whole one that was imported.
+#[dialog_common::test]
+async fn it_takes_no_export_of_0_5_where_no_space_was_made() -> Result<()> {
+    let test = TestSite::new().await?;
+    let path = garden(&test)?;
+    let whole = test.parent.join("whole.csv");
+    transfer::export(&test.site, Destination::File(whole.clone())).await?;
+    for import in [None, Some(&whole)] {
+        if let Some(whole) = import {
+            transfer::import_branch(&test.site, "back", whole).await?;
+        }
+        let head = async || -> Result<_> {
+            let back = test.site.named_branch("back").await?;
+            Ok(back.handle().revision())
+        };
+        let before = head().await?;
+        assert_eq!(before.is_some(), import.is_some());
+        let refused = converting(transfer::import_branch(&test.site, "back", &path)).await;
+        assert!(
+            matches!(
+                refused,
+                Err(TransferError::EarlierRelease(ExportRefused::Occupied))
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(head().await?, before);
     }
     Ok(())
 }

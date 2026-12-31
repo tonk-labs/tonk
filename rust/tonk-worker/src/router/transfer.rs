@@ -293,15 +293,17 @@ pub async fn import(
         .repository(&path.repo)
         .branch(&path.branch);
 
-    if earlier.is_unconverted() {
-        let session = tonk_branch
-            .acquire(&tonk_state.operator)
+    let session = tonk_branch
+        .acquire(&tonk_state.operator)
+        .await
+        .map_err(|e| TonkWorkerError::Router(e.to_string()))?;
+    let admits = async || match earlier.is_unconverted() {
+        true => admits_export(session.handle(), &Shipped, &tonk_state.operator)
             .await
-            .map_err(|e| TonkWorkerError::Router(e.to_string()))?;
-        admits_export(session.handle(), &Shipped, &tonk_state.operator)
-            .await
-            .map_err(|refused| TonkWorkerError::Router(refused.to_string()))?;
-    }
+            .map_err(|refused| TonkWorkerError::Router(refused.to_string())),
+        false => Ok(()),
+    };
+    admits().await?;
 
     // The import publishes against the head it read, and nothing holds
     // other writers of the branch off meanwhile, so one that loses the
@@ -320,15 +322,13 @@ pub async fn import(
             Err(dialog_reactor::ImportError::Commit(dialog_repository::CommitError::Publish(
                 dialog_repository::PublishError::VersionMismatch { .. },
             ))) if attempt < IMPORT_ATTEMPTS => {
-                let session = tonk_branch
-                    .acquire(&tonk_state.operator)
-                    .await
-                    .map_err(|e| TonkWorkerError::Router(e.to_string()))?;
                 session
                     .handle()
                     .refresh(&tonk_state.operator)
                     .await
                     .map_err(|e| TonkWorkerError::Router(e.to_string()))?;
+                // Whoever won it wrote here.
+                admits().await?;
             }
             Err(e) => return Err(TonkWorkerError::Router(e.to_string())),
         }
@@ -358,6 +358,7 @@ pub async fn import(
                     let kept = entry.became.err()?;
                     Some(format!("not converted: {}: {kept}", entry.of))
                 }));
+                super::query::send_and_show(&tonk, branch).await;
             }
             Err(error) => left_out.push(format!(
                 "what the file defines is not converted yet, which is tried again when the space \
@@ -392,7 +393,12 @@ pub async fn import(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod earlier_export_tests {
     use super::*;
+    use dialog_credentials::Ed25519Signer;
+    use dialog_query::{ConceptQuery, Query};
     use dialog_reactor::trial::{Build, helpers::as_of};
+    use dialog_varsig::Principal as _;
+    use tonk_schema::meta::Name;
+    use tonk_schema::prelude::DidExt as _;
     use tonk_schema::upgrade::{EARLIER_EXPORT_HELD, EARLIER_EXPORT_OCCUPIED};
 
     use crate::router::command::tests::native::test_state;
@@ -408,6 +414,13 @@ mod earlier_export_tests {
     /// What `tonk export` of 0.9.5 writes of a space of a person's own.
     const GARDEN: &[u8] = include_bytes!("../../../tonk-migration/tests/stores/garden.csv.zst");
 
+    fn garden() -> Vec<u8> {
+        let mut csv = Vec::new();
+        let mut packed = ruzstd::decoding::StreamingDecoder::new(GARDEN).unwrap();
+        std::io::copy(&mut packed, &mut csv).unwrap();
+        csv
+    }
+
     /// An export of 0.5 is held while nobody asked for its conversion. A new
     /// space takes and converts it once its person did, and then takes no
     /// second one. A refusal writes nothing. Native, as the state is; the
@@ -420,16 +433,14 @@ mod earlier_export_tests {
             State(state.clone()),
             Path("moved".to_owned()),
             HeaderMap::new(),
-            Bytes::from("{}"),
+            Bytes::from(r#"{"branch":{"main":{}}}"#),
         );
         let (_, made) = made.await.expect("a space");
         let path = || EvaluatePath {
             repo: made.0.name.clone(),
             branch: "main".to_owned(),
         };
-        let mut csv = Vec::new();
-        let mut packed = ruzstd::decoding::StreamingDecoder::new(GARDEN).unwrap();
-        std::io::copy(&mut packed, &mut csv).unwrap();
+        let csv = garden();
         let refuses = async |why: &str| {
             let before = rows(&state, &path()).await;
             let refused = import(State(state.clone()), Path(path()), csv.clone().into()).await;
@@ -449,8 +460,19 @@ mod earlier_export_tests {
             space.acquire(&tonk.operator).await.unwrap()
         };
         crate::router::library::convert(main.handle());
+        // A page that is open shows what was converted, with nothing asked.
+        let names = ConceptQuery::from(Query::<Name>::default());
+        let mut page = main.subscribe(names, None, 0);
+        while page.try_recv().is_ok() {}
         let taken = import(State(state.clone()), Path(path()), csv.clone().into()).await;
         let taken = taken.expect("it is taken").0;
+        let mut shown = Vec::new();
+        while let Ok(frame) = page.try_recv() {
+            shown.push(format!("{frame:?}"));
+        }
+        let last = shown.last().expect("the page is told");
+        // The page the space opens on has another name in 0.6.
+        assert!(last.contains("xyz.tonk/blank:"), "{shown:?}");
         // The fixture has one view and one cell that 0.6 cannot carry.
         let kept = taken.left_out.iter();
         let kept = kept.filter(|out| out.starts_with("not converted: "));
@@ -467,6 +489,37 @@ mod earlier_export_tests {
         }
         drop(tonk);
         refuses(EARLIER_EXPORT_OCCUPIED).await;
+    }
+
+    /// Another person's space that is mounted and still to be fetched takes
+    /// none: the next push would put it among what they have.
+    #[dialog_common::test]
+    async fn it_takes_no_export_of_0_5_into_a_space_still_to_be_fetched() {
+        let state = test_state().await;
+        let theirs = Ed25519Signer::generate().await.unwrap().did();
+        {
+            let tonk = state.read().await.clone();
+            let remote = Some("https://example.invalid/ucan/");
+            let mounted = crate::router::join::mount_replica(&tonk, &theirs, remote, None);
+            mounted.await.expect("it is mounted");
+        }
+        let main = {
+            let tonk = state.read().await;
+            let space = tonk.reactor.repository(theirs.repo_key()).branch("main");
+            space.acquire(&tonk.operator).await.unwrap()
+        };
+        crate::router::library::convert(main.handle());
+        let path = EvaluatePath {
+            repo: theirs.repo_key().to_owned(),
+            branch: "main".to_owned(),
+        };
+        let taken = import(State(state.clone()), Path(path), garden().into()).await;
+        assert!(
+            matches!(&taken, Err(TonkWorkerError::Router(said)) if said == EARLIER_EXPORT_OCCUPIED),
+            "{:?}",
+            taken.err()
+        );
+        assert!(main.handle().revision().is_none());
     }
 
     /// One of a space that was converted has rows of 0.5 too, and is taken.

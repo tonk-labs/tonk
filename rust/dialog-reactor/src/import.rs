@@ -20,7 +20,7 @@ use super::{Libraries, installs, trial::Asked};
 pub enum ExportRefused {
     /// It would be converted, and nobody asked for that.
     Held,
-    /// Somebody wrote to the branch.
+    /// Somebody wrote to the branch, or it was not made here.
     Occupied,
     /// What the branch holds could not be read.
     Unread(String),
@@ -39,9 +39,9 @@ impl std::fmt::Display for ExportRefused {
 impl std::error::Error for ExportRefused {}
 
 /// Whether a file that an earlier release exported may be imported into
-/// `branch`: its person asked for the conversion, and the branch is new. Ask it
-/// before the import, which writes. After it, [`BranchReference::convert`]
-/// converts what came.
+/// `branch`: its person asked for the conversion, and the branch is new
+/// ([`installs::is_new`]). Ask it before the import, which writes. After it,
+/// [`BranchReference::convert`] converts what came.
 ///
 /// # Errors
 ///

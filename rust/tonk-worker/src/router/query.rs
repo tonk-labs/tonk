@@ -209,6 +209,16 @@ pub(super) async fn convert_late(tonk: &crate::worker::TonkState) {
     }
 }
 
+/// Have what was converted on `branch` pushed, and shown on the pages that are
+/// open.
+pub(super) async fn send_and_show(
+    tonk: &crate::worker::TonkState,
+    branch: crate::reactor::BranchReference<'_>,
+) {
+    send(tonk, branch).await;
+    tonk.reactor.run_scheduled_polls(&tonk.operator).await;
+}
+
 /// Convert what came late to `branch`
 /// ([`crate::reactor::BranchReference::convert_late`]), say what became of it,
 /// and have it pushed and shown. A failure is only logged.
@@ -239,8 +249,7 @@ async fn show_late(
     match late {
         Ok(Some(moved)) => {
             log_moved(name, &moved);
-            send(tonk, branch).await;
-            tonk.reactor.run_scheduled_polls(&tonk.operator).await;
+            send_and_show(tonk, branch).await;
         }
         Ok(None) => {}
         Err(ReactorError::Paused) => {

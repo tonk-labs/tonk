@@ -11,13 +11,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Display;
 
 use base58::{FromBase58 as _, ToBase58 as _};
-use dialog_corpus::history::{HistorySelector, Version};
+use dialog_corpus::history::{Edition, HistorySelector, Version};
 use dialog_corpus::{
     Changes, Entity, Fact, Instruction, Relation, Selector, Statement as _, Value,
 };
+use dialog_effects::authority::{Identify, OperatorExt as _};
 use dialog_query::{Output as _, Query, Term};
-use dialog_repository::Branch;
+use dialog_repository::{Branch, branch_of, origin_of};
 use futures_util::{StreamExt as _, TryStreamExt as _};
+use tonk_account::MAIN_BRANCH;
 use tonk_schema::domain::seed;
 use tonk_schema::{SeedAvailable, SeedInstall, SeedInstalled, SeedMade};
 
@@ -264,36 +266,61 @@ fn said(the: &Relation, of: &Entity, is: &Value) -> String {
 /// the record of the install.
 const SET_UP: [&str; 3] = ["xyz.tonk.repo/name", "xyz.tonk.membership/", RECORD];
 
-/// Whether nobody wrote to `branch` since it was made: all it ever recorded is
-/// the commit that brought its library, and what a space is set up with.
+/// Whether `branch` was made on this device and nobody wrote to it since: all
+/// it ever recorded is the commit that brought its library, and what a space is
+/// set up with.
 ///
 /// It is asked before something goes in that may stand beside nobody's data, so
-/// what cannot be told is no. A space made of a person's own seed holds theirs,
-/// and one whose library was brought up to date has two such commits: neither
-/// is new.
+/// what cannot be told is no. A branch without a library is not new either: it
+/// may be another person's space that has still to be fetched, and what went in
+/// would be sent to them. Nor is one that got its library otherwise than by
+/// being made, with an import of a whole space say, nor one whose library was
+/// brought up to date.
 pub async fn is_new<Env: SelectProvider>(branch: &Branch, env: &Env) -> Result<bool, String> {
+    let authority = Identify.perform(env).await;
+    let authority = authority.map_err(unread("who writes here"))?;
+    let line = branch_of(branch.of(), authority.profile(), branch.name());
+    let here = origin_of(&line, &authority.did());
     let history = branch.history(env);
     let records = history.select(HistorySelector::All);
     tokio::pin!(records);
     let mut library = None;
+    let mut installs = Vec::new();
     let mut wrote = HashSet::new();
     while let Some(record) = records.next().await {
         let (version, record) = record.map_err(unread("what was written"))?;
+        if version.origin != here {
+            return Ok(false);
+        }
         let claim = record.claim();
         let the = claim.the.as_str();
         if record.is_assertion() && claim.of.as_str() == HOME && the == "db.name/referent" {
             library.get_or_insert(version);
         }
-        if let ("xyz.tonk.seed/source", Value::String(source)) = (the, &claim.is)
-            && !is_shipped(source)
-        {
-            return Ok(false);
+        match (the, &claim.is) {
+            ("xyz.tonk.seed/source", Value::String(source)) if !is_shipped(source) => {
+                return Ok(false);
+            }
+            ("xyz.tonk.seed/install-version", Value::String(version)) => {
+                installs.push(version.clone());
+            }
+            _ => {}
         }
         if !SET_UP.iter().any(|of| the.starts_with(of)) {
             wrote.insert(version);
         }
     }
-    Ok(wrote.into_iter().all(|version| Some(version) == library))
+    let Some(library) = library else {
+        return Ok(false);
+    };
+    // The command line tool records no install. It puts the library in `main`,
+    // as the first commit there.
+    let first = library.edition == Edition::GENESIS && branch.name() == MAIN_BRANCH;
+    let made = match installs.is_empty() {
+        true => first,
+        false => installs.contains(&encode_version(&library)),
+    };
+    Ok(made && wrote.into_iter().all(|version| version == library))
 }
 
 /// Every fact the commit at `version` wrote on `branch`.

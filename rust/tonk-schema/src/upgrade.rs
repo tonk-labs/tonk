@@ -82,10 +82,11 @@ Nothing was imported, and the file is unharmed. To convert it into a new space:
   TONK_CONVERT_SPACES=1 tonk --space back import FILE";
 
 /// Why an [export of 0.5](EarlierExport) goes into no space that somebody wrote
-/// to: what it defines would stand beside what is defined there.
+/// to, or that was not made here: what it defines would stand beside what is
+/// defined there, and be sent to whoever has the space.
 pub const EARLIER_EXPORT_OCCUPIED: &str = "\
-an earlier tonk exported this file, and only a new space takes it: this one is in use already. \
-Nothing was imported, and the file is unharmed. To convert it into a new space:
+an earlier tonk exported this file, and only a new space takes it: one that was made on this \
+device, with nothing in it yet. Nothing was imported, and the file is unharmed. To convert it into a new space:
   tonk space new back
   tonk --space back import FILE";
 
