@@ -31,6 +31,8 @@
 
 #[cfg(target_arch = "wasm32")]
 mod bridge;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub use bridge::prepare_runtime;
 /// Install what runs when a guest asks the host to register an account.
 /// The dialog lives in the shell, which depends on this crate, so the
 /// behaviour is supplied rather than named here.

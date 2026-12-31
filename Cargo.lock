@@ -5558,6 +5558,7 @@ dependencies = [
  "dialog-credentials",
  "dialog-ucan-core",
  "dialog-varsig",
+ "futures-util",
  "indexmap",
  "ipld-core",
  "js-sys",
