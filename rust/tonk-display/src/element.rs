@@ -1351,6 +1351,32 @@ mod tests {
         assert!(slot.is_connected());
     }
 
+    /// The first element of a tag that a view draws gets the watch of the
+    /// tag's definition beside it, which stays when the element goes.
+    #[dialog_common::test]
+    async fn it_shows_the_embedders_slot_once_the_last_row_is_gone() {
+        let host = Host::new();
+        let display = host
+            .display(
+                "<tonk-display model='app.todo/item'>\
+                 <b slot='empty' hidden>none yet</b></tonk-display>",
+            )
+            .await;
+        let slot = display.query_selector("b").unwrap().unwrap();
+        let ops = [element(0, "p", json!([]), json!([])), place(0, None)];
+        draw(&display, begin("1", &ops)).await;
+        assert_eq!(state_of(&display), "ready");
+        let watch = host.document.create_element("tonk-element-watch").unwrap();
+        let root = display.query_selector(":scope > tonk-view").unwrap();
+        root.unwrap().append_child(&watch).unwrap();
+
+        let ops = [json!({ "Remove": { "id": 0, "dropped": [0] } })];
+        draw(&display, json!({ "nonce": "1", "from": 3, "ops": ops })).await;
+        assert_eq!(state_of(&display), "empty");
+        assert!(!slot.has_attribute("hidden"));
+        assert!(watch.is_connected());
+    }
+
     #[dialog_common::test]
     async fn it_says_what_is_missing_and_draws_once_it_comes() {
         let host = Host::new();
