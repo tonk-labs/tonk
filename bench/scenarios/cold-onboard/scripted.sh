@@ -12,7 +12,7 @@ npx --yes tonk status
 
 npx --yes tonk eval -c '
 (concept :note/title :the bench.note/title :as text @description "The note title")
-(assert (fresh :note/title "Cold onboarding worked"))
+(assert (id:onboarded :note/title "Cold onboarding worked"))
 '
 npx --yes tonk push || true
 npx --yes tonk status

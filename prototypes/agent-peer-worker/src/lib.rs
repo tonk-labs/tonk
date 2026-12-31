@@ -21,6 +21,8 @@
 //!
 //! Each response carries `x-spike-timing`: milliseconds per phase and the
 //! wasm linear memory before and after.
+// The futures of the pinned dialog nest deeper than the default limit.
+#![recursion_limit = "256"]
 
 use axum::body::Body;
 use base64::Engine as _;

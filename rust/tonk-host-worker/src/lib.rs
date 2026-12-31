@@ -23,6 +23,8 @@
 //! build with `worker-build --release` in this directory, and serve with
 //! `wrangler dev --var ACCESS_SERVICE_URL:<its url> --var
 //! MCP_SESSION_SECRET:<anything>`.
+// The futures of the pinned dialog nest deeper than the default limit.
+#![recursion_limit = "256"]
 
 use axum::body::Body;
 use dialog_credentials::Ed25519Signer;
