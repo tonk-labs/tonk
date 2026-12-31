@@ -665,7 +665,7 @@
       "variants": "Fresh or returning visitor; no account or an account; raw or percent-encoded DID (a normalizing deployment redirects to the encoded form); the bare address or a route of the space (/space/{did}/notebook/…); already a member; space unpublished before or after the first visit."
     },
     {
-      "evidence": "Local Hub browser test covers reload, pending requests, replacement and retained membership.",
+      "evidence": "Local Hub browser test covers reload, pending requests, replacement and retained membership. library-elements.test.mjs covers a press during a status read.",
       "gaps": "Hosted deployment and concurrent inviter devices in a browser.",
       "group": "Spaces: account directory, sync, and collaboration",
       "id": "COLLAB-08",

@@ -7408,7 +7408,8 @@ element!: &personal-link
           self.addEventListener('click', async event => {
             const action = event.target.closest('[data-personal]')?.dataset.personal;
             const state = self._state;
-            if (!action || !state || state.busy) return;
+            if (!action || !state) return;
+            if (state.busy) { state.next = action; return; }
             if (action === 'copy') {
               try {
                 await navigator.clipboard.writeText(state.data.url);
@@ -7463,9 +7464,11 @@ element!: &personal-link
         state.busy = true;
         clearTimeout(self._timer);
         // A pending admission may change the reviewed counts. Do not show
-        // a confirmation against a snapshot that is being replaced.
+        // a confirmation against a snapshot that is being replaced: a press
+        // meanwhile waits for the new one, since a disabled button would
+        // lose it.
+        state.next = null;
         if (background) {
-          for (const button of self.querySelectorAll('[data-personal]')) button.disabled = true;
           if (state.data.pending) self.notice('Confirming access…');
         } else {
           state.panel = '';
@@ -7510,8 +7513,8 @@ element!: &personal-link
         } finally {
           state.busy = false;
           if (self._state === state) {
-            for (const button of self.querySelectorAll('[data-personal]')) button.disabled = false;
             self.schedule();
+            if (state.next) self.querySelector(`[data-personal="${state.next}"]`)?.click();
           }
         }
       }
