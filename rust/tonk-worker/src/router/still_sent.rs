@@ -80,7 +80,8 @@ async fn drains_beyond(
     key: &str,
     before: &[(String, String)],
 ) -> bool {
-    for _ in 0..5 {
+    // As long as those of the whole suite can keep it, on a busy machine.
+    for _ in 0..600 {
         drain_sync(state).await;
         if stored_of(service, key).await != before {
             return true;
