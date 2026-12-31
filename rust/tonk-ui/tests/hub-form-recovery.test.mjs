@@ -255,3 +255,21 @@ test('creation clears the filter and focuses the expanded space without opening 
   return method('space-create', 'made')({ closest: () => sheet }, '/space/did:key:Library')
     .then(() => assert.deepEqual(events, ['', true, '.hub-toggle', 'visible']));
 });
+
+test('the hub counts no space once the last one is gone', () => {
+  const count = { textContent: '1' };
+  const [sort, search, create] = [{ disabled: false }, { disabled: false }, { disabled: false }];
+  const parts = { '[data-space-count]': count, '[data-space-sort]': sort, '[data-space-search]': search };
+  const display = attributes({ querySelector: () => null });
+  const sheet = attributes({
+    dataset: { list: 'ready' },
+    querySelector: selector => selector.endsWith('tonk-display') ? display : parts[selector],
+    querySelectorAll: () => [create],
+  });
+  display.setAttribute('data-state', 'empty');
+  method('hub-discover', 'list')({ querySelector: () => sheet });
+  assert.equal(count.textContent, '0');
+  assert.ok(sheet.hasAttribute('data-empty'));
+  assert.ok(sort.disabled && search.disabled);
+  assert.equal(create.disabled, false, 'a new space can still be made');
+});
