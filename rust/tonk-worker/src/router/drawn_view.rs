@@ -746,6 +746,7 @@ mod tests {
     /// requests are relayed, is refused.
     #[dialog_common::test]
     async fn it_draws_a_space_of_an_earlier_release_once_its_person_asks() {
+        let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
         let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
         let repo = host.at.split('/').nth(3).expect("a repository").to_owned();
         let stands = async || {

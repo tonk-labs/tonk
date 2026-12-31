@@ -1313,6 +1313,7 @@ mod load_outcome_tests {
     /// after the move: it waits, and is routed once the space is moved.
     #[dialog_common::test]
     async fn it_routes_a_page_once_its_space_is_converted() {
+        let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
         use crate::router::query::{QueryTarget, move_when_reached};
         use tonk_schema::prelude::DidExt as _;
 

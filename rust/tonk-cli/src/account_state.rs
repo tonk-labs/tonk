@@ -11,6 +11,7 @@ use dialog_capability::Subject;
 use dialog_effects::credential::CredentialError;
 use dialog_effects::storage::Directory;
 use dialog_peer::{Peer, Session};
+use dialog_reactor::trial;
 use dialog_remote_ucan::UcanAddress;
 use dialog_repository::{ConnectedReplica, Repository, SiteAddress, Upstream};
 use dialog_storage::provider::storage::{NativeSpace, Storage};
@@ -19,6 +20,8 @@ use tonk_account::{
     AccountStateStatus, CreateGenesis, RemotePresence, probe_remote_main, publish_genesis_if_absent,
 };
 use tonk_schema::{Replica, prelude::DidExt as _};
+
+use crate::trial::Shipped;
 
 /// Stable derivation context for the account-system operator.
 ///
@@ -637,7 +640,9 @@ async fn hydrate(
         .await?;
 
     match probe_remote_main(&remote, operator).await {
-        Ok(RemotePresence::Present(_)) => {
+        Ok(RemotePresence::Present(head)) => {
+            // Taken in, the profile would be one of the earlier release.
+            trial::takes(&Shipped, branch.of(), &head)?;
             // Download, not a bare pull: `main` is the access branch the
             // operator proves from, and a head that runs ahead of the local
             // archive would have its own hydration authorized by a walk
@@ -654,9 +659,10 @@ async fn hydrate(
                 })
                 .perform(operator)
                 .await?;
-            if let CreateGenesis::Loser(_) =
+            if let CreateGenesis::Loser(head) =
                 publish_genesis_if_absent(branch, &remote, operator).await?
             {
+                trial::takes(&Shipped, branch.of(), &head)?;
                 // Adopt the winner by pulling: the pull integrates the
                 // established head AND records it as this branch's sync
                 // base, so the next push fast-forwards instead of CASing

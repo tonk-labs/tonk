@@ -299,12 +299,21 @@ pub(super) async fn move_when_reached(
             Err(error) if is_absence(&error) => return Ok(()),
             Err(error) => return Err(error),
         };
-        if let Some(waits) = branch.waiting().filter(|waits| told != Some(*waits)) {
-            told = Some(waits);
-            let _ = page.send(Bytes::from_static(waiting_frame(waits)));
-        }
         branch.hurry();
-        let _trying = branch.trying().await;
+        // Whoever tries keeps its turn while it waits, for a person maybe, so
+        // those behind it are told what it met, as it is.
+        let _trying = loop {
+            let refused = branch.refused();
+            if let Some(waits) = branch.waiting().filter(|waits| told != Some(*waits)) {
+                told = Some(waits);
+                let _ = page.send(Bytes::from_static(waiting_frame(waits)));
+            }
+            tokio::select! {
+                trying = branch.trying() => break trying,
+                _ = refused => {}
+                _ = page.closed() => return Ok(()),
+            }
+        };
         let moved = {
             let tonk = state.read().await;
             branch.retry_migration();

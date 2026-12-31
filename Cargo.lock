@@ -5126,6 +5126,7 @@ dependencies = [
  "rand 0.9.5",
  "reqwest 0.12.28",
  "rustix",
+ "ruzstd",
  "semver",
  "serde",
  "serde_ipld_dagcbor",

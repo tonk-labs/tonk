@@ -96,9 +96,11 @@ tracing-subscriber = { workspace = true }
 tracing-log = { workspace = true }
 
 [dev-dependencies]
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 anyhow = { workspace = true }
 dialog-common = { workspace = true, features = ["helpers"] }
 dialog-peer = { workspace = true, features = ["helpers"] }
+dialog-reactor = { workspace = true, features = ["helpers"] }
 futures-util = { workspace = true }
 rand = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }

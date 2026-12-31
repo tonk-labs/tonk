@@ -337,6 +337,30 @@ async fn migrate_state<S: PeerSpace>(
         .map_err(|again| PeerError::Upgrade(format!("{first}; retrying failed: {again}")))
 }
 
+/// Where the space of the profile at `location` is, whose spaces resolve
+/// against `base`. It writes nothing, so a profile can be looked at before it is
+/// opened, and it does not say that there is one.
+pub async fn find_home<S>(
+    location: &Location,
+    base: &Directory,
+    storage: &Storage<S>,
+) -> Result<Location, PeerError>
+where
+    S: PeerSpace + Resource<Location, Error: Display>,
+    CredentialStore<S>: Provider<storage_fx::Load> + Provider<storage_fx::Create>,
+{
+    let key = OpenCredential::load(location.name.clone())
+        .at(location.directory.clone())
+        .perform(&CredentialStore::<S>::default())
+        .await;
+    match key {
+        Ok(key) => home(location, base, &key.did(), storage).await,
+        // One from before keys were kept apart has its key in its space.
+        Err(dialog_peer::IdentityError::NotFound) => Ok(location.clone()),
+        Err(error) => Err(PeerError::Open(error.to_string())),
+    }
+}
+
 /// Where the home space of the profile `profile` is: among the spaces it
 /// names, under its own DID, like any other space. The profile's name
 /// finds its key, and the key says where its space is.

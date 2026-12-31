@@ -209,10 +209,32 @@ pub(crate) fn notify_profile_changed(_except: Option<&crate::router::ClientId>) 
 /// (`arrived: false`): there is nothing here to go on reading.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub(crate) fn notify_outdated(space: Option<&str>, arrived: bool) {
-    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen::JsValue;
+
+    tell_pages(outdated_message(space, arrived));
+
+    fn outdated_message(space: Option<&str>, arrived: bool) -> JsValue {
+        let message = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&message, &"type".into(), &"update-needed".into());
+        if let Some(space) = space {
+            let _ = js_sys::Reflect::set(&message, &"space".into(), &space.into());
+        }
+        if !arrived {
+            let _ = js_sys::Reflect::set(&message, &"arrived".into(), &JsValue::FALSE);
+        }
+        message.into()
+    }
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn notify_outdated(_space: Option<&str>, _arrived: bool) {}
+
+/// Post `message` to every top document.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn tell_pages(message: wasm_bindgen::JsValue) {
+    use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::{JsFuture, spawn_local};
 
-    let message = outdated_message(space, arrived);
     let Ok(global) = js_sys::global().dyn_into::<web_sys::ServiceWorkerGlobalScope>() else {
         return;
     };
@@ -238,22 +260,19 @@ pub(crate) fn notify_outdated(space: Option<&str>, arrived: bool) {
             }
         }
     });
+}
 
-    fn outdated_message(space: Option<&str>, arrived: bool) -> JsValue {
-        let message = js_sys::Object::new();
-        let _ = js_sys::Reflect::set(&message, &"type".into(), &"update-needed".into());
-        if let Some(space) = space {
-            let _ = js_sys::Reflect::set(&message, &"space".into(), &space.into());
-        }
-        if !arrived {
-            let _ = js_sys::Reflect::set(&message, &"arrived".into(), &JsValue::FALSE);
-        }
-        message.into()
-    }
+/// Tell every page that an earlier release wrote the account it is signed in
+/// to, which this trial leaves as it is: `{ type: "earlier-account" }`.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub(crate) fn notify_earlier_account() {
+    let message = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&message, &"type".into(), &"earlier-account".into());
+    tell_pages(message.into());
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) fn notify_outdated(_space: Option<&str>, _arrived: bool) {}
+pub(crate) fn notify_earlier_account() {}
 
 /// Tell the page a join ran on that the space it opens was moved by a newer
 /// version of tonk: `{ type: "update-needed", join: true }`.

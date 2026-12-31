@@ -1,15 +1,21 @@
 //! While 0.6 is tried out, this program moves nothing an earlier release
 //! wrote, unless its person set the switch, and pushes nothing of it.
 
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
 use anyhow::{Context as _, Result};
 use dialog_capability::identity::Fields;
+use dialog_corpus::Selector;
 use dialog_effects::authority::Attest;
 use dialog_repository::{Branch, Repository, Revision};
+use futures_util::TryStreamExt as _;
 use tonk_access_service::helpers::AccessServiceAddress;
 use tonk_cli::site::{SiteConfig, TonkSite};
 use tonk_cli::{account_state, eval, sync};
 
-use crate::common::AccountFixture;
+use crate::common::{AccountFixture, isolated_config};
 
 async fn write(site: &TonkSite, title: &str) -> Result<(), eval::EvalError> {
     let document = format!(
@@ -57,6 +63,7 @@ async fn account(fixture: &AccountFixture) -> Result<Branch> {
 async fn it_leaves_a_space_and_an_account_of_an_earlier_release(
     env: AccessServiceAddress,
 ) -> Result<()> {
+    let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
     let remote = format!("{}/", env.access_service_url.trim_end_matches('/'));
     let fixture = AccountFixture::with_account_remote(&remote).await?;
     fixture.activate_with(&env).await?;
@@ -160,4 +167,78 @@ async fn it_leaves_a_space_and_an_account_of_an_earlier_release(
     assert!(!moved.0, "it is of this release now");
     assert_ne!(env.stored().await?, stored);
     Ok(())
+}
+
+/// The profile tonk 0.9.5 makes for itself, before anyone signs in: see
+/// `stores/profile.sh`.
+const PROFILE: &[u8] = include_bytes!("../stores/profile.json.zst");
+
+/// A profile with no account holds five records and no definition, and its
+/// space is under its DID. It is one of the earlier release all the same:
+/// making a space, which would write into it, is refused, and every file stays
+/// as it was.
+#[dialog_common::test]
+async fn it_leaves_the_profile_of_an_earlier_release_that_defines_nothing() -> Result<()> {
+    let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
+    let tmp = tempfile::tempdir()?;
+    let config = SiteConfig {
+        profile_name: tonk_cli::site::PROFILE_NAME.to_owned(),
+        ..isolated_config(tmp.path())?
+    };
+    let home = tmp.path().join("_profile");
+    unpack(PROFILE, &home)?;
+    let kept = files(&home)?;
+    let root = tmp.path().join("garden");
+
+    for _ in 0..2 {
+        let made = TonkSite::init_at_with(&root, config.clone()).await;
+        let refused = format!("{:#}", made.err().context("its profile is held")?);
+        assert!(refused.contains("an earlier tonk wrote this"), "{refused}");
+        assert!(files(&home)? == kept, "nothing was written into it");
+        assert!(!root.exists(), "nor anywhere else");
+    }
+
+    let made = tonk_cli::trial::converting(TonkSite::init_at_with(&root, config));
+    let site = made.await?;
+    assert!(files(&home)? != kept);
+    let profile = site.profile.state();
+    let peer = site.operator.inner();
+    assert!(!profile.needs_migration(peer).await?);
+    for domain in ["db.attribute", "db.concept.with", "dialog.concept"] {
+        let defined = Selector::new().with_domain(&domain.parse()?);
+        let defined = profile.claims().select(defined).to_owned().perform(peer);
+        let defined: Vec<_> = defined.await?.try_collect().await?;
+        assert!(defined.is_empty(), "{defined:?}");
+    }
+    Ok(())
+}
+
+/// Write the files `store` holds, each as hex by its path, under `at`.
+fn unpack(store: &[u8], at: &Path) -> Result<()> {
+    let mut held = Vec::new();
+    std::io::copy(
+        &mut ruzstd::decoding::StreamingDecoder::new(store)?,
+        &mut held,
+    )?;
+    let held: BTreeMap<String, String> = serde_json::from_slice(&held)?;
+    for (path, bytes) in held {
+        let path = at.join(path);
+        fs::create_dir_all(path.parent().context("a file is in a directory")?)?;
+        fs::write(path, hex::decode(bytes)?)?;
+    }
+    Ok(())
+}
+
+/// Every file under `at`, by its path.
+fn files(at: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut found = BTreeMap::new();
+    for entry in fs::read_dir(at)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            found.extend(files(&path)?);
+        } else {
+            found.insert(path.clone(), fs::read(path)?);
+        }
+    }
+    Ok(found)
 }
