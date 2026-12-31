@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sha2_0_10::{Digest as _, Sha256};
 
 use crate::view::uploads;
-use crate::{Concept, Kept, Space};
+use crate::{Concept, Kept, Note, Space};
 
 /// What a claim of 0.6 is made of an attribute.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,9 +213,9 @@ pub(crate) struct Names {
     /// The relations that the library of 0.6 declares, and those that are
     /// fields of a command of a person's own.
     known: BTreeSet<String>,
-    /// The full name that another definition has, by the address of the one that
-    /// would have had it too and took another, and the facet of a view.
-    pub beside: BTreeMap<(String, Option<String>), String>,
+    /// What is said of each definition that would have had the name of another
+    /// and took one of its own, by its address, and the facet of a view.
+    pub beside: BTreeMap<(String, Option<String>), Note>,
 }
 
 /// One of those that would have one name: whether it is a person's, whether it
@@ -443,6 +443,7 @@ impl Names {
         }
         for (full, mut alike) in alike {
             alike.sort();
+            let by = alike[0].2.0.clone();
             for (own, _, (name, address)) in alike.into_iter().skip(1) {
                 let concepts = self.concepts.get_mut(&address);
                 let Some(Ok(record)) = concepts.or(self.commands.get_mut(&address)) else {
@@ -452,7 +453,13 @@ impl Names {
                 if own {
                     record.full = format!("{full}-{}", sum(&name));
                     record.short = tail(&record.full, 1);
-                    self.beside.insert((address, None), full.clone());
+                    let note = Note::Name {
+                        called: name,
+                        now: format!(":{}", record.full),
+                        name: format!(":{full}"),
+                        by: by.clone(),
+                    };
+                    self.beside.insert((address, None), note);
                 }
             }
         }
@@ -467,11 +474,18 @@ impl Names {
         }
         for (long, mut alike) in alike {
             alike.sort();
+            let by = alike[0].2.1.clone();
             for (own, _, of) in alike.into_iter().skip(1) {
                 if let Some(claim) = self.views.get_mut(&of).filter(|_| own) {
                     claim.long = format!("{long}-{}", sum(&of.1));
                     claim.short = tail(&claim.long, 2);
-                    self.beside.insert((of.0, Some(of.1)), long.clone());
+                    let note = Note::Name {
+                        called: of.1.clone(),
+                        now: format!(":{}", claim.long),
+                        name: format!(":{long}"),
+                        by: by.clone(),
+                    };
+                    self.beside.insert((of.0, Some(of.1)), note);
                 }
             }
         }

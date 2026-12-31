@@ -1,9 +1,9 @@
 //! What the concepts, commands and rules of a space become.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
-use tonk_migration::{Attribute, Concept, Kept, Note, Origin, Rule, Space, convert, moved};
+use tonk_migration::{Attribute, Concept, Kept, Origin, Rule, Space, convert, moved};
 
 fn space(text: &str) -> Space {
     serde_json::from_str(text).expect("a space")
@@ -283,11 +283,16 @@ fn it_gives_each_definition_a_name_of_its_own() {
             made.dedup();
             assert_eq!(made.len(), names.len(), "{made:?}");
 
-            let told = convert(&space).into_iter().filter(|outcome| {
-                let notes = &outcome.result.as_ref().expect("a text").notes;
-                notes.contains(&Note::Name(first.clone()))
+            let notes = convert(&space).into_iter();
+            let notes = notes.flat_map(|outcome| outcome.result.expect("a text").notes);
+            let told: BTreeSet<String> = notes.map(|note| note.to_string()).collect();
+            // It says which is which, by the names that a person knows.
+            let by = names[0];
+            let tells = names[1..].iter().map(|called| {
+                let now = &moved[&space.names[*called]];
+                format!("the name {first}, which `{by}` has: `{called}` is {now}")
             });
-            assert_eq!(told.count(), names.len() - 1, "{names:?}");
+            assert_eq!(told, tells.collect());
         }
     }
 }

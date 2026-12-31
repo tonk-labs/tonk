@@ -273,8 +273,17 @@ pub enum Note {
         command: String,
     },
     /// The name it would have in 0.6. Another definition has it, which 0.5
-    /// told from this one: `pet-name` beside `petName`.
-    Name(String),
+    /// told from this one: `cat` beside `pets/cat`.
+    Name {
+        /// What this one was called in 0.5: `pets/cat`.
+        called: String,
+        /// What it is called now: `:xyz.shop.pets/cat-` and eight letters.
+        now: String,
+        /// The name it goes without: `:xyz.shop.pets/cat`.
+        name: String,
+        /// What the one that has it was called: `cat`.
+        by: String,
+    },
 }
 
 /// Why something has no text. It stays stored as it is.
@@ -324,7 +333,12 @@ impl fmt::Display for Note {
             Note::Style(None) => write!(f, "the style written in it"),
             Note::Style(Some(name)) => write!(f, "the style {name}"),
             Note::Font(name) => write!(f, "the font {name}"),
-            Note::Name(name) => write!(f, "the name {name}, which another has"),
+            Note::Name {
+                called,
+                now,
+                name,
+                by,
+            } => write!(f, "the name {name}, which `{by}` has: `{called}` is {now}"),
             Note::Attribute { element, name } => write!(f, "{name} of {element}"),
             Note::Earlier { rule, command } => {
                 write!(f, "an answer to {command} as it is now, by the rule {rule}")
@@ -415,8 +429,8 @@ pub fn convert(space: &Space) -> Vec<Outcome> {
             Origin::View(of, facet) => (of.clone(), Some(facet.clone())),
             _ => continue,
         };
-        if let (Ok(converted), Some(name)) = (&mut outcome.result, names.beside.get(&of)) {
-            converted.notes.push(Note::Name(format!(":{name}")));
+        if let (Ok(converted), Some(note)) = (&mut outcome.result, names.beside.get(&of)) {
+            converted.notes.push(note.clone());
         }
     }
     out.extend(cell::outcomes(space, &names));

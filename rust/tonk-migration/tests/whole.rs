@@ -1183,6 +1183,10 @@ async fn it_names_a_definition_by_what_is_stored_alone() -> Result<()> {
 /// than the devices that moved before, and the space would hold it twice. Lines
 /// may only be added: for a space packed since, or for what is new in the
 /// library.
+///
+/// Where tonk's library gives up a relation or a name, leave it in
+/// `src/library.json`, so that it stays reserved: without it a person's
+/// `…-own` would lose its ending on the devices that move later.
 #[tokio::test]
 async fn it_calls_everything_what_it_always_did() -> Result<()> {
     let mut made = BTreeSet::new();
