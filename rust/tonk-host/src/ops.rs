@@ -137,6 +137,12 @@ fn retry_held_ms() -> i32 {
 /// once the move is done. Delivered to the consumer's `notice` method.
 const UPGRADING_CONTROL: &str = "upgrading";
 
+/// The control frame that says what was done where this view is shown and
+/// wasn't saved, by a page that was gone when it was refused. Delivered to
+/// the consumer's `notice` method, with what to say as `reason` and the
+/// event's id as `event`.
+const UNSAVED_CONTROL: &str = "unsaved";
+
 /// The control frame the worker sends when that move waits for the server,
 /// which can't be reached: nothing was written, and the rows follow once it
 /// answers. Delivered to the consumer's `notice` method.
@@ -199,6 +205,16 @@ fn handle_control_frame(
             let _ = Reflect::set(&payload, &"control".into(), &name.into());
             invoke_method(consumer, "notice", &payload, None);
         }
+        UNSAVED_CONTROL => {
+            let payload = js_sys::Object::new();
+            let _ = Reflect::set(&payload, &"control".into(), &UNSAVED_CONTROL.into());
+            let reason = control.reason.unwrap_or_default();
+            let _ = Reflect::set(&payload, &"reason".into(), &reason.into());
+            if let Some(event) = control.event {
+                let _ = Reflect::set(&payload, &"event".into(), &event.into());
+            }
+            invoke_method(consumer, "notice", &payload, None);
+        }
         UPGRADE_FAILED_CONTROL => {
             let detail = ErrorDetail::new(
                 ErrorKind::Upgrade,
@@ -225,13 +241,16 @@ fn handle_control_frame(
     true
 }
 
-/// A control frame's fields: its name and, for a failure, the reason.
+/// A control frame's fields: its name and, for one that says why, the reason.
 #[derive(serde::Deserialize)]
 struct ControlFrame {
     #[serde(rename = "control")]
     name: String,
     #[serde(default)]
     reason: Option<String>,
+    /// The event it is said of.
+    #[serde(default)]
+    event: Option<String>,
 }
 
 /// The control frame `frame` carries, if it is one: a JSON object whose

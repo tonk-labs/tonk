@@ -2838,10 +2838,13 @@ fn build_context(host: &Element, state: &Rc<RefCell<PortalState>>) -> Object {
     // (`data-site`, the entity its route is stamped on, on the branch it
     // shows). That is the guest's site: what its page reports (its
     // selection) and what the palette interprets against.
-    let site = host
-        .closest("[data-site]")
-        .ok()
-        .flatten()
+    let hosting = host.closest("[data-site]").ok().flatten();
+    // The path that site routes, which for a nested one is not the page's.
+    let route = hosting
+        .as_ref()
+        .map(|site| crate::site_content::routed_path(site.get_attribute("path")))
+        .unwrap_or_default();
+    let site = hosting
         .and_then(|site| site.get_attribute("data-site"))
         .filter(|site| !site.is_empty())
         .unwrap_or_else(tonk_host::bridge::site_id);
@@ -2881,6 +2884,7 @@ fn build_context(host: &Element, state: &Rc<RefCell<PortalState>>) -> Object {
     // fallback route for consumers with no `with` of their own.
     let _ = Reflect::set(&context, &"with".into(), &JsValue::from_str(&with));
     let _ = Reflect::set(&context, &"site".into(), &JsValue::from_str(&site));
+    let _ = Reflect::set(&context, &"route".into(), &JsValue::from_str(&route));
     context
 }
 

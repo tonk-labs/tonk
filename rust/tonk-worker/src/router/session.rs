@@ -379,7 +379,6 @@ async fn stamp_site_on(
     rest: &str,
     anchor: String,
 ) -> tonk_schema::invocation::Outcome {
-    use tonk_schema::Site;
     use tonk_schema::invocation::{Done, Failure};
 
     let Ok(entity): Result<dialog_corpus::Entity, _> = site.parse() else {
@@ -432,17 +431,28 @@ async fn stamp_site_on(
         return Done::nothing();
     }
 
-    let Some(replica) = origin_entity(tonk, &state).await else {
-        tonk_common::log!(
-            "[stamp] {site} WAITING: no origin_entity (repo={repo} branch={branch_name} rest={rest})"
-        );
-        wait_for_space(tonk, &client, profile, waiting).await;
-        // Deferred, as above: the replay's outcome is not reported here.
-        return Done::nothing();
+    let at = TabAt {
+        repo,
+        branch: branch_name,
+        profile,
+        path,
+        rest,
+        anchor,
     };
-    let Some(matched) = match_route(tonk, &state, rest).await else {
-        tonk_common::log!("[stamp] {site} SKIPPED: no route match for rest={rest:?}");
-        return Err(Failure::new(format!("No route matches {rest:?}.")));
+    let facts = match tab_facts(tonk, &state, &entity, at).await {
+        Ok(facts) => facts,
+        Err(Unrouted::NoReplica) => {
+            tonk_common::log!(
+                "[stamp] {site} WAITING: no origin_entity (repo={repo} branch={branch_name} rest={rest})"
+            );
+            wait_for_space(tonk, &client, profile, waiting).await;
+            // Deferred, as above: the replay's outcome is not reported here.
+            return Done::nothing();
+        }
+        Err(Unrouted::NoPage) => {
+            tonk_common::log!("[stamp] {site} SKIPPED: no route match for rest={rest:?}");
+            return Err(Failure::new(format!("No route matches {rest:?}.")));
+        }
     };
 
     // A re-stamp REPLACES this site's overlay facts, not merges into them:
@@ -462,99 +472,7 @@ async fn stamp_site_on(
     // schedules a poll so subscribers are notified — the request dispatcher
     // drains the poll once. Cardinality-one fields supersede in place, so a
     // navigation re-call just updates this site's path/route/concept.
-    //
-    // The fixed `Site` stamp carries path/anchor/space/branch/replica/route/
-    // concept; the route's captured params (`{model}`, `{entity}`, `{view}`, …)
-    // are stamped alongside as `xyz.tonk.site/{name}` facts so each route model
-    // picks the ones it declares — the same per-field pickup `:space/route`
-    // uses for `replica`. Params are variable per route, so they ride raw claims
-    // rather than the fixed `Site` struct.
-    let stamp = Site::new(
-        entity.clone(),
-        path.to_owned(),
-        anchor,
-        repo.to_owned(),
-        branch_name.to_owned(),
-        replica,
-        matched.page.name,
-        matched.page.concept,
-        tonk.active_branch.clone(),
-    );
-    // Beside them go the path in parts, which a page's condition reads what
-    // stands in its address from, and the relation its view is held under.
-    let mut overlay = branch.overlay().assert(stamp);
-    let drawn = dialog_corpus::Value::String(matched.drawn);
-    match site_claim(&entity, "drawn", drawn) {
-        Some(claim) => overlay = overlay.assert(claim),
-        None => tonk_common::log!("register_site: bad site drawn attribute"),
-    }
-    match tab_claim(&entity, tonk_document::paths::AT, matched.at) {
-        Some(claim) => overlay = overlay.assert(claim),
-        None => tonk_common::log!("register_site: bad path attribute"),
-    }
-    // Params come decoded, so both URL spellings of a value stamp the same
-    // fact: `/space/did:key:z…` and its `encodeURIComponent`'d form are
-    // equivalent per URL semantics.
-    for (name, value) in &matched.params {
-        // A link may name a model by a short name.
-        let value = match name.as_str() {
-            "model" => linked_model(tonk, &state, value).await,
-            _ => value.clone(),
-        };
-        match site_param_claim(&entity, name, &value) {
-            Some(claim) => overlay = overlay.assert(claim),
-            None => tonk_common::log!("register_site: bad site param attribute for {name}"),
-        }
-    }
-    // Stamp the Level-0-resolved repository + branch on the site too, so a route
-    // view can give its content a `<tonk-repository>`/`<tonk-branch>` context.
-    // Repository-context elements (`<tonk-inspector>`) resolve
-    // repo/branch by walking DOM ancestors, which the sealed guest otherwise
-    // lacks. These are `as: text` site fields, hence string-typed raw claims.
-    //
-    // `repo` is a LOCATION TOKEN, not a bare name: it is what a view
-    // interpolates into `with="{branch}@{repo}"`, and `tonk_host::Location`
-    // reads a bare token as a NAMED repository. The profile lives outside the
-    // named-repo namespace, so stamping its name alone sent every query and
-    // transact a profile-side view built to `/api/repository/<profile>/…` — a
-    // repository that does not exist. Prefixing it here is what lets one view
-    // work in both contexts without knowing which it is in.
-    let repo_token = if profile {
-        format!("{PROFILE_LOCATION_PREFIX}{repo}")
-    } else {
-        repo.to_owned()
-    };
-    for (name, value) in [("repo", repo_token.as_str()), ("branch", branch_name)] {
-        match site_param_claim(&entity, name, value) {
-            Some(claim) => overlay = overlay.assert(claim),
-            None => tonk_common::log!("register_site: bad site {name} attribute"),
-        }
-    }
-    // A profile page at `/space/{segment}/…` shows a space it does not route
-    // into itself: the chrome nests a site for it. Stamp which repository and
-    // branch the segment names, read by the same Level 0 grammar the service
-    // worker routes by, so the chrome never re-parses `{branch}@{label}:{id}`
-    // out of the raw `{id}` capture (which carries all three).
-    if profile && let Some((space_repo, space_branch)) = space_target(path) {
-        // A branch the space lacks is reported, not made: the chrome offers
-        // to make it (`space/create-branch`). The state rides the same
-        // replace-on-restamp as the rest of the site, so a restamp after the
-        // branch exists drops it.
-        let missing = branch_missing(tonk, &space_repo, &space_branch).await;
-        let mut fields = vec![
-            ("space-repo", space_repo.as_str()),
-            ("space-branch", space_branch.as_str()),
-        ];
-        if missing {
-            fields.push((SPACE_BRANCH_STATE, MISSING_BRANCH));
-        }
-        for (name, value) in fields {
-            match site_param_claim(&entity, name, value) {
-                Some(claim) => overlay = overlay.assert(claim),
-                None => tonk_common::log!("register_site: bad site {name} attribute"),
-            }
-        }
-    }
+    let overlay = branch.overlay().assert(facts);
     if let Err(e) = overlay.write().perform(&tonk.operator).await {
         tonk_common::log!("register_site: overlay write failed for {path}: {e}");
         Err(Failure::new(format!(
@@ -579,6 +497,171 @@ async fn stamp_site_on(
         tonk_common::log!("[stamp] {site} WROTE path={path}");
         Done::with(entity)
     }
+}
+
+/// Where a tab is: the branch it shows and the path it has open there.
+struct TabAt<'a> {
+    repo: &'a str,
+    branch: &'a str,
+    /// Whether the branch is the profile's own, which `repo` then names.
+    profile: bool,
+    path: &'a str,
+    /// The part of `path` that is matched against the branch's pages.
+    rest: &'a str,
+    anchor: String,
+}
+
+/// Why there is no page to say a tab has open.
+enum Unrouted {
+    /// The branch names no replica of this device yet.
+    NoReplica,
+    /// No page of the branch is at the path.
+    NoPage,
+}
+
+/// What the session says of the tab `site` that is `at` a page of `state`'s
+/// branch. Nothing is written.
+async fn tab_facts(
+    tonk: &crate::worker::TonkState,
+    state: &dialog_reactor::BranchSession,
+    site: &dialog_corpus::Entity,
+    at: TabAt<'_>,
+) -> Result<dialog_corpus::Changes, Unrouted> {
+    use dialog_corpus::Statement as _;
+
+    let TabAt {
+        repo,
+        branch: branch_name,
+        profile,
+        path,
+        rest,
+        anchor,
+    } = at;
+    let replica = origin_entity(tonk, state).await;
+    let replica = replica.ok_or(Unrouted::NoReplica)?;
+    let matched = match_route(tonk, state, rest).await;
+    let matched = matched.ok_or(Unrouted::NoPage)?;
+
+    // The fixed `Site` stamp carries path/anchor/space/branch/replica/route/
+    // concept; the route's captured params (`{model}`, `{entity}`, `{view}`, …)
+    // are stamped alongside as `xyz.tonk.site/{name}` facts so each route model
+    // picks the ones it declares — the same per-field pickup `:space/route`
+    // uses for `replica`. Params are variable per route, so they ride raw claims
+    // rather than the fixed `Site` struct.
+    let stamp = tonk_schema::Site::new(
+        site.clone(),
+        path.to_owned(),
+        anchor,
+        repo.to_owned(),
+        branch_name.to_owned(),
+        replica,
+        matched.page.name,
+        matched.page.concept,
+        tonk.active_branch.clone(),
+    );
+    // Beside them go the path in parts, which a page's condition reads what
+    // stands in its address from, and the relation its view is held under.
+    let mut facts = dialog_corpus::Changes::new();
+    stamp.assert(&mut facts);
+    let drawn = dialog_corpus::Value::String(matched.drawn);
+    match site_claim(site, "drawn", drawn) {
+        Some(claim) => claim.assert(&mut facts),
+        None => tonk_common::log!("register_site: bad site drawn attribute"),
+    }
+    match tab_claim(site, tonk_document::paths::AT, matched.at) {
+        Some(claim) => claim.assert(&mut facts),
+        None => tonk_common::log!("register_site: bad path attribute"),
+    }
+    // Params come decoded, so both URL spellings of a value stamp the same
+    // fact: `/space/did:key:z…` and its `encodeURIComponent`'d form are
+    // equivalent per URL semantics.
+    for (name, value) in &matched.params {
+        // A link may name a model by a short name.
+        let value = match name.as_str() {
+            "model" => linked_model(tonk, state, value).await,
+            _ => value.clone(),
+        };
+        match site_param_claim(site, name, &value) {
+            Some(claim) => claim.assert(&mut facts),
+            None => tonk_common::log!("register_site: bad site param attribute for {name}"),
+        }
+    }
+    // Stamp the Level-0-resolved repository + branch on the site too, so a route
+    // view can give its content a `<tonk-repository>`/`<tonk-branch>` context.
+    // Repository-context elements (`<tonk-inspector>`) resolve
+    // repo/branch by walking DOM ancestors, which the sealed guest otherwise
+    // lacks. These are `as: text` site fields, hence string-typed raw claims.
+    //
+    // `repo` is a LOCATION TOKEN, not a bare name: it is what a view
+    // interpolates into `with="{branch}@{repo}"`, and `tonk_host::Location`
+    // reads a bare token as a NAMED repository. The profile lives outside the
+    // named-repo namespace, so stamping its name alone sent every query and
+    // transact a profile-side view built to `/api/repository/<profile>/…` — a
+    // repository that does not exist. Prefixing it here is what lets one view
+    // work in both contexts without knowing which it is in.
+    let repo_token = if profile {
+        format!("{PROFILE_LOCATION_PREFIX}{repo}")
+    } else {
+        repo.to_owned()
+    };
+    for (name, value) in [("repo", repo_token.as_str()), ("branch", branch_name)] {
+        match site_param_claim(site, name, value) {
+            Some(claim) => claim.assert(&mut facts),
+            None => tonk_common::log!("register_site: bad site {name} attribute"),
+        }
+    }
+    // A profile page at `/space/{segment}/…` shows a space it does not route
+    // into itself: the chrome nests a site for it. Stamp which repository and
+    // branch the segment names, read by the same Level 0 grammar the service
+    // worker routes by, so the chrome never re-parses `{branch}@{label}:{id}`
+    // out of the raw `{id}` capture (which carries all three).
+    if profile && let Some((space_repo, space_branch)) = space_target(path) {
+        // A branch the space lacks is reported, not made: the chrome offers
+        // to make it (`space/create-branch`). The state rides the same
+        // replace-on-restamp as the rest of the site, so a restamp after the
+        // branch exists drops it.
+        let missing = branch_missing(tonk, &space_repo, &space_branch).await;
+        let mut fields = vec![
+            ("space-repo", space_repo.as_str()),
+            ("space-branch", space_branch.as_str()),
+        ];
+        if missing {
+            fields.push((SPACE_BRANCH_STATE, MISSING_BRANCH));
+        }
+        for (name, value) in fields {
+            match site_param_claim(site, name, value) {
+                Some(claim) => claim.assert(&mut facts),
+                None => tonk_common::log!("register_site: bad site {name} attribute"),
+            }
+        }
+    }
+    Ok(facts)
+}
+
+/// What the session says of the tab `site` while it has `path` open on the
+/// branch of `state`, for one who asks how things were there. `None` where
+/// no page is at it. The session itself is not told.
+pub(super) async fn tab_at(
+    tonk: &crate::worker::TonkState,
+    state: &dialog_reactor::BranchSession,
+    site: &dialog_corpus::Entity,
+    target: &super::query::QueryTarget,
+    path: &str,
+) -> Option<dialog_corpus::Changes> {
+    use super::query::QueryTarget;
+    let (repo, branch, profile) = match target {
+        QueryTarget::Space { repo, branch } => (repo, branch, false),
+        QueryTarget::Profile { branch } => (&tonk.profile_name, branch, true),
+    };
+    let at = TabAt {
+        repo,
+        branch,
+        profile,
+        path,
+        rest: path,
+        anchor: String::new(),
+    };
+    tab_facts(tonk, state, site, at).await.ok()
 }
 
 /// The relation of the model a path names on `state`'s branch. The one place a

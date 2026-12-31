@@ -323,10 +323,7 @@ fn resolve_and_render(this: &HtmlElement, cell: StateCell, trigger: Trigger) {
     // the top-level mount is given the document path explicitly (by `ui.rs`, which
     // reads the location + listens for navigation and sets `path`), so the element
     // is uniform: top-level and nested both just route their `path`.
-    let mut path = host
-        .get_attribute("path")
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| "/".to_owned());
+    let path = crate::site_content::routed_path(host.get_attribute("path"));
 
     // A `{…}` left in the path is an unresolved template (a partial substitution
     // mid-render before the real frame lands). Skip; the real frame re-sets
@@ -334,14 +331,6 @@ fn resolve_and_render(this: &HtmlElement, cell: StateCell, trigger: Trigger) {
     if path.contains('{') {
         return;
     }
-
-    // The route table matches `/`-prefixed paths. A `{*rest}` span captured by a
-    // route has NO leading slash (`/space/{id}/inspector` → `"inspector"`), so
-    // prefix one or `match_route` finds nothing and the site stays unstamped.
-    if !path.starts_with('/') {
-        path = format!("/{path}");
-    }
-    let path = path;
 
     // The site entity this element renders against. Minted ONCE (reused across
     // re-resolves/navigations) so a navigation re-asserts `:tonk/load` against the

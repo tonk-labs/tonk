@@ -43,6 +43,21 @@ pub(crate) fn guest_content(site: &str) -> String {
     )
 }
 
+/// The path a `<tonk-site>` routes, of its `path` attribute: the branch root
+/// where it has none.
+///
+/// The route table matches `/`-prefixed paths. A `{*rest}` span captured by a
+/// route has NO leading slash (`/space/{id}/inspector` → `"inspector"`), so
+/// one is prefixed or `match_route` finds nothing and the site stays unstamped.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn routed_path(attribute: Option<String>) -> String {
+    let path = attribute.unwrap_or_default();
+    match path.starts_with('/') {
+        true => path,
+        false => format!("/{path}"),
+    }
+}
+
 /// The embedder's own `<style>` / `<link>` markup, hoisted into the guest
 /// document ahead of its content.
 ///
@@ -69,6 +84,13 @@ pub(crate) fn head_markup(outer_html: &[String]) -> String {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[dialog_common::test]
+    fn it_routes_a_path_from_the_root() {
+        assert_eq!(routed_path(None), "/");
+        assert_eq!(routed_path(Some("inspector".into())), "/inspector");
+        assert_eq!(routed_path(Some("/notes".into())), "/notes");
+    }
 
     #[dialog_common::test]
     fn it_hoists_nothing_when_the_embedder_supplied_nothing() {

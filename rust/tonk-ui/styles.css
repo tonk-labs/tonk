@@ -1005,6 +1005,7 @@ tonk-display[data-refused]::after,
 tonk-display form[data-refused]::after {
     content: attr(data-refused);
     display: block;
+    white-space: pre-line;
     padding: 0.5em 0.75em;
     color: var(--ink);
     background: var(--wash-2);

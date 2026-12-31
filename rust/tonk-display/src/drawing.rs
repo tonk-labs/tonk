@@ -192,9 +192,24 @@ pub fn root(document: &Document) -> Result<Element, ErrorDetail> {
     document.create_element("tonk-view").map_err(thrown)
 }
 
+/// What a worker that keeps a view no more draws it by. It may have been
+/// stopped, and the page gone before the next one could draw it anything.
+#[derive(Clone, Default)]
+pub struct Drawn {
+    /// What the view was asked for with.
+    pub asked: JsValue,
+    /// Where the tab was, for a view of what the tab shows; `undefined`
+    /// otherwise.
+    pub tab: JsValue,
+}
+
 /// An event that was read off the page.
 #[derive(Clone)]
 struct Fired {
+    /// What no other event has: it may reach the worker twice, from the page
+    /// and as what the page left, and is taken once.
+    id: String,
+    drawn: Drawn,
     nonce: String,
     fired: JsValue,
     /// What it posts, where it says nothing the person entered, as `move up`
@@ -211,6 +226,12 @@ impl Fired {
     fn told(&self, place: &Place, withheld: bool) -> JsValue {
         let event = Object::new();
         let set = |name: &str, value: &JsValue| Reflect::set(&event, &name.into(), value);
+        let _ = set("id", &self.id.as_str().into());
+        for (name, value) in [("asked", &self.drawn.asked), ("tab", &self.drawn.tab)] {
+            if !value.is_undefined() {
+                let _ = set(name, value);
+            }
+        }
         let _ = set("nonce", &place.nonce.as_str().into());
         let _ = set("after", &(place.after as f64).into());
         if self.nonce != place.nonce {
@@ -240,10 +261,17 @@ impl Fired {
     }
 }
 
+fn id() -> String {
+    let part = || (js_sys::Math::random() * 2f64.powi(52)) as u64;
+    format!("{:x}-{:x}", part(), part())
+}
+
 /// The event on its way, until it was answered and the page is where the
 /// answer says.
 struct Sent {
     event: Fired,
+    /// It, as it was sent.
+    told: JsValue,
     /// The telling the page showed as it was sent.
     shown: String,
     until: Option<Place>,
@@ -279,6 +307,8 @@ impl Leaving {
 #[derive(Clone)]
 pub struct Events {
     queue: Rc<RefCell<Queue>>,
+    /// What an event that fires now is of.
+    drawn: Rc<RefCell<Drawn>>,
     /// Told that the person did something.
     acted: Rc<dyn Fn()>,
     /// Sends the first in line: called whenever there may be one.
@@ -293,9 +323,21 @@ impl Events {
     pub fn new(acted: impl Fn() + 'static, send: impl Fn() + 'static) -> Events {
         Events {
             queue: Rc::default(),
+            drawn: Rc::default(),
             acted: Rc::new(acted),
             send: Rc::new(send),
         }
+    }
+
+    /// The page draws `drawn` from here on. What waits is of what was drawn as
+    /// it fired: the tab may have gone on meanwhile.
+    pub fn draws(&self, drawn: Drawn) {
+        *self.drawn.borrow_mut() = drawn;
+    }
+
+    /// What it draws is of the tab as `tab` from here on.
+    pub fn tab_is(&self, tab: JsValue) {
+        self.drawn.borrow_mut().tab = tab;
     }
 
     fn fired(&self, nonce: &str, fired: JsValue, entered: bool, event: &JsValue) -> Promise {
@@ -308,6 +350,8 @@ impl Events {
         let command = command.ok().and_then(|command| command.as_string());
         let promise = Promise::new(&mut |settle, _| {
             self.queue.borrow_mut().unsent.push_back(Fired {
+                id: id(),
+                drawn: self.drawn.borrow().clone(),
                 nonce: nonce.to_owned(),
                 fired: fired.clone(),
                 again: command.clone().filter(|_| !entered),
@@ -338,11 +382,28 @@ impl Events {
         let told = event.told(place, queue.withholds(&event));
         queue.sent = Some(Sent {
             event,
+            told: told.clone(),
             shown: place.nonce.clone(),
             until: None,
             refused: false,
         });
         Some(told)
+    }
+
+    /// The event on its way, as it was sent, until it is answered: it may be
+    /// lost on the way out of a page that goes.
+    pub fn on_its_way(&self) -> Option<JsValue> {
+        let queue = self.queue.borrow();
+        let sent = queue.sent.as_ref().filter(|sent| sent.until.is_none())?;
+        Some(sent.told.clone())
+    }
+
+    /// Whether the event `id` waits or is on its way: what becomes of it is
+    /// said then.
+    pub fn holds(&self, id: &str) -> bool {
+        let queue = self.queue.borrow();
+        let sent = queue.sent.iter().map(|sent| &sent.event);
+        sent.chain(&queue.unsent).any(|fired| fired.id == id)
     }
 
     /// Every event that still waits, as [`leaving`](Self::leaving) sends it.
@@ -381,6 +442,13 @@ impl Events {
             sent.refused = refused;
         }
         self.moved(at);
+    }
+
+    /// The worker drew the view for the event on its way alone, and keeps it no
+    /// more: what waits is for the telling that is asked for now.
+    pub fn let_go(&self) {
+        let mut queue = self.queue.borrow_mut();
+        queue.gone = queue.sent.as_ref().map(|sent| sent.shown.clone());
     }
 
     /// The worker keeps no such view, so nothing was done: the event is first

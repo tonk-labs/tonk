@@ -10,11 +10,17 @@
 //! `POST .../view/rows` says which entity each row of a drawing is of, for a
 //! page that is being inspected ([`RowsRequest`]).
 //!
-//! `POST .../view/fired` sends an event back ([`Event`]). What it
+//! `POST .../view/fired` sends an event back ([`FiredRequest`]). What it
 //! changed goes on the stream alone, so that the page applies everything in
 //! one order; the answer says how far the page has to be to have seen it.
+//!
+//! A browser stops a worker that is idle, and what it kept is gone. The next
+//! one draws the view of such an event for the event alone ([`away`]), so that
+//! it does not matter whether its page is still there. One that is not taken,
+//! and that no page is left to hear of, is said to the next page that shows
+//! the same ([`Notice`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use ::axum::Json;
@@ -22,12 +28,14 @@ use ::axum::body::Bytes;
 use ::axum::extract::{Extension, Path, State};
 use ::axum::http::StatusCode;
 use ::axum::response::{IntoResponse, Response};
-use dialog_corpus::Changes;
+use dialog_corpus::{Changes, Entity, Selector, Value};
 use dialog_html::wire::VERSION;
+use dialog_html::{Datum, Fired};
+use dialog_notation::Syntax;
 use dialog_query::{
     AttributeDescriptor, Cardinality, ConceptDescriptor, ConceptQuery, Parameters, Relation, Term,
 };
-use dialog_repository::Effect;
+use dialog_repository::{Effect, Stack, session_layer};
 use futures_util::future::{Either, select};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -49,7 +57,7 @@ use crate::TonkWorkerError;
 use crate::worker::{DefaultOperator, FetchLifetime, TonkState};
 
 /// A view a page asks for.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct ViewRequest {
     /// The concept's relation, `xyz.tonk.account/name`.
     pub model: String,
@@ -69,6 +77,54 @@ pub struct ViewRequest {
     pub wire: u32,
 }
 
+impl ViewRequest {
+    /// It, as a view is kept for it.
+    fn ask(self) -> Result<Ask, TonkWorkerError> {
+        if self.wire != VERSION {
+            return Err(TonkWorkerError::Router(format!(
+                "the page applies operations of version {}, and these are of version {VERSION}: \
+                 load the page again",
+                self.wire
+            )));
+        }
+        let entity = self.entity.as_deref().map(str::parse).transpose();
+        Ok(Ask {
+            model: self.model,
+            view: self.view,
+            entity: entity.map_err(|error| {
+                TonkWorkerError::Router(format!("the entity does not read: {error}"))
+            })?,
+            relation: self.relation,
+            why: self.why,
+        })
+    }
+}
+
+/// An event of a view, and what draws the view again where it is not kept: a
+/// browser stops a worker that is idle, and the tab may be gone before the
+/// next one could draw it anything.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FiredRequest {
+    #[serde(flatten)]
+    event: Event,
+    /// What no other event has. One that comes twice is taken once.
+    #[serde(default)]
+    id: Option<String>,
+    /// What the page asked for the view with.
+    #[serde(default)]
+    asked: Option<ViewRequest>,
+    /// Where the tab was, where the view is of the branch the tab shows.
+    #[serde(default)]
+    tab: Option<Tab>,
+}
+
+/// A tab, and the path it has open on the branch it shows.
+#[derive(Debug, Clone, Deserialize)]
+struct Tab {
+    site: String,
+    path: String,
+}
+
 /// What became of an event.
 #[derive(Debug, Serialize)]
 struct FiredResponse {
@@ -85,6 +141,10 @@ struct FiredResponse {
     /// says so to the person and to the agent.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     saved: bool,
+    /// The view was drawn for the event alone: the page has to ask for it
+    /// anew, and the drawing it holds takes no other.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    gone: bool,
 }
 
 /// A view kept for one stream. Whoever holds it sends what it says before
@@ -115,6 +175,7 @@ impl Kept {
             nonce,
             upto,
             saved,
+            gone: false,
         };
         (status, Json(answer)).into_response()
     }
@@ -135,6 +196,8 @@ impl Kept {
 #[derive(Clone)]
 struct Found {
     target: QueryTarget,
+    ask: Ask,
+    client: Option<String>,
     kept: Arc<tokio::sync::Mutex<Kept>>,
 }
 
@@ -236,23 +299,7 @@ pub async fn view(
     client: Option<Extension<ClientId>>,
     Json(request): Json<ViewRequest>,
 ) -> Result<Response, TonkWorkerError> {
-    if request.wire != VERSION {
-        return Err(TonkWorkerError::Router(format!(
-            "the page applies operations of version {}, and these are of version {VERSION}: \
-             load the page again",
-            request.wire
-        )));
-    }
-    let entity = request.entity.as_deref().map(str::parse).transpose();
-    let ask = Ask {
-        model: request.model,
-        view: request.view,
-        entity: entity.map_err(|error| {
-            TonkWorkerError::Router(format!("the entity does not read: {error}"))
-        })?,
-        relation: request.relation,
-        why: request.why,
-    };
+    let ask = request.ask()?;
     let target = QueryTarget::of(&state, path).await;
     // An answer that never ends would keep a worker that is to be replaced.
     if update_pending() || state.read().await.is_retiring() {
@@ -330,7 +377,7 @@ async fn keep(
                 branch.repository.name(),
                 branch.name,
                 definitions(),
-                client,
+                client.clone(),
                 0,
                 pending,
             );
@@ -351,13 +398,15 @@ async fn keep(
     };
     let session = branch.acquire(env).await.map_err(|error| failed(&error))?;
 
-    let view = View::new(session.state.stack().clone(), ask);
+    let view = View::new(session.state.stack().clone(), ask.clone());
     let kept = Kept {
         view,
         frames: frames.clone(),
     };
     let found = Found {
         target,
+        ask,
+        client,
         kept: Arc::new(tokio::sync::Mutex::new(kept)),
     };
     let streamed = Streamed(found.clone());
@@ -365,16 +414,31 @@ async fn keep(
     let mut redefined = false;
     loop {
         // Before the step: what lands during it wakes the loop again.
+        let unsaved = super::unsaved::another();
         delivered.borrow_and_update();
         if found.step(redefined, env).await {
             redefined = false;
         }
+        // Until it is known where the tab is, so is what was not saved there.
+        if !frames.is_closed()
+            && let Some(place) = place(&tonk, &found.target, &found.ask, &session)
+        {
+            for (said, event) in super::unsaved::take(&place).await {
+                let mut said = serde_json::json!({ "control": UNSAVED_CONTROL, "reason": said });
+                if let Some(event) = event {
+                    said["event"] = event.into();
+                }
+                let _ = frames.send(Bytes::from(said.to_string()));
+            }
+        }
         let gone = std::pin::pin!(frames.closed());
         let told = std::pin::pin!(defined.recv());
         let moved = std::pin::pin!(delivered.changed());
-        match select(gone, select(told, moved)).await {
-            Either::Right((Either::Left((Some(_), _)), _)) => redefined = true,
-            Either::Right((Either::Right((Ok(()), _)), _)) => {}
+        let unsaved = std::pin::pin!(unsaved);
+        match select(gone, select(unsaved, select(told, moved))).await {
+            Either::Right((Either::Left(_), _)) => {}
+            Either::Right((Either::Right((Either::Left((Some(_), _)), _)), _)) => redefined = true,
+            Either::Right((Either::Right((Either::Right((Ok(()), _)), _)), _)) => {}
             _ => break,
         }
     }
@@ -399,6 +463,53 @@ async fn keep(
     Ok(())
 }
 
+/// The events taken last, by where each was sent and its id. A page leaves what
+/// isn't answered to be sent should it go, so one that was sent may come again.
+#[derive(Default)]
+struct Taken(VecDeque<TakenEvent>);
+
+struct TakenEvent {
+    target: QueryTarget,
+    id: String,
+    /// Its command is written.
+    written: bool,
+}
+
+impl Taken {
+    /// Far more than are on their way at once.
+    const MOST: usize = 1000;
+
+    /// Whether the event wasn't taken yet: it is now.
+    fn take(&mut self, target: &QueryTarget, id: &str) -> bool {
+        if self.find(target, id).is_some() {
+            return false;
+        }
+        self.0.push_back(TakenEvent {
+            target: target.clone(),
+            id: id.to_owned(),
+            written: false,
+        });
+        if self.0.len() > Taken::MOST {
+            self.0.pop_front();
+        }
+        true
+    }
+
+    fn give_back(&mut self, target: &QueryTarget, id: &str) {
+        self.0.retain(|of| of.id != id || of.target != *target);
+    }
+
+    fn find(&mut self, target: &QueryTarget, id: &str) -> Option<&mut TakenEvent> {
+        let mut taken = self.0.iter_mut();
+        taken.find(|of| of.id == id && of.target == *target)
+    }
+}
+
+fn taken<T>(with: impl FnOnce(&mut Taken) -> T) -> T {
+    static TAKEN: Mutex<Taken> = Mutex::new(Taken(VecDeque::new()));
+    with(&mut TAKEN.lock())
+}
+
 /// `POST /api/repository/{repo}/branch/{branch}/view/fired`
 #[wasm_compat]
 pub async fn fired(
@@ -406,38 +517,411 @@ pub async fn fired(
     Path(path): Path<QueryPath>,
     client: Option<Extension<ClientId>>,
     lifetime: Option<Extension<FetchLifetime>>,
-    Json(request): Json<Event>,
+    Json(request): Json<FiredRequest>,
 ) -> Result<Response, TonkWorkerError> {
     let target = QueryTarget::of(&state, path).await;
     let client = client.map(|Extension(client)| client);
     if let (QueryTarget::Profile { .. }, Some(client)) = (&target, &client) {
         super::transact::refuse_sealed(&state, client).await?;
     }
-    let found = known(|views| views.get(&request.nonce).cloned());
-    let Some(found) = found.filter(|found| found.target == target) else {
-        return Err(TonkWorkerError::NotFound(
-            "the view is not kept here any more".into(),
-        ));
-    };
-    let tonk = state.read().await.clone();
-    let (answer, effect) = {
-        let mut kept = found.kept.lock().await;
-        post(&tonk, &found, &mut kept, &request, client.as_ref()).await?
-    };
-    if let Some(effect) = effect {
-        let (repo, branch) = match target {
-            QueryTarget::Space { repo, branch } => (repo, branch),
-            QueryTarget::Profile { branch } => (String::new(), branch),
+    let id = request.id.as_deref().filter(|id| id.len() <= 64);
+    if id.is_some_and(|id| !taken(|taken| taken.take(&target, id))) {
+        let (nonce, upto) = (request.event.nonce, request.event.after);
+        let answer = FiredResponse {
+            refused: None,
+            nonce,
+            upto,
+            saved: false,
+            gone: false,
         };
-        let origin = super::CommandOrigin {
-            repo,
-            branch,
-            client,
-        };
-        let landed = Some(Pending::Landed(effect));
-        run_commands_detached(state, origin, landed, lifetime).await;
+        return Ok(Json(answer).into_response());
     }
+    let found = known(|views| views.get(&request.event.nonce).cloned());
+    let found = found.filter(|found| found.target == target);
+    let tonk = state.read().await.clone();
+    let done = done(&state, &target, found.as_ref(), &request, client.as_ref()).await;
+    if !matches!(done, Ok(Done::Written(..)))
+        && let Some(asked) = &request.asked
+        && let Ok(ask) = asked.clone().ask()
+    {
+        let client = client.as_ref().map(|client| client.0.clone());
+        let notice = Notice {
+            target: target.clone(),
+            ask,
+            client: client.filter(|client| !client.is_empty()),
+            tab: request.tab.clone(),
+            said: unsaved(&request.event.fired),
+            event: id.map(str::to_owned),
+        };
+        outlive(lifetime.as_ref(), notice.keep_if_nobody_heard(tonk));
+    }
+    // Nothing was done where it is neither written nor refused, and the page
+    // may send it once more.
+    if let (Some(id), Ok(Done::Unknown) | Err(_)) = (id, &done) {
+        taken(|taken| taken.give_back(&target, id));
+    }
+    // It may have been said that it wasn't saved, when it came before.
+    if let (Some(id), Ok(Done::Written(..))) = (id, &done) {
+        taken(|taken| {
+            if let Some(event) = taken.find(&target, id) {
+                event.written = true;
+            }
+        });
+        super::unsaved::forget(id).await;
+    }
+    let answer = match done? {
+        Done::Written(answer, effect) => {
+            if let Some(effect) = effect {
+                let (repo, branch) = match target {
+                    QueryTarget::Space { repo, branch } => (repo, branch),
+                    QueryTarget::Profile { branch } => (String::new(), branch),
+                };
+                let origin = super::CommandOrigin {
+                    repo,
+                    branch,
+                    client,
+                };
+                let landed = Some(Pending::Landed(*effect));
+                run_commands_detached(state, origin, landed, lifetime).await;
+            }
+            answer
+        }
+        Done::Refused(answer) => answer,
+        Done::Unknown => {
+            return Err(TonkWorkerError::NotFound(
+                "the view is not kept here any more".into(),
+            ));
+        }
+    };
     Ok(answer)
+}
+
+/// What came of an event.
+enum Done {
+    /// Its command is written; with what performs it, where a provider does.
+    Written(Response, Option<Box<Effect>>),
+    /// The branch, or what is drawn of it, does not take it.
+    Refused(Response),
+    /// The view is not kept here, and draws nothing that sends it. Nothing
+    /// was done, and a page that is still there asks for the view anew.
+    Unknown,
+}
+
+/// Do what the event of `request` asks, by the view that is kept as `found` or
+/// by one drawn for it. An error is one from before anything is written.
+async fn done(
+    state: &AppState,
+    target: &QueryTarget,
+    found: Option<&Found>,
+    request: &FiredRequest,
+    client: Option<&ClientId>,
+) -> Result<Done, TonkWorkerError> {
+    let Some(found) = found else {
+        return away(state, target, request, client, true).await;
+    };
+    // The view is drawn for the tab as it is, which may have gone on since the
+    // event was made.
+    let strays = request.tab.is_some() && {
+        let kept = found.kept.lock().await;
+        kept.view.command(&request.event).is_err()
+    };
+    if strays {
+        let taken = away(state, target, request, client, false).await?;
+        if !matches!(taken, Done::Unknown) {
+            return Ok(taken);
+        }
+    }
+    let tonk = state.read().await.clone();
+    let mut kept = found.kept.lock().await;
+    post(&tonk, found, &mut kept, &request.event, client).await
+}
+
+type Turn = Arc<tokio::sync::Mutex<()>>;
+
+/// Events of views that aren't kept are taken one at a time, in the order they
+/// came: a field's last text is the last. Each branch has its own turn, since
+/// one may wait for the network.
+fn turn(target: &QueryTarget) -> Turn {
+    static TURNS: Mutex<Vec<(QueryTarget, Turn)>> = Mutex::new(Vec::new());
+    let mut turns = TURNS.lock();
+    turns.retain(|(of, turn)| of == target || Arc::strong_count(turn) > 1);
+    if let Some((_, turn)) = turns.iter().find(|(of, _)| of == target) {
+        return turn.clone();
+    }
+    let turn = Turn::default();
+    turns.push((target.clone(), turn.clone()));
+    turn
+}
+
+/// Take an event of a view that is not kept, as after the browser stopped the
+/// worker that did: the view it says it is of is drawn for it alone, as it
+/// stood in the tab, and the event is taken if that sends exactly the same.
+///
+/// So the event writes what this worker drew and nothing else, of a view whose
+/// stream the page could have asked for as well.
+async fn away(
+    state: &AppState,
+    target: &QueryTarget,
+    request: &FiredRequest,
+    client: Option<&ClientId>,
+    gone: bool,
+) -> Result<Done, TonkWorkerError> {
+    let Some(asked) = &request.asked else {
+        return Ok(Done::Unknown);
+    };
+    let ask = asked.clone().ask()?;
+    let turn = turn(target);
+    let _turn = turn.lock().await;
+    // What the page waits for on its stream isn't waited for here.
+    if update_pending() || state.read().await.is_retiring() {
+        return Ok(Done::Unknown);
+    }
+    let tonk = state.read().await.clone();
+    let env = &tonk.operator;
+    match target {
+        QueryTarget::Space { repo, .. } => {
+            super::adopt::mount_on_first_use(&tonk, state, repo).await;
+        }
+        QueryTarget::Profile { branch } => {
+            if *branch == tonk.active_branch && tonk.profile_hydration.in_progress() {
+                return Ok(Done::Unknown);
+            }
+        }
+    }
+    let tonk = state.read().await.clone();
+    let branch = target.branch(&tonk);
+    if branch.migration_pending(env).await.unwrap_or(true) {
+        return Ok(Done::Unknown);
+    }
+    let session = match branch.acquire(env).await {
+        Ok(session) => session,
+        Err(error) if is_absence(&error) => return Ok(Done::Unknown),
+        Err(error) => return Err(failed(&error)),
+    };
+    let stack = aside(&tonk, &session, target, request.tab.as_ref()).await?;
+    let mut view = View::new(stack, ask);
+    let drawn = view.step(false, env).await;
+    drawn.map_err(|error| failed(&error))?;
+    let Some((nonce, after)) = view.stands() else {
+        return Ok(Done::Unknown);
+    };
+    let Event { fired, .. } = request.event.clone();
+    let event = Event {
+        nonce,
+        after,
+        fired,
+        waited: true,
+    };
+    let Ok((_, command)) = view.command(&event) else {
+        return Ok(Done::Unknown);
+    };
+    let written = write(&tonk, target, command, client).await?;
+    let answer = |refused, saved| FiredResponse {
+        refused,
+        nonce: request.event.nonce,
+        upto: request.event.after,
+        saved,
+        gone,
+    };
+    Ok(match written {
+        Ok(Written { effect, saved }) => Done::Written(
+            Json(answer(None, saved)).into_response(),
+            effect.map(Box::new),
+        ),
+        Err(why) => {
+            let answer = Json(answer(Some(why), false));
+            Done::Refused((StatusCode::CONFLICT, answer).into_response())
+        }
+    })
+}
+
+/// A stack over the branch of `session` that holds what its own does in
+/// memory, with `tab` where it says it was. The tab may be gone, or have
+/// gone on to another page: its session is not told.
+async fn aside(
+    tonk: &TonkState,
+    session: &crate::reactor::BranchSession,
+    target: &QueryTarget,
+    tab: Option<&Tab>,
+) -> Result<Stack, TonkWorkerError> {
+    let held = session.state.stack().backup();
+    let stack = session.handle().stack().restore(held);
+    let stack = stack.perform(&tonk.operator).await;
+    let stack = stack.map_err(|error| failed(&error))?;
+    let site = tab.and_then(|tab| Some((tab, site(&tab.site)?)));
+    if let Some((tab, site)) = site
+        && let Some(facts) = super::session::tab_at(tonk, session, &site, target, &tab.path).await
+    {
+        let session = stack.session(&session_layer());
+        let session = session.map_err(|error| failed(&error))?;
+        session.retain_entities(|entity| *entity != site);
+        session.assert(facts).map_err(|error| failed(&error))?;
+    }
+    Ok(stack)
+}
+
+/// `named` as a tab, which is one that a page made up for itself.
+fn site(named: &str) -> Option<Entity> {
+    named.starts_with(SITE).then(|| named.parse().ok())?
+}
+
+/// What the entity of a tab begins with.
+const SITE: &str = "site:";
+
+/// The control frame that says what was not saved where the view is drawn.
+const UNSAVED_CONTROL: &str = "unsaved";
+
+/// How long a page has to ask for a view anew before it counts as gone.
+#[cfg(not(test))]
+const HEARD: Duration = Duration::from_secs(3);
+#[cfg(test)]
+const HEARD: Duration = Duration::from_millis(300);
+
+/// What is to be said of an event that was not taken.
+struct Notice {
+    target: QueryTarget,
+    ask: Ask,
+    client: Option<String>,
+    tab: Option<Tab>,
+    said: String,
+    event: Option<String>,
+}
+
+impl Notice {
+    /// Keep it for whoever opens the view next, unless the page the event is
+    /// of shows the view still: that one says it itself, or sends it again.
+    async fn keep_if_nobody_heard(self, tonk: TonkState) {
+        // One that is closed asks for nothing, and the browser may be next.
+        let mut left = HEARD;
+        while !left.is_zero() && !is_closed(self.client.as_deref()).await {
+            let some = left.min(Duration::from_millis(250));
+            let _ = crate::sleep(some).await;
+            left -= some;
+        }
+        let theirs = known(|views| views.values().cloned().collect::<Vec<_>>());
+        for found in theirs {
+            let same = found.target == self.target && found.ask == self.ask;
+            if same && found.client == self.client && !found.kept.lock().await.frames.is_closed() {
+                if let Some(event) = &self.event {
+                    super::unsaved::forget(event).await;
+                }
+                return;
+            }
+        }
+        let path = self.tab.as_ref().map(|tab| (&tab.site, tab.path.as_str()));
+        let of = |site: &Entity| {
+            let (of, path) = path?;
+            (site.as_str() == of).then(|| path.to_owned())
+        };
+        if let Some(place) = placed(&tonk, &self.target, &self.ask, of) {
+            super::unsaved::keep(place, &self.said, self.event.clone()).await;
+            // It may have come again and been saved meanwhile.
+            let written = |id: &String| {
+                taken(|taken| taken.find(&self.target, id).is_some_and(|of| of.written))
+            };
+            if let Some(event) = self.event.as_ref().filter(|id| written(id)) {
+                super::unsaved::forget(event).await;
+            }
+        }
+    }
+}
+
+/// Whether the browser holds the page `client` no more.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+async fn is_closed(client: Option<&str>) -> bool {
+    use wasm_bindgen::JsCast as _;
+
+    let global = js_sys::global().dyn_into::<web_sys::ServiceWorkerGlobalScope>();
+    let (Ok(global), Some(client)) = (global, client) else {
+        return false;
+    };
+    let found = wasm_bindgen_futures::JsFuture::from(global.clients().get(client)).await;
+    found.is_ok_and(|found| found.is_undefined())
+}
+
+/// Whether the page `client` is gone, which only a browser says.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+async fn is_closed(_: Option<&str>) -> bool {
+    false
+}
+
+/// What a person is told of `fired`, which was not taken.
+fn unsaved(fired: &Fired) -> String {
+    let texts = fired.data.iter().filter_map(|datum| match datum {
+        Datum::Text(text) if !text.is_empty() => Some(format!("“{text}”")),
+        _ => None,
+    });
+    let texts: Vec<_> = texts.collect();
+    if !texts.is_empty() {
+        return format!("This was not saved: {}", texts.join(", "));
+    }
+    // One whose answer was lost comes without what it sends.
+    match fired.command {
+        Some(_) => "A change made here was not saved.".into(),
+        None => "A change made here may not have been saved.".into(),
+    }
+}
+
+/// Where the view `ask` asks for is shown, as the next page has it too;
+/// `None` while it is not known where its tab is.
+fn place(
+    tonk: &TonkState,
+    target: &QueryTarget,
+    ask: &Ask,
+    session: &crate::reactor::BranchSession,
+) -> Option<String> {
+    placed(tonk, target, ask, |site| {
+        let path = "xyz.tonk.site/path".parse().ok()?;
+        let path = Selector::new().the(path).of(site.clone());
+        let held = session.state.session().scan(&path);
+        held.into_iter().find_map(|fact| match fact.is {
+            Value::String(path) => Some(path),
+            _ => None,
+        })
+    })
+}
+
+/// [`place`], where `path` says which page a tab shows: no other tab has its
+/// entity.
+fn placed(
+    tonk: &TonkState,
+    target: &QueryTarget,
+    ask: &Ask,
+    path: impl FnOnce(&Entity) -> Option<String>,
+) -> Option<String> {
+    let (repo, branch) = match target {
+        QueryTarget::Space { repo, branch } => (Some(repo), branch),
+        QueryTarget::Profile { branch } => (None, branch),
+    };
+    let of = match &ask.entity {
+        Some(entity) if entity.as_str().starts_with(SITE) => Some(path(entity)?),
+        entity => entity.as_ref().map(|entity| entity.to_string()),
+    };
+    let model = ask.model.trim_start_matches(':');
+    let profile = tonk.profile.did().to_string();
+    let place = serde_json::json!([profile, repo, branch, model, ask.view, ask.relation, of]);
+    Some(place.to_string())
+}
+
+/// Run `future` though the request is answered: a browser may stop a worker
+/// that has none to answer.
+fn outlive<F>(lifetime: Option<&Extension<FetchLifetime>>, future: F)
+where
+    F: std::future::Future<Output = ()> + dialog_common::ConditionalSend + 'static,
+{
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    if let Some(Extension(lifetime)) = lifetime {
+        let promise = wasm_bindgen_futures::future_to_promise(async move {
+            future.await;
+            Ok(wasm_bindgen::JsValue::UNDEFINED)
+        });
+        if let Err(error) = lifetime.extend(&promise) {
+            tonk_common::log!("the worker may stop before all is kept: {error:?}");
+        }
+        return;
+    }
+    let _ = lifetime;
+    spawn_detached(future);
 }
 
 /// The drawing a page asks the rows of.
@@ -478,20 +962,49 @@ pub async fn rows(
 }
 
 /// Write the command that `request` fires, and send the page of `kept` what
-/// came of it; with what performs the command, where a provider does.
+/// came of it.
 async fn post(
     tonk: &TonkState,
     found: &Found,
     kept: &mut Kept,
     request: &Event,
     client: Option<&ClientId>,
-) -> Result<(Response, Option<Effect>), TonkWorkerError> {
-    let env = &tonk.operator;
+) -> Result<Done, TonkWorkerError> {
     let (fired, command) = match kept.view.command(request) {
         Ok(sent) => sent,
-        Err(why) => return Ok((kept.refuse(request, why), None)),
+        Err(why) => return Ok(Done::Refused(kept.refuse(request, why))),
     };
-    let session = found.target.branch(tonk).acquire(env).await;
+    let Written { effect, saved } = match write(tonk, &found.target, command, client).await? {
+        Ok(written) => written,
+        Err(why) => return Ok(Done::Refused(kept.refuse(request, why))),
+    };
+    // The command is written: nothing after it is a refusal.
+    match kept.view.landed(&fired, &tonk.operator).await {
+        Ok(Some(frame)) => found.send(kept, &frame),
+        Ok(None) => {}
+        Err(error) => tonk_common::log!("a view is not drawn after its event: {error}"),
+    }
+    let answer = kept.answer(request, None, saved);
+    Ok(Done::Written(answer, effect.map(Box::new)))
+}
+
+/// What a command left when it was written.
+struct Written {
+    /// What performs it, where a provider does.
+    effect: Option<Effect>,
+    /// Whether it changed what the branch holds.
+    saved: bool,
+}
+
+/// Write `command` on the branch at `target`; or why the branch refuses it.
+async fn write(
+    tonk: &TonkState,
+    target: &QueryTarget,
+    command: Syntax,
+    client: Option<&ClientId>,
+) -> Result<Result<Written, String>, TonkWorkerError> {
+    let env = &tonk.operator;
+    let session = target.branch(tonk).acquire(env).await;
     let session = session.map_err(|error| failed(&error))?;
     let stack = session.state.stack();
     let mut tick = Changes::new();
@@ -510,24 +1023,19 @@ async fn post(
     };
     let landed = match landed {
         Ok(landed) => landed,
-        Err(error) => return Ok((kept.refuse(request, error.to_string()), None)),
+        Err(error) => return Ok(Err(error.to_string())),
     };
     session.poll(env).await;
-    // The command is written: nothing after it is a refusal.
-    match kept.view.landed(&fired, env).await {
-        Ok(Some(frame)) => found.send(kept, &frame),
-        Ok(None) => {}
-        Err(error) => tonk_common::log!("a view is not drawn after its event: {error}"),
-    }
     let after = Some(landed.revision);
     let trees = [&before, &after].map(|at| at.as_ref().map(|at| at.tree.clone()));
     let saved = trees[0] != trees[1];
-    if let (QueryTarget::Space { repo, .. }, true) = (&found.target, saved) {
+    if let (QueryTarget::Space { repo, .. }, true) = (target, saved) {
         tonk.sync_queue.mark_dirty(repo, super::sync::now_millis());
     }
-    let (QueryTarget::Space { branch, .. } | QueryTarget::Profile { branch }) = &found.target;
+    let (QueryTarget::Space { branch, .. } | QueryTarget::Profile { branch }) = target;
     super::transact::announce_local_commit(branch, &before, &after);
-    Ok((kept.answer(request, None, saved), landed.effect))
+    let effect = landed.effect;
+    Ok(Ok(Written { effect, saved }))
 }
 
 fn failed(error: &dyn std::fmt::Display) -> TonkWorkerError {
@@ -1010,9 +1518,383 @@ mod tests {
         let event = json!({ "nonce": "1", "after": 0, "fired": { "binding": 0, "data": [] } });
         let answer = host.post(&at, event.to_string(), Some("guest")).await;
         assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+        // Nor where it says what the view is drawn by.
+        let mut told = event.clone();
+        told["asked"] = card("todo:1");
+        let answer = host.post(&at, told.to_string(), Some("guest")).await;
+        assert_eq!(answer.status(), StatusCode::FORBIDDEN);
         let answer = host.post(&at, event.to_string(), Some("page")).await;
         assert_eq!(answer.status(), StatusCode::NOT_FOUND, "it is let in");
     }
+
+    const BOARD: &str = r#"(concept :tonk/load :the xyz.tonk/load :as {:path text})
+(concept :page/path :the router.dialog/path :as any)
+(concept :route/at :the router.dialog/at :as any)
+(concept :route/path :the router.dialog/route :as any)
+(rule (deduce (?tab :route/path ?path)) (?tab :route/at ?path :in :session))
+(concept :todo/board :the app.todo/board :as any)
+(concept :board-view/ui :the app.todo.board.view/ui :as {:html any})
+(assert (:todo/board :page/path* '[:board]))
+(concept :todo/other :the app.todo/other :as any)
+(assert (:todo/other :page/path* '[:other ?part]))
+(concept :site/part :the xyz.tonk.site/part :as text)
+(view/html (?tab :board-view/ui ?view)
+  (?tab :route/path [:board])
+  (unless (?tab :site/part _ :in :session))
+  (todo:1 :todo/title ?title)
+  (?view = [:input {:value ?title
+                    :oninput (:todo/rename! {:todo todo:1 :title .target.value})}]))"#;
+
+    /// `fired` as a page sends it that no worker draws for any more.
+    fn stranded(fired: &Value, asked: &Value) -> Value {
+        json!({ "nonce": "1", "after": 4, "fired": fired, "asked": asked })
+    }
+
+    fn card(entity: &str) -> Value {
+        json!({ "model": "app.todo/title", "view": "ui", "entity": entity, "why": true,
+                "wire": VERSION })
+    }
+
+    /// What typing `text` in the first field that `drawn` draws fires.
+    fn typing(drawn: &Value, text: &str) -> Value {
+        let event = &elements(drawn).next().expect("a field")["events"][0];
+        json!({ "binding": event["binding"], "data": [{ "Text": text }],
+                "command": event["command"] })
+    }
+
+    impl Host {
+        async fn fire(&self, event: &Value, client: Option<&str>) -> Response {
+            let at = format!("{}/view/fired", self.at);
+            self.post(&at, event.to_string(), client).await
+        }
+
+        async fn titles(&self) -> Vec<String> {
+            self.rows("(select (?todo :todo/title ?title))").await
+        }
+    }
+
+    /// The browser stopped the worker, and the tab was closed before another
+    /// could draw it anything.
+    #[dialog_common::test]
+    async fn it_takes_an_event_of_a_view_it_does_not_keep() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let drawn = host.view("todo:1").await.drawn().await;
+        let event = stranded(&typing(&drawn, "Oats"), &card("todo:1"));
+        let answer = host.fire(&event, None).await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let expected = json!({ "nonce": "1", "upto": 4, "saved": true, "gone": true });
+        assert_eq!(json(answer).await, expected);
+        assert_eq!(host.titles().await, [r#"(todo:1 :todo/title "Oats")"#]);
+    }
+
+    /// A page can have nothing written that this worker doesn't draw: not what
+    /// is said to be posted, and not what another entity's view posts.
+    #[dialog_common::test]
+    async fn it_takes_nothing_that_the_view_does_not_draw() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        host.write(r#"(assert (todo:2 :todo/title "Tea"))"#).await;
+        let before = host.titles().await;
+        let drawn = host.view("todo:1").await.drawn().await;
+        let fired = typing(&drawn, "Oats");
+        let with = |name: &str, value: Value| {
+            let mut fired = fired.clone();
+            fired[name] = value;
+            fired
+        };
+        let asked = card("todo:1");
+        let unread = json!({ "model": "app.todo/none", "entity": "todo:1", "wire": VERSION });
+        let mut bare = stranded(&fired, &asked);
+        bare.as_object_mut().expect("an object").remove("asked");
+        for (event, why) in [
+            (stranded(&fired, &card("todo:2")), "another's"),
+            (
+                stranded(&with("command", json!("other")), &asked),
+                "no such",
+            ),
+            (stranded(&with("command", json!(null)), &asked), "unsaid"),
+            (stranded(&fired, &unread), "no such view"),
+            (bare, "of a view that isn't said"),
+        ] {
+            let answer = host.fire(&event, None).await;
+            assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{why}");
+        }
+        assert_eq!(host.titles().await, before);
+
+        let old = json!({ "model": "app.todo/title", "entity": "todo:1", "wire": VERSION + 1 });
+        let answer = host.fire(&stranded(&fired, &old), None).await;
+        assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(host.titles().await, before);
+    }
+
+    /// The last thing typed is what is kept, though each is drawn for alone.
+    #[dialog_common::test]
+    async fn it_takes_what_a_page_left_in_order() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let drawn = host.view("todo:1").await.drawn().await;
+        let texts = ["O", "Oa", "Oat", "Oats"];
+        let events = texts.map(|text| stranded(&typing(&drawn, text), &card("todo:1")));
+        let mut at = host.at.split('/').skip(3);
+        let mut name = || at.next().map(str::to_owned).expect("a name");
+        let (repo, _, branch) = (name(), name(), name());
+        let turn = turn(&QueryTarget::Space { repo, branch });
+        let before = turn.lock().await;
+        let answers = events.iter().map(|event| host.fire(event, None));
+        let answers = futures_util::future::join_all(answers);
+        let waited = async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            assert_eq!(host.titles().await, [r#"(todo:1 :todo/title "Milk")"#]);
+            drop(before);
+        };
+        for answer in futures_util::join!(answers, waited).0 {
+            assert_eq!(answer.status(), StatusCode::OK);
+        }
+        assert_eq!(host.titles().await, [r#"(todo:1 :todo/title "Oats")"#]);
+    }
+
+    /// A page of a tab is drawn as the tab stood, wherever it is by now, and
+    /// the session isn't told of a tab that may be gone.
+    #[dialog_common::test]
+    async fn it_draws_a_page_where_its_tab_was() {
+        let host = Host::holding(&format!("{TODO}\n{BOARD}")).await;
+        let asked = json!({ "model": "app.todo/board", "entity": "site:1", "wire": VERSION });
+        let load = async |path: &str| {
+            let load = json!({ "invoke": { "command": ":tonk/load", "this": "site:1",
+                                           "record": { "path": path } } });
+            let at = format!("{}/transact", host.at);
+            let answer = host.post(&at, load.to_string(), None).await;
+            assert_eq!(answer.status(), StatusCode::OK, "{:?}", json(answer).await);
+        };
+        load("/board").await;
+        let at = format!("{}/view", host.at);
+        let answer = host.post(&at, asked.to_string(), None).await;
+        let mut page = Page {
+            body: answer.into_body(),
+            held: Vec::new(),
+        };
+        let mut drawn = page.drawn().await;
+        while value(&drawn).is_none() {
+            drawn = page.drawn().await;
+        }
+        drop(page);
+        let there = "(select (site:1 :route/path ?path))";
+        let before = host.rows(there).await;
+        load("/other/one").await;
+        let elsewhere = host.rows(there).await;
+        assert_ne!(elsewhere, before, "the tab has gone on");
+
+        let mut event = stranded(&typing(&drawn, "Oats"), &asked);
+        assert_eq!(
+            host.fire(&event, None).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        for (tab, status) in [
+            (
+                json!({ "site": "site:1", "path": "/other/one" }),
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                json!({ "site": "site:2", "path": "/board" }),
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                json!({ "site": "site:1", "path": "/board" }),
+                StatusCode::OK,
+            ),
+        ] {
+            event["tab"] = tab;
+            assert_eq!(host.fire(&event, None).await.status(), status, "{event}");
+        }
+        assert_eq!(host.titles().await, [r#"(todo:1 :todo/title "Oats")"#]);
+        assert_eq!(host.rows(there).await, elsewhere);
+
+        // So it is where the view is kept still, which the page isn't told to
+        // ask for anew.
+        load("/board").await;
+        let answer = host.post(&at, asked.to_string(), None).await;
+        let mut page = Page {
+            body: answer.into_body(),
+            held: Vec::new(),
+        };
+        let mut drawn = page.drawn().await;
+        while value(&drawn).is_none() {
+            drawn = page.drawn().await;
+        }
+        let nonce = drawn["nonce"].clone();
+        assert!(!nonce.is_null(), "{drawn}");
+        load("/other/one").await;
+        while host.rows(there).await != elsewhere {}
+        page.next().await.expect("the view draws nothing here");
+        let mut event = stranded(&typing(&drawn, "Rye"), &asked);
+        (event["nonce"], event["after"]) = (nonce, json!(1));
+        event["waited"] = json!(true);
+        event["tab"] = json!({ "site": "site:1", "path": "/other/one" });
+        let answer = host.fire(&event, None).await;
+        assert_eq!(answer.status(), StatusCode::CONFLICT);
+        event["tab"] = json!({ "site": "site:1", "path": "/board" });
+        let answer = host.fire(&event, None).await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        assert_eq!(json(answer).await["gone"], Value::Null);
+        assert_eq!(host.titles().await, [r#"(todo:1 :todo/title "Rye")"#]);
+    }
+
+    /// What a page left as it went may come beside what it sent: a move up is
+    /// made once. One that nothing was done for is taken as it comes again.
+    #[dialog_common::test]
+    async fn it_takes_an_event_that_comes_twice_once() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let drawn = host.view("todo:1").await.drawn().await;
+        let sent = |text: &str, id: &str| {
+            let mut event = stranded(&typing(&drawn, text), &card("todo:1"));
+            event["id"] = json!(id);
+            event
+        };
+        let first = sent("Oats", "one");
+        assert_eq!(host.fire(&first, None).await.status(), StatusCode::OK);
+        let later = sent("Rye", "two");
+        assert_eq!(host.fire(&later, None).await.status(), StatusCode::OK);
+        let again = host.fire(&first, None).await;
+        assert_eq!(again.status(), StatusCode::OK);
+        assert_eq!(json(again).await["saved"], Value::Null);
+        let titles = [r#"(todo:1 :todo/title "Rye")"#];
+        assert_eq!(host.titles().await, titles);
+
+        let mut unknown = sent("Tea", "three");
+        unknown["asked"] = card("todo:none");
+        let answer = host.fire(&unknown, None).await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+        let known = sent("Tea", "three");
+        assert_eq!(host.fire(&known, None).await.status(), StatusCode::OK);
+        let titles = [r#"(todo:1 :todo/title "Tea")"#];
+        assert_eq!(host.titles().await, titles);
+    }
+
+    /// The next page that shows the same is told what was refused once its
+    /// page was gone, and only that one.
+    #[dialog_common::test]
+    async fn it_tells_the_next_page_what_was_not_saved() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let drawn = host.view("todo:1").await.drawn().await;
+        let event = stranded(&typing(&drawn, "Oats"), &card("todo:1"));
+        host.write("(retract (todo:1 :todo/title \"Milk\"))").await;
+        let answer = host.fire(&event, Some("closed")).await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+        tokio::time::sleep(HEARD * 3).await;
+
+        let told = async |entity: &str| notice(&mut host.view(entity).await).await;
+        assert_eq!(told("todo:2").await, None);
+        let said = json!({ "control": "unsaved", "reason": "This was not saved: “Oats”" });
+        assert_eq!(told("todo:1").await, Some(said));
+        assert_eq!(told("todo:1").await, None, "it is said once");
+    }
+
+    /// A page may be long in sending an event again that nothing was done for.
+    /// Once it is saved, nobody is told that it wasn't.
+    #[dialog_common::test]
+    async fn it_says_nothing_of_what_was_saved_after_all() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let drawn = host.view("todo:1").await.drawn().await;
+        let sent = |text: &str, id: &str| {
+            let mut event = stranded(&typing(&drawn, text), &card("todo:1"));
+            event["id"] = json!(id);
+            event
+        };
+        let unknown = |event: &Value| {
+            let mut event = event.clone();
+            event["fired"]["command"] = json!("other");
+            event
+        };
+        // Said already, and not said yet.
+        for (text, id, wait) in [("Oats", "late", HEARD * 3), ("Rye", "soon", HEARD / 10)] {
+            let event = sent(text, id);
+            let answer = host.fire(&unknown(&event), Some("there")).await;
+            assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+            tokio::time::sleep(wait).await;
+            let answer = host.fire(&event, Some("there")).await;
+            assert_eq!(answer.status(), StatusCode::OK);
+            tokio::time::sleep(HEARD * 3).await;
+            assert_eq!(notice(&mut host.view("todo:1").await).await, None, "{id}");
+        }
+        assert_eq!(host.titles().await, [r#"(todo:1 :todo/title "Rye")"#]);
+    }
+
+    /// A page that is loaded again is there before it counts as gone.
+    #[dialog_common::test]
+    async fn it_tells_a_page_that_is_open_already() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let drawn = host.view("todo:1").await.drawn().await;
+        let mut event = stranded(&typing(&drawn, "Oats"), &card("todo:1"));
+        event["id"] = json!("one");
+        event["fired"]["command"] = json!("other");
+        let answer = host.fire(&event, Some("closed")).await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+        let mut page = host.view("todo:1").await;
+        page.drawn().await;
+        let said = json!({
+            "control": "unsaved", "reason": "This was not saved: “Oats”", "event": "one",
+        });
+        assert_eq!(notice(&mut page).await, Some(said));
+    }
+
+    /// What `page` is told was not saved, if it is soon.
+    async fn notice(page: &mut Page) -> Option<Value> {
+        let notice = async {
+            loop {
+                let frame = page.next().await.expect("the stream goes on");
+                if frame["control"] == UNSAVED_CONTROL {
+                    return frame;
+                }
+            }
+        };
+        tokio::time::timeout(HEARD * 5, notice).await.ok()
+    }
+
+    /// A page that is there says itself what became of an event of its.
+    #[dialog_common::test]
+    async fn it_keeps_nothing_of_what_the_page_hears() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let mut page = host.view("todo:1").await;
+        let drawn = page.drawn().await;
+        let mut event = stranded(&typing(&drawn, "Oats"), &card("todo:1"));
+        event["fired"]["command"] = json!("other");
+        let answer = host.fire(&event, None).await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+        assert_eq!(notice(&mut page).await, None);
+        let mut next = host.view("todo:1").await;
+        next.drawn().await;
+        assert!(tokio::time::timeout(HEARD, next.next()).await.is_err());
+    }
+
+    /// What a handler sends may hold a value of the row. Where that changed
+    /// while the worker was away, the person acted on another, and the event
+    /// goes to nothing else that is drawn either.
+    #[dialog_common::test]
+    async fn it_takes_no_event_that_sends_what_has_changed() {
+        let host = Host::holding(&format!("{TODO}\n{SWAP}")).await;
+        let drawn = host.view("todo:1").await.drawn().await;
+        let fired = |drawn: &Value| {
+            let event = &elements(drawn).next().expect("a button")["events"][0];
+            json!({ "binding": event["binding"], "data": [], "command": event["command"] })
+        };
+        let event = stranded(&fired(&drawn), &card("todo:1"));
+        host.write(r#"(assert (todo:1 :todo/title "Tea"))"#).await;
+        let answer = host.fire(&event, None).await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+        assert_eq!(host.titles().await, [r#"(todo:1 :todo/title "Tea")"#]);
+
+        let drawn = host.view("todo:1").await.drawn().await;
+        let event = stranded(&fired(&drawn), &card("todo:1"));
+        assert_eq!(host.fire(&event, None).await.status(), StatusCode::OK);
+        let twice = [
+            r#"(todo:1 :todo/title "Tea")"#,
+            r#"(todo:2 :todo/title "Tea")"#,
+        ];
+        assert_eq!(host.titles().await, twice);
+    }
+
+    const SWAP: &str = r#"(concept :todo-view/ui :the app.todo.title.view/ui :as {:html any})
+(view/html (?this :todo-view/ui ?view)
+  (?this :todo/title ?title)
+  (?view = [:button {:onclick (:todo/rename! {:todo todo:2 :title ?title})} "copy"]))"#;
 
     /// A page written as one form, opened by its path as a tab opens it: what
     /// the tab's session says of it is what the page is drawn by.
