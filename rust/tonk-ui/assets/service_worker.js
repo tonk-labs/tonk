@@ -1689,8 +1689,37 @@ async function routeFetch(event, path) {
 /// A real error page for a worker that cannot start: the actual error,
 /// a retry, and a pointer at /api/health — never an endless spinner.
 
+// What the worker says when it is a trial and found what an earlier Tonk
+// stored: `refusal` in `dialog-reactor/src/trial.rs`.
+const TRIAL_REFUSAL = "this build is a trial";
+
+/// The page of a trial in a browser that used Tonk at this address before.
+/// It isn't a fault, and trying again changes nothing.
+function trialPage() {
+    return new Response(
+        `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A trial version of Tonk</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; display: grid;
+         place-items: center; min-height: 100vh; min-height: 100dvh;
+         background: #111; color: #eee; }
+  main { max-width: 36rem; padding: 2rem; }
+  h1 { font-size: 1.3rem; }
+</style></head><body><main>
+<h1>This is a trial version of Tonk</h1>
+<p>You have used Tonk at this address before. This version would have to convert what is stored here, for good, so it did not start.</p>
+<p>Nothing was changed. Your spaces and your account are as you left them.</p>
+<p>To try this version, open it at an address where you have not used Tonk, or in a new browser profile.</p>
+</main>
+</body></html>`,
+        { status: 503, headers: { "content-type": "text/html; charset=utf-8" } },
+    );
+}
+
 function failurePage() {
     const detail = String(workerHealth.error || "unknown error");
+    if (detail.includes(TRIAL_REFUSAL)) return trialPage();
     // Dialog's refusal of a head in a newer format: this browser's data was
     // moved by a newer version of tonk (one a rolled back deploy replaced).
     // Trying again with this one cannot succeed. `says_newer_format` in

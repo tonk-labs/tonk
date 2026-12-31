@@ -112,6 +112,8 @@ pub struct BranchState {
     trying: tokio::sync::Mutex<()>,
     /// See [`Self::hurry`].
     hurry: tokio::sync::Notify,
+    /// See [`Self::refused`].
+    refused: tokio::sync::Notify,
     /// Counts each delivery, which every settle ends with. What keeps
     /// something of the branch beside its subscriptions waits on it
     /// ([`Self::delivered`]).
@@ -174,6 +176,7 @@ impl BranchState {
             moving: tokio::sync::Mutex::new(()),
             trying: tokio::sync::Mutex::new(()),
             hurry: tokio::sync::Notify::new(),
+            refused: tokio::sync::Notify::new(),
             delivered: tokio::sync::watch::channel(0).0,
             migration_claimed: std::sync::atomic::AtomicBool::new(false),
             migration_failed: std::sync::atomic::AtomicBool::new(false),
@@ -208,6 +211,7 @@ impl BranchState {
         *self.waiting.lock() = waits;
         self.migration_failed
             .store(true, std::sync::atomic::Ordering::Release);
+        self.refused.notify_waiters();
     }
 
     /// Let a migration that failed run again. Called where a cause may be
@@ -248,6 +252,12 @@ impl BranchState {
     /// its tries and the time between them.
     pub async fn trying(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.trying.lock().await
+    }
+
+    /// The next failure of the move, from this call on. Ask for it before
+    /// [`waiting`](Self::waiting), so that none falls between the two.
+    pub fn refused(&self) -> impl Future<Output = ()> + '_ {
+        self.refused.notified()
     }
 
     /// Have whoever waits between two tries of the move try now.

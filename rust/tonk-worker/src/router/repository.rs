@@ -12054,6 +12054,7 @@ mod meta_migration_tests {
     /// dialog-repository's `a_branch_an_earlier_release_wrote_is_migrated_once`.
     #[dialog_common::test]
     async fn a_meta_branch_an_earlier_release_wrote_is_migrated_before_it_is_written() {
+        let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
         use dialog_credentials::ed25519::Ed25519Signer;
         use dialog_varsig::Principal as _;
 

@@ -1070,3 +1070,56 @@ async fn replacement_does_not_hydrate_previous_account_facts(
     );
     Ok(())
 }
+
+/// A trial takes nothing in of an account an earlier release wrote, and pushes
+/// nothing there, however often it is asked: the profile here stays one it can
+/// open. Told to convert, it signs in.
+#[dialog_common::test]
+async fn a_trial_leaves_an_account_of_an_earlier_release(env: AccessServiceAddress) -> Result<()> {
+    use dialog_capability::identity::Fields;
+    use dialog_effects::authority::Attest;
+    use dialog_repository::Upstream;
+
+    let remote = format!("{}/", env.access_service_url.trim_end_matches('/'));
+    let first = common::AccountFixture::with_account_remote(&remote).await?;
+    first.activate_with(&env).await?;
+    let operator = first.operator().await?;
+    let ensure = tonk_cli::account_state::ensure_with_operator_and_store;
+    let outcome = ensure(&first.profile, operator.clone(), first.store.clone()).await?;
+    assert_eq!(outcome.warning, None);
+
+    let account = first.account_branch().await?;
+    let Some(Upstream::Remote { remote: server, .. }) = tonk_account::peer::upstream(&account)
+    else {
+        panic!("the account follows its server");
+    };
+    let server = server.branch("main").open().perform(&operator).await?;
+    let head = server.fetch().perform(&operator).await?;
+    let mut head = head.context("the account has a head")?;
+    head.format = Fields::at_level(0);
+    head.signature = Attest::new(head.payload()).perform(&operator).await?;
+    // Dialog publishes no such head itself.
+    let connection = server.repository().connection(&operator);
+    let publish = server.upstream().publish(head);
+    publish.perform(&connection).await?;
+    let stored = env.stored().await?;
+
+    let second = common::AccountFixture::unhydrated_with_account_remote(&remote).await?;
+    let ensure = async || {
+        let operator = second.operator().await?;
+        ensure(&second.profile, operator, second.store.clone()).await
+    };
+    for _ in 0..2 {
+        let left = ensure().await?;
+        assert_eq!(left.status, tonk_account::AccountStateStatus::Unhydrated);
+        let warning = left.warning.context("it says why")?;
+        assert!(warning.contains("an earlier tonk wrote this"), "{warning}");
+        let account = second.account_branch().await;
+        assert!(account.map_or(true, |account| account.revision().is_none()));
+        assert_eq!(env.stored().await?, stored);
+    }
+
+    let taken = tonk_cli::trial::converting(ensure()).await?;
+    assert_eq!(taken.status, tonk_account::AccountStateStatus::Ready);
+    Ok(())
+}

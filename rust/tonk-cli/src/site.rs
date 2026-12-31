@@ -248,6 +248,9 @@ impl TonkSite {
     pub async fn init_at_with(root: &Path, config: SiteConfig) -> Result<Self> {
         crate::connections::reject_generic_open(root)?;
         admit(root).await?;
+        // Asked again when it is opened, but the directory is made by then.
+        let directory = config.profile_directory.clone();
+        crate::trial::admit_profile(&Location::new(directory, &config.profile_name)).await?;
         std::fs::create_dir_all(root)
             .with_context(|| format!("failed to create {}", root.display()))?;
         // Record the format beside the data, so the next incompatible change
@@ -1366,7 +1369,7 @@ pub async fn open_profile(
     create: bool,
 ) -> Result<Peer<NativeSpace>> {
     let name = name.as_ref();
-    crate::trial::admit(&Location::new(directory.clone(), name)).await?;
+    crate::trial::admit_profile(&Location::new(directory.clone(), name)).await?;
     let (credentials, system) = tonk_account::peer::open_system::<NativeSpace>(directory.clone())
         .await
         .context("failed to open the system key")?;

@@ -61,6 +61,16 @@ Its policy audit can require elevated read access unavailable to GITHUB_TOKEN;
 missing access blocks the audit. The empty App/custodian/cutover configuration in
 `release/github/policy.json` intentionally prevents readiness for cutover.
 
+## Trial and release of 0.6
+
+`BUILD` in `rust/dialog-reactor/src/trial.rs` says which of the two a build is,
+for the browser, the command line, the agent peer and the hosted server alike.
+A trial leaves whatever an earlier release wrote as it is, and does not start in
+a browser that used one at the same address. A release converts what it opens,
+for good. Setting it to `Build::Release` is the maintainer's step, and part of
+releasing 0.6: published on `Trial`, it would start for nobody who uses Tonk
+today.
+
 ## Maintaining the contract
 
 `release/flows.json` maps required flow groups to exact nextest test IDs and

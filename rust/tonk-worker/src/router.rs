@@ -219,6 +219,9 @@ mod diagnostics;
 
 mod trial;
 
+#[cfg(test)]
+mod released;
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod untouched;
 
@@ -3756,6 +3759,73 @@ pub mod tests {
             first,
             serde_json::json!({ "control": "pending" }),
             "the stream opens with the pending notice"
+        );
+    }
+
+    /// Once released, tonk moves a space an earlier release wrote by itself:
+    /// a page is told so, and its rows follow with nobody pressing anything.
+    #[dialog_common::test]
+    async fn a_release_moves_the_space_a_page_subscribes_to() {
+        use dialog_reactor::trial::{Build, helpers::as_of};
+        use std::sync::Arc;
+
+        let _release = as_of(Build::Release);
+        let tonk = test_state().await;
+        let app_state: crate::router::AppState = Arc::new(crate::StateLock::new(tonk));
+        let (app, _lsp) = crate::api_router_from_state(app_state.clone());
+        let repo = "test-released";
+        let key = put_repo(&app, repo).await;
+        let repo = key.as_str();
+        seed_named_entity(&app, repo).await;
+
+        // Lay the branch out the way the earlier release wrote it.
+        {
+            let guard = app_state.read().await;
+            let branch = guard.reactor.repository(repo).branch("main");
+            let handle = branch
+                .acquire(&guard.operator)
+                .await
+                .expect("acquire")
+                .handle()
+                .clone();
+            handle
+                .rekey_storage(0)
+                .perform(&guard.operator)
+                .await
+                .expect("the branch is laid out the earlier way");
+            assert!(
+                branch
+                    .migration_pending(&guard.operator)
+                    .await
+                    .expect("the layout is read"),
+                "the branch needs migrating"
+            );
+        }
+
+        let mut body =
+            open_subscription_with_query(&app, repo, "main", named_concept_wire_query()).await;
+        let first = body.next_event().await.expect("a first frame");
+        assert_eq!(
+            first,
+            serde_json::json!({ "control": "upgrading" }),
+            "the stream opens with the upgrading notice"
+        );
+        let snapshot = read_sse_frame(&mut body).await;
+        let rows = snapshot["conclusions"]
+            .as_array()
+            .expect("a snapshot follows the notice");
+        assert_eq!(rows.len(), 1, "the rows follow the move: {snapshot}");
+
+        let guard = app_state.read().await;
+        assert!(
+            !guard
+                .reactor
+                .repository(repo)
+                .branch("main")
+                .migration_pending(&guard.operator)
+                .await
+                .expect("the layout is read"),
+            "the branch is migrated"
         );
     }
 

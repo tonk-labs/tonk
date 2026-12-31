@@ -3678,6 +3678,7 @@ body:has(> tonk-site) > .tonk-update-notice {
     order: 1;
     color: var(--soft);
 }
+.tonk-update-notice button[hidden],
 .tonk-update-notice p[hidden] {
     display: none;
 }
