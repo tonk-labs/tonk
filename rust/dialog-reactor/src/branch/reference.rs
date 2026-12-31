@@ -364,13 +364,16 @@ impl<'a> BranchReference<'a> {
             return Err(ReactorError::Paused);
         }
         for round in 1.. {
+            let mut served = shared;
             if shared {
-                let pulled = self.pull(Download::QueriedRanges).perform(env).await;
-                pulled.map_err(|error| moving::waits(branch, error))?;
-                state.miss_aside(None);
+                match self.pull(Download::QueriedRanges).perform(env).await {
+                    Ok(_) => state.miss_aside(None),
+                    Err(error) if moving::serves_nothing_yet(&error) => served = false,
+                    Err(error) => return Err(moving::waits(branch, error)),
+                }
             }
             let _transacting = state.transactor().lock().await;
-            if !shared {
+            if !served {
                 return moving::relocate(branch, libraries, env).await;
             }
             match moving::relocate_and_send(branch, libraries, env).await {

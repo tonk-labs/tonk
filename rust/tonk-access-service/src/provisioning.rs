@@ -414,4 +414,34 @@ mod tests {
             "the refusal must say why: {reason}"
         );
     }
+
+    /// A device moves an account that is yet to be confirmed without its
+    /// server, and knows it by this refusal, so the two have to agree.
+    #[dialog_common::test]
+    async fn it_refuses_an_unconfirmed_account_as_a_device_reads_it() {
+        use tonk_account::customer::awaits_activation;
+        let store = store_with(
+            &[
+                ("did:key:zPending", CustomerStatus::Registered),
+                ("did:key:zStopped", CustomerStatus::Suspended),
+            ],
+            &[("did:key:zSpace", "did:key:zPending")],
+        )
+        .await;
+        for (subject, awaits) in [
+            ("did:key:zPending", true),
+            ("did:key:zSpace", true),
+            ("did:key:zStopped", false),
+            ("did:key:zNobody", false),
+        ] {
+            let Err(refused) = screen(&store, subject, NOW).await.unwrap() else {
+                panic!("{subject} is served");
+            };
+            assert_eq!(
+                awaits_activation(&refused),
+                awaits,
+                "{subject}: {refused:?}"
+            );
+        }
+    }
 }

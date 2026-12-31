@@ -402,9 +402,9 @@ async fn tell(
     told: &mut Option<(Waiting, Option<String>)>,
     page: &tokio::sync::mpsc::UnboundedSender<Bytes>,
 ) {
+    let shows = matches!(waits, Waiting::Server | Waiting::Proof | Waiting::Paused);
     let reads = match target {
-        QueryTarget::Profile { .. } => None,
-        QueryTarget::Space { .. } => {
+        QueryTarget::Space { .. } if shows => {
             let tonk = state.read().await.clone();
             let aside = target.branch(&tonk);
             let mut aside = std::pin::pin!(aside.read_aside(&tonk.operator));
@@ -412,9 +412,13 @@ async fn tell(
                 biased;
                 aside = &mut aside => aside,
                 _ = crate::sleep(FETCHING_QUIETLY) => {
-                    // From a server out of reach nothing is fetched.
-                    if told.is_none() && waits != Waiting::Server {
-                        let _ = page.send(Bytes::from_static(FETCHING_FRAME));
+                    // From a server out of reach nothing is fetched. Another
+                    // page's try can hold this one up.
+                    if told.is_none() {
+                        let _ = page.send(Bytes::from_static(match waits {
+                            Waiting::Server => WAITING_FRAME,
+                            _ => FETCHING_FRAME,
+                        }));
                     }
                     aside.await
                 }
@@ -424,6 +428,7 @@ async fn tell(
                 None
             })
         }
+        _ => None,
     };
     let says = Some((waits, reads));
     if *told == says {

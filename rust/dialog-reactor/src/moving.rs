@@ -16,6 +16,7 @@ use dialog_corpus::{DialogCorpusError, Entity, Fact, Instruction, Relation, Sele
 use dialog_notation::Analyzer;
 use dialog_repository::{Branch, CommitError, Download, PushError, Revision, SyncError};
 use futures_util::StreamExt as _;
+use tonk_account::customer::awaits_activation;
 use tonk_migration::{
     Install, Library, MigrationError, Report, is_unconverted, migrate, migrate_and_push, needed,
 };
@@ -531,14 +532,32 @@ pub(crate) async fn catch_up<Env: MoveProvider>(
     };
     match pulled.await {
         Ok(_) => Ok(true),
-        Err(error) => Err(waits(branch, error.into())),
+        Err(error) => {
+            let error = error.into();
+            match serves_nothing_yet(&error) {
+                true => Ok(false),
+                false => Err(waits(branch, error)),
+            }
+        }
     }
+}
+
+/// Whether a pull failed with `error` as its account has yet to be confirmed.
+/// The server then holds no other device's move, and the branch moves by
+/// itself: the account has to open to be confirmed.
+///
+/// A device can still hold a move from before its account was deleted and
+/// enrolled anew. The two are joined when they meet, as any two moves are.
+pub(crate) fn serves_nothing_yet(error: &ReactorError) -> bool {
+    crate::refusal::authorization_reason(error).is_some_and(awaits_activation)
 }
 
 /// What a move means for `branch` whose pull or push failed with `error`: it
 /// waits, also where this device's access was revoked. Moved alone it could
 /// not be joined with what the others moved once there is access again. What
 /// is there is read from a line of its own meanwhile.
+///
+/// One failure is none to wait for: see [`serves_nothing_yet`].
 pub(crate) fn waits(branch: &Branch, error: ReactorError) -> ReactorError {
     if let Some(newer) = Newer::of(&error) {
         return newer.error(branch);
