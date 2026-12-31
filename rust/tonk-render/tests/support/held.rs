@@ -18,18 +18,24 @@ pub struct Held<E> {
     env: E,
 }
 
-/// The branches `places`, each holding its document.
+/// The branches `places`, each holding its document, and those of a place that
+/// is there again after it.
 pub async fn holding(places: &[(Option<&str>, &str)]) -> Held<impl Reader + StackEnv> {
     let (env, peer) = test_session_with_peer().await;
     let repo = test_repo(&env, &peer).await;
     let mut held = BTreeMap::new();
     for (at, (place, text)) in places.iter().enumerate() {
+        let place = place.map(String::from);
+        if let Some(stack) = held.get(&place) {
+            run(stack, text, &env).await;
+            continue;
+        }
         let branch = repo.branch(format!("place-{at}")).open();
         let branch = branch.perform(&env).await.expect("the branch opens");
         let stack = branch.stack().perform(&env).await;
         let stack = stack.expect("the stack opens");
         run(&stack, text, &env).await;
-        held.insert(place.map(String::from), stack);
+        held.insert(place, stack);
     }
     Held { places: held, env }
 }

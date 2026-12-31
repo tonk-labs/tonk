@@ -9,7 +9,7 @@ use super::profile_library_tests::test_state;
 use super::*;
 use crate::reactor::BranchReference;
 use crate::router::claim::RawClaim;
-use crate::router::evaluate::{read_on, write_on};
+use crate::router::evaluate::{evaluate_body, read_on, write_on};
 
 /// How core ships a name: as a command, whose rule writes it where nothing is
 /// written yet. A page's path is a fact, which gives way to the space's own.
@@ -369,6 +369,73 @@ async fn a_component_and_a_library_are_replaced_each_on_its_own() {
     assert_eq!(space.read(titles).await, None);
     let shell = "(select (?page :page/path* '[]))";
     assert_eq!(space.read(shell).await.unwrap().len(), 1, "core's stays");
+}
+
+/// A component goes in and is brought up to date whatever a person has
+/// declared, also a concept that shortens as one of the library's which the
+/// component names (dialog-db#2798). It is read beside the library alone.
+#[dialog_common::test]
+async fn a_component_installs_beside_a_persons_concepts_of_the_same_short_names() {
+    let tonk = test_state().await;
+    let shipped = library::document(library::SPACE).await.unwrap();
+    let space = Branch::space(&tonk, &shipped).await;
+    let mut own = std::collections::BTreeMap::new();
+    for (path, text) in tonk_library::files() {
+        if !path.ends_with(".clj") || path.starts_with("profile") {
+            continue;
+        }
+        let lines = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with(';'));
+        let words: Vec<&str> = lines.flat_map(str::split_ascii_whitespace).collect();
+        for said in words.windows(2) {
+            if let [form, short] = said
+                && form.ends_with("(concept")
+            {
+                let short = short.trim_start_matches(':');
+                own.insert(short, format!("com.me.{short}"));
+            }
+        }
+    }
+    assert!(own.len() > 200, "{}", own.len());
+    let declared = own
+        .iter()
+        .map(|(short, full)| format!("(concept :{short} :the {full} :as text)"));
+    let declared = declared.collect::<Vec<_>>().join("\n");
+    let written = evaluate_body(&tonk, space.key(), CONTENT_BRANCH, declared, true).await;
+    written.unwrap();
+    // Text that names one of them alone is refused now.
+    assert_eq!(space.read("(select (?site :site/drawn ?is))").await, None);
+
+    let mut count = 0;
+    let mut refused = Vec::new();
+    for (path, _) in tonk_library::files().filter(|(path, _)| !path.starts_with("profile")) {
+        if !path.ends_with(".clj") || tonk_library::SPACE.contains(&path) {
+            continue;
+        }
+        count += 1;
+        let source = format!("/library/{path}");
+        let installed = install_component(&tonk, space.key(), CONTENT_BRANCH, &source).await;
+        if let Err(error) = installed {
+            refused.push(format!("{path}: {error}"));
+            continue;
+        }
+        if path != "notebook.clj" {
+            continue;
+        }
+        // The next release of one, which no build has read ahead.
+        let session = space.session().await;
+        let text = library::document(&source).await.unwrap();
+        let seed = read_installed_seed_in(&tonk, &session, &source).await;
+        let seed = seed.unwrap().unwrap();
+        let next = format!("{text}\n; the next release\n");
+        let updated = install_seed(&tonk, space.key(), &session, seed, next).await;
+        if let Err(error) = updated {
+            refused.push(format!("{path}, updated: {error}"));
+        }
+    }
+    assert!(count > 7, "{count}");
+    assert_eq!(refused, [] as [&str; 0]);
 }
 
 /// Dialog sets a rule aside that closes a cycle through an absence, and says

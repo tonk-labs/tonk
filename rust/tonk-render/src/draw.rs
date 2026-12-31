@@ -72,24 +72,27 @@ async fn home<H: Host>(host: &H, route: &RenderRoute) -> Result<RenderRoute, Ren
     if route.model != HOME {
         return Ok(route);
     }
-    // A branch that names no home may still have a concept of the name.
-    let known = host.concepts(None).await?;
-    let named = "(select (id:tonk/space :name/referent ?home))";
-    let home = match known.contains_key("name/referent") {
-        true => host.rows(None, named).await?,
-        false => Vec::new(),
-    };
+    let home = host.rows(None, NAMED).await?;
     let Some(home) = home.first().and_then(|row| said(row)) else {
         return Ok(route);
     };
     route.model = home.to_string().trim_matches(':').into();
-    if route.entity.is_none() && known.contains_key("replica/subject") {
-        let replica = "(select (?replica :replica/subject ?space :in :session))";
-        let replicas = host.rows(None, replica).await?;
+    if route.entity.is_none() {
+        let replicas = host.rows(None, REPLICA).await?;
         route.entity = replicas.first().and_then(|row| subject(row));
     }
     Ok(route)
 }
+
+/// What a space's home refers to. It declares what it asks by, as every
+/// question here does: a short name alone is refused where a person has a
+/// concept that shortens to the same.
+const NAMED: &str = "(concept :name/referent :the db.name/referent :as entity)\n\
+                     (select (id:tonk/space :name/referent ?home))";
+
+/// The replica that is read.
+const REPLICA: &str = "(concept :replica/subject :the dialog.replica/subject :as entity)\n\
+                       (select (?replica :replica/subject ?space :in :session))";
 
 /// What a space's home is called: its name refers to the concept that is it.
 pub const HOME: &str = "tonk/space";
@@ -352,17 +355,18 @@ fn find<'a>(concepts: &'a Concepts, name: &str) -> Result<Option<&'a Concept>, R
     }
 }
 
-/// The question that answers with every record of `claim`.
+/// The question that answers with every record of `claim`, which it declares.
 fn question(claim: &Claim) -> String {
+    let declared = claim.spelled();
     let Type::Record(members) = &claim.value else {
-        return format!("(select (?this :{} ?value))", claim.name);
+        return format!("{declared}\n(select (?this :{} ?value))", claim.name);
     };
     let members = members.iter().map(|(name, member)| match member.optional {
         true => format!(":{name} (option ?{name})"),
         false => format!(":{name} ?{name}"),
     });
     let members = members.collect::<Vec<_>>().join(" ");
-    format!("(select (?this :{} {{{members}}}))", claim.name)
+    format!("{declared}\n(select (?this :{} {{{members}}}))", claim.name)
 }
 
 /// The entity the row `text` is of.
