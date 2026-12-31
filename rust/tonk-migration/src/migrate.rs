@@ -22,7 +22,7 @@ use crate::route;
 use crate::seed::{self, is_document};
 use crate::store::{
     ReadError, deduces, defines, defining, deriving, facts, library_runs, names_the_one, naming,
-    opens, space, stated, states, valued,
+    opens, renamed, space, stated, states, valued,
 };
 use crate::text::{self, Latest, Place, aged, latest, place};
 use crate::{
@@ -1089,8 +1089,28 @@ async fn attempt<E: MigrateEnv + Reader>(
         }
     }
     transaction = transaction.assert(Ran);
-    let batch = Box::pin(transaction.commit().perform(env)).await?;
+    let mut batch = Box::pin(transaction.commit().perform(env)).await?;
+    for (from, to) in carried(held, marks) {
+        batch = batch.carries(from, to);
+    }
     Ok(Attempt::Done(entries, Box::new(batch)))
+}
+
+/// Every name that a run writes anew, here or on another device, with what it
+/// becomes: Dialog finds by it what an edit that was not sent has replaced. It
+/// is said in every run, for what another device wrote is there under its new
+/// name alone.
+///
+/// Two devices that called a definition otherwise on 0.5 each gave it a name,
+/// and each left its own in `marks`.
+fn carried(held: &Space, marks: &BTreeSet<Mark>) -> BTreeSet<(Entity, Entity)> {
+    let now = moved(held);
+    let now = now
+        .iter()
+        .filter_map(|(address, now)| renamed(address, now));
+    let became = marks.iter().filter(|mark| mark.says == Says::Became);
+    let became = became.filter_map(|mark| renamed(mark.of.as_str(), &mark.said));
+    now.chain(became).collect()
 }
 
 /// Whether `of` is a route of the library's own.
