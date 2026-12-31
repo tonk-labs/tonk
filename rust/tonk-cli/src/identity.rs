@@ -22,7 +22,7 @@ use crate::site::PROFILE_NAME;
 /// Mirrors the constant in
 /// `dialog-storage::storage::provider::fs::STORAGE_NAMESPACE`.
 /// Vendored here because it isn't exposed publicly, and `--reset`
-/// needs the on-disk path to wipe the profile directory.
+/// needs the on-disk path to set the profile aside.
 const STORAGE_NAMESPACE: &str = "dialog";
 
 /// Provider-neutral credential-store key for the durable local root.
@@ -205,12 +205,20 @@ pub async fn reset() -> Result<(Peer<NativeSpace>, Vec<PathBuf>)> {
         );
     }
     let kept = set_aside(&profile_dir()?)?;
-    Ok((open().await?, kept))
+    let opened = open().await.with_context(|| {
+        let kept: Vec<_> = kept.iter().map(|path| path.display().to_string()).collect();
+        format!(
+            "failed to create a new profile; the one before is kept: {}",
+            kept.join(", ")
+        )
+    })?;
+    Ok((opened, kept))
 }
 
 /// Move the profile's key out of its place in the credential store, and with it
 /// the space `dir` that a profile from before its home was named by its DID
-/// keeps under its name. Answers where they are.
+/// keeps under its name. Answers where they are. The key goes last, so a
+/// failure on the way leaves it in its place.
 fn set_aside(dir: &Path) -> Result<Vec<PathBuf>> {
     let keys = dir.parent().context("a profile is in a directory")?;
     let key = |name: &str| tonk_account::peer::kept_key_path(keys, name);
@@ -219,8 +227,8 @@ fn set_aside(dir: &Path) -> Result<Vec<PathBuf>> {
     let name = names.find(is_free).context("no name is free")?;
     let mut kept = Vec::new();
     for (from, to) in [
-        (key(PROFILE_NAME), key(&name)),
         (dir.to_owned(), keys.join(&name)),
+        (key(PROFILE_NAME), key(&name)),
     ] {
         if from.exists() {
             std::fs::rename(&from, &to)
