@@ -22,7 +22,7 @@ use dialog_effects::storage::{Directory, Location};
 use dialog_notation::{Analyzer, answer, apply, check_on};
 use dialog_peer::helpers::{test_grant, test_state, test_system};
 use dialog_peer::{OpenCredential, Peer, Session};
-use dialog_reactor::trial::Converting;
+use dialog_reactor::trial::{Asked, Converting, is_unconverted, takes};
 use dialog_reactor::{
     BranchOpenProvider, Libraries, LoadProvider, MoveProvider, Reactor, ReactorError,
     RepositoryState, SettleProvider, Waiting, installs,
@@ -449,8 +449,8 @@ impl Libraries for Meanwhile {
         Converting(Bundled).text(source).await
     }
 
-    fn converts(&self, space: &Did) -> bool {
-        Converting(Bundled).converts(space)
+    fn converts(&self, asked: &Asked) -> bool {
+        Converting(Bundled).converts(asked)
     }
 }
 
@@ -999,8 +999,8 @@ impl Libraries for Asking {
         Converting(Bundled).text(source).await
     }
 
-    fn converts(&self, space: &Did) -> bool {
-        Converting(Bundled).converts(space)
+    fn converts(&self, asked: &Asked) -> bool {
+        Converting(Bundled).converts(asked)
     }
 
     fn asks_before_sending(&self) -> bool {
@@ -1801,6 +1801,81 @@ async fn it_asks_main_of_the_branch_beside_it() -> Result<()> {
     let save = beside().transaction();
     let save = save.assert(text("xyz.pets.pet/name", "pet:after", "Rex")?);
     save.commit().perform(env).await?;
+    Ok(())
+}
+
+/// The libraries of a trial whose person asked for one branch.
+struct AskedFor(Asked);
+
+#[async_trait::async_trait]
+impl Libraries for AskedFor {
+    async fn text(&self, source: &str) -> Result<String, String> {
+        Bundled.text(source).await
+    }
+
+    fn converts(&self, asked: &Asked) -> bool {
+        self.0.covers(asked)
+    }
+}
+
+/// Who asks for the move of one account of a profile asks for that one, also
+/// while tonk is open: the other is not moved, not synced and not signed in
+/// to. What the profile keeps for itself goes with either, and its own space,
+/// which follows no account, with none.
+#[tokio::test]
+async fn it_moves_one_account_where_that_one_was_asked_for() -> Result<()> {
+    let garden = Garden::of(ACCOUNT).await?;
+    let env = &garden.session;
+    let main = garden.branch("main").await?;
+    let head = main.revision().context("a head")?;
+    for name in ["second", "alone"] {
+        let branch = garden.branch(name).await?;
+        branch.reset(head.clone()).perform(env).await?;
+    }
+    garden
+        .follow("second", main.of().clone(), "http://127.0.0.1:9")
+        .await?;
+    let server = UcanServer::start(1 << 24).await?;
+    let main = garden.serve("main", &server.endpoint).await?;
+
+    // The peers above are written to it, in this release's form.
+    let meta = garden.branch("meta").await?;
+    tonk_migration::helpers::disown(&meta, env).await?;
+    meta.rekey_storage(0).perform(env).await?;
+    let mut laid = meta.revision().context("a head")?;
+    laid.format = Fields::at_level(0);
+    laid.signature = Attest::new(laid.payload()).perform(env).await?;
+    meta.reset(laid).perform(env).await?;
+    assert!(is_unconverted(&meta, env).await?);
+
+    let asked = Arc::new(AskedFor(Asked::of(&main)));
+    let reactor = garden.reactor().await?.with_libraries(asked.clone());
+    let opened = |name: &'static str| reactor.repository("garden").branch(name);
+    for name in ["second", "alone"] {
+        let before = garden.branch(name).await?;
+        let held = opened(name).migrate_once(env).await;
+        assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
+        let held = opened(name).may_sync(env).await;
+        assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
+        let taken = takes(&*asked, &Asked::of(&before), &head);
+        assert!(matches!(taken, Err(ReactorError::Held { .. })), "{taken:?}");
+        let after = garden.branch(name).await?.revision();
+        assert_eq!(after, before.revision(), "{name}");
+    }
+    // Asked for the second alone, `meta` is moved and `main` stays.
+    let second = garden.branch("second").await?;
+    let further = Arc::new(AskedFor(Asked::of(&second)));
+    let further = garden.reactor().await?.with_libraries(further);
+    let of_further = |name: &'static str| further.repository("garden").branch(name);
+    let held = of_further("main").migrate_once(env).await;
+    assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
+    let meta = of_further("meta").migrate_once(env).await?;
+    meta.context("meta was not moved")?;
+    assert!(garden.branch("main").await?.needs_migration(env).await?);
+
+    takes(&*asked, &Asked::of(&main), &head)?;
+    let moved = opened("main").migrate_once(env).await?;
+    moved.context("main was not moved")?;
     Ok(())
 }
 

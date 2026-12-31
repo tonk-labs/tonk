@@ -15,11 +15,54 @@ use std::ffi::OsStr;
 
 use async_trait::async_trait;
 use dialog_capability::Did;
-use dialog_repository::Revision;
+use dialog_repository::{Branch, Revision};
 
 use crate::{Libraries, ReactorError};
 
 pub use tonk_migration::is_unconverted;
+
+/// The branch beside `main` that a profile keeps what is its own in. It
+/// follows nothing, whichever account the profile is signed in to.
+const META: &str = "meta";
+
+/// What a person is asked about, and asks for: the space of a branch. A
+/// profile holds a branch for each account that was signed in to with it, and
+/// each of those is a space of its own, moved for everyone who has it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Asked {
+    of: Did,
+    /// The other space that the branch is synced with.
+    account: Option<String>,
+    meta: bool,
+}
+
+impl Asked {
+    /// About `branch`.
+    pub fn of(branch: &Branch) -> Self {
+        let own = branch.of().to_string();
+        Self {
+            of: branch.of().clone(),
+            account: tonk_migration::follows(branch).filter(|space| *space != own),
+            meta: branch.name() == META,
+        }
+    }
+
+    /// About `space` itself, and no account that a branch of it follows.
+    pub fn space(space: &Did) -> Self {
+        Self {
+            of: space.clone(),
+            account: None,
+            meta: false,
+        }
+    }
+
+    /// Whether who asked for this asked for `other` as well: it is of the same
+    /// space, and follows the same one. What a profile keeps for itself goes
+    /// with any account of it.
+    pub fn covers(&self, other: &Self) -> bool {
+        self.of == other.of && (self.account == other.account || other.meta)
+    }
+}
 
 /// Which build this is. Releasing 0.6 is changing this to
 /// [`Build::Release`], and nothing else.
@@ -97,7 +140,7 @@ pub fn refusal() -> String {
 }
 
 /// Refuse to take in `head`, which a server holds, where an earlier release
-/// wrote it and `subject`, the branch it would come into, may not be moved.
+/// wrote it and `asked`, the branch it would come into, may not be moved.
 ///
 /// Asked before a branch of this release first follows what a server holds, as
 /// that of a profile does when it signs in to an account. Taken in, the branch
@@ -108,19 +151,19 @@ pub fn refusal() -> String {
 /// [`ReactorError::Held`], with how to ask for the move.
 pub fn takes(
     libraries: &dyn Libraries,
-    subject: &Did,
+    asked: &Asked,
     head: &Revision,
 ) -> Result<(), ReactorError> {
     match head.format.await_migration() {
-        true => admitted(libraries, subject),
+        true => admitted(libraries, asked),
         false => Ok(()),
     }
 }
 
-/// Refuse to move the space `subject` where its person has not asked for it.
+/// Refuse to move the space of `asked` where its person has not asked for it.
 /// It is asked before a pull and before anything is written.
-pub(crate) fn admitted(libraries: &dyn Libraries, subject: &Did) -> Result<(), ReactorError> {
-    if libraries.converts(subject) {
+pub(crate) fn admitted(libraries: &dyn Libraries, asked: &Asked) -> Result<(), ReactorError> {
+    if libraries.converts(asked) {
         return Ok(());
     }
     Err(ReactorError::Held { reason: refusal() })
@@ -137,7 +180,7 @@ impl<L: Libraries> Libraries for Converting<L> {
         self.0.text(source).await
     }
 
-    fn converts(&self, _: &Did) -> bool {
+    fn converts(&self, _: &Asked) -> bool {
         true
     }
 }

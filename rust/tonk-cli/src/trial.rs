@@ -43,7 +43,7 @@ impl Libraries for Shipped {
         Libraries::text(&tonk_library::Bundled, source).await
     }
 
-    fn converts(&self, _: &Did) -> bool {
+    fn converts(&self, _: &trial::Asked) -> bool {
         refusal().is_none()
     }
 }

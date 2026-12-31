@@ -5,7 +5,7 @@
 //! earlier one wrote, and the record of the install.
 
 use crate::refusal::Newer;
-use crate::trial::admitted;
+use crate::trial::{Asked, admitted};
 use dialog_capability::Did;
 use std::collections::HashSet;
 use std::pin::Pin;
@@ -36,9 +36,9 @@ pub trait Libraries: ConditionalSend + ConditionalSync {
     async fn text(&self, source: &str) -> Result<String, String>;
 
     /// Whether the person asked for what an earlier release wrote in the
-    /// space `subject` to be moved (see [`crate::trial`]). Whoever carries
-    /// the libraries has to answer it.
-    fn converts(&self, subject: &Did) -> bool;
+    /// branch `asked` is about to be moved (see [`crate::trial`]). Whoever
+    /// carries the libraries has to answer it.
+    fn converts(&self, asked: &Asked) -> bool;
 
     /// Whether whoever carries the libraries can ask a person whether a
     /// branch they paused may send its move ([`ReactorError::Paused`]). It
@@ -72,7 +72,7 @@ impl Libraries for tonk_library::Bundled {
         })
     }
 
-    fn converts(&self, _: &Did) -> bool {
+    fn converts(&self, _: &Asked) -> bool {
         false
     }
 }
@@ -88,7 +88,7 @@ impl Libraries for NoLibraries {
         Err(format!("nothing here ships {source}"))
     }
 
-    fn converts(&self, _: &Did) -> bool {
+    fn converts(&self, _: &Asked) -> bool {
         false
     }
 }
@@ -134,7 +134,7 @@ pub(crate) async fn may_move<Env: MoveProvider>(
     libraries: &dyn Libraries,
     env: &Env,
 ) -> Result<(), ReactorError> {
-    let Err(refused) = admitted(libraries, branch.of()) else {
+    let Err(refused) = admitted(libraries, &Asked::of(branch)) else {
         return Ok(());
     };
     let asks = is_unconverted(branch, env).await.map_err(unasked)?;

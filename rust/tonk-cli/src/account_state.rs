@@ -642,7 +642,7 @@ async fn hydrate(
     match probe_remote_main(&remote, operator).await {
         Ok(RemotePresence::Present(head)) => {
             // Taken in, the profile would be one of the earlier release.
-            trial::takes(&Shipped, branch.of(), &head)?;
+            trial::takes(&Shipped, &trial::Asked::of(branch), &head)?;
             // Download, not a bare pull: `main` is the access branch the
             // operator proves from, and a head that runs ahead of the local
             // archive would have its own hydration authorized by a walk
@@ -662,7 +662,7 @@ async fn hydrate(
             if let CreateGenesis::Loser(head) =
                 publish_genesis_if_absent(branch, &remote, operator).await?
             {
-                trial::takes(&Shipped, branch.of(), &head)?;
+                trial::takes(&Shipped, &trial::Asked::of(branch), &head)?;
                 // Adopt the winner by pulling: the pull integrates the
                 // established head AND records it as this branch's sync
                 // base, so the next push fast-forwards instead of CASing

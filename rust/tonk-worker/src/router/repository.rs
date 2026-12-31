@@ -12196,7 +12196,7 @@ mod meta_migration_tests {
                 .expect("the layout is read"),
             "and it is left as it was"
         );
-        super::super::library::convert(&subject);
+        super::super::library::convert_space(&subject);
         ensure_remote_config(&tonk, &repository, &key, &configuration)
             .await
             .expect("the write moves the meta branch to this release's format first");

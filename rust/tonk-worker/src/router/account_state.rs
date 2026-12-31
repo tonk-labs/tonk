@@ -12,6 +12,7 @@ use std::sync::Mutex;
 
 use dialog_query::{Output as _, Query, Term};
 use dialog_reactor::Libraries as _;
+use dialog_reactor::trial::Asked;
 use dialog_remote_ucan::UcanAddress;
 use dialog_repository::{ConnectedReplica, Repository, SiteAddress, Upstream};
 use dialog_ucan_core::DelegationChain;
@@ -618,10 +619,11 @@ fn readable_account_head(
 /// person could neither go on nor sign out.
 fn may_take_account(
     tonk: &TonkState,
+    branch: &dialog_repository::Branch,
     head: &dialog_repository::Revision,
 ) -> Result<(), TonkWorkerError> {
-    let profile = tonk.profile.did();
-    dialog_reactor::trial::takes(&super::library::Shipped, &profile, head).map_err(|error| {
+    let asked = Asked::of(branch);
+    dialog_reactor::trial::takes(&super::library::Shipped, &asked, head).map_err(|error| {
         tonk.sync_queue.hold_earlier_account();
         super::transact::reactor_to_error(error)
     })
@@ -729,7 +731,7 @@ async fn take_over_account(
     match probe_remote_main(&remote, &tonk.operator).await {
         Ok(RemotePresence::Present(head)) => {
             readable_account_head(tonk, &head)?;
-            may_take_account(tonk, &head)?;
+            may_take_account(tonk, session.handle(), &head)?;
             // The account has content, so it has a library: this
             // device's own installation must not ride the merge (see
             // `retract_local_profile_library`).
@@ -779,7 +781,7 @@ async fn take_over_account(
                 // in tonk-access-service's `account_remote` tests.
                 Ok(CreateGenesis::Loser(head)) => {
                     readable_account_head(tonk, &head)?;
-                    may_take_account(tonk, &head)?;
+                    may_take_account(tonk, session.handle(), &head)?;
                     // Another device won the genesis race, and its
                     // content carries its library.
                     retract_library_before_first_contact(tonk).await;
@@ -948,12 +950,12 @@ pub(crate) async fn pull_and_push_account_main(tonk: &TonkState) -> Result<Publi
         Err(PushRefused::Other(error)) => return Err(format!("account push failed: {error}")),
     }
     // The account may never have been looked at since this worker started.
-    if !super::library::Shipped.converts(&tonk.profile.did()) {
+    if !super::library::Shipped.converts(&Asked::of(session.handle())) {
         timing.next("look");
         let heads = session.handle().fetch().perform(&tonk.operator).await;
         let heads = heads.map_err(|error| format!("account fetch failed: {error}"))?;
         for head in heads.iter().filter_map(|fetched| fetched.revision.as_ref()) {
-            may_take_account(tonk, head).map_err(|error| error.to_string())?;
+            may_take_account(tonk, session.handle(), head).map_err(|error| error.to_string())?;
         }
     }
     timing.next("pull");
@@ -1123,14 +1125,15 @@ pub(crate) async fn push_after_answer(app: crate::router::AppState) {
 /// ([`dialog_reactor::BranchReference::may_sync`]), and where the account is
 /// one this trial does not take in ([`may_take_account`]).
 async fn account_may_sync(tonk: &TonkState) -> Result<(), TonkWorkerError> {
-    let profile = tonk.profile.did();
-    if tonk.sync_queue.is_account_earlier() && !super::library::Shipped.converts(&profile) {
-        return Err(TonkWorkerError::Forbidden(dialog_reactor::trial::refusal()));
+    let profile = tonk.reactor.profile_repository();
+    let account = profile.branch(&tonk.active_branch);
+    if tonk.sync_queue.is_account_earlier() {
+        let session = account.acquire(&tonk.operator).await;
+        let session = session.map_err(super::transact::reactor_to_error)?;
+        if !super::library::Shipped.converts(&Asked::of(session.handle())) {
+            return Err(TonkWorkerError::Forbidden(dialog_reactor::trial::refusal()));
+        }
     }
-    let account = tonk
-        .reactor
-        .profile_repository()
-        .branch(&tonk.active_branch);
     let may = account.may_sync(&tonk.operator).await;
     may.map_err(super::transact::reactor_to_error)
 }
