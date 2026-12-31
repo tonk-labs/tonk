@@ -221,7 +221,7 @@ impl<S: Store + InvitationStore, E: InvitationEmailSender, R: RevocationChecker 
         let expiry = path.invocation.expiration().ok_or(Invalid)?.to_unix();
         if path.issuer() != account.issuer()
             || path.subject() != &slot.space
-            || path.invocation.audience() != &self.service.did()
+            || !self.addressed(&path)
             || path.command().0 != ["use", "personal-invite"]
             || !path.arguments().is_empty()
             || expiry <= self.now

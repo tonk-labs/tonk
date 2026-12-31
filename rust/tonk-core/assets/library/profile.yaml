@@ -7408,7 +7408,8 @@ element!: &personal-link
           self.addEventListener('click', async event => {
             const action = event.target.closest('[data-personal]')?.dataset.personal;
             const state = self._state;
-            if (!action || !state || state.busy) return;
+            if (!action || !state) return;
+            if (state.busy) { state.next = action; return; }
             if (action === 'copy') {
               try {
                 await navigator.clipboard.writeText(state.data.url);
@@ -7463,9 +7464,11 @@ element!: &personal-link
         state.busy = true;
         clearTimeout(self._timer);
         // A pending admission may change the reviewed counts. Do not show
-        // a confirmation against a snapshot that is being replaced.
+        // a confirmation against a snapshot that is being replaced: a press
+        // meanwhile waits for the new one, since a disabled button would
+        // lose it.
+        state.next = null;
         if (background) {
-          for (const button of self.querySelectorAll('[data-personal]')) button.disabled = true;
           if (state.data.pending) self.notice('Confirming access…');
         } else {
           state.panel = '';
@@ -7510,8 +7513,8 @@ element!: &personal-link
         } finally {
           state.busy = false;
           if (self._state === state) {
-            for (const button of self.querySelectorAll('[data-personal]')) button.disabled = false;
             self.schedule();
+            if (state.next) self.querySelector(`[data-personal="${state.next}"]`)?.click();
           }
         }
       }
@@ -8933,7 +8936,8 @@ element!: &account-settings
           self.text('[data-agent-host]', host);
           self.text('[data-agent-returning]', `The agent is connected. Taking you back to ${client}.`);
           const name = self.querySelector('[data-agent-name]');
-          if (name && !name.value) name.value = client;
+          const kept = self.agentKept();
+          if (name && !name.value) name.value = kept?.name || client;
           const loopback = host === 'localhost' || host === '[::1]' || /^127\./.test(host);
           const warning = self.querySelector('[data-agent-warning]');
           if (warning) {
@@ -8944,6 +8948,8 @@ element!: &account-settings
           const next = self.querySelector('[data-agent-next]');
           if (next) next.disabled = false;
           self.agentSpaces(described?.spaces);
+          // Only with the agent they chose: the next step doesn't name it.
+          if (kept?.step === 'spaces' && self.agentChosen() === kept.agent) self.agentStep('spaces');
         }, (error) => {
           if (error.status === 404 || error.status === 410) {
             self.agentError('Nothing was granted. Start connecting again from your app.', 'this request expired');
@@ -8953,6 +8959,29 @@ element!: &account-settings
         });
         return true;
       }
+    # What the person has answered so far, kept on the page rather than on
+    # this element. A browser that just signed in swaps its library for the
+    # account's, and the settings can be drawn anew in the middle of that:
+    # the new element goes on from here instead of asking from the start.
+    # Spaces not listed at the moment keep their earlier answer.
+    agent-keep: |
+      (self) => {
+        const request = self.agentRequest();
+        const step = self.querySelector('[data-agent-approval]')?.dataset.agentStep;
+        if (!request || !['agent', 'spaces'].includes(step)) return;
+        const spaces = new Map(self.agentKept()?.spaces);
+        for (const row of self.querySelectorAll('[data-agent-spaces] [data-key]')) {
+          const access = row.querySelector('input:checked')?.dataset.access;
+          if (access) spaces.set(row.dataset.key, access);
+        }
+        const name = self.querySelector('[data-agent-name]')?.value ?? '';
+        window.__tonkAgentAnswers = { request, step, name, agent: self.agentChosen(), spaces };
+      }
+    agent-kept: |
+      (self) => {
+        const kept = window.__tonkAgentAnswers;
+        return kept && kept.request === self.agentRequest() ? kept : null;
+      }
     # This account's agents the app may connect again: only ones made for
     # the same provider's apps, so Claude and ChatGPT never share one. The
     # first is chosen; a new agent is always on offer too.
@@ -8961,6 +8990,8 @@ element!: &account-settings
         const options = self.querySelector('[data-agent-options]');
         options.querySelectorAll('label').forEach(label => label.remove());
         const choices = [...agents.map(agent => ({ key: agent.key, text: agent.name || 'Unnamed agent' })), { key: '', text: 'a new agent' }];
+        const kept = self.agentKept()?.agent;
+        const picked = Math.max(0, choices.findIndex((choice) => choice.key === kept));
         for (const [index, choice] of choices.entries()) {
           const label = document.createElement('label');
           label.className = 'fabb-choice';
@@ -8968,7 +8999,7 @@ element!: &account-settings
           radio.type = 'radio';
           radio.name = 'connect-agent';
           radio.dataset.agentKey = choice.key;
-          radio.checked = index === 0;
+          radio.checked = index === picked;
           const name = document.createElement('span');
           name.textContent = choice.text;
           if (choice.key) {
@@ -9001,6 +9032,7 @@ element!: &account-settings
         const field = self.querySelector('[data-agent-name]');
         if (!self.agentChosen() && !(field?.value ?? '').trim()) { field?.focus(); return; }
         self.agentStep('spaces');
+        self.agentKeep();
       }
     # One row per space in the account's directory, a three-way choice per
     # row; a space recorded local-only shows but cannot be chosen, since a
@@ -9027,7 +9059,7 @@ element!: &account-settings
         const shareHelp = self.querySelector('[data-agent-share-help]');
         if (shareHelp) shareHelp.hidden = !rows.some(row => row.synced);
         rows.sort((a, b) => a.label.localeCompare(b.label));
-        const chosen = new Map([...list.querySelectorAll('[data-key]')].map((row) => [row.dataset.key, row.querySelector('input:checked')?.dataset.access]));
+        const chosen = new Map([...(self.agentKept()?.spaces ?? []), ...[...list.querySelectorAll('[data-key]')].map((row) => [row.dataset.key, row.querySelector('input:checked')?.dataset.access])]);
         list.replaceChildren();
         if (!rows.length) {
           const empty = document.createElement('li');
@@ -9098,6 +9130,7 @@ element!: &account-settings
           .filter((space) => ['read', 'write', 'share'].includes(space.access));
         self.querySelector('[data-agent-cancelled]').hidden = true;
         self._agentAsked = request;
+        delete window.__tonkAgentAnswers;
         self._agentReusing = Boolean(agent);
         self._agentSpaces = spaces.length;
         self.agentStep('working');
@@ -9141,6 +9174,7 @@ element!: &account-settings
         else if (state === 'refused') {
           self._agentAsked = null;
           self.agentStep('spaces');
+          self.agentKeep();
           self.querySelector('[data-agent-cancelled]').hidden = false;
         }
         else if (state === 'failed') {
@@ -9794,6 +9828,7 @@ element!: &account-settings
             self.agentNext();
           } else if (hit('[data-agent-back]')) {
             self.agentStep('agent');
+            self.agentKeep();
           } else if (hit('[data-agent-close]')) {
             window.tonk?.navigate?.('/');
           }
@@ -9805,10 +9840,12 @@ element!: &account-settings
         self.addEventListener('change', (event) => {
           if (event.target.matches?.('[data-agent-key]')) self.agentPick();
           if (event.target.matches?.('[data-agent-spaces] input')) self.agentCount();
+          if (event.target.closest?.('[data-agent-approval]')) self.agentKeep();
           if (event.target.matches?.('[data-settings-name]')) event.target.form?.requestSubmit();
         });
         // The name's error clears as it is typed.
         self.addEventListener('input', (event) => {
+          if (event.target.matches?.('[data-agent-name]')) self.agentKeep();
           if (!event.target.matches?.('[data-settings-name]')) return;
           event.target.removeAttribute('aria-invalid');
           const error = event.target.form?.querySelector('[data-profile-rename-error]');

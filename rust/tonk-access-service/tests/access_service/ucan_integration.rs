@@ -1009,7 +1009,6 @@ async fn personal_delivery(
         .await?;
     env.activate_customer(&recipient, "recipient@example.org")
         .await?;
-    let service = env.service_did.parse()?;
     let slot = Slot {
         space: path.subject().unwrap().clone(),
         inviter: inviter.did(),
@@ -1019,13 +1018,11 @@ async fn personal_delivery(
         signer: &Signer::from(inviter),
         account: &slot.inviter,
         identity: None,
-        service: &service,
     };
     let member = Device {
         signer: &Signer::from(recipient.clone()),
         account: &recipient.did(),
         identity: None,
-        service: &service,
     };
     let post = |body: Vec<u8>| async move {
         let response = reqwest::Client::new()

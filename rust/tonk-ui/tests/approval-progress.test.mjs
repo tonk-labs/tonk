@@ -149,11 +149,13 @@ test('the device error line is written once for a repeated answer', () => {
   assert.equal(error.hidden, true);
 });
 
-test('agent approval opens the passkey once, and a cancellation permits a retry', () => {
+test('agent approval opens the passkey once, and a cancellation permits a retry', (t) => {
   const steps = [], requests = [];
   const cancelled = {hidden: true};
+  globalThis.window = {};
+  t.after(() => { delete globalThis.window; });
   const self = {
-    agentRequest: () => 'one', agentChosen: () => null,
+    agentRequest: () => 'one', agentChosen: () => null, agentKeep() {},
     querySelector: selector => selector === '[data-agent-name]' ? {value: 'Test agent'} : cancelled,
     querySelectorAll: () => [{dataset: {key: 'space'}, querySelector: () => ({dataset: {access: 'read'}})}],
     agentStep: step => steps.push(step), agentPhase() {},
@@ -239,6 +241,7 @@ test('Connect stays busy during approval and restores the selected action on ref
     text: (selector, value) => method('text')(self, selector, value),
     _agentAsked: 'test',
     agentRequest: () => 'test',
+    agentKeep() {},
   };
   nodes['[data-agent-cancelled]'] = {};
   self.agentStep('working');
@@ -252,4 +255,120 @@ test('Connect stays busy during approval and restores the selected action on ref
   assert.equal(approve.disabled, false);
   assert.equal(approve.hasAttribute('aria-busy'), false);
   assert.equal(back.hidden, false);
+});
+
+// A browser that just signed in swaps its library for the account's, and the
+// settings can be drawn anew in the middle of that. The new element used to
+// ask from the first step again, with the spaces hidden behind it.
+test('the agent approval goes on from its answers when the settings are drawn anew', async () => {
+  class Element {
+    constructor(tag) { Object.assign(this, { tag, dataset: {}, children: [], parts: {} }); }
+    setAttribute(key, value) { this[key] = value; }
+    append(...children) { this.children.push(...children.filter(child => child instanceof Element)); }
+    replaceChildren() { this.children = []; }
+    get all() { return this.children.flatMap(child => [child, ...child.all]); }
+    querySelector(selector) {
+      assert.equal(selector, 'input:checked');
+      return this.all.find(child => child.tag === 'input' && child.checked) ?? null;
+    }
+    querySelectorAll(selector) {
+      if (selector === 'label') return [];
+      assert.equal(selector, '[data-key]');
+      return this.all.filter(child => child.dataset.key);
+    }
+  }
+  const listed = ['one', 'two'].map(key => ({ key, name: key, synced: true }));
+  let spaces = [];
+  let agents = [{ key: 'old', name: 'Old' }];
+  let request = 'first';
+  const draw = async () => {
+    const pane = { dataset: { agentStep: 'agent' } };
+    const list = new Element('ul');
+    const options = Object.assign(new Element('fieldset'), { hidden: true });
+    const name = { value: '' };
+    const next = { disabled: true };
+    const nodes = {
+      '[data-agent-approval]': pane, 'ul[data-agent-spaces]': list, '[data-agent-options]': options,
+      '[data-agent-name]': name, '[data-agent-next]': next,
+    };
+    const self = attributes({
+      isConnected: true,
+      linked: () => true,
+      pane() {}, text() {}, agentCount() {}, agentPick() {},
+      agentRequest: () => request,
+      agentStep: step => { pane.dataset.agentStep = step; },
+      api: async () => ({ client_name: 'Claude', agents, spaces }),
+      querySelector: selector => nodes[selector] ?? null,
+      querySelectorAll: selector => selector === '[data-agent-spaces] [data-key]' ? list.querySelectorAll('[data-key]') : [],
+    });
+    for (const each of ['agent-show', 'agent-keep', 'agent-kept', 'agent-choices', 'agent-chosen', 'agent-next', 'agent-spaces']) {
+      self[each.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = (...args) => method(each)(self, ...args);
+    }
+    self.agentShow();
+    await new Promise(resolve => setImmediate(resolve));
+    const pick = (radios, chosen) => { for (const radio of radios) radio.checked = radio === chosen; };
+    const inputs = node => node.all.filter(child => child.tag === 'input');
+    return {
+      self, name,
+      step: () => pane.dataset.agentStep,
+      agent: () => self.agentChosen(),
+      access: key => list.querySelectorAll('[data-key]').find(row => row.dataset.key === key)?.querySelector('input:checked').dataset.access,
+      chooseAgent: key => pick(inputs(options), inputs(options).find(input => input.dataset.agentKey === key)),
+      chooseAccess: (key, access) => {
+        const row = inputs(list.querySelectorAll('[data-key]').find(each => each.dataset.key === key));
+        pick(row, row.find(input => input.dataset.access === access));
+      },
+    };
+  };
+  const before = [globalThis.document, globalThis.window, globalThis.setTimeout];
+  globalThis.document = { createElement: tag => new Element(tag) };
+  globalThis.window = {};
+  globalThis.setTimeout = () => {};
+  try {
+    // On to the spaces while the account's list is still empty.
+    const first = await draw();
+    first.chooseAgent('');
+    first.name.value = 'Mine';
+    first.self.agentNext();
+    assert.equal(first.step(), 'spaces');
+
+    spaces = listed;
+    const second = await draw();
+    assert.equal(second.step(), 'spaces', 'the step is kept');
+    assert.equal(second.agent(), '', 'a new agent stays chosen over the first on offer');
+    assert.equal(second.name.value, 'Mine');
+    second.chooseAccess('two', 'read');
+    second.self.agentKeep();
+
+    // An answer outlives a drawing that lists no spaces.
+    spaces = [];
+    (await draw()).self.agentKeep();
+    spaces = listed;
+    const third = await draw();
+    assert.equal(third.access('two'), 'read');
+    assert.equal(third.access('one'), 'none');
+
+    // An agent no longer on offer is asked for again: going on would give
+    // the access to whichever agent is selected in its place.
+    third.chooseAgent('old');
+    third.self.agentNext();
+    for (const [left, selected] of [[[{ key: 'other', name: 'Other' }], 'other'], [[], '']]) {
+      agents = left;
+      const without = await draw();
+      assert.equal(without.agent(), selected);
+      assert.equal(without.step(), 'agent');
+    }
+    agents = [{ key: 'old', name: 'Old' }];
+    assert.equal((await draw()).step(), 'spaces', 'and goes on when it is listed again');
+
+    // Another app's request starts from the beginning.
+    request = 'second';
+    const other = await draw();
+    assert.equal(other.step(), 'agent');
+    assert.equal(other.agent(), 'old');
+    assert.equal(other.name.value, 'Claude');
+    assert.equal(other.access('two'), 'none');
+  } finally {
+    [globalThis.document, globalThis.window, globalThis.setTimeout] = before;
+  }
 });

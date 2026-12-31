@@ -2,7 +2,10 @@
 use super::{CommandEnv, identity::LocalRoot};
 use crate::TonkWorkerError;
 use dialog_capability::Provider;
-use dialog_ucan_core::{InvocationBuilder, InvocationChain, promise::Promised, time::Timestamp};
+use dialog_credentials::Signer;
+use dialog_ucan_core::{
+    DelegationChain, InvocationBuilder, InvocationChain, promise::Promised, time::Timestamp,
+};
 use dialog_varsig::Did;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -33,6 +36,31 @@ pub(super) async fn origin(tonk: &crate::TonkState) -> Result<Url, TonkWorkerErr
     super::customer::home_service_origin(tonk).await
 }
 
+/// The account's own invocation of one invitation operation, signed by this
+/// device. Its audience is its subject, as for every invocation tonk sends.
+async fn request(
+    device: &Signer,
+    account: &Did,
+    delegation: &DelegationChain,
+    op: &str,
+    arguments: BTreeMap<String, Promised>,
+) -> Result<Vec<u8>, TonkWorkerError> {
+    let invocation = InvocationBuilder::new()
+        .issuer(device.clone())
+        .audience(account)
+        .subject(account)
+        .command(vec!["email-invitation".into(), op.into()])
+        .arguments(arguments)
+        .proofs(delegation.proof_cids().to_vec())
+        .expiration(Timestamp::five_minutes_from_now())
+        .try_build()
+        .await
+        .map_err(|_| unavailable())?;
+    InvocationChain::new(invocation, delegation.export().collect())
+        .to_bytes()
+        .map_err(|_| unavailable())
+}
+
 async fn call(
     tonk: &crate::TonkState,
     root: &LocalRoot,
@@ -46,30 +74,14 @@ async fn call(
             "The selected account changed. Try again.".into(),
         ));
     }
-    let response = super::http::get(&origin.join(".well-known/tonk").map_err(|_| unavailable())?)
-        .await
-        .map_err(|_| unavailable())?;
-    let config: tonk_worker_api::DeploymentConfig =
-        serde_json::from_slice(&response.body).map_err(|_| unavailable())?;
-    let service: Did = config
-        .service_did
-        .ok_or_else(unavailable)?
-        .parse()
-        .map_err(|_| unavailable())?;
-    let invocation = InvocationBuilder::new()
-        .issuer(tonk.profile.credential().signer().clone())
-        .audience(&service)
-        .subject(&root.root_did)
-        .command(vec!["email-invitation".into(), op.into()])
-        .arguments(arguments)
-        .proofs(root.delegation.proof_cids().to_vec())
-        .expiration(Timestamp::five_minutes_from_now())
-        .try_build()
-        .await
-        .map_err(|_| unavailable())?;
-    let bytes = InvocationChain::new(invocation, root.delegation.export().collect())
-        .to_bytes()
-        .map_err(|_| unavailable())?;
+    let bytes = request(
+        tonk.profile.credential().signer(),
+        &root.root_did,
+        &root.delegation,
+        op,
+        arguments,
+    )
+    .await?;
     let response = super::http::post_cbor(&super::customer::ucan_endpoint(origin)?, &bytes)
         .await
         .map_err(|error| {
@@ -286,6 +298,33 @@ mod tests {
             account: tonk_schema::domain::send_email_invitation::Account(
                 "did:key:zAccount".parse().unwrap(),
             ),
+        }
+    }
+
+    #[dialog_common::test]
+    async fn it_addresses_an_invitation_request_to_the_account() {
+        use dialog_credentials::Ed25519Signer;
+        use dialog_varsig::{AnySignature, Principal as _};
+
+        let account = Ed25519Signer::generate().await.unwrap();
+        let device = Ed25519Signer::generate().await.unwrap();
+        let delegation =
+            tonk_identity::delegation::mint_device_delegation(account.clone(), &device.did())
+                .await
+                .unwrap();
+        for op in ["prepare", "send", "claim"] {
+            let bytes = request(
+                &device.clone().into(),
+                &account.did(),
+                &delegation,
+                op,
+                BTreeMap::new(),
+            )
+            .await
+            .unwrap();
+            let chain = InvocationChain::<AnySignature>::try_from(bytes.as_slice()).unwrap();
+            assert_eq!(chain.subject(), &account.did());
+            assert_eq!(chain.invocation.audience(), chain.subject());
         }
     }
 

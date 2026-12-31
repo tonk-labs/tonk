@@ -38,7 +38,8 @@ The account invocation uses command `/personal-invite`. Its single
 `request` string is serialized JSON containing `slot` (space and
 inviter DIDs), `action` (tagged by `op`) and optional `authority`
 (the base58 management invocation). The device helper constructs both.
-Use the service DID as audience. Do not send these credentials to a
+The audience of each invocation is its subject: the account for the
+request, the space for `authority`. Do not send these credentials to a
 host selected by an untrusted link.
 
 A device presents a signed account invocation and the account’s direct
