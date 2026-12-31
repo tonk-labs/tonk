@@ -19,6 +19,7 @@ use ::axum::{
     response::{IntoResponse, Response},
 };
 use dialog_csv::{CsvExporter, CsvImporter};
+use dialog_reactor::admits_export;
 use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
@@ -26,10 +27,11 @@ use std::io::Cursor;
 use tokio::sync::oneshot;
 use tonk_common::log;
 use tonk_handler_macros::wasm_compat;
-use tonk_schema::upgrade::{EARLIER_EXPORT, EarlierExport};
+use tonk_schema::upgrade::EarlierExport;
 
 use super::AppState;
 use super::evaluate::EvaluatePath;
+use super::library::Shipped;
 use crate::TonkWorkerError;
 use crate::broadcast::{Notification, broadcast};
 
@@ -261,7 +263,9 @@ pub struct ImportResponse {
 ///
 /// Reads a `text/csv` body (`the,of,as,is` columns; any other is ignored) and
 /// commits what a branch takes of it in one transaction. Returns the
-/// revision, broadcast so subscribers refresh, and what stayed out.
+/// revision, broadcast so subscribers refresh, and what stayed out. A file that
+/// an earlier release exported goes into a space nobody wrote to, where its
+/// person asked for the conversion, and is converted there.
 #[wasm_compat]
 pub async fn import(
     State(state): State<AppState>,
@@ -281,9 +285,6 @@ pub async fn import(
             earlier.see(fact.the.as_str());
         }
     }
-    if earlier.is_unconverted() {
-        return Err(TonkWorkerError::Router(EARLIER_EXPORT.to_owned()));
-    }
     // The import commits under the branch's write lock, so a read guard is
     // enough.
     let tonk_state = state.read().await;
@@ -291,6 +292,16 @@ pub async fn import(
         .reactor
         .repository(&path.repo)
         .branch(&path.branch);
+
+    if earlier.is_unconverted() {
+        let session = tonk_branch
+            .acquire(&tonk_state.operator)
+            .await
+            .map_err(|e| TonkWorkerError::Router(e.to_string()))?;
+        admits_export(session.handle(), &Shipped, &tonk_state.operator)
+            .await
+            .map_err(|refused| TonkWorkerError::Router(refused.to_string()))?;
+    }
 
     // The import publishes against the head it read, and nothing holds
     // other writers of the branch off meanwhile, so one that loses the
@@ -337,12 +348,35 @@ pub async fn import(
     let tonk = tonk_state.clone();
     drop(tonk_state);
     let branch = tonk.reactor.repository(&path.repo).branch(&path.branch);
-    super::query::convert_imported(&tonk, branch).await;
+    let mut left_out: Vec<String> = imported.left_out.iter().map(ToString::to_string).collect();
+    let mut revision = imported.revision;
+    if earlier.is_unconverted() {
+        match branch.convert(&tonk.operator).await {
+            Ok(converted) => {
+                let entries = converted.into_iter().flat_map(|report| report.entries);
+                left_out.extend(entries.filter_map(|entry| {
+                    let kept = entry.became.err()?;
+                    Some(format!("not converted: {}: {kept}", entry.of))
+                }));
+            }
+            Err(error) => left_out.push(format!(
+                "what the file defines is not converted yet, which is tried again when the space \
+                 is opened next: {error}"
+            )),
+        }
+        let session = branch
+            .acquire(&tonk.operator)
+            .await
+            .map_err(|e| TonkWorkerError::Router(e.to_string()))?;
+        revision = session.handle().revision();
+    } else {
+        super::query::convert_imported(&tonk, branch).await;
+    }
 
     // Announce the moved head on the branch channel so subscribed
     // UIs refresh their revision/sync badges, the same as
     // `evaluate`. The reactor already re-polled SSE subscriptions.
-    if let Some(revision) = &imported.revision {
+    if let Some(revision) = &revision {
         broadcast(
             &format!("/api/repository/{}/branch/{}", path.repo, path.branch),
             &Notification {
@@ -352,15 +386,15 @@ pub async fn import(
         );
     }
 
-    Ok(axum::Json(ImportResponse {
-        revision: imported.revision,
-        left_out: imported.left_out.iter().map(ToString::to_string).collect(),
-    }))
+    Ok(axum::Json(ImportResponse { revision, left_out }))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod earlier_export_tests {
     use super::*;
+    use dialog_reactor::trial::{Build, helpers::as_of};
+    use tonk_schema::upgrade::{EARLIER_EXPORT_HELD, EARLIER_EXPORT_OCCUPIED};
+
     use crate::router::command::tests::native::test_state;
     use crate::router::repository::put_repository;
 
@@ -371,11 +405,74 @@ mod earlier_export_tests {
         csv.expect("the branch exports").lines().count()
     }
 
-    /// An export of a space 0.5 defined is refused before anything of it is
-    /// written; one of a space that was converted has such rows too, and is
-    /// taken. Native, as the state is; the browser runs the same handler.
+    /// What `tonk export` of 0.9.5 writes of a space of a person's own.
+    const GARDEN: &[u8] = include_bytes!("../../../tonk-migration/tests/stores/garden.csv.zst");
+
+    /// An export of 0.5 is held while nobody asked for its conversion. A new
+    /// space takes and converts it once its person did, and then takes no
+    /// second one. A refusal writes nothing. Native, as the state is; the
+    /// browser runs the same handler.
     #[dialog_common::test]
-    async fn it_imports_no_unconverted_export_of_0_5() {
+    async fn it_converts_an_export_of_0_5_into_a_new_space_once_asked() {
+        let _trial = as_of(Build::Trial);
+        let state = test_state().await;
+        let made = put_repository(
+            State(state.clone()),
+            Path("moved".to_owned()),
+            HeaderMap::new(),
+            Bytes::from("{}"),
+        );
+        let (_, made) = made.await.expect("a space");
+        let path = || EvaluatePath {
+            repo: made.0.name.clone(),
+            branch: "main".to_owned(),
+        };
+        let mut csv = Vec::new();
+        let mut packed = ruzstd::decoding::StreamingDecoder::new(GARDEN).unwrap();
+        std::io::copy(&mut packed, &mut csv).unwrap();
+        let refuses = async |why: &str| {
+            let before = rows(&state, &path()).await;
+            let refused = import(State(state.clone()), Path(path()), csv.clone().into()).await;
+            assert!(
+                matches!(&refused, Err(TonkWorkerError::Router(said)) if said == why),
+                "{:?}",
+                refused.err()
+            );
+            assert_eq!(rows(&state, &path()).await, before);
+        };
+
+        refuses(EARLIER_EXPORT_HELD).await;
+        let main = {
+            let tonk = state.read().await;
+            let at = path();
+            let space = tonk.reactor.repository(&at.repo).branch("main");
+            space.acquire(&tonk.operator).await.unwrap()
+        };
+        crate::router::library::convert(main.handle());
+        let taken = import(State(state.clone()), Path(path()), csv.clone().into()).await;
+        let taken = taken.expect("it is taken").0;
+        // The fixture has one view and one cell that 0.6 cannot carry.
+        let kept = taken.left_out.iter();
+        let kept = kept.filter(|out| out.starts_with("not converted: "));
+        assert_eq!(kept.count(), 2, "{:?}", taken.left_out);
+        assert_eq!(taken.revision, main.handle().revision());
+        let tonk = state.read().await.clone();
+        assert!(!main.handle().needs_migration(&tonk.operator).await.unwrap());
+        let of = ["pet/name:", "p:1"];
+        let defined = dialog_reactor::installs::standing(main.handle(), &of, &tonk.operator);
+        let defined = defined.await.unwrap();
+        for the in ["dialog.concept/value", "xyz.pets.pet/name"] {
+            let mut facts = defined.iter();
+            assert!(facts.any(|fact| fact.the.as_str() == the), "{the}");
+        }
+        drop(tonk);
+        refuses(EARLIER_EXPORT_OCCUPIED).await;
+    }
+
+    /// One of a space that was converted has rows of 0.5 too, and is taken.
+    #[dialog_common::test]
+    async fn it_imports_an_export_of_a_converted_space() {
+        let _trial = as_of(Build::Trial);
         let state = test_state().await;
         let made = put_repository(
             State(state.clone()),
@@ -392,19 +489,11 @@ mod earlier_export_tests {
         let csv = format!(
             "the,of,as,is,cause\n\
              db.attribute/id,{field},text,xyz.tonk.agent-connection/status,\n\
-             db.attribute/pick,{field},entity,last:,\n"
+             db.attribute/pick,{field},entity,last:,\n\
+             xyz.tonk.migration/ran,tonk:migration,text,0.6,\n"
         );
         let before = rows(&state, &path()).await;
-        let refused = import(State(state.clone()), Path(path()), csv.clone().into()).await;
-        assert!(
-            matches!(&refused, Err(TonkWorkerError::Router(said)) if said == EARLIER_EXPORT),
-            "{:?}",
-            refused.err()
-        );
-        assert_eq!(rows(&state, &path()).await, before);
-
-        let converted = csv + "xyz.tonk.migration/ran,tonk:migration,text,0.6,\n";
-        let taken = import(State(state.clone()), Path(path()), converted.into()).await;
+        let taken = import(State(state.clone()), Path(path()), csv.into()).await;
         assert!(taken.expect("it is taken").0.revision.is_some());
         assert!(rows(&state, &path()).await > before);
 

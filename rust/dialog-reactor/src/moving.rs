@@ -300,9 +300,6 @@ async fn run<Env: MoveProvider>(
     unreachable!("the last attempt returns")
 }
 
-/// What names the page a space opens on.
-const HOME: &str = "id:tonk/space";
-
 /// The page a space of the earlier release opens on until it is given another.
 const BLANK: &str = "tonk:blank";
 
@@ -340,7 +337,7 @@ impl Prepared {
         // The command line tool records no install, so what its library wrote
         // isn't known to be the library's. The page it opens on has another
         // name now, and one that still names the old one would open on none.
-        let blank = installs::standing(branch, &[HOME], env).await;
+        let blank = installs::standing(branch, &[installs::HOME], env).await;
         withdraw.extend(blank.map_err(failed)?.into_iter().filter(|fact| {
             fact.the.as_str() == "db.name/referent"
                 && matches!(&fact.is, Value::Entity(page) if page.as_str() == BLANK)

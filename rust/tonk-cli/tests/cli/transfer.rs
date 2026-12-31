@@ -1,8 +1,16 @@
 //! `tonk export` / `tonk import` — CSV round-trip of a branch's
 //! artifacts.
 
+use std::path::PathBuf;
+
 use anyhow::Result;
+use dialog_corpus::{Relation, Selector};
+use dialog_reactor::ExportRefused;
+use dialog_reactor::trial::{Build, helpers::as_of};
+use futures_util::TryStreamExt as _;
+use tonk_cli::site::TonkSite;
 use tonk_cli::transfer::{self, Destination, TransferError};
+use tonk_cli::trial::converting;
 
 use crate::common::{ATTRIBUTE_DECL, TestSite};
 
@@ -81,8 +89,8 @@ async fn it_imports_an_empty_csv_without_error() -> Result<()> {
     // An empty import succeeds, and commits nothing.
     let before = test.tree_root().await?;
     let imported = transfer::import(&test.site, &path).await?;
-    assert!(imported.revision.is_none());
-    assert!(imported.left_out.is_empty());
+    assert!(imported.facts.revision.is_none());
+    assert!(imported.facts.left_out.is_empty());
     assert_eq!(test.tree_root().await?, before);
     Ok(())
 }
@@ -98,34 +106,134 @@ async fn it_exports_to_stdout_destination() -> Result<()> {
     Ok(())
 }
 
-/// A file that defines a field as 0.5 did is refused before anything of it is
-/// written. One of a space that was converted has such rows too, and is taken.
+/// What `tonk export` of 0.9.5 writes of a space with concepts, rules, views
+/// and pets of a person's own.
+const GARDEN: &[u8] = include_bytes!("../../../tonk-migration/tests/stores/garden.csv.zst");
+
+/// Write [`GARDEN`] beside the site.
+fn garden(test: &TestSite) -> Result<PathBuf> {
+    let mut rows = Vec::new();
+    let mut packed = ruzstd::decoding::StreamingDecoder::new(GARDEN)?;
+    std::io::copy(&mut packed, &mut rows)?;
+    let path = test.parent.join("garden.csv");
+    std::fs::write(&path, rows)?;
+    Ok(path)
+}
+
+/// A build that is tried takes no export of 0.5 its person did not ask it to
+/// convert: neither the import nor its dry run writes anything, and both say how
+/// to ask.
 #[dialog_common::test]
-async fn it_imports_no_unconverted_export_of_0_5() -> Result<()> {
+async fn it_holds_an_export_of_0_5_until_it_is_asked() -> Result<()> {
+    let _trial = as_of(Build::Trial);
+    let test = TestSite::new().await?;
+    let path = garden(&test)?;
+    let before = test.tree_root().await?;
+    let refused = [
+        transfer::import(&test.site, &path).await.err(),
+        transfer::plan_import(&test.site, "main", &path).await.err(),
+    ];
+    for refused in refused {
+        let refused = refused.expect("it is held");
+        assert!(
+            matches!(refused, TransferError::EarlierRelease(ExportRefused::Held)),
+            "{refused:?}"
+        );
+        assert!(refused.to_string().contains("TONK_CONVERT_SPACES=1"));
+    }
+    assert_eq!(test.tree_root().await?, before);
+    Ok(())
+}
+
+/// Asked to, it converts the file in a new space: its pets answer by the
+/// concept, its rules stand, and what could not be converted is named.
+#[dialog_common::test]
+async fn it_converts_an_export_of_0_5_into_a_new_space() -> Result<()> {
+    let test = TestSite::new().await?;
+    let path = garden(&test)?;
+    let plan = converting(transfer::plan_import(&test.site, "main", &path)).await?;
+    assert!(plan.converts && plan.artifacts > 1000, "{plan:?}");
+    let imported = converting(transfer::import(&test.site, &path)).await?;
+    // What a migration of the space itself keeps, too.
+    let kept = transfer::left_out(&imported);
+    assert_eq!(kept.len(), 2, "{kept:#?}");
+    assert!(kept[0].contains("the view wide of"), "{}", kept[0]);
+    assert!(kept[1].contains("the cell id:note/2"), "{}", kept[1]);
+    let site = TonkSite::open_with(&test.site.root, test.config.clone()).await?;
+    let session = site.branch().await?;
+    let rules = Selector::new().the("dialog.rule/derives".parse::<Relation>()?);
+    let rules = session.handle().claims().select(rules).to_owned();
+    let rules: Vec<_> = rules.perform(&site.operator).await?.try_collect().await?;
+    let concludes = |what: &str| {
+        rules
+            .iter()
+            .any(|rule| format!("{:?}", rule.is).contains(what))
+    };
+    assert!(
+        concludes("on:xyz.pets/bowl") && concludes("on:xyz.pets.pet/mood"),
+        "{rules:?}"
+    );
+    let rows = test
+        .eval_inline("(select (?pet :pet/name ?name :pet/age ?age))")
+        .await?;
+    assert!(rows.stdout.contains("Ann"), "{}", rows.stdout);
+    Ok(())
+}
+
+/// Into a space that somebody wrote to it does not go, asked for or not:
+/// nothing is written, and the refusal names a new space.
+#[dialog_common::test]
+async fn it_takes_no_export_of_0_5_where_something_is() -> Result<()> {
+    for wrote in [
+        ATTRIBUTE_DECL,
+        "(concept :pear/name :the com.example.pear/name :as text)",
+        "(assert (id:mine :repo/description \"Mine\"))",
+    ] {
+        let test = TestSite::new().await?;
+        let path = garden(&test)?;
+        let made = test.tree_root().await?;
+        test.eval_inline(wrote).await?;
+        let before = test.tree_root().await?;
+        assert_ne!(before, made, "{wrote}");
+        let refused = [
+            converting(transfer::import(&test.site, &path)).await.err(),
+            converting(transfer::plan_import(&test.site, "main", &path))
+                .await
+                .err(),
+        ];
+        for refused in refused {
+            let refused = refused.expect("it is refused");
+            assert!(
+                matches!(
+                    refused,
+                    TransferError::EarlierRelease(ExportRefused::Occupied)
+                ),
+                "{wrote}: {refused:?}"
+            );
+            assert!(refused.to_string().contains("tonk space new"));
+        }
+        assert_eq!(test.tree_root().await?, before, "{wrote}");
+    }
+    Ok(())
+}
+
+/// A file of a space that was converted has rows of 0.5 too. It is one of this
+/// release, and is taken as it stands.
+#[dialog_common::test]
+async fn it_takes_an_export_of_a_converted_space() -> Result<()> {
+    let _trial = as_of(Build::Trial);
     let test = TestSite::new().await?;
     let field = "the:1ZfMCHYrHP1bYBS5y5VFdekM9hxhH4ZzXiGJ4cKxgXB";
     let rows = format!(
         "the,of,as,is,cause\n\
          db.attribute/id,{field},text,xyz.tonk.agent-connection/status,\n\
-         db.attribute/pick,{field},entity,last:,\n"
+         db.attribute/pick,{field},entity,last:,\n\
+         xyz.tonk.migration/ran,tonk:migration,text,0.6,\n"
     );
-    let path = test.parent.join("from-0.5.csv");
+    let path = test.parent.join("converted.csv");
     tokio::fs::write(&path, &rows).await?;
+    test.eval_inline(ATTRIBUTE_DECL).await?;
     let before = test.tree_root().await?;
-    let refused = transfer::import(&test.site, &path).await;
-    assert!(
-        matches!(refused, Err(TransferError::EarlierRelease)),
-        "{refused:?}"
-    );
-    let planned = transfer::plan_import(&path).await;
-    assert!(
-        matches!(planned, Err(TransferError::EarlierRelease)),
-        "{planned:?}"
-    );
-    assert_eq!(test.tree_root().await?, before);
-
-    let converted = rows + "xyz.tonk.migration/ran,tonk:migration,text,0.6,\n";
-    tokio::fs::write(&path, converted).await?;
     transfer::import(&test.site, &path).await?;
     assert_ne!(test.tree_root().await?, before);
     test.site.branch().await?;

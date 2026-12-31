@@ -45,6 +45,9 @@ pub const COMPONENTS: [(&str, &str); 7] = [
     ("version-control", "tonk:version-control/head"),
 ];
 
+/// What names the page a space opens on. The library of every space says it.
+pub const HOME: &str = "id:tonk/space";
+
 /// The relations of an install's record, which say something of the install
 /// and nothing of the library.
 pub const RECORD: &str = "xyz.tonk.seed/";
@@ -255,6 +258,42 @@ async fn brought<Env: SelectProvider>(
 
 fn said(the: &Relation, of: &Entity, is: &Value) -> String {
     format!("{the} {of} {is:?}")
+}
+
+/// What a space is set up with beside its library: its name, who made it and
+/// the record of the install.
+const SET_UP: [&str; 3] = ["xyz.tonk.repo/name", "xyz.tonk.membership/", RECORD];
+
+/// Whether nobody wrote to `branch` since it was made: all it ever recorded is
+/// the commit that brought its library, and what a space is set up with.
+///
+/// It is asked before something goes in that may stand beside nobody's data, so
+/// what cannot be told is no. A space made of a person's own seed holds theirs,
+/// and one whose library was brought up to date has two such commits: neither
+/// is new.
+pub async fn is_new<Env: SelectProvider>(branch: &Branch, env: &Env) -> Result<bool, String> {
+    let history = branch.history(env);
+    let records = history.select(HistorySelector::All);
+    tokio::pin!(records);
+    let mut library = None;
+    let mut wrote = HashSet::new();
+    while let Some(record) = records.next().await {
+        let (version, record) = record.map_err(unread("what was written"))?;
+        let claim = record.claim();
+        let the = claim.the.as_str();
+        if record.is_assertion() && claim.of.as_str() == HOME && the == "db.name/referent" {
+            library.get_or_insert(version);
+        }
+        if let ("xyz.tonk.seed/source", Value::String(source)) = (the, &claim.is)
+            && !is_shipped(source)
+        {
+            return Ok(false);
+        }
+        if !SET_UP.iter().any(|of| the.starts_with(of)) {
+            wrote.insert(version);
+        }
+    }
+    Ok(wrote.into_iter().all(|version| Some(version) == library))
 }
 
 /// Every fact the commit at `version` wrote on `branch`.

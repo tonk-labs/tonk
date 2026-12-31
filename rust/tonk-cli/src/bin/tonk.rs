@@ -2399,7 +2399,7 @@ async fn import_op(
     let branch = branch.unwrap_or(&active);
 
     if write.dry_run {
-        return match transfer::plan_import(&file).await {
+        return match transfer::plan_import(&site, branch, &file).await {
             Ok(plan) => {
                 println!("dry run — nothing committed");
                 if !write.quiet {
@@ -2424,12 +2424,12 @@ async fn import_op(
                 eprintln!("{line}");
             }
             let from = file.display();
-            match &imported.revision {
+            match &imported.facts.revision {
                 None => {
                     println!("nothing imported from {from}");
                     // An empty file is no failure. One that nothing of could
                     // be taken from is.
-                    if !imported.left_out.is_empty() {
+                    if !imported.facts.left_out.is_empty() {
                         return ExitCode::CommitError;
                     }
                 }

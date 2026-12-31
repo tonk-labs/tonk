@@ -272,6 +272,29 @@ impl<'a> BranchReference<'a> {
         }
     }
 
+    /// Convert what an import of an earlier release's export brought, as
+    /// [`convert_late`](Self::convert_late) does, and answer the failure that
+    /// one leaves for later.
+    ///
+    /// # Errors
+    ///
+    /// What kept it from being converted. That is tried again when the branch
+    /// is opened next.
+    pub async fn convert<Env>(&self, env: &Env) -> Result<Option<Report>, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
+    {
+        let session = self.acquire(env).await?;
+        let state = &session.state;
+        let _moving = state.moving().lock().await;
+        let arrivals = state.arrivals();
+        let _transacting = state.transactor().lock().await;
+        let report = moving::relocate(&state.branch, self.reactor().libraries(), env).await?;
+        state.mark_looked(arrivals);
+        self.reactor().schedule_poll(Arc::clone(state));
+        Ok(report)
+    }
+
     /// Convert what an earlier release wrote and an import or another device
     /// brought to this branch of this release late, or set it aside with why.
     ///

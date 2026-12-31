@@ -73,21 +73,25 @@ const LEGACY_ATTRIBUTE: [&str; 3] = [
 /// The relation by which a space says that it was converted from 0.5.
 const CONVERTED: &str = "xyz.tonk.migration/ran";
 
-/// Why an [export of 0.5](EarlierExport) is not imported, and what brings most
-/// of it back. The space the steps make is new, so converting it changes
-/// nothing for anyone else. An import by 0.9.5 leaves out what is stored as
-/// bytes or as a record: the source of a person's rules, and a view's bindings.
-pub const EARLIER_EXPORT: &str = "\
-an earlier tonk exported this file, and this one cannot convert it while importing yet. \
-Nothing was imported, and the file is unharmed. Two steps bring back its concepts, views and \
-facts:
-  1. with tonk 0.9.5, in an empty directory: `tonk space new back`, then `tonk --space back import FILE`
-  2. with this tonk: `TONK_CONVERT_SPACES=1 tonk --space back show`
-Tonk 0.9.5 leaves out the rules and what a view binds. Keep the file: they are still in it.";
+/// Why a build that is tried converts no [export of 0.5](EarlierExport) unless
+/// its person asks for it, and how to ask.
+pub const EARLIER_EXPORT_HELD: &str = "\
+an earlier tonk exported this file, and this build is a trial that converts nothing by itself. \
+Nothing was imported, and the file is unharmed. To convert it into a new space:
+  tonk space new back
+  TONK_CONVERT_SPACES=1 tonk --space back import FILE";
+
+/// Why an [export of 0.5](EarlierExport) goes into no space that somebody wrote
+/// to: what it defines would stand beside what is defined there.
+pub const EARLIER_EXPORT_OCCUPIED: &str = "\
+an earlier tonk exported this file, and only a new space takes it: this one is in use already. \
+Nothing was imported, and the file is unharmed. To convert it into a new space:
+  tonk space new back
+  tonk --space back import FILE";
 
 /// Whether an export is one of a space 0.5 defined and nothing converted:
 /// it holds definitions the way 0.5 stored them, and no word of a
-/// conversion. Imported, none of its concepts would work. A space that was
+/// conversion. None of its concepts works before it is converted. A space that was
 /// converted keeps the definitions it had, and says so.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EarlierExport {

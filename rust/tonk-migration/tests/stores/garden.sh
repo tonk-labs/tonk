@@ -1,7 +1,7 @@
 #!/bin/bash
 # garden.sh TONK: writes the space `garden` with the released tonk 0.9.5 in
 # $HOME. `main` has a pet more than the branch that is made of the version
-# before it.
+# before it. `garden.csv.zst` is its `export --branch main`.
 set -e
 cd "$(dirname "$0")"
 "$1" space new garden

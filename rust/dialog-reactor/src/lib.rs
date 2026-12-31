@@ -64,7 +64,7 @@ pub use tonk_migration::Report;
 // symmetry with the other public reactor types.
 pub use export::{Export, ExportError};
 pub use formula::FormulaError;
-pub use import::{Import, ImportError};
+pub use import::{ExportRefused, Import, ImportError, admits_export};
 pub use overlay::{OverlayBuilder, OverlaySnapshot, OverlayWrite};
 pub use pull::Pull;
 pub use push::Push;
