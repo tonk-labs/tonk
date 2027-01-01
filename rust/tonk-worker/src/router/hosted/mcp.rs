@@ -1595,8 +1595,8 @@ fn instructions(origin: &str) -> String {
 const DEFAULT_LIMIT: u64 = 100;
 
 /// A worker answer in Tonk notation, as `tonk eval` prints it: the
-/// envelope, then each expression's matches as re-submittable notation,
-/// then how to read the next page if there is one.
+/// envelope, then each expression's matches as re-submittable notation, then
+/// what there is to warn of, then how to read the next page if there is one.
 fn notation(body: &[u8], write: bool) -> Option<String> {
     let response: output::EvaluateResponse = serde_json::from_slice(body).ok()?;
     let mut answer = output::render(&response, output::Format::Notation, false).ok()?;
@@ -1607,6 +1607,10 @@ fn notation(body: &[u8], write: bool) -> Option<String> {
         }
         answer.push_str(&line);
     };
+    // What `tonk eval` says on stderr, which a model has no other way to see.
+    for said in &response.diagnostics {
+        note(output::comment(&format!("warning: {}", said.message)));
+    }
     // A document of questions sent to tonk_evaluate succeeds, so say plainly
     // that it wrote nothing.
     if write && response.commits.claims == 0 {

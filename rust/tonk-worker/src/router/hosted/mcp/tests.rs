@@ -363,6 +363,25 @@ async fn an_empty_write_says_it_wrote_nothing() {
 }
 
 #[dialog_common::test]
+async fn an_answer_says_what_there_is_to_warn_of() {
+    let body = json!({
+        "revision_before": null,
+        "revision_after": null,
+        "matches_before": [],
+        "matches_after": [],
+        "commits": { "claims": 1, "entities": [] },
+        "diagnostics": [{
+            "severity": "warning",
+            "message": "it stores a whole `:app/task`.\nSave its fields",
+        }],
+    })
+    .to_string();
+    let text = notation(body.as_bytes(), true).unwrap();
+    let warned = "; warning: it stores a whole `:app/task`.\n; Save its fields\n";
+    assert!(text.ends_with(warned), "{text}");
+}
+
+#[dialog_common::test]
 async fn a_missing_or_malformed_token_is_unauthorized() {
     let key = SessionKey::derive("test");
     let tickets = crate::router::hosted::view::TicketKey::derive("test");
