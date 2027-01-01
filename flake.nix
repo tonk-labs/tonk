@@ -274,7 +274,11 @@
         # so only more runners shorten it. `rest` excludes rather than lists
         # packages, so a new crate lands there by default.
         nativeTestGroups = {
-          worker = "--package tonk-worker";
+          # Its tests are all in the library: the two files beside it need
+          # `native-host`, which `mcp.yml` builds. Without `--lib` the library
+          # is compiled for them a second time, at once with its tests, and
+          # the two don't fit in a runner's memory.
+          worker = "--package tonk-worker --lib";
           cli = "--package tonk-cli";
           rest = "--workspace --exclude tonk-ui --exclude tonk-core --exclude tonk-worker --exclude tonk-cli";
         };
