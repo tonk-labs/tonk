@@ -748,8 +748,8 @@ account-settings:not([data-linked="true"]) [data-when-linked] { display:none; }
 /* A task page (gooey in-browser/PAGES.md): the look is
  fabb-pages.css; this only lays the view's own elements out
  as the page's rows and says which of its tasks shows. */
-.join-view :is(page-mount, .join-status-slot, join-paste) { display:contents; }
-.join-view:not([data-path="/join"]):has(.join-status-slot[data-state="ready"]):not(:has(.join-closed))
+.join-view :is(page-mount, .join-card-wrap, .join-status, join-paste) { display:contents; }
+.join-view:not([data-path="/join"]):has(.join-status):not(:has(.join-closed))
 .fabb-top { visibility:hidden; }
 /* The paste form is the bare /join page's; a carried link's
  page shows only the join's own surfaces. */
@@ -763,10 +763,6 @@ color:var(--tonk-text); background:var(--tonk-ground); }
 .join-opening-status { position:absolute; width:1px; height:1px;
 margin:-1px; padding:0; overflow:hidden; clip:rect(0,0,0,0);
 white-space:nowrap; border:0; }
-.join-status:has(tonk-display[data-state="ready"]) .join-opening { display:none; }
-/* A reconnect keeps the last good failure view mounted while its
- display returns to loading. Prefer the rendered terminal state
- over that transient lifecycle attribute, or both rows appear. */
 .join-status:has(.join-closed) .join-opening { display:none; }
 
 /* :seed-route-view/ui */
@@ -858,7 +854,7 @@ failed; its parts are the page's rows, as on /join. */
 is the page's own row and centres as the logotype does. That
 includes each display's `tonk-view`: inline by default, it would
 put the sheet in a full-width anonymous box at the left. */
-.space-unknown .space-join :is(tonk-display, tonk-view, .join-card-wrap, .join-status) { display:contents; }
+.space-unknown .space-join :is(tonk-display, tonk-view, .join-card-wrap, .join-status, [data-part]) { display:contents; }
 .space-unknown .join-opening { position:fixed; inset:0; z-index:3;
 display:flex; align-items:center; justify-content:center;
 color:var(--edge-ink); background:var(--edge-page); }
