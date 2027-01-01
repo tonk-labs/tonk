@@ -73,6 +73,7 @@ const KEYED_ENV: &[&str] = &[
     "XDG_DATA_HOME",
     "TONK_SPACES_STATE",
     "TONK_UNSAFE_ALLOW_DEVICE_ROOT",
+    tonk_account::before::GO_BACK,
 ];
 /// A daemon that lost the start race exits with this (`EX_TEMPFAIL`).
 pub const EXIT_ALREADY_RUNNING: i32 = 75;

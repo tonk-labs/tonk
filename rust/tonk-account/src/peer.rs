@@ -5,6 +5,7 @@
 //! to the system tonk runs as on this device. The worker and the CLI open
 //! their profiles the same way, so the steps live here once.
 
+use crate::before;
 use dialog_capability::{Provider, Subject, did};
 use dialog_common::ConditionalSync;
 use dialog_credentials::{Credential, SignerCredential};
@@ -282,15 +283,32 @@ where
     let credential = open_credential(&location, credentials, &storage, create).await?;
     record_location(&credential.did(), &location);
     let home = home(&location, &base, &credential.did(), &storage).await?;
-    let builder = Peer::new(credential.clone())
-        .at(home)
-        .base(base)
-        .space(Repository::from(credential.did()).branch(branch))
-        .with(storage)
-        .grant(Allowance::storage(system));
-    let peer = match caches {
-        Some(caches) => builder.with(caches.clone()).build().await?,
-        None => builder.build().await?,
+    let build = async || {
+        let builder = Peer::new(credential.clone())
+            .at(home.clone())
+            .base(base.clone())
+            .space(Repository::from(credential.did()).branch(branch))
+            .with(storage.clone())
+            .grant(Allowance::storage(system));
+        match caches {
+            Some(caches) => builder.with(caches.clone()).build().await,
+            None => builder.build().await,
+        }
+    };
+    let peer = match build().await {
+        Ok(peer) => peer,
+        // Tonk 0.6 migrated the profile, which this release can't read, and
+        // kept what it was. The failed build has mounted its space already.
+        Err(error) if before::goes_back() => {
+            let back = before::put_back(&credential.did(), branch, &storage)
+                .await
+                .map_err(|failed| PeerError::Open(format!("{error}; going back: {failed}")))?;
+            if !back {
+                return Err(error);
+            }
+            build().await?
+        }
+        Err(error) => return Err(error),
     };
     migrate_state(&peer, upgrade).await?;
     onboard(&peer)
