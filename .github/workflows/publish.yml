@@ -40,6 +40,10 @@ jobs:
       pull-requests: write
     timeout-minutes: 240
     name: Cloudflare Artifacts
+    env:
+      # A preview is a trial of tonk, which converts nothing an earlier release
+      # wrote. What `main` and a tag deploy is a release.
+      TONK_BUILD: ${{ github.event_name == 'push' && 'release' || 'trial' }}
     outputs:
       channel: ${{ github.event_name == 'pull_request' && 'preview' || github.ref == 'refs/heads/main' && 'dev' || steps.release.outputs.channel }}
       provider: ${{ steps.deploy-preview.outputs.url || github.ref == 'refs/heads/main' && 'https://tonk.foundation' || steps.release.outputs.channel == 'staging' && 'https://staging.tonk.xyz' || 'https://tonk.network' }}
@@ -93,13 +97,8 @@ jobs:
 
       - name: Build assets
         env:
-          DEPLOY_EVENT: ${{ github.event_name }}
-        run: |
-          artifact=tonk-cloudflare-artifacts
-          if [ "$DEPLOY_EVENT" = pull_request ]; then
-            artifact=tonk-cloudflare-ci-artifacts
-          fi
-          nix build --accept-flake-config ".#$artifact"
+          ARTIFACTS: ${{ github.event_name == 'push' && 'tonk-cloudflare-release-artifacts' || 'tonk-cloudflare-ci-artifacts' }}
+        run: nix build --accept-flake-config ".#$ARTIFACTS"
 
       - name: Assemble MCP browser assets from this build
         run: |
@@ -612,6 +611,9 @@ jobs:
       contents: read
     env:
       CARGO_INCREMENTAL: '0'
+      # A preview is a trial of tonk, which converts nothing an earlier release
+      # wrote. What `main` and a tag deploy is a release.
+      TONK_BUILD: ${{ github.event_name == 'push' && 'release' || 'trial' }}
     steps:
       - uses: actions/checkout@v4
         with:

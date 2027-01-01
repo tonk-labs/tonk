@@ -821,6 +821,9 @@ pub async fn sync_repository(state: &AppState, repo: &str) -> Result<(), String>
             let outcome = synced.as_ref().map(|_| ());
             tonk.sync_queue
                 .note_refusal(repo, head, outcome, now_millis());
+            if synced.is_ok() {
+                tonk.sync_queue.went_through(repo);
+            }
         }
         match synced {
             Ok(_) => {}
@@ -1852,6 +1855,8 @@ pub struct SyncQueue {
     /// asking sooner would be refused again. A mark is still synced, and the
     /// next worker asks once more.
     refused: std::sync::Mutex<HashMap<String, (Option<Revision>, f64)>>,
+    /// Repo → how many syncs of it went through.
+    synced: std::sync::Mutex<HashMap<String, u64>>,
     /// The same of the account.
     account_held: std::sync::atomic::AtomicBool,
     /// Whether an earlier release wrote the account, which this trial leaves
@@ -2003,6 +2008,27 @@ impl SyncQueue {
             .lock()
             .map(|mut syncing| syncing.entry(repo.to_owned()).or_default().clone())
             .unwrap_or_default()
+    }
+
+    /// How many syncs of `repo` this worker saw go through.
+    pub(super) fn synced(&self, repo: &str) -> u64 {
+        self.synced
+            .lock()
+            .map(|synced| synced.get(repo).copied().unwrap_or(0))
+            .unwrap_or(0)
+    }
+
+    /// Count a sync of `repo` that went through.
+    fn went_through(&self, repo: &str) {
+        if let Ok(mut synced) = self.synced.lock() {
+            *synced.entry(repo.to_owned()).or_default() += 1;
+        }
+    }
+
+    /// Whether a sync of `repo` is under way.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn is_syncing(&self, repo: &str) -> bool {
+        self.syncing(repo).try_lock().is_err()
     }
 
     /// How many repos have un-pushed local commits waiting.
@@ -2303,6 +2329,33 @@ async fn move_account_first(state: &AppState, limit: web_time::Duration) -> bool
     moving.load(Ordering::Acquire)
 }
 
+/// The drain's sync of `repo`.
+///
+/// A space its loop is syncing waits for it: the drain then finds it
+/// current, rather than reconciling it a second time at once. `seen` is how
+/// many syncs of it had gone through when the drain listed it, or `None` for
+/// one that was marked. Where another went through since and left nothing to
+/// send, that one was the drain's.
+pub(super) async fn sweep_space(
+    state: &AppState,
+    repo: &str,
+    seen: Option<u64>,
+) -> Result<(), String> {
+    let syncing = state.read().await.sync_queue.syncing(repo);
+    let _syncing = reporting(&format!("drain waiting to sync {repo}"), syncing.lock()).await;
+    if let Some(seen) = seen {
+        let tonk = state.read().await.clone();
+        if tonk.sync_queue.synced(repo) != seen && !owes_a_push(&tonk, repo).await {
+            return Ok(());
+        }
+    }
+    reporting(
+        &format!("drain's sync of {repo}"),
+        sync_repository(state, repo),
+    )
+    .await
+}
+
 /// Drain the sync work-queue: reconcile every repository that has un-pushed
 /// commits (the dirty set) plus every currently-open repository (so a viewer
 /// pulls upstream edits without committing). The union is synced through the
@@ -2362,12 +2415,13 @@ pub async fn drain_sync(state: &AppState) {
     // something to send: the watch tells of the upstream's changes alone, and
     // the mark of this device's own is missing for a space just connected and
     // for a commit an earlier worker made.
-    let open: Vec<String> = {
+    let open: Vec<(String, Option<u64>)> = {
         let tonk = state.read().await.clone();
         let mut open = Vec::new();
         for repo in tonk.reactor.spaces() {
+            let seen = tonk.sync_queue.synced(&repo);
             if !tonk.sync_queue.is_watched(&repo) || owes_a_push(&tonk, &repo).await {
-                open.push(repo);
+                open.push((repo, Some(seen)));
             }
         }
         open
@@ -2375,27 +2429,19 @@ pub async fn drain_sync(state: &AppState) {
 
     // Union, pending-first, de-duplicated while preserving order.
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let order: Vec<String> = pending
+    let order: Vec<(String, Option<u64>)> = pending
         .into_iter()
+        .map(|repo| (repo, None))
         .chain(open)
-        .filter(|repo| seen.insert(repo.clone()))
+        .filter(|(repo, _)| seen.insert(repo.clone()))
         .collect();
 
-    for repo in &order {
+    for (repo, seen) in &order {
         if swaps.begun() != began {
             log!("drain_sync: a profile switch replaced the state this drain was sweeping");
             return;
         }
-        // A space its loop is syncing waits for it: the drain then finds
-        // it current, rather than reconciling it a second time at once.
-        let syncing = state.read().await.sync_queue.syncing(repo);
-        let _syncing = reporting(&format!("drain waiting to sync {repo}"), syncing.lock()).await;
-        if let Err(e) = reporting(
-            &format!("drain's sync of {repo}"),
-            sync_repository(state, repo),
-        )
-        .await
-        {
+        if let Err(e) = sweep_space(state, repo, *seen).await {
             // Push didn't fully land — re-mark so the next heartbeat retries.
             log!("drain_sync: {repo} did not fully reconcile: {e}");
             if swaps.begun() != began {
@@ -2417,7 +2463,7 @@ pub async fn drain_sync(state: &AppState) {
     let account_already_swept = {
         let tonk = state.read().await;
         let mut swept = false;
-        for repo in &order {
+        for (repo, _) in &order {
             if super::account_state::is_account_key(&tonk, repo).await {
                 swept = true;
                 break;
@@ -2719,16 +2765,25 @@ async fn watch_repo(
     log!("{repo} is watched");
     // What it holds unsent goes now, rather than on the next drain's schedule.
     // The account, which no drain sweeps while it is watched, is asked here
-    // alone.
-    let head = branch.branch.revision();
-    let refused = state
-        .read()
-        .await
-        .sync_queue
-        .is_refused(repo, head.as_ref(), now_millis());
-    if !refused && has_unsent(&branch.branch, operator).await {
+    // alone. A sync under way is waited for, as it may be sending just that;
+    // what the watch says meanwhile is kept, and its pull would wait too.
+    let syncing = state.read().await.sync_queue.syncing(repo);
+    let unsent = {
+        let _syncing = syncing.lock().await;
+        let head = branch.branch.revision();
+        let refused = state
+            .read()
+            .await
+            .sync_queue
+            .is_refused(repo, head.as_ref(), now_millis());
+        !refused && has_unsent(&branch.branch, operator).await
+    };
+    if unsent {
+        // Only while it is held: a switch or a removal may have come since.
         let tonk = state.read().await;
-        tonk.sync_queue.mark_dirty(repo, current_millis());
+        if held(&tonk).is_some_and(|current| std::sync::Arc::ptr_eq(&current, branch)) {
+            tonk.sync_queue.mark_dirty(repo, current_millis());
+        }
     }
     while let Some(observed) = observations.next().await {
         // A profile switch rebuilds the reactor, and removing the space

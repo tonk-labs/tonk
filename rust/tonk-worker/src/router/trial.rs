@@ -2,15 +2,16 @@
 //!
 //! Opening a space moves it to the release that opened it, and the move is
 //! pushed. A preview is given to people who hold real links and real
-//! accounts, so a build served from anywhere but tonk's own hosts talks to
-//! the service it is served from, or to one on this machine, and to no
-//! other. It can then be tried without a real space or account being
-//! touched, whatever link is pasted into it.
+//! accounts, so a trial talks to the service it is served from, or to one on
+//! this machine, and to no other. It can then be tried without a real space
+//! or account being touched, whatever link is pasted into it.
+//!
+//! The build says whether it is one ([`dialog_reactor::trial::BUILD`]), and
+//! not the host it is served from: a trial put on a host of tonk's own is
+//! still a trial, and a release anyone serves is still a release.
 
+use dialog_reactor::trial::{Build, build};
 use url::{Host, Url};
-
-/// The hosts tonk is served from to the people who use it.
-const RELEASED: [&str; 3] = ["tonk.network", "staging.tonk.xyz", "tonk.foundation"];
 
 /// Whether `address` is on this machine.
 fn is_local(address: &Url) -> bool {
@@ -22,11 +23,9 @@ fn is_local(address: &Url) -> bool {
     }
 }
 
-/// Whether a worker served from `own` may talk to `address`.
-fn admits(own: &Url, address: &Url) -> bool {
-    own.host_str().is_some_and(|host| RELEASED.contains(&host))
-        || own.origin() == address.origin()
-        || is_local(address)
+/// Whether a worker of `build` served from `own` may talk to `address`.
+fn admits(build: Build, own: &Url, address: &Url) -> bool {
+    build == Build::Release || own.origin() == address.origin() || is_local(address)
 }
 
 /// Refuse `address` when this worker is a build being tried and the
@@ -42,7 +41,7 @@ pub(super) fn admit(address: &str) -> Result<(), String> {
         return Ok(());
     };
     let address = Url::parse(address.trim()).map_err(|_| format!("{address} is not an address"))?;
-    if admits(&own, &address) {
+    if admits(build(), &own, &address) {
         return Ok(());
     }
     Err(format!(
@@ -59,37 +58,46 @@ mod tests {
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_service_worker);
 
-    fn at(own: &str, address: &str) -> bool {
-        admits(&Url::parse(own).unwrap(), &Url::parse(address).unwrap())
+    fn at(build: Build, own: &str, address: &str) -> bool {
+        let [own, address] = [own, address].map(|url| Url::parse(url).unwrap());
+        admits(build, &own, &address)
     }
 
+    const HOSTS: [&str; 6] = [
+        "https://tonk.network/",
+        "https://staging.tonk.xyz/",
+        "https://tonk.foundation/",
+        "https://tonk-access-service-pr-7.example.workers.dev/",
+        "https://tonk.network.example/",
+        "http://localhost:8080/",
+    ];
+
+    const OTHERS: [&str; 5] = [
+        "https://tonk.network/ucan/",
+        "https://tonk.foundation/ucan/",
+        "https://staging.tonk.xyz/ucan/",
+        "https://accounts.tonk.xyz/",
+        "https://tonk-access-service-pr-8.example.workers.dev/ucan/",
+    ];
+
     #[dialog_common::test]
-    fn it_keeps_a_trial_to_its_own_service() {
-        for own in [
-            "https://tonk-access-service-pr-7.example.workers.dev/",
-            "http://localhost:8080/",
-            "https://tonk.network.example/",
-        ] {
-            for real in [
-                "https://tonk.network/ucan/",
-                "https://tonk.foundation/ucan/",
-                "https://staging.tonk.xyz/ucan/",
-                "https://accounts.tonk.xyz/",
-                "https://tonk-access-service-pr-8.example.workers.dev/ucan/",
-            ] {
-                assert!(!at(own, real), "{own} reaches {real}");
+    fn it_keeps_a_trial_to_its_own_service_on_any_host() {
+        for own in HOSTS {
+            for other in OTHERS.iter().filter(|other| !other.starts_with(own)) {
+                assert!(!at(Build::Trial, own, other), "{own} reaches {other}");
             }
-            assert!(at(own, &format!("{own}ucan/")), "{own} reaches itself");
-            assert!(at(own, "http://127.0.0.1:9000/ucan/"));
+            assert!(at(Build::Trial, own, &format!("{own}ucan/")));
+            assert!(at(Build::Trial, own, "http://127.0.0.1:9000/ucan/"));
         }
     }
 
     #[dialog_common::test]
-    fn it_leaves_a_released_tonk_as_it_was() {
-        assert!(at("https://tonk.foundation/", "https://tonk.network/ucan/"));
-        assert!(at(
-            "https://tonk.network/",
-            "https://self.hosted.example/ucan/"
-        ));
+    fn it_lets_a_release_reach_every_service_from_any_host() {
+        for own in HOSTS {
+            for other in OTHERS {
+                assert!(at(Build::Release, own, other), "{own} is kept from {other}");
+            }
+            assert!(at(Build::Release, own, "https://self.hosted.example/ucan/"));
+        }
     }
 }

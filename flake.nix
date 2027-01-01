@@ -187,6 +187,26 @@
         # each commit a build of its own.
         commitTime = toString self.lastModified;
 
+        # The browser app and the access service, as Wrangler deploys them.
+        cloudflareArtifacts =
+          ui:
+          buildWasmCrate {
+            pname = "tonk-cloudflare-assets";
+            buildPhase = ''
+              mkdir -p ./build
+              cp -r ${self.packages.${system}.tonk-access-service} ./build/tonk-access-service
+              cp -r ${ui} ./build/tonk-ui
+            '';
+            installPhase = ''
+              mkdir -p $out
+              cp -r ./build/* $out/
+            '';
+          };
+
+        # `package`, said to be a release (rust/dialog-reactor/src/trial.rs).
+        # Its dependencies are built once for both.
+        asRelease = package: package.overrideAttrs { TONK_BUILD = "release"; };
+
         # Rewrite Nix store libiconv to the macOS system equivalent
         # so the binary works on machines without Nix installed
         darwinBinaryFixup = pkgs.lib.optionalString pkgs.stdenv.isDarwin ''
@@ -773,6 +793,15 @@
             fixupPhase = darwinBinaryFixup;
           };
 
+          # What `nix build` makes is a trial of tonk: it converts nothing an
+          # earlier release wrote. These are the same packages said to be a
+          # release (`BUILD` in rust/dialog-reactor/src/trial.rs). Only the
+          # workflows that publish one name them; scripts/release_builds.py
+          # reads the workflows and refuses any other.
+          tonk-cli-release = asRelease tonk-cli;
+          tonk-agent-peer-release = asRelease tonk-agent-peer;
+          tonk-ui-release = asRelease tonk-ui;
+
           # The native half of the bench/trace stack the stability scenarios
           # run on: the local access service and the logging front proxy.
           tonk-bench-stack = buildCrate {
@@ -848,22 +877,14 @@
             '';
           };
 
-          tonk-cloudflare-artifacts = buildWasmCrate {
-            pname = "tonk-cloudflare-assets";
-            buildPhase = ''
-              mkdir -p ./build
-              cp -r ${tonk-access-service} ./build/tonk-access-service
-              cp -r ${tonk-ui} ./build/tonk-ui
-            '';
-            installPhase = ''
-              mkdir -p $out
-              cp -r ./build/* $out/
-            '';
-          };
+          tonk-cloudflare-artifacts = cloudflareArtifacts tonk-ui;
+
+          # What tonk.network, staging.tonk.xyz and tonk.foundation serve.
+          tonk-cloudflare-release-artifacts = cloudflareArtifacts tonk-ui-release;
 
           # Same output as `tonk-cloudflare-artifacts`, for the same reason as
-          # `tonk-ui-preview`: Wrangler's preview, dev and staging build
-          # commands then find the bundle the workflow already built.
+          # `tonk-ui-preview`: Wrangler's preview build
+          # command then finds the bundle the workflow already built.
           tonk-cloudflare-preview-artifacts = tonk-cloudflare-artifacts;
           tonk-cloudflare-ci-artifacts = tonk-cloudflare-artifacts;
 

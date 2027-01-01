@@ -15,10 +15,11 @@ name: 'CLI dev'
 # say) needs a channel that moves with every merge, or it falls behind
 # the data format `main` writes.
 #
-# The build matches `cli-pin.yml`: the shipped `.#tonk-cli` package, the
-# macOS binary Developer ID signed and notarized. The release follows
-# `desktop-dev.yml`: a rolling tag moved in place, never a version tag,
-# and a superseded build is skipped rather than published over a newer one.
+# The build is a release (`docs/releases.md`), where that of `cli-pin.yml` is a
+# trial that converts nothing. As there, the macOS binary is Developer ID
+# signed and notarized. The release follows `desktop-dev.yml`: a rolling tag
+# moved in place, never a version tag, and a superseded build is skipped rather
+# than published over a newer one.
 
 permissions:
   contents: read
@@ -46,7 +47,7 @@ jobs:
           name: tonk-test-cache
           authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
       - name: 'Build tonk'
-        run: nix build --accept-flake-config .#tonk-cli
+        run: nix build --accept-flake-config .#tonk-cli-release
       - name: 'Stage tonk artifact'
         run: |
           mkdir -p artifacts

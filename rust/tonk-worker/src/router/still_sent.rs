@@ -14,7 +14,7 @@ use axum::{
 use tonk_access_service::helpers::AccessServiceAddress;
 
 use super::account_state::tests::ready_account_state;
-use super::repository::{create_space_inner, enable_sync_inner};
+use super::repository::{create_space_inner, enable_sync_for_repository, enable_sync_inner};
 use super::sync::{has_unsent, owes_a_push};
 use super::untouched::{started_again, stored_of, write};
 use super::{AppState, drain_sync};
@@ -71,6 +71,53 @@ async fn a_new_space_that_is_watched_is_still_sent() {
         "the space is on the service"
     );
     assert!(!unsent(&state, &key).await, "nothing is left to send");
+    service.stop().await.unwrap();
+}
+
+/// How many invocations `service` has answered.
+async fn answered(service: &AccessServiceAddress) -> u64 {
+    let url = format!(
+        "{}/_test/ingest",
+        service.access_service_url.trim_end_matches('/')
+    );
+    let counted = reqwest::get(url).await.expect("the service answers");
+    let counted: serde_json::Value = counted.json().await.expect("it answers JSON");
+    counted["invocations"].as_u64().expect("it counts them")
+}
+
+/// The drain finds a space unsent while the space's own loop is sending it.
+/// It waits for the loop, and then asks the service for nothing.
+#[dialog_common::test]
+async fn a_space_sent_while_the_drain_waited_is_not_synced_again() {
+    let (tonk, service, _root, remote) = ready_account_state(None).await;
+    let state: AppState = Arc::new(crate::StateLock::new(tonk));
+    let key = create_space_inner(&state, "Garden", None).await.unwrap();
+    enable_sync_inner(&state, &key, &remote).await.unwrap();
+    main_of(&state, &key).await;
+    let tonk = state.read().await.clone();
+    assert!(owes_a_push(&tonk, &key).await);
+
+    let listed = Some(tonk.sync_queue.synced(&key));
+    let syncing = tonk.sync_queue.syncing(&key);
+    let sent = async {
+        let _syncing = syncing.lock().await;
+        super::sync_repository(&state, &key).await.unwrap();
+        answered(&service.address).await
+    };
+    let swept = super::sync::sweep_space(&state, &key, listed);
+    let (before, swept) = futures_util::join!(sent, swept);
+    swept.unwrap();
+    assert!(!unsent(&state, &key).await);
+    assert_eq!(answered(&service.address).await, before);
+
+    // Listed after that sync, or marked, it is synced all the same.
+    let listed = Some(tonk.sync_queue.synced(&key));
+    for seen in [listed, None] {
+        let before = answered(&service.address).await;
+        let swept = super::sync::sweep_space(&state, &key, seen).await;
+        swept.unwrap();
+        assert!(answered(&service.address).await > before);
+    }
     service.stop().await.unwrap();
 }
 
@@ -250,5 +297,34 @@ async fn a_refusal_ends_with_either_way_of_joining() {
         }
         assert!(!is_refused(), "approved for a tool: {approved}");
     }
+    service.stop().await.unwrap();
+}
+
+/// A space the service refused as not provisioned is sent once it is
+/// provisioned, also where its watch comes up before a drain looks at it.
+#[dialog_common::test]
+async fn a_space_provisioned_after_it_was_refused_is_still_sent() {
+    let (tonk, service, _root, remote) = ready_account_state(None).await;
+    let state: AppState = Arc::new(crate::StateLock::new(tonk));
+    let key = create_space_inner(&state, "Garden", None).await.unwrap();
+    // As where the call that provisions it does not get through.
+    let tonk = state.read().await.clone();
+    enable_sync_for_repository(&tonk, &key, &remote, false)
+        .await
+        .unwrap();
+    main_of(&state, &key).await;
+    let refused = super::sync_repository(&state, &key).await;
+    assert!(refused.is_err(), "nobody provides the space yet");
+    assert!(!owes_a_push(&tonk, &key).await);
+
+    let subject = super::adopt::space_subject(&key).expect("a space's key names it");
+    super::repository::provision_space_consumer(&tonk, &subject)
+        .await
+        .unwrap();
+    tonk.sync_queue.watched(&key);
+    assert!(
+        drains_beyond(&state, &service.address, &key, &[]).await,
+        "the space is on the service"
+    );
     service.stop().await.unwrap();
 }

@@ -45,7 +45,10 @@ jobs:
           name: tonk-test-cache
           authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
       - name: 'Build tonk-agent-peer'
-        run: nix build --accept-flake-config .#tonk-agent-peer
+        # The build a merge publishes is a release; a pull request's is a trial.
+        env:
+          PEER_PACKAGE: ${{ github.event_name == 'push' && 'tonk-agent-peer-release' || 'tonk-agent-peer' }}
+        run: nix build --accept-flake-config ".#$PEER_PACKAGE"
       - name: 'Stage tonk-agent-peer artifact'
         run: |
           mkdir -p artifacts

@@ -2669,6 +2669,7 @@
   "inspector-route-view/ui": "xyz.tonk.inspector.route.view/ui",
   "inspector-view/directory": "xyz.tonk.inspector.view/directory",
   "inspector-view/ui": "xyz.tonk.inspector.view/ui",
+  "inspector/page": "xyz.tonk.inspector/page",
   "inspector/route": "xyz.tonk.inspector/route",
   "inspector/source": "xyz.tonk.inspector/source",
   "install-component/component": "xyz.tonk.command.install-component/component",
