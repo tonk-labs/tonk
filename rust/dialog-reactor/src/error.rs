@@ -68,6 +68,12 @@ pub enum ReactorError {
         /// person may have to sign in, or the proof has still to come.
         refused: bool,
     },
+    /// What an earlier release stored is moved, and its server is being sent
+    /// that, which takes long ([`BranchState::sends_slowly`]). It goes on.
+    ///
+    /// [`BranchState::sends_slowly`]: crate::BranchState::sends_slowly
+    #[error("it is finishing an update, which is still being sent")]
+    Sending,
     /// What an earlier release stored has to move, its server has to take
     /// that, and the person paused the branch: they are asked first
     /// ([`BranchState::send_paused`](crate::BranchState::send_paused)).

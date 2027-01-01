@@ -46,6 +46,20 @@ pub const NO_SERVER: Waits = Waits {
     signs_out: false,
 };
 
+/// The update is being sent, which takes long on a slow connection.
+pub const SENDING: Waits = Waits {
+    icon: "arrows-rotate",
+    title: "This space is finishing an update",
+    message: "The update is being sent, which takes a while on a slow connection. The space is \
+              shown as soon as that is done. Nothing is lost if you close Tonk: it goes on the \
+              next time.",
+    reading: "You can read it now. It can be changed as soon as the update is sent, which takes \
+              a while on a slow connection. It goes on by itself, and nothing is lost if you \
+              close Tonk.",
+    choices: &[],
+    signs_out: false,
+};
+
 /// The server doesn't let this device send the update: its access ended, or it
 /// may only read, or it isn't signed in.
 pub const NO_ACCESS: Waits = Waits {
@@ -163,6 +177,7 @@ pub fn of(control: &str) -> Option<&'static Waits> {
     match control {
         "waits-for-connection" => Some(&NO_SERVER),
         "waits-for-access" => Some(&NO_ACCESS),
+        "finishes-update" => Some(&SENDING),
         "waits-to-send" => Some(&PAUSED),
         "fetches-to-read" => Some(&FETCHING),
         "earlier-release" => Some(&EARLIER_RELEASE),

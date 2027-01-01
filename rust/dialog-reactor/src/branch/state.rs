@@ -22,6 +22,9 @@ use crate::subscription::{Connection, Listener, Plan, QueryHash, Subscriber};
 pub enum Waiting {
     /// Its server, which was not reached.
     Server,
+    /// Its server, which is being sent the move and takes long
+    /// ([`BranchState::sends_slowly`]).
+    Sending,
     /// A proof that this device may read the space.
     Proof,
     /// Its person, who paused it and is asked whether it may send once.
@@ -39,6 +42,7 @@ impl Waiting {
         match error {
             ReactorError::Waits { refused: true, .. } => Some(Self::Proof),
             ReactorError::Waits { .. } => Some(Self::Server),
+            ReactorError::Sending => Some(Self::Sending),
             ReactorError::Paused => Some(Self::Paused),
             ReactorError::Held { .. } => Some(Self::Person),
             ReactorError::NewerFormat { source, .. } => Newer::of(source).map(Self::Update),
@@ -48,7 +52,7 @@ impl Waiting {
 
     /// Whether it may come by itself, so that trying again has a point.
     pub fn passes(self) -> bool {
-        matches!(self, Self::Server | Self::Proof)
+        matches!(self, Self::Server | Self::Sending | Self::Proof)
     }
 
     /// The error for whoever asks after a move of `branch` that failed waiting
@@ -61,6 +65,7 @@ impl Waiting {
                 return ReactorError::Held { reason };
             }
             Self::Paused => return ReactorError::Paused,
+            Self::Sending => return ReactorError::Sending,
             Self::Proof => true,
             Self::Server => false,
         };
@@ -112,12 +117,16 @@ pub struct BranchState {
     /// pull that comes first and the move, so that another caller waits for
     /// both and then finds them done.
     moving: tokio::sync::Mutex<()>,
+    /// Held by whoever makes the branch to read from.
+    aside: tokio::sync::Mutex<()>,
     /// See [`Self::trying`].
     trying: tokio::sync::Mutex<()>,
     /// See [`Self::hurry`].
     hurry: tokio::sync::Notify,
     /// See [`Self::refused`].
     refused: tokio::sync::Notify,
+    /// See [`Self::move_ended`].
+    ended: tokio::sync::Notify,
     /// Counts each delivery, which every settle ends with. What keeps
     /// something of the branch beside its subscriptions waits on it
     /// ([`Self::delivered`]).
@@ -191,9 +200,11 @@ impl BranchState {
             listeners: Mutex::new(Vec::new()),
             transactor: tokio::sync::Mutex::new(()),
             moving: tokio::sync::Mutex::new(()),
+            aside: tokio::sync::Mutex::new(()),
             trying: tokio::sync::Mutex::new(()),
             hurry: tokio::sync::Notify::new(),
             refused: tokio::sync::Notify::new(),
+            ended: tokio::sync::Notify::new(),
             delivered: tokio::sync::watch::channel(0).0,
             migration_claimed: std::sync::atomic::AtomicBool::new(false),
             migration_failed: std::sync::atomic::AtomicBool::new(false),
@@ -221,6 +232,11 @@ impl BranchState {
         &self.moving
     }
 
+    /// The lock of whoever makes the branch to read from.
+    pub(crate) fn aside(&self) -> &tokio::sync::Mutex<()> {
+        &self.aside
+    }
+
     /// Mark the one migration this branch runs while open as run.
     pub(crate) fn claim_migration(&self) {
         self.migration_claimed
@@ -233,6 +249,18 @@ impl BranchState {
         self.migration_failed
             .store(true, std::sync::atomic::Ordering::Release);
         self.refused.notify_waiters();
+    }
+
+    /// Say that the move which is running takes long: whoever waits for it is
+    /// told ([`refused`](Self::refused)), and shown what is here meanwhile. It
+    /// goes on, and what it comes to replaces this. Whether one is running.
+    pub fn sends_slowly(&self) -> bool {
+        if !self.is_migrating() {
+            return false;
+        }
+        *self.waiting.lock() = Some(Waiting::Sending);
+        self.refused.notify_waiters();
+        true
     }
 
     /// Let a migration that failed run again. Called where a cause may be
@@ -290,6 +318,18 @@ impl BranchState {
     /// [`waiting`](Self::waiting), so that none falls between the two.
     pub fn refused(&self) -> impl Future<Output = ()> + '_ {
         self.refused.notified()
+    }
+
+    /// The end of the move which is running, from this call on, whatever came
+    /// of it. Ask for it before [`is_migrating`](Self::is_migrating), so that
+    /// it does not fall between the two.
+    pub fn move_ended(&self) -> impl Future<Output = ()> + '_ {
+        self.ended.notified()
+    }
+
+    /// Wake who waits for that.
+    pub(crate) fn end_move(&self) {
+        self.ended.notify_waiters();
     }
 
     /// Have whoever waits between two tries of the move try now.

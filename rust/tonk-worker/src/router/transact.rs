@@ -650,6 +650,7 @@ pub(super) fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
         | ReactorError::Push(_)
         | ReactorError::Upgrade { .. } => TonkWorkerError::Internal(err.to_string()),
         ReactorError::Waits { .. } => super::query::waits_for_connection(),
+        ReactorError::Sending => super::query::finishes_update(),
         ReactorError::Held { .. } | ReactorError::Paused | ReactorError::ReadOnly => {
             super::query::held(&err)
         }
@@ -781,15 +782,40 @@ pub(crate) mod tests {
     /// A space on this device that holds a field as 0.5 stored it, in a branch
     /// laid out as 0.5 did.
     pub(crate) async fn space_of_an_earlier_release(state: &AppState) -> dialog_varsig::Did {
-        use dialog_corpus::{Changes, Entity, Statement as _};
-        use dialog_credentials::ed25519::Ed25519Signer;
-        use dialog_query::the;
         use dialog_varsig::Principal as _;
 
-        let space = Ed25519Signer::generate().await.unwrap().did();
+        let space = dialog_credentials::ed25519::Ed25519Signer::generate().await;
+        let space = space.unwrap().did();
+        lay_out_space_earlier(state, &space).await;
+        space
+    }
+
+    /// The same, of this device's person, who may sync it.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) async fn own_space_of_an_earlier_release(state: &AppState) -> dialog_varsig::Did {
+        use dialog_varsig::Principal as _;
+
+        let signer = dialog_credentials::ed25519::Ed25519Signer::generate().await;
+        let owned = dialog_repository::Repository::from(signer.unwrap());
+        {
+            let tonk = state.read().await;
+            let grant = owned.access().claim(&owned).delegate(tonk.profile.did());
+            let grant = grant.perform(&tonk.operator).await.expect("it is granted");
+            let kept = tonk.profile.access().save(grant).perform(&tonk.operator);
+            kept.await.expect("the grant is kept");
+        }
+        lay_out_space_earlier(state, &owned.did()).await;
+        owned.did()
+    }
+
+    /// Mount `space`, and lay it out as an earlier release did.
+    async fn lay_out_space_earlier(state: &AppState, space: &dialog_varsig::Did) {
+        use dialog_corpus::{Changes, Entity, Statement as _};
+        use dialog_query::the;
+
         let key = space.to_string();
         let tonk = state.read().await;
-        crate::router::join::mount_replica_with_configuration(&tonk, &space, Default::default())
+        crate::router::join::mount_replica_with_configuration(&tonk, space, Default::default())
             .await
             .expect("the replica mounts");
 
@@ -812,7 +838,6 @@ pub(crate) mod tests {
         disowned.expect("nothing says that it is of this release");
         let earlier = branch.rekey_storage(0).perform(&tonk.operator).await;
         earlier.expect("the branch is laid out the earlier way");
-        space
     }
 
     /// Name a server for `space`'s branch `name` that nothing answers at.
@@ -822,11 +847,22 @@ pub(crate) mod tests {
         space: &dialog_varsig::Did,
         name: &str,
     ) {
+        serve_at(state, space, name, "http://127.0.0.1:9").await;
+    }
+
+    /// Name the server at `endpoint` for `space`'s branch `name`.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub(crate) async fn serve_at(
+        state: &AppState,
+        space: &dialog_varsig::Did,
+        name: &str,
+        endpoint: &str,
+    ) {
         let tonk = state.read().await;
         let key = space.to_string();
         let main = tonk.reactor.repository(&key).branch(name);
         let main = main.acquire(&tonk.operator).await.expect("it opens");
-        let address = dialog_remote_ucan::UcanAddress::new("http://127.0.0.1:9");
+        let address = dialog_remote_ucan::UcanAddress::new(endpoint);
         let address = dialog_repository::SiteAddress::Ucan(address);
         let there = tonk_account::peer::connect(address, space.clone(), &tonk.operator).await;
         let there = there.expect("it connects").branch(name).open();

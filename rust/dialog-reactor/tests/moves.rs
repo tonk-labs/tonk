@@ -597,7 +597,7 @@ async fn it_moves_where_another_device_is_first_twice() -> Result<()> {
 
 /// What stands before a server and lets nobody through while it is closed, or
 /// answers that the device's access was revoked, or that the account behind
-/// the space was never confirmed.
+/// the space was never confirmed. While it is slow, who asks waits.
 #[derive(Clone)]
 struct Gate {
     endpoint: String,
@@ -609,6 +609,7 @@ impl Gate {
     const CLOSED: u8 = 1;
     const REVOKED: u8 = 2;
     const UNCONFIRMED: u8 = 3;
+    const SLOW: u8 = 4;
 
     fn is(&self, state: u8) {
         self.state.store(state, Ordering::SeqCst);
@@ -657,6 +658,9 @@ impl Gate {
             let _ = asked.write_all(answer.as_bytes()).await;
             return;
         }
+        while state.load(Ordering::SeqCst) == Self::SLOW {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
         // One that was let through before is cut off as well.
         let shut = async {
             while state.load(Ordering::SeqCst) == Self::OPEN {
@@ -704,6 +708,59 @@ async fn it_waits_where_its_server_is_lost_before_it_took_the_move() -> Result<(
     let state = opened().acquire(&garden.session).await?.state;
     state.retry_migration();
     assert!(opened().migrate_once(&garden.session).await?.is_some());
+    Ok(())
+}
+
+/// A move that takes long to send is shown from a branch beside it, with what
+/// was not sent, and the space stays as it was until its server has the move.
+/// Then the space itself is shown.
+#[tokio::test]
+async fn it_shows_what_is_here_while_the_move_is_sent() -> Result<()> {
+    let garden = Garden::open().await?;
+    let service = UcanServer::start(1 << 24).await?;
+    let gate = Gate::before(&service).await?;
+    let main = garden.serve("main", &gate.endpoint).await?;
+    write_earlier(&garden, &main, "Unsent").await?;
+    let before = main.revision();
+    let names = "xyz.pets.pet/name";
+    let unsent = ("pet:Unsent".to_owned(), "Unsent".to_owned());
+
+    let slows = gate.clone();
+    let meanwhile = Meanwhile::new(async move { slows.is(Gate::SLOW) });
+    let reactor = garden.reactor_with(meanwhile.clone()).await?;
+    let opened = || reactor.repository("garden").branch("main");
+    let state = opened().acquire(&garden.session).await?.state;
+    assert!(!state.sends_slowly(), "nothing is moved yet");
+    assert_eq!(state.waiting(), None);
+
+    let moves = async { opened().migrate_once(&garden.session).await };
+    let shown = async {
+        while !meanwhile.is_over().await {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        let (told, ended) = (state.refused(), state.move_ended());
+        assert!(state.sends_slowly());
+        told.await;
+        assert_eq!(state.waiting(), Some(Waiting::Sending));
+        let aside = opened().read_aside(&garden.session).await?;
+        let aside = aside.context("it is read from a branch of its own")?;
+        let read = garden.branch(&aside).await?;
+        assert!(!read.needs_migration(&garden.session).await?);
+        assert!(garden.facts(&read, names).await?.contains(&unsent));
+        assert!(state.is_migrating(), "it ended while its server was slow");
+        assert_eq!(garden.branch("main").await?.revision(), before);
+        gate.is(Gate::OPEN);
+        ended.await;
+        anyhow::Ok(())
+    };
+    let (moved, shown) = tokio::join!(moves, shown);
+    shown?;
+    assert!(moved?.is_some());
+    assert_eq!(state.waiting(), None);
+    assert_eq!(opened().read_aside(&garden.session).await?, None);
+    let main = garden.branch("main").await?;
+    assert!(!main.needs_migration(&garden.session).await?);
+    assert!(garden.facts(&main, names).await?.contains(&unsent));
     Ok(())
 }
 

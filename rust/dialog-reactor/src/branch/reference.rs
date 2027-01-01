@@ -253,6 +253,7 @@ impl<'a> BranchReference<'a> {
         match outcome {
             Ok(report) => {
                 state.reopen_migration();
+                state.end_move();
                 self.reactor().schedule_poll(Arc::clone(state));
                 Ok(report)
             }
@@ -260,6 +261,7 @@ impl<'a> BranchReference<'a> {
                 // Claimed, so that no read tries it again by itself.
                 state.claim_migration();
                 state.fail_migration(Waiting::of(&error));
+                state.end_move();
                 // Who subscribed before the head of an earlier release came,
                 // as a page does while its space is joined, reads what this
                 // one can't. The stream ends, and the page that opens it
@@ -571,10 +573,16 @@ impl<'a> BranchReference<'a> {
     {
         let session = self.acquire(env).await?;
         let state = &session.state;
-        let _moving = state.moving().lock().await;
+        // One that is being sent holds the other lock until it is, and leaves
+        // the branch as it was until then.
+        let _moving = match state.waiting() {
+            Some(Waiting::Sending) => None,
+            _ => Some(state.moving().lock().await),
+        };
+        let _making = state.aside().lock().await;
         let fetches = match state.waiting() {
             Some(Waiting::Proof | Waiting::Paused) => true,
-            Some(Waiting::Server) => false,
+            Some(Waiting::Server | Waiting::Sending) => false,
             _ => return Ok(None),
         };
         let Some(head) = state.branch.revision() else {

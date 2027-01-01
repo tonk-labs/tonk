@@ -174,6 +174,51 @@ pub(super) async fn migrate_while_opening(
     }
 }
 
+/// [`migrate_while_opening`] for who shows a space, and can show what is here
+/// while it waits. The move is sent before this device goes on with it, all
+/// of it, which takes a minute on a slow connection. So it is made by itself,
+/// and after [`SENDS_QUIETLY`] this answers [`ReactorError::Sending`]. It goes
+/// on, and who waits is woken when it ends ([`BranchState::move_ended`]).
+///
+/// The profile is waited for: what the hub does writes to it.
+///
+/// [`BranchState::move_ended`]: crate::reactor::BranchState::move_ended
+pub(super) async fn migrate_to_show(
+    tonk: &crate::worker::TonkState,
+    target: &QueryTarget,
+) -> Result<(), ReactorError> {
+    let branch = target.branch(tonk);
+    let pending = branch.migration_pending(&tonk.operator).await;
+    if matches!(target, QueryTarget::Profile { .. }) || !matches!(pending, Ok(true)) {
+        return migrate_while_opening(tonk, branch).await;
+    }
+    let state = branch.acquire(&tonk.operator).await?.state;
+    if state.is_migrating() && state.waiting() == Some(Waiting::Sending) {
+        return Err(ReactorError::Sending);
+    }
+    let (ends, mut ended) = tokio::sync::oneshot::channel();
+    let (tonk, target) = (tonk.clone(), target.clone());
+    spawn_detached(async move {
+        let _ = ends.send(migrate_while_opening(&tonk, target.branch(&tonk)).await);
+    });
+    loop {
+        tokio::select! {
+            biased;
+            moved = &mut ended => {
+                return moved.unwrap_or_else(|_| {
+                    let reason = "the move ended without an answer".to_owned();
+                    Err(ReactorError::Upgrade { reason })
+                });
+            }
+            _ = crate::sleep(SENDS_QUIETLY) => {
+                if state.sends_slowly() {
+                    return Err(ReactorError::Sending);
+                }
+            }
+        }
+    }
+}
+
 /// Say what became of what an earlier release wrote in the space `name`.
 fn log_moved(name: &str, moved: &dialog_reactor::Report) {
     let rules = &moved.migrated.rules;
@@ -271,6 +316,14 @@ pub(super) const UPGRADING_FRAME: &[u8] = br#"{"control":"upgrading"}"#;
 /// answer. Nothing was written. It is tried again until it is made, and the
 /// rows follow then.
 const WAITING_FRAME: &[u8] = br#"{"control":"waits-for-connection"}"#;
+
+/// The same where the server is there and is being sent the move, which takes
+/// long on a slow connection ([`SENDS_QUIETLY`]). What is here can be read
+/// meanwhile, and nothing has to be done: the rows follow when it was sent.
+const SENDING_FRAME: &[u8] = br#"{"control":"finishes-update"}"#;
+
+/// How long a page waits for a move before it is shown what is here instead.
+const SENDS_QUIETLY: web_time::Duration = web_time::Duration::from_secs(4);
 
 /// The same where the server was reached, or need not be asked, and there is
 /// no proof that this device may read the space: the person may have to sign
@@ -398,9 +451,9 @@ pub(super) async fn move_when_reached(
             }
         };
         let moved = {
-            let tonk = state.read().await;
+            let tonk = state.read().await.clone();
             branch.retry_migration();
-            migrate_while_opening(&tonk, target.branch(&tonk)).await
+            migrate_to_show(&tonk, target).await
         };
         let waits = match &moved {
             Err(error) => Waiting::of(error),
@@ -414,9 +467,20 @@ pub(super) async fn move_when_reached(
             return moved;
         };
         let first = told.as_ref().map(|(waits, _)| *waits) != Some(waits);
+        let ended = branch.move_ended();
         tell(state, target, waits, &mut told, page).await;
         if first && let (Waiting::Update(_), QueryTarget::Space { repo, .. }) = (waits, target) {
             super::navigate::notify_outdated(Some(repo), false);
+        }
+        if waits == Waiting::Sending {
+            // It goes on by itself, so nothing is tried before it ends.
+            if branch.is_migrating() {
+                tokio::select! {
+                    _ = ended => {}
+                    _ = page.closed() => return Ok(()),
+                }
+            }
+            continue;
         }
         tokio::select! {
             _ = crate::sleep(spread(pause)), if waits.passes() => {}
@@ -436,7 +500,10 @@ async fn tell(
     told: &mut Option<(Waiting, Option<String>)>,
     page: &tokio::sync::mpsc::UnboundedSender<Bytes>,
 ) {
-    let shows = matches!(waits, Waiting::Server | Waiting::Proof | Waiting::Paused);
+    let shows = matches!(
+        waits,
+        Waiting::Server | Waiting::Sending | Waiting::Proof | Waiting::Paused
+    );
     let reads = match target {
         _ if shows => {
             let tonk = state.read().await.clone();
@@ -451,6 +518,7 @@ async fn tell(
                     if told.is_none() {
                         let _ = page.send(Bytes::from_static(match waits {
                             Waiting::Server => WAITING_FRAME,
+                            Waiting::Sending => SENDING_FRAME,
                             _ => FETCHING_FRAME,
                         }));
                     }
@@ -501,6 +569,7 @@ fn spread(pause: web_time::Duration) -> web_time::Duration {
 fn waiting_frame(waits: Waiting) -> &'static [u8] {
     match waits {
         Waiting::Server => WAITING_FRAME,
+        Waiting::Sending => SENDING_FRAME,
         Waiting::Proof => REFUSED_FRAME,
         Waiting::Paused => PAUSED_FRAME,
         Waiting::Person => HELD_FRAME,
@@ -821,6 +890,7 @@ fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
         | ReactorError::Upgrade { .. } => TonkWorkerError::Internal(err.to_string()),
         ReactorError::Held { .. } | ReactorError::Paused | ReactorError::ReadOnly => held(&err),
         ReactorError::Waits { .. } => waits_for_connection(),
+        ReactorError::Sending => finishes_update(),
     }
 }
 
@@ -832,6 +902,16 @@ pub(super) fn waits_for_connection() -> TonkWorkerError {
         code: Some("WAITS_FOR_CONNECTION".to_string()),
         message: "this space has to connect once to finish an update; it is saved after that"
             .to_string(),
+    }
+}
+
+/// What a request that needs a move is answered while that is being sent
+/// ([`ReactorError::Sending`]).
+pub(super) fn finishes_update() -> TonkWorkerError {
+    TonkWorkerError::Upstream {
+        status: 503,
+        code: Some("FINISHES_UPDATE".to_string()),
+        message: "this space is finishing an update; it can be changed after that".to_string(),
     }
 }
 
@@ -951,6 +1031,7 @@ mod tests {
                 | ReactorError::UnreadableHead { .. }
                 | ReactorError::Push(_)
                 | ReactorError::Waits { .. }
+                | ReactorError::Sending
                 | ReactorError::Paused
                 | ReactorError::ReadOnly
                 | ReactorError::Held { .. }
@@ -1288,6 +1369,62 @@ mod tests {
                 "{refused:?}"
             );
         }
+    }
+
+    /// A move that its server takes long over is not waited for: the page is
+    /// told, and named the branch that shows what is here, while the move goes
+    /// on. What comes of it is said after that.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[dialog_common::test]
+    async fn it_names_a_branch_to_read_while_the_move_is_sent() {
+        use crate::router::transact::tests::{own_space_of_an_earlier_release, serve_at};
+
+        // It lets everyone in and answers nobody, until it is shut.
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", server.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((asked, _)) = server.accept().await {
+                held.push(asked);
+            }
+        });
+        let state = crate::router::command::tests::native::test_state().await;
+        let space = own_space_of_an_earlier_release(&state).await;
+        crate::router::library::convert_space(&space);
+        serve_at(&state, &space, "main", &endpoint).await;
+        let target = QueryTarget::Space {
+            repo: space.to_string(),
+            branch: "main".to_owned(),
+        };
+        let (page, mut frames) = tokio::sync::mpsc::unbounded_channel();
+        let waits = {
+            let state = state.clone();
+            let target = target.clone();
+            tokio::spawn(async move { move_when_reached(&state, &target, &page).await })
+        };
+        let mut said = async |before: &str| loop {
+            let frame = frames.recv().await.expect("it says what it waits for");
+            let said: serde_json::Value = serde_json::from_slice(&frame).expect("it is JSON");
+            if said["control"] != before && said["reads"].is_string() {
+                return said;
+            }
+        };
+        let first = said("").await;
+        assert_eq!(first["control"], "finishes-update");
+        // Who comes now is told at once, and nothing else is tried.
+        {
+            let tonk = state.read().await;
+            let asked = web_time::Instant::now();
+            let told = migrate_to_show(&tonk, &target).await;
+            assert!(matches!(told, Err(ReactorError::Sending)), "{told:?}");
+            assert!(asked.elapsed() < SENDS_QUIETLY);
+        }
+        server.abort();
+        let then = said("finishes-update").await;
+        assert_eq!(then["control"], "waits-for-connection");
+        assert_eq!(then["reads"], first["reads"], "the same is shown");
+        drop(frames);
+        waits.await.expect("it ends").expect("the page is gone");
     }
 
     /// An account whose server is out of reach is read from a branch beside

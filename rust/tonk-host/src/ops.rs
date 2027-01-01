@@ -148,6 +148,9 @@ const UNSAVED_CONTROL: &str = "unsaved";
 /// answers. Delivered to the consumer's `notice` method.
 const WAITING_CONTROL: &str = "waits-for-connection";
 
+/// The server is there and is being sent the move, which takes long.
+const SENDING_CONTROL: &str = "finishes-update";
+
 /// The same where this device has no proof yet that it may read the space.
 const REFUSED_CONTROL: &str = "waits-for-access";
 
@@ -206,8 +209,8 @@ fn handle_control_frame(
         return true;
     }
     match control.name.as_str() {
-        name @ (UPGRADING_CONTROL | WAITING_CONTROL | REFUSED_CONTROL | PAUSED_CONTROL
-        | FETCHING_CONTROL | HELD_CONTROL | OUTDATED_CONTROL) => {
+        name @ (UPGRADING_CONTROL | WAITING_CONTROL | SENDING_CONTROL | REFUSED_CONTROL
+        | PAUSED_CONTROL | FETCHING_CONTROL | HELD_CONTROL | OUTDATED_CONTROL) => {
             let payload = js_sys::Object::new();
             let _ = Reflect::set(&payload, &"control".into(), &name.into());
             if let Some(reads) = &control.reads {

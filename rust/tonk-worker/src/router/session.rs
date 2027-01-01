@@ -424,7 +424,14 @@ async fn stamp_site_on(
 
     // What an earlier release wrote routes to that release's models, which are
     // gone once it is moved. The move restamps this site.
-    let moved = super::query::migrate_while_opening(tonk, branch).await;
+    let moved = match profile {
+        true => super::query::migrate_while_opening(tonk, branch).await,
+        false => {
+            let (repo, branch) = (repo.to_string(), branch_name.to_string());
+            let target = super::query::QueryTarget::Space { repo, branch };
+            super::query::migrate_to_show(tonk, &target).await
+        }
+    };
     if !profile && (moved.is_err() || state.state.waiting().is_some()) {
         tonk_common::log!("[stamp] {site} WAITING: {repo} has to be moved first");
         wait_for_space(tonk, &client, profile, waiting).await;
