@@ -1172,12 +1172,29 @@
       const guestOrigin = 'https://tonk.foundation';
       const guestPath = () => '/space/' + route.subject + route.path;
       const guestUrl = () => new URL(guestPath(), guestOrigin);
+      // Whether a path asks for the shown space.
+      const inside = (path) =>
+        [encodeURIComponent(route.subject), route.subject].some((subject) =>
+          path.startsWith('/api/repository/' + subject + '/branch/main/'),
+        );
+      // What the shown page left to be posted should it go, by its key.
+      const left = new Map();
+      function sendLeft() {
+        const clicks = route.edit ? [...left.values()].flat() : [];
+        left.clear();
+        for (const { path, headers, body } of clicks)
+          peerFetch(path, { method: 'POST', headers, body }).catch((error) =>
+            note('a click was lost: ' + error.message),
+          );
+        if (clicks.length) setTimeout(checkSync, 2000);
+      }
       async function navigate(path) {
         clearTimeout(firstSizeTimer);
         if (!path.startsWith('/') || path.startsWith('//'))
           throw Error('Choose a route in this space.');
         port?.close();
         port = null;
+        sendLeft();
         route = { ...route, path };
         const response = await peerFetch(base() + '/site', {
           method: 'POST',
@@ -1238,6 +1255,16 @@
           throw Error('Only web links open from a view.');
         }
         if (['analytics', 'unsubscribe'].includes(message.type)) return;
+        // What the page would still post should it go: clicks that wait for
+        // the answer to an earlier one. None take back what its key left.
+        if (message.type === 'will') {
+          const clicks = (message.requests ?? []).filter(
+            ({ path }) => inside(path) && path.endsWith('/view/fired'),
+          );
+          if (clicks.length) left.set(message.key, clicks);
+          else left.delete(message.key);
+          return;
+        }
         // A view of a space this connection may only read refuses a write
         // before the peer commits it, so nothing shows as saved that its
         // sync would then be refused.
@@ -1266,10 +1293,7 @@
               headers: { 'content-type': 'application/json' },
             };
           }
-          const prefixes = [encodeURIComponent(route.subject), route.subject].map(
-            (subject) => '/api/repository/' + subject + '/branch/main/',
-          );
-          if (!prefixes.some((prefix) => path.startsWith(prefix))) {
+          if (!inside(path)) {
             current.postMessage({
               v: 1,
               type: 'fetch-result',
