@@ -30,6 +30,7 @@ use dialog_ucan_core::DelegationChain;
 use dialog_ucan_core::time::Timestamp;
 use dialog_ucan_core::time::timestamp::{Duration, SystemTime};
 use dialog_varsig::{Did, Principal};
+use tonk_account::before;
 use tonk_account::prefix::{
     SPACE_ROOT_SITE_PREFIX, space_root_site, validate_prefix as verify_prefix,
 };
@@ -1373,6 +1374,9 @@ pub(crate) async fn load_repository(
         .perform(profile.storage())
         .await?;
     let repository = Repository::from(credential);
+    if before::goes_back() {
+        before::put_back(&repository.did(), before::LIST, operator).await?;
+    }
     repository.upgrade().perform(operator).await?;
     repository
         .subject()

@@ -12,6 +12,7 @@ use dialog_capability::Principal as _;
 use dialog_credentials::Credential;
 use dialog_peer::SpaceHandle;
 use dialog_repository::{Repository, RepositoryExt as _};
+use tonk_account::before;
 
 use crate::env::LoadProvider;
 use crate::error::ReactorError;
@@ -65,14 +66,24 @@ impl<'a> RepositoryReference<'a> {
             // the cache stores, wherever the profile's space is kept.
             Repository::from(Credential::Signer(reactor.profile().clone()))
         } else {
-            SpaceHandle {
-                peer: reactor.profile().did(),
-                name: self.name.to_string(),
+            let load = async || {
+                let handle = SpaceHandle {
+                    peer: reactor.profile().did(),
+                    name: self.name.to_string(),
+                };
+                handle.load().perform(env).await
+            };
+            let mut loaded = load().await;
+            // Tonk 0.6 wrote the list of its branches, which this release
+            // can't read, and kept what it was.
+            if loaded.is_err()
+                && before::goes_back()
+                && let Ok(space) = self.name.parse()
+                && let Ok(true) = before::put_back(&space, before::LIST, env).await
+            {
+                loaded = load().await;
             }
-            .load()
-            .perform(env)
-            .await
-            .map_err(|e| ReactorError::RepositoryNotFound {
+            loaded.map_err(|e| ReactorError::RepositoryNotFound {
                 repo: self.name.to_string(),
                 reason: e.to_string(),
             })?

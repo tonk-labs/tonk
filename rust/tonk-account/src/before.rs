@@ -22,19 +22,28 @@ pub const GO_BACK: &str = "TONK_GO_BACK";
 /// The cell that holds the head of a branch.
 const HEAD: &str = "revision";
 
+/// The branch that lists the branches of a space, on this device alone. None
+/// of them opens where this release can't read it.
+pub const LIST: &str = "meta";
+
+/// The cell beside it that says up to which head the rules that write ran.
+const RAN: &str = "induction";
+
 /// Whether this program puts a profile back: one on the site does, where the
 /// release that is served is the only one there.
 pub fn goes_back() -> bool {
     cfg!(target_arch = "wasm32") || std::env::var_os(GO_BACK).is_some_and(|value| value == "1")
 }
 
+/// The cell `name` of `branch` in the space `home`.
+fn cell(home: &Did, branch: &str, name: &str) -> CellScope {
+    let space = format!("branch/{branch}");
+    CellScope::new(Subject::from(home.clone()), space, name)
+}
+
 /// The cell that holds the head of `branch` in the space `home`.
 fn head(home: &Did, branch: &str) -> CellScope {
-    CellScope::new(
-        Subject::from(home.clone()),
-        format!("branch/{branch}"),
-        HEAD,
-    )
+    cell(home, branch, HEAD)
 }
 
 /// The latest of the branches that 0.6 kept of what `branch` of `home` was
@@ -114,6 +123,14 @@ where
         // It was kept before, by a try that ended here.
         Ok(_) | Err(MemoryError::VersionMismatch { .. }) => {}
         Err(error) => return Err(error),
+    }
+    // The rules ran up to a head of 0.6, which this release can't read either,
+    // and then no commit gets through. They had run up to the one put back.
+    let ran = cell(home, branch, RAN);
+    if let Some(held) = ran.resolve().perform(env).await? {
+        ran.publish(before.clone(), Some(held.version))
+            .perform(env)
+            .await?;
     }
     head(branch)
         .publish(before, Some(migrated.version))
@@ -197,6 +214,11 @@ mod tests {
         main.publish(new.clone(), Some(old.version))
             .perform(&storage)
             .await?;
+        let ran = cell(&home, ACCESS_BRANCH, RAN);
+        let held = ran.resolve().perform(&storage).await?;
+        ran.publish(new.clone(), held.map(|held| held.version))
+            .perform(&storage)
+            .await?;
         let refused = open(fresh())
             .await
             .map(drop)
@@ -215,6 +237,8 @@ mod tests {
         assert!(put_back(&home, ACCESS_BRANCH, &storage).await?);
         let peer = open(fresh()).await?;
         assert_eq!(peer.state().revision(), revision);
+        let held = ran.resolve().perform(&storage).await?.expect("a head");
+        assert_eq!(held.content, old.content);
 
         let after = blake3::hash(&new).to_hex();
         let after = head(&format!("{ACCESS_BRANCH}-after-0.6-{}", &after[..16]));

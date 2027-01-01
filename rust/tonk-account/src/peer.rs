@@ -295,21 +295,21 @@ where
             None => builder.build().await,
         }
     };
-    let peer = match build().await {
-        Ok(peer) => peer,
-        // Tonk 0.6 migrated the profile, which this release can't read, and
-        // kept what it was. The failed build has mounted its space already.
-        Err(error) if before::goes_back() => {
-            let back = before::put_back(&credential.did(), branch, &storage)
+    let mut peer = build().await;
+    // Tonk 0.6 migrated the profile, which this release can't read, and kept
+    // what it was. The build has mounted its space by now, also a failed one.
+    if before::goes_back() {
+        let mut back = false;
+        for branch in [before::LIST, branch] {
+            back |= before::put_back(&credential.did(), branch, &storage)
                 .await
-                .map_err(|failed| PeerError::Open(format!("{error}; going back: {failed}")))?;
-            if !back {
-                return Err(error);
-            }
-            build().await?
+                .map_err(|error| PeerError::Open(format!("going back: {error}")))?;
         }
-        Err(error) => return Err(error),
-    };
+        if back {
+            peer = build().await;
+        }
+    }
+    let peer = peer?;
     migrate_state(&peer, upgrade).await?;
     onboard(&peer)
         .await
