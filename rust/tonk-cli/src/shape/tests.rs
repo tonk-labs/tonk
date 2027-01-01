@@ -364,6 +364,44 @@ async fn it_writes_a_field_of_any_relation() {
     }
 }
 
+/// A field that keeps a value for each key is asked for an entry at a time,
+/// beside a record, where the record holds nothing else, and by its own name.
+#[dialog_common::test]
+async fn it_asks_for_the_entries_of_a_collection() {
+    let (stack, env) = fresh().await;
+    let text = r#"(concept :label/at :the my.label.text :as {text text})
+(concept :shelf/name :the my.shelf/name :as text)
+(concept :my/shelf :the my.space/shelf :as {:name text})
+(rule (deduce (?this :my/shelf {:name ?name}))
+  (?this :shelf/name ?name :in _)
+  (?this :label/at* {_ _} :in _))
+(concept :my/label :the my.space/label :as {})
+(rule (deduce (?this :my/label {}))
+  (?this :label/at* {_ _} :in _))"#;
+    run(&stack, text, &env).await;
+    let saved = r#"(assert (l:1 :shelf/name "Milk" :label/at* {"en" "milk"}))
+(assert (l:1 :label/at* {"nl" "melk"}))"#;
+    run(&stack, saved, &env).await;
+    let entries = [
+        r#"(l:1 :label/at* {"en" "milk"})"#,
+        r#"(l:1 :label/at* {"nl" "melk"})"#,
+    ];
+    for (name, record) in [
+        ("my/shelf", Some(r#"(l:1 :my/shelf {:name "Milk"})"#)),
+        ("my/label", Some("(l:1 :my/label {})")),
+        ("label/at", None),
+    ] {
+        let rules = rules(&stack, &env).await;
+        let shape = find(&claims(text), &rules, name).unwrap().unwrap();
+        let found = run(&stack, &shape.query(None, &[]).unwrap(), &env).await;
+        let mut found: Vec<&str> = rows(&found).into_iter().flatten().collect();
+        found.sort();
+        let mut expected: Vec<&str> = entries.into_iter().chain(record).collect();
+        expected.sort();
+        assert_eq!(found, expected, "{name}");
+    }
+}
+
 const HABIT: &str = r#"(concept :habit/name :the bench.habit/name :as text)
 (concept :habit/target :the bench.habit/target :as text)
 (concept :space/habit :the xyz.tonk.space/habit :as {:name text :target text})

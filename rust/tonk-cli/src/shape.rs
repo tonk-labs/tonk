@@ -190,6 +190,15 @@ pub fn entity(raw: &str) -> Result<String, ShapeError> {
     Ok(Syntax::Constant(Value::Entity(entity)).to_string())
 }
 
+/// What a question binds a value of `kind` by, called `name`: a variable, and
+/// for each entry of a keyed collection one for the key as well.
+fn bound(kind: &Type, name: &str) -> String {
+    match kind {
+        Type::Keyed { .. } => format!("{{?{name}-key ?{name}}}"),
+        _ => format!("?{name}"),
+    }
+}
+
 /// The last part of `name`, which a person may say alone.
 fn last(name: &str) -> &str {
     name.rsplit('/').next().unwrap_or(name)
@@ -447,11 +456,17 @@ impl Shape {
         filters: &[(String, String)],
     ) -> Result<String, ShapeError> {
         let subject = subject.map_or(Ok("?this".into()), entity)?;
-        if self.alone.is_some() {
+        if let Some(kind) = &self.alone {
             if let Some((name, _)) = filters.first() {
                 self.field(name)?;
             }
-            return Ok(format!("(select ({subject} :{} ?value))\n", self.name));
+            let value = bound(kind, "value");
+            let each = match kind {
+                Type::Keyed { .. } => "*",
+                _ => "",
+            };
+            let name = &self.name;
+            return Ok(format!("(select ({subject} :{name}{each} {value}))\n"));
         }
         let said = self.said(filters)?;
         let mut members = Vec::new();
@@ -473,9 +488,9 @@ impl Shape {
         for field in self.fields.iter().filter(|field| field.many) {
             let relation = field.relation(self)?;
             text += &format!(
-                "(select ({subject} {relation} ?{})\n  {record}{narrowed})\n",
+                "(select ({subject} {relation} {})\n  {record}{narrowed})\n",
                 // The record's variables are in the same question.
-                format_args!("each-{}", field.name),
+                bound(&field.kind, &format!("each-{}", field.name)),
             );
         }
         Ok(text)
