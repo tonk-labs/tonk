@@ -705,7 +705,12 @@ pub(crate) async fn reconcile_account_spaces(tonk: &TonkState) {
         match super::repository::attach_account_remote_if_local(tonk, &key, remote).await {
             Ok(true) => {
                 log!("space reconcile: attached account remote to local space '{subject}'");
-                tonk.sync_queue.mark_dirty(&key, js_sys::Date::now());
+                // The command that made the space connects it too, and may be
+                // sending it already. What that sync leaves unsent, its watch
+                // finds when it begins.
+                if !tonk.sync_queue.is_syncing(&key) {
+                    tonk.sync_queue.mark_dirty(&key, js_sys::Date::now());
+                }
             }
             Ok(false) => {}
             Err(error) => log!("space reconcile: attach account remote to '{subject}': {error}"),

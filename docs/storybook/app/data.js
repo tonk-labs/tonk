@@ -63,6 +63,20 @@ window.STORYBOOK_DATA = {
       "id": "B-10",
       "severity": "high",
       "title": "A page read before another device's change waits on the service, or fails offline"
+    },
+    {
+      "area": "Space sync",
+      "decision": "fixed in source",
+      "id": "B-11",
+      "severity": "high",
+      "title": "A new space or an edit stays on the device that made it until the next edit"
+    },
+    {
+      "area": "Notes",
+      "decision": "fixed in source",
+      "id": "B-12",
+      "severity": "high",
+      "title": "A note open in two tabs loses words typed in one of them"
     }
   ],
   "coverage": [

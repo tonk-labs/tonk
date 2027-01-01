@@ -14,7 +14,7 @@ stale design contract before implementation work begins.
 ## Summary
 
 Four findings remain after merging related observations: two high and two
-medium; `B-02`, `B-07`, `B-08`, `B-09`, and `B-10` are fixed and kept for their history. `B-06` is gone with the
+medium; `B-02`, `B-07`, `B-08`, `B-09`, `B-10`, `B-11`, and `B-12` are fixed and kept for their history. `B-06` is gone with the
 account service it described. The high findings share one theme: a
 user-visible account transition can cross an irreversible authority or
 durability boundary without a tested, monotonic recovery state. The medium findings make real service errors or
@@ -32,6 +32,8 @@ behavior remain in the verification backlog rather than this file.
 | `B-08` | Returning device cannot open a space with old branch facts | high | Space adoption and sync | fixed in source | — |
 | `B-09` | A release resets a space's home and name | high | Space library upgrade | fixed in source | — |
 | `B-10` | A page read before another device's change waits on the service, or fails offline | high | Space sync | fixed in source | — |
+| `B-11` | A new space or an edit stays on the device that made it until the next edit | high | Space sync | fixed in source | — |
+| `B-12` | A note open in two tabs loses words typed in one of them | high | Notes | fixed in source | — |
 
 ## High
 
@@ -269,6 +271,45 @@ behavior remain in the verification backlog rather than this file.
   space, the founder change it and both sync, and counts the member's
   requests to the service on its next read: none with the fix, eight when
   the sync pulls by reference. Not run against production.
+
+### B-11: A new space or an edit stays on the device that made it until the next edit
+
+- **Where the user meets it:** Making a space, or editing one and closing the
+  app before the edit was sent. Another device does not get it, and nothing
+  on the first device says so. The next edit sends everything.
+- **Root cause:** The drain leaves a watched space to its watch, and a watch
+  tells only of what others changed. What this device had to send went by a
+  mark that a commit makes. A space just connected has no such mark, and the
+  mark of an edit ends with its worker.
+- **Severity:** `high`. The only copy of someone's work is on one device while
+  the app looks synced.
+- **Resolution:** The drain asks what a watched space holds unsent. A head the
+  service refuses for good is not sent again until it changes, the space is
+  joined anew or provisioned, or ten minutes have passed. A space that was
+  just sent is not synced a second time.
+- **Raised by:** reading the drain while trying Tonk on a newer Dialog;
+  `SYNC-02` (push).
+- **Status:** Fixed in source. The tests of
+  [`still_sent.rs`](../../rust/tonk-worker/src/router/still_sent.rs) run a
+  worker against the local access service and look at what the service holds.
+  Not run against production.
+
+### B-12: A note open in two tabs loses words typed in one of them
+
+- **Where the user meets it:** The same note open in two tabs of one browser,
+  while typing in one of them.
+- **Root cause:** An editor told of a text that came from elsewhere reported
+  it as an edit of its own. The second tab so wrote every edit of the first
+  back under a newer version, over the words typed there meanwhile.
+- **Severity:** `high`. Typed words are gone.
+- **Resolution:** A text the host writes into the editor is not reported as an
+  edit. Typing after it is, and so is taking it back.
+- **Raised by:** trying a note in two tabs.
+- **Status:** Fixed in source.
+  [`outside-write.test.ts`](../../rust/tonk-prose/src-js/editor/outside-write.test.ts)
+  drives the editor. No committed test drives two tabs. Typing in both tabs at
+  the same time still loses words: an edit that is not saved yet is dropped,
+  not merged, where a text comes from the other tab.
 
 ## Medium
 

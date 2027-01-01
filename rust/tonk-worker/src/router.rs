@@ -136,6 +136,8 @@ pub use repository::{
 /// The remotes a repository names, as its meta branch records them.
 pub(crate) mod remotes;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod still_sent;
 mod sync;
 pub(crate) use account_state::ProfileHydration;
 pub use dialog_repository::Revision;

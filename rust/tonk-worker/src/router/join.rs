@@ -1130,6 +1130,7 @@ async fn perform_join(
     tonk.reactor.run_scheduled_polls(&tonk.operator).await;
 
     save_authority(tonk, &prepared.subject, prepared.chain.clone()).await?;
+    tonk.sync_queue.readmit(&prepared.key);
     if can_write {
         retain_claim_authority(tonk, &prepared.key, &prepared.chain).await;
     }
