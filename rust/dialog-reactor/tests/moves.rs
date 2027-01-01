@@ -1392,7 +1392,7 @@ async fn it_moves_by_itself_while_its_account_awaits_activation() -> Result<()> 
 /// of most of it.
 async fn write_many(garden: &Garden, branch: &Branch) -> Result<()> {
     let env = &garden.session;
-    branch.migrate().perform(env).await?;
+    branch.migrate().alone().perform(env).await?;
     let mut write = branch.transaction();
     for at in 0..20_000 {
         let said = format!("{at} {}", "said ".repeat(20));
@@ -1436,7 +1436,7 @@ async fn it_asks_before_a_paused_space_is_sent() -> Result<()> {
     let main = garden.serve("main", &server.endpoint).await?;
     let env = &garden.session;
     let replica = tonk_schema::Replica::new(garden.peer.did(), main.of().clone());
-    main.migrate().perform(env).await?;
+    main.migrate().alone().perform(env).await?;
     let paused = Fact {
         the: "xyz.tonk.sync/enabled".parse()?,
         of: replica.this().clone(),
@@ -1639,7 +1639,7 @@ async fn write_all_earlier(
     facts: impl IntoIterator<Item = Raw>,
 ) -> Result<()> {
     let env = &garden.session;
-    branch.migrate().perform(env).await?;
+    branch.migrate().alone().perform(env).await?;
     let mut write = branch.transaction();
     for fact in facts {
         write = write.assert(fact);
@@ -2388,7 +2388,7 @@ async fn it_converts_in_full_whatever_a_peer_says_of_a_space() -> Result<()> {
         let main = garden.branch("main").await?;
         write_earlier(&garden, &main, "Far").await?;
         if forged {
-            main.migrate().perform(env).await?;
+            main.migrate().alone().perform(env).await?;
             let mut write = Changes::new();
             text(RAN, "tonk:migration", "0.6")?.assert(&mut write);
             text(CONCEPT, "tonk/member:", "nothing")?.assert(&mut write);
@@ -2458,7 +2458,7 @@ async fn it_converts_the_rest_of_a_space_that_a_member_wrote_into() -> Result<()
         let main = garden.branch("main").await?;
         let head = main.revision().context("a head")?;
         far.reset(head).perform(env).await?;
-        far.migrate().perform(env).await?;
+        far.migrate().alone().perform(env).await?;
         let note = "(concept :note/title :the com.example.note/title :as text)
                     (assert (id:note :note/title \"Milk\"))";
         says(&garden, &far, note).await?;

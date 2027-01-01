@@ -883,7 +883,7 @@ async fn chain<E: MigrateEnv + Reader>(
     loop {
         let begin = match to_push {
             true => branch.migration().to_push(),
-            false => branch.migration(),
+            false => branch.migration().alone(),
         };
         let Some(begun) = Box::pin(begin.perform(env)).await? else {
             return Ok(None);
