@@ -137,7 +137,6 @@ async fn removed_workflows_preserve_existing_local_state() -> Result<()> {
             ],
             "account approval page must use HTTP or HTTPS",
         ),
-        (vec!["migrate", "account"], "no account is signed in"),
         (
             vec!["join", "https://example.test/join#never-print-secret"],
             "invalid invite",
@@ -172,6 +171,18 @@ async fn removed_workflows_preserve_existing_local_state() -> Result<()> {
             "refusal changed local state or credentials"
         );
     }
+    Ok(())
+}
+
+#[dialog_common::test]
+async fn migrating_an_account_says_that_none_is_signed_in_to() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut command = cli(home.path(), home.path());
+    command.args(["migrate", "account"]);
+    let output = run(command).await?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("no account is signed in"), "{stderr}");
     Ok(())
 }
 

@@ -44,6 +44,8 @@ use crate::shared::{connect_portal, install_method_shims};
 
 mod boot;
 
+pub(crate) use boot::refused;
+
 /// Shared cell holding the portal state once the iframe is up. An `Rc` so the
 /// async site-registration task can hold it across the await and hand it to
 /// `connect_portal`.
@@ -1290,6 +1292,14 @@ mod tests {
         assert!(text.contains(waits::NO_ACCESS.reading), "{text}");
         assert!(says.next_element_sibling().is_some());
 
+        // It stands apart from the page, and says what became of a change.
+        assert!(host.has_attribute("data-site-bar"));
+        for _ in 0..2 {
+            boot::say_unsaved(&host);
+        }
+        let text = says.text_content().unwrap();
+        assert_eq!(text.matches(boot::UNSAVED).count(), 1, "{text}");
+
         let (with, reach) = read_from(
             &"main@did:key:zReader".parse().unwrap(),
             allow.parse().unwrap(),
@@ -1304,6 +1314,12 @@ mod tests {
         flush().await;
         assert_eq!(super::aside(&host), None);
         assert!(probe("data-site-reader").is_none() && probe("data-site-failure").is_none());
+        assert!(!host.has_attribute("data-site-bar"));
+        boot::say_unsaved(&host);
+        assert!(
+            probe("data-site-failure").is_none(),
+            "it can be changed again"
+        );
         boot::sleep(200).await;
         assert_ne!(frame(), shown);
         assert_eq!(claimant(&host), *host.unchecked_ref::<Element>());

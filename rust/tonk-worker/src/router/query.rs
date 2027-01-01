@@ -457,10 +457,21 @@ pub(super) async fn move_when_reached(
                 trying = branch.trying() => break trying,
             }
         };
-        let moved = {
-            let tonk = state.read().await.clone();
+        let tonk = state.read().await.clone();
+        let asks = is_account(&tonk, target)
+            && super::account_state::asks_for_account(&tonk, &branch.branch);
+        let moved = if asks {
+            branch.ask_person();
+            Ok(())
+        } else {
             branch.retry_migration();
-            let mut moving = std::pin::pin!(migrate_to_show(&tonk, target));
+            let mut moving = std::pin::pin!(async {
+                // An account that is taken in is moved with that.
+                if is_account(&tonk, target) {
+                    tonk.profile_hydration.settled().await;
+                }
+                migrate_to_show(&tonk, target).await
+            });
             loop {
                 tokio::select! {
                     biased;
@@ -471,7 +482,7 @@ pub(super) async fn move_when_reached(
         };
         let waits = match &moved {
             Err(error) => Waiting::of(error),
-            Ok(()) => None,
+            Ok(()) => asks.then_some(Waiting::Person),
         };
         let Some(waits) = waits else {
             if let (Ok(()), true, QueryTarget::Space { repo, .. }) = (&moved, waited, target) {
@@ -518,6 +529,29 @@ pub(super) async fn move_when_reached(
         }
         pause = (pause * 2).min(RETRY_LAST);
     }
+}
+
+/// Whether the branch at `target` has still to be moved, or the account it
+/// follows has to be and waits for its person.
+pub(super) async fn waits_to_move(
+    tonk: &crate::worker::TonkState,
+    target: &QueryTarget,
+) -> Result<bool, ReactorError> {
+    let branch = target.branch(tonk);
+    // A branch that nobody watched for a while is opened anew, and knows
+    // nothing of its account then.
+    if is_account(tonk, target) {
+        let session = branch.acquire(&tonk.operator).await?;
+        if super::account_state::asks_for_account(tonk, session.handle()) {
+            return Ok(true);
+        }
+    }
+    branch.migration_pending(&tonk.operator).await
+}
+
+/// Whether `target` is what the account is taken in to.
+fn is_account(tonk: &crate::worker::TonkState, target: &QueryTarget) -> bool {
+    matches!(target, QueryTarget::Profile { branch } if *branch == tonk.active_branch)
 }
 
 /// Say on `page` which step the move has come to. What it was `told` before is
@@ -699,6 +733,14 @@ pub(crate) async fn choose_move(
     let branch = target.branch(&tonk);
     let session = branch.acquire(&tonk.operator).await;
     let session = session.map_err(reactor_to_error)?;
+    if matches!(choice, Choice::Convert)
+        && is_account(&tonk, &target)
+        && super::account_state::asks_for_account(&tonk, session.handle())
+    {
+        let taken = super::account_state::take_asked_account(&tonk, session.handle()).await;
+        session.state.hurry();
+        return taken.map(|()| StatusCode::NO_CONTENT);
+    }
     match choice {
         Choice::Convert => super::library::convert(session.handle()),
         Choice::Send => session.state.send_paused(),
@@ -870,11 +912,7 @@ async fn query_on_branch(
         // A branch an earlier release wrote is moved to this release's
         // format before it is read. The page hears so first: the stream
         // opens with a notice, and the rows follow the move.
-        if branch
-            .migration_pending(&tonk.operator)
-            .await
-            .unwrap_or(false)
-        {
+        if waits_to_move(tonk, &target).await.unwrap_or(false) {
             return Ok(deferred_response(
                 state.clone(),
                 target,

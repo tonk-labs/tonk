@@ -265,6 +265,14 @@ impl BranchState {
         self.refused.notify_waiters();
     }
 
+    /// Have the branch wait for its person though nothing in it has to be
+    /// moved: what its server holds has to be, and whether that is taken in is
+    /// for them to say.
+    pub fn ask_person(&self) {
+        self.claim_migration();
+        self.fail_migration(Some(Waiting::Person));
+    }
+
     /// Say that the move which is running takes long: whoever waits for it is
     /// told ([`refused`](Self::refused)), and shown what is here meanwhile. It
     /// goes on, and what it comes to replaces this. Whether one is running.
@@ -353,12 +361,12 @@ impl BranchState {
     }
 
     /// Say that the move has come to `step`.
-    pub(crate) fn come_to(&self, step: Step) {
+    pub fn come_to(&self, step: Step) {
         self.step.send_replace(Some(step));
     }
 
     /// Wake who waits for that.
-    pub(crate) fn end_move(&self) {
+    pub fn end_move(&self) {
         self.step.send_replace(None);
         self.ended.notify_waiters();
     }

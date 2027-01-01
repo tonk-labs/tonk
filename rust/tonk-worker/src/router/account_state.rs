@@ -613,10 +613,10 @@ fn readable_account_head(
     })
 }
 
-/// Refuse an account an earlier release wrote where this build is a trial,
-/// before anything here is changed for it. Its head taken in, profile main
-/// would be of that release too: this worker could not start again, and the
-/// person could neither go on nor sign out.
+/// Refuse an account an earlier release wrote, before anything here is changed
+/// for it, unless its person asked for its move ([`asks_for_account`]), which a
+/// trial has nobody do. Its head taken in, profile main would be of that
+/// release too, and the person could neither go on nor sign out.
 fn may_take_account(
     tonk: &TonkState,
     branch: &dialog_repository::Branch,
@@ -726,7 +726,42 @@ async fn hydrate_untrusted(tonk: &TonkState) -> Result<(), TonkWorkerError> {
         .schedule_poll(std::sync::Arc::clone(&session.state));
     session.state.settle(&tonk.operator).await;
     drop(held);
+    if asks_for_account(tonk, session.handle()) {
+        // The pages open on this device's own profile end, and each that
+        // opens again is told that the account has to be moved.
+        session.state.ask_person();
+        session.state.clear_subscribers();
+    }
     hydrated
+}
+
+/// Whether the account signed in to here waits for its person to have it
+/// moved: an earlier release wrote it, and nothing of it is here yet. `branch`
+/// is the one that follows it.
+pub(crate) fn asks_for_account(tonk: &TonkState, branch: &dialog_repository::Branch) -> bool {
+    dialog_reactor::trial::build() == dialog_reactor::trial::Build::Release
+        && tonk.sync_queue.is_account_earlier()
+        && !super::library::Shipped.converts(&Asked::of(branch))
+}
+
+/// Take in the account that [`asks_for_account`], and move it: its person
+/// asked for that.
+///
+/// # Errors
+///
+/// Where it was not taken in. The next sweep tries again.
+pub(crate) async fn take_asked_account(
+    tonk: &TonkState,
+    branch: &dialog_repository::Branch,
+) -> Result<(), TonkWorkerError> {
+    super::library::convert(branch);
+    tonk.sync_queue.admit_earlier_account();
+    match ensure_account_state(tonk).await {
+        AccountStateStatus::Ready => Ok(()),
+        _ => Err(TonkWorkerError::Internal(
+            "the account could not be fetched".to_owned(),
+        )),
+    }
 }
 
 /// The body of [`hydrate_untrusted`], run while it holds the profile
@@ -754,12 +789,11 @@ async fn take_over_account(
     match probe_remote_main(&remote, &tonk.operator).await {
         Ok(RemotePresence::Present(head)) => {
             readable_account_head(tonk, &head)?;
-            // Who signs in to an account on this release has it moved with
-            // that: this device has nothing of it to show before.
-            if !met && dialog_reactor::trial::build() == dialog_reactor::trial::Build::Release {
-                super::library::convert(session.handle());
-            }
             may_take_account(tonk, session.handle(), &head)?;
+            let moves = head.format.await_migration();
+            if moves {
+                session.state.come_to(dialog_reactor::Step::Fetching);
+            }
             // The account has content, so it has a library: this
             // device's own installation must not ride the merge (see
             // `retract_local_profile_library`).
@@ -783,6 +817,9 @@ async fn take_over_account(
                 .perform(&tonk.operator)
                 .await
                 .map_err(|error| {
+                    if moves {
+                        session.state.end_move();
+                    }
                     tonk.sync_queue.hold_account_on(&error);
                     TonkWorkerError::Internal(format!(
                         "failed to hydrate the account into profile main: {error}"
@@ -4612,17 +4649,30 @@ pub(crate) mod tests {
         );
     }
 
-    /// A trial takes nothing in of an account an earlier release wrote: this
-    /// device's own profile stands, so its worker starts again, and nothing is
-    /// pushed there, neither by a sweep nor on the way out. A release takes it.
+    /// A trial leaves an account of an earlier release.
     #[cfg(not(target_arch = "wasm32"))]
     #[dialog_common::test]
     async fn a_trial_leaves_an_account_of_an_earlier_release() {
+        leaves_an_earlier_account(dialog_reactor::trial::Build::Trial).await;
+    }
+
+    /// A release leaves it until its person asks, and takes it in then.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[dialog_common::test]
+    async fn a_release_asks_before_it_takes_an_account_of_an_earlier_release() {
+        leaves_an_earlier_account(dialog_reactor::trial::Build::Release).await;
+    }
+
+    /// Nothing is taken in of an account an earlier release wrote: this
+    /// device's own profile stands, so its worker starts again, and nothing is
+    /// pushed there, neither by a sweep nor on the way out.
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn leaves_an_earlier_account(build: dialog_reactor::trial::Build) {
         use dialog_query::{Output as _, Query, Term};
         use dialog_reactor::trial::{Build, helpers::as_of};
         use tonk_schema::{ProfileName, prelude::DidExt as _};
 
-        let _trial = as_of(Build::Trial);
+        let _build = as_of(build);
         let (first, service, root, remote) = ready_account_state(None).await;
         let profile = first.reactor.profile_repository();
         let branch = profile.branch(&first.active_branch);
@@ -4701,6 +4751,23 @@ pub(crate) mod tests {
         let pending = main.handle().needs_migration(&second.operator).await;
         assert!(!pending.unwrap(), "the worker starts on it again");
         assert_eq!(service.address.stored().await.unwrap(), stored);
+
+        let asks = super::asks_for_account(&second, main.handle());
+        assert_eq!(asks, build == Build::Release);
+        if !asks {
+            return;
+        }
+        let taken = super::take_asked_account(&second, main.handle()).await;
+        taken.expect("its person asked for it");
+        assert!(!super::asks_for_account(&second, main.handle()));
+        let every = Query::<ProfileName> {
+            this: Term::var("this"),
+            name: Term::var("name"),
+        };
+        let query = main.handle().query();
+        let names = query.select(every).perform(&second.operator);
+        let names = names.try_vec().await.unwrap();
+        assert!(names.iter().any(|name| name.name.0 == "there"), "{names:?}");
     }
 
     /// Two devices of an account that an earlier release left move it once: the

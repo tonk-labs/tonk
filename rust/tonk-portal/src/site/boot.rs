@@ -106,14 +106,21 @@ fn watch_boot(host: HtmlElement, cell: StateCell, frame: Element) {
 
 /// The guest behind `host` answered the handshake.
 pub(super) fn ready(host: &Element) {
+    // Something may have been said of the site since its frame was built, and
+    // the frame before it goes a moment later. The guest has started all the
+    // same.
+    let children = host.children();
+    for index in 0..children.length() {
+        let child = children.item(index);
+        if let Some(frame) = child.filter(|child| child.tag_name() == "IFRAME") {
+            stop_pulse(&frame);
+        }
+    }
     if host.get_attribute(SITE_STATE).as_deref() != Some("booting") {
         return;
     }
     let _ = host.set_attribute(SITE_STATE, "ready");
     let _ = host.remove_attribute("aria-busy");
-    if let Ok(Some(frame)) = host.query_selector(":scope > iframe") {
-        stop_pulse(&frame);
-    }
 }
 
 /// Show that the site could not load, with a way to build the guest again.
@@ -285,13 +292,59 @@ pub(super) fn read(host: &HtmlElement, waits: &'static Waits, ask: impl Fn() + C
     let Some(notice) = notice(Some(waits.title), waits.reading) else {
         return;
     };
+    // `styles.css` sets it apart from the page, which is anybody's and may
+    // look like it.
+    let _ = notice.remove_attribute("style");
+    let _ = notice.set_attribute("class", BAR_CLASS);
+    let _ = host.set_attribute(BAR_ATTR, "");
     let _ = notice.set_attribute("role", "status");
     add_choices(host, &notice, waits, true, ask, |host, message| {
-        if let Ok(Some(text)) = host.query_selector(&format!(":scope > [{FAILURE_ATTR}] > p")) {
+        if let Ok(Some(text)) = host.query_selector(&format!(
+            ":scope > [{FAILURE_ATTR}] > p:not([{UNSAVED_ATTR}])"
+        )) {
             text.set_text_content(Some(message));
         }
     });
     let _ = host.insert_before(&notice, host.first_child().as_ref());
+}
+
+/// The class of the word above a site that is only read.
+const BAR_CLASS: &str = "tonk-site-bar";
+
+/// Marks a site that has that word above its guest.
+const BAR_ATTR: &str = "data-site-bar";
+
+/// Marks what the word says of a change that was not saved.
+const UNSAVED_ATTR: &str = "data-site-unsaved";
+
+/// What it says.
+pub(super) const UNSAVED: &str = "This was not saved. You can only read here for now.";
+
+/// The guest of `host` sent a change that was refused. Where the site is only
+/// read, and a person did something just now, they are told.
+pub(crate) fn refused(host: &Element) {
+    let lately = Function::new_no_args("return navigator.userActivation?.isActive ?? true;");
+    let lately = lately.call0(&JsValue::NULL);
+    if lately.is_ok_and(|lately| lately.is_truthy()) {
+        say_unsaved(host);
+    }
+}
+
+/// Say in the word above a site that is only read that a change was not saved.
+pub(super) fn say_unsaved(host: &Element) {
+    let bar = host.query_selector(&format!(":scope > .{BAR_CLASS}:not([hidden])"));
+    let Ok(Some(bar)) = bar else { return };
+    if let Ok(Some(said)) = bar.query_selector(&format!("[{UNSAVED_ATTR}]")) {
+        said.remove();
+    }
+    let document = window().and_then(|window| window.document());
+    let Some(Ok(said)) = document.map(|document| document.create_element("p")) else {
+        return;
+    };
+    let _ = said.set_attribute(UNSAVED_ATTR, "");
+    let _ = said.set_attribute("role", "alert");
+    said.set_text_content(Some(UNSAVED));
+    let _ = bar.insert_before(&said, bar.first_child().as_ref());
 }
 
 /// The branch behind `host` answers again: what was said of its wait goes,
@@ -428,6 +481,7 @@ fn notice(title: Option<&str>, message: &str) -> Option<Element> {
 }
 
 pub(super) fn remove_failure(host: &HtmlElement) {
+    let _ = host.remove_attribute(BAR_ATTR);
     if let Ok(Some(notice)) = host.query_selector(&format!(":scope > [{FAILURE_ATTR}]")) {
         notice.remove();
     }
@@ -437,6 +491,10 @@ pub(super) fn remove_failure(host: &HtmlElement) {
 pub(super) fn hide_failure(host: &Element, hides: bool) {
     if let Ok(Some(notice)) = host.query_selector(&format!(":scope > [{FAILURE_ATTR}]")) {
         let _ = notice.toggle_attribute_with_force("hidden", hides);
+        if notice.class_list().contains(BAR_CLASS) {
+            let _ = host.toggle_attribute_with_force(BAR_ATTR, !hides);
+            return;
+        }
         // Its own style would show it.
         if let Some(notice) = notice.dyn_ref::<HtmlElement>() {
             let display = if hides { "none" } else { "flex" };

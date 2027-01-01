@@ -286,6 +286,10 @@ fn tell_pages(message: wasm_bindgen::JsValue) {
 /// to, which this trial leaves as it is: `{ type: "earlier-account" }`.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub(crate) fn notify_earlier_account() {
+    // A release asks for the move in the place of the page.
+    if dialog_reactor::trial::build() == dialog_reactor::trial::Build::Release {
+        return;
+    }
     let message = js_sys::Object::new();
     let _ = js_sys::Reflect::set(&message, &"type".into(), &"earlier-account".into());
     tell_pages(message.into());

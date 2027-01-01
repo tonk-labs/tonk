@@ -1415,7 +1415,10 @@ fn handle_transact(
         .await
         {
             Ok(receipt) => post_result(&port, "transact-result", &id, "receipt", &receipt),
-            Err(e) => post_error(&port, "transact-error", &id, &e.message),
+            Err(e) => {
+                crate::site::refused(&host);
+                post_error(&port, "transact-error", &id, &e.message);
+            }
         }
     });
 }
@@ -1435,12 +1438,17 @@ fn handle_evaluate(host: &Element, port: &MessagePort, data: &JsValue) {
         .ok()
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let host = crate::site::claimant(host);
+    let (site, host) = (host.clone(), crate::site::claimant(host));
     let port = port.clone();
     spawn_local(async move {
         match host_consumer::evaluate(&host, &document, transact).await {
             Ok(result) => post_result(&port, "evaluate-result", &id, "result", &result),
-            Err(e) => post_error(&port, "evaluate-error", &id, &e.message),
+            Err(e) => {
+                if transact {
+                    crate::site::refused(&site);
+                }
+                post_error(&port, "evaluate-error", &id, &e.message);
+            }
         }
     });
 }
@@ -2255,6 +2263,8 @@ fn handle_host_fetch(state: &Rc<RefCell<PortalState>>, port: &MessagePort, data:
         state.borrow_mut().track_relay(controller);
     }
     let port = port.clone();
+    let frame = state.borrow().iframe.clone();
+    let site = frame.and_then(|frame| frame.parent_element());
     spawn_local(async move {
         // While an installed worker waits to take over, a request that lands
         // as the outgoing one stops restarts it. The page holds its own
@@ -2264,7 +2274,15 @@ fn handle_host_fetch(state: &Rc<RefCell<PortalState>>, port: &MessagePort, data:
             tonk_host::ready::wait().await;
         }
         match fetch_path(&path, &init).await {
-            Ok(resp) => post_fetch_response(&port, &id, &resp).await,
+            Ok(resp) => {
+                // What a branch that is only read answers to a change.
+                if resp.status() == 409
+                    && let Some(site) = site
+                {
+                    crate::site::refused(&site);
+                }
+                post_fetch_response(&port, &id, &resp).await;
+            }
             Err(e) => post_error(&port, "fetch-error", &id, &e),
         }
     });

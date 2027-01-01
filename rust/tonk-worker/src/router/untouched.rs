@@ -746,8 +746,9 @@ async fn it_says_what_the_page_before_it_met() {
 async fn ask_for_account(state: &AppState) {
     let tonk = state.read().await.clone();
     let profile = tonk.reactor.profile_repository();
-    let main = profile.branch(&tonk.active_branch).acquire(&tonk.operator);
-    super::library::convert(main.await.expect("it opens").handle());
+    let main = profile.branch(&tonk.active_branch);
+    let main = main.acquire(&tonk.operator).await.expect("it opens");
+    super::library::convert(main.handle());
 }
 
 /// A server that takes every connection and never answers.

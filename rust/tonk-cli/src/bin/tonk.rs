@@ -4549,12 +4549,13 @@ mod account_spaces_parser_tests {
             vec!["tonk", "account", "delete"],
             vec!["tonk", "account", "devices"],
             vec!["tonk", "account", "space"],
-            vec!["tonk", "migrate", "account"],
             vec!["tonk", "link"],
         ] {
             assert!(Cli::try_parse_from(&args).is_err(), "{args:?}");
         }
-        assert!(Cli::try_parse_from(["tonk", "migrate", "carry"]).is_ok());
+        for what in ["carry", "space", "account"] {
+            assert!(Cli::try_parse_from(["tonk", "migrate", what]).is_ok());
+        }
         for args in [
             vec!["tonk", "space", "link", "garden"],
             vec!["tonk", "space", "link", "garden", "--no-open"],

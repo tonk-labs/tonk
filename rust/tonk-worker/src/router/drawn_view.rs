@@ -49,7 +49,7 @@ use web_time::Duration;
 
 use super::query::{
     PENDING_FRAME, QueryPath, QueryTarget, UPGRADING_FRAME, is_absence, move_when_reached,
-    retry_later, spawn_detached, sse_response,
+    retry_later, spawn_detached, sse_response, waits_to_move,
 };
 use super::transact::{Pending, run_commands_detached};
 use super::{AppState, ClientId, update_pending};
@@ -335,8 +335,7 @@ async fn keep(
     }
     {
         let tonk = state.read().await.clone();
-        let pending = target.branch(&tonk).migration_pending(&tonk.operator).await;
-        if pending.unwrap_or(false) {
+        if waits_to_move(&tonk, &target).await.unwrap_or(false) {
             let _ = frames.send(Bytes::from_static(UPGRADING_FRAME));
         }
     }

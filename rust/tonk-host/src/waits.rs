@@ -219,6 +219,18 @@ pub fn may_move() -> bool {
     with.is_some_and(|with| with.profile())
 }
 
+/// [`of`], or [`of_account`] where what is shown `with` is the profile's. `None`
+/// is what the frame this runs in shows.
+#[cfg(target_arch = "wasm32")]
+pub fn of_shown(control: &str, with: Option<String>) -> Option<&'static Waits> {
+    use crate::{bridge, location::Location};
+    let with = with.or_else(|| bridge::context_field("with"));
+    match with.and_then(|with| with.parse::<Location>().ok()) {
+        Some(with) if with.profile() => of_account(control),
+        _ => of(control),
+    }
+}
+
 /// What `control`, the name of a stream's control frame, says a space waits
 /// for, if it says that.
 pub fn of(control: &str) -> Option<&'static Waits> {

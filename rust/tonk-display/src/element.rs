@@ -928,7 +928,8 @@ fn on_notice(host: &Element, state: &Shared, payload: JsValue, _opts: JsValue) {
             state::set_absence(host, State::NoModel, "Model not found", &missing);
         }
         control => {
-            if let Some(waits) = control.and_then(waits::of) {
+            let waits = |control| waits::of_shown(control, host.get_attribute("with"));
+            if let Some(waits) = control.and_then(waits) {
                 wait(host, state, waits);
             }
         }

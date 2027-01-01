@@ -1947,11 +1947,17 @@ impl SyncQueue {
     }
 
     /// Leave the account out of every sync: an earlier release wrote it, and
-    /// this trial takes nothing of it in.
+    /// nobody asked for its move.
     pub(crate) fn hold_earlier_account(&self) {
         self.account_earlier
             .store(true, std::sync::atomic::Ordering::Relaxed);
         super::navigate::notify_earlier_account();
+    }
+
+    /// Take the account in with the next sweep: its person asked for that.
+    pub(crate) fn admit_earlier_account(&self) {
+        self.account_earlier
+            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(crate) fn is_account_earlier(&self) -> bool {

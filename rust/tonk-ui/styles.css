@@ -448,6 +448,87 @@ tonk-site > iframe {
     margin: 0;
 }
 
+/* A site that is only read, as its space or the account waits to be moved:
+   a bar above its guest says so. Its colours are turned round, so that it is
+   not taken for a part of the page, which may be as plain as the bar. The
+   page keeps what the bar leaves. */
+tonk-site[data-site-bar] {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    align-self: stretch;
+    width: 100%;
+    height: calc(100dvh - var(--tonk-space-line, 0px));
+    min-height: 0;
+}
+tonk-site[data-site-bar] > iframe {
+    flex: 1 1 0 !important;
+    min-height: 0;
+    height: auto !important;
+}
+.tonk-site-bar {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 20px;
+    box-sizing: border-box;
+    width: 100%;
+    max-height: 50dvh;
+    overflow: auto;
+    padding: max(10px, env(safe-area-inset-top, 0px)) 16px 10px;
+    background: var(--ink);
+    color: var(--on-ink);
+    font: 400 13.5px/1.55 var(--sans);
+}
+.tonk-site-bar[hidden] {
+    display: none;
+}
+.tonk-site-bar > strong {
+    flex: 1 0 100%;
+}
+.tonk-site-bar > p {
+    flex: 1 1 320px;
+    margin: 0;
+    max-width: 90ch;
+}
+.tonk-site-bar > p[data-site-unsaved] {
+    flex: 1 0 100%;
+    max-width: none;
+    font-weight: 600;
+    animation: tonk-site-unsaved 1.2s ease-out;
+}
+.tonk-site-bar > button {
+    flex: none;
+    margin: 0;
+    padding: 6px 14px;
+    background: var(--on-ink);
+    color: var(--ink);
+    border: 1px solid var(--on-ink);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+.tonk-site-bar > button ~ button {
+    background: transparent;
+    color: inherit;
+}
+.tonk-site-bar > button[disabled] {
+    opacity: 0.6;
+    cursor: default;
+}
+@keyframes tonk-site-unsaved {
+    from {
+        background: var(--on-ink);
+        color: var(--ink);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .tonk-site-bar > p[data-site-unsaved] {
+        animation: none;
+    }
+}
+
 /* Pre-stamp placeholder for a `<tonk-site>` guest display. Between the
    sealed iframe booting and the SW stamping the tab's `tonk:site` (route
    match + stamp, ~1s) the site entity carries none of its required

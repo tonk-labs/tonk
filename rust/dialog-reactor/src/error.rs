@@ -84,7 +84,7 @@ pub enum ReactorError {
     /// earlier release wrote is shown from while it can't be moved
     /// ([`BranchReference::read_aside`](crate::BranchReference::read_aside)).
     #[error(
-        "this space can only be read here until its update is finished: a change would be lost"
+        "this space can only be read here for now: it has to be migrated, or its update finished"
     )]
     ReadOnly,
     /// What an earlier release stored has to move, and its person has not
