@@ -529,11 +529,92 @@ jobs:
         run: test "$GROUP_RESULT" = success
 
   # Browser test execution takes about as long as compiling the archive, so the
-  # suite runs in shards. Each shard realizes the same archive derivation (one
-  # of them builds it, the others build it in parallel or substitute it), then
-  # runs its partition. `Tests (web, ...)` below keeps the required contexts.
+  # suite runs in shards. `web-build` builds each profile's archive once, and
+  # every shard of that profile imports it and runs its partition. `Tests (web, ...)` below keeps the required contexts.
+  web-build:
+    name: 'Build web test archive (${{ matrix.profile }})'
+    runs-on: 'ubuntu-latest'
+    # The archive goes to the shards as a workflow artifact, so forks without
+    # Cachix write credentials don't compile it four times either.
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ["debug", "release"]
+    steps:
+      - name: Defer optimized tests to main and release tags
+        if: github.event_name == 'pull_request' && matrix.profile == 'release'
+        run: echo 'Optimized tests were not run on this PR. They run on main and v* release tags; PR correctness coverage runs in the debug context.' | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: github.event_name != 'pull_request' || matrix.profile != 'release'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          fetch-depth: ${{ github.ref_type != 'tag' && 1 || 0 }}
+      - uses: actions/checkout@v4
+        if: inputs.version != ''
+        with:
+          ref: ${{ github.sha }}
+          path: .release-controller
+          persist-credentials: false
+      - name: Stamp the selected candidate
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 .release-controller/scripts/release_stamp.py "$VERSION"
+      - uses: ./.github/actions/resolve-release
+        if: github.ref_type == 'tag' && inputs.version == ''
+      - if: github.event_name != 'pull_request' || matrix.profile != 'release'
+        uses: ./.github/actions/nothing-but-nix
+        with:
+          root-safe-haven: 40960
+      - if: github.event_name != 'pull_request' || matrix.profile != 'release'
+        uses: ./.github/actions/install-nix
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+      - if: github.event_name != 'pull_request' || matrix.profile != 'release'
+        uses: cachix/cachix-action@v16
+        continue-on-error: true
+        with:
+          name: tonk-test-cache
+          authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+      # `tonk-worker` wants more memory at once than the runner has. In the
+      # background: the disk has room only once nothing-but-nix is done with it.
+      - name: 'Add swap'
+        if: github.event_name != 'pull_request' || matrix.profile != 'release'
+        continue-on-error: true
+        shell: bash
+        run: scripts/ci/swap.sh start
+      - name: 'Build web test archive'
+        if: github.event_name != 'pull_request' || matrix.profile != 'release'
+        env:
+          ARCHIVE: tests-web-${{ github.event_name == 'pull_request' && 'ci' || matrix.profile }}
+        shell: bash
+        run: |
+          time nix build --accept-flake-config --print-build-logs --no-link ".#$ARCHIVE"
+          archive="$(nix eval --raw ".#$ARCHIVE.outPath")"
+          mkdir -p web-tests
+          mapfile -t closure < <(nix-store --query --requisites "$archive")
+          time nix-store --export "${closure[@]}" | gzip -1 > web-tests/closure.nar.gz
+          printf '%s\n' "$archive" > web-tests/store-path.txt
+          du -h web-tests/closure.nar.gz
+      - name: 'Report memory and swap'
+        if: always() && (github.event_name != 'pull_request' || matrix.profile != 'release')
+        continue-on-error: true
+        shell: bash
+        run: scripts/ci/swap.sh report
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' || matrix.profile != 'release'
+        with:
+          name: web-tests-${{ matrix.profile }}
+          path: web-tests/
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+
   web-tests:
     name: 'Web tests (${{ matrix.profile }}) ${{ matrix.shard }}/4'
+    needs: ['web-build']
     runs-on: 'ubuntu-latest'
     timeout-minutes: 75
     strategy:
@@ -578,13 +659,21 @@ jobs:
         with:
           name: tonk-test-cache
           authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
-      # `tonk-worker` wants more memory at once than the runner has. In the
-      # background: the disk has room only once nothing-but-nix is done with it.
-      - name: 'Add swap'
+      - uses: actions/download-artifact@v4
         if: github.event_name != 'pull_request' || matrix.profile != 'release'
-        continue-on-error: true
+        with:
+          name: web-tests-${{ matrix.profile }}
+          path: ${{ runner.temp }}/web-tests
+      # The run below asks nix for the archive by name. Were its path not the
+      # imported one, nix would compile it again without a word.
+      - name: 'Restore the web test archive'
+        if: github.event_name != 'pull_request' || matrix.profile != 'release'
+        env:
+          ARCHIVE: tests-web-${{ github.event_name == 'pull_request' && 'ci' || matrix.profile }}
         shell: bash
-        run: scripts/ci/swap.sh start
+        run: |
+          time gzip -dc "$RUNNER_TEMP/web-tests/closure.nar.gz" | nix-store --import
+          test "$(nix eval --accept-flake-config --raw ".#$ARCHIVE.outPath")" = "$(cat "$RUNNER_TEMP/web-tests/store-path.txt")"
       - name: 'Run tests'
         if: github.event_name != 'pull_request' || matrix.profile != 'release'
         env:
@@ -598,11 +687,6 @@ jobs:
             .#ci \
             --command test:web:"$TEST_PROFILE" \
             --partition 'count:${{ matrix.shard }}/4'
-      - name: 'Report memory and swap'
-        if: always() && (github.event_name != 'pull_request' || matrix.profile != 'release')
-        continue-on-error: true
-        shell: bash
-        run: scripts/ci/swap.sh report
       - name: Upload Cargo build timings
         if: always() && matrix.shard == 1 && (github.event_name != 'pull_request' || matrix.profile != 'release')
         uses: actions/upload-artifact@v4
