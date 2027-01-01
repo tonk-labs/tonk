@@ -261,10 +261,65 @@ fn select(space: &Space, names: &Names, text: &str) -> Result<String, Kept> {
         };
         premises.extend(premise(space, names, one, &this)?);
     }
-    match premises.is_empty() {
-        true => Ok(String::new()),
-        false => Ok(format!("(select {})", premises.join("\n        "))),
+    Ok(match &premises[..] {
+        [] => String::new(),
+        [one] => format!("(select {one})"),
+        _ => several_asked(premises),
+    })
+}
+
+/// A `select` of `premises`, whose answers say every variable in them.
+///
+/// A record asked for as a whole is given a variable, so that an answer shows
+/// it as 0.5 did.
+fn several_asked(mut premises: Vec<String>) -> String {
+    for at in 0..premises.len() {
+        let Some(whole) = premises[at].strip_suffix(" _)") else {
+            continue;
+        };
+        if whole.ends_with(" :in") {
+            continue;
+        }
+        let short = whole.rsplit([' ', '/', ':']).next().unwrap_or("found");
+        let taken = variables(&premises);
+        let free = |name: &String| !taken.iter().any(|(taken, _)| taken == name);
+        let names = (2..).map(|n| format!("{short}-{n}"));
+        let name = std::iter::once(short.to_string()).chain(names).find(free);
+        premises[at] = format!("{whole} ?{})", name.unwrap_or_default());
     }
+    let mut members: Vec<String> = variables(&premises)
+        .into_iter()
+        .map(|(name, optional)| match optional {
+            true => format!(":{name} (option ?{name})"),
+            false => format!(":{name} ?{name}"),
+        })
+        .collect();
+    if members.is_empty() {
+        // Nothing is asked for but whether it is so.
+        members.push(":found true".into());
+    }
+    let premises = premises.join("\n  ");
+    format!("(select {{{}}}\n  {premises})", members.join(" "))
+}
+
+/// The variables of `premises` in the order they come in, and whether each
+/// is read only where there is a value.
+fn variables(premises: &[String]) -> Vec<(String, bool)> {
+    let mut found: Vec<(String, bool)> = Vec::new();
+    for premise in premises {
+        for (at, letter) in bare(premise).filter(|(_, letter)| *letter == '?') {
+            let name = &premise[at + letter.len_utf8()..];
+            let plain = |letter: char| letter.is_ascii_alphanumeric() || letter == '-';
+            let end = name.find(|letter| !plain(letter)).unwrap_or(name.len());
+            let optional = premise[..at].ends_with("(option ");
+            match found.iter_mut().find(|(seen, _)| seen == &name[..end]) {
+                // One condition that needs it is enough.
+                Some((_, was)) => *was &= optional,
+                None => found.push((name[..end].to_string(), optional)),
+            }
+        }
+    }
+    found
 }
 
 fn premise(space: &Space, names: &Names, asked: &Asked, this: &str) -> Result<Vec<String>, Kept> {

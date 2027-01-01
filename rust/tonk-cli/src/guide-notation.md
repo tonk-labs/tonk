@@ -51,11 +51,12 @@ A claim names the layer, attribute (`:the`), subject (`:of`) and value (`:is`). 
 (concept :person/name :the demo.person/name :as text)
 (assert (person:al :person/name "Al"))
 (assert (task:one :task/title "Buy milk" :task/owner person:al))
-(select (?task :task/title ?title :task/owner ?owner)
+(select {:task ?task :title ?title :owner ?owner}
+  (?task :task/title ?title :task/owner ?owner)
   (?owner :person/name "Al"))
 ```
 
-The first pattern supplies the answer. The second limits it to owners named Al. Two people can have that name. To restrict the read to one, use the exact entity where the first pattern has `?owner`. Changing Al's name leaves the reference intact.
+The record after `select` is what each answer looks like, and the conditions follow it. The first finds the tasks, and the second limits them to owners named Al. Two people can have that name. To restrict the read to one, use the exact entity where the first condition has `?owner`. A select of one pattern alone needs no record: it answers with the facts it finds. Changing Al's name leaves the reference intact.
 
 ## Give a name to an entity
 
@@ -67,7 +68,8 @@ returned entity with the task's title.
 (concept :name/referent :the db.name/referent :as entity)
 (concept :task/title :the demo.task/title :as text)
 (assert (id:next :name/referent task:one))
-(select (id:next :name/referent ?item)
+(select {:item ?item :title ?title}
+  (id:next :name/referent ?item)
   (?item :task/title ?title))
 ```
 
@@ -115,7 +117,8 @@ The star on a write adds a value alongside the others. The star on a read asks f
 (concept :task/done :the demo.task/done :as boolean)
 (select (?item :task/title ?title :task/done ?done))
 (select (?item :task/title ?title :task/done (option ?done)))
-(select (?item :task/title ?title)
+(select {:item ?item :title ?title}
+  (?item :task/title ?title)
   (unless (?item :task/done true)))
 ```
 
@@ -196,13 +199,14 @@ The input record of `math-sum` holds the two addends. The result binds `?next`. 
 
 ```clj
 (concept :task/title :the demo.task/title :as text)
-(select (?item :task/title ?title)
+(select {:item ?item :length ?length}
+  (?item :task/title ?title)
   (?title text-length ?length)
   (?length > 10))
 ```
 
 The formula binds the length. The comparison keeps only titles longer
-than ten. The first pattern still determines what the question returns.
+than ten. Each answer has what the record after `select` names.
 
 ## Seed a default once
 

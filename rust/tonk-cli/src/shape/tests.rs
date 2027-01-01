@@ -161,8 +161,8 @@ async fn it_writes_what_a_branch_takes() {
     let mut records = vec![&*first, r#"(todo:2 :tonk/todo {:done true :title "Call"})"#];
     records.sort();
     let (errand, shop) = (
-        format!(r#"({one} :todo/tag* "errand")"#),
-        format!(r#"({one} :todo/tag* "shop")"#),
+        format!(r#"[{one} :todo/tag* "errand"]"#),
+        format!(r#"[{one} :todo/tag* "shop"]"#),
     );
     assert_eq!(all, [records, vec![&*errand, &*shop]]);
 
@@ -610,7 +610,7 @@ async fn it_defines_an_element() {
         ..Texts::default()
     };
     run(&stack, &element("tally-box", None, texts), &env).await;
-    let ask = "(select (id:tally-box :name/referent ?e) (?e :element/description ?d))
+    let ask = "(select [?e ?d] (id:tally-box :name/referent ?e) (?e :element/description ?d))
 (select (tonk:element/tally-box :element/method {?name ?source}))";
     let answer = run(&stack, ask, &env).await;
     let answer = rows(&answer);

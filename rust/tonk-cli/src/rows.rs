@@ -39,7 +39,7 @@ pub fn instances(shape: &Shape, blocks: &[Match]) -> Result<Vec<Instance>> {
     let listed = shape.fields.iter().filter(|field| field.many);
     let listed: Vec<&str> = listed.map(|field| &*field.name).collect();
     for row in &found.results {
-        let (this, said) = read(&row.text)?;
+        let (this, said, fact) = read(&row.text)?;
         let at = *places.entry(this.clone()).or_insert_with(|| {
             let fields = listed
                 .iter()
@@ -52,7 +52,7 @@ pub fn instances(shape: &Shape, blocks: &[Match]) -> Result<Vec<Instance>> {
             instances.len() - 1
         });
         let instance = &mut instances[at];
-        instance.rows.push(row.text.clone());
+        instance.rows.push(fact);
         match json(&said) {
             Json::Object(fields) => instance.fields.extend(fields),
             value => {
@@ -62,13 +62,13 @@ pub fn instances(shape: &Shape, blocks: &[Match]) -> Result<Vec<Instance>> {
     }
     for (name, block) in listed.iter().zip(many) {
         for row in &block.results {
-            let (this, said) = read(&row.text)?;
+            let (this, said, fact) = read(&row.text)?;
             // Written between the two reads, where it is of none found.
             let Some(at) = places.get(&this) else {
                 continue;
             };
             let instance = &mut instances[*at];
-            instance.rows.push(row.text.clone());
+            instance.rows.push(fact);
             if let Some(Json::Array(values)) = instance.fields.get_mut(*name) {
                 values.push(json(&said));
             }
@@ -104,17 +104,24 @@ pub fn render_instances(instances: &[Instance], format: Format, name: &str) -> R
     Ok(text)
 }
 
-/// The entity a row is of, and what it says of it: `(todo:1 :todo/title "Milk")`.
-fn read(row: &str) -> Result<(String, Syntax)> {
+/// The entity a row is of, what it says of it, and the fact it is:
+/// `(todo:1 :todo/title "Milk")`, or the same parts in a list, as a question
+/// with conditions answers.
+fn read(row: &str) -> Result<(String, Syntax, String)> {
     let odd = || anyhow!("the branch answered a row this release doesn't read: {row}");
     let forms = parse(row).map_err(|_| odd())?;
-    let [Syntax::Application(of, said)] = &forms[..] else {
+    let (of, said) = match &forms[..] {
+        [Syntax::Application(of, said)] => (&**of, said.items.last()),
+        [Syntax::Tuple(parts)] => (parts.first().ok_or_else(odd)?, parts.last()),
+        _ => return Err(odd()),
+    };
+    let (Syntax::Constant(Value::Entity(of)), Some(said)) = (of, said) else {
         return Err(odd());
     };
-    let (Syntax::Constant(Value::Entity(of)), Some(said)) = (&**of, said.items.last()) else {
-        return Err(odd());
-    };
-    Ok((of.to_string(), said.clone()))
+    let row = row.trim();
+    let parts = row.strip_prefix('[').and_then(|row| row.strip_suffix(']'));
+    let fact = parts.map_or_else(|| row.to_owned(), |parts| format!("({parts})"));
+    Ok((of.to_string(), said.clone(), fact))
 }
 
 /// A value of the notation as JSON has it. What JSON has no kind for is the

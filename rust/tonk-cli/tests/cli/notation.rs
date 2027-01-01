@@ -48,10 +48,10 @@ mod when_evaluating_a_document {
         assert_eq!(
             found(
                 &test,
-                "(select (?t :task/title ?title) (?t :task/done true))"
+                "(select [?t ?title] (?t :task/title ?title) (?t :task/done true))"
             )
             .await?,
-            [r#"(task:tea :task/title "Make tea")"#]
+            [r#"[task:tea "Make tea"]"#]
         );
         Ok(())
     }

@@ -402,17 +402,17 @@ async fn it_offers_what_dialog_computes() {
         assert!(offered.contains(&name.to_string()), "{name}: {offered:?}");
     }
     assert_eq!(
-        labels("(select (?t :todo/title ?x) ({:|} math-sum ?y))", &env).await,
+        labels("(select [?t ?y] (?t :todo/title ?x) ({:|} math-sum ?y))", &env).await,
         [":of", ":with"]
     );
-    let cells = labels("(select (?t :todo/title ?x) (?t tree-node {:|}))", &env).await;
+    let cells = labels("(select [?t ?x] (?t :todo/title ?x) (?t tree-node {:|}))", &env).await;
     assert!(cells.contains(&":kind".to_string()), "{cells:?}");
     assert!(!cells.contains(&":of".to_string()), "{cells:?}");
 }
 
 #[dialog_common::test]
 async fn it_offers_the_variables_of_the_document() {
-    let text = "(select (?t :todo/title ?title) (?t :todo/done ?|)) ; ?not";
+    let text = "(select [?t ?title] (?t :todo/title ?title) (?t :todo/done ?|)) ; ?not";
     assert_eq!(labels(text, &NoEnv).await, ["?t", "?title"]);
     // Not the one being typed.
     assert_eq!(labels("(select (?t :a/b ?ti|))", &NoEnv).await, [""; 0]);
@@ -478,7 +478,7 @@ async fn it_shows_a_member_and_a_word_of_dialogs_own() {
     let kind = hovered("(concept :a/b :the x.a/b :as te|xt)", &env).await;
     assert!(kind.unwrap().contains("Milk"));
 
-    let formula = hovered("(select (?t :todo/title ?x) (?x text-le|ngth ?n))", &env).await;
+    let formula = hovered("(select [?t ?n] (?t :todo/title ?x) (?x text-le|ngth ?n))", &env).await;
     assert!(
         formula
             .expect("a formula")
@@ -523,7 +523,7 @@ async fn it_offers_only_types_dialog_has() {
 #[dialog_common::test]
 async fn it_knows_every_formula_dialog_names() {
     let env = holding("(concept :a/any :the x.a/any :as any)").await;
-    let refused = said("(select (?a :a/any ?x) (?x no-such ?y))", &env).await;
+    let refused = said("(select [?a ?y] (?a :a/any ?x) (?x no-such ?y))", &env).await;
     let (_, list) = refused[0]
         .2
         .split_once("the formulas are ")

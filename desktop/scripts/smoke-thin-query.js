@@ -21,7 +21,8 @@ async () => {
 (assert (id:c :issue/title "Someone else" :issue/assignee id:jill :issue/status "In progress" :issue/body "other"))
 `;
  await call(endpoint,source);
- const document=names+`(select (?issue :issue/assignee ?person :issue/title ?title :issue/status "In progress" :issue/body ?body)
+ const document=names+`(select {:issue ?issue :title ?title :body ?body}
+  (?issue :issue/assignee ?person :issue/title ?title :issue/status "In progress" :issue/body ?body)
   (?person :person/name "Jack Douglas"))`;
  const response=await call(endpoint+'?transact=false',document);
  const assert = (ok, message) => { if (!ok) throw Error(message); };

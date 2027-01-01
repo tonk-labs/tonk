@@ -199,6 +199,13 @@ fn bound(kind: &Type, name: &str) -> String {
     }
 }
 
+/// The parts of `fact` as the head of a question with conditions: a list of
+/// them in their order.
+fn answer(fact: &str) -> String {
+    let parts = fact.strip_prefix('(').and_then(|fact| fact.strip_suffix(')'));
+    format!("[{}]", parts.unwrap_or(fact))
+}
+
 /// The last part of `name`, which a person may say alone.
 fn last(name: &str) -> &str {
     name.rsplit('/').next().unwrap_or(name)
@@ -484,13 +491,20 @@ impl Shape {
         for (field, value) in said.iter().filter(|(field, _)| field.many) {
             narrowed += &format!("\n  ({subject} {} {value})", field.relation(self)?);
         }
-        let mut text = format!("(select {record}{narrowed})\n");
+        // A question with conditions says what an answer is: here the parts of
+        // the fact it finds, which [`crate::rows`] reads as that fact.
+        let mut text = match narrowed.is_empty() {
+            true => format!("(select {record})\n"),
+            false => format!("(select {}\n  {record}{narrowed})\n", answer(&record)),
+        };
         for field in self.fields.iter().filter(|field| field.many) {
             let relation = field.relation(self)?;
+            // The record's variables are in the same question.
+            let value = bound(&field.kind, &format!("each-{}", field.name));
+            let fact = format!("({subject} {relation} {value})");
             text += &format!(
-                "(select ({subject} {relation} {})\n  {record}{narrowed})\n",
-                // The record's variables are in the same question.
-                bound(&field.kind, &format!("each-{}", field.name)),
+                "(select {}\n  {fact}\n  {record}{narrowed})\n",
+                answer(&fact)
             );
         }
         Ok(text)

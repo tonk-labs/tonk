@@ -86,7 +86,7 @@ pub(crate) const FORMS: &[Form] = &[
         "unless",
         INSIDE,
         "Met where nothing matches the condition in it.",
-        "(select (?t :todo/title ?title) (unless (?t :todo/done true)))",
+        "(select {:todo ?t :title ?title} (?t :todo/title ?title) (unless (?t :todo/done true)))",
     ),
     form(
         "option",
