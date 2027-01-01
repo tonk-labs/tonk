@@ -7,11 +7,13 @@
 
 use std::sync::Arc;
 
+use dialog_capability::Principal as _;
 use dialog_query::ConceptQuery;
 
 use dialog_common::ConditionalSend;
 use dialog_corpus::Exporter;
-use dialog_repository::Importer;
+use dialog_repository::{Branch, Importer};
+use tonk_account::before;
 
 use crate::env::{BranchOpenProvider, CommitProvider, LoadProvider};
 use crate::error::ReactorError;
@@ -23,7 +25,7 @@ use crate::push::Push;
 use crate::query::QueryEffect;
 use crate::subscribe::Subscribe;
 use crate::transaction::TransactionBuilder;
-use crate::{BranchSession, BranchState, RepositoryReference};
+use crate::{BranchSession, BranchState, RepositoryReference, RepositoryState};
 
 /// Names a branch within a repository. Acquire the underlying
 /// handle with [`Self::acquire`] or chain to a leaf effect.
@@ -200,7 +202,16 @@ impl<'a> BranchReference<'a> {
             .open()
             .perform(env)
             .await
-            .map_err(|error| ReactorError::unopened(self.repository.name(), name, error))?;
+            .map_err(|error| ReactorError::unopened(self.repository.name(), name, error));
+        let branch = match branch {
+            // Tonk 0.6 migrated it, which this release can't read. What it was
+            // before is a branch of its own, here and on the server, and that
+            // one is read, written and synced under this name instead.
+            Err(ReactorError::NewerFormat { .. }) if before::goes_back() => {
+                self.open_kept(&repository, branch, env).await?
+            }
+            branch => branch?,
+        };
         let stack = branch.stack().perform(env).await?;
 
         let state = {
@@ -213,6 +224,26 @@ impl<'a> BranchReference<'a> {
 
         adopt_waiting(self, &state, name);
         Ok(BranchSession { state })
+    }
+
+    /// The branch that 0.6 kept of what this one was before it migrated it;
+    /// `refused`, the answer of this one, where it kept none.
+    async fn open_kept<Env>(
+        &self,
+        repository: &RepositoryState,
+        refused: Result<Branch, ReactorError>,
+        env: &Env,
+    ) -> Result<Branch, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider,
+    {
+        let home = repository.repository().did();
+        let Ok(Some((kept, _))) = before::kept(&home, self.name, env).await else {
+            return refused;
+        };
+        let opened = repository.repository().branch(kept.as_str()).open();
+        let opened = opened.perform(env).await;
+        opened.map_err(|error| ReactorError::unopened(self.repository.name(), &kept, error))
     }
 
     /// Move what an earlier release stored to the shape this one reads

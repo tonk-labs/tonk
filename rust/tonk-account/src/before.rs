@@ -28,6 +28,60 @@ pub fn goes_back() -> bool {
     cfg!(target_arch = "wasm32") || std::env::var_os(GO_BACK).is_some_and(|value| value == "1")
 }
 
+/// The cell that holds the head of `branch` in the space `home`.
+fn head(home: &Did, branch: &str) -> CellScope {
+    CellScope::new(
+        Subject::from(home.clone()),
+        format!("branch/{branch}"),
+        HEAD,
+    )
+}
+
+/// The latest of the branches that 0.6 kept of what `branch` of `home` was
+/// before it migrated it, and its head. `None` where it kept none that this
+/// release reads.
+///
+/// # Errors
+///
+/// What kept a cell from being read.
+pub async fn kept<Env>(
+    home: &Did,
+    branch: &str,
+    env: &Env,
+) -> Result<Option<(String, Vec<u8>)>, MemoryError>
+where
+    Env: Provider<List> + Provider<Resolve> + ConditionalSync,
+{
+    let listed = Subject::from(home.clone()).reader().memory();
+    let listed = listed.space("branch").list().perform(env).await?;
+    let prefix = format!("{branch}-before-0.6-");
+    let mut latest: Option<(Revision, String, Vec<u8>)> = None;
+    for path in listed {
+        let Some(name) = path.strip_suffix(&format!("/{HEAD}")) else {
+            continue;
+        };
+        if !name.starts_with(&prefix) {
+            continue;
+        }
+        let Some(held) = head(home, name).resolve().perform(env).await? else {
+            continue;
+        };
+        let Ok(revision) = serde_ipld_dagcbor::from_slice::<Revision>(&held.content) else {
+            continue;
+        };
+        if revision.readable().is_err() {
+            continue;
+        }
+        if latest
+            .as_ref()
+            .is_none_or(|(latest, ..)| latest.edition < revision.edition)
+        {
+            latest = Some((revision, name.to_owned(), held.content));
+        }
+    }
+    Ok(latest.map(|(_, name, head)| (name, head)))
+}
+
 /// Put the head that `branch` of `home` had before 0.6 migrated it back in its
 /// place. Whether there was one to put back: `false`, and nothing written,
 /// where this release reads the head that stands, or 0.6 kept none.
@@ -40,52 +94,23 @@ pub async fn put_back<Env>(home: &Did, branch: &str, env: &Env) -> Result<bool, 
 where
     Env: Provider<List> + Provider<Resolve> + Provider<Publish> + ConditionalSync,
 {
-    let head =
-        |name: &str| CellScope::new(Subject::from(home.clone()), format!("branch/{name}"), HEAD);
-
+    let head = |name: &str| head(home, name);
     let Some(migrated) = head(branch).resolve().perform(env).await? else {
         return Ok(false);
     };
     if !is_newer(&migrated.content) {
         return Ok(false);
     }
-    let listed = Subject::from(home.clone()).reader().memory();
-    let listed = listed.space("branch").list().perform(env).await?;
-    let kept = format!("{branch}-before-0.6-");
-    let mut latest: Option<(Revision, Vec<u8>)> = None;
-    for path in listed {
-        let Some(name) = path.strip_suffix(&format!("/{HEAD}")) else {
-            continue;
-        };
-        if !name.starts_with(&kept) {
-            continue;
-        }
-        let Some(held) = head(name).resolve().perform(env).await? else {
-            continue;
-        };
-        let Ok(revision) = serde_ipld_dagcbor::from_slice::<Revision>(&held.content) else {
-            continue;
-        };
-        if revision.readable().is_err() {
-            continue;
-        }
-        if latest
-            .as_ref()
-            .is_none_or(|(latest, _)| latest.edition < revision.edition)
-        {
-            latest = Some((revision, held.content));
-        }
-    }
-    let Some((_, before)) = latest else {
+    let Some((_, before)) = kept(home, branch, env).await? else {
         return Ok(false);
     };
     let after = blake3::hash(&migrated.content).to_hex();
     let after = format!("{branch}-after-0.6-{}", &after[..16]);
-    let kept = head(&after)
+    let stored = head(&after)
         .publish(migrated.content, None)
         .perform(env)
         .await;
-    match kept {
+    match stored {
         // It was kept before, by a try that ended here.
         Ok(_) | Err(MemoryError::VersionMismatch { .. }) => {}
         Err(error) => return Err(error),
