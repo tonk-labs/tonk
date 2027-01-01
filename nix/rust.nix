@@ -18,7 +18,7 @@ let
   # that the same dependencies can be used across all derivations that
   # need them. Crane expects the full git URL as the key.
   cargoGitDependencies = {
-    "git+https://github.com/dialog-db/dialog-db.git?rev=c2e3e9439ea267c5d266f3b90ce6974c7775f1cf#c2e3e9439ea267c5d266f3b90ce6974c7775f1cf" =
+    "git+https://github.com/dialog-db/dialog-db.git?rev=ba6a303d6453134a09be748ae4ae2c0fcbfd9559#ba6a303d6453134a09be748ae4ae2c0fcbfd9559" =
       "sha256-uyzsRB/yAS9SHSt0KrMzpFX1IegZ/n8+UeCv3/AkAXs=";
   };
 
