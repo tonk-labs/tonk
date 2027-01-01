@@ -589,15 +589,23 @@
 (rule (deduce (?item :migration/name (min ?name)))
   (?name :name/referent ?item))
 
-; How many things were kept so.
-(concept :migration/left :the xyz.tonk.migration/left :as natural)
-(rule (deduce (tonk:migration :migration/left (count ?item)))
+; How many things were kept so, and the same where there are any.
+(concept :migration/were-kept :the xyz.tonk.migration/were-kept :as natural)
+(rule (deduce (tonk:migration :migration/were-kept (count ?item)))
   (?item :migration/kept* _))
+(concept :migration/left :the xyz.tonk.migration/left :as natural)
+(rule (deduce (tonk:migration :migration/left ?items))
+  (tonk:migration :migration/were-kept ?items)
+  (?items > 0))
 
-; How many views were moved without a part of them.
-(concept :migration/reduced :the xyz.tonk.migration/reduced :as natural)
-(rule (deduce (tonk:migration :migration/reduced (count ?item)))
+; How many views were moved without a part of them, and the same where there are any.
+(concept :migration/went-without :the xyz.tonk.migration/went-without :as natural)
+(rule (deduce (tonk:migration :migration/went-without (count ?item)))
   (?item :migration/without* _))
+(concept :migration/reduced :the xyz.tonk.migration/reduced :as natural)
+(rule (deduce (tonk:migration :migration/reduced ?items))
+  (tonk:migration :migration/went-without ?items)
+  (?items > 0))
 
 (concept :workspace/shell @description "Two-portal workspace shell — content portal plus FAB overlay." :the xyz.tonk.workspace/shell :as {:space text :branch text :replica entity :repo text})
 (rule (deduce (?this :workspace/shell {:space ?space :branch ?branch :replica ?replica :repo ?repo}))
