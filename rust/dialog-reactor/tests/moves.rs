@@ -1297,6 +1297,81 @@ async fn it_leaves_a_space_that_is_here_in_part_as_it_is() -> Result<()> {
     Ok(())
 }
 
+/// A device that holds what it read of a space of the earlier release, and no
+/// more, fetches the rest while its server is in reach. So the space can be
+/// shown where it is opened first once that is gone. Until then nothing is
+/// moved, and the reactor holds nothing open.
+#[tokio::test]
+async fn it_fetches_what_it_shows_once_its_server_is_gone() -> Result<()> {
+    let garden = Garden::open().await?;
+    let server = UcanServer::start(1 << 24).await?;
+    let gate = Gate::before(&server).await?;
+    let main = garden.serve("main", &gate.endpoint).await?;
+    write_many(&garden, &main).await?;
+    main.push().perform(&garden.session).await?;
+    let head = main.revision();
+    let things = "xyz.other.thing/text";
+    let all = garden.facts(&main, things).await?;
+    assert_eq!(all.len(), 20_000);
+    for (path, held) in garden.stored()? {
+        if held.windows(15).any(|held| held == b"said said said ") {
+            fs::remove_file(&path)?;
+        }
+    }
+
+    // As each start of the worker finds it.
+    let start = || async {
+        let garden = Garden::opened(garden.root.clone()).await?;
+        let reactor = garden.reactor().await?;
+        anyhow::Ok((garden, reactor))
+    };
+    gate.is(Gate::CLOSED);
+    let (here, reactor) = start().await?;
+    let opened = reactor.repository("garden").branch("main");
+    let refused = opened.migrate_once(&here.session).await;
+    assert!(
+        matches!(refused, Err(ReactorError::Waits { refused: false, .. })),
+        "{refused:?}"
+    );
+    let aside = opened.read_aside(&here.session).await;
+    assert!(
+        matches!(
+            aside,
+            Err(ReactorError::Upgrade { .. } | ReactorError::Commit(_))
+        ),
+        "{aside:?}"
+    );
+    let unfetched = reactor.repository("moved").branch("main");
+    assert!(unfetched.fetch_unmoved(&here.session).await.is_err());
+
+    gate.is(Gate::OPEN);
+    let (here, reactor) = start().await?;
+    let unmoved = reactor.repository("moved").branch("main");
+    assert!(unmoved.fetch_unmoved(&here.session).await?);
+    assert!(!reactor.repos().read().contains_key("moved"));
+    let still = here.branch("main").await?;
+    assert_eq!(still.revision(), head);
+    assert!(still.needs_migration(&here.session).await?);
+
+    gate.is(Gate::CLOSED);
+    let (here, reactor) = start().await?;
+    let opened = reactor.repository("garden").branch("main");
+    assert!(opened.migrate_once(&here.session).await.is_err());
+    let aside = opened.read_aside(&here.session).await?;
+    let aside = aside.context("it is read from a branch of its own")?;
+    let read = here.branch(&aside).await?;
+    assert_eq!(here.facts(&read, things).await?, all);
+
+    // What is moved is not fetched.
+    gate.is(Gate::OPEN);
+    let (here, reactor) = start().await?;
+    let opened = reactor.repository("garden").branch("main");
+    assert!(opened.migrate_once(&here.session).await?.is_some());
+    let moved = reactor.repository("moved").branch("main");
+    assert!(!moved.fetch_unmoved(&here.session).await?);
+    Ok(())
+}
+
 /// What a person wrote on the earlier release and had not sent waits with the
 /// space while its server is away, and is there once it was moved, for the
 /// others too, beside what another device moved and sent meanwhile.

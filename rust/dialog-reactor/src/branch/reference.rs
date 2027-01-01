@@ -641,6 +641,41 @@ impl<'a> BranchReference<'a> {
         made.map(Some)
     }
 
+    /// Fetch whole what this device holds in part of a branch that has still
+    /// to be moved, so that it can be shown ([`read_aside`](Self::read_aside))
+    /// where it is opened first with no server in reach. Whether there was
+    /// such a branch here.
+    ///
+    /// Nothing is moved and the branch isn't held open: what is open is pulled
+    /// by the background sync, and a pull may move it. One that its person
+    /// paused is left alone, as is one with no server and one that has no head.
+    ///
+    /// # Errors
+    ///
+    /// What kept it from being fetched. What came until then stays.
+    pub async fn fetch_unmoved<Env>(&self, env: &Env) -> Result<bool, ReactorError>
+    where
+        Env: LoadProvider + BranchOpenProvider + MoveProvider,
+    {
+        let repository = self.repository.load(env).await?;
+        let open = repository.branch(self.name).open().perform(env).await;
+        let branch =
+            open.map_err(|error| ReactorError::unopened(self.repository.name(), self.name, error))?;
+        if branch.revision().is_none()
+            || tonk_account::peer::upstream(&branch).is_none()
+            || !moving::is_earlier(&branch, env).await?
+            || moving::is_paused(&branch, &self.reactor().profile().did(), env).await?
+        {
+            return Ok(false);
+        }
+        branch
+            .download(Download::Everything)
+            .perform(env)
+            .await
+            .map_err(moving::failed)?;
+        Ok(true)
+    }
+
     async fn make_aside<Env>(
         &self,
         state: &BranchState,

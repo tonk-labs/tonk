@@ -1857,6 +1857,12 @@ pub struct SyncQueue {
     refused: std::sync::Mutex<HashMap<String, (Option<Revision>, f64)>>,
     /// Repo → how many syncs of it went through.
     synced: std::sync::Mutex<HashMap<String, u64>>,
+    /// Repo → when a space of an earlier release may be looked at again to be
+    /// fetched whole (see [`fetch_unmoved`]): never in this worker's life
+    /// where it was, or where there was nothing to fetch.
+    fetched: std::sync::Mutex<HashMap<String, f64>>,
+    /// Whether [`fetch_unmoved`] is under way.
+    fetching: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The same of the account.
     account_held: std::sync::atomic::AtomicBool,
     /// Whether an earlier release wrote the account, which this trial leaves
@@ -1874,6 +1880,19 @@ impl SyncQueue {
             .lock()
             .map(|mut gates| gates.entry(key).or_default().clone())
             .unwrap_or_default()
+    }
+
+    /// Whether `repo` may be looked at now to be fetched whole.
+    fn may_fetch(&self, repo: &str, now: f64) -> bool {
+        let fetched = self.fetched.lock();
+        fetched.is_ok_and(|fetched| fetched.get(repo).is_none_or(|again| *again <= now))
+    }
+
+    /// Leave `repo` alone until `again`.
+    fn fetch_again(&self, repo: &str, again: f64) {
+        if let Ok(mut fetched) = self.fetched.lock() {
+            fetched.insert(repo.to_owned(), again);
+        }
     }
 
     /// Leave `branch` of `repo` out of the background sync.
@@ -2293,14 +2312,58 @@ pub(super) async fn has_unsent(
 /// spaces without it.
 const ACCOUNT_MOVE_WAIT: web_time::Duration = web_time::Duration::from_secs(10);
 
-/// Says that the account is being moved until it is dropped, so also where the
-/// move ends by a panic: the account would not be synced again otherwise.
-struct AccountMoving(std::sync::Arc<std::sync::atomic::AtomicBool>);
+/// Says that something is under way until it is dropped, so also where that
+/// ends by a panic: it would not be begun again otherwise, nor the account,
+/// whose move is one, be synced.
+struct Under(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
-impl Drop for AccountMoving {
+impl Drop for Under {
     fn drop(&mut self) {
         self.0.store(false, std::sync::atomic::Ordering::Release);
     }
+}
+
+/// How long a space that could not be fetched whole is left alone.
+const FETCH_AGAIN_MS: f64 = 5.0 * 60_000.0;
+
+/// Fetch whole the spaces that an earlier release left here in part, one after
+/// the other, beside the sync, and move none of them.
+///
+/// Such a space is moved, or shown as it is to be read, when it is opened, and
+/// either needs parts of it that this device may not hold. Without this, one
+/// that is opened first with no connection can't be shown, where the release
+/// before showed what it had read of it.
+async fn fetch_unmoved(state: &AppState) {
+    use std::sync::atomic::Ordering;
+
+    let tonk = state.read().await.clone();
+    let fetching = tonk.sync_queue.fetching.clone();
+    if switching_profiles(&tonk) || fetching.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let over = Under(fetching);
+    let state = state.clone();
+    super::query::spawn_detached(async move {
+        let _over = over;
+        let fetches = async {
+            for repo in super::profile_name::real_space_keys(&tonk).await {
+                if !tonk.sync_queue.may_fetch(&repo, now_millis()) {
+                    continue;
+                }
+                let space = tonk.reactor.repository(&repo).branch("main");
+                let fetched = space.fetch_unmoved(&tonk.operator).await;
+                if let Err(error) = &fetched {
+                    log!("'{repo}' was not fetched whole: {error}");
+                }
+                let again = match fetched {
+                    Ok(_) => f64::INFINITY,
+                    Err(_) => now_millis() + FETCH_AGAIN_MS,
+                };
+                tonk.sync_queue.fetch_again(&repo, again);
+            }
+        };
+        let _ = unless_swapped(&state, fetches).await;
+    });
 }
 
 /// Move the account where an earlier release left it, and wait `limit` for
@@ -2322,7 +2385,7 @@ async fn move_account_first(state: &AppState, limit: web_time::Duration) -> bool
         return true;
     }
     let (done, moved) = tokio::sync::oneshot::channel::<()>();
-    let over = AccountMoving(moving.clone());
+    let over = Under(moving.clone());
     let state = state.clone();
     super::query::spawn_detached(async move {
         let _ = unless_swapped(&state, super::account_state::move_waiting_account(&tonk)).await;
@@ -2525,7 +2588,9 @@ pub async fn drain_sync(state: &AppState) {
     };
     if unless_swapped(state, late).await.is_none() {
         log!("drain_sync: what came late gave way to a profile switch");
+        return;
     }
+    fetch_unmoved(state).await;
 }
 
 /// Run `work`, logging every 30 s it is still running, so a sync that
