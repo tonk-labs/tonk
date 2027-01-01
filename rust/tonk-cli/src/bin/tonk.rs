@@ -3579,6 +3579,7 @@ async fn migrate_space(space: Option<&str>) -> ExitCode {
 
 /// `tonk migrate account`: the same of the account signed in to here.
 async fn migrate_account() -> ExitCode {
+    const NO_ACCOUNT: &str = "no account is signed in to here";
     let moved = async {
         let config = site::default_config()?;
         let directory = config.profile_directory.clone();
@@ -3593,13 +3594,20 @@ async fn migrate_account() -> ExitCode {
                 ExitCode::Success
             }
             (tonk_account::AccountStateStatus::Unconfigured, _) => {
-                print_error("no account is signed in to here".to_owned())
+                print_error(NO_ACCOUNT.to_owned())
             }
             (_, warning) => print_error(format!(
                 "the account was not migrated everywhere yet: {}. Run this again",
                 warning.unwrap_or_else(|| "its server did not answer".to_owned())
             )),
         },
+        Err(error)
+            if error
+                .downcast_ref()
+                .is_some_and(tonk_account::peer::is_absent) =>
+        {
+            print_error(NO_ACCOUNT.to_owned())
+        }
         Err(error) => print_failure(error),
     }
 }

@@ -87,6 +87,15 @@ pub enum ReactorError {
         "this space can only be read here for now: it has to be migrated, or its update finished"
     )]
     ReadOnly,
+    /// The branch keeps what a space was before it was migrated, and is not
+    /// migrated itself ([`is_kept`](crate::is_kept)).
+    #[error(
+        "branch '{branch}' keeps this space as it was before it was migrated, and an earlier release opens it"
+    )]
+    Kept {
+        /// The branch.
+        branch: String,
+    },
     /// What an earlier release stored has to move, and its person has not
     /// asked for it ([`crate::trial`]). Nothing was written.
     #[error("{reason}")]

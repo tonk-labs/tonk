@@ -43,6 +43,7 @@ pub async fn space(site: &TonkSite, say: impl Fn(&str)) -> Result<bool> {
         .await?
         .into_iter()
         .map(|row| row.name)
+        .filter(|name| !dialog_reactor::is_kept(name))
     {
         let branch = site.reactor.repository(site::REPO_NAME).branch(&name);
         if !branch.migration_pending(&site.operator).await? {

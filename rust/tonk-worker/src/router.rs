@@ -3021,6 +3021,20 @@ pub mod tests {
         }
     }
 
+    /// Read the frames of a move on: the steps it says, and the first frame
+    /// that is none of its notices.
+    async fn read_moved(body: &mut SseReader) -> (Vec<String>, serde_json::Value) {
+        let mut steps = Vec::new();
+        loop {
+            let frame = read_sse_frame(body).await;
+            if frame["control"].is_null() {
+                return (steps, frame);
+            }
+            assert_eq!(frame["control"], "upgrading", "{frame}");
+            steps.extend(frame["step"].as_str().map(str::to_owned));
+        }
+    }
+
     /// Read one SSE `data: <json>\n\n` event and parse its JSON payload.
     async fn read_sse_frame(reader: &mut SseReader) -> serde_json::Value {
         reader
@@ -3738,7 +3752,7 @@ pub mod tests {
         let answer = app.clone().oneshot(asked).await.unwrap();
         assert_eq!(answer.status(), StatusCode::NO_CONTENT);
 
-        let snapshot = read_sse_frame(&mut body).await;
+        let snapshot = read_moved(&mut body).await.1;
         let rows = snapshot["conclusions"]
             .as_array()
             .expect("a snapshot follows the notice");
@@ -3855,14 +3869,7 @@ pub mod tests {
         }
 
         assert_eq!(choose("convert").await, StatusCode::NO_CONTENT);
-        let mut steps = Vec::new();
-        let snapshot = loop {
-            let frame = read_sse_frame(&mut body).await;
-            match frame["step"].as_str() {
-                Some(step) => steps.push(step.to_owned()),
-                None => break frame,
-            }
-        };
+        let (steps, snapshot) = read_moved(&mut body).await;
         // It has no server, so nothing is fetched and nothing sent.
         assert!(steps.iter().all(|step| step == "converting"), "{steps:?}");
         let rows = snapshot["conclusions"]

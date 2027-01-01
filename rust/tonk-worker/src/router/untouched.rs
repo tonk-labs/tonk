@@ -622,14 +622,16 @@ async fn it_starts_while_the_account_it_has_to_move_is_out_of_reach() {
 
     let reached = started_again(&state).await.expect("the worker starts");
     assert_eq!(stands(&reached, &key).await[2], left[2], "not by the start");
+    // Where the server answers, it says that the account is moved there, and
+    // this device goes along unasked.
+    // Stopped, the service would still answer on the socket it has open.
+    let nowhere = "http://127.0.0.1:9";
+    follow(&reached, &key, &service.address.ucan_endpoint(), nowhere).await;
     let tonk = reached.read().await.clone();
     super::account_state::move_waiting_account(&tonk).await;
     let unasked = stands(&reached, &key).await;
     assert_eq!(unasked[2], left[2], "nor before its person asks");
     ask_for_account(&reached).await;
-    // Stopped, the service would still answer on the socket it has open.
-    let nowhere = "http://127.0.0.1:9";
-    follow(&reached, &key, &service.address.ucan_endpoint(), nowhere).await;
     let started = started_again(&state).await.expect("the worker starts");
     let tonk = started.read().await.clone();
     let left = stands(&started, &key).await;

@@ -17,7 +17,8 @@ use dialog_capability::access::{AuthorizeError, Recourse};
 use dialog_capability::identity::{Fields, READS_UP_TO};
 use dialog_capability::{Did, Subject};
 use dialog_corpus::{Cardinality, Changes, Fact, Relation, Selector, Statement, Update, Value};
-use dialog_effects::authority::Attest;
+use dialog_effects::authority::{Attest, Identify};
+use dialog_effects::prelude::*;
 use dialog_effects::storage::{Directory, Location};
 use dialog_notation::{Analyzer, answer, apply, check_on};
 use dialog_peer::helpers::{test_grant, test_state, test_system};
@@ -25,13 +26,14 @@ use dialog_peer::{OpenCredential, Peer, Session};
 use dialog_reactor::trial::{Asked, Converting, is_unconverted, takes};
 use dialog_reactor::{
     BranchOpenProvider, Libraries, LoadProvider, MoveProvider, Reactor, ReactorError, Report,
-    RepositoryState, SettleProvider, Waiting, installs,
+    RepositoryState, SettleProvider, Waiting, installs, is_kept,
 };
 use dialog_remote_ucan::UcanAddress;
 use dialog_remote_ucan::helpers::UcanServer;
 use dialog_repository::helpers::{Counting, Failing, Order, arrive};
 use dialog_repository::{
-    Branch, ConnectedBranch, Download, PushError, Repository, RepositoryExt as _, SiteAddress,
+    Branch, ConnectedBranch, Download, PushError, Repository, RepositoryExt as _,
+    RepositoryMemoryExt as _, SiteAddress, Upstream, registry,
 };
 use dialog_storage::provider::storage::{CredentialStore, NativeSpace, Storage};
 use dialog_varsig::Principal as _;
@@ -1308,14 +1310,21 @@ async fn it_fetches_what_it_shows_once_its_server_is_gone() -> Result<()> {
     let gate = Gate::before(&server).await?;
     let main = garden.serve("main", &gate.endpoint).await?;
     write_many(&garden, &main).await?;
-    main.push().perform(&garden.session).await?;
     let head = main.revision();
     let things = "xyz.other.thing/text";
     let all = garden.facts(&main, things).await?;
     assert_eq!(all.len(), 20_000);
+    // The server holds them. They are put there by hand, as this release sends
+    // nothing that the earlier one wrote.
+    let archive = Subject::from(garden.peer.did()).writer().archive();
+    let index = archive.catalog("index");
+    // The root of the tree stays here, as any read of the branch brings it.
+    let root = *head.as_ref().context("a head")?.tree.hash();
     for (path, held) in garden.stored()? {
-        if held.windows(15).any(|held| held == b"said said said ") {
+        let is_root = blake3::hash(&held).as_bytes() == &root;
+        if !is_root && held.windows(15).any(|held| held == b"said said said ") {
             fs::remove_file(&path)?;
+            index.clone().put(held).perform(&server.store).await?;
         }
     }
 
@@ -1369,6 +1378,134 @@ async fn it_fetches_what_it_shows_once_its_server_is_gone() -> Result<()> {
     assert!(opened.migrate_once(&here.session).await?.is_some());
     let moved = reactor.repository("moved").branch("main");
     assert!(!moved.fetch_unmoved(&here.session).await?);
+    Ok(())
+}
+
+/// The branches of `garden` that keep what it was, with the facts of `the` in
+/// each.
+async fn kept(garden: &Garden, the: &str) -> Result<BTreeMap<String, BTreeSet<(String, String)>>> {
+    let env = &garden.session;
+    let registry = Subject::from(garden.space().await?.did()).registry();
+    let registry = registry.open().perform(env).await?;
+    let operator = Identify.perform(env).await?;
+    let mut kept = BTreeMap::new();
+    for branch in registry::list(&registry, &operator, env).await? {
+        if is_kept(&branch.name.0) {
+            let before = garden.branch(&branch.name.0).await?;
+            assert!(before.needs_migration(env).await?, "it is as it was");
+            kept.insert(branch.name.0, garden.facts(&before, the).await?);
+        }
+    }
+    Ok(kept)
+}
+
+/// A move leaves the branch as it was under a name of its own, which nothing
+/// moves or writes to after.
+#[tokio::test]
+async fn it_keeps_a_branch_of_what_it_was_before_the_move() -> Result<()> {
+    let names = "xyz.pets.pet/name";
+    let garden = Garden::open().await?;
+    let main = garden.branch("main").await?;
+    let head = main.revision();
+    let pets = garden.facts(&main, names).await?;
+    assert!(kept(&garden, names).await?.is_empty());
+
+    let reactor = garden.reactor().await?;
+    let opened = |name: &'static str| reactor.repository("garden").branch(name);
+    assert!(
+        opened("main")
+            .migrate_once(&garden.session)
+            .await?
+            .is_some()
+    );
+    let before = kept(&garden, names).await?;
+    assert_eq!(before.values().collect::<Vec<_>>(), [&pets]);
+    let name: &'static str = before.into_keys().next().context("one")?.leak();
+    assert!(name.starts_with("main-before-0.6-"), "{name}");
+    assert_eq!(garden.branch(name).await?.revision(), head);
+
+    let moved = opened(name).migrate_once(&garden.session).await;
+    assert!(matches!(moved, Err(ReactorError::Kept { .. })), "{moved:?}");
+    let before = garden.branch(name).await?;
+    let moved = dialog_reactor::migrate(&before, &Converting(Bundled), &garden.session).await;
+    assert!(matches!(moved, Err(ReactorError::Kept { .. })), "{moved:?}");
+    let written = opened(name).may_write();
+    assert!(matches!(written, Err(ReactorError::Kept { .. })));
+    assert_eq!(garden.branch(name).await?.revision(), head);
+
+    // Nor is one made of a space that has been moved.
+    let again = garden.reactor().await?;
+    let again = again.repository("garden").branch("main");
+    again.migrate_once(&garden.session).await?;
+    assert_eq!(kept(&garden, names).await?.len(), 1);
+    Ok(())
+}
+
+/// Two devices of the earlier release that each wrote what the other lacks:
+/// the server keeps its own head, and each device the one it had.
+#[tokio::test]
+async fn it_keeps_what_each_device_had_before_the_move() -> Result<()> {
+    let names = "xyz.pets.pet/name";
+    let one = Garden::open().await?;
+    let sent = one.branch(BEFORE).await?.revision().context("a head")?;
+    let two = one.copy().await?;
+    let own = two.branch("main").await?;
+    write_earlier(&two, &own, "OnlyHere").await?;
+
+    // The server as the earlier release left it. It is put there by hand, as
+    // this one sends nothing that the earlier one wrote.
+    let server = UcanServer::start(1 << 24).await?;
+    let index = Subject::from(one.peer.did()).writer().archive();
+    let index = index.catalog("index");
+    for (_, held) in one.stored()? {
+        index.clone().put(held).perform(&server.store).await?;
+    }
+    for garden in [&one, &two] {
+        garden.serve("main", &server.endpoint).await?;
+    }
+    let there = one.served_at(one.peer.did(), &server.endpoint).await?;
+    let connection = there.repository().connection(&one.session);
+    let put = there.upstream().publish(sent.clone());
+    put.perform(&connection).await?;
+
+    let mut had = Vec::new();
+    for garden in [&one, &two] {
+        let main = garden.branch("main").await?;
+        let (head, pets) = (main.revision(), garden.facts(&main, names).await?);
+        let reactor = garden.reactor().await?;
+        let opened = reactor.repository("garden").branch("main");
+        opened.migrate_once(&garden.session).await?;
+        let before = kept(garden, names).await?;
+        assert!(before.values().any(|kept| *kept == pets), "{before:?}");
+        let mut is_there = false;
+        for name in before.keys() {
+            is_there |= garden.branch(name).await?.revision() == head;
+        }
+        assert!(is_there, "its head is kept as it was");
+        had.extend(pets);
+    }
+    let main = two.branch("main").await?;
+    let now = two.facts(&main, names).await?;
+    assert!(had.iter().all(|pet| now.contains(pet)), "{now:?}");
+
+    // Under the same name for whoever asks, and as it was.
+    let replica = there.repository();
+    assert_eq!(server.store.cells(), 2, "main, and what it was");
+    let name = kept(&one, names).await?;
+    let mut followed = Vec::new();
+    for name in name.keys() {
+        let branch = one.branch(name).await?;
+        if let Some(Upstream::Remote { branch, .. }) = branch.pulls().iter().next() {
+            followed.push(branch.clone());
+        }
+    }
+    let [followed] = &followed[..] else {
+        panic!("one follows the server: {followed:?}");
+    };
+    let followed = replica.branch(followed.as_str()).open();
+    let followed = followed.perform(&one.session).await?;
+    let head = followed.fetch().perform(&one.session).await?;
+    assert_eq!(head, Some(sent));
     Ok(())
 }
 
@@ -2652,7 +2789,8 @@ async fn it_asks_main_of_the_branch_beside_it() -> Result<()> {
     main.migrate_once(env).await?.context("a move")?;
     let asks = garden.reactor().await?.with_libraries(Arc::new(Bundled));
     let beside = || asks.repository("garden").branch("meta");
-    beside().migrate_once(env).await?.context("a move")?;
+    // Here it went along with `main`: what that was is recorded in it.
+    beside().migrate_once(env).await?;
     let save = beside().transaction();
     let save = save.assert(text("xyz.pets.pet/name", "pet:after", "Rex")?);
     save.commit().perform(env).await?;

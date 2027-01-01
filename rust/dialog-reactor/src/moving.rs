@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use dialog_common::time::{Duration, sleep};
 use dialog_common::{ConditionalSend, ConditionalSync};
 use dialog_corpus::{DialogCorpusError, Entity, Fact, Instruction, Relation, Selector, Value};
+use dialog_effects::Rejection;
 use dialog_notation::Analyzer;
 use dialog_repository::{
     Branch, CommitError, Download, FetchError, FetchRemoteBranchError, PublishError, PullError,
@@ -29,6 +30,8 @@ use tonk_migration::{
 use crate::env::{CommitProvider, PullProvider, PushProvider, SelectProvider};
 use crate::error::ReactorError;
 use crate::installs::{self, Installed};
+
+pub(crate) mod before;
 
 /// Where the text of the libraries tonk ships is read from.
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -316,11 +319,13 @@ async fn run<Env: MoveProvider>(
     send: Option<&(dyn Fn() + Sync)>,
     env: &Env,
 ) -> Result<Option<Report>, ReactorError> {
+    before::may_leave(branch.name())?;
     for attempt in 1.. {
         if !is_due(branch, env).await? {
             return Ok(None);
         }
         may_move(branch, libraries, env).await?;
+        before::keep(branch, send.is_some(), libraries, env).await?;
         let install = Prepared::for_branch(branch, libraries, env).await?;
         let analyzer = Analyzer::new().map_err(failed)?;
         let analyzer = analyzer.with_policies(tonk_document::policies());
@@ -642,6 +647,7 @@ pub(crate) async fn ask_upstream<Env: MoveProvider>(
 pub(crate) async fn catch_up<Env: MoveProvider>(
     branch: &Branch,
     download: Download,
+    libraries: &dyn Libraries,
     env: &Env,
 ) -> Result<bool, ReactorError> {
     if tonk_account::peer::upstream(branch).is_none() {
@@ -652,6 +658,7 @@ pub(crate) async fn catch_up<Env: MoveProvider>(
         if ask_upstream(branch, env).await? {
             pull = pull.assuming_upstream();
         }
+        before::keep(branch, false, libraries, env).await?;
         pull.prepare(env).await?.commit(env).await?;
         Ok(())
     };
@@ -691,6 +698,20 @@ pub(crate) fn waits(branch: &Branch, error: ReactorError) -> ReactorError {
     }
 }
 
+/// What a move of `branch` that failed with `error` is answered with: it waits
+/// for its server where that could not be asked for something only it has.
+/// Any other failure stays what it is.
+pub(crate) fn unreached(branch: &Branch, error: ReactorError) -> ReactorError {
+    let unavailable = matches!(
+        crate::refusal::rejection_reason(&error),
+        Some(Rejection::Unavailable { .. })
+    );
+    if unavailable && tonk_account::peer::upstream(branch).is_some() {
+        return waits(branch, error);
+    }
+    error
+}
+
 /// Whether this device's person paused `branch`. The preference is a fact of
 /// theirs on it, which an earlier release wrote as this one does.
 pub(crate) async fn is_paused<Env: MoveProvider>(
@@ -707,9 +728,14 @@ pub(crate) async fn is_paused<Env: MoveProvider>(
         )
         .of(replica.this().clone());
     let enabled = branch.claims().select(enabled).to_owned();
-    let mut enabled = Box::pin(enabled.perform(env).await.map_err(failed)?);
+    let mut enabled = Box::pin(
+        enabled
+            .perform(env)
+            .await
+            .map_err(|error| CommitError::Fact(error.into()))?,
+    );
     while let Some(fact) = enabled.next().await {
-        if fact.map_err(failed)?.is == Value::Boolean(false) {
+        if fact.map_err(CommitError::Fact)?.is == Value::Boolean(false) {
             return Ok(true);
         }
     }

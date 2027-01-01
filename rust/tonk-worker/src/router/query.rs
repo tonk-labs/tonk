@@ -1020,7 +1020,10 @@ fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
         | ReactorError::UnreadableHead { .. }
         | ReactorError::Push(_)
         | ReactorError::Upgrade { .. } => TonkWorkerError::Internal(err.to_string()),
-        ReactorError::Held { .. } | ReactorError::Paused | ReactorError::ReadOnly => held(&err),
+        ReactorError::Held { .. }
+        | ReactorError::Paused
+        | ReactorError::ReadOnly
+        | ReactorError::Kept { .. } => held(&err),
         ReactorError::Waits { .. } => waits_for_connection(),
         ReactorError::Sending => finishes_update(),
     }
@@ -1055,7 +1058,7 @@ pub(super) fn held(error: &ReactorError) -> TonkWorkerError {
         code: Some(
             match error {
                 ReactorError::Paused => "WAITS_TO_SEND",
-                ReactorError::ReadOnly => "READ_ONLY",
+                ReactorError::ReadOnly | ReactorError::Kept { .. } => "READ_ONLY",
                 _ => "EARLIER_RELEASE",
             }
             .to_string(),
@@ -1166,6 +1169,7 @@ mod tests {
                 | ReactorError::Sending
                 | ReactorError::Paused
                 | ReactorError::ReadOnly
+                | ReactorError::Kept { .. }
                 | ReactorError::Held { .. }
                 | ReactorError::Upgrade { .. } => false,
             }

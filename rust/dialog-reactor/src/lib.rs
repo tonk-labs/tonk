@@ -61,6 +61,7 @@ pub use env::{
     SelectProvider, SettleProvider,
 };
 pub use error::ReactorError;
+pub use moving::before::is_kept;
 pub use moving::{Libraries, MoveProvider};
 pub use tonk_migration::Report;
 // `PendingSubscription` is declared in this module; re-exported here for

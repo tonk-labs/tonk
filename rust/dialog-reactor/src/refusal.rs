@@ -86,7 +86,7 @@ macro_rules! chain_reason {
             use dialog_effects::archive::ArchiveError;
             use dialog_effects::blob::BlobError;
             use dialog_effects::memory::MemoryError;
-            use dialog_repository::ResolveError;
+            use dialog_repository::{CommitError, ResolveError};
             let mut current: Option<&'a (dyn std::error::Error + 'static)> = Some(error);
             while let Some(node) = current {
                 if let Some(reason) = node.downcast_ref::<$reason>() {
@@ -109,6 +109,11 @@ macro_rules! chain_reason {
                 }
                 if let Some(DialogCorpusError::$variant(reason)) =
                     node.downcast_ref::<DialogCorpusError>()
+                {
+                    return Some(reason);
+                }
+                if let Some(CommitError::Fact(DialogCorpusError::$variant(reason))) =
+                    node.downcast_ref::<CommitError>()
                 {
                     return Some(reason);
                 }

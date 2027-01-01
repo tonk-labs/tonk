@@ -651,9 +651,10 @@ pub(super) fn reactor_to_error(err: ReactorError) -> TonkWorkerError {
         | ReactorError::Upgrade { .. } => TonkWorkerError::Internal(err.to_string()),
         ReactorError::Waits { .. } => super::query::waits_for_connection(),
         ReactorError::Sending => super::query::finishes_update(),
-        ReactorError::Held { .. } | ReactorError::Paused | ReactorError::ReadOnly => {
-            super::query::held(&err)
-        }
+        ReactorError::Held { .. }
+        | ReactorError::Paused
+        | ReactorError::ReadOnly
+        | ReactorError::Kept { .. } => super::query::held(&err),
     }
 }
 

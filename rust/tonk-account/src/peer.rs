@@ -120,6 +120,15 @@ fn unopened(reason: String) -> PeerError {
     PeerError::Open(storage_fx::StorageError::Storage(reason))
 }
 
+/// Whether a profile was not opened as there is none: it holds no key yet, and
+/// was not to be given one.
+pub fn is_absent(error: &PeerError) -> bool {
+    matches!(
+        error,
+        PeerError::Open(storage_fx::StorageError::NotFound(_))
+    )
+}
+
 /// Open the key of the profile at `location` from `credentials`: load it,
 /// or, with `create`, generate and keep one when there is none.
 ///
@@ -157,7 +166,8 @@ where
     }
 
     if !create {
-        return Err(unopened(format!("no profile key named {}", location.name)));
+        let none = format!("no profile key named {}", location.name);
+        return Err(PeerError::Open(storage_fx::StorageError::NotFound(none)));
     }
     OpenCredential::open(location.name.clone())
         .at(location.directory.clone())

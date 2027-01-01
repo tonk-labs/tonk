@@ -63,13 +63,14 @@ where
         let moved = moving::relocate(branch, libraries, env).await;
         return Ok(moving::late(branch, moved));
     }
+    moving::before::may_leave(branch.name())?;
     moving::may_move(branch, libraries, env).await?;
     // See `migrate_once` for one that was brought back in an earlier layout.
     if !moving::is_earlier(branch, env).await? {
         return moving::relocate(branch, libraries, env).await;
     }
     for round in 1.. {
-        if !moving::catch_up(branch, Download::Operational, env).await? {
+        if !moving::catch_up(branch, Download::Operational, libraries, env).await? {
             return moving::relocate(branch, libraries, env).await;
         }
         match moving::relocate_and_send(branch, libraries, &|| (), env).await {
@@ -212,6 +213,7 @@ impl<'a> BranchReference<'a> {
     where
         Env: LoadProvider + BranchOpenProvider + MoveProvider + SettleProvider,
     {
+        moving::before::may_leave(self.name)?;
         let session = self.acquire(env).await?;
         let state = &session.state;
         // Said to everyone who asks, not only to the first.
@@ -257,6 +259,8 @@ impl<'a> BranchReference<'a> {
             Err(error) => Err(error),
         };
         state.set_migrating(false);
+        // What tells how it is to be moved may be on its server only.
+        let outcome = outcome.map_err(|error| moving::unreached(&state.branch, error));
         match outcome {
             Ok(report) => {
                 state.reopen_migration();
@@ -526,6 +530,7 @@ impl<'a> BranchReference<'a> {
                     if moving::ask_upstream(branch, env).await? {
                         pull = pull.assuming_upstream();
                     }
+                    moving::before::keep(branch, false, libraries, env).await?;
                     pull.perform(env).await
                 };
                 match pulled.await {
@@ -582,8 +587,9 @@ impl<'a> BranchReference<'a> {
     ///
     /// # Errors
     ///
-    /// [`ReactorError::ReadOnly`].
+    /// [`ReactorError::ReadOnly`], and [`ReactorError::Kept`].
     pub fn may_write(&self) -> Result<(), ReactorError> {
+        moving::before::may_leave(self.name)?;
         match moving::is_aside(self.name) {
             true => Err(ReactorError::ReadOnly),
             false => Ok(()),
