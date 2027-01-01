@@ -566,7 +566,7 @@ async function installWorkerRuntime() {
 
     const names = await caches.keys();
     const reusable = names.filter(name => {
-        const build = parseFinalWorkerGeneration(name);
+        const build = parseFinalWorkerGeneration(name) ?? parseRuntimeGeneration(name);
         return build != null && build !== BUILD_ID;
     });
     const bytes = await fetchVerifiedWorkerWasm(reusable);
@@ -1059,13 +1059,36 @@ async function activateWorker() {
     return tonkServiceWorkerResolves;
 }
 
+/// Whether this install should pin only the worker runtime and defer the
+/// offline graph. True on a first install, and also when replacing an
+/// incumbent that itself only pinned a bootstrap runtime (its offline
+/// generation never finished, so it has no offline-safe shell to preserve).
+async function shouldBootstrapInstall() {
+    if (self.registration.active == null) return true;
+    try {
+        if (await readGenerationMarker()) return false;
+    } catch {
+        return false;
+    }
+    const names = await caches.keys();
+    let hasOtherRuntime = false;
+    for (const name of names) {
+        const shellBuild = parseFinalShellGeneration(name);
+        if (shellBuild != null && shellBuild !== BUILD_ID) return false;
+        const runtimeBuild = parseRuntimeGeneration(name);
+        if (runtimeBuild != null && runtimeBuild !== BUILD_ID) hasOtherRuntime = true;
+    }
+    return hasOtherRuntime;
+}
+
 self.oninstall = event => {
     event.waitUntil((async () => {
         // A first page must not wait for the whole offline graph. Pin only the
         // worker's glue-bound Wasm, then assemble the graph under later
-        // fetch/message lifetimes. An update still fills behind its live
-        // incumbent before takeover, preserving offline-safe replacement.
-        if (self.registration.active == null) {
+        // fetch/message lifetimes. An update still fills behind an incumbent
+        // that already has a shell generation, preserving offline-safe
+        // replacement.
+        if (await shouldBootstrapInstall()) {
             await installWorkerRuntime();
         } else {
             await installGeneration();
@@ -1429,12 +1452,26 @@ function evictionRecoveryResponse() {
   const retry = document.getElementById("retry");
   let settled = false;
   let timer = null;
+  let channel = null;
   let updateFound = false;
   let attempt = 0;
 
+  const armTimer = currentAttempt => {
+    if (currentAttempt !== attempt || settled) return;
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => failed(currentAttempt), 30000);
+  };
+  const onProgress = message => {
+    if (message?.type === "tonk-install-progress") armTimer(attempt);
+  };
+  const onWorkerMessage = event => onProgress(event.data);
   const stop = () => {
     if (timer !== null) clearTimeout(timer);
+    timer = null;
     serviceWorkers.removeEventListener("controllerchange", adopted);
+    serviceWorkers.removeEventListener?.("message", onWorkerMessage);
+    try { channel?.close(); } catch {}
+    channel = null;
   };
   const failed = currentAttempt => {
     if (currentAttempt !== attempt || settled) return;
@@ -1453,7 +1490,9 @@ function evictionRecoveryResponse() {
   const observe = (candidate, currentAttempt) => {
     if (!candidate) return;
     const changed = () => {
+      if (currentAttempt !== attempt || settled) return;
       if (candidate.state === "redundant") failed(currentAttempt);
+      else armTimer(currentAttempt);
     };
     changed();
     candidate.addEventListener?.("statechange", changed);
@@ -1465,7 +1504,14 @@ function evictionRecoveryResponse() {
     retry.hidden = true;
     status.textContent = "A required file is no longer available locally. Tonk is checking for the current version without changing your local data.";
     serviceWorkers.addEventListener("controllerchange", adopted, { once: true });
-    timer = setTimeout(() => failed(currentAttempt), 30000);
+    serviceWorkers.addEventListener?.("message", onWorkerMessage);
+    try {
+      if (typeof BroadcastChannel === "function") {
+        channel = new BroadcastChannel("${INSTALL_PROGRESS_CHANNEL}");
+        channel.addEventListener("message", event => onProgress(event.data));
+      }
+    } catch {}
+    armTimer(currentAttempt);
     try {
       const before = serviceWorkers.controller;
       const registration = await serviceWorkers.getRegistration();

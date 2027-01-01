@@ -904,6 +904,84 @@ describe("immutable generation install", () => {
     );
   });
 
+  test("a successor replacing an unadopted first-install incumbent pins only its worker runtime", async () => {
+    const buildId = "2222222222222222";
+    const priorBuild = "1111111111111111";
+    const wasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 9, 8, 7]);
+    const wasmHash = (await sha256Hex(wasm)).slice(0, 16);
+    const fetches = [];
+    const { self, caches } = withGlobals({
+      registration: { active: {}, waiting: null, installing: {}, addEventListener() {} },
+      fetchImpl: async (input) => {
+        const path = new URL(typeof input === "string" ? input : input.url).pathname;
+        fetches.push(path);
+        throw new Error(`unexpected network fetch during bootstrap replacement: ${path}`);
+      },
+    });
+    const priorRuntime = await caches.open(`TONK_RUNTIME_${priorBuild}`);
+    await priorRuntime.put("https://tonk.test/worker_bg.wasm", new Response(wasm, { status: 200 }));
+    let activationRequests = 0;
+    self.skipWaiting = async () => { activationRequests += 1; };
+    const mod = await loadWith({
+      buildId,
+      wasmHash,
+      exports: ["RUNTIME_CACHE", "SHELL_CACHE", "WORKER_WASM_URL"],
+    });
+
+    let install;
+    self.oninstall({ waitUntil: (promise) => { install = promise; } });
+    await install;
+
+    assert.equal(activationRequests, 1);
+    assert.deepEqual(fetches, []);
+    const runtime = await caches.open(mod.RUNTIME_CACHE);
+    assert.deepEqual(
+      new Uint8Array(await (await runtime.match(mod.WORKER_WASM_URL)).arrayBuffer()),
+      wasm,
+    );
+    assert.equal((await caches.keys()).includes(mod.SHELL_CACHE), false);
+  });
+
+  test("a successor replacing an incumbent with a shell cache still installs the full offline graph", async () => {
+    const buildId = "2222222222222222";
+    const priorBuild = "1111111111111111";
+    const wasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 4, 5, 6]);
+    const wasmHash = (await sha256Hex(wasm)).slice(0, 16);
+    const shellBody = "successor shell";
+    const manifestText = JSON.stringify({
+      version: 1,
+      build: buildId,
+      assets: { "/": await sha256Hex(utf8(shellBody)) },
+    });
+    const manifestHash = await sha256Hex(utf8(manifestText));
+    const { self, caches } = withGlobals({
+      registration: { active: {}, waiting: null, installing: {}, addEventListener() {} },
+      fetchImpl: async (input) => {
+        const path = new URL(typeof input === "string" ? input : input.url).pathname;
+        if (path === "/worker_bg.wasm") return new Response(wasm, { status: 200 });
+        if (path === "/asset-manifest.json") return new Response(manifestText, { status: 200 });
+        if (path === "/") return new Response(shellBody, { status: 200 });
+        return new Response("", { status: 404 });
+      },
+    });
+    await caches.open(`TONK_RUNTIME_${priorBuild}`);
+    await caches.open(`TONK_SHELL_${priorBuild}`);
+    const mod = await loadWith({
+      buildId,
+      wasmHash,
+      assetManifestHash: manifestHash,
+      assetPaths: ["/"],
+      exports: ["SHELL_CACHE", "GENERATION_CACHE"],
+    });
+
+    let install;
+    self.oninstall({ waitUntil: (promise) => { install = promise; } });
+    await install;
+
+    assert.equal(await (await caches.match("/", { cacheName: mod.SHELL_CACHE })).text(), shellBody);
+    assert.ok((await caches.keys()).includes(mod.GENERATION_CACHE));
+  });
+
   test("a first install refuses an incompatible worker runtime", async () => {
     const { self, caches } = withGlobals({
       registration: { active: null, waiting: null, installing: {}, addEventListener() {} },
