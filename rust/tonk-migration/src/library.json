@@ -2599,6 +2599,7 @@
   "branch/edition": "dialog.branch/edition",
   "branch/name": "dialog.branch/name",
   "branch/replica": "dialog.branch/replica",
+  "branch/retired": "tonk.dialog.branch/retired",
   "branch/revision": "dialog.branch/revision",
   "branch/tree": "dialog.branch/tree",
   "branch/upstream": "tonk.dialog.branch/upstream",
