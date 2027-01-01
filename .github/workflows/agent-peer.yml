@@ -22,6 +22,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  nightlies:
+    uses: ./.github/workflows/nightlies.yml
+
   build-peer:
     name: 'Build ${{ matrix.artifact-name }}'
     if: github.event_name != 'pull_request_target'
@@ -120,8 +123,8 @@ jobs:
   # launcher verifies it against this release's checksums.txt.
   dev-release:
     name: 'Publish rolling dev build'
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: ['build-peer', 'plugin', 'guest-runtime']
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.nightlies.outputs.publish == 'true'
+    needs: ['nightlies', 'build-peer', 'plugin', 'guest-runtime']
     runs-on: ubuntu-latest
     permissions:
       contents: write
