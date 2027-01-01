@@ -52,7 +52,8 @@ mod transaction;
 pub mod trial;
 
 pub use branch::{
-    BranchReference, BranchSession, BranchState, DeliveryHold, ProfileUpgrade, Waiting, migrate,
+    BranchReference, BranchSession, BranchState, DeliveryHold, ProfileUpgrade, Step, Waiting,
+    migrate,
 };
 pub use command::control;
 pub use env::{

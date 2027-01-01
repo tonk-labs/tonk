@@ -43,18 +43,20 @@ impl Libraries for Shipped {
         Libraries::text(&tonk_library::Bundled, source).await
     }
 
-    fn converts(&self, _: &trial::Asked) -> bool {
-        refusal().is_none()
+    fn converts(&self, asked: &trial::Asked) -> bool {
+        trial::moves_unasked(asked) || refusal().is_none()
     }
 
     fn asking(&self) -> &str {
-        "Set TONK_CONVERT_SPACES=1 to convert it, on a copy first"
+        "Ask the person it belongs to before you migrate it: `tonk migrate space` does that for a \
+         space, `tonk migrate account` for an account. A script sets TONK_CONVERT_SPACES=1"
     }
 }
 
-/// [`admit`] of the profile at `location`.
+/// [`admit`] of the profile at `location`. A release opens it: what is on this
+/// device alone is moved with that, and an account is asked about after.
 pub async fn admit_profile(location: &Location) -> Result<()> {
-    if refusal().is_none() {
+    if trial::build() == trial::Build::Release || refusal().is_none() {
         return Ok(());
     }
     admit(&home_of(location).await?).await
@@ -76,9 +78,10 @@ async fn home_of(location: &Location) -> Result<Location> {
 
 /// Refuse to open what is stored at `location` where an earlier release wrote
 /// it, and move nothing of it: opening it is already a write, as its keys
-/// leave it then.
+/// leave it then. A release opens one to read it, and what would write to it is
+/// refused where its branch is opened ([`Shipped`]).
 pub async fn admit(location: &Location) -> Result<()> {
-    match refusal() {
+    match refusal().filter(|_| trial::build() == trial::Build::Trial) {
         Some(refusal) if is_earlier(location).await? => Err(anyhow::Error::msg(refusal)),
         _ => Ok(()),
     }

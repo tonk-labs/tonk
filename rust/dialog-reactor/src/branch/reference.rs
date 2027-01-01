@@ -12,7 +12,7 @@ use dialog_query::ConceptQuery;
 use dialog_capability::Principal as _;
 use dialog_common::ConditionalSend;
 use dialog_corpus::Exporter;
-use dialog_repository::{Download, Importer, Revision};
+use dialog_repository::{Branch, Download, Importer, Revision};
 
 use crate::env::{BranchOpenProvider, LoadProvider, SettleProvider};
 use crate::error::ReactorError;
@@ -25,7 +25,8 @@ use crate::push::Push;
 use crate::query::QueryEffect;
 use crate::subscribe::Subscribe;
 use crate::transaction::TransactionBuilder;
-use crate::{BranchSession, BranchState, Report, RepositoryReference, Waiting};
+use crate::trial::{self, Build, Converting};
+use crate::{BranchSession, BranchState, Report, RepositoryReference, Step, Waiting};
 
 /// Names a branch within a repository. Acquire the underlying
 /// handle with [`Self::acquire`] or chain to a leaf effect.
@@ -71,7 +72,7 @@ where
         if !moving::catch_up(branch, Download::Operational, env).await? {
             return moving::relocate(branch, libraries, env).await;
         }
-        match moving::relocate_and_send(branch, libraries, env).await {
+        match moving::relocate_and_send(branch, libraries, &|| (), env).await {
             Err(error) if round < moving::ROUNDS && moving::is_overtaken(&error) => {}
             moved => return moved.map_err(|error| moving::unsent(branch, error)),
         }
@@ -103,7 +104,13 @@ where
             if tonk_account::peer::upstream(branch).is_some() {
                 return Ok(());
             }
-            let moved = moving::relocate(branch, self.0, peer).await;
+            // It is on this device alone.
+            let unasked = Converting(self.0);
+            let libraries: &dyn Libraries = match trial::build() {
+                Build::Release => &unasked,
+                Build::Trial => self.0,
+            };
+            let moved = moving::relocate(branch, libraries, peer).await;
             moved
                 .map(|_| ())
                 .map_err(|error| dialog_peer::PeerError::Upgrade(error.to_string()))
@@ -209,7 +216,7 @@ impl<'a> BranchReference<'a> {
         let state = &session.state;
         // Said to everyone who asks, not only to the first.
         if state.migration_claimed() && state.waiting() == Some(Waiting::Person) {
-            moving::may_move(&state.branch, self.reactor().libraries(), env).await?;
+            self.may_move(&state.branch, env).await?;
             state.retry_migration();
         }
         // Without the lock first: a branch with nothing to move is the common
@@ -223,7 +230,7 @@ impl<'a> BranchReference<'a> {
             // person answered what the move waits for.
             let answered = match state.waiting() {
                 Some(Waiting::Person) => {
-                    moving::may_move(&state.branch, self.reactor().libraries(), env).await?;
+                    self.may_move(&state.branch, env).await?;
                     true
                 }
                 Some(Waiting::Paused) => state.sends_paused(),
@@ -398,7 +405,8 @@ impl<'a> BranchReference<'a> {
                     return Err(ReactorError::Paused);
                 }
                 // Nor here, where a save would wait for the server.
-                match moving::relocate_and_send(&state.branch, libraries, env).await {
+                let sent = moving::relocate_and_send(&state.branch, libraries, &|| (), env);
+                match sent.await {
                     Err(error) if moving::serves_nothing_yet(&error) => {}
                     sent => return sent,
                 }
@@ -454,7 +462,7 @@ impl<'a> BranchReference<'a> {
         if !branch.needs_migration(env).await? {
             return Ok(());
         }
-        moving::may_move(branch, self.reactor().libraries(), env).await?;
+        self.may_move(branch, env).await?;
         if moving::is_earlier(branch, env).await? {
             return Ok(());
         }
@@ -493,7 +501,17 @@ impl<'a> BranchReference<'a> {
     {
         let branch = &state.branch;
         let libraries = self.reactor().libraries();
-        moving::may_move(branch, libraries, env).await?;
+        let joining = Converting(libraries);
+        let libraries: &dyn Libraries = match self.may_move(branch, env).await {
+            Ok(()) => &joining,
+            // Another device moved it for everyone, this person included.
+            Err(ReactorError::Held { .. })
+                if libraries.goes_along() && moving::is_moved_there(branch, env).await =>
+            {
+                &joining
+            }
+            Err(error) => return Err(error),
+        };
         let shared = tonk_account::peer::upstream(branch).is_some();
         let asks = shared && libraries.asks_before_sending() && !state.sends_paused();
         if asks && moving::is_paused(branch, &self.reactor().profile().did(), env).await? {
@@ -502,6 +520,7 @@ impl<'a> BranchReference<'a> {
         for round in 1.. {
             let mut served = shared;
             if shared {
+                state.come_to(Step::Fetching);
                 let pulled = async {
                     let mut pull = self.pull(Download::QueriedRanges).of_the_move();
                     if moving::ask_upstream(branch, env).await? {
@@ -524,15 +543,37 @@ impl<'a> BranchReference<'a> {
                 }
             }
             let _transacting = state.transactor().lock().await;
+            state.come_to(Step::Converting);
             if !served {
                 return moving::relocate(branch, libraries, env).await;
             }
-            match moving::relocate_and_send(branch, libraries, env).await {
+            // The state itself is of one thread in the browser.
+            let steps = state.step();
+            let sending = || {
+                steps.send_replace(Some(Step::Sending));
+            };
+            match moving::relocate_and_send(branch, libraries, &sending, env).await {
                 Err(error) if round < moving::ROUNDS && moving::is_overtaken(&error) => {}
                 moved => return moved.map_err(|error| moving::unsent(branch, error)),
             }
         }
         unreachable!("the last round returns")
+    }
+
+    /// Refuse to move `branch`, which is this one, where that is for its person
+    /// to ask ([`crate::trial`]). Once released, tonk moves a profile that is
+    /// signed in to no account unasked: it is on this device alone, and tonk
+    /// does not start without it.
+    async fn may_move<Env>(&self, branch: &Branch, env: &Env) -> Result<(), ReactorError>
+    where
+        Env: MoveProvider,
+    {
+        let is_here_alone =
+            self.repository.is_profile() && tonk_account::peer::upstream(branch).is_none();
+        if is_here_alone && trial::build() == Build::Release {
+            return Ok(());
+        }
+        moving::may_move(branch, self.reactor().libraries(), env).await
     }
 
     /// Refuse a write to a branch that is there to be read only
@@ -581,7 +622,7 @@ impl<'a> BranchReference<'a> {
         };
         let _making = state.aside().lock().await;
         let fetches = match state.waiting() {
-            Some(Waiting::Proof | Waiting::Paused) => true,
+            Some(Waiting::Proof | Waiting::Paused | Waiting::Person) => true,
             Some(Waiting::Server | Waiting::Sending) => false,
             _ => return Ok(None),
         };
@@ -637,7 +678,9 @@ impl<'a> BranchReference<'a> {
             .perform(env)
             .await
             .map_err(moving::failed)?;
-        moving::relocate(&aside, self.reactor().libraries(), env).await?;
+        // It is on this device alone, so nobody is asked for it.
+        let libraries = Converting(self.reactor().libraries());
+        moving::relocate(&aside, &libraries, env).await?;
         Ok(name)
     }
 

@@ -216,6 +216,9 @@ fn handle_control_frame(
             if let Some(reads) = &control.reads {
                 let _ = Reflect::set(&payload, &"reads".into(), &reads.as_str().into());
             }
+            if let Some(step) = &control.step {
+                let _ = Reflect::set(&payload, &"step".into(), &step.as_str().into());
+            }
             invoke_method(consumer, "notice", &payload, None);
         }
         UNSAVED_CONTROL => {
@@ -268,6 +271,9 @@ struct ControlFrame {
     /// The branch that shows what is here while the space waits.
     #[serde(default)]
     reads: Option<String>,
+    /// How far the move has come which is being made.
+    #[serde(default)]
+    step: Option<String>,
 }
 
 /// The control frame `frame` carries, if it is one: a JSON object whose
@@ -659,6 +665,7 @@ fn handle_move(ev: &CustomEvent) {
     let choice = match get_string(&detail, "choice").as_deref() {
         Some("convert") => Move::Convert,
         Some("send") => Move::Send,
+        Some("read") => Move::Read,
         _ => {
             let error = ErrorDetail::new(ErrorKind::Parse, "tonk-move: no such detail.choice");
             return install_rejected_promise(&detail, error);

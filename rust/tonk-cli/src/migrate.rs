@@ -1,4 +1,7 @@
-//! `tonk migrate carry` — copy a `.carry/` directory into `.tonk/`.
+//! `tonk migrate`: what moves here from something earlier.
+//!
+//! [`space`] has a space of tonk 0.5 moved to this release. [`run`] copies a
+//! `.carry/` directory into `.tonk/`.
 //!
 //! Carry and tonk share the same on-disk layout (a single
 //! dialog repository named `main`, two branches, identity in the
@@ -13,8 +16,59 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 
+use dialog_reactor::Step;
+
 use crate::site::{self, TonkSite};
 use crate::staged_directory::StagedDirectory;
+
+/// What a step of a move is called.
+fn called(step: Step) -> &'static str {
+    match step {
+        Step::Fetching => "fetching what others have changed",
+        Step::Converting => "converting it on this device",
+        Step::Sending => "sending the result",
+    }
+}
+
+/// Have every branch of `site` moved that an earlier release wrote, and `say`
+/// how far that has come. Whether there was one. The program has to be asked
+/// for it ([`crate::trial`]).
+///
+/// # Errors
+///
+/// Why a branch was not moved. It is as it was then.
+pub async fn space(site: &TonkSite, say: impl Fn(&str)) -> Result<bool> {
+    let mut moved = false;
+    for name in crate::branches::list(site)
+        .await?
+        .into_iter()
+        .map(|row| row.name)
+    {
+        let branch = site.reactor.repository(site::REPO_NAME).branch(&name);
+        if !branch.migration_pending(&site.operator).await? {
+            continue;
+        }
+        let state = branch.acquire(&site.operator).await?.state;
+        let mut steps = state.steps();
+        let mut moving = std::pin::pin!(site.named_branch(&name));
+        loop {
+            tokio::select! {
+                biased;
+                done = &mut moving => {
+                    done?;
+                    break;
+                }
+                Ok(()) = steps.changed() => {
+                    if let Some(step) = *steps.borrow_and_update() {
+                        say(&format!("{name}: {}", called(step)));
+                    }
+                }
+            }
+        }
+        moved = true;
+    }
+    Ok(moved)
+}
 
 /// Default name of the source directory carry writes to.
 const CARRY_DIRNAME: &str = ".carry";

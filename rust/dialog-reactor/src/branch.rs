@@ -8,4 +8,4 @@ mod state;
 pub use reference::{BranchReference, ProfileUpgrade, migrate};
 pub use session::BranchSession;
 pub(crate) use state::is_own;
-pub use state::{BranchState, DeliveryHold, Waiting};
+pub use state::{BranchState, DeliveryHold, Step, Waiting};

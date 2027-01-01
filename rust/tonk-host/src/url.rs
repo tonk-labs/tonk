@@ -82,6 +82,7 @@ pub(crate) fn move_url(
     let choice = match choice {
         Move::Convert => "move/convert",
         Move::Send => "move/send",
+        Move::Read => "move/read",
     };
     endpoint(space, branch, profile, choice)
 }

@@ -74,6 +74,17 @@ impl Waiting {
     }
 }
 
+/// How far a move has come, in the order of its steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// What its server holds is fetched, with what others changed.
+    Fetching,
+    /// All of it is converted on this device.
+    Converting,
+    /// It is sent, for everyone who shares it. The branch has it after that.
+    Sending,
+}
+
 /// Cached branch handle plus the subscriptions registered
 /// against it. Held inside the reactor's cache as
 /// `Arc<BranchState>` so callers can hand the state around
@@ -166,6 +177,8 @@ pub struct BranchState {
     /// not yet finished. A page asking whether to show an upgrade notice
     /// reads it.
     migrating: std::sync::atomic::AtomicBool,
+    /// How far that migration has come ([`Self::steps`]).
+    step: tokio::sync::watch::Sender<Option<Step>>,
     /// How many [`DeliveryHold`]s are alive. While any is, [`Self::deliver`]
     /// sends nothing: evaluations go on and queue in each connection's
     /// reader, and the last hold to drop delivers them as one net change.
@@ -216,6 +229,7 @@ impl BranchState {
             keeps_late: std::sync::atomic::AtomicBool::new(false),
             look_failed: std::sync::atomic::AtomicBool::new(false),
             migrating: std::sync::atomic::AtomicBool::new(false),
+            step: tokio::sync::watch::channel(None).0,
             holds: std::sync::atomic::AtomicUsize::new(0),
         }
     }
@@ -327,8 +341,25 @@ impl BranchState {
         self.ended.notified()
     }
 
+    /// The step the move which is running has come to, and each one it goes on
+    /// to. `None` while none runs.
+    pub fn steps(&self) -> tokio::sync::watch::Receiver<Option<Step>> {
+        self.step.subscribe()
+    }
+
+    /// What says how far the move has come.
+    pub(crate) fn step(&self) -> &tokio::sync::watch::Sender<Option<Step>> {
+        &self.step
+    }
+
+    /// Say that the move has come to `step`.
+    pub(crate) fn come_to(&self, step: Step) {
+        self.step.send_replace(Some(step));
+    }
+
     /// Wake who waits for that.
     pub(crate) fn end_move(&self) {
+        self.step.send_replace(None);
         self.ended.notify_waiters();
     }
 

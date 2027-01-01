@@ -24,7 +24,7 @@ use tokio_stream::StreamExt as _;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonk_handler_macros::wasm_compat;
 
-use crate::reactor::{Conclusion, Query, ReactorError, Waiting};
+use crate::reactor::{Conclusion, Query, ReactorError, Step, Waiting};
 use crate::router::update_pending;
 use crate::{TonkWorkerError, router::AppState};
 
@@ -343,7 +343,8 @@ const FETCHING_QUIETLY: web_time::Duration = web_time::Duration::from_secs(1);
 
 /// The frame a stream sends when its branch was written by an earlier release
 /// and its person has not asked for the move
-/// ([`ReactorError::Held`], [`dialog_reactor::trial`]). Nothing was written.
+/// ([`ReactorError::Held`], [`dialog_reactor::trial`]). Nothing was written. It
+/// names a branch to read from once they chose to go on so ([`Choice::Read`]).
 const HELD_FRAME: &[u8] = br#"{"control":"earlier-release"}"#;
 
 /// The frame a stream sends when its branch can't be moved because a newer
@@ -421,6 +422,7 @@ pub(super) async fn move_when_reached(
     page: &tokio::sync::mpsc::UnboundedSender<Bytes>,
 ) -> Result<(), ReactorError> {
     let mut told: Option<(Waiting, Option<String>)> = None;
+    let mut waited = false;
     let mut pause = RETRY_FIRST;
     loop {
         let opened = {
@@ -434,12 +436,16 @@ pub(super) async fn move_when_reached(
             Err(error) => return Err(error),
         };
         branch.hurry();
+        let mut steps = branch.steps();
         // Whoever tries keeps its turn while it waits, for a person maybe, so
         // those behind it are told what it met, as it is.
         let _trying = loop {
             let refused = branch.refused();
-            if let Some(waits) = branch.waiting() {
+            // While it is moved, the steps are said, not what it waited for.
+            let runs = steps.borrow().is_some();
+            if let Some(waits) = branch.waiting().filter(|_| !runs) {
                 tell(state, target, waits, &mut told, page).await;
+                waited = true;
             }
             // Who fails and leaves gives the turn away with it. What it met is
             // said before the next try, which can take long to say the same.
@@ -447,20 +453,28 @@ pub(super) async fn move_when_reached(
                 biased;
                 _ = page.closed() => return Ok(()),
                 _ = refused => {}
+                Ok(()) = steps.changed() => say_step(&mut steps, &mut told, page),
                 trying = branch.trying() => break trying,
             }
         };
         let moved = {
             let tonk = state.read().await.clone();
             branch.retry_migration();
-            migrate_to_show(&tonk, target).await
+            let mut moving = std::pin::pin!(migrate_to_show(&tonk, target));
+            loop {
+                tokio::select! {
+                    biased;
+                    moved = &mut moving => break moved,
+                    Ok(()) = steps.changed() => say_step(&mut steps, &mut told, page),
+                }
+            }
         };
         let waits = match &moved {
             Err(error) => Waiting::of(error),
             Ok(()) => None,
         };
         let Some(waits) = waits else {
-            if let (Ok(()), Some(_), QueryTarget::Space { repo, .. }) = (&moved, &told, target) {
+            if let (Ok(()), true, QueryTarget::Space { repo, .. }) = (&moved, waited, target) {
                 let tonk = state.read().await;
                 super::session::stamp_waiting_sites(&tonk, repo).await;
             }
@@ -469,6 +483,7 @@ pub(super) async fn move_when_reached(
         let first = told.as_ref().map(|(waits, _)| *waits) != Some(waits);
         let ended = branch.move_ended();
         tell(state, target, waits, &mut told, page).await;
+        waited = true;
         if first && let (Waiting::Update(_), QueryTarget::Space { repo, .. }) = (waits, target) {
             super::navigate::notify_outdated(Some(repo), false);
         }
@@ -482,13 +497,71 @@ pub(super) async fn move_when_reached(
             }
             continue;
         }
-        tokio::select! {
-            _ = crate::sleep(spread(pause)), if waits.passes() => {}
-            _ = branch.hurried() => pause = RETRY_FIRST,
-            _ = page.closed() => return Ok(()),
+        // Nothing passes that waits for its person, but another device may have
+        // moved the space meanwhile. That is asked now and then.
+        if waits == Waiting::Person {
+            pause = RETRY_LAST;
+        }
+        let mut paused = std::pin::pin!(crate::sleep(spread(pause)));
+        loop {
+            tokio::select! {
+                biased;
+                _ = branch.hurried() => {
+                    pause = RETRY_FIRST;
+                    break;
+                }
+                // The person has asked for it, and it is being made.
+                Ok(()) = steps.changed() => say_step(&mut steps, &mut told, page),
+                _ = &mut paused, if waits.passes() || waits == Waiting::Person => break,
+                _ = page.closed() => return Ok(()),
+            }
         }
         pause = (pause * 2).min(RETRY_LAST);
     }
+}
+
+/// Say on `page` which step the move has come to. What it was `told` before is
+/// said again if the move comes to wait after that.
+fn say_step(
+    steps: &mut tokio::sync::watch::Receiver<Option<Step>>,
+    told: &mut Option<(Waiting, Option<String>)>,
+    page: &tokio::sync::mpsc::UnboundedSender<Bytes>,
+) {
+    let Some(step) = *steps.borrow_and_update() else {
+        return;
+    };
+    // Every try begins with that one. Where the server was out of reach, what
+    // is shown meanwhile stays until it has answered.
+    let begins = step == Step::Fetching;
+    if begins && matches!(told, Some((waits, _)) if *waits != Waiting::Person) {
+        return;
+    }
+    *told = None;
+    let step = match step {
+        Step::Fetching => "fetching",
+        Step::Converting => "converting",
+        Step::Sending => "sending",
+    };
+    let frame = serde_json::json!({ "control": "upgrading", "step": step });
+    let _ = page.send(Bytes::from(frame.to_string()));
+}
+
+/// What `branch` waits for as far as its person is concerned. Who may not
+/// change a space isn't asked whether to move it, and is told that.
+async fn waits_to_say(
+    tonk: &crate::worker::TonkState,
+    branch: &dialog_repository::Branch,
+    waits: Waiting,
+) -> Waiting {
+    let asks = waits == Waiting::Person && tonk_account::peer::upstream(branch).is_some();
+    let space = branch.of();
+    if asks
+        && super::public_access::can_read(tonk, space).await
+        && !super::public_access::can(tonk, space, "/use/put").await
+    {
+        return Waiting::Proof;
+    }
+    waits
 }
 
 /// Say on `page` what its branch waits for, and which branch shows what is
@@ -500,10 +573,22 @@ async fn tell(
     told: &mut Option<(Waiting, Option<String>)>,
     page: &tokio::sync::mpsc::UnboundedSender<Bytes>,
 ) {
-    let shows = matches!(
-        waits,
-        Waiting::Server | Waiting::Sending | Waiting::Proof | Waiting::Paused
-    );
+    let (waits, chosen) = {
+        let tonk = state.read().await.clone();
+        match target.branch(&tonk).acquire(&tonk.operator).await {
+            Ok(session) => {
+                let branch = session.handle();
+                let waits = waits_to_say(&tonk, branch, waits).await;
+                (waits, super::library::is_only_read(branch))
+            }
+            Err(_) => (waits, false),
+        }
+    };
+    let shows = match waits {
+        Waiting::Server | Waiting::Sending | Waiting::Proof | Waiting::Paused => true,
+        Waiting::Person => chosen,
+        Waiting::Update(_) => false,
+    };
     let reads = match target {
         _ if shows => {
             let tonk = state.read().await.clone();
@@ -585,6 +670,8 @@ pub(crate) enum Choice {
     Convert,
     /// To send the move though the space is paused. It stays paused.
     Send,
+    /// To leave the space as it is, and only read it.
+    Read,
 }
 
 /// `POST /api/repository/{repo}/branch/{branch}/move/{choice}`: a person chose
@@ -615,6 +702,13 @@ pub(crate) async fn choose_move(
     match choice {
         Choice::Convert => super::library::convert(session.handle()),
         Choice::Send => session.state.send_paused(),
+        Choice::Read => {
+            let aside = branch.read_aside(&tonk.operator).await;
+            aside.map_err(reactor_to_error)?;
+            super::library::only_read(session.handle());
+            session.state.hurry();
+            return Ok(StatusCode::NO_CONTENT);
+        }
     }
     session.state.retry_migration();
     let moved = move_once(&tonk, branch).await;
@@ -1310,7 +1404,7 @@ mod tests {
         };
         let mut said = serde_json::Value::Null;
         // It may take long enough for the page to be told that it is fetched.
-        while said.is_null() || said["control"] == "fetches-to-read" {
+        while said.is_null() || said["control"] == "fetches-to-read" || said["step"].is_string() {
             let frame = frames.recv().await.expect("it says what it waits for");
             said = serde_json::from_slice(&frame).expect("a frame is JSON");
         }

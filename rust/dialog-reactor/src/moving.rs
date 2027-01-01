@@ -50,9 +50,40 @@ pub trait Libraries: ConditionalSend + ConditionalSync {
         false
     }
 
+    /// Whether a branch nobody asked to move is moved all the same once another
+    /// device has moved it at its server. A trial doesn't ask the server, for it
+    /// would keep the answer beside what an earlier release stored.
+    fn goes_along(&self) -> bool {
+        crate::trial::build() == crate::trial::Build::Release
+    }
+
     /// What a refusal ends in: how the one who reads it asks for the move.
     fn asking(&self) -> &str {
         crate::trial::ASKING
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+impl Libraries for &dyn Libraries {
+    async fn text(&self, source: &str) -> Result<String, String> {
+        (**self).text(source).await
+    }
+
+    fn converts(&self, asked: &Asked) -> bool {
+        (**self).converts(asked)
+    }
+
+    fn asks_before_sending(&self) -> bool {
+        (**self).asks_before_sending()
+    }
+
+    fn goes_along(&self) -> bool {
+        (**self).goes_along()
+    }
+
+    fn asking(&self) -> &str {
+        (**self).asking()
     }
 }
 
@@ -149,6 +180,26 @@ pub(crate) async fn may_move<Env: MoveProvider>(
     if asks { Err(refused) } else { Ok(()) }
 }
 
+/// How long a server is asked whether a space was moved there already, before
+/// its person is asked whether to move it.
+const MOVED_WAIT: Duration = Duration::from_secs(2);
+
+/// Whether the upstream of `branch` holds what this release wrote: another
+/// device has moved the space for everyone, so nothing is left to ask about.
+/// `false` where it can't be told soon.
+pub(crate) async fn is_moved_there<Env: MoveProvider>(branch: &Branch, env: &Env) -> bool {
+    if tonk_account::peer::upstream(branch).is_none() {
+        return false;
+    }
+    let asked = pin!(branch.fetch().perform(env));
+    let limit = pin!(sleep(MOVED_WAIT));
+    let Either::Left((Ok(heads), _)) = select(asked, limit).await else {
+        return false;
+    };
+    let mut heads = heads.iter().filter_map(|fetched| fetched.revision.as_ref());
+    heads.any(|head| head.readable().is_ok() && !head.format.await_migration())
+}
+
 /// What moving that came to: a failure is only said, and tried again when the
 /// branch is opened next.
 pub(crate) fn late(branch: &Branch, moved: Result<Option<Report>, ReactorError>) -> Option<Report> {
@@ -192,19 +243,21 @@ pub(crate) fn relocate<'a, Env: MoveProvider>(
     libraries: &'a dyn Libraries,
     env: &'a Env,
 ) -> Moving<'a> {
-    Box::pin(run(branch, libraries, false, env))
+    Box::pin(run(branch, libraries, None, env))
 }
 
 /// [`relocate`] for a branch with an upstream, which has to take the move
 /// before the branch has it: of the devices that share a space one moves it,
 /// and the others take that. Where the upstream went on since the pull it is
-/// refused, and nothing is written here ([`is_overtaken`]).
+/// refused, and nothing is written here ([`is_overtaken`]). `sending` is called
+/// when it is converted and about to be sent.
 pub(crate) fn relocate_and_send<'a, Env: MoveProvider>(
     branch: &'a Branch,
     libraries: &'a dyn Libraries,
+    sending: &'a (dyn Fn() + Sync),
     env: &'a Env,
 ) -> Moving<'a> {
-    Box::pin(run(branch, libraries, true, env))
+    Box::pin(run(branch, libraries, Some(sending), env))
 }
 
 /// How often a move that has to be sent begins again with a pull, where
@@ -260,7 +313,7 @@ fn moved_meanwhile(error: &MigrationError) -> bool {
 async fn run<Env: MoveProvider>(
     branch: &Branch,
     libraries: &dyn Libraries,
-    send: bool,
+    send: Option<&(dyn Fn() + Sync)>,
     env: &Env,
 ) -> Result<Option<Report>, ReactorError> {
     for attempt in 1.. {
@@ -279,8 +332,11 @@ async fn run<Env: MoveProvider>(
             record: &record,
         };
         let moved = match send {
-            true => Box::pin(migrate_and_push(branch, &replacing, &analyzer, env)).await,
-            false => Box::pin(migrate(branch, &replacing, &analyzer, env)).await,
+            Some(sending) => {
+                let moved = migrate_and_push(branch, &replacing, &analyzer, sending, env);
+                Box::pin(moved).await
+            }
+            None => Box::pin(migrate(branch, &replacing, &analyzer, env)).await,
         };
         match moved {
             Ok(report) => return Ok(report),

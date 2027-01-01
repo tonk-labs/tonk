@@ -805,13 +805,23 @@ enum SpaceCommand {
 
 /// The one-time conversions.
 ///
-/// Two operations that share the name `migrate` and nothing else: a
-/// pre-tonk directory move and a delegation-store drain. A third, the
-/// pre-dialog-format space upgrade, lived here until the format change
-/// was old enough that carrying a downloader for the last build that
-/// could read it cost more than it returned.
+/// The move of a space or an account from tonk 0.5, which its person asks
+/// for, and that of a pre-tonk directory.
 #[derive(Subcommand, Debug)]
 enum MigrateCommand {
+    /// Migrate the selected space from an earlier tonk, for everyone in it
+    ///
+    /// A space that tonk 0.5 wrote can only be read before that. This is for
+    /// good, and for everyone who shares the space: who still uses the earlier
+    /// tonk has to update it to go on. Nothing is changed before the last step
+    /// is done.
+    #[command(after_help = "Examples:\n  tonk migrate space\n  tonk --space garden migrate space")]
+    Space,
+
+    /// Migrate the account signed in to here, for all devices of it
+    #[command(after_help = "Examples:\n  tonk migrate account")]
+    Account,
+
     /// Move a pre-tonk .carry/ directory to .tonk/
     ///
     /// Walks up from `$PWD` to find the source unless `--from` is
@@ -1164,6 +1174,8 @@ fn descriptor(command: &Command) -> (&'static str, Option<&'static str>) {
         Command::Migrate { command } => (
             "migrate",
             Some(match command {
+                MigrateCommand::Space => "space",
+                MigrateCommand::Account => "account",
                 MigrateCommand::Carry { .. } => "carry",
             }),
         ),
@@ -1508,6 +1520,10 @@ async fn run(argv: Vec<std::ffi::OsString>) -> i32 {
             write,
         } => retract_op(concept, entity, field, notation, write, space.as_deref()).await,
         Command::Migrate { command } => match command {
+            MigrateCommand::Space => {
+                tonk_cli::trial::converting(migrate_space(space.as_deref())).await
+            }
+            MigrateCommand::Account => tonk_cli::trial::converting(migrate_account()).await,
             MigrateCommand::Carry { from, do_move } => migrate(from, do_move).await,
         },
         Command::Export { out, branch } => {
@@ -3545,7 +3561,50 @@ async fn finish_scoped_connection(
     ExitCode::Success
 }
 
-/// `tonk migrate account` — drain the legacy certificate store.
+/// `tonk migrate space`: have the selected space moved from an earlier tonk,
+/// and say how far that has come. Run where that is asked for
+/// ([`tonk_cli::trial::converting`]).
+async fn migrate_space(space: Option<&str>) -> ExitCode {
+    let (resolved, site) = match open_selected(space).await {
+        Ok(opened) => opened,
+        Err(code) => return code,
+    };
+    match tonk_cli::migrate::space(&site, |step| eprintln!("{step}")).await {
+        Ok(true) => println!("migrated space '{}'", resolved.name),
+        Ok(false) => println!("space '{}' has nothing to migrate", resolved.name),
+        Err(error) => return print_failure(error),
+    }
+    ExitCode::Success
+}
+
+/// `tonk migrate account`: the same of the account signed in to here.
+async fn migrate_account() -> ExitCode {
+    let moved = async {
+        let config = site::default_config()?;
+        let directory = config.profile_directory.clone();
+        let profile = site::open_profile(&config.profile_name, directory, false).await?;
+        tonk_cli::account_state::enable_progress();
+        tonk_cli::account_state::ensure(&profile).await
+    };
+    match moved.await {
+        Ok(outcome) => match (outcome.status, outcome.warning) {
+            (tonk_account::AccountStateStatus::Ready, None) => {
+                println!("the account is of this release");
+                ExitCode::Success
+            }
+            (tonk_account::AccountStateStatus::Unconfigured, _) => {
+                print_error("no account is signed in to here".to_owned())
+            }
+            (_, warning) => print_error(format!(
+                "the account was not migrated everywhere yet: {}. Run this again",
+                warning.unwrap_or_else(|| "its server did not answer".to_owned())
+            )),
+        },
+        Err(error) => print_failure(error),
+    }
+}
+
+/// `tonk migrate carry`: copy a `.carry/` directory into `.tonk/`.
 async fn migrate(from: Option<PathBuf>, do_move: bool) -> ExitCode {
     let cwd = match tonk_cli::invocation::current_dir() {
         Ok(p) => p,

@@ -192,6 +192,7 @@ pub async fn move_space(consumer: &Element, choice: Move) -> Result<(), ErrorDet
     let choice = match choice {
         Move::Convert => "convert",
         Move::Send => "send",
+        Move::Read => "read",
     };
     Reflect::set(&detail, &"choice".into(), &choice.into()).ok();
     let promise = dispatch_one_shot(consumer, events::MOVE, &detail)?;

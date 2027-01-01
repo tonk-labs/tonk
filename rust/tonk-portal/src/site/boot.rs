@@ -22,6 +22,7 @@
 //! `failed`, `waiting`) so an embedder can style it.
 
 use js_sys::{Function, Reflect};
+use tonk_host::Move;
 use tonk_host::waits::{self, Waits};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -54,7 +55,7 @@ pub(super) const GUEST_BOOT_LIMIT_MS: i32 = 15_000;
 pub(super) const DID_NOT_START: &str = "This page did not start.";
 
 /// Words for a space that a person had moved, and that could not be.
-const NOT_MOVED: &str = "This space could not be converted";
+const NOT_MOVED: &str = "This space could not be migrated";
 
 /// Words for a person who chose to sign out and could not.
 const NOT_SIGNED_OUT: &str = "Signing out did not work.";
@@ -125,7 +126,7 @@ pub(super) fn fail(host: &HtmlElement, cell: &StateCell, message: &str) {
         let _ = notice.set_attribute(FAILURE_ATTR, "load");
     }
     let _ = notice.set_attribute("role", "alert");
-    add_button(&notice, "try again", again(host, cell));
+    add_button(&notice, "try again", Look::Main, again(host, cell));
 }
 
 /// Show what the space waits for before it can be drawn, and what a person
@@ -143,30 +144,108 @@ pub(super) fn wait(
     let _ = notice.set_attribute("role", "status");
     let cell = cell.clone();
     let failed = move |host: &HtmlElement, message: &str| fail(host, &cell, message);
-    add_choices(host, &notice, waits, ask, failed);
+    add_choices(host, &notice, waits, false, ask, failed);
+}
+
+/// Show how far the move of the space has come: `step` is the one that runs,
+/// as the worker names it. `title` says what is moved.
+pub(super) fn moving(host: &HtmlElement, cell: &StateCell, title: &str, step: &str) {
+    let Some(at) = waits::STEPS.iter().position(|(name, _)| *name == step) else {
+        return;
+    };
+    let shown = format!(":scope > [{FAILURE_ATTR}][{STEPS_ATTR}]");
+    let list = match host.query_selector(&shown).ok().flatten() {
+        Some(notice) => notice.query_selector("ol").ok().flatten(),
+        None => replace_frame(host, cell, WAITING, Some(title), waits::STEPS_MESSAGE)
+            .and_then(|notice| add_steps(&notice)),
+    };
+    let Some(list) = list else { return };
+    let items = list.children();
+    for index in 0..items.length() {
+        let Some(item) = items.item(index) else {
+            continue;
+        };
+        let index = index as usize;
+        let (mark, state) = match index.cmp(&at) {
+            std::cmp::Ordering::Less => ("✓", "done"),
+            std::cmp::Ordering::Equal => ("●", "running"),
+            std::cmp::Ordering::Greater => ("○", "to do"),
+        };
+        let _ = match state {
+            "running" => item.set_attribute("aria-current", "step"),
+            _ => item.remove_attribute("aria-current"),
+        };
+        let _ = item.set_attribute("data-step", state);
+        let weight = if state == "running" { "600" } else { "400" };
+        let faint = if state == "to do" { "0.6" } else { "1" };
+        let style = format!(
+            "display:flex;gap:10px;margin:0;padding:0;font-weight:{weight};opacity:{faint};"
+        );
+        let _ = item.set_attribute("style", &style);
+        if let Some(sign) = item.first_element_child() {
+            sign.set_text_content(Some(mark));
+            stop_pulse(&sign);
+            if state == "running" {
+                pulse(&sign);
+            }
+        }
+    }
+}
+
+/// Marks the notice that shows the steps of a move.
+const STEPS_ATTR: &str = "data-site-steps";
+
+/// Put the list of the steps into `notice`, above what it explains.
+fn add_steps(notice: &Element) -> Option<Element> {
+    let _ = notice.set_attribute(STEPS_ATTR, "");
+    let _ = notice.set_attribute("role", "status");
+    let document = window()?.document()?;
+    let list = document.create_element("ol").ok()?;
+    let style = "list-style:none;margin:0;padding:0;display:grid;gap:8px;";
+    let _ = list.set_attribute("style", style);
+    for (_, label) in waits::STEPS {
+        let item = document.create_element("li").ok()?;
+        let sign = document.create_element("span").ok()?;
+        let _ = sign.set_attribute("aria-hidden", "true");
+        let _ = sign.set_attribute("style", "flex:none;width:1.2em;text-align:center;");
+        let said = document.create_element("span").ok()?;
+        said.set_text_content(Some(label));
+        let _ = item.append_child(&sign);
+        let _ = item.append_child(&said);
+        let _ = list.append_child(&item);
+    }
+    let text = notice.query_selector("p").ok().flatten();
+    let _ = notice.insert_before(&list, text.as_ref().map(AsRef::as_ref));
+    Some(list)
 }
 
 /// Add to `notice` the buttons for what a person can do about what the space
 /// waits for. `ask` has the worker try again, and `failed` says why a move
-/// they chose was not made.
+/// they chose was not made. `reads` is whether the space is shown below.
 fn add_choices(
     host: &HtmlElement,
     notice: &Element,
     waits: &'static Waits,
+    reads: bool,
     ask: impl Fn() + Clone + 'static,
     failed: impl Fn(&HtmlElement, &str) + Clone + 'static,
 ) {
-    for &(label, choice) in waits.choices {
+    for (index, &(label, choice)) in waits.choices.iter().enumerate() {
+        // What is read already is not offered again.
+        if reads && choice == Some(Move::Read) {
+            continue;
+        }
+        let look = if index == 0 { Look::Main } else { Look::Other };
         let Some(choice) = choice else {
             let (ask, shown) = (ask.clone(), notice.clone());
-            add_button(notice, label, move || {
+            add_button(notice, label, look, move || {
                 set_busy(&shown);
                 ask();
             });
             continue;
         };
         let (host, failed, shown) = (host.clone(), failed.clone(), notice.clone());
-        add_button(notice, label, move || {
+        add_button(notice, label, look, move || {
             let (host, failed) = (host.clone(), failed.clone());
             // One press is enough, and the move takes a moment. The stream
             // says when it is made.
@@ -184,7 +263,7 @@ fn add_choices(
     // A site in a guest is of a page that may be anybody's.
     if waits.signs_out && bridge::context_field("origin").is_none() {
         let (host, shown) = (host.clone(), notice.clone());
-        add_button(notice, waits::SIGN_OUT, move || {
+        add_button(notice, waits::SIGN_OUT, Look::Other, move || {
             let (host, failed) = (host.clone(), failed.clone());
             set_busy(&shown);
             spawn_local(async move {
@@ -207,7 +286,7 @@ pub(super) fn read(host: &HtmlElement, waits: &'static Waits, ask: impl Fn() + C
         return;
     };
     let _ = notice.set_attribute("role", "status");
-    add_choices(host, &notice, waits, ask, |host, message| {
+    add_choices(host, &notice, waits, true, ask, |host, message| {
         if let Ok(Some(text)) = host.query_selector(&format!(":scope > [{FAILURE_ATTR}] > p")) {
             text.set_text_content(Some(message));
         }
@@ -264,17 +343,31 @@ fn replace_frame(
     }
     remove_failure(host);
     let notice = notice(title, message)?;
+    fill(&notice);
     let _ = host.insert_before(&notice, host.first_child().as_ref());
     Some(notice)
 }
 
-fn add_button(notice: &Element, label: &str, pressed: impl FnMut() + 'static) {
+/// How much a button of a notice stands out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// What a person most likely wants.
+    Main,
+    /// What they can do instead.
+    Other,
+}
+
+fn add_button(notice: &Element, label: &str, look: Look, pressed: impl FnMut() + 'static) {
     let document = window().and_then(|window| window.document());
     let Some(Ok(button)) = document.map(|document| document.create_element("button")) else {
         return;
     };
     let _ = button.set_attribute("type", "button");
     button.set_text_content(Some(label));
+    if look == Look::Other {
+        let style = "background:transparent;color:inherit;border:1px solid currentColor;";
+        let _ = button.set_attribute("style", style);
+    }
     let pressed = Closure::<dyn FnMut()>::new(pressed);
     let _ = button.add_event_listener_with_callback("click", pressed.as_ref().unchecked_ref());
     pressed.forget();
@@ -290,6 +383,25 @@ fn set_busy(notice: &Element) {
             let _ = child.set_attribute("disabled", "");
         }
         next = child.next_element_sibling();
+    }
+}
+
+/// Have `notice` take the place of the page, with what it says in the middle.
+fn fill(notice: &Element) {
+    let Some(style) = notice.dyn_ref::<HtmlElement>().map(HtmlElement::style) else {
+        return;
+    };
+    for (name, value) in [
+        ("box-sizing", "border-box"),
+        ("width", "100%"),
+        ("height", "100dvh"),
+        ("min-height", "0"),
+        ("flex", "1 1 auto"),
+        ("overflow", "auto"),
+        ("justify-content", "safe center"),
+        ("padding", "24px max(24px, calc(50% - 30ch))"),
+    ] {
+        let _ = style.set_property(name, value);
     }
 }
 

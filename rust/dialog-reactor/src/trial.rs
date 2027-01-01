@@ -1,11 +1,11 @@
-//! Whether this build is being tried or released, and what that means for
-//! what an earlier release wrote.
+//! Who decides that what an earlier release wrote is moved to this one.
 //!
 //! Moving a space is for good and reaches everyone it is shared with, so
-//! nobody may do it by opening one with a build they try: a trial leaves it
-//! as it is, unless its person asks for the move. A release moves it when it
-//! is opened, for the people who used the earlier one have nothing else to
-//! open it with.
+//! opening one doesn't move it: its person is asked, and can go on reading it
+//! as it is. So is an account, which is on the person's other devices too.
+//! What a profile holds on one device alone a release moves when it starts,
+//! for without it there is nobody to ask. A trial leaves that as well, so that
+//! a build somebody tries changes nothing of theirs.
 //!
 //! [`BUILD`] is the one place that says which this is, for the browser's
 //! worker, the command line, the agent peer and the hosted server alike.
@@ -66,6 +66,13 @@ impl Asked {
     pub fn covers(&self, other: &Self) -> bool {
         self.of == other.of && (self.account == other.account || other.own)
     }
+
+    /// Whether a release moves this unasked: what a profile keeps for itself,
+    /// which is on this device alone. An account is on the person's other
+    /// devices too, and those of the earlier release are shut out of it.
+    pub fn is_of_this_device(&self) -> bool {
+        self.own
+    }
 }
 
 /// Which build this is: what `TONK_BUILD` said where it was compiled, `trial`
@@ -78,7 +85,8 @@ pub const BUILD: Build = Build::said(option_env!("TONK_BUILD"));
 pub enum Build {
     /// To be tried: it moves nothing its person did not ask for.
     Trial,
-    /// To replace the earlier release: it moves what that one wrote.
+    /// To replace the earlier release: it moves what is on one device alone,
+    /// and a space or an account once its person asks for it.
     Release,
 }
 
@@ -97,13 +105,18 @@ impl Build {
     }
 }
 
-/// The variable that asks a trial for the move, natively.
+/// The variable that asks for the move, natively.
 pub const CONVERT: &str = "TONK_CONVERT_SPACES";
 
-/// Whether whatever is opened is moved: a release does so, and a trial where
-/// `value`, that of [`CONVERT`], asks for it.
+/// Whether `value`, that of [`CONVERT`], asks for the move of whatever is
+/// opened.
 pub fn converts(value: Option<&OsStr>) -> bool {
-    build() == Build::Release || value.is_some_and(|value| value == "1")
+    value.is_some_and(|value| value == "1")
+}
+
+/// Whether this build moves `asked` with nobody asking for it.
+pub fn moves_unasked(asked: &Asked) -> bool {
+    build() == Build::Release && asked.is_of_this_device()
 }
 
 /// What this code goes by: [`BUILD`], or what a test put in its place.
@@ -151,17 +164,23 @@ pub mod helpers {
 /// else. An agent reads it too, and is told that the move is not its own to
 /// make.
 pub const ASKING: &str = if cfg!(target_arch = "wasm32") {
-    "Ask for it on its page to convert it, on a copy first"
+    "Open the space in Tonk to migrate it"
 } else {
-    "Whether to convert it is for its person to decide"
+    "Whether to migrate it is for its person to decide, who can do it where they open the space \
+     in Tonk"
 };
 
 /// Why nothing an earlier release wrote is moved, ending in `asking`: how the
 /// one who reads it goes on.
 pub fn refusal(asking: &str) -> String {
+    let trial = match build() {
+        // The browser's page for this goes by these words.
+        Build::Trial => ", and this build is a trial",
+        Build::Release => "",
+    };
     format!(
-        "an earlier tonk wrote this, and this build is a trial that would convert it for good, \
-         for everyone it is shared with. Nothing was changed. {asking}"
+        "an earlier tonk wrote this{trial}. It has to be migrated before it can be changed, for \
+         good and for everyone it is shared with. Nothing was changed. {asking}"
     )
 }
 
@@ -211,6 +230,10 @@ impl<L: Libraries> Libraries for Converting<L> {
         true
     }
 
+    fn asks_before_sending(&self) -> bool {
+        self.0.asks_before_sending()
+    }
+
     fn asking(&self) -> &str {
         self.0.asking()
     }
@@ -229,16 +252,25 @@ mod tests {
     }
 
     #[dialog_common::test]
-    fn it_converts_in_a_release_and_in_a_trial_that_was_asked() {
-        let asked = Some(OsStr::new("1"));
+    fn it_moves_a_space_only_where_somebody_asked() {
         for value in [None, Some(OsStr::new("")), Some(OsStr::new("0"))] {
-            let trial = helpers::as_of(Build::Trial);
             assert!(!converts(value));
-            drop(trial);
-            let _release = helpers::as_of(Build::Release);
-            assert!(converts(value));
         }
-        let _trial = helpers::as_of(Build::Trial);
-        assert!(converts(asked));
+        assert!(converts(Some(OsStr::new("1"))));
+        let space = Asked::space(&"did:key:zSpace".parse().unwrap());
+        let account = Asked {
+            account: Some("did:key:zAccount".to_owned()),
+            ..space.clone()
+        };
+        let own = Asked {
+            own: true,
+            ..space.clone()
+        };
+        for build in [Build::Trial, Build::Release] {
+            let _build = helpers::as_of(build);
+            assert!(!moves_unasked(&space));
+            assert!(!moves_unasked(&account));
+            assert_eq!(moves_unasked(&own), build == Build::Release);
+        }
     }
 }

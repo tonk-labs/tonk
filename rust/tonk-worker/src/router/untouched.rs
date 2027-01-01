@@ -605,8 +605,8 @@ async fn the_button_is_of_one_account() {
 }
 
 /// A worker of a release starts on an account of an earlier one that can't be
-/// pulled, and serves its pages. It leaves the account as it is until the
-/// server answers, and moves it then.
+/// pulled, and serves its pages. It leaves the account as it is until its
+/// person has asked and the server answers, and moves it then.
 #[dialog_common::test]
 async fn it_starts_while_the_account_it_has_to_move_is_out_of_reach() {
     let _release = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Release);
@@ -622,6 +622,11 @@ async fn it_starts_while_the_account_it_has_to_move_is_out_of_reach() {
 
     let reached = started_again(&state).await.expect("the worker starts");
     assert_eq!(stands(&reached, &key).await[2], left[2], "not by the start");
+    let tonk = reached.read().await.clone();
+    super::account_state::move_waiting_account(&tonk).await;
+    let unasked = stands(&reached, &key).await;
+    assert_eq!(unasked[2], left[2], "nor before its person asks");
+    ask_for_account(&reached).await;
     // Stopped, the service would still answer on the socket it has open.
     let nowhere = "http://127.0.0.1:9";
     follow(&reached, &key, &service.address.ucan_endpoint(), nowhere).await;
@@ -656,6 +661,7 @@ async fn it_syncs_the_spaces_while_the_account_s_server_never_answers() {
     let (_, swept) = super::account_state::ensure_account_state_swept(&tonk).await;
     swept.expect("the account follows its server");
     lay_out_earlier(&state, &key, 2..3).await;
+    ask_for_account(&state).await;
     let endpoint = never_answers().await;
     follow(&state, &key, &service.address.ucan_endpoint(), &endpoint).await;
     let state = started_again(&state).await.expect("the worker starts");
@@ -700,6 +706,7 @@ async fn it_says_what_the_page_before_it_met() {
         let (_, swept) = super::account_state::ensure_account_state_swept(&tonk).await;
         swept.expect("the account follows its server");
         lay_out_earlier(&state, &key, 2..3).await;
+        ask_for_account(&state).await;
         follow(&state, &key, &service.address.ucan_endpoint(), &endpoint).await;
         devices.push(started_again(&state).await.expect("the worker starts"));
         service.stop().await.unwrap();
@@ -724,11 +731,23 @@ async fn it_says_what_the_page_before_it_met() {
     // One try is over by then, and a second one is not.
     let limit = tokio::time::Instant::now() + Duration::from_secs(25);
     for (at, mut frames) in pages.into_iter().enumerate() {
-        let said = tokio::time::timeout_at(limit, frames.recv()).await;
-        let said = said.unwrap_or_else(|_| panic!("page {at} is told nothing"));
-        let said: serde_json::Value = serde_json::from_slice(&said.unwrap()).unwrap();
+        let mut said = serde_json::Value::Null;
+        // The step that is tried comes first.
+        while said.is_null() || said["step"].is_string() {
+            let frame = tokio::time::timeout_at(limit, frames.recv()).await;
+            let frame = frame.unwrap_or_else(|_| panic!("page {at} is told nothing"));
+            said = serde_json::from_slice(&frame.unwrap()).unwrap();
+        }
         assert_eq!(said["control"], "waits-for-connection");
     }
+}
+
+/// Have the account of `state` moved, as its person asks on the screen for it.
+async fn ask_for_account(state: &AppState) {
+    let tonk = state.read().await.clone();
+    let profile = tonk.reactor.profile_repository();
+    let main = profile.branch(&tonk.active_branch).acquire(&tonk.operator);
+    super::library::convert(main.await.expect("it opens").handle());
 }
 
 /// A server that takes every connection and never answers.

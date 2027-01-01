@@ -6591,8 +6591,18 @@ pub async fn bootstrap_profile(tonk: &TonkState) -> Result<(), RepositoryError> 
     let profile = tonk.reactor.profile_repository();
     let branch = profile.branch(&tonk.active_branch);
     let asked = async {
-        branch.may_sync(&tonk.operator).await?;
-        branch.moves_with_server(&tonk.operator).await
+        match branch.may_sync(&tonk.operator).await {
+            // Its person is asked on the page, which needs this worker.
+            Err(dialog_reactor::ReactorError::Held { .. })
+                if dialog_reactor::trial::build() == dialog_reactor::trial::Build::Release =>
+            {
+                Ok(true)
+            }
+            may => {
+                may?;
+                branch.moves_with_server(&tonk.operator).await
+            }
+        }
     };
     let waits = asked.await.map_err(|error| {
         RepositoryError::Internal(format!("Failed to bootstrap profile branch: {error}"))

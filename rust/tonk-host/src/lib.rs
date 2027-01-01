@@ -86,6 +86,8 @@ pub enum Move {
     Convert,
     /// To send the move once though the space is paused.
     Send,
+    /// To leave the space as it is, and only read it.
+    Read,
 }
 
 // Wasm-only — the installed host, transport, and event-dispatch

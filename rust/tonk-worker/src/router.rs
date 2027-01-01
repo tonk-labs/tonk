@@ -3781,10 +3781,11 @@ pub mod tests {
         );
     }
 
-    /// Once released, tonk moves a space an earlier release wrote by itself:
-    /// a page is told so, and its rows follow with nobody pressing anything.
+    /// A release too moves a space only once its person asks. They may have it
+    /// shown as it is first, to read it, and while it is moved the page is told
+    /// each step.
     #[dialog_common::test]
-    async fn a_release_moves_the_space_a_page_subscribes_to() {
+    async fn a_release_asks_before_it_moves_the_space_a_page_subscribes_to() {
         use dialog_reactor::trial::{Build, helpers::as_of};
         use std::sync::Arc;
 
@@ -3832,7 +3833,38 @@ pub mod tests {
             serde_json::json!({ "control": "upgrading" }),
             "the stream opens with the upgrading notice"
         );
-        let snapshot = read_sse_frame(&mut body).await;
+        let asks = read_sse_frame(&mut body).await;
+        assert_eq!(asks, serde_json::json!({ "control": "earlier-release" }));
+        let choose = async |choice: &str| {
+            let asked = format!("/api/repository/{repo}/branch/main/move/{choice}");
+            let mut asked = Request::post(asked).body(Body::empty()).unwrap();
+            asked.extensions_mut().insert(super::OwnPage);
+            app.clone().oneshot(asked).await.unwrap().status()
+        };
+        assert_eq!(choose("read").await, StatusCode::NO_CONTENT);
+        let reads = read_sse_frame(&mut body).await;
+        assert_eq!(reads["control"], "earlier-release", "{reads}");
+        let aside = reads["reads"].as_str().expect("a branch to read from");
+        let shown = post_query(&app, repo, aside).await;
+        assert!(shown.is_array(), "{shown}");
+        {
+            let guard = app_state.read().await;
+            let branch = guard.reactor.repository(repo).branch("main");
+            let pending = branch.migration_pending(&guard.operator).await;
+            assert!(pending.unwrap(), "the space is left as it is");
+        }
+
+        assert_eq!(choose("convert").await, StatusCode::NO_CONTENT);
+        let mut steps = Vec::new();
+        let snapshot = loop {
+            let frame = read_sse_frame(&mut body).await;
+            match frame["step"].as_str() {
+                Some(step) => steps.push(step.to_owned()),
+                None => break frame,
+            }
+        };
+        // It has no server, so nothing is fetched and nothing sent.
+        assert!(steps.iter().all(|step| step == "converting"), "{steps:?}");
         let rows = snapshot["conclusions"]
             .as_array()
             .expect("a snapshot follows the notice");

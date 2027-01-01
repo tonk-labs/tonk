@@ -795,18 +795,22 @@ pub async fn migrate<E: MigrateEnv + Reader>(
 /// [`PushError::NonFastForward`] under [`MigrationError::Sync`], and the branch
 /// is as it was, as it is after every other error: pull, and call this again.
 /// `None` where there is nothing to bring over, and nothing is pushed then.
+/// `sending` is called once all of it is converted, before the remote is asked
+/// to take it.
 ///
 /// [`PushError::NonFastForward`]: dialog_repository::PushError::NonFastForward
 pub async fn migrate_and_push<E: SyncEnv + Reader>(
     branch: &Branch,
     install: &Install<'_>,
     analyzer: &Analyzer,
+    sending: &(dyn Fn() + Sync),
     env: &E,
 ) -> Result<Option<Report>, MigrationError> {
     let Some((entries, batch)) = Box::pin(chain(branch, install, analyzer, true, env)).await?
     else {
         return Ok(None);
     };
+    sending();
     let migrated = Box::pin(batch.migrate().push(branch).perform(env)).await?;
     Ok(Some(Report { entries, migrated }))
 }

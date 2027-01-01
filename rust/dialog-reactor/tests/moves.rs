@@ -2692,3 +2692,80 @@ async fn it_leaves_a_second_account_that_nobody_asked_to_move() -> Result<()> {
     assert_eq!(garden.branch("second").await?.revision(), head);
     Ok(())
 }
+
+/// The library of a release whose person was not asked yet.
+struct Unasked;
+
+#[async_trait::async_trait]
+impl Libraries for Unasked {
+    async fn text(&self, source: &str) -> Result<String, String> {
+        Bundled.text(source).await
+    }
+
+    fn converts(&self, _: &Asked) -> bool {
+        false
+    }
+
+    fn goes_along(&self) -> bool {
+        true
+    }
+}
+
+/// Nobody asked to have the space moved. It is read as it is, and its server
+/// is sent nothing. Once another device has moved it for everyone there is
+/// nothing left to ask: this one goes along, with what it had not sent.
+#[tokio::test]
+async fn it_goes_along_unasked_with_what_another_device_moved() -> Result<()> {
+    let names = "xyz.pets.pet/name";
+    let garden = Garden::open().await?;
+    let env = &garden.session;
+    let head = garden.branch("main").await?.revision();
+    let before = garden.branch(BEFORE).await?;
+    let sent = garden.facts(&before, names).await?;
+    let all = garden.facts(&garden.branch("main").await?, names).await?;
+    let server = UcanServer::start(1 << 24).await?;
+    let other = garden.branch("other").await?;
+    let reset = before.revision().context("a head")?;
+    other.reset(reset.clone()).perform(env).await?;
+    let main = garden.serve("main", &server.endpoint).await?;
+
+    let unasked = garden.reactor_with(Arc::new(Unasked)).await?;
+    let opened = || unasked.repository("garden").branch("main");
+    for _ in 0..2 {
+        let held = opened().migrate_once(env).await;
+        assert!(matches!(held, Err(ReactorError::Held { .. })), "{held:?}");
+    }
+    let aside = opened().read_aside(env).await?.context("it can be read")?;
+    let aside = garden.branch(&aside).await?;
+    assert!(garden.facts(&aside, names).await?.is_superset(&all));
+    assert_eq!(
+        garden.branch("main").await?.revision(),
+        head,
+        "left as it is"
+    );
+    let served = main.fetch().perform(env).await?;
+    assert!(served.iter().all(|head| head.revision.is_none()));
+
+    let reactor = garden.reactor().await?;
+    let moved = reactor.repository("garden").branch("other");
+    assert!(moved.migrate_once(env).await?.is_some());
+    let other = garden.serve("other", &server.endpoint).await?;
+    other.push().perform(env).await?;
+
+    let state = opened().acquire(env).await?.state;
+    state.retry_migration();
+    let steps = state.steps();
+    opened().migrate_once(env).await?;
+    assert!(steps.has_changed()?, "how far it came was said");
+    assert_eq!(*steps.borrow(), None, "and that it ended");
+    let main = garden.branch("main").await?;
+    assert!(!main.needs_migration(env).await?);
+    let here = garden.facts(&main, names).await?;
+    assert!(
+        here.is_superset(&all) && here.is_superset(&sent),
+        "{here:?}"
+    );
+    other.pull(Download::Everything).perform(env).await?;
+    assert!(garden.facts(&other, names).await?.is_superset(&all));
+    Ok(())
+}

@@ -630,6 +630,7 @@ fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Slot) {
                     // It is moved: what the space itself holds is shown, in
                     // the place of what was here before.
                     slot_for_frame.borrow_mut().aside = None;
+                    boot::answered(&host_for_frame, &cell_for_frame, true);
                     boot::remove_failure(&host_for_frame);
                     let cell = cell_for_frame.clone();
                     return resolve_and_render(&host_for_frame, cell, Trigger::Navigation);
@@ -658,6 +659,8 @@ fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Slot) {
                         let _ = host_for_notice.set_attribute(MOVING_ATTR, "");
                         let reads = js_sys::Reflect::get(&payload, &"reads".into()).ok();
                         let reads = reads.and_then(|reads| reads.as_string());
+                        let step = js_sys::Reflect::get(&payload, &"step".into()).ok();
+                        let step = step.and_then(|step| step.as_string());
                         match (control.and_then(waited_for), reads) {
                             (Some(waits), Some(reads)) => {
                                 boot::answered(&host_for_notice, &cell, true);
@@ -676,7 +679,16 @@ fn install_self_heal(this: &HtmlElement, cell: StateCell, slot: Slot) {
                                     watch_again(&host, cell.clone(), slot.clone());
                                 });
                             }
-                            // It is being moved now, which the guest says.
+                            // It is being moved now, step by step.
+                            (None, _) if step.is_some() => {
+                                let title = match of_profile {
+                                    true => waits::MIGRATING_ACCOUNT,
+                                    false => waits::MIGRATING,
+                                };
+                                let step = step.unwrap_or_default();
+                                boot::moving(&host_for_notice, &cell, title, &step);
+                            }
+                            // Or is about to be, which the guest says.
                             (None, _) => boot::answered(&host_for_notice, &cell, true),
                         }
                     }
@@ -1204,8 +1216,8 @@ mod tests {
         fake.container
             .add_event_listener_with_callback("tonk-move", moved.unchecked_ref())
             .unwrap();
-        button("Convert this space").click();
-        button("Convert this space").click();
+        button(waits::MIGRATE).click();
+        button(waits::MIGRATE).click();
         flush().await;
         assert_eq!(*chosen.borrow(), ["convert"], "asked once");
 

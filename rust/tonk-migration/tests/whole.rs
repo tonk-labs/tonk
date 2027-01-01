@@ -3544,7 +3544,14 @@ async fn it_moves_a_shared_space_on_one_device_alone() -> Result<()> {
         record: &|_, _| Vec::new(),
     };
     let moves = async |device: &Branch| {
-        Box::pin(migrate_and_push(device, &install, &analyzer, session)).await
+        Box::pin(migrate_and_push(
+            device,
+            &install,
+            &analyzer,
+            &|| (),
+            session,
+        ))
+        .await
     };
     // The other one has pulled, and is overtaken.
     let head = other.revision();
@@ -3619,7 +3626,14 @@ async fn it_gives_a_name_to_the_device_whose_move_is_taken() -> Result<()> {
             record: &|_, _| Vec::new(),
         };
         let moves = async |device: &Branch| {
-            Box::pin(migrate_and_push(device, &install, &analyzer, session)).await
+            Box::pin(migrate_and_push(
+                device,
+                &install,
+                &analyzer,
+                &|| (),
+                session,
+            ))
+            .await
         };
         let (wins, other, row, theirs) = match first {
             true => (&a, &b, "plant:1", "pot:1"),

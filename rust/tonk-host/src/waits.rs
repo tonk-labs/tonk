@@ -133,17 +133,65 @@ pub const ACCOUNT_NO_ACCESS: Waits = Waits {
     signs_out: true,
 };
 
-/// This build is a trial, which moves only what a person asks it to.
+/// An earlier release wrote the space, and nobody has asked for its move,
+/// which is for good and for everyone who shares it.
 pub const EARLIER_RELEASE: Waits = Waits {
     icon: "box-archive",
-    title: "Written by an earlier version of Tonk",
-    message: "This is a trial of the next version. It has changed nothing here, and shows \
-              nothing until the space is converted. That is for good, and once it is sent, for \
-              everyone it is shared with. Try it on a copy first.",
-    reading: "",
-    choices: &[("Convert this space", Some(Move::Convert))],
+    title: "This space has to be migrated",
+    message: "It was made with an earlier version of Tonk, which stored spaces in another way. \
+              Nothing has been changed yet. Migrating it is for good, and for everyone who shares \
+              the space. People who still use the earlier version have to update Tonk to go on \
+              with it. What they change before that is kept on their device, and sent once they \
+              have updated. If you don't want that now, you can read the space as it is.",
+    reading: "You are reading this space as it was when this device last connected. To change it, \
+              and to see what others change, it has to be migrated. That is for good, and for \
+              everyone who shares it.",
+    choices: &[
+        (MIGRATE, Some(Move::Convert)),
+        ("Only read it for now", Some(Move::Read)),
+    ],
     signs_out: false,
 };
+
+/// [`EARLIER_RELEASE`] of an account. It has to come first: what makes or joins
+/// a space, and what has one migrated, writes to it.
+pub const ACCOUNT_EARLIER_RELEASE: Waits = Waits {
+    icon: "box-archive",
+    title: "Your account has to be migrated",
+    message: "Tonk was updated, and stores your account in another way now. Nothing has been \
+              changed yet. Migrating it is for good, and for all of your devices: one that still \
+              has the earlier version of Tonk has to be updated to go on with your account. Your \
+              spaces stay as they are. Each asks for itself when you open it.",
+    reading: "You can open your spaces and read them now. To make, join, rename or remove one, your \
+              account has to be migrated first. That is for good, and for all of your devices.",
+    choices: &[(MIGRATE_ACCOUNT, Some(Move::Convert))],
+    signs_out: true,
+};
+
+/// What the button says that has an account moved.
+pub const MIGRATE_ACCOUNT: &str = "Migrate my account";
+
+/// What the button says that has a space moved.
+pub const MIGRATE: &str = "Migrate this space";
+
+/// What is said while a move is made that [`STEPS`] tell of.
+pub const MIGRATING: &str = "Migrating this space";
+
+/// The same of an account.
+pub const MIGRATING_ACCOUNT: &str = "Migrating your account";
+
+/// The steps of a move, in their order: how the worker names each, and what it
+/// is called.
+pub const STEPS: &[(&str, &str)] = &[
+    ("fetching", "Fetch the latest changes"),
+    ("converting", "Convert it on this device"),
+    ("sending", "Send the result"),
+];
+
+/// What is said under the steps.
+pub const STEPS_MESSAGE: &str = "With a lot of data this can take a few minutes. Nothing is changed before \
+                                 the last step is done, so you can close Tonk and start again \
+                                 later without losing anything.";
 
 /// A later version of tonk moved what the space's server holds, so it can be
 /// neither caught up with nor moved here. The page asks for the update in a
@@ -191,6 +239,7 @@ pub fn of_account(control: &str) -> Option<&'static Waits> {
     match control {
         "waits-for-connection" => Some(&ACCOUNT_NO_SERVER),
         "waits-for-access" => Some(&ACCOUNT_NO_ACCESS),
+        "earlier-release" => Some(&ACCOUNT_EARLIER_RELEASE),
         control => of(control),
     }
 }
@@ -212,7 +261,8 @@ mod tests {
             assert!(!space.signs_out, "a space's page signs nobody out");
         }
         let held = of_account("earlier-release").unwrap();
-        assert_eq!(held.title, EARLIER_RELEASE.title);
+        assert_eq!(held.title, ACCOUNT_EARLIER_RELEASE.title);
+        assert!(held.signs_out, "nobody is held to it");
         assert!(of_account("pending").is_none());
     }
 }

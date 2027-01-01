@@ -754,6 +754,11 @@ async fn take_over_account(
     match probe_remote_main(&remote, &tonk.operator).await {
         Ok(RemotePresence::Present(head)) => {
             readable_account_head(tonk, &head)?;
+            // Who signs in to an account on this release has it moved with
+            // that: this device has nothing of it to show before.
+            if !met && dialog_reactor::trial::build() == dialog_reactor::trial::Build::Release {
+                super::library::convert(session.handle());
+            }
             may_take_account(tonk, session.handle(), &head)?;
             // The account has content, so it has a library: this
             // device's own installation must not ride the merge (see

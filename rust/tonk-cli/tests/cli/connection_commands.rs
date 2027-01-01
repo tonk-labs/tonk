@@ -137,7 +137,7 @@ async fn removed_workflows_preserve_existing_local_state() -> Result<()> {
             ],
             "account approval page must use HTTP or HTTPS",
         ),
-        (vec!["migrate", "account"], "unrecognized subcommand"),
+        (vec!["migrate", "account"], "no account is signed in"),
         (
             vec!["join", "https://example.test/join#never-print-secret"],
             "invalid invite",

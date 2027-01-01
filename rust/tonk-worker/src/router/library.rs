@@ -233,6 +233,7 @@ impl dialog_reactor::Libraries for Shipped {
     fn converts(&self, asked: &Asked) -> bool {
         let all = std::env::var_os(dialog_reactor::trial::CONVERT);
         dialog_reactor::trial::converts(all.as_deref())
+            || dialog_reactor::trial::moves_unasked(asked)
             || CONVERTING.lock().iter().any(|held| held.covers(asked))
     }
 
@@ -248,7 +249,23 @@ static CONVERTING: parking_lot::Mutex<BTreeSet<Asked>> = parking_lot::Mutex::new
 /// Have the space of `branch` converted when it is opened next: of a profile's
 /// branch, the account it follows, and none that the profile holds beside it.
 pub(crate) fn convert(branch: &dialog_repository::Branch) {
-    CONVERTING.lock().insert(Asked::of(branch));
+    let asked = Asked::of(branch);
+    READING.lock().remove(&asked);
+    CONVERTING.lock().insert(asked);
+}
+
+/// The spaces a person chose to go on reading as they are, until this worker
+/// ends. They are asked again then.
+static READING: parking_lot::Mutex<BTreeSet<Asked>> = parking_lot::Mutex::new(BTreeSet::new());
+
+/// Have the space of `branch` shown as it is, to be read, and not moved.
+pub(crate) fn only_read(branch: &dialog_repository::Branch) {
+    READING.lock().insert(Asked::of(branch));
+}
+
+/// Whether the person chose that ([`only_read`]).
+pub(crate) fn is_only_read(branch: &dialog_repository::Branch) -> bool {
+    READING.lock().contains(&Asked::of(branch))
 }
 
 /// The same for `space`, which follows no account.

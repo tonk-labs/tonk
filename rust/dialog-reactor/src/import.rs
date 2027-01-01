@@ -13,7 +13,10 @@ use super::env::{
     BranchOpenProvider, CommitProvider, LoadProvider, SelectProvider, SettleProvider,
 };
 use super::error::ReactorError;
-use super::{Libraries, installs, trial::Asked};
+use super::{
+    Libraries, installs,
+    trial::{Asked, Build, build},
+};
 
 /// Why what an earlier release exported does not go into a branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,8 +42,8 @@ impl std::fmt::Display for ExportRefused {
 impl std::error::Error for ExportRefused {}
 
 /// Whether a file that an earlier release exported may be imported into
-/// `branch`: its person asked for the conversion, and the branch is new
-/// ([`installs::is_new`]). Ask it before the import, which writes. After it,
+/// `branch`: the branch is new ([`installs::is_new`]), so nobody else has what
+/// is converted, and in a trial its person asked for the conversion. Ask it before the import, which writes. After it,
 /// [`BranchReference::convert`] converts what came.
 ///
 /// # Errors
@@ -51,7 +54,7 @@ pub async fn admits_export<Env: SelectProvider>(
     libraries: &dyn Libraries,
     env: &Env,
 ) -> Result<(), ExportRefused> {
-    if !libraries.converts(&Asked::of(branch)) {
+    if build() == Build::Trial && !libraries.converts(&Asked::of(branch)) {
         return Err(ExportRefused::Held);
     }
     match installs::is_new(branch, env).await {

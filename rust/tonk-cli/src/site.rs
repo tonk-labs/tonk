@@ -378,7 +378,7 @@ impl TonkSite {
     /// on the standard error.
     pub async fn named_branch_to_read(&self, name: &str) -> Result<BranchSession, ReactorError> {
         let waits = match self.named_branch(name).await {
-            Err(error @ ReactorError::Waits { .. }) => error,
+            Err(error @ (ReactorError::Waits { .. } | ReactorError::Held { .. })) => error,
             Ok(opened) => {
                 self.say_late(name).await;
                 return Ok(opened);

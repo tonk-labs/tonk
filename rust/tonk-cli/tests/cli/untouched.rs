@@ -275,6 +275,40 @@ async fn it_moves_what_stays_on_the_device_once_the_space_is_moved() -> Result<(
     Ok(())
 }
 
+/// A release opens a space of the earlier one to read it, and moves it once
+/// its person asks with `tonk migrate space`, which says how far that came.
+#[dialog_common::test]
+async fn it_reads_a_space_of_an_earlier_release_until_it_is_asked_to_move_it() -> Result<()> {
+    let _release = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Release);
+    let test = TestSite::new().await?;
+    write(&test.site, "Milk").await?;
+    let main = test.site.branch().await?.handle().clone();
+    lay_out_earlier(&main, &test.site).await?;
+    let held = stands(&main, &test.site).await?;
+    assert!(held.0, "an earlier release wrote it");
+
+    let site = TonkSite::open_with(&test.site.root, test.config.clone()).await?;
+    for _ in 0..2 {
+        let refused = write(&site, "Tea").await.expect_err("it is only read");
+        let refused = format!("{refused:?}");
+        assert!(refused.contains("tonk migrate space"), "{refused}");
+        let read = site.branch_to_read().await?;
+        assert_ne!(read.handle().name(), "main", "it is read beside");
+        assert!(read.handle().revision().is_some());
+    }
+    assert_eq!(stands(&main, &test.site).await?, held, "it is as it was");
+
+    let steps = std::cell::RefCell::new(Vec::new());
+    let say = |step: &str| steps.borrow_mut().push(step.to_owned());
+    let moved = tonk_cli::trial::converting(tonk_cli::migrate::space(&site, say)).await?;
+    assert!(moved);
+    assert_eq!(steps.take(), ["main: converting it on this device"]);
+    let again = tonk_cli::migrate::space(&site, |_| ()).await?;
+    assert!(!again, "once");
+    write(&site, "Tea").await?;
+    Ok(())
+}
+
 /// The profile tonk 0.9.5 makes for itself, before anyone signs in: see
 /// `stores/profile.sh`.
 const PROFILE: &[u8] = include_bytes!("../stores/profile.json.zst");
