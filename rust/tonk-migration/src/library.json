@@ -2735,6 +2735,8 @@
   "migration/left": "xyz.tonk.migration/left",
   "migration/name": "xyz.tonk.migration/name",
   "migration/reduced": "xyz.tonk.migration/reduced",
+  "migration/went-without": "xyz.tonk.migration/went-without",
+  "migration/were-kept": "xyz.tonk.migration/were-kept",
   "migration/without": "xyz.tonk.migration/without",
   "model-choice/model": "xyz.tonk.model-choice/model",
   "model-choice/provider": "xyz.tonk.model-choice/provider",
