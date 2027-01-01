@@ -264,6 +264,10 @@ async function evictionRecoveryHarness({ mode, guarded = false } = {}) {
     retry,
     status,
     storage,
+    serviceWorkers,
+    registration,
+    successor,
+    timerIds: () => [...timers.keys()],
     reloads: () => reloads,
     reloadedBeforeReplacement: () => reloadedBeforeReplacement,
     updates: () => updates,
@@ -988,6 +992,33 @@ test("eviction recovery exposes retry without destructive fallback", async () =>
     assert.match(result.status.textContent, /check your connection and try again/i, mode);
     assert.equal(result.storage.has("tonk:sw-eviction-reload"), false, mode);
   }
+});
+
+test("eviction recovery resets its stall timeout while install progress arrives", async () => {
+  const result = await evictionRecoveryHarness({ mode: "timeout" });
+  const before = result.timerIds();
+  assert.equal(before.length, 1);
+
+  await result.serviceWorkers.dispatch("message", {
+    data: {
+      type: "tonk-install-progress",
+      build: "b".repeat(16),
+      phase: "verify-worker",
+      completed: 1024,
+      total: 1024,
+    },
+  });
+  const after = result.timerIds();
+  assert.equal(after.length, 1);
+  assert.notEqual(after[0], before[0], "install progress must re-arm the stall timeout");
+  assert.equal(result.retry.hidden, true);
+
+  result.registration.installing = null;
+  result.registration.active = result.successor;
+  result.serviceWorkers.controller = result.successor;
+  await result.serviceWorkers.dispatch("controllerchange");
+  assert.equal(result.reloads(), 1);
+  assert.equal(result.reloadedBeforeReplacement(), false);
 });
 
 test("eviction recovery consumes a prior reload guard without another update", async () => {
