@@ -170,7 +170,8 @@ async fn it_writes_what_a_branch_takes() {
     let open = run(&stack, &shape.query(None, &open).unwrap(), &env).await;
     let mut open = rows(&open);
     open.iter_mut().for_each(|rows| rows.sort());
-    assert_eq!(open, [vec![&*first], vec![&*errand, &*shop]]);
+    let narrowed = super::answer(&first);
+    assert_eq!(open, [vec![&*narrowed], vec![&*errand, &*shop]]);
 
     // One field changed leaves the others.
     let done = shape.assert(&one, &pairs(&[("done", "true")])).unwrap();
@@ -393,7 +394,13 @@ async fn it_asks_for_the_entries_of_a_collection() {
         let found = run(&stack, &shape.query(None, &[]).unwrap(), &env).await;
         let mut found: Vec<&str> = rows(&found).into_iter().flatten().collect();
         found.sort();
-        let mut expected: Vec<&str> = entries.into_iter().chain(record).collect();
+        // Beside a record an entry is asked for under a condition.
+        let under = |entry: &str| match record {
+            Some(_) => super::answer(entry),
+            None => entry.to_owned(),
+        };
+        let mut expected: Vec<String> = entries.into_iter().map(under).collect();
+        expected.extend(record.map(str::to_owned));
         expected.sort();
         assert_eq!(found, expected, "{name}");
     }
