@@ -402,10 +402,18 @@ async fn it_offers_what_dialog_computes() {
         assert!(offered.contains(&name.to_string()), "{name}: {offered:?}");
     }
     assert_eq!(
-        labels("(select [?t ?y] (?t :todo/title ?x) ({:|} math-sum ?y))", &env).await,
+        labels(
+            "(select [?t ?y] (?t :todo/title ?x) ({:|} math-sum ?y))",
+            &env
+        )
+        .await,
         [":of", ":with"]
     );
-    let cells = labels("(select [?t ?x] (?t :todo/title ?x) (?t tree-node {:|}))", &env).await;
+    let cells = labels(
+        "(select [?t ?x] (?t :todo/title ?x) (?t tree-node {:|}))",
+        &env,
+    )
+    .await;
     assert!(cells.contains(&":kind".to_string()), "{cells:?}");
     assert!(!cells.contains(&":of".to_string()), "{cells:?}");
 }
@@ -478,7 +486,11 @@ async fn it_shows_a_member_and_a_word_of_dialogs_own() {
     let kind = hovered("(concept :a/b :the x.a/b :as te|xt)", &env).await;
     assert!(kind.unwrap().contains("Milk"));
 
-    let formula = hovered("(select [?t ?n] (?t :todo/title ?x) (?x text-le|ngth ?n))", &env).await;
+    let formula = hovered(
+        "(select [?t ?n] (?t :todo/title ?x) (?x text-le|ngth ?n))",
+        &env,
+    )
+    .await;
     assert!(
         formula
             .expect("a formula")

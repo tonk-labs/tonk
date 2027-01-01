@@ -202,7 +202,9 @@ fn bound(kind: &Type, name: &str) -> String {
 /// The parts of `fact` as the head of a question with conditions: a list of
 /// them in their order.
 fn answer(fact: &str) -> String {
-    let parts = fact.strip_prefix('(').and_then(|fact| fact.strip_suffix(')'));
+    let parts = fact
+        .strip_prefix('(')
+        .and_then(|fact| fact.strip_suffix(')'));
     format!("[{}]", parts.unwrap_or(fact))
 }
 
