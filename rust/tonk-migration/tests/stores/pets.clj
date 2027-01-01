@@ -22,6 +22,9 @@
   (?this :bowl/note ?text :in _))
 ; Its tags
 (concept :pet/tag :the xyz.pets.pet/tag :as text)
+(concept :pet/tagged :the xyz.pets.pet/tagged :as {})
+(rule (deduce (?this :pet/tagged {}))
+  (?this :pet/tag _ :in _))
 ; D
 (concept :bowl/food :the xyz.pets.bowl/food :as text)
 ; D

@@ -26,7 +26,7 @@ use dialog_varsig::Principal as _;
 use futures_util::{FutureExt as _, TryStreamExt as _};
 use tempfile::TempDir;
 use tonk_migration::{
-    Changed, Entry, Install, Kept, Library, MigrationError, Note, Origin, Outcome, Report,
+    Changed, Entry, Install, Kept, Library, MigrationError, Note, Origin, Outcome, Report, Space,
     Standing, beside, changed, convert, is_document, migrate, migrate_and_push, moved, needed,
     space, standing, yielding,
 };
@@ -4018,5 +4018,77 @@ async fn answers(garden: &Garden, device: &Branch, by_label: bool) -> Result<()>
             device.name()
         );
     }
+    Ok(())
+}
+
+/// A space whose concepts require lists alone: values of one name, a value for
+/// each key, and a list with a text beside it that may be missing.
+const LISTS: &str = r#"{
+    "names": {"playlist": "concept:playlist", "label": "concept:label", "mix": "concept:mix"},
+    "concepts": {
+        "concept:playlist": {"fields": {"song": "the:song"}},
+        "concept:label": {"fields": {"text": "the:text"}},
+        "concept:mix": {"fields": {"track": "the:track", "note": "the:note"}, "optional": ["note"]}
+    },
+    "attributes": {
+        "the:song": {"id": "xyz.songs.playlist/song", "kind": "text", "pick": "all:"},
+        "the:text": {"id": "xyz.songs.label.text/[symbol]", "kind": "text", "pick": "last:"},
+        "the:track": {"id": "xyz.songs.mix/track", "kind": "text", "pick": "all:"},
+        "the:note": {"id": "xyz.songs.mix/note", "kind": "text", "pick": "last:"}
+    },
+    "cells": {
+        "id:cell/1": {"source": "```dialog-yaml\nmix:\n  this: ?m\n  note: ?note\n```"}
+    }
+}"#;
+
+/// Whoever has a list of a concept that requires nothing else is one of it, and
+/// is found by its name: a page of the name lists what it finds so.
+#[tokio::test]
+async fn it_finds_what_has_lists_alone() -> Result<()> {
+    let garden = Garden::open().await?;
+    let new = new(&garden).await?;
+    let mut asked = String::new();
+    for outcome in convert(&serde_json::from_str::<Space>(LISTS)?) {
+        let text = outcome.result.map_err(|kept| anyhow::anyhow!("{kept}"))?;
+        let text = text.text;
+        match outcome.of {
+            Origin::Cell(_) => asked = text,
+            _ => drop(garden.says(&new, &text).await?),
+        }
+    }
+    garden
+        .says(
+            &new,
+            r#"(assert (p:1 :playlist/song* "One"))
+               (assert (p:1 :playlist/song* "Two"))
+               (assert (p:2 :playlist/song* "Three"))
+               (assert (l:1 :text/at* {"en" "Milk"}))
+               (assert (m:1 :mix/track* "One"))
+               (assert (m:1 :mix/note "Loud"))
+               (assert (m:2 :mix/track* "Two"))
+               ; No list, and so none of a mix.
+               (assert (m:3 :mix/note "Alone"))"#,
+        )
+        .await?;
+    for (concept, rows) in [
+        (
+            "songs/playlist",
+            vec!["(p:1 :songs/playlist {})", "(p:2 :songs/playlist {})"],
+        ),
+        ("text/label", vec!["(l:1 :text/label {})"]),
+        (
+            "songs/mix",
+            vec![r#"(m:1 :songs/mix {:note "Loud"})"#, "(m:2 :songs/mix {})"],
+        ),
+    ] {
+        let all = format!("(select (?this :{concept} ?is))");
+        assert_eq!(garden.says(&new, &all).await?, rows, "{concept}");
+    }
+    // A question of the text alone finds the mix that has none.
+    let asked = asked.trim_start_matches("```dialog\n");
+    let asked = asked.trim_end_matches("\n```");
+    assert_eq!(asked, "(select (?m :songs/mix {:note (option ?note)}))");
+    let found = garden.says(&new, asked).await?;
+    assert_eq!(found.len(), 2, "{found:?}");
     Ok(())
 }

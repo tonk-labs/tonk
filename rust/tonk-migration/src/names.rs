@@ -951,11 +951,21 @@ pub(crate) fn renamed(rule: &mut Value, moved: &BTreeMap<String, String>) -> boo
 }
 
 impl Record {
+    /// The fields that a read of the record alone answers, without asking
+    /// which of them are there: none where all of them are optional, since
+    /// such a record is read with the fields beside it.
+    pub fn plain(&self, names: &Names) -> BTreeMap<&String, &Field> {
+        let plain = self.holds(names);
+        match plain.values().any(|field| !field.optional) {
+            true => plain,
+            false => BTreeMap::new(),
+        }
+    }
+
     /// The fields a record of this name holds. One of many values, or a
     /// collection, is read by its own claim instead.
-    pub fn plain(&self, names: &Names) -> BTreeMap<&String, &Field> {
-        let plain: BTreeMap<_, _> = self
-            .fields
+    pub fn holds(&self, names: &Names) -> BTreeMap<&String, &Field> {
+        self.fields
             .iter()
             .filter(|(label, field)| match &self.held {
                 Some(held) => held.contains(*label),
@@ -964,11 +974,7 @@ impl Record {
                     .get(&field.relation)
                     .is_none_or(|claim| !claim.keyed && !field.many()),
             })
-            .collect();
-        match plain.values().any(|field| !field.optional) {
-            true => plain,
-            false => BTreeMap::new(),
-        }
+            .collect()
     }
 
     pub fn label(&self, relation: &str) -> Option<&String> {

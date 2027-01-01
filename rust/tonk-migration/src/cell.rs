@@ -336,7 +336,7 @@ fn concept(
     asked: &[(String, String)],
     this: &str,
 ) -> Result<Vec<String>, Kept> {
-    let plain = record.plain(names);
+    let plain = record.holds(names);
     let mut fields = BTreeMap::new();
     let mut apart = Vec::new();
     for (label, value) in asked {
@@ -367,7 +367,10 @@ fn concept(
         }
     }
     let mut out = Vec::new();
-    if !plain.is_empty() {
+    // Where every field of the record is optional, a field beside it says as
+    // well that the entity is there.
+    let says = plain.values().any(|field| !field.optional);
+    if says || !fields.is_empty() || apart.is_empty() {
         let fields: Vec<String> = fields.into_values().collect();
         out.push(match fields.is_empty() {
             true => format!("({this} :{} _)", record.short),

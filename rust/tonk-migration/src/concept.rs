@@ -237,7 +237,9 @@ fn declare(names: &Names, relation: &str, declared: &mut BTreeSet<String>) -> St
 ///
 /// A field that holds many values, or a collection, is no field of the
 /// record: it is read by its own claim, a value at a time. An entity with
-/// none is still not one of the concept.
+/// none is still not one of the concept. Where no other field is left the
+/// record holds nothing, `{}`: it says which entities are of the concept, and
+/// a page and a query of its name list them.
 fn concept(
     space: &Space,
     names: &Names,
@@ -263,7 +265,7 @@ fn concept(
             }
         }
     }
-    if !plain.fields.values().any(|field| !field.optional) {
+    if there.is_empty() && plain.fields.values().all(|field| field.optional) {
         return text;
     }
     text += &described(space.concepts[address].description.as_deref());
