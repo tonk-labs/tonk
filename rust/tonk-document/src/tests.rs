@@ -926,6 +926,42 @@ async fn it_draws_a_view_as_the_branch_changes() {
     assert!(!said.contains("button") && said.contains("Milk"), "{said}");
 }
 
+/// A view that is uninstalled is gone from the page that shows it, and is
+/// drawn there again once it is put back.
+#[dialog_common::test]
+async fn it_draws_a_view_that_is_uninstalled_and_put_back() {
+    let (stack, env) = holding(TODO).await;
+    run(&stack, LIST, &env).await.unwrap();
+    let milk = r#"(assert (todo:1 :todo/title "Milk"))"#;
+    run(&stack, milk, &env).await.unwrap();
+    let mut drawing = Drawing::new(stack.clone(), &todo(Some("todo:1"))).unwrap();
+    let drawn = drawing.step(&env).await.unwrap().expect("it is drawn");
+    assert_eq!(drawn.state, State::Ready);
+
+    run(
+        &stack,
+        "(concept :rule/derives :the dialog.rule/derives :as entity)",
+        &env,
+    )
+    .await
+    .unwrap();
+    let rules = "(select (?rule :rule/derives on:app.todo.view/ui))";
+    let rules = run(&stack, rules, &env).await.unwrap().after;
+    let rule = rules[0].results[0].text.trim_start_matches('(').split(' ');
+    let rule = rule.take(1).collect::<String>();
+    run(&stack, &format!("(uninstall {rule})"), &env)
+        .await
+        .unwrap();
+    let gone = drawing.step(&env).await.unwrap().expect("it is gone");
+    assert_eq!(gone.state, State::Undefined);
+
+    run(&stack, LIST, &env).await.unwrap();
+    let back = drawing.step(&env).await.unwrap().expect("it is back");
+    assert_eq!(back.state, State::Ready);
+    let said = serde_json::to_string(&back).unwrap();
+    assert!(said.contains("Milk"), "{said}");
+}
+
 /// A record is told of as it was written, its fields in their order.
 #[dialog_common::test]
 async fn it_tells_a_record_as_it_was_written() {

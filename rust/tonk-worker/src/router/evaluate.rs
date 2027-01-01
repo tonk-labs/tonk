@@ -1161,7 +1161,7 @@ mod tests {
         let [said] = &again.diagnostics[..] else {
             panic!("one warning: {:?}", again.diagnostics);
         };
-        assert!(said.message.contains("(uninstall rule:"), "{said}");
+        assert!(said.message.contains("(uninstall deduce:"), "{said}");
         assert_eq!(said.range.map(|range| range.start.line), Some(1));
     }
 

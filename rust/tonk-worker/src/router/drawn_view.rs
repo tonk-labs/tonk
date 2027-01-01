@@ -269,20 +269,12 @@ impl Drop for Streamed {
     }
 }
 
-/// Every definition of a view the branch holds, by its entity: a view that is
-/// defined, changed or taken back changes the answer. Its form stays beside a
-/// rule that is uninstalled, so what the rule derives is asked for too: that
-/// goes with the rule, and is back when the same view is.
+/// What every rule the branch holds concludes, by the rule: a view is a rule,
+/// so one that is defined, changed or taken back changes the answer.
 fn definitions() -> ConceptQuery {
-    let field = |name: &str, relation: &str| {
-        let relation: Relation = relation.parse().expect("a relation");
-        let field = AttributeDescriptor::new(relation, "", Cardinality::Many, None);
-        (name.to_owned(), field)
-    };
-    let fields = vec![
-        field("shape", "dialog.meta/shape"),
-        field("derives", "dialog.rule/derives"),
-    ];
+    let relation: Relation = "dialog.rule/derives".parse().expect("a relation");
+    let derives = AttributeDescriptor::new(relation, "", Cardinality::Many, None);
+    let fields = vec![("derives".to_owned(), derives)];
     let mut terms = Parameters::new();
     terms.insert("this".into(), Term::var("this"));
     ConceptQuery {
@@ -1351,8 +1343,11 @@ mod tests {
         request.extensions_mut().insert(crate::router::OwnPage);
         let answer = host.app.clone().oneshot(request).await.unwrap();
         assert_eq!(answer.status(), StatusCode::NO_CONTENT);
-        assert_eq!(value(&page.drawn().await), Some("Milk"));
+        // What the view is found by was taken away with all that says 0.6.
+        assert_eq!(page.drawn().await["absent"], "view");
         assert!(!stands().await.0);
+        host.write(CARD).await;
+        assert_eq!(value(&page.drawn().await), Some("Milk"));
     }
 
     /// Nothing is written of a page that showed something else, and its field

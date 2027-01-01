@@ -146,10 +146,7 @@ pub(crate) async fn deduces<E: Reader>(branch: &Branch, env: &E) -> Result<bool,
 /// What the rules of `branch` that somebody wrote on 0.6 are found by. Dialog
 /// names a rule by its definition since then. So is one that its migration made
 /// of a rule of 0.5, which says from which, and is left out.
-pub(crate) async fn deduced<E: Reader>(
-    branch: &Branch,
-    env: &E,
-) -> Result<Vec<Fact>, ReadError> {
+pub(crate) async fn deduced<E: Reader>(branch: &Branch, env: &E) -> Result<Vec<Fact>, ReadError> {
     let rules = valued(branch, "dialog.rule/derives", env);
     let (mut rules, moved) = try_join(rules, valued(branch, MOVED, env)).await?;
     let moved: HashSet<Entity> = moved.into_iter().map(|rule| rule.of).collect();
