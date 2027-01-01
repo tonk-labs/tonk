@@ -1343,10 +1343,10 @@ mod tests {
         request.extensions_mut().insert(crate::router::OwnPage);
         let answer = host.app.clone().oneshot(request).await.unwrap();
         assert_eq!(answer.status(), StatusCode::NO_CONTENT);
-        // What the view is found by was taken away with all that says 0.6.
-        assert_eq!(page.drawn().await["absent"], "view");
+        // What a definition is found by was taken away with all that says 0.6.
+        assert_eq!(page.drawn().await["absent"], "model");
         assert!(!stands().await.0);
-        host.write(CARD).await;
+        host.write(&format!("{TODO}\n{CARD}")).await;
         assert_eq!(value(&page.drawn().await), Some("Milk"));
     }
 
