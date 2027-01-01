@@ -8,7 +8,9 @@ use dialog_corpus::{Entity, Value};
 use dialog_notation::apply::{Did, DocumentReport};
 use dialog_notation::live::LiveError;
 use dialog_notation::{Checked, Declaration, Diagnostic, Parameters, Point, Syntax, Written};
+use dialog_query::Attribution;
 use dialog_query::concept::descriptor::ConceptStatement;
+use dialog_repository::{Replaced, memory_layer};
 use tonk_worker_api::{Commits, Match, Place, Range, Row, Said, Sends, Severity};
 
 /// What `diagnostic` says of `text`, `written` of which says where each form is.
@@ -305,6 +307,95 @@ pub(crate) fn displaces(form: &Syntax) -> Vec<String> {
     let one = one.filter(|relation| !relation.ends_with(['*', '!']));
     one.map(|relation| format!("(select ({of} {relation} ?held{layer}))"))
         .collect()
+}
+
+/// A form that asserts facts of one entity, each of which it names.
+struct Asserted<'a> {
+    of: &'a Syntax,
+    this: &'a Entity,
+    /// `:in` and the layer, where the form says one.
+    layer: &'a [Syntax],
+    facts: Vec<(&'a Syntax, &'a Attribution)>,
+}
+
+/// `form` as an [`Asserted`]: `None` where what it writes is not said name by
+/// name, as where it is found, or where one name stands for several facts.
+fn asserted<'a>(form: &'a Syntax, did: &'a [Did], names: &Names) -> Option<Asserted<'a>> {
+    let (Syntax::Application(word, said), [Did::Asserted(facts)]) = (form, did) else {
+        return None;
+    };
+    let (Syntax::Reference(word), [Syntax::Application(of, said)]) = (&**word, &said.items[..])
+    else {
+        return None;
+    };
+    if word != "assert" || !matches!(**of, Syntax::Constant(_)) {
+        return None;
+    }
+    let mut layer: &[Syntax] = &[];
+    let mut named = Vec::new();
+    for pair in said.items.as_chunks::<2>().0 {
+        let name = pair[0].as_label()?;
+        if name == "in" {
+            layer = pair;
+            continue;
+        }
+        let the = names.0.get(name.trim_end_matches('*'))?;
+        let mut facts = facts.with.iter();
+        named.push((&pair[0], facts.find(|fact| fact.the.as_str() == the)?));
+    }
+    (named.len() == facts.with.len()).then_some(Asserted {
+        of,
+        this: &facts.this,
+        layer,
+        facts: named,
+    })
+}
+
+/// Whether the commit tells what [`displaces`] asks of `form`
+/// ([`Stood::rows`]).
+pub(crate) fn is_told(form: &Syntax, did: &[Did], names: &Names) -> bool {
+    asserted(form, did, names).is_some()
+}
+
+/// What a commit found where its document writes one value: by the layer, the
+/// relation and the entity.
+pub(crate) struct Stood(BTreeMap<(Entity, String, Entity), Vec<Value>>);
+
+impl Stood {
+    pub fn of(replaced: Vec<Replaced>) -> Stood {
+        let mut stood = BTreeMap::<_, Vec<Value>>::new();
+        for Replaced { layer, fact } in replaced {
+            let at = (layer, fact.the.to_string(), fact.of);
+            stood.entry(at).or_default().push(fact.is);
+        }
+        Stood(stood)
+    }
+
+    /// The rows of what stood where `form` writes.
+    pub fn rows(&self, form: &Syntax, did: &[Did], names: &Names) -> Vec<Row> {
+        let Some(form) = asserted(form, did, names) else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        for (name, fact) in &form.facts {
+            let layer = fact.layer.clone().unwrap_or_else(memory_layer);
+            let at = (layer, fact.the.to_string(), form.this.clone());
+            for is in self.0.get(&at).into_iter().flatten() {
+                let mut items = vec![(*name).clone(), Syntax::Constant(is.clone())];
+                items.extend_from_slice(form.layer);
+                let terms = Default::default();
+                let of = Box::new(form.of.clone());
+                let row = Syntax::Application(of, Parameters { items, terms });
+                rows.push(Row {
+                    text: row.to_string(),
+                    relation: names.relation(&row),
+                    transient: false,
+                    sends: Vec::new(),
+                });
+            }
+        }
+        rows
+    }
 }
 
 /// The commands `report` says were sent, each by its entity and relation.

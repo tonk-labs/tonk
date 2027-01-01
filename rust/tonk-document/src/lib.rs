@@ -31,7 +31,7 @@ use dialog_notation::{
 };
 use dialog_query::concept::descriptor::ConceptStatement;
 use dialog_repository::{
-    Branch, CommitError, Effect, PublishError, Retractions, Snapshot, Stack, StackEnv,
+    Branch, CommitError, Effect, PublishError, Replaced, Retractions, Snapshot, Stack, StackEnv,
 };
 use futures_util::StreamExt as _;
 
@@ -356,8 +356,9 @@ impl Document {
     }
 
     /// [`Self::ask`], with what each form that writes takes from `store`, or
-    /// puts another value in place of.
-    async fn stands<S, E>(&self, store: &S, env: &E) -> Vec<Match>
+    /// puts another value in place of. Of a form in `told` it is not asked: the
+    /// commit tells it ([`report::Stood`]).
+    async fn stands<S, E>(&self, store: &S, told: &BTreeSet<usize>, env: &E) -> Vec<Match>
     where
         S: Store + Read<E> + dialog_common::ConditionalSync,
         for<'a> &'a S: Into<StoredRules<'a>> + Into<Live>,
@@ -365,6 +366,7 @@ impl Document {
     {
         let mut blocks = self.ask(store, env).await;
         let writes = (0..self.forms.len()).filter(|form| !self.asks(*form));
+        let writes = writes.filter(|form| !told.contains(form));
         let questions = writes.flat_map(|form| {
             let asked = report::displaces(&self.forms[form]).into_iter();
             asked.map(move |question| (form, question))
@@ -393,6 +395,32 @@ impl Document {
         blocks
     }
 
+    /// The forms of which the commit tells what they put another value in place
+    /// of.
+    fn told(&self, report: &DocumentReport) -> BTreeSet<usize> {
+        let names = report::Names::of(&self.checked);
+        let forms = self.forms.iter().zip(&report.forms).enumerate();
+        let told = forms.filter(|(_, (form, did))| report::is_told(form, &did.did, &names));
+        told.map(|(form, _)| form).collect()
+    }
+
+    /// `before`, with what the commit says stood where the forms in `told`
+    /// write.
+    fn stood(
+        &self,
+        before: &mut [Match],
+        told: &BTreeSet<usize>,
+        report: &DocumentReport,
+        replaced: Vec<Replaced>,
+    ) {
+        let stood = report::Stood::of(replaced);
+        let names = report::Names::of(&self.checked);
+        for form in told {
+            let rows = stood.rows(&self.forms[*form], &report.forms[*form].did, &names);
+            before[*form].results.extend(rows);
+        }
+    }
+
     /// Each form as it would be answered had the document been applied to
     /// `stack`, and how much it would write. Nothing is written.
     pub async fn preview<E>(&self, stack: &Stack, env: &E) -> Result<Preview, Failed>
@@ -401,7 +429,7 @@ impl Document {
     {
         let (transaction, report) = self.stage(stack.transaction(), env).await?;
         let pending = preview::Staged::new(transaction, stack);
-        let before = self.stands(stack, env).await;
+        let before = self.stands(stack, &BTreeSet::new(), env).await;
         let mut blocks = self.ask(&pending, env).await;
         let names = report::Names::of(&self.checked);
         for form in (0..self.forms.len()).filter(|form| !self.asks(*form)) {
@@ -460,7 +488,6 @@ impl Document {
             if stack.head() != self.head {
                 self = self.again(stack, env).await?;
             }
-            let before = self.stands(stack, env).await;
             let retractions = Retractions::new();
             let (mut transaction, mut report) = self.stage(stack.transaction(), env).await?;
             if let Some((_, sent)) = report::sent(&report).find(|(this, sent)| forbids(this, sent))
@@ -470,6 +497,8 @@ impl Document {
             if report::sent(&report).next().is_some() {
                 transaction = transaction.assert(tick.clone());
             }
+            let told = self.told(&report);
+            let mut before = self.stands(stack, &told, env).await;
             let publish = transaction.tell(&retractions).commit().publish();
             let landed = match publish.perform(env).await.map_err(Failed::from) {
                 Err(Failed::Moved) if attempt < ATTEMPTS => {
@@ -480,6 +509,7 @@ impl Document {
                 landed => landed?,
             };
             report.told(retractions.take());
+            self.stood(&mut before, &told, &report, retractions.take_replaced());
             let effect = Some(landed.effect()).filter(|effect| !effect.is_empty());
             let landed = (landed.revision().clone(), effect);
             return Ok(self.committed(stack, before, landed, report, env).await);
@@ -497,17 +527,19 @@ impl Document {
         if branch.head() != self.head {
             return Err(Failed::Moved);
         }
-        let before = self.stands(branch, env).await;
         let retractions = Retractions::new();
         let (transaction, mut report) = self.stage(branch.transaction(), env).await?;
         if let Some((_, sent)) = report::sent(&report).next() {
             return Err(Failed::Command(sent.to_string()));
         }
+        let told = self.told(&report);
+        let mut before = self.stands(branch, &told, env).await;
         // Published apart: one that loses to another writer fails, and is
         // not built again.
         let batch = transaction.tell(&retractions).commit().perform(env);
         let landed = (batch.await?.publish().perform(env).await?, None);
         report.told(retractions.take());
+        self.stood(&mut before, &told, &report, retractions.take_replaced());
         Ok(self.committed(branch, before, landed, report, env).await)
     }
 
