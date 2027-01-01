@@ -478,8 +478,7 @@ impl<'a> BranchReference<'a> {
             let mut served = shared;
             if shared {
                 let pulled = async {
-                    self.may_sync(env).await?;
-                    let mut pull = self.pull(Download::QueriedRanges);
+                    let mut pull = self.pull(Download::QueriedRanges).of_the_move();
                     if moving::ask_upstream(branch, env).await? {
                         pull = pull.assuming_upstream();
                     }
