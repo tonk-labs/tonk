@@ -163,12 +163,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
             std::fs::remove_file(freed)
         });
-        remember(
-            site.repository.subject().into(),
-            &head,
-            site.operator.inner(),
-        )
-        .await?;
+        remember(site.repository.subject(), &head, site.operator.inner()).await?;
         other.await??;
         assert_eq!(std::fs::read(&entry)?, head);
         Ok(())
