@@ -307,7 +307,9 @@ behavior remain in the verification backlog rather than this file.
 - **Raised by:** trying a note in two tabs.
 - **Status:** Fixed in source.
   [`outside-write.test.ts`](../../rust/tonk-prose/src-js/editor/outside-write.test.ts)
-  drives the editor. No committed test drives two tabs.
+  drives the editor. No committed test drives two tabs. Typing in both tabs at
+  the same time still loses words: an edit that is not saved yet is dropped,
+  not merged, where a text comes from the other tab.
 
 ## Medium
 
