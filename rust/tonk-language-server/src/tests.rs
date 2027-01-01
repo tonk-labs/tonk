@@ -27,7 +27,7 @@ const URI: &str = "tonk-buffer:///did:key:zAlice/main/scratch-0";
 const LIBRARY: &str = r#"
 (concept :todo/title @description "What is to be done." :the app.todo/title :as text)
 (concept :todo/done :the app.todo/done :as boolean)
-(concept :todo/state :the app.todo/state :as [:open :closed])
+(concept :todo/state :the app.todo/state :as #[:open :closed])
 (concept :todo/notes :the app.todo.notes :as {text text})
 ; One thing to do.
 (concept :todo/card :the app.todo/card :as

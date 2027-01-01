@@ -8,11 +8,12 @@
 @skip { space | Comment }
 
 form {
-  List | Vector | Record | Set | Quoted | Text | atom
+  List | Vector | Choice | Record | Set | Quoted | Text | atom
 }
 
 List { "(" (Definition | Write | Operator)? form* ")" }
 Vector { "[" form* "]" }
+Choice { "#[" form* "]" }
 Record { "{" form* "}" }
 Set { "#{" form* "}" }
 Quoted { ("'" | "`") form }
@@ -29,7 +30,7 @@ atom {
 }
 
 @tokens {
-  // A comma is a blank inside `[…]`, `{…}` and `#{…}`; where it is not
+  // A comma is a blank inside `[…]`, `#[…]`, `{…}` and `#{…}`; where it is not
   // one, the check says so.
   space { ($[ \t\n\r\f,] | $[\u{a0}\u{2000}-\u{200a}\u{2028}\u{2029}\u{3000}])+ }
   Comment { ";" ![\n]* }
@@ -37,7 +38,7 @@ atom {
   // document, as the reader has it.
   Text { '"' (!["\\] | "\\" _)* '"'? }
   "("[closedBy=")"] ")"[openedBy="("]
-  "["[closedBy="]"] "]"[openedBy="["]
+  "["[closedBy="]"] "#["[closedBy="]"] "]"[openedBy="[ #["]
   "{"[closedBy="}"] "#{"[closedBy="}"] "}"[openedBy="{ #{"]
   "'" "`"
 }

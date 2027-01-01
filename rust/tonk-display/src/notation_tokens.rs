@@ -144,7 +144,9 @@ pub fn collect_marks(text: &str) -> Vec<Mark> {
                 Some(Decoration::Comment),
             ),
             '"' => (quoted(rest), Some(Decoration::String)),
-            '#' if rest.starts_with("#{") => (2, Some(Decoration::Punctuation)),
+            '#' if rest.starts_with("#{") || rest.starts_with("#[") => {
+                (2, Some(Decoration::Punctuation))
+            }
             '(' | ')' | '[' | ']' | '{' | '}' | '\'' | '`' => (1, Some(Decoration::Punctuation)),
             _ => {
                 let length = rest.find(ends_word).unwrap_or(rest.len());

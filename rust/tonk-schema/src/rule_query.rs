@@ -212,7 +212,7 @@ impl Application for AnonymousRuleQuery {
 /// Takes the raw `Provider<Select>` selection env that
 /// [`Application::evaluate`] is handed, rather than a `&Branch`.
 /// Returns `None` when the entity has no `source` claim (a dangling
-/// index entry) or the body decodes as a deductive rule (a
+/// index entry) or what it holds is a deductive rule (a
 /// `dialog.rule/induces` claim on a deductive body is inert).
 async fn load_stored_rule<'a, Env>(
     entity: &Entity,
@@ -223,20 +223,15 @@ where
 {
     let source_claims: Vec<dialog_query::Claim> = the!("dialog.rule/source")
         .of(Term::<Entity>::from(entity.clone()))
-        .is(Term::<Vec<u8>>::var("__rule_query_source"))
+        .is(Term::<dialog_corpus::Composite>::var("__rule_query_source"))
         .perform(env)
         .try_vec()
         .await?;
     let Some(source_claim) = source_claims.into_iter().next() else {
         return Ok(None);
     };
-    let Value::Bytes(source) = source_claim.is else {
-        return Err(EvaluationError::Store(
-            "dialog.rule/source claim was not bytes".to_string(),
-        ));
-    };
 
-    Ok(InductiveRule::decode(&source).ok())
+    Ok(InductiveRule::restore(&source_claim.is).ok())
 }
 
 /// The well-known descriptor for the "rule of rules" head.

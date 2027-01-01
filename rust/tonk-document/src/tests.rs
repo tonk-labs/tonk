@@ -302,7 +302,7 @@ async fn it_says_that_a_view_saved_again_is_not_in_force() {
     };
     assert_eq!(said.severity, Severity::Warning);
     assert_eq!(said.form, Some(1));
-    assert!(said.message.contains("(uninstall rule:"), "{said}");
+    assert!(said.message.contains("(uninstall deduce:"), "{said}");
 }
 
 #[dialog_common::test]
@@ -468,7 +468,7 @@ async fn it_lists_the_concepts_a_branch_holds() {
     let (stack, env) = holding(
         r#"(concept :todo/card @description "What to do." :the app.todo/card :as
   {:title text :due (option text) :by entity})
-(concept :todo/state :the app.todo/state :as [:open :closed])
+(concept :todo/state :the app.todo/state :as #[:open :closed])
 (concept :todo/notes :the app.todo.notes :as {text text})"#,
     )
     .await;
@@ -492,7 +492,7 @@ async fn it_lists_the_concepts_a_branch_holds() {
 #[dialog_common::test]
 async fn it_reads_one_name_as_the_list_of_all_has_it() {
     let own = r#"(concept :todo/card :the app.todo/card :as
-  {:title text :due (option text) :state [:open :closed]})
+  {:title text :due (option text) :state #[:open :closed]})
 (concept :todo/notes :the app.todo.notes :as {text text})"#;
     let text = format!("{}\n{own}", library(tonk_library::SPACE).await);
     let (stack, env) = holding(&text).await;
@@ -602,7 +602,7 @@ async fn invoked(record: serde_json::Value, followed_at: Option<f64>) -> Result<
     let (stack, env) = holding(
         r#"(concept :space/create :the app.space/create :as
   {:name text :open text :size (option natural) :at (option float) :copy-from (option entity)
-   :mode (option [:fast :slow])})
+   :mode (option #[:fast :slow])})
 (concept :command/invoked-at :the app.command/invoked-at :as float)
 (concept :command/concept :the app.command/concept :as entity)"#,
     )
@@ -667,7 +667,7 @@ async fn it_sends_no_command_that_does_not_fit() {
         ),
         (
             serde_json::json!({ "name": "a", "open": "", "mode": ":other" }),
-            "`:mode` of `:space/create` is [:fast :slow], and \":other\" is none",
+            "`:mode` of `:space/create` is #[:fast :slow], and \":other\" is none",
         ),
     ] {
         assert_eq!(invoked(record, None).await, Err(why.to_string()));

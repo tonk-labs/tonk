@@ -7,7 +7,6 @@ use dialog_notation::store::Read as _;
 use dialog_notation::{Syntax, parse};
 use dialog_peer::helpers::{test_repo, test_session_with_peer};
 use dialog_query::attribute::query::all::AttributeQueryAll;
-use dialog_query::rule::DeductiveRule;
 use dialog_query::{Relation, Term};
 use dialog_repository::{Stack, StackEnv};
 use tonk_document::{Document, Match};
@@ -67,11 +66,9 @@ async fn rules(stack: &Stack, env: &(impl Writer + StackEnv)) -> Vec<Concluded> 
     let source = Term::from(source);
     let all = AttributeQueryAll::new(source, Term::var("of"), Term::var("is"), Term::var("by"));
     let read = stack.read(all, &[], env).await.unwrap().rows;
-    let rules = read.into_iter().filter_map(|row| match row.is {
-        Value::Bytes(body) => Concluded::of(&DeductiveRule::decode(&body).unwrap()),
-        _ => None,
-    });
-    rules.collect()
+    read.iter()
+        .filter_map(|row| Concluded::of(&row.of, &row.is))
+        .collect()
 }
 
 fn field(name: &str, kind: &str, many: bool) -> NewField {
@@ -462,7 +459,8 @@ async fn it_reads_how_a_field_is_kept() {
 (concept :score/seen :the app.score/seen :as text)
 (concept :app/thing :the app.list/thing :as {:best natural :note (option text) :seen text})
 (rule (deduce (?this :app/thing {:best ?best :note (option ?note) :seen ?seen}))
-  (?this :score/best* (max ?best) :in _)
+  (?this :score/best* ?one :in _)
+  (?best = (max ?one))
   (?this :score/note (option ?note) :in _)
   (?this :score/seen ?seen :in :session))"#;
     run(&stack, text, &env).await;

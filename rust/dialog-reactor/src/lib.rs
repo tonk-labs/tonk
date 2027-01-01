@@ -18,6 +18,8 @@
 
 // Tests commit with the one-step publish, which fails on a lost race:
 // a test's branch has no other writer to lose one to.
+// A command's future holds those of the repository, deeper than the default.
+#![cfg_attr(test, recursion_limit = "256")]
 #![cfg_attr(test, allow(deprecated))]
 
 use std::collections::HashMap;

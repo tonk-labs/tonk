@@ -528,7 +528,8 @@ impl View {
 fn same(held: &Subscription, found: &Subscription) -> bool {
     let rules = |view: &Subscription| {
         let shaped = &view.shaped;
-        let rules = shaped.laid.iter().chain(&shaped.stored);
+        let stored = shaped.stored.iter().map(|defined| &defined.rule);
+        let rules = shaped.laid.iter().chain(stored);
         rules.map(DeductiveRule::this).collect::<Vec<_>>()
     };
     let (one, other) = (&held.shaped, &found.shaped);
@@ -538,7 +539,6 @@ fn same(held: &Subscription, found: &Subscription) -> bool {
         && one.subject == other.subject
         && one.value == other.value
         && one.premises == other.premises
-        && one.source == other.source
         && rules(held) == rules(found)
 }
 

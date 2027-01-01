@@ -3,14 +3,16 @@
 //! Read are the domains tonk keeps its definitions under, each in one scan,
 //! and of a person's own data what names a definition by its address.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use dialog_corpus::{Entity, Fact, Relation, Selector, Symbol, Value};
 use dialog_notation::live::Reader;
 use dialog_query::attribute::query::DynamicAttributeQuery;
+use dialog_query::definition::names_definition;
+use dialog_query::rule::{DeductiveRule, InductiveRule};
 use dialog_query::{Cardinality, Term};
 use dialog_repository::{Branch, moved_to};
-use futures_util::future::try_join_all;
+use futures_util::future::{try_join, try_join_all};
 use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 use serde::Deserialize;
 use sha2_0_10::{Digest as _, Sha256};
@@ -49,6 +51,10 @@ pub(crate) const INDEXES: [&str; 2] = ["derives", "on"];
 
 /// What a rule's body is stored as, beside [`INDEXES`].
 pub(crate) const SOURCE: &str = "source";
+
+/// What Dialog's own migration says of a rule it moved, or that an import
+/// did: the entity the rule had on 0.5. One that a person wrote on 0.6 has none.
+const MOVED: &str = "dialog.meta/moved-from";
 
 /// How many reads of [`naming`] wait at once.
 pub(crate) const READS: usize = 32;
@@ -131,20 +137,24 @@ pub(crate) async fn states<E: Reader>(branch: &Branch, env: &E) -> Result<bool, 
     Ok(concepts.try_next().await?.is_some())
 }
 
-/// The start of what a rule of the notation is found by, where it stands for a
-/// part of another: Dialog keeps the domain, and no 0.5 wrote there.
-const PART: &str = "on:dialog.n.";
-
 /// Whether `branch` holds a rule that only the notation writes: tonk's library
 /// has some.
 pub(crate) async fn deduces<E: Reader>(branch: &Branch, env: &E) -> Result<bool, ReadError> {
-    let rules = valued(branch, "dialog.rule/derives", env).await?;
-    Ok(rules.iter().any(is_part))
+    Ok(!deduced(branch, env).await?.is_empty())
 }
 
-/// Whether `rule` says of a rule that it is one of [`deduces`].
-pub(crate) fn is_part(rule: &Fact) -> bool {
-    matches!(&rule.is, Value::Entity(on) if on.as_str().starts_with(PART))
+/// What the rules of `branch` that somebody wrote on 0.6 are found by. Dialog
+/// names a rule by its definition since then. So is one that its migration made
+/// of a rule of 0.5, which says from which, and is left out.
+pub(crate) async fn deduced<E: Reader>(
+    branch: &Branch,
+    env: &E,
+) -> Result<Vec<Fact>, ReadError> {
+    let rules = valued(branch, "dialog.rule/derives", env);
+    let (mut rules, moved) = try_join(rules, valued(branch, MOVED, env)).await?;
+    let moved: HashSet<Entity> = moved.into_iter().map(|rule| rule.of).collect();
+    rules.retain(|rule| names_definition(&rule.of) && !moved.contains(&rule.of));
+    Ok(rules)
 }
 
 /// Whether the rule at `of` is one that 0.5 wrote, or that Dialog's own
@@ -154,16 +164,14 @@ pub(crate) async fn is_of_0_5<E: Reader>(
     of: Entity,
     env: &E,
 ) -> Result<bool, ReadError> {
-    let the = format!("dialog.rule/{SOURCE}").parse()?;
-    let bodies = Selector::new().the(the).of(of);
-    let bodies = branch.claims().select(bodies).to_owned().perform(env);
-    let bodies: Vec<Fact> = bodies.await?.try_collect().await?;
-    let mut bodies = bodies.iter().map(|body| &body.is);
-    // A rule of the library that Dialog moved is none the notation wrote.
-    Ok(bodies.any(|body| {
-        let notation = decoded(body).is_ok_and(|source| is_notation(&source));
-        !(is_later(body) && notation)
-    }))
+    let read = async |the: &str| -> Result<Vec<Fact>, ReadError> {
+        let facts = Selector::new().the(the.parse()?).of(of.clone());
+        let facts = branch.claims().select(facts).to_owned().perform(env);
+        Ok(facts.await?.try_collect().await?)
+    };
+    let source = format!("dialog.rule/{SOURCE}");
+    let (bodies, moved) = try_join(read(&source), read(MOVED)).await?;
+    Ok(!moved.is_empty() || bodies.iter().any(|body| is_earlier(&body.is)))
 }
 
 /// The rules that conclude the relation `the` on `branch`.
@@ -345,8 +353,10 @@ pub(crate) async fn last<E: Reader>(
 /// from what a person wrote.
 pub async fn space<E: Reader>(branch: &Branch, env: &E) -> Result<Space, ReadError> {
     let read = DOMAINS.iter().map(|domain| facts(branch, domain, env));
+    let (read, moved) = try_join(try_join_all(read), valued(branch, MOVED, env)).await?;
+    let moved: BTreeSet<String> = moved.iter().map(|rule| rule.of.to_string()).collect();
     let mut held: BTreeMap<(Relation, Entity), Vec<Fact>> = BTreeMap::new();
-    for fact in try_join_all(read).await?.into_iter().flatten() {
+    for fact in read.into_iter().flatten() {
         let cell = held.entry((fact.the.clone(), fact.of.clone())).or_default();
         cell.push(fact);
     }
@@ -360,7 +370,7 @@ pub async fn space<E: Reader>(branch: &Branch, env: &E) -> Result<Space, ReadErr
         last(branch, &the, &of, env).await
     });
     let settled = try_join_all(settled).await?;
-    let mut space = gathered(settled.into_iter().flatten());
+    let mut space = gathered(settled.into_iter().flatten(), &moved);
     // What an earlier run found a name to mean stands.
     for Fact { the, of, is } in facts(branch, DOMAIN, env).await? {
         let Value::String(said) = is else {
@@ -395,7 +405,9 @@ fn declared(said: &str) -> Option<(&str, &str)> {
     this.starts_with("concept:").then_some((facet, this))
 }
 
-fn gathered(facts: impl Iterator<Item = Fact>) -> Space {
+/// `moved` are the rules that Dialog's own migration made of an earlier
+/// release's.
+fn gathered(facts: impl Iterator<Item = Fact>, moved: &BTreeSet<String>) -> Space {
     let library = Library::of_0_5();
     let mut space = Space::default();
     let mut said: BTreeMap<String, String> = BTreeMap::new();
@@ -460,30 +472,33 @@ fn gathered(facts: impl Iterator<Item = Fact>) -> Space {
                 found.insert(of);
             }
             ("dialog.rule", "source", is) => {
-                // Dialog moved it, or it is a rule of 0.6's own.
-                let later = is_later(&is);
-                match decoded(&is) {
-                    Ok(source) => {
-                        if later && !library.running(&of) && is_notation(&source) {
+                let source = match now(&is) {
+                    // A rule of this release that Dialog did not move is none
+                    // to convert.
+                    Some(source) if moved.contains(&of) || library.running(&of) => {
+                        space.running.insert(of.clone());
+                        source
+                    }
+                    Some(_) => continue,
+                    None if !is_earlier(&is) => continue,
+                    None => match decoded(&is) {
+                        Ok(source) => {
+                            if library.became(&is) {
+                                same.insert(of.clone());
+                            }
+                            source
+                        }
+                        Err(found) => {
+                            space.unreadable.insert(of, found);
                             continue;
                         }
-                        if later {
-                            space.running.insert(of.clone());
-                        } else if library.became(&is) {
-                            same.insert(of.clone());
-                        }
-                        let rule = Rule {
-                            source,
-                            description: None,
-                        };
-                        space.rules.insert(of, rule);
-                    }
-                    // It holds what no rule of 0.5 does.
-                    Err(_) if later => {}
-                    Err(found) => {
-                        space.unreadable.insert(of, found);
-                    }
-                }
+                    },
+                };
+                let rule = Rule {
+                    source,
+                    description: None,
+                };
+                space.rules.insert(of, rule);
             }
             ("xyz.tonk.view", facet, Value::String(is)) => {
                 if !library.wrote(&of, facet, &is) {
@@ -602,28 +617,31 @@ fn plain(value: &Value) -> String {
     }
 }
 
-/// Whether a rule's body says a format that no 0.5 wrote.
-fn is_later(body: &Value) -> bool {
+/// Whether a rule's body is one that 0.5 wrote: in no format of a later one,
+/// and not as this release stores a rule.
+fn is_earlier(body: &Value) -> bool {
     /// The latest format of a rule's body that 0.5 has.
     const LATEST: u64 = 3;
     #[derive(Deserialize)]
     struct Stamp {
         format: u64,
     }
-    let (Value::Record(bytes) | Value::Bytes(bytes)) = body else {
-        return false;
+    let later = match body {
+        Value::Record(bytes) | Value::Bytes(bytes) => {
+            serde_ipld_dagcbor::from_slice::<Stamp>(bytes).is_ok_and(|stamp| stamp.format > LATEST)
+        }
+        _ => false,
     };
-    serde_ipld_dagcbor::from_slice::<Stamp>(bytes).is_ok_and(|stamp| stamp.format > LATEST)
+    !later && now(body).is_none()
 }
 
-/// Whether the notation wrote a rule and no 0.5 did, whose premises are all
-/// concepts and formulas: it reads a relation by itself, `{"the": {"symbol:":
-/// …}}`. One that this migration wrote before is none to convert.
-fn is_notation(source: &serde_json::Value) -> bool {
-    let rule = &source["rule"];
-    let premises = ["when", "unless"].map(|part| rule[part].as_array());
-    let mut premises = premises.into_iter().flatten().flatten();
-    premises.any(|premise| premise["assert"]["the"]["symbol:"].is_string())
+/// What the rule that this release stored as `body` says, as an earlier one
+/// wrote it. `None` where `body` is none of this release.
+fn now(body: &Value) -> Option<serde_json::Value> {
+    let bytes = DeductiveRule::restore(body)
+        .map(|rule| rule.encode())
+        .or_else(|_| InductiveRule::restore(body).map(|rule| rule.encode()));
+    serde_ipld_dagcbor::from_slice(&bytes.ok()?).ok()
 }
 
 /// The values an attribute lists.

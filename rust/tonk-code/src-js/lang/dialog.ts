@@ -78,17 +78,17 @@ export const dialogLanguage = LRLanguage.define({
         Text: t.string,
         Comment: t.lineComment,
         "( )": t.paren,
-        "[ ]": t.squareBracket,
+        "[ ] #[": t.squareBracket,
         "{ } #{": t.brace,
         "' `": t.punctuation,
       }),
       indentNodeProp.add({
         Document: () => 0,
-        "List Vector Record Set": bracketed,
+        "List Vector Choice Record Set": bracketed,
         // A line inside a text is the text's: it gets no indent.
         Text: () => null,
       }),
-      foldNodeProp.add({ "List Vector Record Set": foldInside }),
+      foldNodeProp.add({ "List Vector Choice Record Set": foldInside }),
     ],
   }),
   languageData: {

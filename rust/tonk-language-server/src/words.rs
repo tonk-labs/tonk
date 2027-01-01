@@ -136,11 +136,6 @@ pub(crate) const CONSTRAINTS: &[(&str, &str, &str)] = &[
         "`:source` where it has a value, and `:fallback` where it has none.",
         "({:source ?x :fallback false} coalesce ?y)",
     ),
-    (
-        "collection-partition",
-        "`:match` holds the members of `:of` that fit the pattern `:by`, and `:rest` the others.",
-        "({:of ?of :by [1 _]} collection-partition {:match ?match :rest ?rest})",
-    ),
 ];
 
 /// A cell a formula reads or gives.

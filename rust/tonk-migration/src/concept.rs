@@ -1,7 +1,9 @@
 //! A concept, a command and the rules that read a command.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
+use dialog_notation::read as read_forms;
 use serde_json::{Map, Value};
 
 use crate::names::{Claim, Names, Pick, Picture, Record, body, kind, many, stored};
@@ -89,11 +91,13 @@ pub(crate) fn outcomes(space: &Space, names: &Names, naming: &BTreeSet<String>) 
             text += &declaration(record);
         }
         let mut replaces = Vec::new();
+        let mut became = Vec::new();
         let mut kept = Vec::new();
         for (rule, form) in rules.remove(address).unwrap_or_default() {
             match form {
                 Ok(form) => {
                     text += &declared_by(&space.rules[rule], names, &mut declared);
+                    became.extend(numbered(rule, &text, &form));
                     text += &form;
                     replaces.push(rule.clone());
                 }
@@ -122,6 +126,7 @@ pub(crate) fn outcomes(space: &Space, names: &Names, naming: &BTreeSet<String>) 
             result: Ok(Converted {
                 text,
                 replaces,
+                became,
                 notes,
                 ..Converted::default()
             }),
@@ -131,10 +136,14 @@ pub(crate) fn outcomes(space: &Space, names: &Names, naming: &BTreeSet<String>) 
     // Dialog moves the rest as they are stored, and would leave these naming
     // what is no longer there.
     for (address, rule) in plain {
-        let form = converted(address, rule, names, None).map(|form| Converted {
-            text: declared_by(rule, names, &mut declared) + &form,
-            replaces: vec![address.clone()],
-            ..Converted::default()
+        let form = converted(address, rule, names, None).map(|form| {
+            let before = declared_by(rule, names, &mut declared);
+            Converted {
+                became: numbered(address, &before, &form).into_iter().collect(),
+                text: before + &form,
+                replaces: vec![address.clone()],
+                ..Converted::default()
+            }
         });
         out.push(Outcome {
             of: Origin::Rule(address.clone()),
@@ -142,6 +151,14 @@ pub(crate) fn outcomes(space: &Space, names: &Names, naming: &BTreeSet<String>) 
         });
     }
     out
+}
+
+/// `rule` with the numbers of the forms in `form`, which come after `before`.
+/// `None` where that is no text of 0.6, which the check refuses.
+fn numbered(rule: &str, before: &str, form: &str) -> Option<(String, Range<usize>)> {
+    let from = read_forms(before).ok()?.len();
+    let to = from + read_forms(form).ok()?.len();
+    Some((rule.to_string(), from..to))
 }
 
 /// The claims `rule` reads or writes that no text has declared yet.
@@ -202,7 +219,8 @@ fn declare(names: &Names, relation: &str, declared: &mut BTreeSet<String>) -> St
         text += &format!(
             "(concept :{short}-{word} :the {beside}/{word} :as {kind})\n\
              (rule (deduce (?this :{short}-{word} ?value))\n  \
-             (?this :{short}* ({word} ?value) :in _))\n"
+             (?this :{short}* ?value/any :in _)\n  \
+             (?value = ({word} ?value/any)))\n"
         );
     }
     if claim.among.is_empty() {
@@ -793,11 +811,11 @@ fn read(premise: &Value, names: &Names, variables: &mut Variables) -> Result<Vec
         // The greatest is picked, and then asked whether it is this one.
         if matches!(pick, Pick::Max | Pick::Min) && !value.starts_with(['?', '_', '(']) {
             let picked = variables.fresh(word(relation));
-            forms.push(claim.read(&this, pick, &picked, layer));
+            forms.extend(claim.forms(&this, pick, &picked, layer));
             forms.push(format!("({picked} = {value})"));
             continue;
         }
-        forms.push(claim.read(&this, pick, &value, layer));
+        forms.extend(claim.forms(&this, pick, &value, layer));
     }
     Ok(forms)
 }

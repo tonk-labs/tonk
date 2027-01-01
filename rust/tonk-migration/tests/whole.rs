@@ -67,6 +67,13 @@ const UPLOAD: &[u8] = include_bytes!("stores/upload.json.zst");
 /// by a person who left the rules alone.
 const CHANGED: &[u8] = include_bytes!("stores/changed.json.zst");
 
+/// The space `stores/removed.sh` makes: a person took away the rule of the
+/// command `feed` on `main`, and the other branch has it.
+const REMOVED: &[u8] = include_bytes!("stores/removed.json.zst");
+
+/// The branch of `REMOVED` that has the rule.
+const HAS_IT: &str = "restore-4-ff444bb87d4302a6";
+
 /// The branch of `CHANGED` as it was before the change.
 const FIRST: &str = "restore-2-6890493702971001";
 
@@ -488,7 +495,9 @@ async fn it_converts_what_dialog_moved_alone() -> Result<()> {
     // A rule is called what Dialog moved it to, and stands for itself in the
     // answers below.
     let named = |of: BTreeSet<String>| -> BTreeSet<String> {
-        of.into_iter().filter(|of| !of.contains("rule:")).collect()
+        const RULES: [&str; 3] = ["rule:", "deduce:", "induce:"];
+        let rule = |of: &String| RULES.iter().any(|rule| of.contains(rule));
+        of.into_iter().filter(|of| !rule(of)).collect()
     };
     assert_eq!(named(converted(&after)), named(converted(&direct)));
     assert_eq!(kept(&after).len(), kept(&direct).len());
@@ -3312,6 +3321,63 @@ async fn it_keeps_what_a_later_rule_needs_of_what_was_removed() -> Result<()> {
     Ok(())
 }
 
+/// The rule of a command that a person removed on 0.5 and had not sent stays
+/// removed, whichever device moves first, and every other rule stays (#2747).
+///
+/// Where both had moved before they met it comes back, unless something else is
+/// to convert: no mark says that it was removed, and so no run is due.
+#[tokio::test]
+async fn it_brings_back_no_rule_of_a_command_that_was_removed() -> Result<()> {
+    let relations = ["dialog.rule/source", "dialog.rule/induces"];
+    let rules = async |garden: &Garden, device: &Branch, the: &str| -> Result<BTreeSet<String>> {
+        let facts = garden.facts(device, the).await?;
+        let of = |fact: &String| fact.split(' ').next().map(ToString::to_string);
+        Ok(facts.iter().filter_map(of).collect())
+    };
+    let garden = Garden::of(REMOVED).await?;
+    let whole = garden.branch(HAS_IT).await?;
+    garden.migrate(&whole, LIBRARY).await?.context("a report")?;
+    let mut all = Vec::new();
+    for the in relations {
+        all.push(rules(&garden, &whole, the).await?);
+    }
+
+    for first in [true, false] {
+        let garden = Garden::of(REMOVED).await?;
+        let sent = garden.branch(HAS_IT).await?;
+        let unsent = garden.branch("main").await?;
+        let (one, two) = match first {
+            true => (&sent, &unsent),
+            false => (&unsent, &sent),
+        };
+        garden.migrate(one, LIBRARY).await?.context("a report")?;
+        garden.pull(two, one).await?;
+        garden.migrate(two, LIBRARY).await?;
+        garden.pull(one, two).await?;
+        garden.migrate(one, LIBRARY).await?;
+        garden.pull(two, one).await?;
+        for device in [one, two] {
+            let name = device.name();
+            for (the, all) in relations.iter().zip(&all) {
+                let held = rules(&garden, device, the).await?;
+                assert_eq!(all.difference(&held).count(), 1, "{first} {name} {the}");
+                assert!(held.is_subset(all), "{first} {name} {the}");
+            }
+            assert!(!needed(device, &garden.session).await?, "{first} {name}");
+
+            // The command is there and nothing answers it.
+            let meals = "(select (?bowl :bowl/meals ?meals))";
+            let was = garden.says(device, meals).await?;
+            let bowl = was.first().context("a bowl")?.split(' ').next();
+            let bowl = bowl.context("a bowl")?.trim_start_matches('(');
+            let feed = format!("(assert (sent:one :pets/feed! {{:bowl {bowl} :food \"fish\"}}))");
+            garden.says(device, &feed).await?;
+            assert_eq!(garden.says(device, meals).await?, was, "{first} {name}");
+        }
+    }
+    Ok(())
+}
+
 /// The page a space opens on names its concept as it is called now, once, and
 /// whenever another device says it again. A fact that names a concept which is
 /// kept says what it did (#2573).
@@ -3739,10 +3805,16 @@ async fn it_sees_what_comes_after_it_was_asked() -> Result<()> {
     let old = garden.device("old").await?;
     Box::pin(old.migrate().perform(&garden.session)).await?;
     old.refresh(&garden.session).await?;
-    let rules = Selector::new().with_domain(&"dialog.rule".parse()?);
-    let rules = old.claims().select(rules).to_owned();
-    let rules: Vec<Fact> = rules.perform(&garden.session).await?.try_collect().await?;
-    assert!(!rules.is_empty());
+    let mut rules: Vec<Fact> = Vec::new();
+    // With what Dialog says each was made of, which comes in the same commit.
+    for domain in ["dialog.rule", "dialog.meta"] {
+        let said = Selector::new().with_domain(&domain.parse()?);
+        let said = old.claims().select(said).to_owned();
+        let said = said.perform(&garden.session).await?;
+        let said: Vec<Fact> = said.try_collect().await?;
+        assert!(!said.is_empty(), "{domain}");
+        rules.extend(said);
+    }
     let mut transaction = main.transaction();
     for rule in rules {
         transaction = transaction.assert(Said(rule));

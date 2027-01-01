@@ -68,9 +68,9 @@ function ends(code: number): boolean {
 }
 
 export const words = new ExternalTokenizer((input, stack) => {
-  // A quote opens a form and `#{` a set: neither starts a word.
+  // A quote opens a form `#{` a set and `#[` a choice: none starts a word.
   if (input.next === 39 || input.next === 96) return;
-  if (input.next === 35 && input.peek(1) === 123) return;
+  if (input.next === 35 && (input.peek(1) === 123 || input.peek(1) === 91)) return;
   let word = "";
   while (!ends(input.next)) {
     word += String.fromCharCode(input.next);

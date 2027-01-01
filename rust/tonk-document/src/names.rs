@@ -301,7 +301,7 @@ fn spell(kind: &Value) -> Option<String> {
             _ => None,
         });
         return Some(format!(
-            "[{}]",
+            "#[{}]",
             cases.collect::<Option<Vec<_>>>()?.join(" ")
         ));
     }

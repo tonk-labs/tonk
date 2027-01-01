@@ -10,7 +10,6 @@ use dialog_notation::phase::{Claim, Type};
 use dialog_notation::store::Read as _;
 use dialog_notation::{StoredClaim, Syntax, parse_document};
 use dialog_query::attribute::query::all::AttributeQueryAll;
-use dialog_query::rule::DeductiveRule;
 use dialog_query::{AttributeQuery, Output as _, Relation, Term, Value, attribute};
 use dialog_repository::MEMORY;
 use tonk_document::names::{Concept, concepts};
@@ -121,11 +120,8 @@ impl Schema {
         let read = read.map_err(|error| anyhow!("read the concepts of the branch: {error}"))?;
         let rules = stack.read(rules, &[], &site.operator).await;
         let rules = rules.map_err(|error| anyhow!("read the rules of the branch: {error}"))?;
-        let rules = rules.rows.into_iter().filter_map(|row| match row.is {
-            // One this release can't read is set aside, and concludes nothing.
-            Value::Bytes(body) => Concluded::of(&DeductiveRule::decode(&body).ok()?),
-            _ => None,
-        });
+        let rules = rules.rows.iter();
+        let rules = rules.filter_map(|row| Concluded::of(&row.of, &row.is));
         Ok(Schema {
             // Two that peers gave one name are told apart by nothing a flag
             // can say. The checker refuses a use of the name, and says so.

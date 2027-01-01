@@ -13,8 +13,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dialog_query::rule::DeductiveRule;
-use serde_json::Value;
+use dialog_query::definition::{
+    Collection, Deduce, Definition, Fact, Layer, Member, NamedDefinition, Pick, Premise, Shape,
+    Term, The, Written,
+};
+use dialog_query::{Entity, Value};
 
 /// How the value of a member is read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,41 +44,55 @@ pub struct Concluded {
 }
 
 impl Concluded {
-    /// What `rule` reads, where it concludes a record.
-    pub fn of(rule: &DeductiveRule) -> Option<Concluded> {
-        // As it is stored, which is a form that every release after it reads.
-        Concluded::read(&serde_json::to_value(rule).ok()?)
+    /// What the rule stored under `rule` as `body` reads, where it concludes a
+    /// record.
+    pub fn of(rule: &Entity, body: &Value) -> Option<Concluded> {
+        // One this release can't read is set aside, and concludes nothing.
+        match NamedDefinition::read(rule, body).ok()?.definition() {
+            Definition::Deduce(rule) => Concluded::read(rule),
+            Definition::Induce(_) => None,
+        }
     }
 
-    fn read(rule: &Value) -> Option<Concluded> {
-        let [head] = &rule["deduce"].as_array()?[..] else {
+    fn read(rule: &Deduce) -> Option<Concluded> {
+        let [head] = &rule.assert[..] else {
             return None;
         };
-        let subject = variable(&head["of"])?;
+        let subject = variable(&head.of)?;
+        let (The::Relation(the), Written::Each(is)) = (&head.the, &head.is) else {
+            return None;
+        };
         let mut held: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-        for entry in head["is"]["match"]["map"].as_array()? {
-            if let (Some(name), Some(value)) = (entry[0]["text:"].as_str(), variable(&entry[1])) {
-                held.entry(value).or_default().insert(name);
+        match is {
+            Shape::Record { entries, .. } => {
+                for (name, value) in entries {
+                    if let (Value::String(name), Some((value, _))) = (name, named(value)) {
+                        held.entry(value).or_default().insert(name);
+                    }
+                }
             }
+            // One of no member, or of members that are all constants.
+            Shape::Term(Term::Constant(Value::Composite(_))) => {}
+            _ => return None,
         }
-        let known = ["deduce", "when", "description"];
         let mut found = Concluded {
-            the: head["attribute"]["the"].as_str()?.to_string(),
+            the: the.to_string(),
             members: BTreeMap::new(),
             needs: BTreeSet::new(),
-            conditions: !rule.as_object()?.keys().all(|key| known.contains(&&**key)),
+            conditions: false,
         };
         let mut read: BTreeSet<&str> = BTreeSet::new();
         let mut twice: BTreeSet<&str> = BTreeSet::new();
-        for premise in rule["when"].as_array().into_iter().flatten() {
-            let Some((reading, value)) = fact(premise, subject) else {
-                found.conditions = true;
-                // What it says of a member may not be what a fact holds.
-                continue;
+        for member in &rule.when {
+            let said = match member {
+                // What type a variable is of says nothing that the claim of
+                // the relation doesn't.
+                Member::Holds(Premise::Typed(_)) => continue,
+                Member::Holds(premise) => reading(premise, subject),
+                Member::Unless(_) => None,
             };
-            let blank = value.get("?").is_some_and(|value| value["name"].is_null());
-            match variable(value) {
-                Some(value) if held.contains_key(value) => {
+            match said {
+                Some((reading, Held::Variable(value))) if held.contains_key(value) => {
                     if !read.insert(value) {
                         twice.insert(value);
                     }
@@ -83,9 +100,10 @@ impl Concluded {
                         found.members.insert(name.to_string(), reading.clone());
                     }
                 }
-                None if blank => {
+                Some((reading, Held::Anything)) => {
                     found.needs.insert(reading.the);
                 }
+                // What it says of a member may not be what a fact holds.
                 _ => found.conditions = true,
             }
         }
@@ -101,29 +119,82 @@ impl Concluded {
     }
 }
 
+/// What a premise asks of the value of a fact.
+enum Held<'a> {
+    /// The rule goes on with it under this name.
+    Variable(&'a str),
+    /// It is there, whatever it is.
+    Anything,
+}
+
 /// The name of the variable `term` is.
-fn variable(term: &Value) -> Option<&str> {
-    term["?"]["name"].as_str()
+fn variable(term: &Term) -> Option<&str> {
+    match term {
+        Term::Variable { name, .. } => Some(name),
+        _ => None,
+    }
+}
+
+/// The name of the variable that `shape` is, and whether it may be missing.
+fn named(shape: &Shape) -> Option<(&str, bool)> {
+    match shape {
+        Shape::Term(term) => Some((variable(term)?, false)),
+        Shape::Optional(shape) => Some((named(shape)?.0, true)),
+        _ => None,
+    }
 }
 
 /// The relation of `subject` that `premise` reads and the value it asks for,
 /// where a fact that is written to the space answers it.
-fn fact<'a>(premise: &'a Value, subject: &str) -> Option<(Reading, &'a Value)> {
-    let (asked, said) = (premise["assert"].as_object()?, &premise["where"]);
-    let kept = matches!(&said["in"], Value::Null) || said["in"] == "memory:";
-    if !kept || variable(&said["of"]) != Some(subject) {
+fn reading<'a>(premise: &'a Premise, subject: &str) -> Option<(Reading, Held<'a>)> {
+    match premise {
+        Premise::Fact(fact) => {
+            let the = relation(fact, subject)?;
+            let elected = matches!(fact.pick, Pick::Max | Pick::Min);
+            let held = match &fact.is {
+                Shape::Term(Term::Blank { .. }) => Held::Anything,
+                shape => Held::Variable(named(shape)?.0),
+            };
+            Some((Reading { the, elected }, held))
+        }
+        // `(?best = (max ?one))`, the greatest of all that one relation holds.
+        Premise::Collected(all) => {
+            let (Collection::Max | Collection::Min, [Member::Holds(Premise::Fact(fact))]) =
+                (&all.into, &all.when[..])
+            else {
+                return None;
+            };
+            let (one, _) = named(&all.of)?;
+            if named(&fact.is) != Some((one, false)) {
+                return None;
+            }
+            let the = relation(fact, subject)?;
+            let held = Held::Variable(variable(&all.gives)?);
+            Some((Reading { the, elected: true }, held))
+        }
+        _ => None,
+    }
+}
+
+/// The relation that `fact` reads of `subject`, where it is one that is
+/// written to the space.
+fn relation(fact: &Fact, subject: &str) -> Option<String> {
+    let kept = match &fact.layer {
+        Layer::Unsaid => true,
+        Layer::Named(layer) => layer.as_str() == "memory:",
+        Layer::Variable(_) => false,
+    };
+    if !kept || variable(&fact.of) != Some(subject) {
         return None;
     }
-    let the = asked.get("the")?;
-    let the = match the["symbol:"].as_str() {
-        Some(the) => the,
+    match &fact.the {
+        The::Relation(the) => Some(the.to_string()),
+        The::Entry {
+            domain,
+            name: Term::Blank { .. },
+            ..
+        } => Some(domain.to_string()),
         // A collection asked for one key is a condition.
-        None if said["key"]["?"]["name"].is_null() && said["key"].get("?").is_some() => {
-            the["domain"].as_str()?
-        }
-        None => return None,
-    };
-    let the = the.to_string();
-    let elected = asked.contains_key("pick");
-    Some((Reading { the, elected }, &said["is"]))
+        The::Entry { .. } => None,
+    }
 }

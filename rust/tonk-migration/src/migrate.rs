@@ -17,7 +17,7 @@ use futures_util::future::{try_join, try_join3, try_join5};
 use sha2_0_10::{Digest as _, Sha256};
 
 use crate::asked;
-use crate::names::{HOME, drawing, hashed};
+use crate::names::{HOME, drawing, hashed, is_rule};
 use crate::route;
 use crate::seed::{self, is_document};
 use crate::store::{
@@ -495,7 +495,7 @@ async fn gone<E: Reader>(
                     gone.insert(mark.clone());
                 }
             }
-            None if of.starts_with("rule:") || held.concepts.contains_key(of) => {}
+            None if is_rule(of) || held.concepts.contains_key(of) => {}
             None if held.rules.contains_key(of) || held.attributes.contains_key(of) => {}
             None if held.routes.contains_key(of) => {}
             None => routes.push(mark),
@@ -595,7 +595,7 @@ async fn needed_still<E: Reader>(
             if mark.part().is_none() || now.is_some() {
                 let address = mark.of.to_string();
                 // A command is declared, and no rule concludes it.
-                let ruled = made.iter().any(|this| this.starts_with("rule:"));
+                let ruled = made.iter().any(|this| is_rule(this));
                 let of = match (mark.part(), ruled) {
                     (Some(facet), _) => Origin::View(address, facet.to_string()),
                     (None, true) => Origin::Concept(address),
@@ -619,7 +619,7 @@ async fn needed_still<E: Reader>(
                 told.push(Entry { of, became });
             }
             let made = made.into_iter();
-            needed.extend(made.filter(|this| match (now, this.starts_with("rule:")) {
+            needed.extend(made.filter(|this| match (now, is_rule(this)) {
                 // Its rows go on under the name, and the name is refused.
                 (Some(_), rule) => rule && whole,
                 (None, rule) => whole || !rule,
@@ -1197,6 +1197,7 @@ async fn attempt<E: MigrateEnv + Reader>(
                             });
                             said.extend(parts);
                         }
+                        said.extend(replaced(converted, &did));
                         transaction
                     }
                     Err(error @ (ApplyError::Evaluation(_) | ApplyError::Commit(_))) => {
@@ -1314,6 +1315,10 @@ async fn attempt<E: MigrateEnv + Reader>(
     let mut batch = Box::pin(transaction.commit().perform(env)).await?;
     for (from, to) in carried(held, marks) {
         batch = batch.carries(from, to);
+    }
+    // What another device made of a rule is there under its new address alone.
+    for (rule, by) in marks.union(&said).filter_map(Mark::replaced) {
+        batch = batch.replaces(rule, by);
     }
     Ok(Attempt::Done(entries, Box::new(batch)))
 }
@@ -1475,6 +1480,30 @@ fn installed(report: &DocumentReport) -> impl Iterator<Item = (usize, &Entity)> 
     })
 }
 
+/// Which rule each one that `converted` takes the place of became, as `report`
+/// says of staging its text. Dialog finds by it what a person had removed where
+/// the device that converted it did not know of that.
+fn replaced(converted: &Converted, report: &DocumentReport) -> Vec<Mark> {
+    let mut marks = Vec::new();
+    for form in &report.forms {
+        let mut became = converted.became.iter();
+        let became = became.find(|(_, forms)| forms.contains(&form.form));
+        let Some(of) = became.and_then(|(rule, _)| rule.parse::<Entity>().ok()) else {
+            continue;
+        };
+        for did in &form.did {
+            if let Did::Installed(_, Some(by)) | Did::Stored(_, by) = did {
+                marks.push(Mark {
+                    of: of.clone(),
+                    says: Says::Replaced,
+                    said: by.to_string(),
+                });
+            }
+        }
+    }
+    marks
+}
+
 /// Which forms of the text of `of` are of nothing else. Of a concept or a
 /// command, called as `names` says, that is its own declaration, and the rule
 /// that concludes a concept. Its fields and the rules that read a command may
@@ -1594,10 +1623,13 @@ enum Says {
     Aged,
     /// A rule or a claim that a thing is stored as, after which text it became.
     Runs,
+    /// The rule that a rule of 0.5 became, by its address. It is on the address
+    /// of the one of 0.5, and stays there once that one is gone.
+    Replaced,
 }
 
 impl Says {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Kept,
         Self::Without,
         Self::Converted,
@@ -1606,6 +1638,7 @@ impl Says {
         Self::Became,
         Self::Aged,
         Self::Runs,
+        Self::Replaced,
     ];
 
     fn name(self) -> &'static str {
@@ -1618,6 +1651,7 @@ impl Says {
             Self::Became => "became",
             Self::Aged => "aged",
             Self::Runs => "runs",
+            Self::Replaced => "replaced",
         }
     }
 }
@@ -1674,6 +1708,12 @@ impl Mark {
     /// The address of what a mark that [`Self::runs`] made is of.
     fn this(&self) -> Option<String> {
         self.said.rsplit_once(' ').map(|(_, this)| this.to_string())
+    }
+
+    /// The rule of 0.5 and the one it became, where this says that.
+    fn replaced(&self) -> Option<(Entity, Entity)> {
+        let by = (self.says == Says::Replaced).then(|| self.said.parse())?;
+        Some((self.of.clone(), by.ok()?))
     }
 
     /// How old what `fact` was made of is.

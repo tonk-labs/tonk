@@ -2,19 +2,18 @@
 //!
 //! Installing and uninstalling a rule is plain assertion of the
 //! compiled dialog rule: `tx.assert(&rule)` stages the discovery /
-//! trigger indexes alongside the canonical dag-cbor source, and
-//! `tx.retract(&rule)` erases the same facts byte-exactly (the
-//! encoding is canonical, so a decoded rule re-encodes to the stored
-//! bytes). The rule entity is the content address of its body, which
-//! is what makes those facts safe to accept from the ordinary write
-//! path — a reader verifies the decoded body against the entity it
-//! was stored under.
+//! trigger indexes alongside its definition, and `tx.retract(&rule)`
+//! erases the same facts (a definition is written in one way, so a
+//! rule restored from it gives the value that is stored). The rule
+//! entity is the content address of that definition, which is what
+//! makes those facts safe to accept from the ordinary write path: a
+//! reader verifies the definition against the entity it stands under.
 //!
 //! What remains here is the one thing dialog does not provide:
 //! resolving a *stored* rule back off a branch by its entity, for the
 //! retraction that addresses a rule without restating its body.
 
-use dialog_corpus::{Entity, Value};
+use dialog_corpus::{Composite, Entity};
 use dialog_query::{Output as _, Term};
 use thiserror::Error;
 
@@ -54,7 +53,7 @@ impl StoredRule {
             .select(dialog_query::AttributeQuery::from(
                 Term::<dialog_query::attribute::Relation>::from(the)
                     .of(Term::<Entity>::from(self.entity.clone()))
-                    .is(Term::<Vec<u8>>::var("__source")),
+                    .is(Term::<Composite>::var("__source")),
             ))
             .perform(env)
             .try_vec()
@@ -63,21 +62,16 @@ impl StoredRule {
         let Some(source_claim) = source_claims.into_iter().next() else {
             return Ok(None);
         };
-        let Value::Bytes(source_bytes) = source_claim.is else {
-            return Err(StoredRuleError::Storage(
-                "dialog.rule/source claim was not bytes".to_owned(),
-            ));
-        };
 
-        // The two kinds share the source attribute; the decoded
-        // descriptor's head field decides which one this is.
-        if let Ok(rule) = InductiveRule::decode(&source_bytes) {
+        // The two kinds share the source attribute; the definition it holds
+        // says which one this is.
+        if let Ok(rule) = InductiveRule::restore(&source_claim.is) {
             return Ok(Some(Rule::Inductive(rule)));
         }
-        match DeductiveRule::decode(&source_bytes) {
+        match DeductiveRule::restore(&source_claim.is) {
             Ok(rule) => Ok(Some(Rule::Deductive(rule))),
             Err(reason) => Err(StoredRuleError::Storage(format!(
-                "stored rule body did not decode as either kind: {reason}"
+                "stored rule is no definition of either kind: {reason}"
             ))),
         }
     }
@@ -90,8 +84,7 @@ pub enum StoredRuleError {
     /// The branch query infrastructure returned an error.
     #[error("rule resolve query failed: {0}")]
     Query(String),
-    /// A stored claim had the wrong shape — wrong value kind or a
-    /// body that does not decode.
+    /// A stored claim held no definition of a rule.
     #[error("rule storage shape: {0}")]
     Storage(String),
 }
@@ -157,7 +150,7 @@ mod tests {
         let _ = Cardinality::One; // keep the shared import used across cfgs
     }
 
-    /// Decoding dispatches on the stored body's head field: an
+    /// Restoring dispatches on what the stored definition says: an
     /// inductive body comes back inductive, a deductive one deductive.
     #[dialog_common::test]
     fn it_round_trips_both_kinds_through_the_stored_source() {
@@ -166,7 +159,7 @@ mod tests {
             vec![premise("io.gozala.ping", "tag")],
         )
         .expect("inductive compiles");
-        let decoded = InductiveRule::decode(&inductive.encode()).expect("decodes");
+        let decoded = InductiveRule::restore(&inductive.stored()).expect("restores");
         assert_eq!(decoded.this(), inductive.this());
 
         let deductive = DeductiveRule::new(
@@ -175,10 +168,10 @@ mod tests {
         )
         .expect("deductive compiles");
         assert!(
-            InductiveRule::decode(&deductive.encode()).is_err(),
-            "a deductive body must not decode as inductive"
+            InductiveRule::restore(&deductive.stored()).is_err(),
+            "a deductive body must not be read as inductive"
         );
-        let decoded = DeductiveRule::decode(&deductive.encode()).expect("decodes");
+        let decoded = DeductiveRule::restore(&deductive.stored()).expect("restores");
         assert_eq!(decoded.this(), deductive.this());
     }
 }

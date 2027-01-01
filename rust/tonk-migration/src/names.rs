@@ -90,6 +90,23 @@ impl Claim {
     /// `(?this :todo/title ?title)`: the values of `this` that a field with
     /// this `pick` reads, in `layer`, ` :in _` where it is any.
     pub fn read(&self, this: &str, pick: Pick, value: &str, layer: &str) -> String {
+        self.forms(this, pick, value, layer).join("\n  ")
+    }
+
+    /// The forms of [`read`](Self::read), all of which hold. The greatest and
+    /// the least take two: `(?this :thing/best* ?best/any)` for each value, and
+    /// `(?best = (max ?best/any))`. No field has a `/` in its name.
+    pub fn forms(&self, this: &str, pick: Pick, value: &str, layer: &str) -> Vec<String> {
+        if matches!(pick, Pick::Max | Pick::Min) && value.starts_with('?') {
+            return vec![
+                format!("({this} :{}* {value}/any{layer})", self.short),
+                format!("({value} = ({} {value}/any))", pick.word()),
+            ];
+        }
+        vec![self.form(this, pick, value, layer)]
+    }
+
+    fn form(&self, this: &str, pick: Pick, value: &str, layer: &str) -> String {
         let short = &self.short;
         let ranked = pick == Pick::Top && !self.among.is_empty();
         match pick {
@@ -101,7 +118,6 @@ impl Claim {
             Pick::Max | Pick::Min if value.starts_with("(option ") => {
                 format!("({this} :{short}-{} {value})", pick.word())
             }
-            Pick::Max | Pick::Min => format!("({this} :{short}* ({} {value}){layer})", pick.word()),
             Pick::Last | Pick::Top if !self.keyed => format!("({this} :{short} {value}{layer})"),
             _ => format!("({this} :{short}* {value}{layer})"),
         }
@@ -926,6 +942,13 @@ pub(crate) const HOME: &str = "tonk/space";
 /// Whether an address is of what it holds, and so names a definition alone.
 pub(crate) fn hashed(address: &str) -> bool {
     address.starts_with("concept:") || address.starts_with("the:")
+}
+
+/// Whether an address is the one of a stored rule: `rule:` on 0.5, and the verb
+/// it starts with on 0.6.
+pub(crate) fn is_rule(address: &str) -> bool {
+    let kind = address.split_once(':').map(|(kind, _)| kind);
+    matches!(kind, Some("rule" | "deduce" | "induce"))
 }
 
 /// `rule` with each address it names as a value changed as `moved` says, and

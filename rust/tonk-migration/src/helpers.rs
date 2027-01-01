@@ -7,7 +7,7 @@ use dialog_repository::{Branch, MigrateEnv, helpers::arrive};
 use crate::MigrationError;
 use crate::asked;
 use crate::migrate::DOMAIN;
-use crate::store::{facts, is_part, valued};
+use crate::store::{deduced, facts};
 
 struct Taken(dialog_corpus::Fact);
 
@@ -57,13 +57,8 @@ pub async fn disown<E: MigrateEnv + Reader>(
             }
         }
     }
-    for rule in valued(branch, "dialog.rule/derives", env)
-        .await
-        .map_err(read)?
-    {
-        if is_part(&rule) {
-            Taken(rule).retract(&mut away);
-        }
+    for rule in deduced(branch, env).await.map_err(read)? {
+        Taken(rule).retract(&mut away);
     }
     if branch.revision().is_some() {
         arrive(branch, env, away).await?;

@@ -43,7 +43,7 @@ test("each word is what its spelling says", () => {
 (concept :todo/title :the xyz.todo/title :as text) @x
 (assert (todo:1 :todo/title "Buy \\"milk\\"" :todo/done false :todo/n -1.5e3))
 (rule (_ :todo/toggle! {:item ?i}) @name :demo/flip (?d boolean-not ?f) (?a <= ?b))
-[:ul ... (distinct ?row)] #{:a} '(select x)`),
+[:ul ... (distinct ?row)] #{:a} '(select x) #[:open]`),
     [
       "Comment ; A title.",
       "Definition concept", "Relation :todo/title", "Key :the", "Attribute xyz.todo/title",
@@ -54,7 +54,7 @@ test("each word is what its spelling says", () => {
       "Said @name", "Relation :demo/flip", "Variable ?d", "Formula boolean-not", "Variable ?f",
       "Variable ?a", "Formula <=", "Variable ?b",
       "Key :ul", "Rest ...", "Operator distinct", "Variable ?row", "Key :a",
-      "Definition select", "Symbol x",
+      "Definition select", "Symbol x", "Key :open",
     ],
   );
 });
@@ -85,6 +85,14 @@ test("brackets match, a set's and one in a text does not count", () => {
   const set = matchBrackets(state, doc.indexOf("}") + 1, -1);
   assert.equal(set?.matched, true);
   assert.equal(set?.end?.from, doc.indexOf("#{"));
+});
+
+test("a choice's brackets match", () => {
+  const doc = "(concept :t/s :the a.t/s :as #[:open :done])";
+  const state = stateOf(doc);
+  const choice = matchBrackets(state, doc.indexOf("]") + 1, -1);
+  assert.equal(choice?.matched, true);
+  assert.equal(choice?.end?.from, doc.indexOf("#["));
 });
 
 test("Enter indents a body two, and lines up the parts of anything else", () => {

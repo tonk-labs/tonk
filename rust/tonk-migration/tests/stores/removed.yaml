@@ -1,0 +1,5 @@
+concept!: &effect
+  with:
+    source: { description: "What it says", the: dialog.rule/source, as: bytes }
+    on: { description: "What it reads", the: dialog.rule/on, as: entity, cardinality: many }
+    induces: { description: "What it writes", the: dialog.rule/induces, as: entity }
