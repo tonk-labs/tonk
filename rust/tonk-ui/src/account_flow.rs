@@ -4690,7 +4690,8 @@ pub(crate) mod tests {
         }
         goto(&driver, env.tonk_web.as_str()).await?;
         enter_hub(&driver).await?;
-        let sort = wait_for_displayed(&driver, "[data-space-sort]").await?;
+        // Drawn disabled, until the code of the element around it takes a choice.
+        let sort = wait_for_displayed(&driver, "[data-space-sort]:enabled").await?;
         thirtyfour::components::SelectElement::new(&sort)
             .await?
             .select_by_value("recent")
