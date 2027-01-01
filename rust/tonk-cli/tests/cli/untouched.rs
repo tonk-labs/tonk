@@ -240,11 +240,12 @@ async fn meta_of(site: &TonkSite) -> Result<Branch> {
     Ok(meta.perform(&site.operator).await?)
 }
 
-/// What a space records on this device alone is moved once the space is,
-/// without the switch, so that an invitation and a write need no second yes.
-/// Not before: while the space is held, neither changes.
+/// What a space records on this device alone is moved along with the space,
+/// since the branch kept of what the space was is listed there, so that an
+/// invitation and a write need no second yes. Not before: while the space is
+/// held, neither changes.
 #[dialog_common::test]
-async fn it_moves_what_stays_on_the_device_once_the_space_is_moved() -> Result<()> {
+async fn it_moves_what_stays_on_the_device_along_with_the_space() -> Result<()> {
     let _trial = dialog_reactor::trial::helpers::as_of(dialog_reactor::trial::Build::Trial);
     let test = TestSite::new().await?;
     write(&test.site, "Milk").await?;
@@ -266,11 +267,10 @@ async fn it_moves_what_stays_on_the_device_once_the_space_is_moved() -> Result<(
         anyhow::Ok(())
     })
     .await?;
-    assert_eq!(stands(&meta_of(&test.site).await?, &test.site).await?, held);
+    assert!(!stands(&meta_of(&test.site).await?, &test.site).await?.0);
 
     let site = TonkSite::open_with(&test.site.root, test.config.clone()).await?;
     write(&site, "Tea").await?;
-    assert!(!stands(&meta_of(&site).await?, &site).await?.0);
     tonk_cli::invite::mint(&site, None, None).await?;
     Ok(())
 }

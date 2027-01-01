@@ -607,17 +607,23 @@ async fn tell(
     told: &mut Option<(Waiting, Option<String>)>,
     page: &tokio::sync::mpsc::UnboundedSender<Bytes>,
 ) {
-    let (waits, chosen) = {
+    let (waits, chosen, asked) = {
         let tonk = state.read().await.clone();
         match target.branch(&tonk).acquire(&tonk.operator).await {
             Ok(session) => {
                 let branch = session.handle();
                 let waits = waits_to_say(&tonk, branch, waits).await;
-                (waits, super::library::is_only_read(branch))
+                let asked = super::library::is_converted(branch);
+                (waits, super::library::is_only_read(branch), asked)
             }
-            Err(_) => (waits, false),
+            Err(_) => (waits, false, false),
         }
     };
+    // A try from before the person asked can end after. The question is not put
+    // again then: the move they asked for says its steps.
+    if asked && waits == Waiting::Person && matches!(target, QueryTarget::Space { .. }) {
+        return;
+    }
     let shows = match waits {
         Waiting::Server | Waiting::Sending | Waiting::Proof | Waiting::Paused => true,
         Waiting::Person => chosen,

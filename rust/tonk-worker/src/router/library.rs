@@ -268,6 +268,12 @@ pub(crate) fn is_only_read(branch: &dialog_repository::Branch) -> bool {
     READING.lock().contains(&Asked::of(branch))
 }
 
+/// Whether the person asked to have the space of `branch` moved ([`convert`]).
+pub(crate) fn is_converted(branch: &dialog_repository::Branch) -> bool {
+    let asked = Asked::of(branch);
+    CONVERTING.lock().iter().any(|held| held.covers(&asked))
+}
+
 /// The same for `space`, which follows no account.
 #[cfg(test)]
 pub(crate) fn convert_space(space: &Did) {
