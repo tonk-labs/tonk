@@ -94,6 +94,7 @@ async fn drains_beyond(
 /// A space is connected to its service after it is made. Its watch can be
 /// up before a drain first looks at it, and it has to be sent all the same:
 /// until it is, it is on this device alone, and a link to it opens nothing.
+/// B-11.
 #[dialog_common::test]
 async fn a_new_space_that_is_watched_is_still_sent() {
     let (tonk, service, _root, remote) = ready_account_state(None).await;

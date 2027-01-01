@@ -31,6 +31,7 @@ function editor(doc: string) {
   return { it, told, restore };
 }
 
+// B-12
 test("a text the host wrote is not told back to it as an edit", () => {
   const { it, told, restore } = editor("Sow the beans.");
   try {
