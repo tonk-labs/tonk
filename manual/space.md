@@ -7,7 +7,7 @@
 The profile handles `:space/create!`. These examples declare command shapes. They do not invoke them.
 
 ```clj
-(concept :space/create :the xyz.tonk.space/create :as {:name text :open text :description (option text) :copy-from (option entity) :template (option text) :seed (option text)})
+(concept :space/create :the xyz.tonk.space/create :as {:name text :open (option text) :description (option text) :copy-from (option entity) :template (option text) :seed (option text) :remote (option text)})
 ```
 
 
@@ -300,12 +300,11 @@ Provisioning from the account provider by subject is a proposed change.
 `tonk/rename-repository` renames a space.
 
 ```clj
-(concept :tonk/rename-repository :the xyz.tonk/rename-repository :as {:subject entity :name text})
+(concept :tonk/rename-repository :the xyz.tonk/rename-repository :as {:space entity :name text})
 ```
 
-This is the content branch declaration. The profile uses `:space` in place of
-`:subject`. A content rule binds `:subject` to `?this` so the name lands on the space entity
-directly. `name` is cardinality-one, so it overwrites in place.
+The profile and the content branch declare the same command. A content rule writes the
+name on the entity `:space` gives. A space has one name, so the new one replaces the old.
 
 The editable source of truth is `tonk/repository` on the space's own content
 branch; `xyz.tonk.space/name` in the profile db is a mirror, so every device can

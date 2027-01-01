@@ -23,7 +23,7 @@ because a write response was lost (see Safety).
 ## Connect the CLI to a space
 
 ```bash
-tonk join '<tool-link>' --agent-name claude-code   # link from "connect a tool" in Tonk
+tonk join '<tool-link>' --agent-name claude-code   # link from "connect agent" in Tonk
 tonk join '<tool-link>' --name <space>             # override the local name
 tonk --space <space> join                          # resume an interrupted join
 tonk space new <name>                              # or: a fresh local-only space
@@ -114,7 +114,7 @@ tonk render <route> [--out file.html]     # {model} | {entity}@{model} | {entity
 
 ## eval: the full notation
 
-Rules, effects, commands, joins and multi-statement documents go through
+Rules, commands, joins and multi-statement documents go through
 `tonk eval` (the CLI form of `tonk_evaluate`).
 
 ```bash

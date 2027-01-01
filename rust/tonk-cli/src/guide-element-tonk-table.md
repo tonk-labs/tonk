@@ -10,9 +10,9 @@ The element's **text content** is the workbook. Bare CSV is the easy
 seed; formulas ride as `=…` cell text:
 
 ```clj
-(concept :sheet/name :the demo.sheet/name :as text)
-(concept :sheet/preview :the demo.sheet.name.view/ui :as {:html any})
-(view/html (app:sheet :sheet/preview [:tonk-table "Item,Qty,Total\nWidget,2,=B2*10"]))
+(concept :workbook/name :the demo.workbook/name :as text)
+(concept :workbook/preview :the demo.workbook.name.view/ui :as {:html any})
+(view/html (app:workbook :workbook/preview [:tonk-table "Item,Qty,Total\nWidget,2,=B2*10"]))
 ```
 
 Edits fire a debounced `change` event carrying `{ value, content }` —

@@ -1,6 +1,6 @@
 ---
 name: commands-not-routes
-description: How to add an operation to the tonk worker — define a COMMAND (transient concept + registered handler + outcomes as facts), not a new HTTP route in router.rs. Use whenever about to add `.route(` to rust/tonk-worker/src/router.rs, a `reqwest` call to tonk-ui/src/api.rs, or a request/response DTO to tonk-worker-api for something a page or the FAB triggers.
+description: How to add an operation to the tonk worker — define a COMMAND (an entry in the list of commands + a registered provider + outcomes as facts), not a new HTTP route in router.rs. Use whenever about to add `.route(` to rust/tonk-worker/src/router.rs, a `reqwest` call to tonk-ui/src/api.rs, or a request/response DTO to tonk-worker-api for something a page or the FAB triggers.
 allowed-tools: Read, Bash, Glob, Grep
 ---
 
@@ -19,22 +19,24 @@ Roughly half of today's 61 routes are commands wearing HTTP (`/api/account/*`, `
 
 ## What a command is
 
-1. **A transient concept** in `rust/tonk-schema/src/command.rs`, with its attributes in `domain.rs` under `command::<name>`. It is asserted with `kind: transient`, so it never persists; the commit sweeps it after the handler fires. Implement `Command` on it.
+1. **An entry in the list of commands**, `commands!` in `rust/tonk-schema/src/command.rs`: the relation its record is sent on, whether an agent's document may send it (`Runs`, `Asks` or `Never`), and a type that holds its members.
 
    ```rust
-   #[derive(Concept, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-   pub struct PromoteMember {
-       pub this: Entity,
-       pub member: crate::domain::command::promote::Promote,
+   /// Revoke a member's access to a space.
+   "xyz.tonk.member/expel", Asks =>
+   ExpelMember {
+       /// The member's own DID, which the membership is kept under.
+       member: Entity,
    }
-   impl Command for PromoteMember { type Input = Self; type Output = (); }
    ```
 
-2. **A provider** in the worker: `impl dialog_capability::Provider<C> for CommandEnv` (dual `async_trait` attrs — `Send` off wasm, `?Send` on it). `execute` gets the decoded command and reads everything else off `self`: the `AppState`, the origin repo/branch the transient was committed in (`self.origin()` — and `may_target_space` when the command names a target space), and the originating client when a page effect is needed. Register the TYPE in `command_registry()` in `rust/tonk-worker/src/router/command.rs` with `.command::<C>()` (or `.migrated::<Current, Legacy>()` while an old shape must keep decoding). The provider must compile for EVERY target — see the `target-agnostic-providers` skill; a hand-written `CommandHandler` impl is no longer used anywhere. Look at `router/members.rs` (`Provider<PromoteMember>`, `Provider<ExpelMember>`) for the smallest complete example; a command that must read raw facts beyond its concept registers a wrapper request type with a hand-written `Decode` (see `CreateSpaceRequest` in `router/repository.rs`).
+   Declare the same command in `rust/tonk-core/assets/library/`, in the file of the branch it is sent on. It is sent with a name that ends in `!`, `(:member/expel! {:member did:key:zExample})`, as one record in the `:channel` layer, so it is never stored.
+
+2. **A provider** in the worker: `impl dialog_capability::Provider<C> for CommandEnv`, with `#[dialog_capability::provider]` above it. `execute` gets the command and reads everything else off `self`: the `AppState`, the origin repo and branch the command was sent on (`self.origin()`, and `may_target_space` when the command names a target space), and the originating client when a page effect is needed. Register the type in `command_providers()` in `rust/tonk-worker/src/router/command.rs` with `.command::<C>(surface)`, where the surface is `Profile`, `Space` or `Both`. The provider must compile for every target: see the `target-agnostic-providers` skill. `router/members.rs` (`Provider<PromoteMember>`, `Provider<ExpelMember>`) is a small complete example.
 
 3. **A trigger.** Two forms, both already wired:
    - Declarative, in a view: declare the command as a concept in `rust/tonk-core/assets/library/` (`:tonk/pause-sync` in `profile.clj`), and send it from the form or button that asks for it: `[:button {:onclick (:tonk/pause-sync! {:space ?space :time .timeStamp})} "Pause"]`. A value the page knows and the view doesn't, such as what was typed, is read from the event, here `.timeStamp`; `tonk help events` lists more.
-   - Programmatic, from a Rust element: build the same transient as a `TransactRequest` claim and dispatch through `window.tonk.transact(...)`. See `invite_claim_json` / `enable_sync_claim_json` in `rust/tonk-fab/src/logic.rs`.
+   - Programmatic, from a Rust element: build the command with `request(":tonk/invite", json!({…}))` and dispatch it through `window.tonk.transact(...)`. See `invite_claim_json` / `enable_sync_claim_json` in `rust/tonk-fab/src/logic.rs`.
 
 4. **Outcomes as facts.** The handler asserts durable facts (a `MemberRole` stamp, a `Membership` row, an `Invitation`) or overlay facts (`state:*` entities for per-session, unreplicated state such as a refusal the share control echoes). The page reads them through the subscription it already has. If the page must be told something that no branch can carry (navigate, set title), post to `env.origin().client` as `tonk:join` does; do not invent a response body.
 

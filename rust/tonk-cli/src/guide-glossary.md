@@ -18,7 +18,7 @@ to agree across patterns.
 A **record** has named members. A **tuple** has ordered entries. A **rule**
 can deduce a record from several facts. A **view** derives markup in a record's
 `:html` member. A **handler** describes the command to send for an event.
-A **command** is a request for action. Its **effects** can change stored facts.
+A **command** is a request for action. A rule that matches it can write facts.
 
 A **layer** tells you where to look. Stored facts normally come from `:memory`.
 A host can supply temporary facts in `:session`. See `tonk help notation`

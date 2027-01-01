@@ -11,8 +11,7 @@ schema, plus the analyzer-IR and wire types layered on top of it.
 
 It is shared between the service worker (which reads and writes meta facts via
 `dialog-reactor`), `tonk`, and any client that needs to query the same shapes.
-It sits above `tonk-core` and below `tonk-analyzer`/`tonk-evaluator` in the
-dependency graph.
+It sits above `tonk-core` and below `tonk-document` in the dependency graph.
 
 ## Read a meta branch in 0.6
 
@@ -62,8 +61,8 @@ produced, not how they're formatted.
   types like `rule::Rule`).
 - **Sync state**: [`sync`](src/sync.rs), a pure, I/O-free classification of a
   branch's local head against its upstream.
-- **Re-exports**: the wire-shape primitives `claim` / `conclusion` / `effect` /
-  `meta` from [`tonk_core`].
+- **Re-exports**: the wire-shape primitives `claim` / `conclusion` / `meta`
+  from [`tonk_core`].
 
 ## Conventions
 

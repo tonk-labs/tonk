@@ -44,8 +44,8 @@ The host must know the model and have an implementation of the element.
 (concept :site/repo :the xyz.tonk.site/repo :as text)
 (concept :site/branch :the xyz.tonk.site/branch :as text)
 (concept :site/replica :the xyz.tonk.site/replica :as entity)
-(concept :site/space :the xyz.tonk.site.replica.view/ui :as {:html any})
-(view/html (?site :site/space
+(concept :site/replica-view :the xyz.tonk.site.replica.view/ui :as {:html any})
+(view/html (?site :site/replica-view
             [:tonk-display {:with [?branch "@" ?repo] :entity ?replica :model :xyz.tonk/space}])
   (?site :site/repo ?repo :in :session)
   (?site :site/branch ?branch :in :session)

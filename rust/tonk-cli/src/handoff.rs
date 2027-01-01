@@ -51,7 +51,7 @@ pub async fn preflight_connect(url: &str) -> anyhow::Result<ConnectInvite> {
     let invite = crate::invite::preflight(url).await?;
     let expected_root = invite.expected_root.ok_or_else(|| {
         anyhow::anyhow!(
-            "tool setup requires an account-scoped invitation; use \"connect a tool\" in Tonk"
+            "tool setup requires an account-scoped invitation; use \"connect agent\" in Tonk"
         )
     })?;
     Ok(ConnectInvite {

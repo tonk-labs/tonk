@@ -16,7 +16,7 @@ pub const SYNC: &str = include_str!("guide-sync.md");
 pub const VIEWS: &str = include_str!("guide-views.md");
 /// Routes: pages at paths.
 pub const ROUTES: &str = include_str!("guide-routes.md");
-/// Events, effects, and rules guide.
+/// Events, commands and rules guide.
 pub const EVENTS: &str = include_str!("guide-events.md");
 /// `<tonk-display>` reference.
 pub const ELEMENT_TONK_DISPLAY: &str = include_str!("guide-element-tonk-display.md");
@@ -55,7 +55,7 @@ pub fn description(name: &str) -> Option<&'static str> {
         "sync" => Some("Upstreams, remotes, automatic sync, and scoped connections"),
         "views" => Some("Markup, nested views, and web components"),
         "routes" => Some("Pages at paths: route patterns and route models"),
-        "events" => Some("Command handlers, rules, effects, and DOM events"),
+        "events" => Some("Command handlers, the rules that answer them, and DOM events"),
         "tonk-display" => Some("Render an entity through a view"),
         "tonk-prose" => Some("Markdown editor element"),
         "tonk-code" => Some("Code editor element"),

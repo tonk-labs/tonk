@@ -22,8 +22,7 @@ grep -rn ":the xyz.tonk.device/" rust/tonk-core/assets/library/*.clj
 ## Why the library and not the Rust
 
 - A name such as `:account/device-link` exists only where
-  `(concept :account/device-link :the xyz.tonk.account/device-link …)` says
-  so. A view, a command or a person can use a relation only once it is
+  a `concept` line of the library declares it. A view, a command or a person can use a relation only once it is
   declared.
 - The library carries the documentation. The comment above a concept, with a
   line for each field, is the only place the meaning of a fact is written
@@ -71,11 +70,17 @@ Declare a relation for each field, and derive the record from them:
 ```clojure
 ; What the device is called.
 (concept :device/title :the xyz.tonk.device/title :as text)
+; When it was authorized.
+(concept :device/created-at :the xyz.tonk.device/created-at :as natural)
+; Why it was authorized, as an entity such as `case:device-link`.
+(concept :device/reason :the xyz.tonk.device/reason :as entity)
 
 ; One device's authorization to act for this account.
-(concept :account/device-link :the xyz.tonk.account/device-link :as {:title text})
-(rule (deduce (?this :account/device-link {:title ?title}))
-  (?this :device/title ?title))
+(concept :account/device-link :the xyz.tonk.account/device-link :as {:created-at natural :title text :reason entity})
+(rule (deduce (?this :account/device-link {:created-at ?created-at :title ?title :reason ?reason}))
+  (?this :device/created-at ?created-at)
+  (?this :device/title ?title)
+  (?this :device/reason ?reason))
 ```
 
 Rust then writes the relations, not the record.

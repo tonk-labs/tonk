@@ -6,7 +6,9 @@ Date: 2026-07-17
 
 > **Out of date:** spaces are now re-seeded on mount (`upgrade_seed` in
 > `rust/tonk-worker/src/router/repository.rs`), so "never re-seeded" below no
-> longer holds for spaces.
+> longer holds for spaces. The files are `core.clj` and `profile.clj` today, and
+> a command is an entry in `rust/tonk-schema/src/command.rs`, where a member that
+> may be left out is an `Option`.
 
 ## The trap
 

@@ -143,6 +143,21 @@ asks for one value across the layers, the second for all the values.
 (select (task:one :task/title* ?title :in _))
 ```
 
+## Count and gather
+
+```clj
+(concept :task/title :the demo.task/title :as text)
+(concept :task/owner :the demo.task/owner :as entity)
+(assert (task:one :task/title "Buy milk" :task/owner person:al))
+(assert (task:two :task/title "Call Ada" :task/owner person:al))
+(select {:tasks (count ?task)} (?task :task/title _))
+(select {:owner ?owner :tasks (count ?task) :titles (distinct ?title)}
+  (_ :task/owner ?owner)
+  (?task :task/owner ?owner :task/title ?title))
+```
+
+`count` in the record after `select` says how many different values there are, and `distinct` gathers them in a set. `max` and `min` take the greatest and the least. The other variables of the record say what each answer is counted for, so the second question gives one answer for each owner. Its first condition says which owners there are, since a count over nothing is `0`.
+
 ## Derive a record
 
 ```clj
@@ -210,15 +225,15 @@ than ten. Each answer has what the record after `select` names.
 
 ## Seed a default once
 
-The library uses `induce` to supply a bookmark only when none is stored.
-The command carries the proposed target. Its subject is the name.
+A rule can supply a bookmark only when none is stored. The command carries the proposed target.
+Its subject is the name.
 
 ```clj
 (concept :seed/name :the xyz.tonk.seed/name :as {:entity entity})
 (concept :name/referent :the db.name/referent :as entity)
-(induce {:when #{(?name :seed/name! {:entity ?target})
-                 (unless (?name :name/referent _))}
-         :assert #{(?name :name/referent ?target)}})
+(rule (?name :seed/name! {:entity ?target})
+  (unless (?name :name/referent _))
+  (assert (?name :name/referent ?target)))
 (assert (id:next :seed/name! {:entity task:one}))
 ```
 

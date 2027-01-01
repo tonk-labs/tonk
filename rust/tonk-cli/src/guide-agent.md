@@ -7,7 +7,7 @@ the host; notation always goes to the ordinary Tonk worker.
 Use `tonk_query` for read-only notation and `tonk_evaluate` for authorized changes.
 Both accept an inline `document` and return the unchanged worker evaluation
 response. Query uses `transact=false`; evaluate uses `transact=true`. Evaluate
-supports commands and their normal effects as well as durable assertions. Each
+supports commands and the rules that answer them as well as durable assertions. Each
 call dispatches at most once. If a write response is lost, query first; never automatically
 replay it or fall back to a different writing tool. A worker response alone does
 not certify remote synchronization, rendered UI, or tested interaction.
@@ -36,7 +36,7 @@ For example, find the space name and compare the subject with the authorized DID
 ```
 
 Use `select` with a shared variable for a join. Use `option` for a value that
-can be missing. Count unique entities only from complete results. Narrow
+can be missing. Count with `(count ?x)` in the record after `select`. Narrow
 oversized queries. Quote text and leave entity URIs unquoted. Resolve a person
 by name first, then match the exact URI. If several match, ask which one.
 

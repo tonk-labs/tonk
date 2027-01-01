@@ -23,9 +23,8 @@ submodule per route family in [`router/`](src/router):
   `ConceptQuery` and returns conclusions. With `Accept: text/event-stream` the
   response is an SSE subscription that re-broadcasts on every branch change.
 - **Evaluate** (`evaluate.rs`): `POST .../branch/{branch}/evaluate` accepts a
-  notation document (any mix of queries and mutations), runs the
-  analyze to query to plan to commit pipeline (via `tonk-evaluator`), and
-  returns matches plus a commit summary.
+  notation document (any mix of queries and mutations), runs it through
+  `tonk-document` in one commit, and returns matches plus a commit summary.
 - **Transact** (`transact.rs`): `POST .../branch/{branch}/transact` takes a
   typed `TransactRequest`, bypassing notation so per-mutation
   transient/durable classification flows straight to the reactor's transaction
@@ -59,13 +58,13 @@ The router's shared state is `Arc<RwLock<TonkState>>`. `TonkState` owns:
   handles and runs the live query subscriptions; mutating routes flow through
   `reactor.repository(r).branch(b)` so subscription broadcasts happen
   automatically,
-- a `CommandRegistry<CommandEnv>` (also from `dialog-reactor`) of typed-Rust
-  command handlers fired by transient command concepts after a commit,
+- the `CommandProviders` ([`router/command.rs`](src/router/command.rs)) that answer
+  the commands a document or a page sends,
 - the iframe bridge bookkeeping (`view_bindings`, `bridges`).
 
 `dialog-reactor` is the branch layer: it was extracted from this crate and is
-re-exported here as `tonk_worker::reactor` (and flattened), so `Reactor`,
-`CommandRegistry`, and friends are usable directly off this crate.
+re-exported here as `tonk_worker::reactor` (and flattened), so `Reactor`
+and friends are usable directly off this crate.
 
 ## Session authority
 

@@ -25,8 +25,8 @@ later history; `tonk switch main` returns to it. Restored branches have no
 upstream, so restoration does not roll back other devices or the shared remote.
 An older log entry without a retained snapshot cannot be restored.
 
-To access a browser space, copy its scoped invitation from Tonk and run
-`tonk join <invite-link>`. This works for people and agents.
+To access a browser space, copy a tool link from **connect agent** in Tonk and
+run `tonk join <tool-link>`. A link that invites a person opens in a browser.
 Importing and syncing copy facts; removing a local replica does not erase
 replicas already held elsewhere.
 

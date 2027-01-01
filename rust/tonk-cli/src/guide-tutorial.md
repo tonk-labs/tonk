@@ -65,4 +65,4 @@ To distinguish tasks with the same title, include each task's identity in
 the line. See `tonk help events` for a button that does this. Check the page
 in the host before replacing any existing home. See `tonk help routes`.
 
-Use `tonk join <invite-link>` to join another space. Treat the link as a secret.
+Use `tonk join <tool-link>` to connect to another space. Treat the link as a secret.

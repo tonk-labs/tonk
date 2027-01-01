@@ -146,7 +146,7 @@ Says what is *implied*. A deductive rule defines a relation in terms of other re
 
 #### Inductive rule
 
-Says what happens when a command arrives and the other conditions hold. Its effects can assert or retract facts. For example, a click can increment a stored count.
+Says what happens when a command arrives and the other conditions hold. It can assert or retract facts. For example, a click can increment a stored count.
 
 ### Subscription
 

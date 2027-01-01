@@ -31,22 +31,21 @@ The access service provides the remote storage used for sync.
 ### Facts and schemas
 
 A fact states that an entity has an attribute with a value. A *concept*
-groups typed attributes into a shape you can assert or query. For example, a
-task can have a title and a done flag. Different concepts can read the same
-facts without migrating stored data.
+names a relation and says which values fit it, such as the title or the done
+flag of a task. A *rule* can derive a record from several facts, so different
+records can be read from the same facts without migrating stored data.
 
 ### Views
 
-A view binds an HTML template to a concept. [`tonk-display`](rust/tonk-display)
+A view is a rule that gives an entity markup, drawn from its facts. [`tonk-display`](rust/tonk-display)
 updates the page when query results change. [`tonk-render`](rust/tonk-render)
 uses the same template planner to produce HTML without a browser.
 
 ### Rules
 
-A control such as a checkbox can issue a command, represented as transient
-facts. When those facts and the stored data satisfy a rule’s premises, the
-[evaluator](rust/tonk-document) can assert a durable change such as marking
-the task done. The [data model](guide/src/the-model.md) follows this loop
+A control such as a checkbox can send a command, a record that is never
+stored. When the command and the stored data meet a rule’s conditions, the rule
+writes a durable change such as marking the task done. The [data model](guide/src/the-model.md) follows this loop
 from a button click to an updated view.
 
 ### History

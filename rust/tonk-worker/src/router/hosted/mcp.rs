@@ -1686,7 +1686,7 @@ pub fn tools() -> Vec<Value> {
             let name = tool["name"].as_str().unwrap_or_default().to_owned();
             if name == "tonk_query" {
                 tool["description"] = json!(
-                    "Read a space with inline Tonk notation (https://tonk-labs.github.io/docs/notation.html); never \
+                    "Read a space with inline Tonk notation; never \
                      changes anything. Name the space by its exact subject from \
                      tonk_list_spaces. Read tonk_guide for schema discovery and notation. \
                      Select the relations you need and use exact saved entity URIs."
@@ -1694,8 +1694,8 @@ pub fn tools() -> Vec<Value> {
             }
             if name == "tonk_evaluate" {
                 tool["description"] = json!(
-                    "Add or update data in a writable space using inline Tonk notation assertions \
-                     (https://tonk-labs.github.io/docs/notation.html). Each write runs \
+                    "Add or update data in a writable space using inline Tonk notation assertions. \
+                     Each write runs \
                      once and returns after it is saved. Needs write access to the \
                      space (see tonk_list_spaces). Read tonk_guide (notation, views, events) \
                      before authoring unfamiliar schemas or views. If a response is lost, query \

@@ -25,11 +25,11 @@ to preview it. `--no-sync` still permits a local commit.
 ```clj
 (concept :bug/ordering :the squash.bug/ordering :as integer)
 (concept :bug/ident :the squash.bug/ident :as text)
-(select (?bug :bug/ordering ?n :bug/ident (option ?ident)))
+(select {:last (max ?n)} (?bug :bug/ordering ?n))
 (select (?bug :bug/ident ?ident))
 ```
 
-Take the greatest ordering across the complete result and add one. Check
+Add one to the greatest ordering. Check
 that the corresponding ident is free, including bugs without an ordering.
 The read does not reserve a number. If another writer took it, resolve the
 collision before submitting.

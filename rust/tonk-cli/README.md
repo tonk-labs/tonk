@@ -180,10 +180,9 @@ one).
 ### The eval pipeline
 
 `tonk eval` resolves its source (inline `-c`, a path, `-` or piped stdin),
-opens the site, and drives `tonk_evaluator::evaluate` against the `main`
-branch's transaction. The evaluator analyzes the notation, runs the synthesized
-queries, stages mutations, and fires installed effects, yielding a transaction
-that tonk commits. Use `--json` for a structured response.
+opens the site, and runs the document with `tonk-document` against the
+active branch. It checks the notation, answers the questions, and stages the writes
+and what the installed rules write for them, all in one commit. Use `--json` for a structured response.
 `--quiet` drops the matches section and emits only the envelope. Exit codes are
 distinct per failure stage (`ParseError`, `AnalyzeError`, `CommitError`,
 `IoError`) so agent harnesses can branch without parsing stderr.
@@ -231,15 +230,15 @@ but invitation minting fails with an explicit configuration error.
 
 ## Built on
 
-`tonk` drives documents through `tonk-evaluator` (analyze → compile → evaluate),
-uses `dialog-notation` for 0.6 documents, reads schema types from `tonk-schema`, builds
+`tonk` runs documents through `tonk-document`, which reads them with
+`dialog-notation`, reads schema types from `tonk-schema`, builds
 invites with `tonk-invite`, and talks to dialog repositories, storage, UCAN
 credentials, and the UCAN-S3 remote through the `dialog-*` crates.
 
 ### Connect a tool
 
 `tonk join 'TOOL_LINK' [--name NAME]` accepts supported scoped tool links from
-the browser's **connect a tool** action. It imports the invitation's identity
+the browser's **connect agent** action. It imports the invitation's identity
 and space grants without CLI login, browser approval, or account selection.
 The tool receives only the signed space scopes in the link; association with
 the issuing account does not grant account authority or create a human member.

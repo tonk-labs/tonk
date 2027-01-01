@@ -15,8 +15,10 @@ use <name>` binds the current directory and its descendants. `tonk space
 unbind` removes an exact binding; run it from the bound directory or pass its
 absolute path.
 
-To access an existing browser space, run `tonk join <invite-link>`. The
-link carries a reusable invitation key and scoped grants, so keep it private.
+To access an existing browser space, copy a tool link from **connect agent** in
+Tonk and run `tonk join <tool-link>`. The link carries a reusable invitation key
+and scoped grants, so keep it private. A link that invites a person is refused:
+open it in a browser.
 Import works after the browser closes, without CLI account login. Resume an
 interrupted import with `tonk --space <name> join`.
 

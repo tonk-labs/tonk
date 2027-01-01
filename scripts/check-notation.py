@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FENCE = re.compile(r"^ *(?P<open>`{3,}|~{3,})(?P<tag>[^\n]*)\n(?P<body>.*?)^ *(?P=open) *$", re.M | re.S)
 DOCS = ("rust/tonk-cli/src/guide*.md", "rust/tonk-cli/README.md", "rust/tonk-schema/README.md", "guide/src/**/*.md",
         "manual/**/*.md", "skills/**/*.md", "plugins/tonk/skills/**/*.md",
-        ".claude/skills/tonk-bug/**/*.md", "mcp/README.md", "mcp/hosted/**/*.md")
+        ".claude/skills/tonk-bug/**/*.md", "mcp/README.md", "mcp/hosted/**/*.md",
+        ".claude/skills/schema-first/**/*.md", "rust/tonk-worker/src/router/hosted/mcp/*.md")
 
 
 SWIFT = re.compile(r'"""\n(?P<block>.*?)\n *"""|"(?P<line>(?:\\.|[^"\\\n])*)"', re.S)

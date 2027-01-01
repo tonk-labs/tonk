@@ -55,7 +55,7 @@ pub(crate) const FORMS: &[Form] = &[
     form(
         "select",
         ALONE,
-        "Asks for every fact that matches, where the conditions after it are met.",
+        "Asks for every fact that matches, or for a record of what its conditions find.",
         "(select (?t :todo/title ?title))",
     ),
     form(
@@ -74,7 +74,7 @@ pub(crate) const FORMS: &[Form] = &[
         "uninstall",
         ALONE,
         "Takes a rule back.",
-        "(uninstall rule:D8QfmJSVCF8Jquw3rHzWCFS6WQPJLM8yyHQSHe1FBeSe)",
+        "(uninstall deduce:1:7U3mRX3PAhhhxHHcT4g5QGiQgGW5CCAs27U9shic7BNv)",
     ),
     form(
         "deduce",
@@ -98,13 +98,13 @@ pub(crate) const FORMS: &[Form] = &[
         "distinct",
         INSIDE,
         "Every value there is, each once.",
-        "(rule (deduce (list:all :todo/titles {:all (distinct ?title)})) (?t :todo/title ?title))",
+        "(select {:titles (distinct ?title)} (?t :todo/title ?title))",
     ),
     form(
         "count",
         INSIDE,
         "How many distinct values there are.",
-        "(rule (deduce (list:all :todo/size {:items (count ?t)})) (?t :todo/title _))",
+        "(select {:todos (count ?t)} (?t :todo/title _))",
     ),
     form(
         "max",

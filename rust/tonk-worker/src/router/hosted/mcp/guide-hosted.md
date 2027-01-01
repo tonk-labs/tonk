@@ -80,8 +80,9 @@ concepts: each definition says the exact relation and the type of its value.
 A concept does not prove that records exist: select the relation you need. Read
 existing records and views before editing. Quote text and leave entity URIs
 unquoted. Use the exact saved URI of an entity. Resolve a named person first,
-then match that person's URI. Count unique entities only from complete results.
-Do not invent aggregate or OR syntax. If a read is too large, narrow it.
+then match that person's URI. To count or gather, say so in the record after
+`select`: `(count ?x)`, `(distinct ?x)`, `(max ?x)` or `(min ?x)`. To match either
+of two conditions, ask once for each. If a read is too large, narrow it.
 
 A document writes with `assert`, `retract`, a definition or a command; `select`
 only reads. To update a record, assert only the facts to change on its exact
@@ -92,6 +93,7 @@ changes the person asked for and query the result afterwards.
 (concept :task/title :the demo.task/title :as text)
 (assert (task:one :task/title "Buy milk"))
 (select (?task :task/title ?title))
+(select {:tasks (count ?task)} (?task :task/title _))
 ```
 
 A space's own name is data too, a fact of the space's subject:

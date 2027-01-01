@@ -1,8 +1,8 @@
-# Events and effects
+# Events and commands
 
 Start with one click. What should it mean, which item should it change, and
 what should you see on the next read? The command names the action. The rule
-specifies its effect. The view supplies the item when someone clicks.
+says what to write. The view supplies the item when someone clicks.
 
 ## Increment a counter
 
