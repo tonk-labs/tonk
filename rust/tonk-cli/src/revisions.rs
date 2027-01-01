@@ -6,6 +6,7 @@
 
 use dialog_capability::Subject;
 use dialog_effects::MethodExt as _;
+use dialog_effects::Rejection;
 use dialog_effects::memory::MemoryError;
 use dialog_effects::memory::prelude::*;
 use dialog_peer::{Peer, Session};
@@ -63,7 +64,7 @@ const RETAIN_ATTEMPTS: u32 = 8;
 /// Whether the file store refused a write because another process holds
 /// the entry's lock.
 fn held(error: &MemoryError) -> bool {
-    matches!(error, MemoryError::Storage(message) if message.contains("Lock error") || message.contains(".lock held"))
+    matches!(error, MemoryError::Rejected(Rejection::Unavailable { .. }))
 }
 
 /// Validate a log version or a tree hash and return its receipt key.
@@ -101,4 +102,75 @@ pub async fn resolve(site: &crate::site::TonkSite, key: &str) -> anyhow::Result<
         "saved revision does not match {key}"
     );
     Ok(Some(revision))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::site::{SiteConfig, TonkSite};
+    use crate::space::SpaceStore;
+    use dialog_effects::storage::Directory;
+    use std::time::Duration;
+
+    /// Two processes that retain one head write the same entry. The one
+    /// that finds the other's lock there waits for it, and then retains.
+    #[dialog_common::test]
+    async fn it_retains_a_head_once_another_process_lets_go_of_its_entry() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("site");
+        let config = SiteConfig {
+            profile_name: "retains".into(),
+            profile_directory: Directory::At(dir.path().join("profiles").display().to_string()),
+            require_account: false,
+            provision_account_spaces: false,
+            account_store: SpaceStore::at(dir.path().join("state")),
+        };
+        let site = TonkSite::init_at_with(&root, config).await?;
+        let index = root.join("main/memory/tonk/revisions/version");
+        let entry = std::fs::read_dir(&index)?
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .find(|path| path.extension().is_none())
+            .expect("a head of the new space is retained");
+        let head = std::fs::read(&entry)?;
+        let lock = entry.with_file_name(format!(
+            "{}.lock",
+            entry.file_name().unwrap().to_string_lossy()
+        ));
+        std::fs::remove_file(&entry)?;
+        std::fs::write(
+            &lock,
+            format!("{} other", std::os::unix::process::parent_id()),
+        )?;
+
+        let refused = site
+            .repository
+            .subject()
+            .writer()
+            .memory()
+            .space(SPACE)
+            .cell(format!(
+                "version/{}",
+                entry.file_name().unwrap().to_string_lossy()
+            ))
+            .publish(head.clone(), None)
+            .perform(site.operator.inner())
+            .await
+            .expect_err("the entry is held");
+        assert!(held(&refused), "{refused:?}");
+
+        let freed = lock.clone();
+        let other = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            std::fs::remove_file(freed)
+        });
+        remember(
+            site.repository.subject().into(),
+            &head,
+            site.operator.inner(),
+        )
+        .await?;
+        other.await??;
+        assert_eq!(std::fs::read(&entry)?, head);
+        Ok(())
+    }
 }
