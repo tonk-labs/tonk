@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use held::holding;
 use tonk_document::drawing::{Shown, State};
-use tonk_render::{Host, RenderRoute, render};
+use tonk_render::{Host, RenderRoute, outline, render};
 
 /// What a space may install beside what it starts from.
 const TOOLS: &[&str] = &[
@@ -124,6 +124,57 @@ async fn it_draws_the_home_of_a_space() {
     let drawn = render(&host, &route).await.unwrap();
     assert!(drawn.contains("class=\"workspace-shell\""), "{drawn}");
     assert!(drawn.contains("<h1>Tomatoes</h1>"), "{drawn}");
+}
+
+/// A person may have a concept that shortens as one of the library's
+/// (dialog-db#2798). A page is drawn, and lists its records, all the same.
+#[dialog_common::test]
+async fn it_draws_beside_a_persons_concepts_of_the_same_short_names() {
+    let shell = tab(r#"
+        :site/space "garden"
+        :site/branch "main"
+        :site/replica id:replica
+        :site/repo "did:key:zGarden"
+    "#);
+    let home = r#"
+(concept :garden/bed :the app.garden/bed :as text)
+(concept :bed-view/ui :the app.garden.bed.view/ui :as {:html any})
+(view/html (?this :bed-view/ui ?view)
+  (?this :garden/bed ?name)
+  (?view = [:h1 ?name]))
+(assert (id:replica :garden/bed "Tomatoes"))
+(assert (id:tonk/space :name/referent :app.garden/bed))
+"#;
+    // Each of the type the library's has, so nothing but the name tells them
+    // apart.
+    let own: String = [
+        ("name/referent", "entity"),
+        ("replica/subject", "entity"),
+        ("tonk/notebook", "{:title text}"),
+        ("garden/bed", "text"),
+    ]
+    .map(|(short, kind)| format!("(concept :{short} :the com.me.{short} :as {kind})\n"))
+    .concat();
+    let text = library(&space(), &format!("{shell}{home}")).await;
+    let there = Some("main@did:key:zGarden");
+    let host = holding(&[(None, &text), (there, &text), (None, &own), (there, &own)]).await;
+
+    let route = RenderRoute::parse("site:tab@xyz.tonk.workspace/shell").unwrap();
+    let drawn = render(&host, &route).await.unwrap();
+    assert!(drawn.contains("<h1>Tomatoes</h1>"), "{drawn}");
+    let route = RenderRoute::parse("id:replica@tonk/space").unwrap();
+    let named = render(&host, &route).await.unwrap();
+    assert_eq!(named, "<h1>Tomatoes</h1>");
+    for (relation, record) in [
+        ("xyz.tonk/notebook", "id:notebook/scratch"),
+        ("app.garden/bed!ui", "id:replica"),
+    ] {
+        let route = RenderRoute::parse(relation).unwrap();
+        let page = outline(&host, &route).await;
+        let page = page.unwrap_or_else(|error| panic!("{relation}: {error}"));
+        let listed: Vec<&str> = page.items.iter().map(|item| &*item.entity).collect();
+        assert_eq!((page.error, listed), (None, vec![record]), "{relation}");
+    }
 }
 
 #[dialog_common::test]
