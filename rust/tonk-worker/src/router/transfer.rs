@@ -292,6 +292,9 @@ pub async fn import(
         .reactor
         .repository(&path.repo)
         .branch(&path.branch);
+    tonk_branch
+        .may_write()
+        .map_err(super::transact::reactor_to_error)?;
 
     let session = tonk_branch
         .acquire(&tonk_state.operator)

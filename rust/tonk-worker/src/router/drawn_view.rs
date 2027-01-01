@@ -1004,7 +1004,13 @@ async fn write(
     client: Option<&ClientId>,
 ) -> Result<Result<Written, String>, TonkWorkerError> {
     let env = &tonk.operator;
-    let session = target.branch(tonk).acquire(env).await;
+    let branch = target.branch(tonk);
+    // What is drawn while a space waits to be moved goes when it is moved,
+    // with all that was written to it.
+    if let Err(refused) = branch.may_write() {
+        return Ok(Err(refused.to_string()));
+    }
+    let session = branch.acquire(env).await;
     let session = session.map_err(|error| failed(&error))?;
     let stack = session.state.stack();
     let mut tick = Changes::new();
@@ -1247,6 +1253,45 @@ mod tests {
         assert_eq!(answer["upto"], count(&drawn) + count(&changed));
         let asked = host.rows("(select (todo:1 :todo/title ?title))").await;
         assert_eq!(asked, [r#"(todo:1 :todo/title "Oats")"#]);
+    }
+
+    /// A view of the branch that shows a space while it waits to be moved is
+    /// drawn, and what is done in it is refused and written nowhere: that
+    /// branch goes once the space is moved.
+    #[dialog_common::test]
+    async fn it_writes_nothing_where_a_space_is_there_to_be_read_only() {
+        let host = Host::holding(&format!("{TODO}\n{CARD}")).await;
+        let repo = host.at.split('/').nth(3).expect("a space").to_owned();
+        let aside = "tonk-reading-0123456789abcdef";
+        {
+            let tonk = host.state.read().await;
+            let of = tonk.reactor.repository(&repo);
+            let main = of.branch("main").acquire(&tonk.operator).await;
+            let head = main.expect("it opens").handle().revision();
+            let shown = of.branch(aside).acquire(&tonk.operator).await;
+            let shown = shown.expect("it opens").handle().clone();
+            let reset = shown.reset(head.expect("it holds the todo"));
+            reset.perform(&tonk.operator).await.expect("it is reset");
+        }
+        let reads = Host {
+            state: host.state.clone(),
+            app: host.app.clone(),
+            at: format!("/api/repository/{repo}/branch/{aside}"),
+        };
+        let mut page = reads.view("todo:1").await;
+        let drawn = page.drawn().await;
+        assert_eq!(value(&drawn), Some("Milk"));
+
+        let answer = reads.typed(&drawn, count(&drawn), "Oats").await;
+        assert_eq!(answer.status(), StatusCode::CONFLICT);
+        let answer = json(answer).await;
+        let why = answer["refused"].as_str().expect("it says why");
+        assert!(why.contains("can only be read here"), "{why}");
+        assert!(answer.get("saved").is_none(), "{answer}");
+        for host in [&reads, &host] {
+            let asked = host.rows("(select (todo:1 :todo/title ?title))").await;
+            assert_eq!(asked, [r#"(todo:1 :todo/title "Milk")"#]);
+        }
     }
 
     /// A space an earlier release laid out is left as it is, says so on its

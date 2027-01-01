@@ -793,8 +793,6 @@ pub(crate) mod tests {
     /// The same, of this device's person, who may sync it.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) async fn own_space_of_an_earlier_release(state: &AppState) -> dialog_varsig::Did {
-        use dialog_varsig::Principal as _;
-
         let signer = dialog_credentials::ed25519::Ed25519Signer::generate().await;
         let owned = dialog_repository::Repository::from(signer.unwrap());
         {
