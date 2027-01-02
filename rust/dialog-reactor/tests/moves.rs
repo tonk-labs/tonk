@@ -1424,6 +1424,29 @@ async fn it_keeps_a_branch_of_what_it_was_before_the_move() -> Result<()> {
     assert!(name.starts_with("main-before-0.6-"), "{name}");
     assert_eq!(garden.branch(name).await?.revision(), head);
 
+    // The list of the branches is kept as the earlier release reads it, with
+    // that one in it. Without it, it opens none of them.
+    let space = garden.space().await?.did();
+    let cells = Subject::from(space).reader().memory();
+    let cells = cells
+        .space("branch")
+        .list()
+        .perform(&garden.session)
+        .await?;
+    let mut lists = Vec::new();
+    for cell in cells
+        .iter()
+        .filter_map(|cell| cell.strip_suffix("/revision"))
+    {
+        if cell.starts_with("meta-before-0.6-") {
+            lists.extend(garden.branch(cell).await?.revision());
+        }
+    }
+    lists.sort_by_key(|head| head.edition);
+    let list = lists.last().context("a list")?;
+    assert!(matches!(list.format.level(), Ok(0)));
+    assert_eq!(garden.branch("meta").await?.revision().as_ref(), Some(list));
+
     let moved = opened(name).migrate_once(&garden.session).await;
     assert!(matches!(moved, Err(ReactorError::Kept { .. })), "{moved:?}");
     let before = garden.branch(name).await?;
@@ -1488,24 +1511,78 @@ async fn it_keeps_what_each_device_had_before_the_move() -> Result<()> {
     let now = two.facts(&main, names).await?;
     assert!(had.iter().all(|pet| now.contains(pet)), "{now:?}");
 
-    // Under the same name for whoever asks, and as it was.
+    // One for both devices, and as it was.
     let replica = there.repository();
     assert_eq!(server.store.cells(), 2, "main, and what it was");
-    let name = kept(&one, names).await?;
-    let mut followed = Vec::new();
-    for name in name.keys() {
-        let branch = one.branch(name).await?;
-        if let Some(Upstream::Remote { branch, .. }) = branch.pulls().iter().next() {
-            followed.push(branch.clone());
+    for garden in [&one, &two] {
+        let mut followed = BTreeSet::new();
+        for name in kept(garden, names).await?.keys() {
+            for upstream in garden.branch(name).await?.pulls().iter() {
+                let Upstream::Remote { branch, .. } = upstream else {
+                    continue;
+                };
+                followed.insert(branch.clone());
+            }
         }
+        let followed: Vec<_> = followed.iter().map(String::as_str).collect();
+        assert_eq!(followed, ["main-before-0.6"]);
     }
-    let [followed] = &followed[..] else {
-        panic!("one follows the server: {followed:?}");
-    };
-    let followed = replica.branch(followed.as_str()).open();
+    let followed = replica.branch("main-before-0.6").open();
     let followed = followed.perform(&one.session).await?;
     let head = followed.fetch().perform(&one.session).await?;
     assert_eq!(head, Some(sent));
+    Ok(())
+}
+
+/// The branch on the server that holds what a space was can hold another head
+/// already: a device that went back wrote to it, or one of the earlier release
+/// sent more since. No head there is dropped for another.
+#[tokio::test]
+async fn it_drops_nothing_that_was_kept_at_its_server() -> Result<()> {
+    let one = Garden::open().await?;
+    let less = one.branch(BEFORE).await?.revision().context("a head")?;
+    let two = one.copy().await?;
+    let own = two.branch("main").await?;
+    write_earlier(&two, &own, "OnlyHere").await?;
+    let more = two.branch("main").await?.revision().context("a head")?;
+    assert!(less.edition < more.edition);
+
+    for (held, head) in [(&less, &more), (&more, &less)] {
+        let garden = one.copy().await?;
+        let server = UcanServer::start(1 << 24).await?;
+        let index = Subject::from(one.peer.did()).writer().archive();
+        let index = index.catalog("index");
+        for (_, held) in one.stored()?.into_iter().chain(two.stored()?) {
+            index.clone().put(held).perform(&server.store).await?;
+        }
+        garden.serve("main", &server.endpoint).await?;
+        let there = garden
+            .served_at(garden.peer.did(), &server.endpoint)
+            .await?;
+        let replica = there.repository();
+        let connection = replica.connection(&garden.session);
+        let before = replica.branch("main-before-0.6").open();
+        let before = before.perform(&garden.session).await?;
+        for (branch, head) in [(&there, head), (&before, held)] {
+            let put = branch.upstream().publish(head.clone());
+            put.perform(&connection).await?;
+        }
+
+        let reactor = garden.reactor().await?;
+        let opened = reactor.repository("garden").branch("main");
+        opened.migrate_once(&garden.session).await?;
+
+        // `main`, the one it follows with the later head, and the other.
+        assert_eq!(server.store.cells(), 3);
+        let now = before.fetch().perform(&garden.session).await?;
+        assert_eq!(now.as_ref(), Some(&more));
+        let other = blake3::hash(format!("{less:?}").as_bytes()).to_hex();
+        let other = format!("main-before-0.6-{}", &other[..16]);
+        let other = replica.branch(other).open();
+        let other = other.perform(&garden.session).await?;
+        let other = other.fetch().perform(&garden.session).await?;
+        assert_eq!(other.as_ref(), Some(&less));
+    }
     Ok(())
 }
 
