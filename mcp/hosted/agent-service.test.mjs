@@ -103,8 +103,7 @@ setTimeout(() => console.log('TONK_AGENT_LINK_RESULT {"result":{"published":true
         name: 'tonk_evaluate',
         arguments: {
           agent_link: 'https://tonk.example/agent#fixture',
-          document:
-            '(:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition})',
+          document: '(:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition})',
         },
       },
     }),
@@ -217,8 +216,7 @@ test('hosted URL discovers without OAuth, checkpoints calls, and rejects old aut
       name: 'tonk_evaluate',
       arguments: {
         agent_link: 'https://tonk.example/agent#fixture',
-        document:
-          '(:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition})',
+        document: '(:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition})',
       },
     });
     assert.notEqual(result.isError, true);

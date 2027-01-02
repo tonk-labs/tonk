@@ -25,8 +25,7 @@ async function check() {
     const rejected = await client.callTool({
       name: 'tonk_query',
       arguments: {
-        document:
-          '(:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition})',
+        document: '(:memory claim-many {:the :dialog.concept/value :of ?claim :is ?definition})',
       },
     });
     assert.equal(rejected.isError, true);

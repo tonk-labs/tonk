@@ -5,8 +5,7 @@ import { workerPrimitive } from './primitive.mjs';
 const subject = 'did:key:z6Test';
 
 test('portable primitive preserves multi-document input, cancellation and worker envelopes', async () => {
-  const document =
-    '(assert (id:one :example/title "one"))\n\n(?one :example/title ?title)\n';
+  const document = '(assert (id:one :example/title "one"))\n\n(?one :example/title ?title)\n';
   const envelope = { revision: { opaque: [1, 2] }, matches: [], effects: { commands: 1 } };
   const signal = new AbortController().signal;
   const calls = [];
@@ -58,11 +57,7 @@ test('read-only gate, UTF-8 limit, target override and cancellation reject befor
     await assert.rejects(backend.call('tonk_query', args));
   }
   await assert.rejects(
-    backend.call(
-      'tonk_query',
-      { document: '(?one :example/title ?title)' },
-      AbortSignal.abort(),
-    ),
+    backend.call('tonk_query', { document: '(?one :example/title ?title)' }, AbortSignal.abort()),
   );
   assert.equal(calls, 0);
 });

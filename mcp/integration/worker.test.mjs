@@ -88,14 +88,11 @@ test('generic MCP client authors and queries the ordinary native worker', async 
     const directory = await found('(app:tasks :task/directory {:html ?page})');
     assert.equal(directory.length, 1);
     assert.ok(directory[0].includes('checkbox'), directory[0]);
-    assert.deepEqual(
-      await found('(?task :integration/task {:title ?title :done ?done})'),
-      [
-        '(urn:test:task:one :integration/task {:done false :title "First task"})',
-        '(urn:test:task:three :integration/task {:done true :title "Third task"})',
-        '(urn:test:task:two :integration/task {:done false :title "Second task"})',
-      ],
-    );
+    assert.deepEqual(await found('(?task :integration/task {:title ?title :done ?done})'), [
+      '(urn:test:task:one :integration/task {:done false :title "First task"})',
+      '(urn:test:task:three :integration/task {:done true :title "Third task"})',
+      '(urn:test:task:two :integration/task {:done false :title "Second task"})',
+    ]);
     const root = await worker.request(
       '/api/repository/' + encodeURIComponent(subject) + '/branch/main/site',
       {
