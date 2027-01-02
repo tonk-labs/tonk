@@ -12,8 +12,9 @@ use std::sync::Mutex;
 
 use dialog_query::{Output as _, Query, Term};
 use dialog_remote_ucan::UcanAddress;
-use dialog_repository::{ConnectedReplica, Repository, SiteAddress, Upstream};
+use dialog_repository::{ConnectedBranch, ConnectedReplica, Repository, SiteAddress, Upstream};
 use dialog_ucan_core::DelegationChain;
+use tonk_account::before;
 use tonk_account::{
     AccountStateStatus, CreateGenesis, RemotePresence, probe_remote_main, publish_genesis_if_absent,
 };
@@ -409,6 +410,22 @@ fn tracks(branch: &dialog_repository::Branch, remote: &ConnectedReplica, name: &
     })
 }
 
+/// Whether tonk 0.6 migrated `main` of the account at its server. The server
+/// is asked once in the life of this worker, and after that only what it last
+/// said is looked at.
+async fn is_migrated_there(
+    main: &ConnectedBranch,
+    operator: &crate::worker::DefaultOperator,
+) -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if !ASKED.swap(true, Ordering::Relaxed) {
+        // A server that is away is met by the sync that follows.
+        let _ = main.fetch().perform(operator).await;
+    }
+    main.revision().is_some_and(|head| head.readable().is_err())
+}
+
 /// Point profile main at the account: the account is the upstream
 /// remote of the profile repository's main branch (`Account model.md`
 /// §5 in its literal form), not a separate repository. The subject-
@@ -472,6 +489,12 @@ async fn configure_account_upstream(
             .map_err(|error| {
                 TonkWorkerError::Internal(format!("failed to set profile main upstream: {error}"))
             })?,
+    }
+    if before::goes_back()
+        && tracks(branch, &remote, tonk_account::MAIN_BRANCH)
+        && is_migrated_there(&remote_branch, &tonk.operator).await
+    {
+        tonk_account::peer::follow_kept(branch, &tonk.operator).await;
     }
 
     record_account_replica(tonk, &subject, &address).await?;
@@ -686,8 +709,8 @@ async fn take_over_account(
     session: &dialog_reactor::BranchSession,
 ) -> Result<(), TonkWorkerError> {
     // The branch follows the account's replica at the peer serving it.
-    let remote = match tonk_account::peer::upstream(session.handle()) {
-        Some(Upstream::Remote { remote, .. }) => remote,
+    let (remote, followed) = match tonk_account::peer::upstream(session.handle()) {
+        Some(Upstream::Remote { remote, branch, .. }) => (remote, branch),
         _ => {
             return Err(TonkWorkerError::Internal(
                 "the profile branch follows no account remote".to_string(),
@@ -695,7 +718,7 @@ async fn take_over_account(
         }
     };
     let remote = remote
-        .branch(tonk_account::MAIN_BRANCH)
+        .branch(followed.as_str())
         .open()
         .perform(&tonk.operator)
         .await
