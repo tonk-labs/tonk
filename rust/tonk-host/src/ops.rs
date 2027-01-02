@@ -164,6 +164,9 @@ const FETCHING_CONTROL: &str = "fetches-to-read";
 /// The same where the person has not asked for a move at all.
 const HELD_CONTROL: &str = "earlier-release";
 
+/// The same where the person may only read the space, so somebody else has to.
+const WRITER_CONTROL: &str = "waits-for-writer";
+
 /// The same where a later version of tonk moved what the server holds: only
 /// an update of the app helps.
 const OUTDATED_CONTROL: &str = "update-needed";
@@ -210,7 +213,8 @@ fn handle_control_frame(
     }
     match control.name.as_str() {
         name @ (UPGRADING_CONTROL | WAITING_CONTROL | SENDING_CONTROL | REFUSED_CONTROL
-        | PAUSED_CONTROL | FETCHING_CONTROL | HELD_CONTROL | OUTDATED_CONTROL) => {
+        | PAUSED_CONTROL | FETCHING_CONTROL | HELD_CONTROL | WRITER_CONTROL
+        | OUTDATED_CONTROL) => {
             let payload = js_sys::Object::new();
             let _ = Reflect::set(&payload, &"control".into(), &name.into());
             if let Some(reads) = &control.reads {

@@ -362,7 +362,14 @@ pub async fn set_upstream(
 pub async fn list(site: &TonkSite) -> Result<Vec<RemoteRecord>, RemoteError> {
     use dialog_query::{Output as _, Query, Term};
 
-    let meta = open_meta(site).await?;
+    // To read, so a meta branch an earlier release wrote stays as it is.
+    let meta = site
+        .repository
+        .branch(META_BRANCH)
+        .open()
+        .perform(&site.operator)
+        .await
+        .map_err(|e| RemoteError::Io(format!("failed to open meta branch: {e}")))?;
     let replica_entity = local_replica(site).this().clone();
 
     let rows: Vec<RemoteConcept> = meta

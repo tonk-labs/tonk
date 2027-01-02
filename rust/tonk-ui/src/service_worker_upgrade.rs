@@ -1501,6 +1501,262 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    /// Minimal HTTP/1.1 static server over `root` with a live bytes-per-second
+    /// throttle (`0` = unthrottled) so both page and service-worker fetches see
+    /// the same slow link.
+    async fn spawn_throttled_static_server(
+        root: std::path::PathBuf,
+        bytes_per_sec: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Result<(u16, tokio::task::JoinHandle<()>)> {
+        use std::sync::atomic::Ordering;
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+        let port = listener.local_addr()?.port();
+        let handle = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let root = root.clone();
+                let bytes_per_sec = bytes_per_sec.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let Ok(n) = stream.read(&mut buf).await else {
+                        return;
+                    };
+                    let request = String::from_utf8_lossy(&buf[..n]);
+                    let mut parts = request
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .split_whitespace();
+                    let method = parts.next().unwrap_or("");
+                    let raw_target = parts.next().unwrap_or("/");
+                    if method != "GET" && method != "HEAD" {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                            .await;
+                        return;
+                    }
+                    let path_only = raw_target.split('?').next().unwrap_or("/");
+                    let rel = path_only.trim_start_matches('/');
+                    let mut file_path = if rel.is_empty() {
+                        root.join("index.html")
+                    } else {
+                        root.join(rel)
+                    };
+                    if file_path.is_dir() {
+                        file_path = file_path.join("index.html");
+                    }
+                    let Ok(body) = std::fs::read(&file_path) else {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                            .await;
+                        return;
+                    };
+                    let content_type = match file_path.extension().and_then(|ext| ext.to_str()) {
+                        Some("html") => "text/html; charset=utf-8",
+                        Some("js" | "mjs") => "application/javascript; charset=utf-8",
+                        Some("css") => "text/css; charset=utf-8",
+                        Some("wasm") => "application/wasm",
+                        Some("json") => "application/json; charset=utf-8",
+                        Some("svg") => "image/svg+xml",
+                        Some("png") => "image/png",
+                        Some("woff2") => "font/woff2",
+                        Some("otf") => "font/otf",
+                        Some("ttf") => "font/ttf",
+                        Some("clj" | "yaml") => "text/plain; charset=utf-8",
+                        _ => "application/octet-stream",
+                    };
+                    let no_store = matches!(
+                        file_path.file_name().and_then(|name| name.to_str()),
+                        Some(
+                            "service_worker.js"
+                                | "asset-manifest.json"
+                                | "index.html"
+                                | "version.json"
+                        )
+                    );
+                    let cache_header = if no_store {
+                        "Cache-Control: no-store\r\n"
+                    } else {
+                        ""
+                    };
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{cache_header}Connection: close\r\n\r\n",
+                        body.len()
+                    );
+                    if stream.write_all(header.as_bytes()).await.is_err() || method == "HEAD" {
+                        return;
+                    }
+                    let bps = bytes_per_sec.load(Ordering::Relaxed);
+                    if bps == 0 {
+                        let _ = stream.write_all(&body).await;
+                        return;
+                    }
+                    let chunk_size = (bps / 10).max(16_384);
+                    for chunk in body.chunks(chunk_size) {
+                        if stream.write_all(chunk).await.is_err() {
+                            return;
+                        }
+                        let bps_now = bytes_per_sec.load(Ordering::Relaxed);
+                        if bps_now > 0 {
+                            let delay_ms = ((chunk.len() as u64) * 1000).div_ceil(bps_now as u64);
+                            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                        }
+                    }
+                });
+            }
+        });
+        Ok((port, handle))
+    }
+
+    #[dialog_common::test]
+    async fn it_recovers_from_a_deploy_during_first_visit(env: TestEnvironment) -> Result<()> {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let generation_a_dir = env.deployment_root.join("generation-a");
+        let generation_b_dir = env.deployment_root.join("generation-b");
+        instrument_generation_documents(&generation_a_dir)?;
+        stamp_generation(&generation_a_dir)?;
+        let generation_a = generation_contract(&generation_a_dir)?;
+
+        copy_artifact_tree(&generation_a_dir, &generation_b_dir)?;
+        writeln!(
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(generation_b_dir.join("index.html"))?,
+            "<!-- first-visit deploy b -->"
+        )?;
+        stamp_generation(&generation_b_dir)?;
+        let generation_b = generation_contract(&generation_b_dir)?;
+        ensure!(
+            generation_a.build != generation_b.build,
+            "A and B must have distinct build ids"
+        );
+
+        let bytes_per_sec = Arc::new(AtomicUsize::new(0));
+        let (port, server_handle) = spawn_throttled_static_server(
+            env.deployment_root.join("current"),
+            bytes_per_sec.clone(),
+        )
+        .await?;
+        let origin = format!("http://localhost:{port}/");
+
+        let driver = env.driver().await?;
+        let test_result: Result<()> = async {
+            driver.goto(&origin).await?;
+
+            // Wait only for first-visit bootstrap control: generation A has
+            // pinned its runtime wasm (`TONK_RUNTIME_A`) and has not adopted an
+            // offline shell (`TONK_SHELL_A`) yet.
+            let runtime_a = format!("TONK_RUNTIME_{}", generation_a.build);
+            let shell_a = format!("TONK_SHELL_{}", generation_a.build);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+            loop {
+                let state = driver
+                    .execute_async(
+                        r#"
+                        const done = arguments[arguments.length - 1];
+                        caches.keys()
+                            .then(cacheNames => done({
+                                controlled: !!navigator.serviceWorker.controller,
+                                cacheNames,
+                            }))
+                            .catch(error => done({ error: String(error) }));
+                        "#,
+                        vec![],
+                    )
+                    .await?
+                    .json()
+                    .clone();
+                let caches = state["cacheNames"].as_array();
+                if state["controlled"] == true
+                    && caches.is_some_and(|names| {
+                        names.iter().any(|name| name.as_str() == Some(runtime_a.as_str()))
+                    })
+                {
+                    ensure!(
+                        caches.is_some_and(|names| {
+                            names.iter().all(|name| name.as_str() != Some(shell_a.as_str()))
+                        }),
+                        "expected first-visit incumbent without an adopted shell: {state}"
+                    );
+                    break;
+                }
+                ensure!(
+                    tokio::time::Instant::now() < deadline,
+                    "timed out waiting for first-visit bootstrap control: {state}"
+                );
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+
+            // A deploy lands before generation A adopts its offline graph, on a
+            // slow link (1.6 Mbit/s = 200 KB/s, matching #2805) where
+            // downloading the full offline graph during install exceeds the
+            // recovery page's 30 s stall timeout.
+            promote_second_generation(&env)?;
+            bytes_per_sec.store(200_000, Ordering::Relaxed);
+            driver.refresh().await?;
+
+            let recovery_deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+            loop {
+                let state = driver
+                    .execute(
+                        r##"
+                        return {
+                            documentBuild: document.querySelector('meta[name="tonk-worker-build"]')?.content || null,
+                            controlled: !!navigator.serviceWorker.controller,
+                            mounted: !!document.querySelector("#tonk-root, tonk-site, tonk-account, tonk-activate"),
+                            text: (document.body?.innerText || "").slice(0, 200),
+                        };
+                        "##,
+                        vec![],
+                    )
+                    .await?
+                    .json()
+                    .clone();
+                if state["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("could not switch to a complete current version"))
+                {
+                    return Err(anyhow!(
+                        "reload got stuck on eviction recovery failure: {state}"
+                    ));
+                }
+                if state["documentBuild"].as_str() == Some(generation_b.build.as_str())
+                    && state["controlled"] == true
+                    && state["mounted"] == true
+                {
+                    break;
+                }
+                ensure!(
+                    tokio::time::Instant::now() < recovery_deadline,
+                    "timed out waiting for generation B after reload: {state}"
+                );
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+
+            // Release the throttle and confirm generation B completes its
+            // offline graph and prunes generation A.
+            bytes_per_sec.store(0, Ordering::Relaxed);
+            wait_for_complete_generation(
+                &driver,
+                &generation_b,
+                None,
+                Some(&generation_a.build),
+            )
+            .await?;
+            Ok(())
+        }
+        .await;
+
+        server_handle.abort();
+        let quit_result = driver.quit().await;
+        test_result?;
+        quit_result?;
+        Ok(())
+    }
+
     #[dialog_common::test]
     async fn it_relays_build_provenance_to_an_opaque_child(env: TestEnvironment) -> Result<()> {
         let driver = env.driver().await?;

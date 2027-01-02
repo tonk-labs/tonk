@@ -66,8 +66,12 @@ impl<'a> Pull<'a> {
         self
     }
 
-    /// Execute the pull, unless the branch may not be synced
-    /// ([`BranchReference::may_sync`]). Subscriptions are re-evaluated **only when the pull
+    /// Execute the pull. A space that waits for its person
+    /// ([`BranchReference::may_sync`]) follows its server as far as no merge
+    /// is needed: taking up a head that an earlier release wrote changes
+    /// nothing for anyone, and who may only read the space can't ask for more.
+    /// Every other pull of it is refused, one that found nothing too.
+    /// Subscriptions are re-evaluated **only when the pull
     /// actually moved the branch tree** — a pull that finds no upstream change
     /// (the common case for a periodic background sync) leaves every query
     /// result identical, so re-polling would be pure waste. Skipping it is the
@@ -105,9 +109,15 @@ impl<'a> Pull<'a> {
             self.download
         };
 
-        if !self.moves {
-            self.branch.may_sync(env).await?;
-        }
+        let waits = match self.moves {
+            true => None,
+            false => match self.branch.may_sync(env).await {
+                Err(held @ ReactorError::Held { .. }) if !self.branch.repository.is_profile() => {
+                    Some(held)
+                }
+                may => may.map(|()| None)?,
+            },
+        };
         let cached = self.branch.acquire(env).await?;
 
         // The tree we're at before the pull. Compared against the post-commit
@@ -133,6 +143,27 @@ impl<'a> Pull<'a> {
             // stays where it was.
             Err(error) => return Err(refused(self.branch.name, error)),
         };
+
+        if let Some(held) = waits {
+            let follows = prepared.revision().is_some_and(|head| {
+                Some(head) == prepared.upstream() && head.format.await_migration()
+            });
+            if !follows {
+                // It is shown joined, and stays as it is.
+                if let Some(head) = cached.handle().revision() {
+                    cached.state.join(&head, &prepared);
+                }
+                return Err(held);
+            }
+            let revision = prepared.revision().cloned();
+            if let Some(revision) = &revision {
+                hold_root(cached.handle(), revision, env).await?;
+            }
+            // It waits as before, and whoever reads it is shown the new head
+            // with the next try ([`BranchReference::read_aside`]).
+            let _advancing = cached.state.transactor().lock().await;
+            return Ok(prepared.commit(env).await?);
+        }
 
         // Hold the root of what the advance would adopt before adopting
         // it. A fast-forward adopts by reference and never reads the root,

@@ -8,6 +8,7 @@ use crate::refusal::Newer;
 use crate::trial::{Asked, admitted};
 use dialog_capability::Did;
 use std::collections::HashSet;
+use std::fmt::Debug;
 use std::pin::{Pin, pin};
 
 use async_trait::async_trait;
@@ -18,7 +19,7 @@ use dialog_effects::Rejection;
 use dialog_notation::Analyzer;
 use dialog_repository::{
     Branch, CommitError, Download, FetchError, FetchRemoteBranchError, PublishError, PullError,
-    PushError, Revision, SyncError,
+    PushError, SyncError,
 };
 use futures_util::StreamExt as _;
 use futures_util::future::{Either, select};
@@ -745,10 +746,10 @@ pub(crate) async fn is_paused<Env: MoveProvider>(
 /// What the name of a branch to read from begins with.
 const ASIDE: &str = "tonk-reading-";
 
-/// The branch that shows what a space holds at `revision` while the space
-/// can't be moved. Each head has one of its own, so that none is ever written
+/// The branch that shows what a space holds at `revision`, or at two joined,
+/// while the space can't be moved. Each head has one of its own, so that none is ever written
 /// again, and another run of tonk finds the one it made.
-pub(crate) fn aside(revision: &Revision) -> String {
+pub(crate) fn aside(revision: &impl Debug) -> String {
     let revision = blake3::hash(format!("{revision:?}").as_bytes()).to_hex();
     format!("{ASIDE}{}", &revision[..16])
 }

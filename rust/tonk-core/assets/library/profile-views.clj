@@ -207,14 +207,12 @@
 
 (view/html (tonk:join/status :join-status-view/directory ?view)
   (?this :join/status _ :in :session)
+  (?this :join-failure-view/ui {:html ?failure})
   (?view = [:div {:class "join-card-wrap"} ... (distinct [:div {:class "join-status" :data-id ?this}
                    [:div {:class "join-opening" :aria-live "polite"}
                      [:span {:class "join-opening-status"} "opening this space"]
                      [:span {:class "tonk-pulse" :aria-hidden "true"}]]
-                   [:tonk-display {:entity ?this :model :xyz.tonk.join/failure}
-                     [:span {:slot "no-entity"}]
-                     [:span {:slot "no-model"}]
-                     [:span {:slot "loading"}]]])]))
+                   [:div {:data-part ""} ... (distinct [:div {:data-part "" :data-of ?this} ?failure])]])]))
 
 (concept :join-failure-view/ui :the xyz.tonk.join.failure.view/ui :as {:html any})
 
@@ -299,10 +297,14 @@
 
 (view/html (?this :account-registered-view/settings ?view)
   (?this :account/registered {:email ?email})
+  (tonk:account :hub-account/names {:html ?names})
+  (tonk:account :hub-account/passkeys {:html ?passkeys})
+  (tonk:account :hub-account/phrases {:html ?phrases})
+  (tonk:account :hub-account/phrase-setup {:html ?setup})
   (?view = [:div {:data-account-registered ""}
              [:section {:class "hub-sec" :aria-labelledby "sec-details"}
                [:div {:class "hub-sec-h"} [:h3 {:id "sec-details"} "your details"]]
-               [:tonk-display {:model :xyz.tonk.account/name :view "editable"}]
+               ?names
                [:div {:class "hub-kv"}
                  [:span {:class "hub-kv-l"} "email"]
                  [:span {:class "hub-kv-text" :data-settings-email ""} ?email]]
@@ -317,17 +319,15 @@
                            :data-account "tonk:add-passkey"
                            :onclick {:assert (:tonk/add-passkey! {:account tonk:add-passkey}) :prevent-default true}}
                    "add a passkey"]]
-               [:div {:class "hub-items passkey-list"}
-                 [:tonk-display {:model :xyz.tonk.account/passkey}]]
+               [:div {:class "hub-items passkey-list"} ?passkeys]
                [:p {:class "hub-note" :data-passkeys-note ""}
                  "Your device, browser or password manager stores your passkey."]]
              [:section {:class "hub-sec recovery-panel"
                         :aria-labelledby "sec-recovery"
                         :data-recovery-panel ""}
                [:div {:class "hub-sec-h"} [:h3 {:id "sec-recovery"} "recovery phrase"]]
-               [:div {:class "hub-items passkey-list"}
-                 [:tonk-display {:model :xyz.tonk.recovery/phrase}]]
-               [:tonk-display {:model :xyz.tonk.account/active :view "recovery-setup"}]
+               [:div {:class "hub-items passkey-list"} ?phrases]
+               ?setup
                [:p {:class "hub-note recovery-inactive"}
                  "Confirm your email to set up a recovery phrase."]]]))
 
@@ -335,11 +335,11 @@
 
 (view/html (?this :account-registered-view/deletion ?view)
   (?this :account/registered {:email ?email})
+  (tonk:account :hub-account/owned {:html ?owned})
   (?view = [:section {:class "hub-sec hub-apart" :aria-label "delete account"}
              [:p {:class "hub-note" :data-delete-scope ""}
                "Deletes your account and the spaces you own."]
-             [:span {:data-delete-owned "" :hidden true}
-               [:tonk-display {:model :xyz.tonk.space/owned :view "deletion"}]]
+             [:span {:data-delete-owned "" :hidden true} ?owned]
              [:button {:class "hub-btn" :type "button" :data-delete-account-open ""}
                "delete account"]
              [:div {:class "hub-ask"
@@ -422,6 +422,44 @@
              [:span {:class "hub-item-meta"}
                "added "
                [:span {:data-settings-passkey-created ""} ?created-at]]]))
+
+; What the account's views are made of. Each part lists the views of what there is, so
+; it is there, and empty, where there is nothing: a view whose part has no row isn't
+; drawn at all. A part reads each view by its name, so one that a person rewrote is
+; drawn in its place. The hub places these views by displays: it is drawn before
+; any of them is read, and a page that placed them itself would wait for all.
+(concept :hub-account/names :the xyz.tonk.hub.account/names :as {:html any})
+(concept :hub-account/passkeys :the xyz.tonk.hub.account/passkeys :as {:html any})
+(concept :hub-account/phrases :the xyz.tonk.hub.account/phrases :as {:html any})
+(concept :hub-account/phrase-setup :the xyz.tonk.hub.account/phrase-setup :as {:html any})
+(concept :hub-account/owned :the xyz.tonk.hub.account/owned :as {:html any})
+(concept :hub-account/linked :the xyz.tonk.hub.account/linked :as {:html any})
+
+(view/html (tonk:account :hub-account/names ?view)
+  (?of :account-name-view/editable {:html ?part})
+  (?view = [:div {:data-part ""} ... (distinct [:div {:data-part "" :data-of ?of} ?part])]))
+
+(view/html (tonk:account :hub-account/passkeys ?view)
+  (?of :account-passkey-view/directory {:html ?part})
+  (?view = [:div {:data-part ""} ... (distinct [:div {:data-part "" :data-of ?of} ?part])]))
+
+(view/html (tonk:account :hub-account/phrases ?view)
+  (?of :recovery-phrase-view/directory {:html ?part})
+  (?view = [:div {:data-part ""} ... (distinct [:div {:data-part "" :data-of ?of} ?part])]))
+
+(view/html (tonk:account :hub-account/phrase-setup ?view)
+  (?of :account-active-view/recovery-setup {:html ?part})
+  (?view = [:div {:data-part ""} ... (distinct [:div {:data-part "" :data-of ?of} ?part])]))
+
+(view/html (tonk:account :hub-account/owned ?view)
+  (?of :space-owned-view/deletion {:html ?part})
+  (?view = [:div {:data-part ""} ... (distinct [:div {:data-part "" :data-of ?of} ?part])]))
+
+; The name of the account that this device is linked to.
+(view/html (tonk:account :hub-account/linked ?view)
+  (_ :account/link {:account ?account})
+  (?account :account-name-view/directory {:html ?name})
+  (?view = [:div {:data-part ""} ... (distinct [:div {:data-part "" :data-of ?account} ?name])]))
 
 (concept :hub-view/ui :the xyz.tonk.hub.view/ui :as {:html any})
 
@@ -1069,6 +1107,7 @@
 
 (view/html (?this :join-route-view/ui ?view)
   (?this :join/route {:path ?path})
+  (tonk:join/status :join-status-view/directory {:html ?status})
   (?view = [:div {:class "display-view-slot"}
              [:tab-title {:text "Tonk"}]
              [:main {:class "join-view fabb-page" :data-path ?path}
@@ -1078,10 +1117,7 @@
                    [:path {:d "M17.5255 1.03747L14.2306 1.0414C8.87533 1.05188 5.55428 3.49042 3.70984 5.42841C1.35094 7.90495 0 11.3262 0 14.8118C0 21.3818 4.4429 28.4524 15.0566 28.4524V23.0865C7.61079 23.0865 5.36054 18.6288 5.36054 14.8118C5.36054 11.3616 7.42883 6.30241 14.338 6.30241L17.5255 6.3011V47.1116C14.6914 47.1116 13.1232 44.2773 13.1232 41.8047L8.62399 41.8074C8.62399 48.4442 14.3288 52.3202 17.4823 52.3936H23.4895C29.2572 52.3936 33.6228 46.7185 33.6228 32.4581V12.1059H36.0917V23.0865H47.0471V1.03747H17.5255Z"}]
                    [:path {:d "M195.242 32.633L188.118 32.5806C190.005 31.59 191.522 30.4172 192.686 29.3126C198.678 23.6297 201.716 14.1166 201.716 1.04073H198.03C198.03 13.0644 195.379 21.6759 190.152 26.6356C187.771 28.8933 183.605 31.5035 177.24 31.2362V1.04073H161.239V35.8053C161.239 43.3083 156.125 44.4889 156.125 44.4889V52.3955H177.24V36.9755C177.24 35.8145 179.356 35.8184 179.356 36.9755C179.356 38.9567 179.351 42.1959 179.351 44.2793C179.351 50.4117 184.599 53.5355 190.909 53.5355C196.451 53.5355 201.763 50.0985 201.915 44.2793C202.014 40.4662 202.94 32.633 195.242 32.633Z"}]]]
                [:page-mount {:onmount (:tonk/join! {:url .detail.href})}]
-               [:tonk-display {:class "join-status-slot" :model :xyz.tonk.join/status}
-                 [:span {:slot "empty"}]
-                 [:span {:slot "loading"}]
-                 [:span {:slot "no-entity"}]]
+               ?status
                [:join-paste {:class "join-paste" :onmount (:tonk/join! {:url .detail.href})}
                  [:section {:class "fabb-task join-paste-task" :aria-labelledby "join-paste-title"}
                    [:header {:class "fabb-task-head"}
@@ -1349,11 +1385,11 @@
 (concept :account-link-view/label :the xyz.tonk.account.link.view/label :as {:html any})
 
 (view/html (?this :account-link-view/label ?view)
-  (?this :account/link {:account ?account})
+  (?this :account/link _)
+  (tonk:account :hub-account/linked {:html ?linked})
   (?view = [:span {:data-account-link-row "" :data-of ?this}
              [:span {:data-account-linked "" :hidden true}]
-             [:tonk-display {:model :xyz.tonk.account/name :entity ?account :view "directory"}
-               [:span {:slot "no-entity"}]]]))
+             ?linked]))
 
 (concept :account-status-view/notice :the xyz.tonk.account.status.view/notice :as {:html any})
 
@@ -1382,8 +1418,7 @@
 
 (view/html (?this :space-owned-view/deletion ?view)
   (?this :space/owned _)
-  (?view = [:span {:data-owned-space "" :data-of ?this}
-             [:tonk-display {:model :xyz.tonk/space :entity ?this :view "name"}]]))
+  (?view = [:span {:data-owned-space "" :data-of ?this}]))
 
 (concept :space-view/name :the xyz.tonk.space.view/name :as {:html any})
 
