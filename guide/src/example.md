@@ -19,7 +19,7 @@ The subject is `counter:desk`. The short name `:counter/count` stands for the re
 (concept :counter/increment :the demo.counter/increment :as {:subject entity})
 (rule (_ :counter/increment! {:subject ?this})
   (?this :counter/count ?old)
-  ({:of ?old :with 1} math-sum ?next)
+  ([?old 1] math-sum ?next)
   (assert (?this :counter/count ?next)))
 (:counter/increment! {:subject counter:desk})
 ```
@@ -33,7 +33,7 @@ The last line sends a command. Its rule reads the old count, adds one and writes
 (concept :counter/increment :the demo.counter/increment :as {:subject entity})
 (rule (_ :counter/increment! {:subject ?this})
   (?this :counter/count ?old)
-  ({:of ?old :with 1} math-sum ?next)
+  ([?old 1] math-sum ?next)
   (assert (?this :counter/count ?next)))
 (concept :counter/button :the demo.counter.count.view/ui :as {:html any})
 (view/html (?this :counter/button

@@ -38,14 +38,14 @@
   (?this :bowl/owner ?owner))
 ; Fill a bowl
 (concept :pets/feed :the xyz.pets/feed :as {:bowl entity :food text :note (option text)})
-(induce {:when #{({:fallback "nothing said" :source ?source} coalesce ?note)
+(induce {:when #{({:value ?source :default "nothing said"} coalesce ?note)
     (_ :pets/feed! {:bowl ?this :note (option ?source)})}
   :assert #{(?this :bowl/note ?note)}})
 (concept :rule-pdvy9zqq/met-1 :the xyz.tonk.rule-pdvy9zqq/met-1 :as {:food text :owner entity})
 (rule (deduce (?held :rule-pdvy9zqq/met-1 {:food ?food :owner ?owner}))
   (?held :ban/food ?food)
   (?held :ban/who ?owner))
-(induce {:when #{({:of ?of :with 1} math-sum ?meals)
+(induce {:when #{([?of 1] math-sum ?meals)
     (?this :bowl/food _)
     (?this :bowl/owner ?owner)
     (?this :bowl/meals ?of)

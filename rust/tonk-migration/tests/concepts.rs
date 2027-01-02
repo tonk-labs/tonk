@@ -25,6 +25,41 @@ fn it_converts_a_space() {
     assert_eq!(text(&space), include_str!("stores/pets.clj"));
 }
 
+/// 0.5 stores what a formula takes by name, in the order of the names, where
+/// `by` comes before `of`. Written as a list, the first is what is subtracted
+/// from or divided.
+#[test]
+fn it_keeps_which_argument_is_which() {
+    let pets = include_str!("stores/pets.json");
+    for (formula, second, written) in [
+        (
+            "math/difference",
+            "subtract",
+            "([?of 1] math-difference ?meals)",
+        ),
+        ("math/quotient", "by", "([?of 1] math-quotient ?meals)"),
+        ("math/modulo", "by", "([?of 1] math-modulo ?meals)"),
+    ] {
+        let mut pets: serde_json::Value = serde_json::from_str(pets).expect("json");
+        let mut found = 0;
+        let rules = pets["rules"].as_object_mut().expect("rules");
+        let calls = (rules.values_mut())
+            .filter_map(|rule| rule.pointer_mut("/source/rule/when")?.as_array_mut())
+            .flatten()
+            .filter(|premise| premise["assert"] == "math/sum");
+        for call in calls {
+            call["assert"] = formula.into();
+            let terms = call["where"].as_object_mut().expect("terms");
+            let with = terms.remove("with").expect("what is added");
+            terms.insert(second.into(), with);
+            found += 1;
+        }
+        assert_eq!(found, 1);
+        let text = text(&space(&pets.to_string()));
+        assert!(text.contains(written), "{text}");
+    }
+}
+
 /// A build of 0.6 stores a rule's effects under `induce`, and 0.5.0 under
 /// `assert!` and `retract!`, with `pick: all:` for a relation of many values.
 #[test]

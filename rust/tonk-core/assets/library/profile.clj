@@ -1415,7 +1415,7 @@
   (?this :repo/kind case:agent)
   (?this :space/subject _)
   (?this :space/name (option ?named))
-  ({:source ?named :fallback "Unnamed agent"} coalesce ?name))
+  ({:value ?named :default "Unnamed agent"} coalesce ?name))
 
 ; An agent of this account is one "invite" from the palette can name.
 (rule (deduce (?intent :intent/value* {:member "agent" :is ?named :label ?name}))

@@ -340,18 +340,20 @@ fn cells(cursor: &Cursor<'_>) -> Option<Vec<Cell>> {
     }
     let named = |name: &str| formulas().into_iter().find(|formula| formula.name == name);
     match list.items.as_slice() {
-        // `({:of ?x …} math-sum ?y)`: named only after it.
+        // `({:text ?x …} text-suffix ?y)`: named only after it.
         [] if cursor.follows == Some("coalesce") => {
             let cell = |name: &str, description: &str| Cell {
                 name: name.into(),
                 description: description.into(),
             };
             Some(vec![
-                cell("source", "What to give where it has a value"),
-                cell("fallback", "What to give where it has none"),
+                cell("value", "What to give where it has a value"),
+                cell("default", "What to give where it has none"),
             ])
         }
-        [] => named(cursor.follows?).map(|formula: Formula| formula.inputs),
+        [] => named(cursor.follows?)
+            .filter(|formula: &Formula| !formula.listed)
+            .map(|formula| formula.inputs),
         [_, name] => named(name).map(|formula| formula.outputs),
         _ => None,
     }
