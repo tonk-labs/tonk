@@ -31,6 +31,9 @@ pub enum Waiting {
     Paused,
     /// Its person, who has to ask for it ([`crate::trial`]).
     Person,
+    /// Somebody who may change the space, and asks for it: this one's person
+    /// may only read it.
+    Writer,
     /// An update of tonk: a later release moved what its server holds.
     Update(Newer),
 }
@@ -60,7 +63,7 @@ impl Waiting {
     pub(crate) fn error(self, branch: &Branch) -> ReactorError {
         let refused = match self {
             Self::Update(newer) => return newer.error(branch),
-            Self::Person => {
+            Self::Person | Self::Writer => {
                 let reason = crate::trial::refusal(crate::trial::ASKING);
                 return ReactorError::Held { reason };
             }

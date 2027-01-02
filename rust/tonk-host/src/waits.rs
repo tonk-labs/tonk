@@ -143,13 +143,27 @@ pub const EARLIER_RELEASE: Waits = Waits {
               the space. People who still use the earlier version have to update Tonk to go on \
               with it. What they change before that is kept on their device, and sent once they \
               have updated. If you don't want that now, you can read the space as it is.",
-    reading: "You are reading this space as it was when this device last connected. To change it, \
-              and to see what others change, it has to be migrated. That is for good, and for \
-              everyone who shares it.",
+    reading: "You can read this space. What others change shows here after a moment, unless this \
+              device has changes it has not sent. To change it, it has to be migrated. That is for \
+              good, and for everyone who shares it.",
     choices: &[
         (MIGRATE, Some(Move::Convert)),
         ("Only read it for now", Some(Move::Read)),
     ],
+    signs_out: false,
+};
+
+/// [`EARLIER_RELEASE`] for somebody who may only read the space.
+pub const WRITER: Waits = Waits {
+    icon: "box-archive",
+    title: "This space has still to be migrated",
+    message: "It was made with an earlier version of Tonk, which stored spaces in another way. \
+              Somebody who may change it has to migrate it. Until then you can read it as soon as \
+              all of it is on this device.",
+    reading: "You can read this space, and what others change shows here after a moment. It was \
+              made with an earlier version of Tonk, and somebody who may change it has still to \
+              migrate it. There is nothing for you to do.",
+    choices: &[],
     signs_out: false,
 };
 
@@ -241,6 +255,7 @@ pub fn of(control: &str) -> Option<&'static Waits> {
         "waits-to-send" => Some(&PAUSED),
         "fetches-to-read" => Some(&FETCHING),
         "earlier-release" => Some(&EARLIER_RELEASE),
+        "waits-for-writer" => Some(&WRITER),
         "update-needed" => Some(&OUTDATED),
         _ => None,
     }

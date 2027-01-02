@@ -347,6 +347,10 @@ const FETCHING_QUIETLY: web_time::Duration = web_time::Duration::from_secs(1);
 /// names a branch to read from once they chose to go on so ([`Choice::Read`]).
 const HELD_FRAME: &[u8] = br#"{"control":"earlier-release"}"#;
 
+/// The same where its person may only read the space: somebody else has to ask.
+/// What others change meanwhile is shown, in a branch of its own each time.
+const WRITER_FRAME: &[u8] = br#"{"control":"waits-for-writer"}"#;
+
 /// The frame a stream sends when its branch can't be moved because a newer
 /// version of tonk moved what its server holds
 /// ([`ReactorError::NewerFormat`]). Nothing was written, and only an update
@@ -593,7 +597,7 @@ async fn waits_to_say(
         && super::public_access::can_read(tonk, space).await
         && !super::public_access::can(tonk, space, "/use/put").await
     {
-        return Waiting::Proof;
+        return Waiting::Writer;
     }
     waits
 }
@@ -625,7 +629,9 @@ async fn tell(
         return;
     }
     let shows = match waits {
-        Waiting::Server | Waiting::Sending | Waiting::Proof | Waiting::Paused => true,
+        Waiting::Server | Waiting::Sending | Waiting::Proof | Waiting::Paused | Waiting::Writer => {
+            true
+        }
         Waiting::Person => chosen,
         Waiting::Update(_) => false,
     };
@@ -698,6 +704,7 @@ fn waiting_frame(waits: Waiting) -> &'static [u8] {
         Waiting::Proof => REFUSED_FRAME,
         Waiting::Paused => PAUSED_FRAME,
         Waiting::Person => HELD_FRAME,
+        Waiting::Writer => WRITER_FRAME,
         Waiting::Update(_) => OUTDATED_FRAME,
     }
 }

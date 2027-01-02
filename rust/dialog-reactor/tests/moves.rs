@@ -2050,6 +2050,66 @@ async fn it_syncs_nothing_that_waits_for_its_person() -> Result<()> {
     Ok(())
 }
 
+/// A device of the earlier release goes on writing to a space nobody asked to
+/// have moved. Who opened it here, and may only read it perhaps, gets that: the
+/// head is taken up as it is, the space waits as before, and is read from a
+/// branch of the new head. What was written here keeps the next from coming,
+/// which is refused as before.
+#[tokio::test]
+async fn it_follows_a_space_that_waits_for_its_person() -> Result<()> {
+    let names = "xyz.pets.pet/name";
+    let garden = Garden::open().await?;
+    let env = &garden.session;
+    let far = garden.branch("far").await?;
+    let main = garden.branch("main").await?;
+    let head = main.revision().context("a head")?;
+    far.reset(head).perform(env).await?;
+    main.set_upstream(&far).perform(env).await?;
+    // Both stand where they synced last.
+    main.pull(Download::MinimalRanges).perform(env).await?;
+    write_earlier(&garden, &far, "Far").await?;
+
+    let reactor = garden.reactor_with(Arc::new(Unasked)).await?;
+    let opened = || reactor.repository("garden").branch("main");
+    let waits = async || {
+        let held = opened().migrate_once(env).await;
+        matches!(held, Err(ReactorError::Held { .. }))
+    };
+    let reads = async || -> Result<_> {
+        let aside = opened().read_aside(env).await?.context("it can be read")?;
+        let read = garden.branch(&aside).await?;
+        Ok((aside, garden.facts(&read, names).await?))
+    };
+    assert!(waits().await);
+    let (before, _) = reads().await?;
+
+    let brought = opened().pull(Download::MinimalRanges).perform(env).await?;
+    assert_eq!(brought, garden.branch("far").await?.revision());
+    assert_eq!(garden.branch("main").await?.revision(), brought);
+    assert!(waits().await, "it is as unmoved as before");
+    let (after, pets) = reads().await?;
+    assert_ne!(before, after);
+    let far = garden.branch("far").await?;
+    assert_eq!(pets, garden.facts(&far, names).await?);
+
+    write_earlier(&garden, &garden.branch("main").await?, "Near").await?;
+    write_earlier(&garden, &far, "Farther").await?;
+    let heads = async || -> Result<_> {
+        let far = garden.branch("far").await?.revision();
+        Ok((garden.branch("main").await?.revision(), far))
+    };
+    let stood = heads().await?;
+    let reactor = garden.reactor_with(Arc::new(Unasked)).await?;
+    let opened = || reactor.repository("garden").branch("main");
+    let pulled = opened().pull(Download::MinimalRanges).perform(env).await;
+    assert!(
+        matches!(pulled, Err(ReactorError::Held { .. })),
+        "{pulled:?}"
+    );
+    assert_eq!(heads().await?, stood);
+    Ok(())
+}
+
 /// The fields `names` as 0.5 stored them.
 fn fields(names: &[String]) -> Result<Vec<Fact>> {
     let mut said = Vec::new();
