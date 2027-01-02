@@ -47,6 +47,10 @@ const VISIT_TIMEOUT_MS = 60_000;
 // must not find its code missing either.
 const QUIET_MS = 5_000;
 
+// How long the worker then takes itself to be offline. Long enough for it to
+// look whether there is something to sync, which it does once requests stop.
+const OFFLINE_MS = 2_000;
+
 const TYPES = {
     ".css": "text/css",
     ".html": "text/html",
@@ -111,8 +115,11 @@ function callGraph(path) {
 
 /// A copy of the site whose worker notes what ran. The page is opened, left
 /// still for a while and loaded again, as what a closed page leaves behind runs
-/// code too. Then the worker is told that a successor came, as a deploy does,
-/// and sends its notes.
+/// code too. Then the worker is told that the network went, and that a successor
+/// came, as a deploy does, and sends its notes.
+///
+/// Whether there is a network is told, not asked: a closed build environment has
+/// none, and a worker that believes it is offline never syncs.
 function instrumentedSite(dist, site) {
     cpSync(dist, site, { recursive: true });
     execFileSync("chmod", ["-R", "u+w", site]);
@@ -135,6 +142,8 @@ TonkServiceWorker.prototype.onfetch = function (event) {
     return onfetch.call(this, event);
 };
 const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
+let onLine = true;
+Object.defineProperty(WorkerNavigator.prototype, "onLine", { get: () => onLine });
 let pages = 0;
 self.addEventListener("message", (event) => {
     if (event.data?.type !== "content-ready") return;
@@ -142,6 +151,9 @@ self.addEventListener("message", (event) => {
     event.source.postMessage({ type: "save-again" });
     event.waitUntil(wait(${QUIET_MS}).then(async () => {
         if (pages === 1) return event.source.postMessage({ type: "reload" });
+        onLine = false;
+        event.source.postMessage({ type: "save-again" });
+        await wait(${OFFLINE_MS});
         void recorded.onupdatefound();
         await wait(500);
         await sendNotes();
