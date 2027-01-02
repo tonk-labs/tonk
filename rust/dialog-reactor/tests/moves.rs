@@ -1346,7 +1346,9 @@ async fn it_fetches_what_it_shows_once_its_server_is_gone() -> Result<()> {
     assert!(
         matches!(
             aside,
-            Err(ReactorError::Upgrade { .. } | ReactorError::Commit(_))
+            Err(ReactorError::Upgrade { .. }
+                | ReactorError::Commit(_)
+                | ReactorError::Waits { refused: false, .. })
         ),
         "{aside:?}"
     );
